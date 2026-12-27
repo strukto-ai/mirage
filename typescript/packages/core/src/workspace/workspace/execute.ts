@@ -1430,8 +1430,11 @@ async function fillManaged(
     // A fetch starts only right after a policy pass that refused no node of the
     // plan. A new plan follows either way: the pass can drop a node or wait while
     // the host replaces a CLI, and a fetched value can name another managed
-    // variable (the arithmetic chase recurses through values). Names are pending
-    // ones only, so the loop settles.
+    // variable (the arithmetic chase recurses through values). A replaced CLI is
+    // judged again, but not twice in a row: a host that replaces one in every pass
+    // would hold the line forever. So each second pass drops a node or fetches a
+    // pending name, and the loop ends.
+    let replaced = false
     while (planned.names.size > 0) {
       const { nodes, installs, names } = planned
       const served = wholeLine
@@ -1448,10 +1451,8 @@ async function fillManaged(
             killed,
           )
       if (served.length === 0) return null
-      if (
-        served.length === nodes.length &&
-        stillRun(installs, effectiveSession, env.registry, asProgram)
-      ) {
+      const held = stillRun(installs, effectiveSession, env.registry, asProgram)
+      if (served.length === nodes.length && (held || replaced)) {
         // Built here, not above the plan: the declarations are read
         // only once an admitted node actually wants a value, so a line
         // the per-command gate refuses never reaches a bootstrap
@@ -1468,6 +1469,7 @@ async function fillManaged(
           await fillEnv(effectiveSession, names, sources, killed)
         })
       }
+      replaced = !held
       planned = await plan(served)
     }
     return null

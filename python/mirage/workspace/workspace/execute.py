@@ -1072,7 +1072,10 @@ async def _fill_managed(
     # the plan. A new plan follows either way: the pass can drop a node or
     # wait while the host replaces a CLI, and a fetched value can name
     # another managed variable (the arithmetic chase recurses through
-    # values). Names are pending ones only, so the loop settles.
+    # values). A replaced CLI is judged again, but not twice in a row: a host
+    # that replaces one in every pass would hold the line forever. So each
+    # second pass drops a node or fetches a pending name, and the loop ends.
+    replaced = False
     while planned.names:
         served = await unrefused_nodes(
             planned.nodes,
@@ -1086,9 +1089,10 @@ async def _fill_managed(
         )
         if not served:
             return
-        if len(served) == len(planned.nodes) and still_run(
+        held = still_run(
             planned.installs, effective_session, ws.registry, as_program
-        ):
+        )
+        if len(served) == len(planned.nodes) and (held or replaced):
             # Built here, not above the plan: the declarations
             # are read only once an admitted node actually
             # wants a value, so a line the per-command gate
@@ -1104,6 +1108,7 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, planned.names, sources),
             )
+        replaced = not held
         planned = await plan(served)
 
 

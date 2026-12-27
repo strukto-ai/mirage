@@ -3217,6 +3217,32 @@ it.each<[string, string[]]>([
   }
 })
 
+// At each of the first 300 turns, the plan's and the pass's, another probe takes the
+// place of the last. The line is planned, never run.
+it('a CLI replaced in every policy pass does not hold the line', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-every', FakeConfig, fetch)
+  let replaced = 0
+  const replace: Act = async (ws) => {
+    replaced += 1
+    await ws.unregisterCli('probe')
+    ws.registerCli('probe', cliReading(replaced % 2 === 1 ? 'OTHER_ROOT' : 'CLI_ROOT'))
+  }
+  const ws = makeWs({
+    CLI_ROOT: { from: 'fake-every', ref: 'root' },
+    OTHER_ROOT: { from: 'fake-every', ref: 'other' },
+  })
+  try {
+    ws.registerCli('probe', cliReading('CLI_ROOT'))
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; }'
+    const acts = new Map(Array.from({ length: 300 }, (_, i): [number, Act] => [i + 1, replace]))
+    expect(await runActing(ws, "[ -n '' ] && f", acts)).toBeLessThan(300)
+  } finally {
+    await ws.close()
+  }
+  expect(calls).not.toEqual([])
+})
+
 // The refusal of printenv has the line planned again. The host uninstalls the CLI
 // at each turn, those of the second plan too.
 it('a source is never asked for a CLI that is gone', async () => {

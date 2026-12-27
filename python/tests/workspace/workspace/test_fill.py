@@ -3494,6 +3494,41 @@ async def test_a_cli_replaced_while_its_line_waits_gets_its_value(wait, waits):
 
 
 @pytest.mark.asyncio
+async def test_a_cli_replaced_in_every_policy_pass_does_not_hold_the_line(
+    monkeypatch,
+):
+    # At each of the first 300 turns, the plan's and the pass's, another
+    # probe takes the place of the last. The line is planned, never run.
+    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+    replaced = 0
+
+    async def replace(ws: Workspace) -> None:
+        nonlocal replaced
+        replaced += 1
+        await ws.unregister_cli("probe")
+        env = "OTHER_ROOT" if replaced % 2 else "CLI_ROOT"
+        ws.register_cli("probe", _cli_reading(env))
+
+    ws = _ws(
+        {
+            "CLI_ROOT": {"from": "fake", "ref": "root"},
+            "OTHER_ROOT": {"from": "fake", "ref": "other"},
+        }
+    )
+    try:
+        ws.register_cli("probe", _cli_reading("CLI_ROOT"))
+        session = ws.get_session(ws.default_session_id)
+        session.functions["f"] = "f() { probe; }"
+        acts = dict.fromkeys(range(1, 301), replace)
+        turns = await _run_acting(monkeypatch, ws, "[ -n '' ] && f", acts)
+    finally:
+        await ws.close()
+    assert turns < 300
+    assert calls
+
+
+@pytest.mark.asyncio
 async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
     # The refusal of printenv has the line planned again. The host uninstalls
     # the CLI at each turn, those of the second plan too.
