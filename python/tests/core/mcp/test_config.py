@@ -225,6 +225,12 @@ def test_a_command_takes_a_folder_and_an_environment_it_hides():
         ({"command": "server"}, "named machine"),
         ({"command": "server", "machine": " "}, "named machine"),
         ({"command": " ", "machine": "box"}, "must not be empty"),
+        ({"command": "-a", "machine": "box"}, "must not start with '-'"),
+        ({"command": "srv\0name", "machine": "box"}, "must not contain NUL"),
+        (
+            {"command": "server", "machine": "box", "args": ["a\0b"]},
+            "must not contain NUL",
+        ),
         (
             {"command": "server", "machine": "box", "headers": {"a": "b"}},
             "go with a url",

@@ -93,6 +93,10 @@ export const MCPConfig = z
       }
     } else if (command.trim() === '') {
       refuse('command must not be empty')
+    } else if (command.startsWith('-')) {
+      refuse("command must not start with '-', which exec can read as an option")
+    } else if (command.includes('\0') || config.args?.some((arg) => arg.includes('\0'))) {
+      refuse('command and args must not contain NUL')
     } else if ((config.machine ?? '').trim() === '') {
       refuse('a command runs on a named machine')
     } else if ((config.headers ?? null) !== null || auth !== null || oauth !== null) {

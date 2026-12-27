@@ -134,6 +134,9 @@ describe('an MCP server a machine runs', () => {
     [{ command: 'server' }, 'named machine'],
     [{ command: 'server', machine: ' ' }, 'named machine'],
     [{ command: ' ', machine: 'box' }, 'must not be empty'],
+    [{ command: '-a', machine: 'box' }, "must not start with '-'"],
+    [{ command: 'srv\0name', machine: 'box' }, 'must not contain NUL'],
+    [{ command: 'server', machine: 'box', args: ['a\0b'] }, 'must not contain NUL'],
     [{ command: 'server', machine: 'box', headers: { a: 'b' } }, 'go with a url'],
     [{ command: 'server', machine: 'box', auth: { type: 'bearer', token: 't' } }, 'go with a url'],
   ])('is a url or a command on a machine (%j)', (fields, message) => {

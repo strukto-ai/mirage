@@ -177,11 +177,12 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
  * close waits for that one stop, and output that ends reports the close once
  * the stop is done or `TIMEOUT` has passed. The command runs in `env`, its
  * merged environment, from `cwd`, or where the machine starts a command when
- * null. Mirrors Python's `stdio`.
+ * null. Only the machine pipe takes a shell line, so quote `argv` there
+ * together with the `exec` that replaces the shell. Mirrors Python's `stdio`.
  */
 export function stdio(
   machine: PipeTransport,
-  command: string,
+  argv: readonly [string, ...string[]],
   env: Record<string, string> = {},
   cwd: string | null = null,
   shared = false,
@@ -193,7 +194,7 @@ export function stdio(
   const transport: Transport = {
     async start() {
       const sdk = await import('@modelcontextprotocol/client')
-      const opening = machine.openPipe(command, env, cwd)
+      const opening = machine.openPipe(shellJoin(['exec', ...argv]), env, cwd)
       let opened: MachinePipe
       try {
         opened = await abortable(opening, signal)
@@ -404,9 +405,9 @@ export class MCPClient extends BackendClient {
         throw new Error(`machine '${this.config.machine ?? ''}' cannot run an MCP server's command`)
       }
       await machine.ensureConnected(signal)
-      const line = `exec ${shellJoin([command, ...(this.config.args ?? [])])}`
+      const argv = [command, ...(this.config.args ?? [])] as const
       const env = { ...machine.config.env, ...this.config.env }
-      transport = stdio(machine, line, env, this.config.cwd ?? null, shared, signal)
+      transport = stdio(machine, argv, env, this.config.cwd ?? null, shared, signal)
     } else {
       const capped = replyCap(shared)
       const headers = this.headers()
