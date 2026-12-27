@@ -2059,10 +2059,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "o={mount}/trap-stage; { trap 'echo bye' EXIT; echo a; } > $o | cat; cat $o; f() { trap 'cat; echo bye >&2; exit 4' EXIT; read x; echo $x; }; printf '1\\n2\\n' | f 2>&1 | sed 's/^/p:/'; echo ${PIPESTATUS[1]}; { set -e; trap 'echo job' EXIT; false; } > $o & wait $!; echo $?; cat $o; eval 'trap \"echo eval >&3\" EXIT' 3> $o | cat; cat $o; rm $o; ( { trap 'echo restored' EXIT; } > /dev/null )",
+      "command": "o={mount}/trap-stage; { trap 'echo bye' EXIT; echo a; } > $o | cat; cat $o; f() { trap 'cat; echo bye >&2; exit 4' EXIT; read x; echo $x; }; printf '1\\n2\\n' | f 2>&1 | sed 's/^/p:/'; echo ${PIPESTATUS[1]}; { set -e; trap 'echo job' EXIT; false; } > $o & wait $!; echo $?; cat $o; eval 'trap \"echo eval >&3\" EXIT' 3> $o | cat; cat $o; rm $o; ( { trap 'echo restored' EXIT; } > /dev/null ); { trap 'echo s$? >&3; exit 5' EXIT; echo x; } 3>&1 >&- 2>/dev/null | cat; echo ${PIPESTATUS[0]}",
       "expect": {
         "exit": 0,
-        "stdout": "a\nbye\np:1\np:2\np:bye\n4\n1\njob\neval\nrestored\n",
+        "stdout": "a\nbye\np:1\np:2\np:bye\n4\n1\njob\neval\nrestored\ns1\n5\n",
         "stderr": ""
       }
     }

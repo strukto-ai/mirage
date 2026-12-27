@@ -2208,3 +2208,32 @@ it.each<[string, string]>([
   )
   expect(outcome[0]?.slice(0, 2)).toEqual([out, ''])
 })
+
+const FULL = 'bash: line 1: f: Disk quota exceeded\n'
+const SHUT = ': write error: Bad file descriptor\n'
+
+// A write of the command's that failed is told of, and fails the command,
+// before its EXIT action runs; one of the action's own leaves the status.
+// Pinned on bash 5.2, `>/dev/full` for the store that refuses the bytes.
+it.each<[string, string, string]>([
+  ["{ trap 'echo s$? >&2' EXIT; echo hi; } >f", '1 0', `${FULL}s1\n`],
+  ["{ trap 'exit 5' EXIT; echo hi; } >f", '5 0', FULL],
+  ["{ set -e; trap 'echo s$? >&2' EXIT; echo hi; false; } >f", '1 0', `${FULL}s1\n`],
+  ["{ trap 'echo bye' EXIT; } >f", '0 0', FULL],
+  ["{ trap 'echo bye' EXIT; echo hi; } >f", '1 0', FULL + FULL],
+  ["{ set -e; trap 'echo bye; exit 6' EXIT; } >f", '1 0', FULL],
+  ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; false; } >f 2>&1", '1 0', ''],
+  ["{ set -e; trap 'echo bye' EXIT; kill $BASHPID; sleep 1; } >f", '143 0', FULL],
+  ['{ exec printf hey; } >f', '1 0', FULL],
+  ["f() { trap 'echo s$? >&2' EXIT; echo hi; }; f >f", '1 0', `${FULL}s1\n`],
+  ["{ trap 'echo s$? >&2' EXIT; echo hi; } >&-", '1 0', `{${SHUT}s1\n`],
+  ["{ trap 'exit 5' EXIT; echo hi; } >&-", '5 0', `{${SHUT}`],
+  ["{ trap 'echo bye' EXIT; } >&-", '0 0', `{${SHUT}`],
+  ['{ exec echo hi; } >&-', '1 0', `echo${SHUT}`],
+])("an EXIT action finds how its command's writes ended: %s", async (line, out, err) => {
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS({ capacity: 2 }), `${line} | cat; echo "\${PIPESTATUS[*]}"`),
+  )
+  expect(outcome[0]?.slice(0, 2)).toEqual([`${out}\n`, err])
+})

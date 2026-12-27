@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
+
 from mirage.types import MountMode
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.sim.loop import run
@@ -20,8 +23,10 @@ from tests.sim.loop import run
 Line = tuple[str, str, int]
 
 
-async def _answers(lines: tuple[str, ...]) -> list[Line]:
-    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+async def _answers(
+    store: Callable[[], VFS], lines: tuple[str, ...]
+) -> list[Line]:
+    ws = Workspace({"/": store()}, mode=MountMode.WRITE)
     try:
         answers = []
         for line in lines:
@@ -34,11 +39,12 @@ async def _answers(lines: tuple[str, ...]) -> list[Line]:
         await ws.close()
 
 
-def shell_lines(*lines: str) -> list[Line]:
+def shell_lines(*lines: str, store: Callable[[], VFS] = RAMVFS) -> list[Line]:
     """What each line answers, its stdout, stderr and status, run one after
     the other on one session over a RAM mount, in virtual time.
 
     Args:
         lines (str): the lines.
+        store (Callable[[], VFS]): makes the store at ``/``.
     """
-    return run(_answers(lines))[0]
+    return run(_answers(store, lines))[0]

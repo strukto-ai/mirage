@@ -525,8 +525,7 @@ export class JobTable {
       throw error
     }
     job.process = process
-    this.sessionJobs(sessionId).set(job.id, job)
-    this.jobAdded(sessionId, job.id)
+    this.addJob(job)
     try {
       this.plane.started?.(job.record)
     } catch (error) {
@@ -570,7 +569,19 @@ export class JobTable {
     job.consoleName = name
     job.workspaceId = this.processes.workspaceId
     job.id = await this.insert(job.sessionId, job.id, listEntry(job.record, job.owner))
-    this.sessionJobs(job.sessionId).set(job.id, job)
+    this.addJob(job)
+  }
+
+  /**
+   * List a job here under its number. One this table still runs under that
+   * number, which another workspace disowned since the last `sync`, runs on
+   * unlisted, as after one.
+   */
+  private addJob(job: JobHandle): void {
+    const jobs = this.sessionJobs(job.sessionId)
+    const displaced = jobs.get(job.id)
+    if (displaced?.process != null && displaced.state === 'running') this.disowned.push(displaced)
+    jobs.set(job.id, job)
     this.jobAdded(job.sessionId, job.id)
   }
 

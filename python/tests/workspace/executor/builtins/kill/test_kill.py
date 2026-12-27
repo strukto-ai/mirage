@@ -21,6 +21,7 @@ import pytest
 from mirage.execution.job import JobTable
 from mirage.execution.process.config import ProcessPermissions
 from mirage.execution.process.types import ProcessState
+from mirage.execution.ram import RAMExecutionStore
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.types import RunResult
 from mirage.types import MountMode
@@ -128,6 +129,23 @@ async def test_kill_answers_for_a_job_still_listed():
         1,
         f"bash: kill: ({ended.pid}) - No such process\n".encode(),
     )
+
+
+# One another daemon runs is listed here too, but no signal reaches it.
+@pytest.mark.asyncio
+async def test_kill_refuses_a_running_job_of_another_daemon():
+    store = RAMExecutionStore()
+    owner, table = JobTable(store), JobTable(store)
+    job = await submit_pending(owner)
+    await table.sync()
+    [listed] = table.list_jobs()
+    _, io, _ = await handle_kill(table, ["kill", "%1"])
+    assert (io.exit_code, io.stderr) == (
+        1,
+        f"bash: kill: ({listed.pid}) - No such process\n".encode(),
+    )
+    assert job.signal is None
+    await owner.kill_all()
 
 
 # bash starts a job ignoring INT and QUIT, so kill -INT or -QUIT reaches

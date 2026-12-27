@@ -16,6 +16,7 @@ import asyncio
 import errno
 import logging
 from collections.abc import AsyncIterator
+from functools import partial
 from unittest.mock import AsyncMock
 
 import pytest
@@ -2101,3 +2102,58 @@ def test_an_exit_action_keeps_the_redirects_its_shell_was_forked_with(
 ):
     [(stdout, stderr, _)] = shell_lines(line)
     assert (stdout, stderr) == (out, "")
+
+
+FULL = "bash: line 1: f: Disk quota exceeded\n"
+CLOSED = ": write error: Bad file descriptor\n"
+
+
+# A write of the command's that failed is told of, and fails the command,
+# before its EXIT action runs; one of the action's own leaves the status.
+# Pinned on bash 5.2, `>/dev/full` for the store that refuses the bytes.
+@pytest.mark.parametrize(
+    ("line", "out", "err"),
+    [
+        ("{ trap 'echo s$? >&2' EXIT; echo hi; } >f", "1 0", f"{FULL}s1\n"),
+        ("{ trap 'exit 5' EXIT; echo hi; } >f", "5 0", FULL),
+        (
+            "{ set -e; trap 'echo s$? >&2' EXIT; echo hi; false; } >f",
+            "1 0",
+            f"{FULL}s1\n",
+        ),
+        ("{ trap 'echo bye' EXIT; } >f", "0 0", FULL),
+        ("{ trap 'echo bye' EXIT; echo hi; } >f", "1 0", FULL * 2),
+        ("{ set -e; trap 'echo bye; exit 6' EXIT; } >f", "1 0", FULL),
+        (
+            "{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; false; } "
+            ">f 2>&1",
+            "1 0",
+            "",
+        ),
+        (
+            "{ set -e; trap 'echo bye' EXIT; kill $BASHPID; sleep 1; } >f",
+            "143 0",
+            FULL,
+        ),
+        ("{ exec printf hey; } >f", "1 0", FULL),
+        (
+            "f() { trap 'echo s$? >&2' EXIT; echo hi; }; f >f",
+            "1 0",
+            f"{FULL}s1\n",
+        ),
+        (
+            "{ trap 'echo s$? >&2' EXIT; echo hi; } >&-",
+            "1 0",
+            f"{{{CLOSED}s1\n",
+        ),
+        ("{ trap 'exit 5' EXIT; echo hi; } >&-", "5 0", f"{{{CLOSED}"),
+        ("{ trap 'echo bye' EXIT; } >&-", "0 0", f"{{{CLOSED}"),
+        ("{ exec echo hi; } >&-", "1 0", f"echo{CLOSED}"),
+    ],
+)
+def test_an_exit_action_finds_how_its_commands_writes_ended(line, out, err):
+    [(stdout, stderr, _)] = shell_lines(
+        f'{line} | cat; echo "${{PIPESTATUS[*]}}"',
+        store=partial(RAMVFS, capacity=2),
+    )
+    assert (stdout, stderr) == (f"{out}\n", err)

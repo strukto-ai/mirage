@@ -414,9 +414,10 @@ class FileWriters:
         self._taken: set[int] = set()
         # Opened by the level and written by nothing since.
         self._fresh: set[int] = set()
-        # A file whose write failed: the rest of its bytes go nowhere, and
-        # its descriptor stands where its store stopped.
-        self._broken: set[int] = set()
+        # A file whose write failed, and how: the rest of its bytes go
+        # nowhere, each write failing again, and its descriptor stands
+        # where its store stopped.
+        self._broken: dict[int, Exception] = {}
         self._landed: dict[int, int] = {}
         self._streams: dict[int, ByteWriter] = {}
         self._turn = asyncio.Lock()
@@ -493,7 +494,10 @@ class FileWriters:
         async with self._turn:
             if key not in self._open:
                 return False
-            if not data or file.lost or key in self._broken:
+            if not data or file.lost:
+                return True
+            if key in self._broken:
+                self._failed(key, self._broken[key])
                 return True
             writer = self._streams.get(key)
             if writer is None:
@@ -517,6 +521,12 @@ class FileWriters:
             self._fresh.discard(id(file))
             await self._commit(id(file))
 
+    async def settle(self) -> None:
+        """Commit what went into each file, which goes on being written."""
+        async with self._turn:
+            for key in list(self._streams):
+                await self._commit(key)
+
     async def finish(self) -> None:
         """Commit what went into each file and let it go; a file the level
         opened stays with it once its write failed, so the rest of its
@@ -530,7 +540,7 @@ class FileWriters:
             finally:
                 for key in self._taken:
                     self._files[key].emit = None
-                self._open &= self._broken - self._taken
+                self._open &= self._broken.keys() - self._taken
                 self._taken.clear()
 
     async def keep(self) -> None:
@@ -644,7 +654,7 @@ class FileWriters:
         self._stand(key)
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
-        self._broken.add(key)
+        self._broken[key] = exc
         if self.failure is None:
             self.failure = self._files[key], exc
 

@@ -1073,6 +1073,23 @@ async function openOutput(
 }
 
 /**
+ * Tell of the write into a file that failed, once, where the redirect points
+ * stderr; whether one failed since the last call. Mirrors Python's
+ * _tell_failure.
+ */
+async function tellFailure(opened: Opened, recorder: PipeRecorder): Promise<boolean> {
+  if (recorder.files.failure === null) return false
+  const [failed, failure] = recorder.files.failure
+  recorder.files.failure = null
+  const [out, error] = await opened.failed(redirectFailure(failed.scope, failure), failed)
+  if (out !== null)
+    for await (const data of byteChunks(out)) await recorder.emit(Channel.STDOUT, data)
+  const diagnostic = await error.materializeStderr()
+  if (diagnostic.length > 0) await recorder.emit(Channel.STDERR, diagnostic)
+  return true
+}
+
+/**
  * Write what the command said to the files its operators opened and route
  * the rest; the stdout left for the caller and what still unwinds. Mirrors
  * Python's _land_output.
@@ -1092,15 +1109,7 @@ async function landOutput(
   let unwound = given
   let stdout: ByteSource | null = null
   route.recorder = new Recorder()
-  if (recorder.files.failure !== null) {
-    const [failed, failure] = recorder.files.failure
-    const [out, error] = await opened.failed(redirectFailure(failed.scope, failure), failed)
-    if (out !== null)
-      for await (const data of byteChunks(out)) await recorder.emit(Channel.STDOUT, data)
-    const diagnostic = await error.materializeStderr()
-    if (diagnostic.length > 0) await recorder.emit(Channel.STDERR, diagnostic)
-    io.exitCode = 1
-  }
+  if (await tellFailure(opened, recorder)) io.exitCode = 1
 
   let chunks: [Channel | Inherited, ByteSource][] = []
   try {
@@ -1423,7 +1432,19 @@ async function runRedirects(
   if (acts) reads = share(reads)
   const fd0 = fd0Binding(session)
   const under = { enclosing: recorder, reading, streamed }
+  // Whether a write failed since the last call, which is told of here: one
+  // into a file, once committed, or onto a closed stdout.
+  const writeFailed = async (): Promise<boolean> => {
+    await recorder.files.settle()
+    let failed = await tellFailure(opened, recorder)
+    if (command !== null && outputs.get(1) === CLOSED && recorder.drop(Channel.STDOUT)) {
+      await recorder.emit(Channel.STDERR, closedWriteLine(command, unwound))
+      failed = true
+    }
+    return failed
+  }
   const exitAction = async (status: number): Promise<number> => {
+    const fatal = session.fatalSignal
     const cleanup = await bindCaller({ ...currentCaller(), ...under }, () =>
       runExitTrap(
         executeFn,
@@ -1437,6 +1458,10 @@ async function runRedirects(
     if (cleanup === null) return status
     await pump(recorder, Channel.STDOUT, cleanup.stdout)
     await pump(recorder, Channel.STDERR, cleanup.stderr)
+    // A write of its own that fails leaves the status, unless `set -e` ends the
+    // shell there.
+    const failed = await writeFailed()
+    if (failed && fatal === null && session.shellOptions.errexit === true) return 1
     return cleanup.exitCode
   }
   try {
@@ -1460,7 +1485,10 @@ async function runRedirects(
               await beforeDrain(recorder, ran, outputs, files, name)
               const [, execIo] = await drained(recorder, ...ran)
               io = execIo
-              if (acts) io.exitCode = await exitAction(io.exitCode)
+              if (acts) {
+                if (await writeFailed()) io.exitCode = 1
+                io.exitCode = await exitAction(io.exitCode)
+              }
               await recorder.finishWriter()
             }),
         )
@@ -1513,6 +1541,7 @@ async function runRedirects(
         const diagnostic = await takeStderr(error)
         if (diagnostic.byteLength > 0) await recorder.emit(Channel.STDERR, diagnostic)
       }
+      if (acts && (await writeFailed())) io.exitCode = 1
       if (acts && error instanceof ExitSignal) {
         const status = await exitAction(error.containedCode)
         if (status !== error.containedCode) error.exitCode = error.containedCode = status
