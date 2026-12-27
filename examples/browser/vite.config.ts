@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 import { defineConfig, type ViteDevServer } from 'vite'
 import { handlePresign } from './scripts/presigner.ts'
-import { handleMongoProxy } from './scripts/mongo_proxy.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(here, '../../.env.development') })
@@ -51,7 +50,6 @@ export default defineConfig({
     __DROPBOX_CLIENT_ID__: JSON.stringify(process.env.DROPBOX_CLIENT_ID ?? ''),
     __BOX_CLIENT_ID__: JSON.stringify(process.env.BOX_CLIENT_ID ?? ''),
     __UPSTASH_REDIS_URL__: JSON.stringify(process.env.UPSTASH_REDIS_URL ?? ''),
-    __POSTGRES_DSN__: JSON.stringify(process.env.POSTGRES_DSN ?? ''),
   },
   server: {
     port: 5173,
@@ -69,8 +67,6 @@ export default defineConfig({
       external: ['imapflow', 'mailparser', 'nodemailer'],
       input: {
         main: resolve(here, 'index.html'),
-        mongodb: resolve(here, 'vfs/mongodb/mongodb.html'),
-        postgres: resolve(here, 'vfs/postgres/postgres.html'),
         redis: resolve(here, 'vfs/redis/redis.html'),
         pyodide: resolve(here, 'runtime/pyodide/pyodide.html'),
         gdrive_pkce: resolve(here, 'vfs/gdrive/gdrive_pkce.html'),
@@ -109,21 +105,6 @@ export default defineConfig({
           type: 'asset',
           fileName: 'pyodide-sw.js',
           source: readFileSync(pyodideServiceWorker),
-        })
-      },
-    },
-    {
-      name: 'mirage-mongo-proxy',
-      configureServer(server: ViteDevServer) {
-        server.middlewares.use((req, res, next) => {
-          handleMongoProxy(req, res)
-            .then((handled) => {
-              if (!handled) next()
-            })
-            .catch((err: unknown) => {
-              res.statusCode = 500
-              res.end(err instanceof Error ? err.message : String(err))
-            })
         })
       },
     },

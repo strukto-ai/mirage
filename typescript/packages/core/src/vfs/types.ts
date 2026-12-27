@@ -1,8 +1,7 @@
-import type { BackendClient } from '../core/api/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { CLI } from '../commands/cli/types.ts'
 import type { Command } from '../commands/config.ts'
-import type { FileStat, MetadataFields, PathSpec, SearchQuery } from '../types.ts'
+import type { FileStat, MetadataFields } from '../types.ts'
 
 /** The two registration forms a backend hands to a mount. */
 export type MountCommand = Command | CLI
@@ -78,28 +77,6 @@ export interface FileSearchControls {
   readonly handed?: Handed | undefined
 }
 
-/**
- * One `[path, record]` pair per hit: the hit's virtual path and the text
- * record the `search` CLI prints. null declines; [] means no results.
- */
-export type SearchOp<A extends BackendClient = BackendClient> = (
-  client: A,
-  path: PathSpec,
-  query: SearchQuery,
-) => Promise<[string, string][] | null>
-
-/** Batch callback that preserves ranking and limits across scopes. */
-export type SearchManyOp<A extends BackendClient = BackendClient> = (
-  client: A,
-  paths: PathSpec[],
-  query: SearchQuery,
-) => Promise<[string, string][] | null>
-
-/** Optional resource search, what the `search` CLI asks. */
-export interface SearchOps<A extends BackendClient = BackendClient> {
-  search: SearchOp<A>
-  searchMany: SearchManyOp<A>
-}
 /** The snapshot of a backend rebuilt from its redacted configuration. */
 export interface ConfigState<C> {
   type: string

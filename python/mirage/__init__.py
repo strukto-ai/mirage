@@ -107,7 +107,6 @@ if TYPE_CHECKING:
         ReadPolicy,
         ReadSpec,
         SearchMode,
-        SearchQuery,
         SearchSyntax,
         VFSName,
         WritePolicy,
@@ -195,7 +194,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FileType",
         "Limit",
         "PathSpec",
-        "SearchQuery",
         "VFSName",
     ),
     "mirage.policy": (
@@ -341,7 +339,6 @@ __all__ = [
     "VfsExplanation",
     "FileType",
     "FlagView",
-    "SearchQuery",
     "IOResult",
     "IndexCacheStore",
     "IndexConfig",

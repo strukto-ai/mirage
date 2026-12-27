@@ -73,7 +73,7 @@ export {
   VFSName,
   WritePolicy,
 } from './types.ts'
-export type { FileEntry, FileRead, FileSearchQuery, ReadSpec, SearchQuery } from './types.ts'
+export type { FileEntry, FileRead, FileSearchQuery, ReadSpec } from './types.ts'
 export { SearchMode, SearchSyntax } from './types.ts'
 export type { FileSearchControls, ReadDirOptions } from './vfs/types.ts'
 export { configureLogging } from './utils/log.ts'
@@ -84,7 +84,6 @@ export { VFS } from './vfs/base.ts'
 export { DevVFS } from './vfs/dev/dev.ts'
 export { OneDriveVFS } from './vfs/onedrive/onedrive.ts'
 export { OutlookVFS } from './vfs/outlook/outlook.ts'
-export { QdrantVFS } from './vfs/qdrant/qdrant.ts'
 export { MachineVFS } from './vfs/machine/machine.ts'
 export { RAMVFS } from './vfs/ram/ram.ts'
 export { secretStr } from './vfs/secrets.ts'

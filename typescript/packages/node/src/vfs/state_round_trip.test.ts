@@ -215,46 +215,21 @@ describe('S3-derived backends redact creds (GCS/OCI/R2)', () => {
   }
 })
 
-// The audit's ask: derive the table from the registry instead of hand-listing,
-// so a backend added later cannot quietly skip the contract. Before this,
-// taking a snapshot threw `VFS.getState is not a function` on any
-// postgres or mongodb mount — both registry-mountable. VFS's `{type}`
-// default now keeps that from throwing, but a config-backed VFS must
-// still carry its own: inheriting the bare default leaves no redaction marker,
-// so `vfsStateRequiresOverride` returns false and `buildMountArgs`
-// substitutes an empty RAMVFS, turning a live database mount into an
-// empty directory on load. That is what these cases pin. Twin of
-// tests/vfs/test_state_round_trip.py.
-describe('every registered VFS answers the state contract', () => {
-  // Minimal configs per backend; the registry validates on build, so these
-  // only need to be well-formed, not reachable. `secret` is stated outright
-  // rather than sniffed: postgres and mongodb bury the password inside a
-  // DSN, so no string-shape heuristic finds it.
+// Twin of tests/vfs/test_state_round_trip.py. Build through the registry to
+// exercise both a secret inside a URI and an absent optional credential.
+describe('registered VFS snapshot credentials', () => {
   const CASES: { name: string; config: Record<string, unknown>; secret: string | null }[] = [
     {
-      name: 'postgres',
-      config: { dsn: 'postgresql://u:PGSECRET@localhost:5432/db' },
-      secret: 'PGSECRET',
-    },
-    {
-      name: 'mongodb',
-      config: { uri: 'mongodb://u:MONGOSECRET@localhost:27017/db' },
+      name: 'gridfs',
+      config: { uri: 'mongodb://u:MONGOSECRET@localhost:27017/db', database: 'db' },
       secret: 'MONGOSECRET',
     },
-    // No credential at all: a keyless Qdrant.
-    // Masking the absent key would plant a marker for a snapshot that never
-    // held one, which is what Python's redactor avoids by skipping None.
-    { name: 'qdrant', config: { collection: 'c' }, secret: null },
-    {
-      name: 'qdrant',
-      config: { collection: 'c', api_key: 'QDRANTSECRET' },
-      secret: 'QDRANTSECRET',
-    },
+    { name: 'ssh', config: { host: 'example.com', username: 'me' }, secret: null },
   ]
 
   for (const { name, config, secret } of CASES) {
     const what = secret === null ? 'no credential' : 'the credential is masked'
-    it(`${name} (${what}): getState/loadState exist, and load demands a VFS`, async () => {
+    it(`${name} (${what}): snapshot masks only supplied credentials`, async () => {
       const vfs = await buildVfs(name, config)
       const state = (await Promise.resolve(vfs.getState())) as {
         type: string
@@ -275,13 +250,9 @@ describe('every registered VFS answers the state contract', () => {
         // absent rather than become `<REDACTED>` — Python's redactor skips
         // None, and a planted marker would claim a credential was dropped.
         expect(blob.includes('<REDACTED>')).toBe(false)
-        if ('apiKey' in (state.config ?? {})) expect(state.config?.apiKey).toBeNull()
+        expect(state.config?.password ?? null).toBeNull()
       }
-      // Either way the mount needs a live VFS, because TypeScript
-      // rebuilds none of these from state: without this, `buildMountArgs`
-      // hands back an empty RAMVFS and a live database mount loads as
-      // an empty directory.
-      expect(vfsStateRequiresOverride(state)).toBe(true)
+      expect(vfsStateRequiresOverride(state)).toBe(secret !== null)
 
       await Promise.resolve(vfs.loadState(state))
       await vfs.close()
@@ -289,26 +260,21 @@ describe('every registered VFS answers the state contract', () => {
   }
 })
 
-// The bug this contract closes, end to end. `snapshot/state.ts` cast every
-// mount's VFS to `{ getState }` and called it unconditionally, while
-// neither postgres nor mongodb implemented one — so taking a snapshot of a
-// database mount died with `VFS.getState is not a function`. (Python
-// spells the entry point `ws.save()`; TypeScript reaches the same
-// `toStateDict` through `copy()` and the snapshot api.)
-describe('snapshotting a database mount', () => {
-  it('reaches state for a postgres mount instead of throwing', async () => {
-    const vfs = await buildVfs('postgres', {
-      dsn: 'postgresql://u:PGSECRET@localhost:5432/db',
+describe('snapshotting a GridFS mount', () => {
+  it('requires a fresh VFS to load the redacted snapshot', async () => {
+    const vfs = await buildVfs('gridfs', {
+      uri: 'mongodb://u:MONGOSECRET@localhost:27017/db',
+      database: 'db',
     })
-    const ws = new Workspace({ '/pg': vfs }, { mode: MountMode.READ })
+    const ws = new Workspace({ '/files': vfs }, { mode: MountMode.READ })
     const state = await toStateDict(ws)
 
-    const mount = state.mounts.find((m) => m.prefix === '/pg/')
+    const mount = state.mounts.find((m) => m.prefix === '/files/')
     expect(mount).toBeDefined()
-    expect(mount?.vfs_class).toBe('postgres')
+    expect(mount?.vfs_class).toBe('gridfs')
     // Redacted, so loading this snapshot demands a fresh config rather than
     // quietly substituting an empty RAMVFS for a live database.
-    expect(JSON.stringify(state).includes('PGSECRET')).toBe(false)
+    expect(JSON.stringify(state).includes('MONGOSECRET')).toBe(false)
     expect(vfsStateRequiresOverride(mount?.vfs_state)).toBe(true)
     await ws.close()
   })

@@ -34,9 +34,8 @@ Native and network-heavy libraries are optional peers. Install one only when you
 | --- | --- | --- |
 | FUSE | `@zkochan/fuse-native@^0.1.0` | Mounting a workspace as an OS filesystem; see the [FUSE setup](/typescript/setup/fuse). |
 | Redis | `redis@^5.0.0` | `RedisVFS`, the Redis file and index cache stores, and the Redis session store. |
-| Postgres | `pg@^8.13.0` | `PostgresVFS`. |
-| MongoDB | `mongodb@^7.8.0` | `MongoDBVFS` and `GridFSVFS`. |
-| Qdrant | `@qdrant/js-client-rest@^1.18.0` | `QdrantVFS`. |
+| Postgres | `pg@^8.13.0` | `PostgresSqlDriver` for SQL storage. |
+| GridFS | `mongodb@^7.8.0` | `GridFSVFS`. |
 | SSH | `ssh2@^1.16.0` | `SSHVFS`, the `ssh` machine, `mountType` `ssh` and `both`, and the SFTP mount. |
 | Email | `imapflow@^2.10.0`, `mailparser@^3.12.4`, `nodemailer@^10.1.4` | `EmailVFS` (IMAP read, MIME parsing) and sending mail with `himalaya` (SMTP). |
 | OpenDAL | `opendal@^0.49.4` | `HfBucketsVFS` and `NextcloudVFS`. |
@@ -87,7 +86,7 @@ All subpaths share canonical class identity (`===`) with the root imports. Note 
     A workspace, a shell line and its result, in a few lines.
   </Card>
   <Card title="Virtualize data storage" icon="database" href="/typescript/vfs/index">
-    S3, Slack, Google Drive, Postgres and 50+ more, as files.
+    Read files from S3, Slack, Google Drive, Redis and other sources.
   </Card>
   <Card title="Mount as a folder" icon="hard-drive" href="/typescript/setup/fuse">
     Expose mounts to other programs through FUSE.

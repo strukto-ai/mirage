@@ -48,7 +48,6 @@ BUILTIN_CLI_SPECS: dict[str, str] = {
     "officecli": "mirage.commands.cli.builtin.office:OFFICECLI",
     "pdfinfo": "mirage.commands.cli.builtin.pdf:PDFINFO",
     "pdftotext": "mirage.commands.cli.builtin.pdf:PDFTOTEXT",
-    "search": "mirage.commands.cli.builtin.search:SEARCH",
     "slack": "mirage.commands.cli.builtin.slack:SLACK",
     "trello": "mirage.commands.cli.builtin.trello:TRELLO",
     "tvly": "mirage.commands.cli.builtin.tvly:TVLY",

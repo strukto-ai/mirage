@@ -22,7 +22,7 @@ import { readdir as ramReaddir } from '../core/ram/fs/readdir.ts'
 import { stat as ramStat } from '../core/ram/fs/stat.ts'
 import { write } from '../core/ram/fs/write.ts'
 import { eacces } from '../errors/fs.ts'
-import { type FileStat, MountMode, PathSpec, type SearchQuery } from '../types.ts'
+import { type FileStat, MountMode, PathSpec } from '../types.ts'
 import { sliceWindow } from '../utils/ranges.ts'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
@@ -96,12 +96,6 @@ class Yielding extends Minimal {
   ): AsyncIterable<Uint8Array> {
     const data = sliceWindow(await ramRead(this.client, path), offset, size)
     for (let at = 0; at < data.byteLength; at += 2) yield data.subarray(at, at + 2)
-  }
-}
-
-class Searchable extends Minimal {
-  override search(): Promise<[string, string][] | null> {
-    return Promise.resolve(null)
   }
 }
 
@@ -240,7 +234,7 @@ describe('a plug-in VFS', () => {
 
 it('propagates a search failure without falling back to reads', async () => {
   const client = await makeClient()
-  const vfs = new Searchable({ name: 'custom', client })
+  const vfs = new Minimal({ name: 'custom', client })
   const files = vi.spyOn(vfs, 'filesContaining').mockRejectedValue(eacces(PATH.virtual))
   const read = vi.spyOn(vfs, 'read')
   const ws = new Workspace({ '/nested/data': vfs })
@@ -249,36 +243,6 @@ it('propagates a search failure without falling back to reads', async () => {
     expect(result.exitCode).not.toBe(0)
     expect(files).toHaveBeenCalledOnce()
     expect(read).not.toHaveBeenCalled()
-  } finally {
-    await ws.close()
-  }
-})
-
-it('passes resource options through, and grep and rg never ask the search', async () => {
-  const client = await makeClient()
-  const vfs = new Searchable({ name: 'custom', client })
-  const search = vi
-    .spyOn(vfs, 'search')
-    .mockResolvedValue([[`${PATH.virtual}/42`, 'deployment 42']])
-  const query: SearchQuery = {
-    query: 'recent deployments',
-    options: { limit: 20, filters: { project: 'backend' } },
-  }
-  const ws = new Workspace({ '/nested/data': vfs })
-  try {
-    expect(await ws.dispatch('search', PATH.virtual, [query])).toEqual([
-      [`${PATH.virtual}/42`, 'deployment 42'],
-    ])
-    const [asked, options] = (search.mock.calls[0] ?? []) as unknown[]
-    expect(asked).toMatchObject({ virtual: PATH.virtual, vfsPath: 'a.txt' })
-    expect(options).toEqual(query)
-    search.mockClear()
-    for (const command of ['grep', 'rg']) {
-      const result = await ws.shell(`${command} hello ${PATH.virtual}`)
-      expect(result.exitCode).toBe(0)
-      expect(stdoutStr(result)).toBe('hello\n')
-    }
-    expect(search).not.toHaveBeenCalled()
   } finally {
     await ws.close()
   }

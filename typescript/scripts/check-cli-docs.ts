@@ -23,7 +23,6 @@ const DOCS = new URL('../../docs/typescript/cli/', import.meta.url)
 const SNIPPETS = new URL('../../docs/snippets/cli/', import.meta.url)
 const START = '{/* BEGIN GENERATED CLI COMMANDS */}'
 const END = '{/* END GENERATED CLI COMMANDS */}'
-const UNLISTED = new Set(['search'])
 
 function commands(node: Node.CommandSpec, parents: readonly string[] = []): string[] {
   const path = [...parents, node.name]
@@ -35,7 +34,7 @@ function commands(node: Node.CommandSpec, parents: readonly string[] = []): stri
 
 // Compatibility exports can point to the same installed command tree.
 const specs = [...new Set(Object.values(Node))].filter(
-  (value): value is Node.CLI => value instanceof Node.CLI && !UNLISTED.has(value.spec.name),
+  (value): value is Node.CLI => value instanceof Node.CLI,
 )
 assert.ok(specs.length > 0, 'No bundled CLI specs were loaded')
 const pages = readdirSync(DOCS)

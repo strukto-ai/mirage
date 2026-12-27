@@ -143,7 +143,6 @@ BUILT_INS = {
     "rename": (Effect.RENAME, Target.ANY, False, True),
     "rm_r": (Effect.REMOVE, Target.DIR, False, True),
     "rmdir": (Effect.REMOVE, Target.DIR, False),
-    "search": (Effect.READ, Target.ANY, False, True),
     "setattr": (Effect.ATTR, Target.ANY, False),
     "stat": (Effect.METADATA, Target.ANY, False),
     "truncate": (Effect.WRITE, Target.FILE, True),

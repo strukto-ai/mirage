@@ -215,18 +215,10 @@ export function matchScope(
  * means. Hidden segments classify as invalid, which every consumer turns
  * into ENOENT. Scopes are matched in declaration order.
  *
- * Postgres's table, classified level by level:
- *
- *     path                             kind         slots
- *     /                                root         {}
- *     /public                          schema       {schema}
- *     /public/tables                   kind         {schema, kind}
- *     /public/tables/books             entity       {schema, kind, entity}
- *     /public/tables/books/rows.jsonl  entity_rows  {schema, kind, entity}
- *
- * `kind` names the level a path landed on; the slots identify the branch
- * taken at each dynamic level above it. Literal levels (`rows.jsonl`)
- * contribute no slot, and one dynamic level can contribute two (`idKey`).
+ * In Langfuse, `/datasets/books/runs/test.jsonl` matches the `dataset_run`
+ * scope. The `dataset_name` and `run_name` slots hold `books` and `test`.
+ * The literal `datasets` and `runs` segments contribute no slots. A composite
+ * segment can fill two slots when its scope sets `idKey`.
  */
 export function makeDetectScope(scopes: readonly Scope[]): DetectFn {
   for (const scope of scopes) variadicSlot(scope.segments)

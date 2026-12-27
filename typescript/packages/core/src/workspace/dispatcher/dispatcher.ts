@@ -162,7 +162,6 @@ import {
   MountMode,
   PathSpec,
   ReadPolicy,
-  type SearchQuery,
   Target,
   type VfsCall,
   VFSName,
@@ -280,9 +279,8 @@ async function isDirectory(mount: MountEntry, path: PathSpec): Promise<boolean> 
  * A one-call read's answer without the entries the session hides: what the
  * walk the read stands in for would see, since every call it makes reads a
  * hidden path as absent. A `read_tree` answer keeps the entries left visible,
- * keyed below `path`; `files_containing` keeps the files left visible;
- * `search` keeps the hits whose path is visible. Mirrors Python's
- * `_visible_answer`.
+ * keyed below `path`, and `files_containing` keeps the visible files.
+ * Mirrors Python's `_visible_answer`.
  */
 function visibleAnswer(
   name: string,
@@ -296,10 +294,7 @@ function visibleAnswer(
       [...(result as Map<string, FileStat>)].filter(([key]) => pathVisible(vis, `${base}/${key}`)),
     )
   }
-  if (name === 'files_containing') {
-    return (result as PathSpec[]).filter((hit) => pathVisible(vis, hit.virtual))
-  }
-  return (result as [string, string][]).filter(([hit]) => pathVisible(vis, hit))
+  return (result as PathSpec[]).filter((hit) => pathVisible(vis, hit.virtual))
 }
 
 /**
@@ -1585,21 +1580,6 @@ export class Dispatcher {
       kwargs = { ...kwargs }
       delete kwargs.prune
     }
-    const { scopes, ...searched } = (kwargs ?? {}) as { scopes?: PathSpec[] }
-    if (name === 'search' && scopes !== undefined) {
-      kwargs = searched
-      if (scopes.length > 0) {
-        const hits = await this.searchTogether(
-          [path, ...scopes],
-          args,
-          searched,
-          report,
-          issuer,
-          caller,
-        )
-        return [hits, new IOResult()]
-      }
-    }
     await this.prepare()
     // With no walk guard on any mount, no path reaches one to ask.
     if (
@@ -1788,8 +1768,7 @@ export class Dispatcher {
       if (across === null) await this.refuseCrossMount(call, owner)
       if (await this.declines(call)) {
         if (across !== null) throw exdev(call.path)
-        if (name === 'search' || name === 'files_containing' || grouped)
-          return [null, new IOResult()]
+        if (name === 'files_containing' || grouped) return [null, new IOResult()]
         throw walkDeclined(owner.vfs.name, name, call.path)
       }
       const mark = declared(owner.vfs.constructor, name) ?? CALLS.get(name) ?? null
@@ -2919,85 +2898,6 @@ export class Dispatcher {
   private async held(call: Call, mount: MountEntry | null): Promise<boolean> {
     const manager = mount?.cacheManager ?? null
     return manager !== null && (await manager.isCached(call.path))
-  }
-
-  /**
-   * Rank several scopes as one query, as a store's `searchMany` does. One
-   * call answers for them all where one mount serves every scope and its VFS
-   * ranks a batch, past the same checks each scope's own search meets: each
-   * is walked and followed, a path rule or a coded preVfs policy reaching
-   * below any of them declines the batch (null), and every hit the session
-   * hides is dropped. Otherwise, and while a postVfs policy speaks for the
-   * session (it judges each scope's answer on its own), each scope is
-   * searched on its own and the hits joined in scope order. Mirrors Python's
-   * Dispatcher._search_together.
-   */
-  private async searchTogether(
-    scopes: readonly PathSpec[],
-    args: readonly unknown[] | undefined,
-    kwargs: Record<string, unknown>,
-    report: OpReport | undefined,
-    issuer: symbol | undefined,
-    caller: Caller | undefined,
-  ): Promise<[string, string][] | null> {
-    await this.prepare()
-    const gate = this.caller?.ruleGate ?? null
-    const calls: Call[] = []
-    for (const typed of scopes) {
-      const call = await this.walk(
-        'search',
-        typed,
-        args,
-        { ...kwargs },
-        gate,
-        report,
-        issuer,
-        caller,
-      )
-      this.follow(call)
-      calls.push(call)
-    }
-    const first = calls[0]
-    const owner = first === undefined ? null : this.namespace.tryMountFor(first.path.virtual)
-    if (
-      first === undefined ||
-      owner === null ||
-      !owner.vfs.supports('searchMany') ||
-      calls.some((call) => this.namespace.tryMountFor(call.path.virtual) !== owner) ||
-      calls.some((call) => (call.caller?.stage?.under(call.path.virtual).length ?? 0) > 0) ||
-      (await this.policies.wantsFor('postVfs', this.sessionId()))
-    ) {
-      const hits: [string, string][] = []
-      for (const typed of scopes) {
-        const [answer] = await this.dispatchAdmitted(
-          'search',
-          typed,
-          args,
-          issuer === undefined ? kwargs : { ...kwargs, issuer },
-          report,
-        )
-        if (answer === null) return null
-        for (const item of answer as [string, string][]) hits.push(item)
-      }
-      return hits
-    }
-    for (const call of calls) {
-      if (await this.declines(call)) return null
-    }
-    const mark = declared(owner.vfs.constructor, 'search') ?? CALLS.get('search') ?? null
-    if (mark === null) throw enotsup(owner.vfs.name, 'search', first.path)
-    const boundary = this.boundary(owner)
-    for (const call of calls) await this.admit(call, boundary, mark)
-    await owner.ensureReady()
-    const result = await owner.searchMany(
-      calls.map((call) => call.path.virtual),
-      args?.[0] as SearchQuery,
-    )
-    served(report, result)
-    const visible = result === null ? null : result.filter(([hit]) => pathVisible(first.vis, hit))
-    return (await boundary.complete(mark, first.path, false, visible, issuer)) as
-      | [string, string][]
-      | null
   }
 
   /**
@@ -4678,9 +4578,8 @@ export class Dispatcher {
         this.withLinks(call.path, result as Map<string, FileStat>, call.vis),
       )
     }
-    // A tree read keys its entries below the path; a search names each hit
-    // itself, and a store can rank a hit from outside the scope (a whole
-    // table, a filter it ignores), so every hit is checked.
+    // A tree read keys its entries below the path. files_containing names
+    // each hit by its own path, so check every hit.
     if (
       HIDE_FILTERED_OPS.has(call.name) &&
       call.name !== 'search_files' &&
@@ -6312,17 +6211,11 @@ export class Dispatcher {
    * Four channels, asked in the order of what they prove. The namespace
    * goes first: a link, and a directory that exists only because a
    * mount or a link sits below it, are structure no backend can see,
-   * and a mount root is the deployment's own configuration. Then the
-   * backend's row, which settles a file. A directory row settles
-   * nothing, because an API tree synthesizes its directories: a
-   * postgres schema lists `tables/` and `views/` before anything has
-   * asked whether that schema is there, and a grouping mount stats
-   * every path under a live collection as a directory. So a directory
-   * is proven the way the hierarchy kit itself proves one, by appearing
-   * in its parent's listing, which is also the only way a prefix store
-   * can answer for a directory that is nothing but a set of keys.
-   * Cannot reuse `resolvePathStat`: that dispatches, and the dispatcher is
-   * what dispatch is inside of.
+   * and a mount root is the deployment's own configuration. The backend's
+   * stat can prove a file exists. An API can synthesize a directory for any
+   * matching path, so check for the name in its parent's listing. A prefix
+   * store can also prove a directory this way even if it holds only keys
+   * below it. Calling `resolvePathStat` here would reenter the dispatcher.
    *
    * The parent's listing comes back beside the answer, null when no probe
    * reached it or it gave none, because a listing with entries in it also

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { Buffer } from 'buffer'
 import type { ImapFlow, MailboxLockObject } from 'imapflow'
 import type { EmailClient } from './client.ts'
 import { parseRfc822, parseWithPayloads } from './_parse.ts'

@@ -32,11 +32,10 @@ storage, machine or agent SDK you use, with `uv add "mirage-ai[<extra>]"`:
 | SSH | `ssh` | `SSHVFS` and the `ssh` machine. |
 | OpenDAL | `nextcloud`, `hf-buckets` | `NextcloudVFS` and `HfBucketsVFS`. |
 | FUSE | `fuse` | Mounting a workspace as an OS filesystem; see the [FUSE setup](/python/setup/fuse). |
-| MongoDB | `mongodb`, `gridfs` | `MongoDBVFS` and `GridFSVFS`. |
-| Postgres | `postgres` | `PostgresVFS`. |
+| GridFS | `gridfs` | `GridFSVFS`. |
+| Postgres | `postgres` | `PostgresSqlDriver` for SQL storage. |
 | Redis | `redis` | `RedisVFS`, the Redis file and index cache stores, and the Redis session store. |
 | Email | `email` | Sending mail with `himalaya` (SMTP). |
-| Qdrant | `qdrant` | `QdrantVFS`. |
 | Langfuse | `langfuse` | `LangfuseVFS`. |
 | Code search | `ast-grep` | Search, scan and rewrite workspace files with [ast-grep](/python/cli/ast-grep). |
 | Runtimes | `monty`, `wasi`, `quickjs` | The [Monty](/python/runtime/monty), [WASI](/python/runtime/wasi) and [QuickJS](/python/runtime/quickjs) runtimes. |
@@ -46,7 +45,7 @@ storage, machine or agent SDK you use, with `uv add "mirage-ai[<extra>]"`:
 | dotenv | `dotenv` | The `dotenv` secret source. |
 | Agent SDKs | `claude-agent-sdk`, `claude-managed-agents`, `openai`, `agno`, `deepagents`, `pydantic-ai` | The adapters on the [agents pages](/python/agents/index). |
 | Bundle | `all` | Every extra above except `ast-grep`, `monty`, `wasi`, `quickjs`. |
-| Bundle | `sandbox` | The extras `s3`, `r2`, `gcs`, `oci`, `ssh`, `nextcloud`, `hf-buckets`, `fuse`, `mongodb`, `gridfs`, `postgres`, `redis`, `email`, `langfuse`, `qdrant`. |
+| Bundle | `sandbox` | The extras `s3`, `r2`, `gcs`, `oci`, `ssh`, `nextcloud`, `hf-buckets`, `fuse`, `gridfs`, `postgres`, `redis`, `email`, `langfuse`. |
 {/* generated: extras optional end */}
 
 A VFS that talks HTTP, such as Slack, Notion or Hugging Face Datasets, needs no
@@ -82,7 +81,7 @@ uv sync --all-extras
     A workspace, a shell line and its result, in a few lines.
   </Card>
   <Card title="Virtualize data storage" icon="database" href="/python/vfs/index">
-    S3, Slack, Google Drive, Postgres and 50+ more, as files.
+    Read files from S3, Slack, Google Drive, Redis and other sources.
   </Card>
   <Card title="Mount as a folder" icon="hard-drive" href="/python/setup/fuse">
     Expose mounts to other programs through FUSE.

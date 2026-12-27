@@ -64,7 +64,6 @@ jobs:
       battery: ${{ steps.filter.outputs.battery || steps.tested.outputs.battery }}
       hosting: ${{ steps.filter.outputs.hosting || steps.tested.outputs.hosting }}
       cloudflare: ${{ steps.filter.outputs.cloudflare || steps.tested.outputs.cloudflare }}
-      database: ${{ steps.filter.outputs.database || steps.tested.outputs.database }}
       fuse: ${{ steps.filter.outputs.fuse || steps.tested.outputs.fuse }}
       observability: ${{ steps.filter.outputs.observability || steps.tested.outputs.observability }}
       runtime: ${{ steps.filter.outputs.runtime || steps.tested.outputs.runtime }}
@@ -275,38 +274,6 @@ jobs:
               - '!integ/tools/{code_mode,functions,mcp_stdio,script,sources}/**'
               - '!integ/cross.sh'
               - '!integ/server/monty_remote/**'
-            database:
-              - 'integ/vfs/mongodb/**'
-              - 'integ/vfs/postgres/**'
-              - 'integ/targets.json'
-              - 'integ/runners/**'
-              - 'python/mirage/core/mongodb/**'
-              - 'python/mirage/vfs/mongodb/**'
-              # Includes normalize.py, shared by PostgreSQL reads and search.
-              - 'python/mirage/core/postgres/**'
-              - 'python/mirage/vfs/postgres/**'
-              - 'integ/vfs/qdrant/**'
-              # Shared query shapes in core/qdrant/types.py are backend inputs too.
-              - 'python/mirage/core/qdrant/**'
-              - 'python/mirage/vfs/qdrant/**'
-              - 'python/mirage/core/vector/**'
-              - 'python/mirage/commands/cli/builtin/search/**'
-              - 'python/mirage/commands/cli/git_*.json'
-              - 'python/mirage/runtime/js/quickjs/shim.js'
-              - 'python/mirage/runtime/js/quickjs/functions.js'
-              - 'python/mirage/runtime/js/quickjs/modules.js'
-              - 'typescript/**'
-              - 'rust/**'
-              - '.github/workflows/test_integ.yml'
-              - '.github/actions/setup-node-pnpm/action.yml'
-              - '.github/actions/setup-uv/action.yml'
-              - '.github/actions/setup-rust/action.yml'
-              - '.github/actions/integ-battery-setup/action.yml'
-              - '!typescript/**/README.md'
-              - '!typescript/scripts/**'
-              - '!rust/**/README.md'
-              - '!typescript/**/*.test.ts'
-              - '!typescript/packages/{server,cli,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
             observability:
               - 'integ/server/langfuse_compose.yml'
               - 'integ/server/langfuse_seed.py'
@@ -410,7 +377,7 @@ jobs:
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,gcs}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
-              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. Otherwise the same jobs run the focused contract
             # when the shared battery is required.
@@ -550,7 +517,7 @@ jobs:
   # mirage._rs that pull requests restore from main's cache.
   typescript-build:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.cloudflare == 'true' || needs.changes.outputs.database == 'true' || needs.changes.outputs.fuse == 'true' || needs.changes.outputs.observability == 'true' || needs.changes.outputs.runtime == 'true' || needs.changes.outputs.shared_full == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.cloudflare == 'true' || needs.changes.outputs.fuse == 'true' || needs.changes.outputs.observability == 'true' || needs.changes.outputs.runtime == 'true' || needs.changes.outputs.shared_full == 'true') }}
     name: TypeScript build bootstrap
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -616,39 +583,13 @@ jobs:
   # The python-host scenarios (metadata, find arg errors, cross
   # mounts, root switching, lifecycle and policy) ride along on the same
   # Redis: they took a minute of a runner that spent another on setup.
-  #
-  # The database battery rides along for the same reason: its job spent two
-  # minutes on setup for half a minute of cases on the two hosts. It runs
-  # last, against the postgres, qdrant and mongodb fleet both hosts
-  # share, and its settings stay on its own steps, so nothing before it sees
-  # them. Either filter runs the entire job, so a green record of either
-  # on the merged tree covers both.
   integ-hosting:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.hosting != 'tested' && needs.changes.outputs.database != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.database == 'true') }}
-    name: integ-hosting, integ-interrupt and integ-database
+    if: ${{ !cancelled() && needs.changes.outputs.hosting != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true') }}
+    name: integ-hosting and integ-interrupt
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
-      postgres:
-        image: mirror.gcr.io/library/postgres:16
-        env:
-          POSTGRES_USER: mirage
-          POSTGRES_PASSWORD: mirage
-          POSTGRES_DB: mirage_integ
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-start-period 60s
-          --health-start-interval 1s
-          --health-timeout 5s
-          --health-retries 10
-      qdrant:
-        image: mirror.gcr.io/qdrant/qdrant:v1.19.0
-        ports:
-          - 6333:6333
       redis:
         image: mirror.gcr.io/library/redis:7
         ports:
@@ -670,38 +611,6 @@ jobs:
       AWS_SECRET_ACCESS_KEY: minio123
     steps:
       - uses: actions/checkout@v7
-
-      # Initialize MongoDB alongside the services, before dependency installs.
-      # Its replica-set command cannot be expressed by a services block.
-      # Wait for its socket before mongosh creates files under /data/db,
-      # which would race the entrypoint's chown and abort container startup.
-      - name: Start MongoDB replica set
-        run: |
-          trap 'docker inspect mongo; docker logs --tail 100 mongo' ERR
-          # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-          docker run -d --name mongo -p 27017:27017 mirror.gcr.io/library/mongo:7.0 \
-            mongod --replSet rs0 --bind_ip_all
-          for i in $(seq 1 60); do
-            if docker exec mongo bash -c 'true > /dev/tcp/127.0.0.1/27017' >/dev/null 2>&1; then
-              break
-            fi
-            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
-            sleep 1
-          done
-          docker exec mongo mongosh --quiet \
-            --eval 'if (!db.runCommand({ping:1}).ok) quit(1)'
-          docker exec mongo mongosh --quiet --eval \
-            "if (!rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok) quit(1)"
-          for i in $(seq 1 60); do
-            if docker exec mongo mongosh --quiet \
-                --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; then
-              exit 0
-            fi
-            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
-            sleep 1
-          done
-          echo "MongoDB replica set did not become primary" >&2
-          false
 
       - uses: actions/setup-python@v7
         with:
@@ -786,46 +695,6 @@ jobs:
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: ./python/.venv/bin/python integ/lifecycle/run.py integ/policy/cases.json
-
-      - name: Wait for Qdrant
-        if: ${{ !cancelled() }}
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:6333/readyz && exit 0
-            sleep 1
-          done
-          echo "Qdrant did not become healthy" >&2
-          exit 1
-
-      # One fleet for both hosts: the postgres, qdrant and mongodb
-      # services are the expensive part and were being started twice, once
-      # for the python battery and once for the typescript one. The
-      # typescript step runs even when the python one fails so a
-      # single-language regression still reports both languages.
-      - name: Run database battery (python host)
-        if: ${{ !cancelled() }}
-        env:
-          MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
-          POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
-          QDRANT_HOST: localhost
-          QDRANT_PORT: "6333"
-        run: >-
-          ./python/.venv/bin/python integ/runners/python/main.py
-          --target mongodb --target postgres --target qdrant
-          --strict
-
-      - name: Run database battery (typescript host)
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        env:
-          MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
-          POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
-          QDRANT_HOST: localhost
-          QDRANT_PORT: "6333"
-        run: >-
-          pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts
-          --target mongodb --target postgres --target qdrant
-          --strict
 
   integ-cloudflare:
     needs: [changes, typescript-build]
@@ -1220,7 +1089,7 @@ jobs:
           ./python/.venv/bin/python integ/runners/tools/shard.py
           --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host python --facet core --facet http
-          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/python"
           -- ./python/.venv/bin/python integ/runners/python/main.py --suite shared --strict
@@ -1301,7 +1170,7 @@ jobs:
           ../python/.venv/bin/python runners/tools/shard.py
           --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host typescript --facet core --facet http
-          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/typescript"
           -- pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --suite shared --strict
@@ -1346,7 +1215,7 @@ jobs:
         run: >-
           python3 integ/runners/parity.py --from emit --suite shared
           --require-facet core --require-facet http
-          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           ram disk disk-host-links disk-git-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
 
@@ -1975,24 +1844,8 @@ jobs:
           --health-start-interval 1s
           --health-timeout 5s
           --health-retries 5
-      mongodb:
-        # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-        # Only the last leg takes the one suite that mounts MongoDB, so only it
-        # starts the service; an empty image skips it on the other legs,
-        # and the resolver below refuses a MongoDB suite on any other leg.
-        image: ${{ matrix.leg == 'j' && 'mirror.gcr.io/library/mongo:7.0' || '' }}
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
-          --health-interval 10s
-          --health-start-period 60s
-          --health-start-interval 1s
-          --health-timeout 5s
-          --health-retries 10
     env:
       REDIS_URL: redis://localhost:6379/0
-      MONGODB_URI: mongodb://localhost:27017
       S3_ENDPOINT: http://localhost:9000
       AWS_ACCESS_KEY_ID: minio
       AWS_SECRET_ACCESS_KEY: minio123
@@ -2014,7 +1867,7 @@ jobs:
       # Every leg keeps the complete SDK and CLI matrices for its suites.
       # Balance legs by measured suite time. Recheck several runs before
       # moving a suite, since contention can shift a leg's time by minutes.
-      # Leg j takes every unclaimed suite and is the only one with MongoDB.
+      # Leg j takes every unclaimed suite.
       LEG_A_SUITES: "config open/x path/symlink policy/shortcuts program/output workspace write/fd"
       LEG_B_SUITES: "dir/walk path/rename path/xattr policy/limits pyodide/streams wasi write/parallel"
       LEG_C_SUITES: "host open/mode open/r path/stat policy/indexed policy/sync program/argv program/input write/write write/writev"
@@ -2055,7 +1908,6 @@ jobs:
           wasi_suites=()
           box_suites=()
           ssh_suites=()
-          mongo_suites=()
           relay_suites=()
           while IFS= read -r f; do
             n="${f#integ/runtime/}"
@@ -2095,9 +1947,6 @@ jobs:
             # The ssh backend mounts the ssh runtime's box over SFTP.
             if [[ " $backends " == *" ssh "* ]]; then
               ssh_suites+=("$n")
-            fi
-            if jq -e 'any(.cases[]?; any((.world.mounts // {})[]; .vfs == "mongodb"))' "$f" >/dev/null; then
-              mongo_suites+=("$n")
             fi
           done < <(find integ/runtime integ/tools/code_mode integ/tools/functions integ/tools/mcp_stdio integ/tools/script -name '*.json' | sort)
           all=$(printf '%s\n' "${names[@]}" | sort -u)
@@ -2154,12 +2003,6 @@ jobs:
           # resolved list rather than the leg letter, so moving a folder
           # across moves its service with it.
           in_leg() { grep -qx "$1" <<<"$suites"; }
-          for s in "${mongo_suites[@]}"; do
-            if in_leg "$s" && [ "$LEG" != j ]; then
-              echo "$s mounts MongoDB, which only leg j starts" >&2
-              exit 1
-            fi
-          done
           for s in "${wasi_suites[@]}"; do
             if in_leg "$s"; then echo "NEEDS_WASI=1" >> "$GITHUB_ENV"; break; fi
           done
@@ -2385,7 +2228,7 @@ jobs:
           echo "MIRAGE_INTEG_BOX_MOUNTS=1" >> "$GITHUB_ENV"
 
       # Keep both JSON hosts busy behind the CLI battery. The driver waits
-      # for both, then runs suites that share database or sandbox mount state.
+      # for both, then runs the shared sandbox mount suite one host at a time.
       - name: Start every runtime through the JSON suites (background)
         run: bash integ/runtime/parallel.sh start
 

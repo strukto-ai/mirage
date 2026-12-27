@@ -17,7 +17,7 @@ import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.t
 import { enoent } from '../../../errors/fs.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { ExtraFn, Guard } from './readdir.ts'
+import type { ExtraFn } from './readdir.ts'
 import { ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 
 export type StatHook<A extends BackendClient> = (
@@ -77,18 +77,14 @@ export function entryStat(idField: string, kind?: FileType | ContentType): RowFn
 /**
  * Build a hierarchy stat: the listed row, or a shape the kind holds.
  *
- * A path its parent's listing names answers with that row, which the mount
- * hands in (`entry`). A kind whose existence the API answers directly has a
- * guard instead, and one that exists by construction (the top-level
- * directories) needs no proof; both answer the shape their scope gives them.
- * An override replaces the whole answer for a kind with a bespoke stat,
- * handed what is at the path and at its parent. Mirrors `make_stat` in
- * `mirage/core/hierarchy/fs/stat.py`.
+ * Return the row from the parent listing when available. A scope that
+ * exists by construction can answer from its shape alone. An override
+ * can supply a custom stat using the path and its parent. Mirrors
+ * `make_stat` in `mirage/core/hierarchy/fs/stat.py`.
  */
 export function makeStat<A extends BackendClient>(
   detect: DetectFn,
   options: {
-    guards?: Readonly<Record<string, Guard<A>>>
     extras?: Readonly<Record<string, ExtraFn>>
     overrides?: Readonly<Record<string, StatHook<A>>>
   } = {},
@@ -98,7 +94,7 @@ export function makeStat<A extends BackendClient>(
   entry?: FileStat | null,
   parent?: FileStat | null,
 ) => Promise<FileStat> {
-  const { guards, extras, overrides } = options
+  const { extras, overrides } = options
   return async function stat(
     client: A,
     path: PathSpec,
@@ -113,9 +109,7 @@ export function makeStat<A extends BackendClient>(
     const override = overrides?.[match.kind]
     if (override !== undefined) return override(client, match, path, entry, parent)
     if (entry !== null) return entry
-    const guard = guards?.[match.kind]
-    if (guard !== undefined) await guard(client, match, virtual)
-    else if (scope.probed) throw enoent(virtual)
+    if (scope.probed) throw enoent(virtual)
     const parts = stripSlash(path.vfsPath).split('/')
     const name = parts[parts.length - 1] ?? ''
     const extra = extras?.[match.kind]?.(match) ?? {}

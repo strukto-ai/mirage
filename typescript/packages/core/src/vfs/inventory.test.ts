@@ -23,7 +23,6 @@ import { GmailVFS } from './gmail/gmail.ts'
 import { HistoryViewVFS } from './history/history.ts'
 import { LangfuseVFS } from './langfuse/langfuse.ts'
 import { OneDriveVFS } from './onedrive/onedrive.ts'
-import { QdrantVFS } from './qdrant/qdrant.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RedisVFS } from './redis/redis.ts'
 import { SharePointVFS } from './sharepoint/sharepoint.ts'
@@ -132,7 +131,6 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
       'write',
     ],
   ],
-  ['qdrant', QdrantVFS, ['read', 'readdir', 'stat']],
   [
     'ram',
     RAMVFS,

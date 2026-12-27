@@ -23,15 +23,6 @@ from mirage.types import JsonValue
 # characters is the same number only for ASCII: a 100-character CJK title is
 # 300 bytes.
 NAME_MAX_BYTES = 255
-# What ``/`` becomes inside a path segment: U+2215 DIVISION SLASH, the one
-# character every backend renders a slash as, so a value cannot open a
-# directory boundary. ``core.hierarchy.codec`` is what inverts it.
-SAFE_SLASH = "∕"
-# What marks the next character of a path segment as literal: U+2044
-# FRACTION SLASH. ``path_safe_name`` leads a dot-led name with it, since the
-# hierarchy hides a dot-led segment, and ``core.hierarchy.codec`` spells its
-# reversible encoding with it.
-ESCAPE_LEAD = "⁄"
 
 
 def _sanitize(text: str, config: dict[str, JsonValue]) -> Any:
@@ -44,15 +35,6 @@ def _sanitize(text: str, config: dict[str, JsonValue]) -> Any:
     """
     rule: dict[str, JsonValue] = {**config, "text": list(map(ord, text))}
     return json.loads(open_stream("sanitize", rule).finish())
-
-
-def is_blank(text: str) -> bool:
-    """Whether the text is empty or nothing but Unicode White_Space.
-
-    Args:
-        text (str): the string to test.
-    """
-    return _sanitize(text, {"op": "blank"}) is True
 
 
 def byte_length(text: str) -> int:
@@ -92,9 +74,8 @@ def sanitize_name(name: str) -> str:
 def path_safe_name(name: str) -> str:
     """Make a name safe to embed in a VFS path segment.
 
-    Keeps the original spelling, replaces ``/`` with ``SAFE_SLASH`` and
-    leads a dot-led name with ``ESCAPE_LEAD``, since the hierarchy hides
-    a dot-led segment. A blank name is ``unknown``.
+    A slash becomes ``∕`` (U+2215). A name starting with a dot gets a
+    leading ``⁄`` (U+2044) to keep it visible. A blank name is ``unknown``.
 
     Args:
         name (str): raw name from API.

@@ -157,38 +157,12 @@ async def _note_lines(
     return f"{match.slots['note']}:{n}".encode()
 
 
-def test_per_kind_answers_its_kinds_after_the_guard(client):
-    guarded: list[str] = []
-
-    async def guard(client, match, virtual):
-        guarded.append(virtual)
-
-    first = per_kind(detect_scope, {"note": _note_lines}, guard=guard)
+def test_per_kind_forwards_arguments_for_a_supported_kind(client):
+    first = per_kind(detect_scope, {"note": _note_lines})
     out = asyncio.run(first(client, spec("/rooms/red/a.json"), 3))
     assert out == b"a:3"
-    assert guarded == ["/h/rooms/red/a.json"]
 
 
-async def _unexpected_guard(
-    client: FakeClient, match: ScopeMatch, virtual: str
-) -> None:
-    raise AssertionError("no guard for a kind with no answer")
-
-
-async def _missing_guard(
-    client: FakeClient, match: ScopeMatch, virtual: str
-) -> None:
-    raise FileNotFoundError(virtual)
-
-
-def test_per_kind_is_none_for_any_other_kind_without_the_guard(client):
-    first = per_kind(
-        detect_scope, {"note": _note_lines}, guard=_unexpected_guard
-    )
+def test_per_kind_is_none_for_any_other_kind(client):
+    first = per_kind(detect_scope, {"note": _note_lines})
     assert asyncio.run(first(client, spec("/rooms/red"), 3)) is None
-
-
-def test_per_kind_raises_what_the_guard_raises(client):
-    first = per_kind(detect_scope, {"note": _note_lines}, guard=_missing_guard)
-    with pytest.raises(FileNotFoundError):
-        asyncio.run(first(client, spec("/rooms/red/a.json"), 3))

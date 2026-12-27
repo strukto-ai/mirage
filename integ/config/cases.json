@@ -191,6 +191,47 @@
       }
     },
     {
+      "id": "postgres_is_not_a_builtin_vfs",
+      "vfs": "postgres",
+      "config": {},
+      "expect": {
+        "refused": "unknown VFS"
+      }
+    },
+    {
+      "id": "mongodb_is_not_a_builtin_vfs",
+      "vfs": "mongodb",
+      "config": {},
+      "expect": {
+        "refused": "unknown VFS"
+      }
+    },
+    {
+      "id": "qdrant_is_not_a_builtin_vfs",
+      "vfs": "qdrant",
+      "config": {},
+      "expect": {
+        "refused": "unknown VFS"
+      }
+    },
+    {
+      "id": "search_is_not_a_builtin_cli",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "tools": {
+          "lookup": {
+            "source": {
+              "cli": "search"
+            }
+          }
+        }
+      },
+      "expect": {
+        "refused": "unknown cli 'search'"
+      }
+    },
+    {
       "id": "renamed_key_is_still_known",
       "vfs": "s3",
       "config": {

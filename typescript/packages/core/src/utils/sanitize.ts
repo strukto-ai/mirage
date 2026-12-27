@@ -20,15 +20,6 @@ import type { JsonValue } from '../types.ts'
 // characters is the same number only for ASCII: a 100-character CJK title is
 // 300 bytes.
 export const NAME_MAX_BYTES = 255
-// What `/` becomes inside a path segment: U+2215 DIVISION SLASH, the one
-// character every backend renders a slash as, so a value cannot open a
-// directory boundary. `core/hierarchy/codec` is what inverts it.
-export const SAFE_SLASH = '∕'
-// What marks the next character of a path segment as literal: U+2044
-// FRACTION SLASH. `pathSafeName` leads a dot-led name with it, since the
-// hierarchy hides a dot-led segment, and `core/hierarchy/codec` spells its
-// reversible encoding with it.
-export const ESCAPE_LEAD = '⁄'
 
 const DECODER = new TextDecoder()
 
@@ -40,11 +31,6 @@ function sanitize(config: Record<string, JsonValue>): JsonValue {
   } finally {
     stream.close()
   }
-}
-
-/** Whether the text is empty or nothing but Unicode White_Space. */
-export function isBlank(text: string): boolean {
-  return sanitize({ op: 'blank', text: units(text) }) === true
 }
 
 /**
@@ -88,9 +74,8 @@ export function sanitizeName(name: string): string {
 }
 
 /**
- * Make a name safe to embed in a VFS path segment: the original spelling,
- * `/` replaced with `SAFE_SLASH` and a dot-led name led with `ESCAPE_LEAD`,
- * since the hierarchy hides a dot-led segment. A blank name is `unknown`.
+ * A slash becomes `∕` (U+2215). A name starting with a dot gets a leading
+ * `⁄` (U+2044) to keep it visible. A blank name is `unknown`.
  */
 export function pathSafeName(name: string): string {
   return fromUnits(sanitize({ op: 'path', text: units(name) }) as number[])

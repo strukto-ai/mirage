@@ -45,10 +45,8 @@ def test_exception_class_wins(err, expected):
 
 
 def test_bare_valueerror_is_a_refusal_not_a_miss():
-    # An oversized postgres read and a databricks rename into the
-    # source's own subtree both raise bare ValueError; reporting those
-    # ENOENT would call an existing object absent. Only the registry's
-    # typed miss is one, so this falls to the EIO backstop.
+    # A refusal can concern an existing object. Only a typed miss
+    # justifies ENOENT, so a bare ValueError falls back to EIO.
     assert classify_error(ValueError("row too large to render")) == errno.EIO
 
 

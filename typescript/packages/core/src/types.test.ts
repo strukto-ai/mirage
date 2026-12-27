@@ -67,7 +67,6 @@ describe('VFSName', () => {
     expect(VFSName.SLACK).toBe('slack')
     expect(VFSName.DISCORD).toBe('discord')
     expect(VFSName.GMAIL).toBe('gmail')
-    expect(VFSName.MONGODB).toBe('mongodb')
     expect(VFSName.GRIDFS).toBe('gridfs')
     expect(VFSName.NOTION).toBe('notion')
     expect(VFSName.LANGFUSE).toBe('langfuse')
@@ -77,7 +76,6 @@ describe('VFSName', () => {
     expect(VFSName.EMAIL).toBe('email')
     expect(VFSName.OPFS).toBe('opfs')
     expect(VFSName.SUPABASE).toBe('supabase')
-    expect(VFSName.POSTGRES).toBe('postgres')
     expect(VFSName.NEXTCLOUD).toBe('nextcloud')
     expect(VFSName.MINIO).toBe('minio')
     expect(VFSName.CEPH).toBe('ceph')
@@ -119,15 +117,12 @@ describe('VFSName', () => {
       'machine',
       'mcp',
       'minio',
-      'mongodb',
       'nextcloud',
       'notion',
       'oci',
       'onedrive',
       'opfs',
       'outlook',
-      'postgres',
-      'qdrant',
       'qingstor',
       'r2',
       'ram',

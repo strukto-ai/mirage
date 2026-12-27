@@ -176,18 +176,15 @@
   "devDependencies": {
     "@modelcontextprotocol/server": "^2.3.0",
     "@pydantic/monty": "1.7.0",
-    "@qdrant/js-client-rest": "^1.18.0",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.0",
     "@types/pako": "^1.0.7",
-    "@types/pg": "^8.11.0",
     "binaryen": "132.0.0",
     "e2b": "^2.62.0",
     "esbuild": "^0.28.2",
     "imapflow": "^2.10.0",
     "mailparser": "^3.12.4",
     "nodemailer": "^10.1.4",
-    "pg": "^8.13.0",
     "pyodide": "^314.0.8",
     "ssh2": "^1.16.0",
     "typescript": "^6.0.0",
@@ -202,7 +199,6 @@
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/request-error": "^7.1.1",
     "@opentelemetry/api": "^1.10.0",
-    "bson": "^7.3.2",
     "buffer": "^6.0.3",
     "graphql": "16.11.0",
     "isomorphic-git": "^1.38.9",
@@ -212,20 +208,15 @@
   },
   "peerDependencies": {
     "@pydantic/monty": "^1.7.0",
-    "@qdrant/js-client-rest": "^1.18.0",
     "e2b": "^2.62.0",
     "imapflow": "^2.10.0",
     "mailparser": "^3.12.4",
     "nodemailer": "^10.1.4",
-    "pg": "^8.13.0",
     "pyodide": "^0.29.0 || ^314.0.0",
     "redis": "^5.0.0",
     "ssh2": "^1.16.0"
   },
   "peerDependenciesMeta": {
-    "@qdrant/js-client-rest": {
-      "optional": true
-    },
     "pyodide": {
       "optional": true
     },
@@ -236,9 +227,6 @@
       "optional": true
     },
     "e2b": {
-      "optional": true
-    },
-    "pg": {
       "optional": true
     },
     "imapflow": {

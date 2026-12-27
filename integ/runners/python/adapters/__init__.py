@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import base64
 import dataclasses
 import functools
@@ -34,15 +33,12 @@ from typing import Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import aiohttp
-import asyncpg
 import boto3
 import simworld
-from bson import Binary, DatetimeMS, DBRef, Decimal128, Int64
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from moto.server import ThreadedMotoServer
 from pymongo import AsyncMongoClient
-from qdrant_client import AsyncQdrantClient, models
 
 from mirage import (
     Auth,
@@ -100,14 +96,11 @@ from mirage.vfs.hf_datasets import HfDatasetsConfig, HfDatasetsVFS
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 from mirage.vfs.mcp import MCPVFS
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
-from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
 from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.oci import OCIVFS, OCIConfig
 from mirage.vfs.onedrive.onedrive import OneDriveVFS
 from mirage.vfs.outlook.outlook import OutlookVFS
-from mirage.vfs.postgres import PostgresConfig, PostgresVFS
-from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.qingstor import QingStorConfig, QingStorVFS
 from mirage.vfs.r2 import R2VFS, R2Config
 from mirage.vfs.ram import RAMVFS
@@ -2171,463 +2164,6 @@ class NotionService:
         return None
 
 
-# One dimension a word, so a query ranks the rows by the words they share.
-QDRANT_WORDS = (
-    "orange",
-    "grey",
-    "brown",
-    "white",
-    "big",
-    "small",
-    "cat",
-    "dog",
-)
-QDRANT_EMBED_DIM = len(QDRANT_WORDS)
-
-QDRANT_ROWS = [
-    (1, "cat", "big", "a big orange cat"),
-    (2, "cat", "small", "a small grey cat"),
-    (3, "dog", "big", "a big brown dog"),
-    (4, "dog", "small", "a small white dog"),
-]
-
-# Far more points than the window facet's row cap, all in one group, and
-# ids whose text straddles a scroll page so a narrowed listing has to page.
-QDRANT_WIDE_CAP = 5
-QDRANT_WIDE_POINTS = 600
-
-
-async def _qdrant_embed(text: str) -> list[float]:
-    words = text.split()
-    return [float(word in words) for word in QDRANT_WORDS]
-
-
-class QdrantService:
-    def __init__(
-        self, host: str, port: int, collection: str, window: bool
-    ) -> None:
-        self.host = host
-        self.port = port
-        self.collection = collection
-        self.window = window
-
-    @classmethod
-    async def create(cls, target: dict) -> "QdrantService":
-        window = target.get("facet") == "window"
-        host = os.environ.get("QDRANT_HOST", "localhost")
-        port = int(os.environ.get("QDRANT_PORT", "6333"))
-        collection = f"mirage-integ-{uuid.uuid4().hex[:8]}"
-        client = AsyncQdrantClient(host=host, port=port)
-        try:
-            await client.create_collection(
-                collection,
-                vectors_config=models.VectorParams(
-                    size=QDRANT_EMBED_DIM, distance=models.Distance.COSINE
-                ),
-            )
-            if window:
-                await client.upsert(
-                    collection,
-                    points=[
-                        models.PointStruct(
-                            id=i,
-                            vector=[0.1] * QDRANT_EMBED_DIM,
-                            payload={"label": "all", "name": f"row {i}"},
-                        )
-                        for i in range(1, QDRANT_WIDE_POINTS + 1)
-                    ]
-                    + [
-                        models.PointStruct(
-                            id="11111111-1111-1111-1111-111111111111",
-                            vector=[0.1] * QDRANT_EMBED_DIM,
-                            payload={"label": "uuid", "name": "uuid point"},
-                        ),
-                        models.PointStruct(
-                            id=QDRANT_WIDE_POINTS + 1,
-                            vector=[0.1] * QDRANT_EMBED_DIM,
-                            payload={
-                                "label": "keys",
-                                "__proto__": {"keep": "value"},
-                                "constructor": "constructor value",
-                                "toString": "toString value",
-                            },
-                        ),
-                    ],
-                )
-            else:
-                await client.upsert(
-                    collection,
-                    points=[
-                        models.PointStruct(
-                            id=i,
-                            vector=await _qdrant_embed(name),
-                            payload={
-                                "label": label,
-                                "kind": kind,
-                                "name": name,
-                                "image_bytes": base64.b64encode(
-                                    f"PNG-{i}".encode()
-                                ).decode(),
-                            },
-                        )
-                        for i, label, kind, name in QDRANT_ROWS
-                    ],
-                )
-            for field in ("label",) if window else ("label", "kind"):
-                await client.create_payload_index(
-                    collection,
-                    field_name=field,
-                    field_schema=models.PayloadSchemaType.KEYWORD,
-                )
-            await asyncio.sleep(2)
-        finally:
-            await client.close()
-        return cls(host, port, collection, window)
-
-    def vfs(self, mount: dict) -> QdrantVFS:
-        if self.window:
-            return QdrantVFS(
-                QdrantConfig(
-                    host=self.host,
-                    port=self.port,
-                    collection=self.collection,
-                    group_by=["label"],
-                    id_field="id",
-                    text_field="name",
-                    max_rows=QDRANT_WIDE_CAP,
-                )
-            )
-        return QdrantVFS(
-            QdrantConfig(
-                host=self.host,
-                port=self.port,
-                collection=self.collection,
-                group_by=["label", "kind"],
-                id_field="id",
-                text_field="name",
-                blob_field="image_bytes",
-                blob_ext="png",
-                embed=_qdrant_embed if mount.get("embed") else None,
-            )
-        )
-
-    async def teardown(self) -> None:
-        client = AsyncQdrantClient(host=self.host, port=self.port)
-        try:
-            await client.delete_collection(self.collection)
-        finally:
-            await client.close()
-
-
-MONGODB_DB = "mirage_integ"
-
-MONGODB_BOOKS = [
-    {
-        "_id": 1,
-        "title": "alpha",
-        "author": "ada",
-        "year": 2020,
-        "tags": ["fiction", "classic"],
-        "rating": 4.5,
-    },
-    {
-        "_id": 2,
-        "title": "beta",
-        "author": "ben",
-        "year": 2021,
-        "tags": ["fiction"],
-        "rating": 3.2,
-    },
-    {
-        "_id": 3,
-        "title": "gamma",
-        "author": "cara",
-        "year": 2022,
-        "rating": 5.0,
-    },
-    {
-        "_id": 4,
-        "title": "delta",
-        "author": "ada",
-        "year": 2023,
-        "tags": ["history"],
-        "rating": 4.0,
-    },
-    {
-        "_id": 5,
-        "title": "epsilon",
-        "author": "ben",
-        "year": 2024,
-        "rating": 2.5,
-    },
-]
-
-MONGODB_AUTHORS = [
-    {"_id": 1, "name": "ada", "books": 2},
-    {"_id": 2, "name": "ben", "books": 2},
-    {"_id": 3, "name": "cara", "books": 1},
-]
-
-MONGODB_BSON_DB = "mirage_integ_bson"
-
-MONGODB_UUID = bytes.fromhex("00112233445566778899aabbccddeeff")
-
-MONGODB_BSON_TYPES = [
-    {
-        "_id": 1,
-        "type": "decimal",
-        "a": Decimal128("1.10"),
-        "b": Decimal128("-0"),
-        "c": Decimal128("NaN"),
-        "d": Decimal128("-Infinity"),
-        "e": Decimal128("1E+400"),
-    },
-    {"_id": 2, "type": "uuid", "v": Binary(MONGODB_UUID, 4)},
-    {"_id": 3, "type": "uuid_legacy", "v": Binary(MONGODB_UUID, 3)},
-    {
-        "_id": 4,
-        "type": "dbref",
-        "a": DBRef("authors", 1),
-        "b": DBRef("authors", 2, "mirage_integ"),
-        "c": DBRef("authors", Int64(2**53 + 1)),
-    },
-    {
-        "_id": 5,
-        "type": "date",
-        "a": DatetimeMS(0),
-        "b": DatetimeMS(1577836800123),
-        "c": DatetimeMS(-1),
-        "d": DatetimeMS(253402300799999),
-        "e": DatetimeMS(253402300800000),
-        "f": DatetimeMS(-62135596800001),
-    },
-    {
-        "_id": 6,
-        "type": "int64",
-        "a": Int64(5),
-        "b": Int64(2**53),
-        "c": Int64(2**53 + 1),
-        "d": Int64(-(2**53) - 1),
-        "e": Int64(2**63 - 1),
-        "f": Int64(-(2**63)),
-        "constructor": {"n": Int64(2**53 + 1)},
-    },
-]
-
-
-class MongoDBService:
-    def __init__(self, uri: str) -> None:
-        self.uri = uri
-
-    @classmethod
-    async def create(cls) -> "MongoDBService":
-        uri = os.environ["MONGODB_URI"]
-        client: AsyncMongoClient = AsyncMongoClient(uri)
-        try:
-            await client.drop_database(MONGODB_DB)
-            db = client[MONGODB_DB]
-            await db["books"].insert_many([dict(d) for d in MONGODB_BOOKS])
-            await db["authors"].insert_many([dict(d) for d in MONGODB_AUTHORS])
-            await db.create_collection(
-                "recent_books",
-                viewOn="books",
-                pipeline=[{"$match": {"year": {"$gte": 2022}}}],
-            )
-            await client.drop_database(MONGODB_BSON_DB)
-            await client[MONGODB_BSON_DB]["types"].insert_many(
-                [dict(d) for d in MONGODB_BSON_TYPES]
-            )
-        finally:
-            await client.close()
-        return cls(uri)
-
-    def vfs(self, mount: dict) -> MongoDBVFS:
-        return MongoDBVFS(
-            config=MongoDBConfig.model_validate(
-                {
-                    "uri": self.uri,
-                    "databases": [MONGODB_DB],
-                    **mount.get("config", {}),
-                }
-            )
-        )
-
-    async def teardown(self) -> None:
-        return None
-
-
-POSTGRES_BOOKS = [
-    (1, "alpha", "ada", 2020, 4.5),
-    (2, "beta", "ben", 2021, 3.2),
-    (3, "gamma", "cara", 2022, 5.0),
-    (4, "delta", "ada", 2023, 4.0),
-    (5, "epsilon", "ben", 2024, 2.5),
-]
-
-POSTGRES_AUTHORS = [
-    (1, "ada", 2),
-    (2, "ben", 2),
-    (3, "cara", 1),
-]
-
-POSTGRES_PROBES = [
-    (1, "Ada\ttab", True),
-    (2, "left\u2028right", False),
-    (3, "left\u2029right", True),
-    (4, "left\u0085right", False),
-    (5, None, True),
-]
-
-# Every date and time type, with values a datetime cannot hold (BC, a
-# five-digit year, infinity, 24:00, an interval's months), and `seen`
-# holding each value twice so ANALYZE keeps both as samples.
-POSTGRES_MOMENTS = (
-    "INSERT INTO contract.moments VALUES "
-    "(1, '2026-01-01', '2026-01-01 12:00:00', '2026-01-01 12:00:00+00', "
-    "'12:00:00', '12:00:00+05:30', '1 day 02:00:00', "
-    "'2026-01-01 00:00:00.000001+00', "
-    "ARRAY['2026-01-01 12:00:00+00', '2026-01-02 00:00:00.000001+00']"
-    "::timestamptz[]), "
-    "(2, '2026-01-02', '2026-01-01 00:00:00.000001', "
-    "'2026-06-30 23:59:59.5+02', '00:00:00.000001', '23:59:59.5-08', "
-    "'1 year 2 mons 3 days 04:05:06.789', "
-    "'2026-01-01 00:00:00.000001+00', NULL), "
-    "(3, '0044-03-15 BC', 'infinity', '-infinity', '24:00:00', NULL, "
-    "'-1 mons', '2026-06-30 23:59:59.5+02', '{}'), "
-    "(4, 'infinity', '12026-01-01 00:00:00', '12026-01-01 00:00:00+00', "
-    "NULL, '00:00:00+00', '0', '2026-06-30 23:59:59.5+02', NULL)"
-)
-
-POSTGRES_DOCUMENTS = (
-    "INSERT INTO contract.documents VALUES "
-    "(1, 'one', to_tsvector('english', 'Databases')), "
-    "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash', 'CAFÉ'])), "
-    "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak'])), "
-    "(4, 'four', NULL), (5, 'five', ''::tsvector)"
-)
-
-
-class PostgresService:
-    def __init__(self, dsn: str) -> None:
-        self.dsn = dsn
-
-    @classmethod
-    async def create(cls) -> "PostgresService":
-        dsn = os.environ["POSTGRES_DSN"]
-        conn = await asyncpg.connect(dsn)
-        try:
-            await conn.execute("DROP VIEW IF EXISTS recent_books")
-            await conn.execute("DROP TABLE IF EXISTS books")
-            await conn.execute("DROP TABLE IF EXISTS authors")
-            await conn.execute(
-                "CREATE TABLE books (id int PRIMARY KEY, title text, "
-                "author text, year int, rating double precision)"
-            )
-            await conn.execute(
-                "CREATE TABLE authors (id int PRIMARY KEY, "
-                "name text, books int)"
-            )
-            await conn.executemany(
-                "INSERT INTO books (id, title, author, year, rating) "
-                "VALUES ($1, $2, $3, $4, $5)",
-                POSTGRES_BOOKS,
-            )
-            await conn.executemany(
-                "INSERT INTO authors (id, name, books) VALUES ($1, $2, $3)",
-                POSTGRES_AUTHORS,
-            )
-            await conn.execute(
-                "CREATE VIEW recent_books AS SELECT * FROM "
-                "books WHERE year >= 2022"
-            )
-            await conn.execute("ANALYZE books")
-            await conn.execute("ANALYZE authors")
-            # A quoted dot-prefixed schema is legal; the engine must keep it
-            # out of listings, not advertise a path stat reports absent.
-            await conn.execute('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
-            await conn.execute('CREATE SCHEMA ".hidden"')
-            await conn.execute(
-                'CREATE TABLE ".hidden".ghost (id int PRIMARY KEY)'
-            )
-            await conn.execute("DROP SCHEMA IF EXISTS contract CASCADE")
-            await conn.execute("CREATE SCHEMA contract")
-            await conn.execute(
-                'CREATE TABLE contract.turkish (body text COLLATE "tr-x-icu")'
-            )
-            await conn.execute(
-                "INSERT INTO contract.turkish VALUES ('TIE'), ('unrelated')"
-            )
-            await conn.execute("ANALYZE contract.turkish")
-            await conn.execute(
-                "CREATE TABLE contract.probes "
-                "(id int PRIMARY KEY, body text, active boolean)"
-            )
-            await conn.executemany(
-                "INSERT INTO contract.probes VALUES ($1, $2, $3)",
-                POSTGRES_PROBES,
-            )
-            await conn.execute("ANALYZE contract.probes")
-            # Inserted out of key order: its heap order is not its key's.
-            await conn.execute(
-                "CREATE TABLE contract.shuffled (id int PRIMARY KEY, name text)"
-            )
-            await conn.execute(
-                "INSERT INTO contract.shuffled VALUES (3, 'c'), (1, 'a'), (2, 'b')"
-            )
-            await conn.execute("ANALYZE contract.shuffled")
-            await conn.execute(
-                "CREATE TABLE contract.moments (id int PRIMARY KEY, "
-                "day date, at timestamp, at_tz timestamptz, clock time, "
-                "clock_tz timetz, span interval, seen timestamptz, "
-                "stamps timestamptz[])"
-            )
-            await conn.execute(POSTGRES_MOMENTS)
-            await conn.execute("ANALYZE contract.moments")
-            # Words only the tsvector spells: a stem, a quote, a backslash,
-            # a newline and a letter outside ASCII.
-            await conn.execute(
-                "CREATE TABLE contract.documents "
-                "(id int PRIMARY KEY, body text, words tsvector)"
-            )
-            await conn.execute(POSTGRES_DOCUMENTS)
-            await conn.execute("ANALYZE contract.documents")
-            await conn.execute("DROP SCHEMA IF EXISTS byte_budget CASCADE")
-            await conn.execute("CREATE SCHEMA byte_budget")
-            await conn.execute(
-                "CREATE TABLE byte_budget.wide (body text) "
-                "WITH (autovacuum_enabled = false)"
-            )
-            await conn.execute("INSERT INTO byte_budget.wide VALUES ('x')")
-            await conn.execute("ANALYZE byte_budget.wide")
-            await conn.execute(
-                "UPDATE byte_budget.wide SET body = repeat('é', 1000000)"
-            )
-            await conn.execute("CREATE TABLE byte_budget.empty (body text)")
-            await conn.execute(
-                "CREATE TABLE byte_budget.exact (__mirage_bytes text)"
-            )
-            await conn.execute("INSERT INTO byte_budget.exact VALUES (NULL)")
-            await conn.execute("ANALYZE byte_budget.empty")
-            await conn.execute("ANALYZE byte_budget.exact")
-        finally:
-            await conn.close()
-        return cls(dsn)
-
-    def vfs(self, mount: dict) -> PostgresVFS:
-        return PostgresVFS(
-            PostgresConfig.model_validate(
-                {
-                    "dsn": self.dsn,
-                    "max_read_rows": 200,
-                    **mount.get("config", {}),
-                }
-            )
-        )
-
-    async def teardown(self) -> None:
-        return None
-
-
 Service = (
     AirtableService
     | MCPService
@@ -2638,9 +2174,6 @@ Service = (
     | OutlookService
     | SharePointService
     | SSHService
-    | PostgresService
-    | MongoDBService
-    | QdrantService
     | NotionService
     | NextcloudService
     | TiDBFilesystemService
@@ -2834,30 +2367,6 @@ async def build_databricks_volume(
     return await service.vfs(mount), _noop
 
 
-def build_postgres(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, PostgresService)
-    vfs = service.vfs(mount)
-    return vfs, vfs.client.close
-
-
-def build_mongodb(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, MongoDBService)
-    vfs = service.vfs(mount)
-    return vfs, vfs.client.close
-
-
-def build_qdrant(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, QdrantService)
-    vfs = service.vfs(mount)
-    return vfs, vfs.client.close
-
-
 def build_airtable(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
@@ -2951,9 +2460,6 @@ BUILDERS = {
     "onedrive": mount_from(OneDriveService),
     "outlook": mount_from(OutlookService),
     "sharepoint": mount_from(SharePointService),
-    "postgres": build_postgres,
-    "mongodb": build_mongodb,
-    "qdrant": build_qdrant,
     "airtable": build_airtable,
     "notion": mount_from(NotionService),
     "ssh": mount_from(SSHService),
@@ -2991,12 +2497,6 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await OutlookService.create(run_id, target)
     if target.get("service") == "sharepoint":
         return await SharePointService.create(run_id, target)
-    if target.get("service") == "postgres":
-        return await PostgresService.create()
-    if target.get("service") == "mongodb":
-        return await MongoDBService.create()
-    if target.get("service") == "qdrant":
-        return await QdrantService.create(target)
     if target.get("service") == "airtable":
         return await AirtableService.create(run_id)
     if target.get("service") == "notion":
@@ -3084,14 +2584,9 @@ def cli_install(
 ) -> tuple[CLI, dict[str, JsonValue] | None]:
     """The spec and config to install one CLI under its head word.
 
-    A CLI that talks to an API gets both the tree and the credentials
-    pointing at itself from its mock service. `git`, `search`,
-    `office`, `pdftotext` and `pdfinfo` need neither: git reads a
-    repository out of a mount, search asks a mount's own search, office
-    edits workbooks on one and the PDF tools read files on one, which is
-    what makes them installable from a bare name, so they
-    resolve through the registry the YAML ``tools:`` section uses and
-    install with no config at all.
+    A mock service supplies the CLI and credentials for its API. Local
+    programs such as `git` and `pdfinfo` read files from mounts and use
+    the same registry as the YAML ``tools:`` section.
 
     Args:
         service (Service | None): the target's mock service, None for a
@@ -3100,7 +2595,7 @@ def cli_install(
     """
     if cli_name == "scope-probe":
         return COMMAND_CLI, None
-    if service is None or cli_name == "search":
+    if service is None:
         return cli_spec_for(cli_name), None
     # Widen the assert when another service grows a CLI.
     assert isinstance(

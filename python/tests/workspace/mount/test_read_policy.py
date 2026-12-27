@@ -236,19 +236,6 @@ def test_fresh_is_refused_on_ram_which_caches_nothing():
     assert "ram caches neither" in str(exc.value)
 
 
-@pytest.mark.parametrize(
-    "name, config",
-    [
-        ("postgres", {"dsn": "postgresql://x/y"}),
-    ],
-)
-def test_fresh_is_refused_where_listings_live_no_time(name, config):
-    vfs = build_vfs(name, config)
-    assert vfs.caches_reads is False
-    with pytest.raises(ValueError, match="caches reads or listings"):
-        check_read_capability("/d/", vfs, FRESH)
-
-
 def test_fresh_is_allowed_on_disk_which_caches_listings(tmp_path):
     vfs = DiskVFS(root=str(tmp_path))
     assert vfs.caches_reads is False
@@ -258,7 +245,6 @@ def test_fresh_is_allowed_on_disk_which_caches_listings(tmp_path):
 @pytest.mark.parametrize(
     "name, config",
     [
-        ("qdrant", {"url": "http://localhost:6333", "collection": "c"}),
         ("airtable", {"token": "k"}),
         ("wandb", {"entities": ["lab"]}),
     ],
@@ -386,7 +372,7 @@ REVALIDATABLE = {
     "box",
 }
 
-FRESH_BY_LISTING = {"disk", "qdrant", "airtable", "wandb", "mcp"}
+FRESH_BY_LISTING = {"disk", "airtable", "wandb", "mcp"}
 
 
 def _stub(name: str) -> VFS | None:

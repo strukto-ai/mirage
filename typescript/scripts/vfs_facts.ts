@@ -21,8 +21,8 @@ import ts from 'typescript'
 // source rather than from a live object on purpose. Python can introspect
 // its VFS classes because the values are class attributes, but the
 // typescript twins are instance fields, so the only way to observe them
-// at runtime is to construct the VFS — and construction is not inert
-// here: `postgres` opens a connection. A generator that reaches the network produces a
+// at runtime is to construct the VFS, which can initiate network I/O.
+// A generator that reaches the network produces a
 // different spec depending on who runs it, so the values come from the
 // declarations instead.
 
@@ -71,8 +71,6 @@ const VFS_FUNCTIONS = new Set([
   'dirCopy',
   'truncate',
   'setattr',
-  'search',
-  'searchMany',
   'filesContaining',
   'linesContaining',
   'beforeFullWalk',
@@ -289,8 +287,8 @@ function isEmptyString(node: ts.Expression): boolean {
 }
 
 // Whether the class's constructor assigns `this.<name>` a value other than
-// the empty string. A VFS.md text that embeds the mount prefix is built there
-// (postgres, mongodb), so its field is declared with no initializer.
+// the empty string. A VFS.md text that embeds the mount prefix is built there,
+// so its field is declared with no initializer.
 function assignsInConstructor(info: ClassInfo, name: string): boolean {
   let found = false
   const visit = (node: ts.Node): void => {

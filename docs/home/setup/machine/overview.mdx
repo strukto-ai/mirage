@@ -667,7 +667,7 @@ libfaketime for every provider. It has no `sshfs`: add it for
 
 ```bash
 docker build -f docker/sandbox/Dockerfile --target fuse \
-  --build-arg MIRAGE_EXTRAS=s3,postgres -t mirage-fuse .
+  --build-arg MIRAGE_EXTRAS=s3,gridfs -t mirage-fuse .
 ```
 
 Leave out `MIRAGE_EXTRAS` for every mountable backend. Add the programs your

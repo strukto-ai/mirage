@@ -234,8 +234,8 @@ describe('checkReadCapability', () => {
   })
 
   it.each([
-    ['node', ['airtable', 'disk', 'mcp', 'qdrant', 'wandb']],
-    ['browser', ['airtable', 'opfs', 'qdrant', 'wandb']],
+    ['node', ['airtable', 'disk', 'mcp', 'wandb']],
+    ['browser', ['airtable', 'opfs', 'wandb']],
   ])(
     'allows fresh on the %s roster: the revalidatable ones plus listing caches',
     (host, listing) => {

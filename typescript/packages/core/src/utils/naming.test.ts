@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { SEPARATOR, fileIdName, fitIdName, makeIdName, parseIdName } from './naming.ts'
-import { ESCAPE_LEAD, NAME_MAX_BYTES, SAFE_SLASH, byteLength } from './sanitize.ts'
+import { NAME_MAX_BYTES, byteLength } from './sanitize.ts'
 
 const CJK = '会議の記録'.repeat(40)
 const SLACK_ID = 'C01ABCDEFGH'
@@ -89,9 +89,9 @@ describe('fileIdName', () => {
     [['readme'], 'readme__F1'],
     [['a.tar.gz'], 'a.tar__F1.gz'],
     [['photo.'], 'photo.__F1'],
-    [['.bashrc'], `${ESCAPE_LEAD}.bashrc__F1`],
-    [['Q3/Q4 plan.pdf'], `Q3${SAFE_SLASH}Q4 plan__F1.pdf`],
-    [['release 1.2/notes'], `release 1.2${SAFE_SLASH}notes__F1`],
+    [['.bashrc'], '⁄.bashrc__F1'],
+    [['Q3/Q4 plan.pdf'], 'Q3∕Q4 plan__F1.pdf'],
+    [['release 1.2/notes'], 'release 1.2∕notes__F1'],
     [['', 'design doc.docx'], 'design doc__F1.docx'],
     [[undefined, ''], 'file__F1'],
     [[], 'file__F1'],

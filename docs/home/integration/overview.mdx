@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 47 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 44 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -36,18 +36,6 @@ import { VfsSupport } from "/snippets/vfs-support.jsx"
 </Accordion>
 <a href="/python/vfs/s3#integration" title="Amazon S3 in Python"><img noZoom src="/images/python-logo.svg" alt="Amazon S3 in Python" /></a>
 <a href="/typescript/vfs/s3#integration" title="Amazon S3 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Amazon S3 in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="PostgreSQL" id="postgres" icon="/images/postgres-logo.svg">
-
-- <span>`grep` `rg`</span> Filters rows.jsonl with LIKE or ILIKE. Column names require a scan.
-- <span>`head -n` `tail -n` `wc -l`</span> Uses SQL to fetch or count rows.
-- <span>`tail -f`</span> Polls for rows after the last primary key.
-
-</Accordion>
-<a href="/python/vfs/postgres#integration" title="PostgreSQL in Python"><img noZoom src="/images/python-logo.svg" alt="PostgreSQL in Python" /></a>
-<a href="/typescript/vfs/postgres#integration" title="PostgreSQL in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="PostgreSQL in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">
@@ -327,18 +315,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </section>
 
 <section className="vfs-service">
-<Accordion title="MongoDB" id="mongodb" icon="/images/mongodb-logo.svg">
-
-- <span>`grep` `rg`</span> Filters documents.jsonl for ASCII words. JSON keys and IDs can require a scan.
-- <span>`tail -n` `wc -l`</span> Fetches the last documents by _id or counts them.
-- <span>`tail -f`</span> Follows inserts on collections with change streams. Views are excluded.
-
-</Accordion>
-<a href="/python/vfs/mongodb#integration" title="MongoDB in Python"><img noZoom src="/images/python-logo.svg" alt="MongoDB in Python" /></a>
-<a href="/typescript/vfs/mongodb#integration" title="MongoDB in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="MongoDB in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Nextcloud" id="nextcloud" icon="/images/nextcloud-logo.svg">
 
 - <span>`md5sum` `sha1sum` `sha256sum`</span> Only when the uploader supplied the digest.
@@ -394,17 +370,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </Accordion>
 <a href="/python/vfs/outlook#integration" title="Outlook in Python"><img noZoom src="/images/python-logo.svg" alt="Outlook in Python" /></a>
 <a href="/typescript/vfs/outlook#integration" title="Outlook in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Outlook in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Qdrant" id="qdrant" icon="/images/qdrant-logo.svg">
-
-- <span>`grep -r` `rg`</span> ASCII in JSON and text files up to 8 KiB. Reads blobs and larger files.
-- <span>`search`</span> Register the search CLI to query points by vector similarity.
-
-</Accordion>
-<a href="/python/vfs/qdrant#integration" title="Qdrant in Python"><img noZoom src="/images/python-logo.svg" alt="Qdrant in Python" /></a>
-<a href="/typescript/vfs/qdrant#integration" title="Qdrant in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Qdrant in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

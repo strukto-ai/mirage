@@ -20,7 +20,6 @@ import pytest
 from pydantic import BaseModel
 
 from mirage.commands.cli.builtin.ntn import NTN
-from mirage.commands.cli.builtin.search import SEARCH
 from mirage.commands.cli.mcp import MCPSource, MCPTool, build_cli
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
@@ -38,7 +37,6 @@ from mirage.types import (
 from mirage.utils.path import norm
 from mirage.vfs.base import VFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
-from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sharepoint import SharePointConfig, SharePointVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
@@ -59,7 +57,7 @@ def row(markdown: str, section: str, path: str) -> str:
     return body.split(f"| `{path}` | ", 1)[1].split(" |\n", 1)[0]
 
 
-@command("post", vfs="qdrant", spec=CommandSpec(), write=True)
+@command("post", vfs="notion", spec=CommandSpec(), write=True)
 async def post(client, paths, texts, opts):
     return None, IOResult()
 
@@ -133,8 +131,8 @@ class DocsVFS(VFS):
         return None
 
 
-def qdrant() -> QdrantVFS:
-    return QdrantVFS(QdrantConfig(collection="c"))
+def notion() -> NotionVFS:
+    return NotionVFS(NotionConfig(api_key="k"))
 
 
 class TreeCopyVFS(RAMVFS):
@@ -314,9 +312,7 @@ async def test_vfs_md_keeps_literal_braces():
 async def test_vfs_md_names_a_companion_cli_only_as_installed(
     head: str | None, program: str | None, note: str | None
 ):
-    ws = Workspace(
-        {"/notion": (NotionVFS(NotionConfig(api_key="k")), MountMode.READ)}
-    )
+    ws = Workspace({"/notion": (notion(), MountMode.READ)})
     if program == "ntn":
         ws.register_cli(head, NTN, {"api_key": "k"})
     elif program == "mcp":
@@ -372,12 +368,10 @@ async def test_vfs_md_says_what_each_path_supports():
 # VFS.md describes the Unix commands; a CLI is SKILL.md's.
 @pytest.mark.asyncio
 async def test_vfs_md_leaves_out_a_cli_over_the_mount():
-    qdrant = QdrantVFS(
-        QdrantConfig(collection="c", group_by=["label"], id_field="id")
-    )
-    ws = Workspace({"/vectors": (qdrant, MountMode.READ)})
-    ws.register_cli("search", SEARCH)
-    assert "search" not in await ws.vfs_md()
+    ws = Workspace({"/kb": (RAMVFS(), MountMode.READ)})
+    ws.register_cli("notes", NOTES)
+    assert "notes" not in await ws.vfs_md()
+    assert "notes" in await ws.skill_md()
 
 
 @pytest.mark.asyncio
@@ -535,10 +529,10 @@ async def test_vfs_md_omits_indexed_search_when_both_flags_are_denied():
 
 @pytest.mark.asyncio
 async def test_vfs_md_counts_a_writer_of_the_mounts_own():
-    ws = Workspace({"/kb": (qdrant(), MountMode.WRITE)}, mode=MountMode.WRITE)
+    ws = Workspace({"/kb": (notion(), MountMode.WRITE)}, mode=MountMode.WRITE)
     ws.mount("/kb").register_commands([post])
     markdown = await ws.vfs_md()
-    assert "| `/kb` | `qdrant`, write |" in markdown
+    assert "| `/kb` | `notion`, write |" in markdown
     assert "`post`" in row(
         markdown, "## Supported Unix Commands for VFS", "/kb"
     )
@@ -549,7 +543,7 @@ async def test_vfs_md_counts_a_writer_of_the_mounts_own():
 
 @pytest.mark.asyncio
 async def test_vfs_md_names_no_writer_of_a_read_only_mount():
-    ws = Workspace({"/kb": (qdrant(), MountMode.READ)})
+    ws = Workspace({"/kb": (notion(), MountMode.READ)})
     ws.mount("/kb").register_commands([post])
     markdown = await ws.vfs_md()
     assert "`post`" not in row(
@@ -560,7 +554,7 @@ async def test_vfs_md_names_no_writer_of_a_read_only_mount():
 @pytest.mark.asyncio
 async def test_vfs_md_reads_a_tree_leaf_by_leaf():
     ws = Workspace(
-        {"/kb": (qdrant(), MountMode.WRITE)},
+        {"/kb": (notion(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -574,7 +568,7 @@ async def test_vfs_md_reads_a_tree_leaf_by_leaf():
     )
     ws.mount("/kb").register_commands([NOTES])
     markdown = await ws.vfs_md()
-    assert "| `/kb` | `qdrant`, read |" in markdown
+    assert "| `/kb` | `notion`, read |" in markdown
     assert "`notes`" in row(
         markdown, "## Supported Unix Commands for VFS", "/kb"
     )

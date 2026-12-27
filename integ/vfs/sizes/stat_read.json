@@ -516,84 +516,6 @@
       }
     },
     {
-      "id": "sz_qdrant_row_json_stat",
-      "seq": 680088,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "stat -c %s /db/cat/big/1.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "62\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_row_json_read",
-      "seq": 680089,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "cat /db/cat/big/1.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "62\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_row_txt_stat",
-      "seq": 680090,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "stat -c %s /db/cat/big/1.txt",
-      "expect": {
-        "exit": 0,
-        "stdout": "17\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_row_txt_read",
-      "seq": 680091,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "cat /db/cat/big/1.txt | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "17\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_row_blob_stat",
-      "seq": 680100,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "stat -c %s /db/cat/big/1.png",
-      "expect": {
-        "exit": 0,
-        "stdout": "5\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_row_blob_read",
-      "seq": 680101,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "cat /db/cat/big/1.png | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "5\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "sz_email_message_stat",
       "seq": 680110,
       "targets": [
@@ -865,19 +787,6 @@
       "expect": {
         "exit": 0,
         "stdout": "7 match\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_qdrant_every_file_size_matches_read",
-      "seq": 700116,
-      "targets": [
-        "qdrant"
-      ],
-      "command": "n=0; t=0; for f in $(find /db -type f); do t=$((t+1)); test \"$(stat -c %s \"$f\")\" = \"$(cat \"$f\" | wc -c)\" && n=$((n+1)); done; echo \"$n/$t\"",
-      "expect": {
-        "exit": 0,
-        "stdout": "12/12\n",
         "stderr": ""
       }
     },

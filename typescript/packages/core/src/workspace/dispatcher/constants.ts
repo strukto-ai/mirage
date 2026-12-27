@@ -99,7 +99,6 @@ export const HELD_DECLINED_OPS: ReadonlySet<string> = new Set([
   ...READ_SHORTCUT_OPS,
   'read_tree',
   'walk_tree',
-  'search',
   'files_containing',
   'search_files',
 ])
@@ -202,7 +201,6 @@ export const NATIVE_WALK_OPS: ReadonlySet<string> = new Set([
 // as absent everywhere.
 export const HIDE_FILTERED_OPS: ReadonlySet<string> = new Set([
   'read_tree',
-  'search',
   'files_containing',
   'search_files',
 ])

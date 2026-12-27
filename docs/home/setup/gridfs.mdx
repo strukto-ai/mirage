@@ -16,10 +16,10 @@ folders.
 
 ## Setup
 
-Get a MongoDB connection URI as for the [MongoDB VFS](/home/setup/mongodb),
-for a user with `readWrite` on the database that holds the bucket (`read` for
-a `read` mount). In Atlas, the built-in **Read and write to any database**
-role also works. Then export it:
+Get a MongoDB connection URI for a user with `readWrite` on the database
+that holds the bucket. A read-only mount needs only `read`. For Atlas,
+follow the [driver connection guide](https://www.mongodb.com/docs/atlas/driver-connection/).
+Export the URI as `MONGODB_URI`.
 
 ```bash
 export MONGODB_URI="mongodb+srv://<username>:<password>@cluster0.xxxxx.mongodb.net/"

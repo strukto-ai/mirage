@@ -26,13 +26,6 @@ BUILTIN = (
 
 GUARDED_COMMANDS = ("cat", "head", "tail", "wc", "du", "file", "nl", "md5")
 
-# Backends whose command genuinely operates on a single VFS and rejects
-# or has no multi-file semantics. Each entry needs a one-line reason so the
-# allowlist stays honest. Keyed by (command, backend).
-ALLOWLIST = {
-    ("wc", "mongodb"): "counts documents of one collection via count API",
-}
-
 
 def _command_funcs(tree: ast.Module) -> list[ast.AsyncFunctionDef]:
     funcs = []
@@ -151,8 +144,6 @@ def _iter_command_files():
     ],
 )
 def test_command_handles_multiple_files(cmd, backend, path):
-    if (cmd, backend) in ALLOWLIST:
-        pytest.skip(ALLOWLIST[(cmd, backend)])
     tree = ast.parse(path.read_text())
     for func in _command_funcs(tree):
         if not _calls_resolve_glob(func):
@@ -164,7 +155,5 @@ def test_command_handles_multiple_files(cmd, backend, path):
                 f"{cmd}/{backend}: command resolves a glob but indexes "
                 f"paths[0]/resolved[0] without looping all paths. This drops "
                 f"every file after the first (the multi-file bug). Loop all "
-                f"paths or delegate to a *_multi helper. If this backend is "
-                f"genuinely single-VFS, add it to ALLOWLIST with a "
-                f"reason."
+                f"paths or delegate to a *_multi helper."
             )

@@ -988,7 +988,7 @@ def selftest_batch_failure(host: str, command: list[str]) -> None:
                 *command,
                 "--strict",
                 "--target",
-                "mongodb",
+                "gridfs",
                 "--target",
                 "ram-root",
                 "--emit",
@@ -1002,7 +1002,7 @@ def selftest_batch_failure(host: str, command: list[str]) -> None:
         check(
             f"batch ({host}): keep later results and reject partial parity",
             proc.returncode == 1
-            and "ERROR [mongodb]" in proc.stderr
+            and "ERROR [gridfs]" in proc.stderr
             and "1 target(s) failed to run" in proc.stderr
             and "ok   [ram-root]" in proc.stdout
             and not emit.exists(),
@@ -2728,8 +2728,6 @@ def selftest_shard() -> None:
     ci_skip = {
         "nextcloud",
         "notion",
-        "postgres",
-        "qdrant",
         "tidb_filesystem",
     }
     for host in ("python", "typescript"):
@@ -3235,7 +3233,7 @@ def selftest_saved_inventory() -> None:
             )
 
         manifest = json.loads((ROOT / "targets.json").read_text())
-        ci_allow = "nextcloud,notion,postgres,qdrant,tidb_filesystem"
+        ci_allow = "nextcloud,notion,tidb_filesystem"
         ci_skip = (
             "sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder"
         )
@@ -3372,7 +3370,7 @@ if os.environ.get("INTEG_RUNTIME_HELPER") == "1":
     )
     (root / f"{host}.helped").touch()
     sys.exit(1 if os.environ["FAIL_DRIVER"] == "helper" else 0)
-shared = set(suites) & {"backend/mongodb", "sandbox/mounts"}
+shared = set(suites) & {"sandbox/mounts"}
 serial = host == "typescript" and bool(shared)
 name = suites[0].replace("/", "-") if serial and len(suites) == 1 else host
 (root / f"{name}-{os.getpid()}-{time.time_ns()}.json").write_text(
@@ -3484,17 +3482,14 @@ def selftest_runtime_helpers() -> None:
 def selftest_runtime_parallel() -> None:
     """Run the CI driver against barriers and deliberate host failures."""
     driver = ROOT / "runtime" / "parallel.sh"
-    mixed = "write/append backend/mongodb sandbox/mounts path/stat"
-    shared = {"backend/mongodb", "sandbox/mounts"}
+    mixed = "write/append sandbox/mounts path/stat"
+    shared = {"sandbox/mounts"}
     for suites, failing in (
         (mixed, ""),
         (mixed, "python"),
         (mixed, "typescript"),
-        (mixed, "backend-mongodb"),
         (mixed, "sandbox-mounts"),
-        ("backend/mongodb", ""),
         ("sandbox/mounts", ""),
-        ("backend/mongodb sandbox/mounts", "backend-mongodb"),
         ("write/append path/stat", ""),
     ):
         with tempfile.TemporaryDirectory() as tmp:

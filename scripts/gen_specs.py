@@ -86,8 +86,6 @@ VFS_FUNCTIONS = (
     "dir_copy",
     "truncate",
     "setattr",
-    "search",
-    "search_many",
     "files_containing",
     "lines_containing",
     "before_full_walk",
@@ -401,11 +399,8 @@ def _config_model(name: str, ref: str | type) -> type[BaseModel]:
 def _capabilities() -> dict[str, dict[str, Any]]:
     """Per-VFS behavior values, read off the class, never an instance.
 
-    Registry membership only says a backend can be built. How it behaves
-    once mounted is a second hand-maintained surface that drifted just as
-    quietly: python kept the 600 s ``index_ttl`` default for postgres and
-    mongodb where typescript pins 0, so an ``ls`` of a live schema could
-    be ten minutes stale. ``storage_location`` and ``capacity`` are reported as
+    Compare runtime defaults as well as registry membership.
+    ``storage_location`` and ``capacity`` are reported as
     "does this class override the base" rather than by value, because the
     base answers are per-instance identity and UNKNOWN. ``has_vfs_md``
     says whether the mount describes its layout in VFS.md; the text's

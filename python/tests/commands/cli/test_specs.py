@@ -147,7 +147,7 @@ def test_reference_to_a_non_spec_fails_loud():
 
 def test_entry_point_discovery(clean_entry_points, monkeypatch):
     ep = importlib.metadata.EntryPoint(
-        name="epcli",
+        name="search",
         value="tests.commands.cli.test_specs:EP_SPEC",
         group="mirage.clis",
     )
@@ -157,7 +157,7 @@ def test_entry_point_discovery(clean_entry_points, monkeypatch):
         return [ep]
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
-    assert cli_spec_for("epcli") is EP_SPEC
+    assert cli_spec_for("search") is EP_SPEC
 
 
 def test_unregister_reveals_an_installed_cli(clean_entry_points, monkeypatch):

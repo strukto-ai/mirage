@@ -55,11 +55,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { MachineVFSConfig } = await import('./machine/config.ts')
     return new MachineVFS(parseConfigWithSchema(MachineVFSConfig, config))
   },
-  qdrant: async (config) => {
-    const { QdrantVFS } = await import('./qdrant/qdrant.ts')
-    const { QdrantConfig } = await import('./qdrant/config.ts')
-    return new QdrantVFS(parseConfigWithSchema(QdrantConfig, config))
-  },
   wandb: async (config) => {
     const { WandbVFS } = await import('./wandb/wandb.ts')
     const { WandbConfig } = await import('../core/wandb/config.ts')
@@ -229,11 +224,6 @@ export const DIRECT_REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { QingStorConfig } = await import('./qingstor/config.ts')
     return new QingStorVFS(parseConfigWithSchema(QingStorConfig, config))
   },
-  postgres: async (config) => {
-    const { PostgresVFS } = await import('./direct/postgres.ts')
-    const { PostgresConfig } = await import('./postgres/config.ts')
-    return new PostgresVFS(parseConfigWithSchema(PostgresConfig, config))
-  },
   hf_datasets: async (config) => {
     const { HfDatasetsVFS } = await import('./hf_datasets/hf_datasets.ts')
     const { normalizeHfRepoConfig } = await import('./hf_buckets/config.ts')
@@ -259,7 +249,6 @@ export type ConfigSchemaLoader = () => Promise<z.ZodType>
  */
 export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   machine: async () => (await import('./machine/config.ts')).MachineVFSConfig,
-  qdrant: async () => (await import('./qdrant/config.ts')).QdrantConfig,
   wandb: async () => (await import('../core/wandb/config.ts')).WandbConfig,
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
   github: async () => (await import('../core/github/config.ts')).GitHubConfig,
@@ -293,7 +282,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   aliyun: async () => (await import('./aliyun/config.ts')).AliyunConfig,
   scaleway: async () => (await import('./scaleway/config.ts')).ScalewayConfig,
   qingstor: async () => (await import('./qingstor/config.ts')).QingStorConfig,
-  postgres: async () => (await import('./postgres/config.ts')).PostgresConfig,
   hf_datasets: async () => (await import('./hf_buckets/config.ts')).HfRepoConfig,
   email: async () => (await import('../core/email/config.ts')).EmailConfig,
 }

@@ -59,15 +59,14 @@ The plugin refuses a workspace YAML that would reach a key any other way, and th
 
 A Hermes plugin may take keys only from the Hermes profile, so the plugin refuses a workspace YAML that would reach one any other way. These work once the YAML holds the key:
 
-| In the YAML                                     | Needs                                                                               | Otherwise it reads                                      |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| An S3 or S3-compatible mount or `store:` group  | a key pair, and no `aws_profile`                                                    | `~/.aws`                                                |
-| An `e2b`, `daytona` or `boxd` machine           | `api_key`                                                                           | its SDK's environment variable                          |
-| An `ssh` mount or machine                       | `private_key` and `ssh_config: false`, and no `identity_file`                       | the ssh-agent, `~/.ssh/config` and the keys in `~/.ssh` |
-| A `kubernetes` machine                          | `server` and `token` (a static token, such as a ServiceAccount's), and no `context` | `~/.kube/config`                                        |
-| A `postgres` dsn                                | a password                                                                          | `PGPASSWORD` or `~/.pgpass`                             |
-| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri                                                            | `~/.aws`                                                |
-| A policy program's `env`                        | `${NAME}`, not a key pointer                                                        | the process environment                                 |
+| In the YAML                                    | Needs                                                                               | Otherwise it reads                                      |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| An S3 or S3-compatible mount or `store:` group | a key pair, and no `aws_profile`                                                    | `~/.aws`                                                |
+| An `e2b`, `daytona` or `boxd` machine          | `api_key`                                                                           | its SDK's environment variable                          |
+| An `ssh` mount or machine                      | `private_key` and `ssh_config: false`, and no `identity_file`                       | the ssh-agent, `~/.ssh/config` and the keys in `~/.ssh` |
+| A `kubernetes` machine                         | `server` and `token` (a static token, such as a ServiceAccount's), and no `context` | `~/.kube/config`                                        |
+| A `gridfs` URI using `MONGODB-AWS`             | an access key in the URI                                                            | `~/.aws`                                                |
+| A policy program's `env`                       | `${NAME}`, not a key pointer                                                        | the process environment                                 |
 
 These are not available:
 

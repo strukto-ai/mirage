@@ -34,6 +34,7 @@ declare module 'node:module' {
 }
 
 declare module 'node:path' {
+  export function join(...paths: string[]): string
   export function dirname(p: string): string
   export function resolve(...paths: string[]): string
   export function relative(from: string, to: string): string
@@ -42,6 +43,8 @@ declare module 'node:path' {
 }
 
 declare module 'node:fs/promises' {
+  export function readFile(path: string): Promise<Uint8Array>
+  export function readFile(path: string, encoding: 'utf8'): Promise<string>
   export function realpath(path: string): Promise<string>
 }
 

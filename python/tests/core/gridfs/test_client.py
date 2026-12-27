@@ -12,8 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from bson import decode, encode
@@ -23,18 +24,23 @@ from mirage.core.gridfs.client import GridFSClient
 from mirage.vfs.gridfs.config import GridFSConfig
 
 
-@pytest.mark.asyncio
-async def test_client_connects_to_the_configured_uri():
-    client = GridFSClient(
+@pytest.fixture
+def client() -> GridFSClient:
+    return GridFSClient(
         config=GridFSConfig(
             uri="mongodb://localhost:27017", database="db", bucket="data"
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_client_connects_to_the_configured_uri(client):
     sentinel = MagicMock()
     with patch(
-        "mirage.core.mongodb.client.AsyncMongoClient", return_value=sentinel
+        "mirage.core.gridfs.client.AsyncMongoClient", return_value=sentinel
     ) as ctor:
         sdk = client.driver
+        assert client.driver is sdk
     assert sdk is sentinel
     ctor.assert_called_once_with(
         "mongodb://localhost:27017",
@@ -44,13 +50,26 @@ async def test_client_connects_to_the_configured_uri():
     )
 
 
+def test_close_releases_each_driver_once_across_event_loops(client):
+    async def driver():
+        return client.driver
+
+    drivers = [MagicMock(close=AsyncMock()) for _ in range(3)]
+    with patch(
+        "mirage.core.gridfs.client.AsyncMongoClient", side_effect=drivers
+    ):
+        assert client.driver is drivers[0]
+        assert client.driver is drivers[0]
+        assert asyncio.run(driver()) is drivers[1]
+        assert asyncio.run(driver()) is drivers[2]
+    asyncio.run(client.close())
+    asyncio.run(client.close())
+    for sdk in drivers:
+        sdk.close.assert_awaited_once_with()
+
+
 @pytest.mark.asyncio
-async def test_a_stored_date_comes_back_in_utc():
-    client = GridFSClient(
-        config=GridFSConfig(
-            uri="mongodb://localhost:27017", database="db", bucket="data"
-        )
-    )
+async def test_a_stored_date_comes_back_in_utc(client):
     uploaded = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
     options = client.db().codec_options
     await client.close()

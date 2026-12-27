@@ -23,8 +23,6 @@ import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
 import { DiskVFS } from './disk/disk.ts'
 import { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
 import { HfBucketsVFS } from './hf_buckets/hf_buckets.ts'
-import { MongoDBVFS } from './mongodb/mongodb.ts'
-import { PostgresVFS } from '@struktoai/mirage-core/vfs/direct/postgres'
 import { SSHVFS } from './ssh/ssh.ts'
 
 // Every backend's op surface as the dispatcher sees it, pinned when the op tables
@@ -109,9 +107,7 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
       'write',
     ],
   ],
-  ['mongodb', MongoDBVFS, ['read', 'readdir', 'stat']],
   ['notion', NotionVFS, ['read', 'readdir', 'stat']],
-  ['postgres', PostgresVFS, ['read', 'readdir', 'stat']],
   ['slack', SlackVFS, ['read', 'readdir', 'stat']],
   [
     'ssh',

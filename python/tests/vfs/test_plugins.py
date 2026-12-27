@@ -23,7 +23,6 @@ from mirage import (
     VFS,
     MountMode,
     PathSpec,
-    SearchQuery,
     Workspace,
 )
 from mirage.commands.builtin.generic_bind.files import (
@@ -123,15 +122,6 @@ class Yielding(Minimal):
         data = slice_window(await ram_read(self.client, path), offset, size)
         for at in range(0, len(data), 2):
             yield data[at : at + 2]
-
-
-class Searchable(Minimal):
-    async def search(
-        self,
-        path: PathSpec,
-        query: SearchQuery,
-    ) -> list[str] | None:
-        return None
 
 
 @pytest_asyncio.fixture
@@ -246,7 +236,7 @@ async def test_write_capability_obeys_mount_mode(client, mode):
 
 @pytest.mark.asyncio
 async def test_search_errors_do_not_turn_into_fallback_reads(client):
-    vfs = Searchable(client=client)
+    vfs = Minimal(client=client)
     vfs.files_containing = AsyncMock(  # type: ignore[method-assign]
         side_effect=PermissionError("search refused")
     )
@@ -259,28 +249,6 @@ async def test_search_errors_do_not_turn_into_fallback_reads(client):
             "grep: /nested/data: Permission denied\n"
         )
         vfs.read.assert_not_awaited()
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_grep_and_rg_never_ask_the_search_commands_search(client):
-    vfs = Searchable(client=client)
-    vfs.search = AsyncMock(return_value=["deployment 42"])  # type: ignore[method-assign]
-    query = SearchQuery(
-        "recent deployments",
-        options={"limit": 20, "filters": {"project": "backend"}},
-    )
-    assert await vfs.search(PATH, query) == ["deployment 42"]
-    vfs.search.assert_awaited_once_with(PATH, query)
-    vfs.search.reset_mock()
-    ws = Workspace({"/nested/data": vfs})
-    try:
-        for command in ("grep", "rg"):
-            result = await ws.shell(f"{command} hello {PATH.virtual}")
-            assert result.exit_code == 0
-            assert await result.stdout_str() == "hello\n"
-        vfs.search.assert_not_awaited()
     finally:
         await ws.close()
 

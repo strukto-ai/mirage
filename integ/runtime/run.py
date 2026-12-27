@@ -117,7 +117,6 @@ SUITE_DIR = Path(__file__).parent
 TOOLS_DIR = SUITE_DIR.parent / "tools"
 # The integ/tools folders that hold runtime suites (integ/tools/README.md).
 TOOL_SUITES = ("code_mode", "functions", "mcp_stdio", "script")
-DB = "mirage_integ_runtime"
 BUCKET = "mirage-integ-runtime"
 # CI runs several drivers over one list of suites (parallel.sh). They share
 # this folder, and a case runs in the driver that makes its directory there.
@@ -125,9 +124,8 @@ CLAIMS = os.environ.get("INTEG_RUNTIME_CLAIMS", "")
 # A driver started beside one already under way, to take cases off it.
 HELPER = os.environ.get("INTEG_RUNTIME_HELPER") == "1"
 # The stores a mount has to itself, each under a name its run makes up. An
-# S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
-# database and a machine's files are every case's. Mirrors run.ts
-# OWN_STORES.
+# S3 mount needs its own prefix (`scoped`). A machine's files are shared
+# by all cases. Mirrors run.ts OWN_STORES.
 OWN_STORES = frozenset(
     {
         "ram",
@@ -274,7 +272,6 @@ OPTIONAL_RUNTIMES = {
 
 _moto_server: Any = None
 _s3_endpoint: str | None = None
-_mongo_seeded = False
 
 
 class EchoBox(Runtime[None], LineExecutorMixin[None]):
@@ -766,25 +763,6 @@ def _ensure_s3() -> str:
         Bucket=BUCKET, Key="greeting.txt", Body=b"hello from s3\n"
     )
     return _s3_endpoint
-
-
-async def _ensure_mongo() -> None:
-    global _mongo_seeded
-    if _mongo_seeded:
-        return
-    from pymongo import AsyncMongoClient
-
-    client = AsyncMongoClient(os.environ["MONGODB_URI"])
-    try:
-        await client.drop_database(DB)
-        db = client[DB]
-        await db["books"].insert_many(
-            [{"_id": 1, "title": "alpha"}, {"_id": 2, "title": "beta"}]
-        )
-        await db["authors"].insert_many([{"_id": 1, "name": "ada"}])
-    finally:
-        await client.close()
-    _mongo_seeded = True
 
 
 class ShortcutRAMVFS(RAMVFS):
@@ -1281,13 +1259,6 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
         scoped = spec.get("scoped", False)
         return S3VFS(
             _s3_config(f"mirage-integ-runtime-{run_id}/" if scoped else None)
-        )
-    if kind == "mongodb":
-        from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
-
-        await _ensure_mongo()
-        return MongoDBVFS(
-            config=MongoDBConfig(uri=os.environ["MONGODB_URI"], databases=[DB])
         )
     if kind == "machine":
         return build_vfs("machine", spec.get("config", {}))

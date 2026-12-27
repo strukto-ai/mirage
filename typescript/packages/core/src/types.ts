@@ -66,7 +66,7 @@ export type Target = (typeof Target)[keyof typeof Target]
  * Mirrors Python's `VfsCall`.
  */
 export interface VfsCall {
-  /** The function's name (`read`, `search`, ...). */
+  /** The function's name (`read`, `stat`, ...). */
   readonly name: string
   readonly effect: Effect
   readonly target: Target
@@ -672,7 +672,6 @@ export const VFSName = Object.freeze({
   SLACK: 'slack',
   DISCORD: 'discord',
   GMAIL: 'gmail',
-  MONGODB: 'mongodb',
   GRIDFS: 'gridfs',
   NOTION: 'notion',
   LANGFUSE: 'langfuse',
@@ -687,8 +686,6 @@ export const VFSName = Object.freeze({
   EMAIL: 'email',
   OPFS: 'opfs',
   SUPABASE: 'supabase',
-  POSTGRES: 'postgres',
-  QDRANT: 'qdrant',
   HF_BUCKETS: 'hf_buckets',
   HF_DATASETS: 'hf_datasets',
   NEXTCLOUD: 'nextcloud',
@@ -1229,12 +1226,6 @@ export interface PrimitiveMove {
 }
 
 export type MoveStrategy = NativeMove | PrimitiveMove
-
-/** A resource query and backend-specific arguments, validated by the backend. */
-export interface SearchQuery {
-  readonly query: string
-  readonly options?: Readonly<Record<string, JsonValue>>
-}
 
 // What the kernel walk answers for a path it cannot resolve at all: the
 // empty name (POSIX never resolves a null pathname), a symlink loop, or a

@@ -34,7 +34,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import { MongoClient } from 'mongodb'
 import type { FileEntryWithStats, SFTPWrapper } from 'ssh2'
 import {
   buildVfs as buildRegistryVfs,
@@ -43,7 +42,6 @@ import {
   DiskVFS,
   GoogleDriveVFS,
   Limit,
-  MongoDBVFS,
   MountMode,
   patchNodeFs,
   PathSpec,
@@ -97,7 +95,6 @@ const SUITE_DIR = dirname(fileURLToPath(import.meta.url))
 const TOOLS_DIR = join(SUITE_DIR, '..', 'tools')
 // The integ/tools folders that hold runtime suites (integ/tools/README.md).
 const TOOL_SUITES = ['code_mode', 'functions', 'mcp_stdio', 'script']
-const DB = 'mirage_integ_runtime'
 const BUCKET = 'mirage-integ-runtime-ts'
 // CI runs several drivers over one list of suites (parallel.sh). They share
 // this folder, and a case runs in the driver that makes its directory there.
@@ -105,9 +102,8 @@ const CLAIMS = process.env.INTEG_RUNTIME_CLAIMS ?? ''
 // A driver started beside one already under way, to take cases off it.
 const HELPER = process.env.INTEG_RUNTIME_HELPER === '1'
 // The stores a mount has to itself, each under a name its run makes up. An
-// S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
-// database and a machine's files are every case's. Mirrors run.py
-// OWN_STORES.
+// S3 mount needs its own prefix (`scoped`). A machine's files are shared
+// by all cases. Mirrors run.py OWN_STORES.
 const OWN_STORES = new Set([
   'ram',
   'shortcuts',
@@ -329,7 +325,6 @@ interface Suite {
 }
 
 let s3Seeded = false
-let mongoSeeded = false
 
 class EchoBox extends Runtime<undefined> implements LineExecutorMixin<undefined> {
   override readonly reach = 'workspace' as const
@@ -761,28 +756,6 @@ async function ensureS3(): Promise<void> {
   client.destroy()
   await putS3('greeting.txt', 'hello from s3\n')
   s3Seeded = true
-}
-
-async function ensureMongo(): Promise<void> {
-  if (mongoSeeded) return
-  const client = new MongoClient(process.env.MONGODB_URI ?? '')
-  try {
-    await client.db(DB).dropDatabase()
-    await client
-      .db(DB)
-      .collection('books')
-      .insertMany([
-        { _id: 1 as never, title: 'alpha' },
-        { _id: 2 as never, title: 'beta' },
-      ])
-    await client
-      .db(DB)
-      .collection('authors')
-      .insertMany([{ _id: 1 as never, name: 'ada' }])
-  } finally {
-    await client.close()
-  }
-  mongoSeeded = true
 }
 
 class ShortcutRAMVFS extends RAMVFS {
@@ -1320,10 +1293,6 @@ async function buildVfs(spec: MountSpecJson, runId: string): Promise<VFS> {
       accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? 'minio',
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY ?? 'minio123',
     })
-  }
-  if (spec.vfs === 'mongodb') {
-    await ensureMongo()
-    return new MongoDBVFS({ uri: process.env.MONGODB_URI ?? '', databases: [DB] })
   }
   if (spec.vfs === 'machine') return buildRegistryVfs('machine', { ...(spec.config ?? {}) })
   throw new Error(`unknown VFS kind: ${spec.vfs}`)

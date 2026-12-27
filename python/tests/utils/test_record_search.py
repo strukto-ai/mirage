@@ -14,11 +14,7 @@
 
 import pytest
 
-from mirage.utils.record_search import (
-    KEPT_TEXT_MAX,
-    kept_text,
-    record_queries,
-)
+from mirage.utils.record_search import record_queries
 
 KEYS = frozenset({"subject", "body_text", "flags", "true", "seen"})
 
@@ -54,9 +50,3 @@ def test_a_search_covers_every_record_the_text_may_match(
     # starting with a letter an escape ends with (\n, \b, \u001b) is
     # searched without that letter too, and that letter alone is refused.
     assert record_queries(text, KEYS, whole_word) == queries
-
-
-def test_kept_text_is_lowercased_up_to_the_cap():
-    assert kept_text(b'{"Name":"Ada"}') == {"text": '{"name":"ada"}'}
-    assert kept_text(b"x" * (KEPT_TEXT_MAX + 1)) == {}
-    assert kept_text(b"\xef\xbb\xbfHi") == {"text": "\ufeffhi"}

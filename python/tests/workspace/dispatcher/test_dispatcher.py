@@ -97,7 +97,6 @@ from mirage.types import (
     PathSpec,
     ReadPolicy,
     ReadSpec,
-    SearchQuery,
     VfsCall,
     Visibility,
     WritePolicy,
@@ -3268,23 +3267,11 @@ class SearchedRAM(RAMVFS):
     def __init__(self) -> None:
         super().__init__()
         self.counted: list[int | None] = []
-        self.batches: list[list[str]] = []
 
     async def files_containing(
         self, path, text, *, whole_word, ignore_case, index=NULL_INDEX
     ):
         return [mounted_path(path, key) for key in self._store.files]
-
-    async def search(self, path, query, index=NULL_INDEX):
-        return [
-            (hit, f"{hit}\nabout {key}")
-            for key in self._store.files
-            for hit in [mounted_path(path, key).virtual]
-        ]
-
-    async def search_many(self, paths, query, index=NULL_INDEX):
-        self.batches.append([path.virtual for path in paths])
-        return await self.search(paths[0], query, index)
 
     async def before_full_walk(self, path, *, files=None, index=NULL_INDEX):
         self.counted.append(files)
@@ -3318,8 +3305,7 @@ async def test_a_hide_filters_a_tree_read_instead_of_declining(secret_hidden):
 
 @pytest.mark.asyncio
 async def test_a_hide_drops_its_files_from_a_search(secret_hidden):
-    vfs = _searched()
-    with Workspace({"/ram/": vfs}) as ws:
+    with Workspace({"/ram/": _searched()}) as ws:
         hits, _ = await ws.dispatch(
             "files_containing",
             _path("/ram/d"),
@@ -3328,104 +3314,6 @@ async def test_a_hide_drops_its_files_from_a_search(secret_hidden):
             ignore_case=False,
         )
         assert [hit.virtual for hit in hits] == ["/ram/d/a.txt"]
-        for scope, scopes in [
-            ("/ram/d", []),
-            ("/ram/d/a.txt", []),
-            ("/ram/d/a.txt", [_path("/ram/d")]),
-        ]:
-            records, _ = await ws.dispatch(
-                "search", _path(scope), query=SearchQuery("a"), scopes=scopes
-            )
-            assert records == [
-                ("/ram/d/a.txt", "/ram/d/a.txt\nabout /d/a.txt")
-            ]
-        assert vfs.batches == [["/ram/d/a.txt", "/ram/d"]]
-
-
-@pytest.mark.asyncio
-async def test_scopes_over_a_held_file_are_searched_one_by_one():
-    # A unit's held file is in no store's index: the scope over it declines
-    # as its own search does, so the caller reads instead, and the store's
-    # batch never answers without it.
-    vfs = _searched()
-    ws = Workspace({"/ram/": vfs}, mode=MountMode.WRITE, write="staged")
-    try:
-        _, unit = _unit(ws)
-        await ws.dispatch(
-            "write", _path("/ram/d/new.txt"), caller=unit, data=b"a\n"
-        )
-        records, _ = await ws.dispatch(
-            "search",
-            _path("/ram/d/a.txt"),
-            caller=unit,
-            query=SearchQuery("a"),
-            scopes=[_path("/ram/d")],
-        )
-        assert (records, vfs.batches) == (None, [])
-    finally:
-        await ws.close()
-
-
-class SeenSearches(Policy):
-    def __init__(self) -> None:
-        self.done: list[str] = []
-
-    async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
-        if ctx.call.name == "search":
-            self.done.append(ctx.path.virtual)
-        return None
-
-
-@pytest.mark.asyncio
-async def test_scopes_on_two_mounts_are_searched_one_by_one():
-    one, two = _searched(), _searched()
-    with Workspace({"/one/": one, "/two/": two}) as ws:
-        records, _ = await ws.dispatch(
-            "search",
-            _path("/one/d"),
-            query=SearchQuery("a"),
-            scopes=[_path("/two/d")],
-        )
-    assert [hit for hit, _ in records] == [
-        "/one/d/a.txt",
-        "/one/d/secret/b.txt",
-        "/two/d/a.txt",
-        "/two/d/secret/b.txt",
-    ]
-    assert one.batches == two.batches == []
-    # A post_vfs policy judges each scope's answer, so the scopes of one
-    # mount are searched one by one too.
-    seen, vfs = SeenSearches(), _searched()
-    with Workspace({"/ram/": vfs}, policies=[seen]) as ws:
-        await ws.dispatch(
-            "search",
-            _path("/ram/d/a.txt"),
-            query=SearchQuery("a"),
-            scopes=[_path("/ram/d/secret")],
-        )
-    assert (vfs.batches, seen.done) == (
-        [],
-        ["/ram/d/a.txt", "/ram/d/secret"],
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_hide_drops_a_hit_whose_name_reads_like_a_score():
-    vfs = _searched()
-    vfs._store.files["/d/n:12"] = b"n\n"
-    session = SessionState(
-        session_id="agent",
-        visibility=Visibility(paths=HiddenPaths(paths=("/ram/d/n:12",))),
-    )
-    token = set_current_session(session)
-    try:
-        with Workspace({"/ram/": vfs}) as ws:
-            records, _ = await ws.dispatch(
-                "search", _path("/ram/d"), query=SearchQuery("n")
-            )
-    finally:
-        reset_caller(token)
-    assert "/ram/d/n:12" not in [hit for hit, _ in records]
 
 
 @pytest.mark.asyncio

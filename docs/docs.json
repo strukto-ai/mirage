@@ -185,8 +185,6 @@
                     "group": "Databases",
                     "icon": "database",
                     "pages": [
-                      "home/setup/postgres",
-                      "home/setup/mongodb",
                       "home/setup/gridfs",
                       "home/setup/redis",
                       "home/setup/sql",
@@ -197,7 +195,6 @@
                     "group": "AI",
                     "icon": "sparkles",
                     "pages": [
-                      "home/setup/qdrant",
                       "home/setup/hf_datasets"
                     ]
                   },
@@ -598,8 +595,6 @@
                 "group": "Databases",
                 "icon": "database",
                 "pages": [
-                  "python/vfs/postgres",
-                  "python/vfs/mongodb",
                   "python/vfs/gridfs",
                   "python/vfs/redis",
                   "python/vfs/sql",
@@ -610,7 +605,6 @@
                 "group": "AI",
                 "icon": "sparkles",
                 "pages": [
-                  "python/vfs/qdrant",
                   "python/vfs/hf_datasets"
                 ]
               },
@@ -865,8 +859,6 @@
                 "group": "Databases",
                 "icon": "database",
                 "pages": [
-                  "typescript/vfs/postgres",
-                  "typescript/vfs/mongodb",
                   "typescript/vfs/gridfs",
                   "typescript/vfs/redis",
                   "typescript/vfs/upstash",
@@ -878,7 +870,6 @@
                 "group": "AI",
                 "icon": "sparkles",
                 "pages": [
-                  "typescript/vfs/qdrant",
                   "typescript/vfs/hf_datasets"
                 ]
               },
@@ -1278,6 +1269,18 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/home/setup/mongodb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/postgres",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/qdrant",
+      "destination": "/home/setup/vfs"
+    },
+    {
       "source": "/home/setup/trello",
       "destination": "/home/setup/cli/trello"
     },
@@ -1318,6 +1321,18 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/python/vfs/mongodb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/postgres",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/qdrant",
+      "destination": "/home/setup/vfs"
+    },
+    {
       "source": "/python/vfs/trello",
       "destination": "/python/cli/trello"
     },
@@ -1355,6 +1370,18 @@
     },
     {
       "source": "/typescript/vfs/mem0",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/mongodb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/postgres",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/qdrant",
       "destination": "/home/setup/vfs"
     },
     {
@@ -1631,7 +1658,7 @@
     },
     {
       "source": "/typescript/setup/mongodb",
-      "destination": "/typescript/vfs/mongodb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/nextcloud",
@@ -1655,11 +1682,11 @@
     },
     {
       "source": "/typescript/setup/postgres",
-      "destination": "/typescript/vfs/postgres"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/qdrant",
-      "destination": "/typescript/vfs/qdrant"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/qingstor",
@@ -2219,7 +2246,7 @@
     },
     {
       "source": "/python/resource/mongodb",
-      "destination": "/python/vfs/mongodb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/new",
@@ -2247,11 +2274,11 @@
     },
     {
       "source": "/python/resource/postgres",
-      "destination": "/python/vfs/postgres"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/qdrant",
-      "destination": "/python/vfs/qdrant"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/qingstor",
@@ -2403,7 +2430,7 @@
     },
     {
       "source": "/python/setup/mongodb",
-      "destination": "/python/vfs/mongodb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/notion",
@@ -2423,7 +2450,7 @@
     },
     {
       "source": "/python/setup/qdrant",
-      "destination": "/python/vfs/qdrant"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/r2",

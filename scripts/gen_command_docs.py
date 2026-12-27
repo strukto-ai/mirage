@@ -16,7 +16,6 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.shell import SHELL_SPECS
@@ -134,7 +133,6 @@ SECTIONS = (
             (("find",), "Select paths and run actions"),
             (("grep",), "Search lines"),
             (("rg",), "Search recursively with path filters"),
-            (("search",), "Search through a backend's search capability"),
             (("diff",), "Compare text files or directory trees"),
             (("cmp",), "Compare bytes"),
             (("patch",), "Apply a patch"),
@@ -310,8 +308,6 @@ def spec_of(name: str, builtin: bool = False) -> CommandSpec | None:
     for table in tables:
         if name in table:
             return table[name]
-    if name == "search":
-        return cli_spec_for(name).spec
     return None
 
 

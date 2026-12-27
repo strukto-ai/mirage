@@ -248,13 +248,10 @@ def _walk_verdict(
 async def _listed_by_parent(dispatch: DispatchFn, virtual: str) -> bool:
     """Whether a path's own name is in its parent's listing.
 
-    The dispatcher's proof of a directory, repeated here because a stat row
-    settles nothing: an API tree synthesizes its directories (a postgres
-    schema lists ``tables/`` and ``views/`` for a schema nobody created,
-    a grouping mount stats every path under a live collection as one),
-    and linking *into* an invented directory would bury the name the
-    user typed. Compared on the final segment, because backends disagree
-    on entry shape.
+    An API can report a directory for any path of the right shape.
+    Verify the destination in its parent's listing before creating a
+    link inside it. Compare the final segment because backends return
+    different entry shapes.
 
     Args:
         dispatch (DispatchFn): op dispatcher.

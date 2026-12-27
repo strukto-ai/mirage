@@ -67,8 +67,8 @@ EXTRA_FEATURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "Mounting a workspace as an OS filesystem; see the "
         "[FUSE setup](/python/setup/fuse).",
     ),
-    ("MongoDB", ("mongodb", "gridfs"), "`MongoDBVFS` and `GridFSVFS`."),
-    ("Postgres", ("postgres",), "`PostgresVFS`."),
+    ("GridFS", ("gridfs",), "`GridFSVFS`."),
+    ("Postgres", ("postgres",), "`PostgresSqlDriver` for SQL storage."),
     (
         "Redis",
         ("redis",),
@@ -76,7 +76,6 @@ EXTRA_FEATURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "session store.",
     ),
     ("Email", ("email",), "Sending mail with `himalaya` (SMTP)."),
-    ("Qdrant", ("qdrant",), "`QdrantVFS`."),
     ("Langfuse", ("langfuse",), "`LangfuseVFS`."),
     (
         "Code search",

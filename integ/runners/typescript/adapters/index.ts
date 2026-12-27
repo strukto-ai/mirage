@@ -19,7 +19,6 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3'
-import { QdrantClient } from '@qdrant/js-client-rest'
 import { Workspace as BrowserWorkspace, OPFSVFS } from '@struktoai/mirage-browser'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
@@ -27,8 +26,6 @@ import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { DiscordConfig } from '@struktoai/mirage-core/vfs/discord/config'
-import { MongoDBConfig } from '@struktoai/mirage-core/vfs/mongodb/config'
-import { PostgresConfig } from '@struktoai/mirage-core/vfs/postgres/config'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
 import { TiDBFilesystemConfig } from '@struktoai/mirage-core/vfs/tidb_filesystem/config'
@@ -69,7 +66,6 @@ import {
   MCPTool,
   MCPVFS,
   MinIOVFS,
-  MongoDBVFS,
   MountMode,
   NextcloudVFS,
   NotionVFS,
@@ -82,8 +78,6 @@ import {
   PathSpec,
   PDFINFO,
   PDFTOTEXT,
-  PostgresVFS,
-  QdrantVFS,
   QingStorVFS,
   R2VFS,
   RAMVFS,
@@ -91,7 +85,6 @@ import {
   RedisWorkspaceStateStore,
   S3VFS,
   ScalewayVFS,
-  SEARCH,
   SeaweedFSVFS,
   SharePointVFS,
   SLACK,
@@ -111,7 +104,6 @@ import {
 } from '@struktoai/mirage-node'
 import { configToWorkspaceArgs, loadWorkspaceConfig } from '@struktoai/mirage-node/config'
 import { commit as hubCommit } from '@struktoai/mirage-core/core/hf_hub/commit'
-import { Binary, DBRef, Decimal128, Double, Long, MongoClient } from 'mongodb'
 import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import {
@@ -126,7 +118,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
-import pg from 'pg'
 import {
   installFakeNavigator,
   makeMockRoot,
@@ -295,7 +286,6 @@ function installLocalClis(ws: Workspace, target: Target): void {
   if (target.clis?.includes('git') === true) ws.registerCli('git', GIT)
   if (target.clis?.includes('gh') === true)
     ws.registerCli('gh', GH, { token: 'ghp-integ', base_url: 'https://github.invalid' })
-  if (target.clis?.includes('search') === true) ws.registerCli('search', SEARCH)
   if (target.clis?.includes('officecli') === true) ws.registerCli('officecli', OFFICECLI)
   if (target.clis?.includes('pdftotext') === true) ws.registerCli('pdftotext', PDFTOTEXT)
   if (target.clis?.includes('pdfinfo') === true) ws.registerCli('pdfinfo', PDFINFO)
@@ -1570,370 +1560,6 @@ async function openNotion(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup, faults: `${scoped}?_tenant=${token}` }
 }
 
-// One dimension a word, so a query ranks the rows by the words they share.
-const QDRANT_WORDS = ['orange', 'grey', 'brown', 'white', 'big', 'small', 'cat', 'dog']
-const QDRANT_EMBED_DIM = QDRANT_WORDS.length
-
-const QDRANT_ROWS: ReadonlyArray<readonly [number, string, string, string]> = [
-  [1, 'cat', 'big', 'a big orange cat'],
-  [2, 'cat', 'small', 'a small grey cat'],
-  [3, 'dog', 'big', 'a big brown dog'],
-  [4, 'dog', 'small', 'a small white dog'],
-]
-
-// Far more points than the window facet's row cap, all in one group, and ids
-// whose text straddles a scroll page so a narrowed listing has to page.
-const QDRANT_WIDE_CAP = 5
-const QDRANT_WIDE_POINTS = 600
-
-function qdrantEmbed(text: string): Promise<number[]> {
-  const words = text.split(' ')
-  return Promise.resolve(QDRANT_WORDS.map((word) => (words.includes(word) ? 1 : 0)))
-}
-
-async function openQdrant(target: Target): Promise<Open> {
-  const window = target.facet === 'window'
-  const host = process.env.QDRANT_HOST ?? 'localhost'
-  const port = Number.parseInt(process.env.QDRANT_PORT ?? '6333', 10)
-  const collection = `mirage-integ-${runId()}`
-  const client = new QdrantClient({ host, port })
-  await client.createCollection(collection, {
-    vectors: { size: QDRANT_EMBED_DIM, distance: 'Cosine' },
-  })
-  if (window) {
-    const points = []
-    for (let i = 1; i <= QDRANT_WIDE_POINTS; i += 1) {
-      points.push({
-        id: i,
-        vector: Array<number>(QDRANT_EMBED_DIM).fill(0.1),
-        payload: { label: 'all', name: `row ${String(i)}` },
-      })
-    }
-    await client.upsert(collection, {
-      points: [
-        ...points,
-        {
-          id: '11111111-1111-1111-1111-111111111111',
-          vector: Array<number>(QDRANT_EMBED_DIM).fill(0.1),
-          payload: { label: 'uuid', name: 'uuid point' },
-        },
-        {
-          id: QDRANT_WIDE_POINTS + 1,
-          vector: Array<number>(QDRANT_EMBED_DIM).fill(0.1),
-          payload: {
-            label: 'keys',
-            ['__proto__']: { keep: 'value' },
-            constructor: 'constructor value',
-            toString: 'toString value',
-          },
-        },
-      ],
-    })
-  } else {
-    await client.upsert(collection, {
-      points: await Promise.all(
-        QDRANT_ROWS.map(async ([id, label, kind, name]) => ({
-          id,
-          vector: await qdrantEmbed(name),
-          payload: { label, kind, name, image_bytes: btoa(`PNG-${String(id)}`) },
-        })),
-      ),
-    })
-  }
-  for (const field of window ? ['label'] : ['label', 'kind']) {
-    await client.createPayloadIndex(collection, { field_name: field, field_schema: 'keyword' })
-  }
-  await new Promise((r) => setTimeout(r, 2000))
-  const mounts: Record<string, QdrantVFS | [QdrantVFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = window
-      ? new QdrantVFS({
-          host,
-          port,
-          collection,
-          groupBy: ['label'],
-          idField: 'id',
-          textField: 'name',
-          maxRows: QDRANT_WIDE_CAP,
-        })
-      : new QdrantVFS({
-          host,
-          port,
-          collection,
-          groupBy: ['label', 'kind'],
-          idField: 'id',
-          textField: 'name',
-          blobField: 'image_bytes',
-          blobExt: 'png',
-          ...(mount.embed === true ? { embed: qdrantEmbed } : {}),
-        })
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  installLocalClis(ws, target)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    await new QdrantClient({ host, port }).deleteCollection(collection)
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
-const MONGODB_DB = 'mirage_integ'
-
-const MONGODB_BOOKS: ReadonlyArray<Record<string, unknown>> = [
-  { _id: 1, title: 'alpha', author: 'ada', year: 2020, tags: ['fiction', 'classic'], rating: 4.5 },
-  { _id: 2, title: 'beta', author: 'ben', year: 2021, tags: ['fiction'], rating: 3.2 },
-  { _id: 3, title: 'gamma', author: 'cara', year: 2022, rating: 5.0 },
-  { _id: 4, title: 'delta', author: 'ada', year: 2023, tags: ['history'], rating: 4.0 },
-  { _id: 5, title: 'epsilon', author: 'ben', year: 2024, rating: 2.5 },
-]
-
-const MONGODB_AUTHORS: ReadonlyArray<Record<string, unknown>> = [
-  { _id: 1, name: 'ada', books: 2 },
-  { _id: 2, name: 'ben', books: 2 },
-  { _id: 3, name: 'cara', books: 1 },
-]
-
-const MONGODB_BSON_DB = 'mirage_integ_bson'
-
-const MONGODB_UUID = Buffer.from('00112233445566778899aabbccddeeff', 'hex')
-
-const MONGODB_BSON_TYPES: ReadonlyArray<Record<string, unknown>> = [
-  {
-    _id: 1,
-    type: 'decimal',
-    a: Decimal128.fromString('1.10'),
-    b: Decimal128.fromString('-0'),
-    c: Decimal128.fromString('NaN'),
-    d: Decimal128.fromString('-Infinity'),
-    e: Decimal128.fromString('1E+400'),
-  },
-  { _id: 2, type: 'uuid', v: new Binary(MONGODB_UUID, 4) },
-  { _id: 3, type: 'uuid_legacy', v: new Binary(MONGODB_UUID, 3) },
-  {
-    _id: 4,
-    type: 'dbref',
-    a: new DBRef('authors', 1),
-    b: new DBRef('authors', 2, 'mirage_integ'),
-    c: new DBRef('authors', Long.fromString('9007199254740993') as never),
-  },
-  {
-    _id: 5,
-    type: 'date',
-    a: new Date(0),
-    b: new Date(1577836800123),
-    c: new Date(-1),
-    d: new Date(253402300799999),
-    e: new Date(253402300800000),
-    f: new Date(-62135596800001),
-  },
-  {
-    _id: 6,
-    type: 'int64',
-    a: Long.fromNumber(5),
-    b: Long.fromString('9007199254740992'),
-    c: Long.fromString('9007199254740993'),
-    d: Long.fromString('-9007199254740993'),
-    e: Long.MAX_VALUE,
-    f: Long.MIN_VALUE,
-    constructor: { n: Long.fromString('9007199254740993') },
-  },
-]
-
-async function seedMongodb(uri: string): Promise<void> {
-  const client = new MongoClient(uri)
-  await client.connect()
-  try {
-    const db = client.db(MONGODB_DB)
-    await db.dropDatabase()
-    // Python seeds floats (BSON double); insert Double so the inferred schema
-    // and rendered documents match byte-for-byte across languages.
-    await db
-      .collection('books')
-      .insertMany(MONGODB_BOOKS.map((d) => ({ ...d, rating: new Double(d.rating as number) })))
-    await db.collection('authors').insertMany(MONGODB_AUTHORS.map((d) => ({ ...d })))
-    await db.createCollection('recent_books', {
-      viewOn: 'books',
-      pipeline: [{ $match: { year: { $gte: 2022 } } }],
-    })
-    const bson = client.db(MONGODB_BSON_DB)
-    await bson.dropDatabase()
-    await bson.collection('types').insertMany(MONGODB_BSON_TYPES.map((d) => ({ ...d })))
-  } finally {
-    await client.close()
-  }
-}
-
-async function openMongodb(target: Target): Promise<Open> {
-  const uri = process.env.MONGODB_URI
-  if (uri === undefined) throw new Error('mongodb target requires MONGODB_URI')
-  await seedMongodb(uri)
-  const created: MongoDBVFS[] = []
-  const mounts: Record<string, MongoDBVFS | [MongoDBVFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = new MongoDBVFS(
-      parseConfigWithSchema(MongoDBConfig, { uri, databases: [MONGODB_DB], ...mount.config }),
-    )
-    created.push(vfs)
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    for (const vfs of created) await vfs.close()
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
-const POSTGRES_BOOKS: ReadonlyArray<readonly [number, string, string, number, number]> = [
-  [1, 'alpha', 'ada', 2020, 4.5],
-  [2, 'beta', 'ben', 2021, 3.2],
-  [3, 'gamma', 'cara', 2022, 5.0],
-  [4, 'delta', 'ada', 2023, 4.0],
-  [5, 'epsilon', 'ben', 2024, 2.5],
-]
-
-const POSTGRES_AUTHORS: ReadonlyArray<readonly [number, string, number]> = [
-  [1, 'ada', 2],
-  [2, 'ben', 2],
-  [3, 'cara', 1],
-]
-
-const POSTGRES_PROBES: ReadonlyArray<readonly [number, string | null, boolean]> = [
-  [1, 'Ada\ttab', true],
-  [2, 'left\u2028right', false],
-  [3, 'left\u2029right', true],
-  [4, 'left\u0085right', false],
-  [5, null, true],
-]
-
-// Every date and time type, with values a datetime cannot hold (BC, a
-// five-digit year, infinity, 24:00, an interval's months), and `seen` holding
-// each value twice so ANALYZE keeps both as samples.
-const POSTGRES_MOMENTS =
-  'INSERT INTO contract.moments VALUES ' +
-  "(1, '2026-01-01', '2026-01-01 12:00:00', '2026-01-01 12:00:00+00', " +
-  "'12:00:00', '12:00:00+05:30', '1 day 02:00:00', " +
-  "'2026-01-01 00:00:00.000001+00', " +
-  "ARRAY['2026-01-01 12:00:00+00', '2026-01-02 00:00:00.000001+00']" +
-  '::timestamptz[]), ' +
-  "(2, '2026-01-02', '2026-01-01 00:00:00.000001', " +
-  "'2026-06-30 23:59:59.5+02', '00:00:00.000001', '23:59:59.5-08', " +
-  "'1 year 2 mons 3 days 04:05:06.789', " +
-  "'2026-01-01 00:00:00.000001+00', NULL), " +
-  "(3, '0044-03-15 BC', 'infinity', '-infinity', '24:00:00', NULL, " +
-  "'-1 mons', '2026-06-30 23:59:59.5+02', '{}'), " +
-  "(4, 'infinity', '12026-01-01 00:00:00', '12026-01-01 00:00:00+00', " +
-  "NULL, '00:00:00+00', '0', '2026-06-30 23:59:59.5+02', NULL)"
-
-const POSTGRES_DOCUMENTS =
-  'INSERT INTO contract.documents VALUES ' +
-  "(1, 'one', to_tsvector('english', 'Databases')), " +
-  "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash', 'CAFÉ'])), " +
-  "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak'])), " +
-  "(4, 'four', NULL), (5, 'five', ''::tsvector)"
-
-async function seedPostgres(dsn: string): Promise<void> {
-  const client = new pg.Client({ connectionString: dsn })
-  await client.connect()
-  try {
-    await client.query('DROP VIEW IF EXISTS recent_books')
-    await client.query('DROP TABLE IF EXISTS books')
-    await client.query('DROP TABLE IF EXISTS authors')
-    await client.query(
-      'CREATE TABLE books (id int PRIMARY KEY, title text, author text, year int, rating double precision)',
-    )
-    await client.query('CREATE TABLE authors (id int PRIMARY KEY, name text, books int)')
-    for (const [id, title, author, year, rating] of POSTGRES_BOOKS) {
-      await client.query(
-        'INSERT INTO books (id, title, author, year, rating) VALUES ($1, $2, $3, $4, $5)',
-        [id, title, author, year, rating],
-      )
-    }
-    for (const [id, name, books] of POSTGRES_AUTHORS) {
-      await client.query('INSERT INTO authors (id, name, books) VALUES ($1, $2, $3)', [
-        id,
-        name,
-        books,
-      ])
-    }
-    await client.query('CREATE VIEW recent_books AS SELECT * FROM books WHERE year >= 2022')
-    await client.query('ANALYZE books')
-    await client.query('ANALYZE authors')
-    // A quoted dot-prefixed schema is legal; the engine must keep it out of
-    // listings, not advertise a path stat reports absent.
-    await client.query('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
-    await client.query('CREATE SCHEMA ".hidden"')
-    await client.query('CREATE TABLE ".hidden".ghost (id int PRIMARY KEY)')
-    await client.query('DROP SCHEMA IF EXISTS contract CASCADE')
-    await client.query('CREATE SCHEMA contract')
-    await client.query('CREATE TABLE contract.turkish (body text COLLATE "tr-x-icu")')
-    await client.query("INSERT INTO contract.turkish VALUES ('TIE'), ('unrelated')")
-    await client.query('ANALYZE contract.turkish')
-    await client.query(
-      'CREATE TABLE contract.probes (id int PRIMARY KEY, body text, active boolean)',
-    )
-    for (const row of POSTGRES_PROBES) {
-      await client.query('INSERT INTO contract.probes VALUES ($1, $2, $3)', [...row])
-    }
-    await client.query('ANALYZE contract.probes')
-    // Inserted out of key order: its heap order is not its key's.
-    await client.query('CREATE TABLE contract.shuffled (id int PRIMARY KEY, name text)')
-    await client.query("INSERT INTO contract.shuffled VALUES (3, 'c'), (1, 'a'), (2, 'b')")
-    await client.query('ANALYZE contract.shuffled')
-    await client.query(
-      'CREATE TABLE contract.moments (id int PRIMARY KEY, day date, at timestamp, ' +
-        'at_tz timestamptz, clock time, clock_tz timetz, span interval, ' +
-        'seen timestamptz, stamps timestamptz[])',
-    )
-    await client.query(POSTGRES_MOMENTS)
-    await client.query('ANALYZE contract.moments')
-    // Words only the tsvector spells: a stem, a quote, a backslash, a newline
-    // and a letter outside ASCII.
-    await client.query(
-      'CREATE TABLE contract.documents (id int PRIMARY KEY, body text, words tsvector)',
-    )
-    await client.query(POSTGRES_DOCUMENTS)
-    await client.query('ANALYZE contract.documents')
-    await client.query('DROP SCHEMA IF EXISTS byte_budget CASCADE')
-    await client.query('CREATE SCHEMA byte_budget')
-    await client.query(
-      'CREATE TABLE byte_budget.wide (body text) WITH (autovacuum_enabled = false)',
-    )
-    await client.query("INSERT INTO byte_budget.wide VALUES ('x')")
-    await client.query('ANALYZE byte_budget.wide')
-    await client.query("UPDATE byte_budget.wide SET body = repeat('é', 1000000)")
-    await client.query('CREATE TABLE byte_budget.empty (body text)')
-    await client.query('CREATE TABLE byte_budget.exact (__mirage_bytes text)')
-    await client.query('INSERT INTO byte_budget.exact VALUES (NULL)')
-    await client.query('ANALYZE byte_budget.empty')
-    await client.query('ANALYZE byte_budget.exact')
-  } finally {
-    await client.end()
-  }
-}
-
-async function openPostgres(target: Target): Promise<Open> {
-  const dsn = process.env.POSTGRES_DSN
-  if (dsn === undefined) throw new Error('postgres target requires POSTGRES_DSN')
-  await seedPostgres(dsn)
-  const created: PostgresVFS[] = []
-  const mounts: Record<string, PostgresVFS | [PostgresVFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = new PostgresVFS(
-      parseConfigWithSchema(PostgresConfig, { dsn, max_read_rows: 200, ...mount.config }),
-    )
-    created.push(vfs)
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    for (const vfs of created) await vfs.close()
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
 async function adminExec(ws: Workspace, command: string): Promise<void> {
   const result = await ws.shell(command)
   if (result.exitCode !== 0) {
@@ -2478,9 +2104,6 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   onedrive: openOneDrive,
   outlook: openOutlook,
   sharepoint: openSharePoint,
-  postgres: openPostgres,
-  mongodb: openMongodb,
-  qdrant: openQdrant,
   airtable: openAirtable,
   notion: openNotion,
   github: openGitHub,

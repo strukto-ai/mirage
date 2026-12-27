@@ -1,7 +1,7 @@
 [project]
 name = "mirage-ai"
 version = "0.1.2"
-description = "A virtual terminal for AI agents, with a unified virtual filesystem, virtual CLIs and virtual machines behind one shell. S3, Google Drive, Slack, Gmail, GitHub, Notion, Postgres and more appear as files that agents work with the Unix-like commands they already know."
+description = "A virtual terminal for AI agents, with a unified virtual filesystem, virtual CLIs and virtual machines behind one shell. S3, Google Drive, Slack, Gmail, GitHub, Notion, GridFS and more appear as files that agents work with the Unix-like commands they already know."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
@@ -116,9 +116,6 @@ hf-buckets = ["opendal>=0.47.1"]
 # --- mount ---
 fuse     = ["mfusepy>=1.0.0"]
 
-# --- mongodb ---
-mongodb  = ["pymongo>=4.9"]
-
 # --- gridfs ---
 gridfs   = ["pymongo>=4.9"]
 
@@ -140,9 +137,6 @@ aws-sm   = ["aioboto3>=15.5.0", "botocore>=1.40.61"]
 
 # --- observability ---
 langfuse = ["langfuse>=5.0.4"]
-
-# --- qdrant ---
-qdrant   = ["qdrant-client>=1.18.0"]
 
 # --- openai ---
 openai      = ["openai>=3.37.0", "openai-agents>=0.24.0"]
@@ -191,7 +185,6 @@ all = [
     "mirage-ai[nextcloud]",
     "mirage-ai[hf-buckets]",
     "mirage-ai[fuse]",
-    "mirage-ai[mongodb]",
     "mirage-ai[gridfs]",
     "mirage-ai[postgres]",
     "mirage-ai[redis]",
@@ -200,7 +193,6 @@ all = [
     "mirage-ai[aws-sm]",
     "mirage-ai[1password]",
     "mirage-ai[langfuse]",
-    "mirage-ai[qdrant]",
     "mirage-ai[openai]",
     "mirage-ai[pydantic-ai]",
     "mirage-ai[deepagents]",
@@ -220,13 +212,11 @@ sandbox = [
     "mirage-ai[nextcloud]",
     "mirage-ai[hf-buckets]",
     "mirage-ai[fuse]",
-    "mirage-ai[mongodb]",
     "mirage-ai[gridfs]",
     "mirage-ai[postgres]",
     "mirage-ai[redis]",
     "mirage-ai[email]",
     "mirage-ai[langfuse]",
-    "mirage-ai[qdrant]",
 ]
 e2b = [
     "e2b>=2.62.0",
