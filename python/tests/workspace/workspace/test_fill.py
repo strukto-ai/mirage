@@ -54,6 +54,7 @@ from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
 from mirage.types import HiddenVars, Limit, Visibility
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.node import occurrence
 from mirage.workspace.node.explain import unrefused_nodes
 from mirage.workspace.session import SessionState
@@ -139,6 +140,55 @@ async def test_a_managed_value_is_fetched_under_the_workspace_network():
         assert (await io.stdout_str()) == "t0\n"
         assert bound == [ws.registry.network]
         assert bound[0] is not None
+    finally:
+        await ws.close()
+
+
+class _WatchedStore(RAMNamespaceStore):
+    """A session store that keeps the network rule each save runs under."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.bound: list[NetworkRule | None] = []
+
+    async def cas_set(
+        self, key: str, fields: dict[str, Any], expected_generation: int
+    ) -> bool:
+        self.bound.append(network_bound())
+        return await super().cas_set(key, fields, expected_generation)
+
+
+@pytest.mark.asyncio
+async def test_a_managed_line_saves_its_question_outside_the_network():
+    # The session store is the host's own, which the workspace's lines may
+    # have no way to reach.
+    _, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+    store = _WatchedStore()
+    asked: list[list[NetworkRule | None]] = []
+
+    async def approve(record: Decision) -> Decision:
+        asked.append(list(store.bound))
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    ws = _ws(
+        {"TOKEN": {"from": "fake", "ref": "r"}},
+        network=False,
+        session_store=store,
+        profiles={
+            "p": {
+                "commands": {"printenv": {"decision": "ask", "reason": "why"}}
+            }
+        },
+        profile="p",
+        on_ask=approve,
+    )
+    try:
+        await ws.shell("true")
+        store.bound.clear()
+        io = await ws.shell("printenv TOKEN")
+        assert (await io.stdout_str()) == "t0\n"
+        assert asked == [[None]]
     finally:
         await ws.close()
 

@@ -41,6 +41,7 @@ import { makeVar, VarAttr } from '../../shell/variable.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { toStateDict } from '../snapshot/state.ts'
+import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import { unrefusedNodes } from '../node/explain.ts'
 import { SessionState } from '../session/session.ts'
 import { captureLogs } from '../../test-utils.ts'
@@ -222,6 +223,45 @@ describe('fillEnv through execute', () => {
       expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
       expect(bound).toEqual([ws.registry.network])
       expect(bound[0]).not.toBeNull()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The session store is the host's own, which the workspace's lines may have
+  // no way to reach.
+  it("saves the question a managed line asks outside the workspace's network", async () => {
+    registerSecrets('fake-saved', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+    const store = new RAMNamespaceStore()
+    const casSet = store.casSet.bind(store)
+    const bound: (NetworkRule | null)[] = []
+    vi.spyOn(store, 'casSet').mockImplementation((...args) => {
+      bound.push(networkBound())
+      return casSet(...args)
+    })
+    const asked: (NetworkRule | null)[][] = []
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        env: { TOKEN: { from: 'fake-saved', ref: 'r' } },
+        network: false,
+        sessionStore: store,
+        profiles: {
+          p: SessionProfile({ commands: { printenv: { decision: 'ask', reason: 'why' } } }),
+        },
+        profile: 'p',
+        onAsk: (record) => {
+          asked.push([...bound])
+          return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+        },
+      },
+    )
+    try {
+      await ws.shell('true')
+      bound.length = 0
+      expect(stdoutStr(await ws.shell('printenv TOKEN'))).toBe('t0\n')
+      expect(asked).toEqual([[null]])
     } finally {
       await ws.close()
     }
