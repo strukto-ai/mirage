@@ -111,9 +111,18 @@ describe('openai codeMode', () => {
       })
       const source = 'const x = await Promise.resolve("a\\nb")\ntext(x.length)'
       expect(await code.invoke(new RunContext(), JSON.stringify({ code: source }))).toBe('3\n')
-      expect(execute).toHaveBeenCalledWith('quickjs', source, {
-        yieldTimeMs: undefined,
-        maxOutputTokens: undefined,
+      expect(execute).toHaveBeenCalledExactlyOnceWith('quickjs', source, undefined)
+      await code.invoke(
+        new RunContext(),
+        JSON.stringify({
+          code: source,
+          yield_time_ms: 500,
+          max_output_tokens: 80,
+        }),
+      )
+      expect(execute).toHaveBeenLastCalledWith('quickjs', source, {
+        yieldTimeMs: 500,
+        maxOutputTokens: 80,
         signal: undefined,
       })
     } finally {

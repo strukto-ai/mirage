@@ -135,12 +135,7 @@ async def test_code_mode_exec_preserves_raw_source_in_responses(
         result = await Runner.run(
             agent, "length", run_config=RunConfig(tracing_disabled=True)
         )
-        execute.assert_awaited_once_with(
-            "quickjs",
-            source,
-            yield_time_ms=None,
-            max_output_tokens=None,
-        )
+        execute.assert_awaited_once_with("quickjs", source)
         assert result.final_output == "3\n"
     finally:
         await ws.close()
@@ -169,12 +164,7 @@ async def test_code_mode_exec_requires_only_codex_quickjs(
             await tool.on_invoke_tool(context, "{")
             == "Script failed\nSyntaxError\n"
         )
-        execute.assert_awaited_once_with(
-            "quickjs",
-            "{",
-            yield_time_ms=None,
-            max_output_tokens=None,
-        )
+        execute.assert_awaited_once_with("quickjs", "{")
     finally:
         await ws.close()
 

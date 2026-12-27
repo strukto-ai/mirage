@@ -46,6 +46,7 @@ export const CORE_NARROW_ENTRIES = [
   'utils/text.ts',
   'utils/yaml.ts',
   'workspace/agent/io_text.ts',
+  'workspace/code_mode/input.ts',
   'workspace/record/types.ts',
   'zod.ts',
 ]
