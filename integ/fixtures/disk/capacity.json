@@ -3,12 +3,22 @@
     "root/plain": "12",
     "root/destination": "Z",
     "root/locked/hidden": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    "root/source/known": "abcde"
+    "root/source/known": "abcde",
+    "root/refused/d/a": "",
+    "root/refused/d/e/f": "",
+    "root/refused/d/e/s/x": "",
+    "root/refused/d/g/h": "",
+    "root/refused/d/open/o": "",
+    "root/refused/p/q/i": ""
   },
-  "directories": [],
+  "directories": ["root/refused/d/none"],
   "symlinks": {},
   "modes": {
     "root/locked": 0,
-    "root/source": 219
+    "root/source": 219,
+    "root/refused/d/e": 365,
+    "root/refused/d/g": 365,
+    "root/refused/d/none": 0,
+    "root/refused/p": 365
   }
 }

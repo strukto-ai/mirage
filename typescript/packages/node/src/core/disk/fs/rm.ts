@@ -13,24 +13,66 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiskState } from '../client.ts'
-import { rm } from 'node:fs/promises'
+import { lstat, readdir, rm, rmdir, unlink } from 'node:fs/promises'
+import { sep } from 'node:path'
 
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { diskWalkError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
+/**
+ * Remove an entry and all under it, going on past each one that stays, and
+ * answer the first one's error, null when all went. A directory that cannot
+ * be listed goes all the same when it is empty, and an entry gone before its
+ * turn is no failure. The answer waits for every removal started: Node's
+ * recursive `rm` answers at its first refusal while the others run on, and
+ * one of them can take a file written after the answer. Mirrors Python's
+ * `_remove_tree`.
+ */
+async function removeTree(host: Buffer, isDirectory: boolean): Promise<unknown> {
+  let unlisted: unknown = null
+  if (isDirectory) {
+    const below = Buffer.concat([host, Buffer.from(sep)])
+    try {
+      const entries = await readdir(host, { withFileTypes: true, encoding: 'buffer' })
+      const stays = await boundedMap(
+        entries,
+        (entry) => removeTree(Buffer.concat([below, entry.name]), entry.isDirectory()),
+        16,
+      )
+      const first = stays.find((err) => err !== null)
+      if (first !== undefined) return first
+    } catch (err) {
+      unlisted = err
+    }
+  }
+  try {
+    if (isDirectory) await rmdir(host)
+    // Windows unlinks no read-only file, and Node's own rm makes it writable.
+    else if (process.platform === 'win32') await rm(host, { force: true })
+    else await unlink(host)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unlisted ?? err
+  }
+  return null
+}
+
 export async function rmR(client: DiskState, path: PathSpec): Promise<void> {
   const full = await resolveInside(client.root, path)
   const timer = startOp()
   try {
-    await rm(full, { recursive: true, force: true })
-  } catch (err) {
-    throw diskWalkError(err, full, path)
+    const isDirectory = await lstat(full).then(
+      (st) => st.isDirectory(),
+      () => false,
+    )
+    const stays = await removeTree(Buffer.from(full), isDirectory)
+    if (stays !== null) throw diskWalkError(stays, full, path)
   } finally {
-    // Also when the walk raised: a removal that fails part-way has
-    // already removed entries, as on the object stores.
+    // Also when an entry stayed: the rest of the tree has gone, as on the
+    // object stores.
     record('rm_r', path.virtual, VFSName.DISK, 0, timer)
   }
 }
