@@ -204,10 +204,9 @@ class StreamPool {
  * alternation's earlier branches first. Offsets count elements of the byte
  * view the subject arrives as. `dialect` `sed` reads the expression as GNU
  * sed does, `posix` as regcomp does for expr, nl, bash and git, `emacs` in
- * the syntax find's `-regex` defaults to; `multiline`
- * is sed's `M`, and `word` git grep's -w. A long search yields to the loop
- * between its bounded calls. A refused expression throws
- * RegexError in regerror's wording. Mirrors Python's PosixRegex.
+ * the syntax find's `-regex` defaults to; `multiline` is sed's `M`. A long
+ * search yields to the loop between its bounded calls. A refused expression
+ * throws RegexError in regerror's wording. Mirrors Python's PosixRegex.
  */
 export class PosixRegex {
   readonly groups: number
@@ -222,7 +221,6 @@ export class PosixRegex {
     ignoreCase = false,
     readonly utf8 = false,
     multiline = false,
-    word = false,
   ) {
     const config = {
       mode: 'posix',
@@ -232,7 +230,6 @@ export class PosixRegex {
       ignore_case: ignoreCase,
       utf8,
       multiline,
-      word,
     }
     this.streams = new StreamPool(config)
     const meta = posixMeta.parse(this.streams.metadata)
@@ -256,17 +253,6 @@ export class PosixRegex {
     const request = { op: 'search', at: subject.offset(at) }
     const found = words(await this.streams.ask(request, subject.data, signal))
     return found.length === 0 ? null : this.spans(subject, found)
-  }
-
-  /** Every match a global substitution replaces, as sed walks them. */
-  async all(text: string, signal?: AbortSignal): Promise<Groups[]> {
-    const subject = new Subject(text, this.utf8)
-    const found = words(await this.streams.ask({ op: 'all' }, subject.data, signal))
-    const width = 2 * (this.groups + 1)
-    const out: Groups[] = []
-    for (let at = 0; at < found.length; at += width)
-      out.push(this.spans(subject, found.slice(at, at + width)))
-    return out
   }
 
   /**
@@ -302,16 +288,15 @@ export function posixRegex(
   ignoreCase = false,
   utf8 = false,
   multiline = false,
-  word = false,
 ): PosixRegex {
-  const key = JSON.stringify([pattern, extended, dialect, ignoreCase, utf8, multiline, word])
+  const key = JSON.stringify([pattern, extended, dialect, ignoreCase, utf8, multiline])
   const hit = cache.get(key)
   if (hit !== undefined) {
     cache.delete(key)
     cache.set(key, hit)
     return hit
   }
-  const regex = new PosixRegex(pattern, extended, dialect, ignoreCase, utf8, multiline, word)
+  const regex = new PosixRegex(pattern, extended, dialect, ignoreCase, utf8, multiline)
   cache.set(key, regex)
   if (cache.size > CACHE_SIZE) {
     const oldest = cache.keys().next().value
@@ -324,8 +309,10 @@ export function posixRegex(
  * grep's pattern list, matched against one line at a time: a line matches
  * when any pattern does, and `extents` reads matches as -o prints them, the
  * leftmost and longest across the list. `line` (-x) outranks `word` (-w). A
- * refused pattern throws RegexError in GNU grep's wording. Mirrors Python's
- * LineRegex.
+ * refused pattern throws RegexError in grep's wording. `git` is Git's
+ * POSIX syntax, any number of -P patterns, and its rules: for -o an empty match
+ * ends the line and each search sees only what is left of it, and for -w a
+ * pattern's own match is a word or passed over. Mirrors Python's LineRegex.
  */
 export class LineRegex {
   readonly warnings: readonly string[]

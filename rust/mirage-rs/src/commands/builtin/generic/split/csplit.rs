@@ -210,7 +210,6 @@ fn patterns(
                     ignore_case: false,
                     utf8,
                     multiline: false,
-                    word: false,
                 };
                 let regex = Posix::compile(&text[1..close + 1], &options).map_err(|message| {
                     says(text, &format!("invalid regular expression: {message}"))

@@ -618,7 +618,6 @@ impl Compiler {
             ignore_case: icase,
             utf8: self.syntax.utf8,
             multiline,
-            word: false,
         };
         let compiled = if self.syntax.null_data {
             Posix::compile_null_data(&text, &options)

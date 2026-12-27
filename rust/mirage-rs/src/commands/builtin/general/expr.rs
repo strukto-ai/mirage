@@ -433,7 +433,6 @@ impl Reader {
                 ignore_case: false,
                 utf8: self.utf8,
                 multiline: false,
-                word: false,
             },
         )
         .map_err(|error| format!("expr: {error}"))?;

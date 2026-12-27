@@ -226,8 +226,6 @@ class PosixRegex:
         multiline (bool): sed's ``M``: ``^`` and ``$`` match at each
             line's edges, and neither ``.`` nor a negated bracket
             expression matches a newline.
-        word (bool): git grep's -w: no word character on either side of
-            the match.
 
     Raises:
         RegexError: the expression is refused, worded as regerror words
@@ -242,7 +240,6 @@ class PosixRegex:
         ignore_case: bool = False,
         utf8: bool = False,
         multiline: bool = False,
-        word: bool = False,
     ) -> None:
         self.utf8 = utf8
         self._streams = _StreamPool(
@@ -254,7 +251,6 @@ class PosixRegex:
                 "ignore_case": ignore_case,
                 "utf8": utf8,
                 "multiline": multiline,
-                "word": word,
             }
         )
         meta = self._streams.metadata
@@ -305,20 +301,6 @@ class PosixRegex:
         words = _words(self._streams.ask_blocking(request, subject.data))
         return self._groups(subject, words) if words else None
 
-    async def all(self, text: str) -> list[Groups]:
-        """Every match a global substitution replaces, as sed walks them.
-
-        Args:
-            text (str): the subject as a byte view.
-        """
-        subject = _Subject(text, self.utf8)
-        words = _words(await self._streams.ask({"op": "all"}, subject.data))
-        width = 2 * (self.groups + 1)
-        return [
-            self._groups(subject, words[at : at + width])
-            for at in range(0, len(words), width)
-        ]
-
     def contains_blocking(self, text: str) -> int:
         """How many times git's pickaxe counts the expression in ``text``:
         each match stays in its line, each search resumes where the last
@@ -352,7 +334,6 @@ def posix_regex(
     ignore_case: bool = False,
     utf8: bool = False,
     multiline: bool = False,
-    word: bool = False,
 ) -> PosixRegex:
     """A compiled ``PosixRegex``, shared by every caller asking the same.
 
@@ -363,11 +344,8 @@ def posix_regex(
         ignore_case (bool): letters match in either case.
         utf8 (bool): the views are text under a UTF-8 locale.
         multiline (bool): sed's ``M``.
-        word (bool): git grep's -w.
     """
-    return PosixRegex(
-        pattern, extended, dialect, ignore_case, utf8, multiline, word
-    )
+    return PosixRegex(pattern, extended, dialect, ignore_case, utf8, multiline)
 
 
 class LineRegex:
@@ -378,12 +356,14 @@ class LineRegex:
     Args:
         patterns (Sequence[str]): the patterns as byte views.
         syntax (LineSyntax): ``basic``, ``extended``, ``fixed`` or
-            ``perl`` (one PCRE2 pattern).
+            ``perl`` (one PCRE2 pattern, or under ``git`` any number).
         ignore_case (bool): -i.
         utf8 (bool): the lines are text under a UTF-8 locale.
         word (bool): -w.
         line (bool): -x, which outranks -w.
-        git (bool): Git's POSIX syntax and empty-match rules for -o.
+        git (bool): Git's POSIX syntax and its rules: for -o an empty match
+            ends the line and each search sees only what is left of it, and
+            for -w a pattern's own match is a word or passed over.
         origins (Sequence[str]): where grep says each pattern is from, as
             its refusal names them.
 

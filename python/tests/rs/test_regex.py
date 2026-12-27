@@ -44,12 +44,6 @@ async def test_offsets_count_characters_of_the_view():
     ]
 
 
-@pytest.mark.asyncio
-async def test_a_global_walk_passes_over_an_empty_match_where_one_ended():
-    found = await PosixRegex("a*", dialect="sed").all("baaac")
-    assert [spans[0] for spans in found] == [(0, 0), (1, 4), (5, 5)]
-
-
 @pytest.mark.parametrize(
     "pattern,extended,dialect",
     [
@@ -105,10 +99,27 @@ async def test_a_raw_byte_is_never_found_inside_a_character():
     assert await regex.search("a\udca9") == [(1, 2)]
 
 
+@pytest.mark.parametrize(
+    "patterns, syntax, word, line, want",
+    [
+        (["ab", "bc|c"], "perl", False, "abc", [(0, 2), (2, 3)]),
+        (["abc", ".."], "perl", False, "abcdef", [(0, 3), (3, 5)]),
+        (["a", "ab"], "perl", False, "ababa", [(0, 2), (2, 4), (4, 5)]),
+        (["foo", r"\bbar"], "perl", False, "foobar", [(0, 3), (3, 6)]),
+        ([r"foo|\bbar"], "extended", False, "foobar", [(0, 3), (3, 6)]),
+        (["é", r"\w"], "perl", False, "éé_", [(0, 1), (1, 2), (2, 3)]),
+        ([" +"], "extended", True, "a-  b", []),
+        (["(ab){2}-?"], "perl", True, "abab-ab", []),
+        (["a", "é"], "extended", True, "aéé", [(0, 1), (1, 2), (2, 3)]),
+    ],
+)
 @pytest.mark.asyncio
-async def test_word_wraps_the_match():
-    regex = PosixRegex("ab|abc", True, word=True)
-    assert await regex.search("abcd abc") == [(5, 8)]
+async def test_git_searches_a_line_by_its_own_rules(
+    patterns, syntax, word, line, want
+):
+    regex = LineRegex(patterns, syntax, utf8=True, word=word, git=True)
+    assert await regex.extents(line) == want
+    assert await regex.matches(line) is bool(want)
 
 
 @pytest.mark.asyncio

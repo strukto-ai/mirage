@@ -51,15 +51,6 @@ describe('PosixRegex', () => {
     ])
   })
 
-  it('passes over an empty match where one ended in a global walk', async () => {
-    const found = await new PosixRegex('a*', false, 'sed').all('baaac')
-    expect(found.map((spans) => spans[0])).toEqual([
-      [0, 0],
-      [1, 4],
-      [5, 5],
-    ])
-  })
-
   it.each([
     ['a**', false, 'sed'],
     ['*a', true, 'sed'],
@@ -105,11 +96,6 @@ describe('PosixRegex', () => {
     const regex = new PosixRegex('\udca9', false, 'posix', false, true)
     expect(await regex.search('é')).toBeNull()
     expect(await regex.search('a\udca9')).toEqual([[1, 2]])
-  })
-
-  it('wraps the match in word edges', async () => {
-    const regex = new PosixRegex('ab|abc', true, 'posix', false, false, false, true)
-    expect(await regex.search('abcd abc')).toEqual([[5, 8]])
   })
 
   it('escapes a literal to match only itself', async () => {
@@ -165,6 +151,26 @@ describe('a long search', () => {
 })
 
 describe('LineRegex', () => {
+  it.each([
+    [['ab', 'bc|c'], 'perl', false, 'abc', ['ab', 'c']],
+    [['abc', '..'], 'perl', false, 'abcdef', ['abc', 'de']],
+    [['a', 'ab'], 'perl', false, 'ababa', ['ab', 'ab', 'a']],
+    [['foo', '\\bbar'], 'perl', false, 'foobar', ['foo', 'bar']],
+    [['foo|\\bbar'], 'extended', false, 'foobar', ['foo', 'bar']],
+    [['é', '\\w'], 'perl', false, 'éé_', ['é', 'é', '_']],
+    [[' +'], 'extended', true, 'a-  b', []],
+    [['(ab){2}-?'], 'perl', true, 'abab-ab', []],
+    [['a', 'é'], 'extended', true, 'aéé', ['a', 'é', 'é']],
+  ] as const)(
+    "searches a line by git's rules: %j %s -w %s in %s",
+    async (patterns, syntax, word, line, want) => {
+      const regex = new LineRegex(patterns, syntax, false, true, word, false, true)
+      const found = await regex.extents(line)
+      expect(found.map(([start, end]) => line.slice(start, end))).toEqual(want)
+      expect(await regex.matches(line)).toBe(want.length > 0)
+    },
+  )
+
   it('resumes counted extents with Unicode offsets', async () => {
     const block = 'λ'.repeat(5000) + 'needle'
     const regex = new LineRegex(['.{900}needle.{1600}'], 'extended', false, true)

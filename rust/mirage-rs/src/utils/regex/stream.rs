@@ -1,7 +1,9 @@
+use std::cmp::Reverse;
+
 use serde::{Deserialize, Serialize};
 
 use super::parse::{self, Dialect};
-use super::posix::{self, Posix, Spans, Tally, Walk};
+use super::posix::{self, Posix, Spans, Tally};
 use super::{EXCEEDED, Lookup, Options as GrepOptions, Regex, STEPS, Step, Syntax};
 use crate::{Stream, StreamError, constants::KEPT, parse_config};
 
@@ -24,10 +26,9 @@ enum Config {
         utf8: bool,
         #[serde(default)]
         multiline: bool,
-        #[serde(default)]
-        word: bool,
     },
-    /// grep's pattern list, matched against one line at a time.
+    /// grep's pattern list, matched against one line at a time. Under `git`
+    /// a -P list holds any number of patterns.
     Lines {
         #[serde(deserialize_with = "crate::latin1_list")]
         patterns: Vec<Vec<u8>>,
@@ -53,8 +54,6 @@ enum Config {
 enum Operation {
     /// The leftmost-longest match at or after `at` and its groups.
     Search,
-    /// Every match a global substitution replaces.
-    All,
     /// Whether the line, or a POSIX expression's subject, matches.
     Test,
     /// Each match grep -o prints from the line.
@@ -85,12 +84,161 @@ enum Matcher {
         needles: Option<Vec<Vec<u8>>>,
     },
     Lines {
-        regex: Box<Regex>,
-        git: bool,
-        word: bool,
+        lines: Lines,
         warnings: Vec<&'static str>,
         needles: Option<Vec<Vec<u8>>>,
     },
+}
+
+/// The patterns of one line search: a list as one matcher, but one each for
+/// git's -P patterns and those of its -w.
+struct Lines {
+    regexes: Vec<Regex>,
+    git: bool,
+    /// git's -w, which grep's matcher has in it.
+    word: bool,
+    /// What each of them answered last: its next match, None for no more. One
+    /// yet to be asked has no answer.
+    next: Vec<Option<Option<(usize, usize)>>>,
+    /// Where the pattern being asked is to look on from.
+    from: usize,
+}
+
+/// The characters of git's words, which are ASCII's under any locale (2.56.1).
+fn in_word(byte: u8) -> bool {
+    byte == b'_' || byte.is_ascii_alphanumeric()
+}
+
+/// Whether git's -w takes a match in `hay[at..to]`, what is left of a line: it
+/// is not empty, and no word character is beside it.
+fn is_word(hay: &[u8], at: usize, to: usize, (start, end): (usize, usize)) -> bool {
+    let free = |edge: bool, place: usize| edge || !in_word(hay[place]);
+    start < end && free(start == at, start.wrapping_sub(1)) && free(end == to, end)
+}
+
+impl Lines {
+    /// The leftmost match of `regex` in the line `hay[..to]` at or after `at`.
+    /// git searches only what is left of the line (2.50.1): a NUL hides the
+    /// rest from a look back, and keeps `^` to the line's own start.
+    fn found(
+        git: bool,
+        regex: &mut Regex,
+        hay: &mut [u8],
+        at: usize,
+        to: usize,
+        budget: &mut u64,
+    ) -> Step<Option<(usize, usize)>> {
+        let Some(before) = at.checked_sub(1).filter(|_| git) else {
+            return regex.extent(hay, 0, at, to, budget);
+        };
+        let hidden = std::mem::replace(&mut hay[before], 0);
+        let found = regex.extent(hay, before, at, to, budget);
+        hay[before] = hidden;
+        found
+    }
+
+    /// Whether any of them matches the line `hay[..to]`.
+    fn matches(
+        &mut self,
+        hay: &mut [u8],
+        to: usize,
+        budget: &mut u64,
+    ) -> Result<Step<bool>, StreamError> {
+        if self.word {
+            let found = self.extent(hay, 0, to, budget)?;
+            return Ok(found.map(|found| found.is_some()));
+        }
+        for (regex, next) in self.regexes.iter_mut().zip(&mut self.next) {
+            if next.is_some() {
+                continue;
+            }
+            let hit = match regex.matches(hay, 0, to, budget) {
+                Step::Done(hit) => hit,
+                Step::Paused => return Ok(Step::Paused),
+            };
+            if regex.exceeded() {
+                return Err(StreamError::new(EXCEEDED));
+            }
+            if hit {
+                return Ok(Step::Done(true));
+            }
+            *next = Some(None);
+        }
+        Ok(Step::Done(false))
+    }
+
+    /// Their leftmost match in the line `hay[..to]` at or after `at`, the
+    /// longest of those that start there. Each is asked only once the search
+    /// is past its last answer. Under git's -w a pattern's own match that is
+    /// no word leaves it to look on from the next place a word can start.
+    fn extent(
+        &mut self,
+        hay: &mut [u8],
+        at: usize,
+        to: usize,
+        budget: &mut u64,
+    ) -> Result<Step<Option<(usize, usize)>>, StreamError> {
+        for (regex, next) in self.regexes.iter_mut().zip(&mut self.next) {
+            if next.is_some_and(|found| found.is_none_or(|(start, _)| start >= at)) {
+                continue;
+            }
+            let mut from = self.from.max(at);
+            let mut answer = None;
+            while from <= to {
+                let found = match Self::found(self.git, regex, hay, from, to, budget) {
+                    Step::Done(found) => found,
+                    Step::Paused => {
+                        self.from = from;
+                        return Ok(Step::Paused);
+                    }
+                };
+                if regex.exceeded() {
+                    return Err(StreamError::new(EXCEEDED));
+                }
+                answer = found.filter(|&found| !self.word || is_word(hay, at, to, found));
+                let Some((start, _)) = found.filter(|_| answer.is_none()) else {
+                    break;
+                };
+                from = start + 1;
+                while from < to && in_word(hay[from - 1]) {
+                    from += 1;
+                }
+                *budget = budget.saturating_sub((from - start) as u64);
+                if *budget == 0 {
+                    self.from = from;
+                    return Ok(Step::Paused);
+                }
+            }
+            self.from = 0;
+            *next = Some(answer);
+        }
+        let found = self.next.iter().copied().flatten().flatten();
+        Ok(Step::Done(
+            found.min_by_key(|&(start, end)| (start, Reverse(end))),
+        ))
+    }
+
+    /// Under git the text before a match's end is gone: ask again each pattern
+    /// whose answer could hang on it.
+    fn cut(&mut self) {
+        for (regex, next) in self.regexes.iter().zip(&mut self.next) {
+            if self.git && (self.word || regex.looks_back()) {
+                *next = None;
+            }
+        }
+    }
+
+    fn unit_len(&self, hay: &[u8], pos: usize, to: usize) -> usize {
+        self.regexes
+            .first()
+            .map_or(1, |regex| regex.unit_len(hay, pos, to))
+    }
+
+    fn forget(&mut self) {
+        self.from = 0;
+        self.next.fill(None);
+        self.regexes.iter_mut().for_each(Regex::forget);
+    }
 }
 
 /// A compiled expression the host searches one subject after another:
@@ -108,7 +256,6 @@ struct RegexStream {
     at: usize,
     /// The answer so far, while `busy`.
     reply: Vec<u8>,
-    walk: Walk,
     tally: Tally,
     busy: bool,
 }
@@ -122,7 +269,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             ignore_case,
             utf8,
             multiline,
-            word,
         } => {
             let options = posix::Options {
                 extended,
@@ -130,7 +276,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 ignore_case,
                 utf8,
                 multiline,
-                word,
             };
             let regex = Posix::compile(&pattern, &options).map_err(StreamError::new)?;
             let needles = parse::parse(&pattern, extended, utf8, dialect)
@@ -155,20 +300,36 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 syntax,
                 ignore_case,
                 utf8,
-                word,
+                word: word && !git,
                 line,
                 terminator: b'\n',
                 extents: true,
             };
             let dialect = if git { Dialect::Posix } else { Dialect::Grep };
-            let compiled = Regex::compile_lines(&patterns, &options, dialect, Lookup::Containing)
-                .map_err(|refused| StreamError::refusal(&refused.words(&origins), 1))?;
+            let each = git && (word || syntax == Syntax::Perl);
+            let size = if each { 1 } else { patterns.len().max(1) };
+            let mut regexes = Vec::new();
+            let mut warnings = Vec::new();
+            let mut needles = Some(Vec::new());
+            for list in patterns.chunks(size) {
+                let compiled = Regex::compile_lines(list, &options, dialect, Lookup::Containing)
+                    .map_err(|refused| StreamError::refusal(&refused.words(&origins), 1))?;
+                regexes.push(compiled.regex);
+                warnings.extend(compiled.warnings);
+                needles = needles
+                    .zip(compiled.needles)
+                    .map(|(needles, more)| [needles, more].concat());
+            }
             Matcher::Lines {
-                regex: Box::new(compiled.regex),
-                git,
-                word,
-                warnings: compiled.warnings,
-                needles: compiled.needles,
+                lines: Lines {
+                    next: vec![None; regexes.len()],
+                    regexes,
+                    git,
+                    word: git && word,
+                    from: 0,
+                },
+                warnings,
+                needles,
             }
         }
     };
@@ -178,7 +339,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         operation: Operation::Search,
         at: 0,
         reply: Vec::new(),
-        walk: Walk::default(),
         tally: Tally::default(),
         busy: false,
     }))
@@ -222,13 +382,6 @@ impl RegexStream {
                     }
                 }
             }
-            (Matcher::Posix { regex, .. }, Operation::All) => loop {
-                match regex.next(hay, &mut self.walk, budget) {
-                    Step::Done(Some(spans)) => put_spans(out, &spans),
-                    Step::Done(None) => break,
-                    Step::Paused => return Ok(Step::Paused),
-                }
-            },
             (Matcher::Posix { regex, .. }, Operation::Contains) => {
                 match regex.contains(hay, &mut self.tally, budget) {
                     Step::Done(count) => put(out, Some(count)),
@@ -239,56 +392,39 @@ impl RegexStream {
                 Step::Done(hit) => put(out, Some(usize::from(hit))),
                 Step::Paused => return Ok(Step::Paused),
             },
-            (Matcher::Lines { regex, .. }, Operation::Test) => {
+            (Matcher::Lines { lines, .. }, Operation::Test) => {
                 let to = hay.len() - 1;
-                let hit = match regex.matches(hay, 0, to, budget) {
-                    Step::Done(hit) => hit,
+                match lines.matches(hay, to, budget)? {
+                    Step::Done(hit) => out.push(u8::from(hit)),
                     Step::Paused => return Ok(Step::Paused),
-                };
-                if regex.exceeded() {
-                    return Err(StreamError::new(EXCEEDED));
                 }
-                out.push(u8::from(hit));
             }
-            (
-                Matcher::Lines {
-                    regex, git, word, ..
-                },
-                Operation::Extents,
-            ) => {
+            (Matcher::Lines { lines, .. }, Operation::Extents) => {
                 let to = hay.len() - 1;
                 while self.at <= to {
                     if *budget == 0 {
                         return Ok(Step::Paused);
                     }
                     let at = self.at;
-                    let found = match regex.extent(hay, 0, self.at, to, budget) {
+                    let found = match lines.extent(hay, at, to, budget)? {
                         Step::Done(found) => found,
                         Step::Paused => return Ok(Step::Paused),
                     };
-                    if regex.exceeded() {
-                        return Err(StreamError::new(EXCEEDED));
-                    }
                     let Some((start, end)) = found else {
                         break;
                     };
                     // Git selects a line on an empty match but stops printing
-                    // fragments there. Under -w only nonempty matches count.
-                    if end > start || (*git && !*word) {
+                    // fragments there.
+                    if end > start || lines.git {
                         put(out, Some(start));
                         put(out, Some(end));
                         if end == start {
                             break;
                         }
-                        // Git checks -w against the remaining fragment. A
-                        // nonword byte in the consumed prefix keeps ^ tied
-                        // to the original line without copying the suffix.
-                        if *git && *word {
-                            hay[end - 1] = b' ';
-                        }
+                        lines.cut();
                         self.at = end;
                     } else {
-                        self.at = start + regex.unit_len(hay, start, to);
+                        self.at = start + lines.unit_len(hay, start, to);
                     }
                     *budget = budget.saturating_sub((self.at - at) as u64);
                 }
@@ -307,7 +443,6 @@ impl RegexStream {
         if self.reply.capacity() > KEPT {
             self.reply.shrink_to(KEPT);
         }
-        self.walk = Walk::default();
         self.tally = Tally::default();
         self.subject.clear();
         if self.subject.capacity() > KEPT {
@@ -315,7 +450,7 @@ impl RegexStream {
         }
         match &mut self.matcher {
             Matcher::Posix { regex, .. } => regex.release(),
-            Matcher::Lines { regex, .. } => regex.forget(),
+            Matcher::Lines { lines, .. } => lines.forget(),
         }
     }
 }
@@ -433,6 +568,122 @@ mod tests {
     }
 
     #[test]
+    fn git_perl_patterns_share_one_search_of_the_line() {
+        let extents = |patterns: &str, line: &[u8]| {
+            let config =
+                format!(r#"{{"mode":"lines","git":true,"syntax":"perl","patterns":{patterns}}}"#);
+            let mut stream = open(config.as_bytes()).unwrap();
+            let hit = ask(stream.as_mut(), r#"{"op":"test"}"#, line) == [1];
+            let spans = words(&ask(stream.as_mut(), r#"{"op":"extents"}"#, line));
+            assert_eq!(hit, !spans.is_empty(), "{patterns}");
+            spans
+        };
+        assert_eq!(extents(r#"["ab","bc|c"]"#, b"abc"), [0, 2, 2, 3]);
+        assert_eq!(extents(r#"["abc",".."]"#, b"abcdef"), [0, 3, 3, 5]);
+        assert_eq!(extents(r#"["a","ab"]"#, b"ababa"), [0, 2, 2, 4, 4, 5]);
+        assert_eq!(extents(r#"["^","b+"]"#, b"abb"), [0, 0]);
+        assert!(extents(r#"["b+","c"]"#, b"ad").is_empty());
+        assert_eq!(extents(r#"["x","(b)\\1"]"#, b"xbbx"), [0, 1, 1, 3, 3, 4]);
+        assert!(extents("[]", b"a").is_empty());
+    }
+
+    #[test]
+    fn git_searches_what_is_left_of_a_line_afresh() {
+        let request = r#"{"op":"extents"}"#;
+        for (syntax, patterns, line, want) in [
+            ("perl", r#"["\\b\\w"]"#, "foo", vec![0, 1, 1, 2, 2, 3]),
+            ("perl", r#"["foo","\\bbar"]"#, "foobar", vec![0, 3, 3, 6]),
+            ("perl", r#"["foo","(?<!o)bar"]"#, "foobar", vec![0, 3, 3, 6]),
+            ("perl", r#"["foo","(?<=fo.)bar"]"#, "foobar", vec![0, 3]),
+            ("perl", r#"["foo","^bar"]"#, "foobar", vec![0, 3]),
+            ("extended", r#"["foo|\\bbar"]"#, "foobar", vec![0, 3, 3, 6]),
+        ] {
+            let config = |git: bool| {
+                format!(
+                    r#"{{"mode":"lines","git":{git},"syntax":"{syntax}","patterns":{patterns}}}"#
+                )
+            };
+            let mut stream = open(config(true).as_bytes()).unwrap();
+            let found = words(&ask(stream.as_mut(), request, line.as_bytes()));
+            assert_eq!(found, want, "{patterns}");
+        }
+        let mut grep = open(br#"{"mode":"lines","syntax":"perl","patterns":["\\b\\w"]}"#).unwrap();
+        assert_eq!(words(&ask(grep.as_mut(), request, b"foo")), [0, 1]);
+    }
+
+    #[test]
+    fn git_takes_a_patterns_own_match_as_a_word_or_looks_further_on() {
+        for (syntax, patterns, line, want) in [
+            // Never a shorter match of the same start, as grep's -w tries.
+            ("extended", r#"[" +"]"#, "a-  b", vec![]),
+            ("extended", r#"["ab|abc"]"#, "abc-ab", vec![0, 3, 4, 6]),
+            ("perl", r#"["(?<!a)(?:abc)+?"]"#, "abcabc", vec![]),
+            ("perl", r#"["(?:ab){2}-?"]"#, "abab-ab", vec![]),
+            // Only ASCII is in a word.
+            ("extended", r#"["a"]"#, "éaé", vec![2, 3]),
+            ("extended", r#"["\u00c3\u00a9"]"#, "aéé", vec![3, 5]),
+            ("perl", r#"["-\\b"]"#, "-é", vec![0, 1]),
+            // Each pattern looks on by itself, from the next word's start.
+            ("extended", r#"["a-","b"]"#, "a-b", vec![2, 3]),
+            (
+                "perl",
+                r#"["[^a].{2}\\K[^a]{2}"]"#,
+                "babbab-acb--b",
+                vec![11, 13],
+            ),
+            ("extended", r#"["a*"]"#, "b", vec![]),
+        ] {
+            let config = format!(
+                r#"{{"mode":"lines","git":true,"word":true,"utf8":true,"syntax":"{syntax}","patterns":{patterns}}}"#
+            );
+            let mut stream = open(config.as_bytes()).unwrap();
+            let request = r#"{"op":"extents"}"#;
+            let found = words(&ask(stream.as_mut(), request, line.as_bytes()));
+            assert_eq!(found, want, "{patterns} in {line}");
+            let hit = ask(stream.as_mut(), r#"{"op":"test"}"#, line.as_bytes());
+            assert_eq!(hit, [u8::from(!want.is_empty())], "{patterns} in {line}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_with_no_word_in_it_yields_between_tries() {
+        let mut stream = open(
+            br#"{"mode":"lines","git":true,"word":true,"syntax":"extended","patterns":["a-"]}"#,
+        )
+        .unwrap();
+        let mut line = b"a-b ".repeat(STEPS as usize);
+        line.extend_from_slice(b"a-");
+        let mut out = Vec::new();
+        stream.begin(br#"{"op":"extents"}"#).unwrap();
+        stream.feed(&line, &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert!(stream.busy());
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let end = line.len() as u32;
+        assert_eq!(words(&out), [end - 2, end]);
+    }
+
+    #[test]
+    fn git_perl_patterns_that_overlap_read_a_long_line_once() {
+        let mut stream =
+            open(br#"{"mode":"lines","git":true,"syntax":"perl","patterns":["ab","bc|c","zz"]}"#)
+                .unwrap();
+        let count = 200_000;
+        let spans = words(&ask(
+            stream.as_mut(),
+            r#"{"op":"extents"}"#,
+            &b"abc".repeat(count),
+        ));
+        assert_eq!(spans.len(), 4 * count);
+        assert_eq!(spans[spans.len() - 4..], {
+            let end = 3 * count as u32;
+            [end - 3, end - 1, end - 1, end]
+        });
+    }
+
+    #[test]
     fn a_long_search_stays_busy_until_drained() {
         let mut stream =
             open(br#"{"mode":"posix","pattern":"\\(a\\|aa\\)*\\1c","dialect":"sed"}"#).unwrap();
@@ -470,8 +721,6 @@ mod tests {
         assert_eq!(words(&out), [1, 2, UNSET, UNSET, 1, 2]);
         let out = ask(stream.as_mut(), r#"{"op":"search","at":2}"#, b"xb");
         assert!(out.is_empty());
-        let out = ask(stream.as_mut(), r#"{"op":"all"}"#, b"ab");
-        assert_eq!(words(&out).len(), 12);
         assert_eq!(words(&ask(stream.as_mut(), r#"{"op":"test"}"#, b"xb")), [1]);
         assert_eq!(words(&ask(stream.as_mut(), r#"{"op":"test"}"#, b"xy")), [0]);
     }

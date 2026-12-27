@@ -9,7 +9,7 @@ import {
   LineRegex,
   type LineSyntax,
   posixEscape,
-  type PosixRegex,
+  PosixRegex,
   posixRegex,
   type Span,
 } from '../../../../rs/regex.ts'
@@ -72,13 +72,13 @@ const SYNTAXES: Readonly<Record<string, LineSyntax>> = {
 
 /** A compiled search and presentation, independent of content source. */
 interface GrepFlags {
-  /** The line matchers, any of which may match, a `LineRegex` for each Perl pattern. */
-  readonly patterns: readonly (PosixRegex | LineRegex)[]
+  /** The line matchers, any of which may match; none where `fragments` is all of them. */
+  readonly patterns: readonly PosixRegex[]
+  /** The shared matcher for -o output, for -w and for Perl patterns. */
   readonly fragments: LineRegex | null
   /** Texts one of which every matching line holds, null when none are known. */
   readonly needles: readonly string[] | null
   readonly ignoreCase: boolean
-  readonly wholeWord: boolean
   readonly only: boolean
   readonly column: boolean
   readonly invert: boolean
@@ -118,11 +118,11 @@ function parseFlags(
       : ''
   const count = fl.asBool('count')
   const quiet = fl.asBool('quiet')
-  const compiled: (PosixRegex | LineRegex)[] = []
+  const compiled: PosixRegex[] = []
   let fragments: LineRegex | null = null
   let refusal: RegexError | null = null
   let needles: string[] | null = []
-  if (syntax !== 'perl' && only && !(listing || count || quiet)) {
+  if (syntax === 'perl' || wholeWord || (only && !(listing || count || quiet))) {
     const views: string[] = []
     for (const part of parts) views.push(byteView(part, utf8))
     try {
@@ -142,21 +142,19 @@ function parseFlags(
       try {
         pattern =
           syntax === 'perl'
-            ? new LineRegex([view], syntax, ignoreCase, utf8, wholeWord, false, true)
+            ? new LineRegex([view], syntax, ignoreCase, utf8, false, false, true)
             : posixRegex(
                 syntax === 'fixed' ? posixEscape(view) : view,
                 syntax !== 'basic',
                 'posix',
                 ignoreCase,
                 utf8,
-                false,
-                wholeWord,
               )
       } catch (err) {
         if (err instanceof RegexError) throw new PatternCompileError(origin, part, err.message)
         throw err
       }
-      compiled.push(pattern)
+      if (pattern instanceof PosixRegex) compiled.push(pattern)
       needles =
         needles === null || pattern.needles === null ? null : needles.concat(pattern.needles)
     }
@@ -179,7 +177,6 @@ function parseFlags(
   return {
     patterns: compiled,
     fragments,
-    wholeWord,
     only,
     column: fl.asBool('column'),
     needles,
@@ -206,43 +203,23 @@ function parseFlags(
  * leftmost match alone.
  */
 async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
-  if (flags.fragments) return flags.fragments.extents(line, signal)
-  let best: Span | null = null
-  const perl: Span[] = []
-  for (const pattern of flags.patterns) {
-    if (pattern instanceof LineRegex) {
-      try {
-        for (const span of await pattern.extents(line, signal)) perl.push(span)
-      } catch (err) {
-        if (err instanceof SearchLimit) throw new PatternLimitError()
-        throw err
-      }
-      continue
+  if (flags.fragments) {
+    try {
+      return await flags.fragments.extents(line, signal)
+    } catch (err) {
+      if (err instanceof SearchLimit) throw new PatternLimitError()
+      throw err
     }
-    let span: Span | null | undefined
-    if (flags.wholeWord) {
-      for (const [match] of await pattern.all(line, signal)) {
-        if (match && match[0] !== match[1]) {
-          span = match
-          break
-        }
-      }
-    } else span = (await pattern.search(line, 0, signal))?.[0]
+  }
+  let best: Span | null = null
+  for (const pattern of flags.patterns) {
+    const span = (await pattern.search(line, 0, signal))?.[0]
     if (span && (!best || span[0] < best[0])) {
       best = span
       if (!flags.column || best[0] === 0) break
     }
   }
-  // The leftmost of several Perl patterns' matches, then the leftmost of those
-  // past its end.
-  const out = best ? [best] : []
-  let end = 0
-  for (const span of perl.sort((a, b) => a[0] - b[0])) {
-    if (out.length && span[0] < end) continue
-    out.push(span)
-    end = span[1]
-  }
-  return out
+  return best ? [best] : []
 }
 
 const NEWLINE = new Uint8Array([10])
@@ -286,15 +263,8 @@ async function searched(
     offset = 0
   let previous = 0,
     pending = 0
-  const first = flags.patterns.length === 1 ? flags.patterns[0] : undefined
   const single =
-    first === undefined ||
-    first instanceof LineRegex ||
-    flags.wholeWord ||
-    flags.only ||
-    flags.column
-      ? undefined
-      : first
+    flags.patterns.length > 1 || flags.only || flags.column ? undefined : flags.patterns[0]
   const needle = !flags.ignoreCase && flags.needles?.length === 1 ? flags.needles[0] : undefined
   while (offset < data.length) {
     if (count === flags.limit && number >= after) break

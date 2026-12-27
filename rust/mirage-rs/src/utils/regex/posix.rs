@@ -18,8 +18,6 @@ pub(crate) struct Options {
     /// sed's `M`: `^` and `$` match at each line's edges, and neither `.`
     /// nor a negated set matches a newline.
     pub(crate) multiline: bool,
-    /// git grep's -w: no word character on either side of the match.
-    pub(crate) word: bool,
 }
 
 /// Where a match and each of its groups lie, the whole match first; None
@@ -143,9 +141,9 @@ impl Posix {
         let backrefs = ast.has_backref();
         let crossing = groups > 0 && shape.consumed_newlines && !ast.anchors_at_edges();
         let held = crossing.then(|| ast.held_ends()).filter(|held| held != ast);
-        let program = Program::new(held.as_ref().unwrap_or(ast), options.word, false, shape)?;
+        let program = Program::new(held.as_ref().unwrap_or(ast), false, false, shape)?;
         let tester = match held {
-            Some(_) if !backrefs => Some(Program::new(ast, options.word, false, shape)?),
+            Some(_) if !backrefs => Some(Program::new(ast, false, false, shape)?),
             _ => None,
         };
         // The automata match a stray byte inside a character, and read an
@@ -165,7 +163,7 @@ impl Posix {
                 dot_skips_nul: shape.dot_skips_nul,
                 unicode_words,
             };
-            let hir = lower.pattern(ast, options.word, false);
+            let hir = lower.pattern(ast, false, false);
             let run = Run::of(&hir, options.utf8);
             (
                 Some(Automata::new(
@@ -182,8 +180,7 @@ impl Posix {
         };
         // A raw byte under UTF-8 could be found inside a character, where
         // the matcher never looks.
-        let literal = if options.ignore_case || options.word || (options.utf8 && has_raw_byte(ast))
-        {
+        let literal = if options.ignore_case || (options.utf8 && has_raw_byte(ast)) {
             None
         } else {
             fixed_text(ast)
@@ -1027,7 +1024,6 @@ mod tests {
             ignore_case: flags.contains('i'),
             utf8: flags.contains('u'),
             multiline: flags.contains('m'),
-            word: flags.contains('w'),
         };
         Posix::compile(pattern.as_bytes(), &options).expect("compiles")
     }
@@ -1224,14 +1220,13 @@ mod tests {
         let (mut automata, mut found) = (0, 0);
         for _ in 0..200 {
             let pattern = dice.extended(2);
-            let flags = dice.pick(&["", "u", "u", "ui", "i", "w", "uw", "m", "um"]);
+            let flags = dice.pick(&["", "u", "u", "ui", "i", "m", "um"]);
             let options = Options {
                 extended: true,
                 dialect: dice.pick(&[Dialect::Sed, Dialect::Posix, Dialect::Awk]),
                 ignore_case: flags.contains('i'),
                 utf8: flags.contains('u'),
                 multiline: flags.contains('m'),
-                word: flags.contains('w'),
             };
             let mut regex = Posix::compile(pattern.as_bytes(), &options).unwrap();
             automata += usize::from(regex.automata.is_some());
@@ -1287,7 +1282,6 @@ mod tests {
             ignore_case: false,
             utf8: true,
             multiline: false,
-            word: false,
         };
         let mut regex = Posix::compile(b"(a|aa)*\xff?", &options).unwrap();
         assert!(regex.automata.is_none());
@@ -1372,17 +1366,6 @@ mod tests {
         assert!(search(&mut regex, b"a\nb", 0).is_none());
         let mut regex = compile("\\`b", false, "m");
         assert!(search(&mut regex, b"a\nb", 0).is_none());
-    }
-
-    #[test]
-    fn words_need_no_word_character_beside_the_match() {
-        let mut regex = compile("ab|abc", true, "w");
-        assert_eq!(search(&mut regex, b"abcd abc", 0).unwrap()[0], Some((5, 8)));
-        let mut regex = compile("é", false, "uw");
-        assert_eq!(
-            search(&mut regex, "aé é".as_bytes(), 0).unwrap()[0],
-            Some((4, 6))
-        );
     }
 
     #[test]

@@ -63,7 +63,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 ignore_case: false,
                 utf8: config.utf8,
                 multiline: true,
-                word: false,
             };
             let posix = Posix::compile(&text, &options)
                 .map_err(|err| StreamError::new(format!("tac: {err}")))?;
