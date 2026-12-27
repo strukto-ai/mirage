@@ -1409,6 +1409,34 @@ async def _open_output(
     return None
 
 
+async def _tell_failure(opened: _Opened, recorder: PipeRecorder) -> bool:
+    """Tell of the write into a file that failed, once, where the redirect
+    points stderr.
+
+    Args:
+        opened (_Opened): the descriptors the operators left.
+        recorder (PipeRecorder): what the command wrote.
+
+    Returns:
+        bool: whether one failed since the last call.
+    """
+    if recorder.files.failure is None:
+        return False
+    failed, failure = recorder.files.failure
+    recorder.files.failure = None
+    out, error, _ = await opened.failed(
+        _redirect_failure(failed.scope, failure), failed_file=failed
+    )
+    if out:
+        async with aclosing(byte_chunks(out)) as source:
+            async for piece in source:
+                await recorder.emit(Channel.STDOUT, piece)
+    diagnostic = await error.materialize_stderr()
+    if diagnostic:
+        await recorder.emit(Channel.STDERR, diagnostic)
+    return True
+
+
 async def _land_output(
     opened: _Opened,
     recorder: PipeRecorder,
@@ -1441,18 +1469,7 @@ async def _land_output(
     dispatch, session = opened.dispatch, opened.session
     stdout: ByteSource | None = None
     route.recorder = Recorder()
-    if recorder.files.failure is not None:
-        failed, failure = recorder.files.failure
-        out, error, _ = await opened.failed(
-            _redirect_failure(failed.scope, failure), failed_file=failed
-        )
-        if out:
-            async with aclosing(byte_chunks(out)) as source:
-                async for piece in source:
-                    await recorder.emit(Channel.STDOUT, piece)
-        diagnostic = await error.materialize_stderr()
-        if diagnostic:
-            await recorder.emit(Channel.STDERR, diagnostic)
+    if await _tell_failure(opened, recorder):
         io.exit_code = 1
     chunks: list[tuple[Channel | Inherited, ByteSource]] = []
     try:
@@ -1831,7 +1848,24 @@ async def _run_redirects(
         reads = share(reads)
     fd0 = fd0_binding(session)
 
+    async def write_failed() -> bool:
+        """Whether a write failed since the last call, which is told of
+        here: one into a file, once committed, or onto a closed stdout."""
+        await recorder.files.settle()
+        failed = await _tell_failure(opened, recorder)
+        if (
+            command is not None
+            and outputs[1] is _CLOSED
+            and recorder.drop(Channel.STDOUT)
+        ):
+            await recorder.emit(
+                Channel.STDERR, _closed_write_line(command, unwound)
+            )
+            failed = True
+        return failed
+
     async def exit_action(status: int) -> int:
+        fatal = session.fatal_signal
         cleanup = await run_exit_trap(
             execute_fn,
             session,
@@ -1844,6 +1878,11 @@ async def _run_redirects(
             return status
         await pump(recorder, Channel.STDOUT, cleanup.stdout)
         await pump(recorder, Channel.STDERR, cleanup.stderr)
+        # A write of its own that fails leaves the status, unless `set -e`
+        # ends the shell there.
+        failed = await write_failed()
+        if failed and fatal is None and session.shell_options.get("errexit"):
+            return 1
         return cleanup.exit_code
 
     cancelled: (
@@ -1878,6 +1917,8 @@ async def _run_redirects(
                     await _before_drain(recorder, result, outputs, files, name)
                     _, io, exec_node = await drained(recorder, *result)
                     if acts:
+                        if await write_failed():
+                            io.exit_code = 1
                         io.exit_code = await exit_action(io.exit_code)
                     await recorder.finish_writer()
                 finally:
@@ -1928,6 +1969,8 @@ async def _run_redirects(
             diagnostic = await take_stderr(sig)
             if diagnostic:
                 await recorder.emit(Channel.STDERR, diagnostic)
+        if acts and await write_failed():
+            io.exit_code = 1
         if acts and isinstance(sig, ExitSignal):
             status = await exit_action(sig.contained_code)
             if status != sig.contained_code:

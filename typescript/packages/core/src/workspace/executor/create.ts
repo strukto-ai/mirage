@@ -330,9 +330,9 @@ export class FileWriters implements OpenFiles {
   private readonly taken = new Set<FileDescription>()
   // Opened by the level and written by nothing since.
   private readonly fresh = new Set<FileDescription>()
-  // A file whose write failed: the rest of its bytes go nowhere, and its
-  // descriptor stands where its store stopped.
-  private readonly broken = new Set<FileDescription>()
+  // A file whose write failed, and how: the rest of its bytes go nowhere, each
+  // write failing again, and its descriptor stands where its store stopped.
+  private readonly broken = new Map<FileDescription, unknown>()
   private readonly landed = new Map<FileDescription, number>()
   private readonly streams = new Map<FileDescription, ByteWriter>()
   // The commits under way, which `keep` waits for: whoever asked for one may
@@ -400,7 +400,11 @@ export class FileWriters implements OpenFiles {
   async stream(file: FileDescription, data: Uint8Array): Promise<boolean> {
     return inTurn(this, async () => {
       if (!this.opened.has(file)) return false
-      if (data.byteLength === 0 || file.lost || this.broken.has(file)) return true
+      if (data.byteLength === 0 || file.lost) return true
+      if (this.broken.has(file)) {
+        this.failed(file, this.broken.get(file))
+        return true
+      }
       let writer = this.streams.get(file)
       if (writer === undefined) {
         // Another description of the file writes at its own offset.
@@ -424,6 +428,13 @@ export class FileWriters implements OpenFiles {
     await inTurn(this, async () => {
       this.fresh.delete(file)
       await this.commit(file)
+    })
+  }
+
+  /** Commit what went into each file, which goes on being written. Mirrors Python's settle. */
+  async settle(): Promise<void> {
+    await inTurn(this, async () => {
+      for (const file of [...this.streams.keys()]) await this.commit(file)
     })
   }
 
@@ -546,7 +557,7 @@ export class FileWriters implements OpenFiles {
       error instanceof SyncModeNotImplementedError
     )
       throw error
-    this.broken.add(file)
+    this.broken.set(file, error)
     this.failure ??= [file, error]
   }
 }

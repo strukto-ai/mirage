@@ -1446,6 +1446,20 @@ describe('JobTable on a shared store, across reaps and closes', () => {
     expect([job.signal, job.exitCode]).toEqual([9, 137])
   })
 
+  it('a job disowned elsewhere stops once another has its number', async () => {
+    const store = new RAMExecutionStore()
+    const a = new JobTable(store)
+    const b = new JobTable(store)
+    await sleeping(a)
+    const job = await sleeping(a)
+    await b.sync('s')
+    expect(await b.disown(2, 's')).toBe(true)
+    expect((await sleeping(a)).id).toBe(2)
+    await a.killAll()
+    await job.process?.join()
+    expect([job.signal, job.exitCode]).toEqual([9, 137])
+  })
+
   it('a disowned job drops its record when it ends', async () => {
     const store = new RAMExecutionStore()
     const jt = new JobTable(store)

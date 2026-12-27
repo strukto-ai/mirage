@@ -603,8 +603,7 @@ class JobTable:
             _raise_held(held)
             raise
         job.process = process
-        self._jobs.setdefault(session_id, {})[job_id] = job
-        self._job_added(session_id, job_id)
+        self._add_job(job)
         started = self._plane.started
         if started is not None:
             try:
@@ -659,7 +658,25 @@ class JobTable:
         job.id = await self._insert(
             job.session_id, job.id, _list_entry(job.record, job.owner)
         )
-        self._jobs.setdefault(job.session_id, {})[job.id] = job
+        self._add_job(job)
+
+    def _add_job(self, job: JobHandle) -> None:
+        """List a job here under its number. One this table still runs
+        under that number, which another workspace disowned since the last
+        ``sync``, runs on unlisted, as after one.
+
+        Args:
+            job (JobHandle): the job.
+        """
+        jobs = self._jobs.setdefault(job.session_id, {})
+        displaced = jobs.get(job.id)
+        if (
+            displaced is not None
+            and displaced.process is not None
+            and displaced.state == JobState.RUNNING
+        ):
+            self._disowned.append(displaced)
+        jobs[job.id] = job
         self._job_added(job.session_id, job.id)
 
     async def sync(self, session_id: str = "") -> None:

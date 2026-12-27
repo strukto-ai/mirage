@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { JobTable } from '../../../../execution/job/index.ts'
+import { RAMExecutionStore } from '../../../../execution/ram.ts'
 import type { Context } from '../../../../commands/config.ts'
 import { LanguageRuntime } from '../../../../runtime/language.ts'
 import type { Program, RunResult } from '../../../../runtime/types.ts'
@@ -91,6 +92,23 @@ describe('handleKill', () => {
       1,
       `bash: kill: (${pid}) - No such process\n`,
     ])
+  })
+
+  // One another daemon runs is listed here too, but no signal reaches it.
+  it('refuses a running job of another daemon', async () => {
+    const store = new RAMExecutionStore()
+    const [owner, table] = [new JobTable(store), new JobTable(store)]
+    const abort = new AbortController()
+    const job = await owner.submit({ command: 'job', run: pendingRun(abort), abort, cwd: '/' })
+    await table.sync()
+    const pid = String(table.listJobs()[0]?.pid)
+    const [, io] = await handleKill(table, ['kill', '%1'])
+    expect([io.exitCode, decode(io.stderr as Uint8Array)]).toEqual([
+      1,
+      `bash: kill: (${pid}) - No such process\n`,
+    ])
+    expect(job.signal).toBeNull()
+    await owner.killAll()
   })
 
   // A kill the shell runs after it took a signal to run its EXIT action leaves

@@ -1064,6 +1064,22 @@ async def test_a_close_elsewhere_stops_a_disowned_job():
 
 
 @pytest.mark.asyncio
+async def test_a_job_disowned_elsewhere_stops_once_another_has_its_number():
+    store = RAMExecutionStore()
+    a, b = JobTable(store), JobTable(store)
+    await a.submit("one", _run_forever, "/", session_id="s")
+    job = await a.submit("two", _run_forever, "/", session_id="s")
+    await b.sync("s")
+    assert await b.disown(2, "s")
+    assert (await a.submit("next", _run_forever, "/", session_id="s")).id == 2
+    await a.kill_all()
+    assert job.process is not None
+    async with asyncio.timeout(2):
+        await job.process.join()
+    assert (job.signal, job.exit_code) == (9, 137)
+
+
+@pytest.mark.asyncio
 async def test_a_disowned_job_drops_its_record_when_it_ends():
     store = RAMExecutionStore()
     table = JobTable(store)
