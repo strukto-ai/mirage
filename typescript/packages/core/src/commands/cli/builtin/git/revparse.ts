@@ -49,6 +49,9 @@ import {
 import { decoded, guarded, located, placeOf, placed, rooted } from './seen.ts'
 import type { AncestryStep, GitObject, RefUpstream, RevOp } from './types.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.git.revparse')
 
 const ANCESTOR = '~'
 const PARENT = '^'
@@ -1043,8 +1046,9 @@ export async function parentRows(
   try {
     oid = await resolveCommit(repo, base)
   } catch (err) {
-    if (err instanceof UnresolvedRevisionError) return null
-    throw err
+    if (!(err instanceof UnresolvedRevisionError)) throw err
+    logger.debug?.(`'${base}' names no commit, so '${word}' is one name`, err)
+    return null
   }
   const parents = (await commitFacts(repo, oid)).parents
   const numbered = (hidden: boolean): [string, string, boolean][] =>

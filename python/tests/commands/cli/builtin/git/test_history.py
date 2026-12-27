@@ -31,6 +31,7 @@ from mirage.commands.cli.builtin.git.types import Decoration
 from mirage.commands.spec import parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
 from tests.commands.cli.builtin.git.conftest import (
+    AMBIGUOUS,
     TOPIC,
     answers,
     commit_file,
@@ -624,6 +625,9 @@ async def test_no_walk_shows_only_the_commits_a_line_names():
         "log --format=%s --no-walk main~2..main": "c3 mg t1",
         "log --format=%s main~2..main --no-walk v1 alone": "alone c3",
         "log --format=%s --no-walk topic --do-walk --": "t1 c1",
+        "log --format=%s --no-walk --max-count=-1 topic --": "t1 c1",
+        "log --format=%s --max-count=-1 --no-walk topic --": "t1",
+        "shortlog -s --no-walk --max-count=2 main": "1 A",
         "rev-list --count --no-walk main topic main --": "2",
     }
     assert await answers(TOPIC, asked) == printed(asked)
@@ -714,6 +718,51 @@ async def test_a_branch_with_no_commit_is_named():
     asked["log --all"] = (0, "", "")
     asked["rev-list --branches"] = (0, "", "")
     assert await answers("git init -q -b main /repo", asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_an_option_typed_without_its_value_is_one_git_lacks():
+    setup = (
+        "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com && "
+        "git init -q /repo && cd /repo && echo f > f && git add f && "
+        "git commit -qm one"
+    )
+    lost = "fatal: unrecognized argument: --max-parents\n"
+    asked = {
+        f"{verb} --max-parents{rest}": (128, "", lost)
+        for verb in ("log", "reflog")
+        for rest in ("", " HEAD", "=1 --max-parents")
+    }
+    # The word after it is an operand, which is read first.
+    for verb in ("log", "reflog", "rev-list"):
+        asked[f"{verb} --min-parents 1"] = (128, "", AMBIGUOUS.format("1"))
+    assert await answers(setup, asked) == asked
+    unknown = "error: unknown option `{}'\nusage: git shortlog "
+    usage = {
+        "shortlog --glob x": unknown.format("--glob"),
+        "shortlog --all --exclude": unknown.format("--exclude"),
+        "shortlog --max-parents 1": unknown.format("--max-parents"),
+        "rev-list --max-parents HEAD": "usage: git rev-list ",
+    }
+    for line, (code, out, err) in (await answers(setup, usage)).items():
+        assert (code, out, err[: len(usage[line])]) == (129, "", usage[line])
+    given = printed({"shortlog --glob='heads/*' -s --max-parents=0": "1 A"})
+    assert await answers(setup, given) == given
+
+
+@pytest.mark.asyncio
+async def test_a_word_is_a_path_where_the_link_in_it_leads():
+    setup = (
+        "git init -q /repo && cd /repo && mkdir -p o/deep && echo f > f && "
+        "echo o > o/out && ln -s o/deep link && git add f && "
+        "git commit -qm one"
+    )
+    asked = {
+        "log --format=%s link/../out": (0, "", ""),
+        "log --format=%s link/../f": (128, "", AMBIGUOUS.format("link/../f")),
+        "rev-parse link/../out": (0, "link/../out", ""),
+    }
+    assert await answers(setup, asked) == asked
 
 
 @pytest.mark.asyncio

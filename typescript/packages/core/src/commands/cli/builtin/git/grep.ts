@@ -198,26 +198,41 @@ function parseFlags(
   }
 }
 
+/** Run a search of the shared matcher, a -P one past PCRE2's limit in git's words. */
+async function within<T>(search: Promise<T>): Promise<T> {
+  try {
+    return await search
+  } catch (err) {
+    if (err instanceof SearchLimit) throw new PatternLimitError()
+    throw err
+  }
+}
+
 /**
- * Where the patterns match a line: each fragment under -o, and otherwise the
- * leftmost match alone.
+ * Whether a line matches. git asks every pattern for its first match and looks no
+ * further, and under -v stops at a pattern that matches (measured on 2.50.1
+ * without color, which it searches the rest of a line for).
+ */
+async function selects(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<boolean> {
+  const { fragments, invert, patterns } = flags
+  if (fragments && invert) return within(fragments.matches(line, signal))
+  if (fragments) return (await within(fragments.first(line, signal))) !== null
+  for (const pattern of patterns) if (await pattern.matches(line, signal)) return true
+  return false
+}
+
+/**
+ * Where the patterns match a line whose places -o or --column prints: each fragment
+ * under -o, and otherwise the leftmost match alone.
  */
 async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
-  if (flags.fragments) {
-    try {
-      return await flags.fragments.extents(line, signal)
-    } catch (err) {
-      if (err instanceof SearchLimit) throw new PatternLimitError()
-      throw err
-    }
-  }
-  let best: Span | null = null
+  const { fragments, only } = flags
+  if (fragments && only) return within(fragments.extents(line, signal))
+  let best = fragments ? await within(fragments.first(line, signal)) : null
   for (const pattern of flags.patterns) {
     const span = (await pattern.search(line, 0, signal))?.[0]
-    if (span && (!best || span[0] < best[0])) {
-      best = span
-      if (!flags.column || best[0] === 0) break
-    }
+    if (span && (!best || span[0] < best[0])) best = span
+    if (best?.[0] === 0) break
   }
   return best ? [best] : []
 }
@@ -263,8 +278,8 @@ async function searched(
     offset = 0
   let previous = 0,
     pending = 0
-  const single =
-    flags.patterns.length > 1 || flags.only || flags.column ? undefined : flags.patterns[0]
+  const placed =
+    (flags.only || flags.column) && !(binary || flags.quiet || flags.listing || flags.count)
   const needle = !flags.ignoreCase && flags.needles?.length === 1 ? flags.needles[0] : undefined
   while (offset < data.length) {
     if (count === flags.limit && number >= after) break
@@ -276,9 +291,8 @@ async function searched(
     await budget.run()
     const line = byteView(raw, flags.utf8)
     const candidate = !needle || line.includes(needle)
-    const spans = candidate && !single ? await matches(line, flags, signal) : null
-    const hit =
-      candidate && (single ? (await single.search(line, 0, signal)) !== null : !!spans?.length)
+    const spans = candidate && placed ? await matches(line, flags, signal) : []
+    const hit = spans.length > 0 || (candidate && !placed && (await selects(line, flags, signal)))
     const selected = count !== flags.limit && hit !== flags.invert
     if (!selected && number > after) {
       if (flags.before && !flags.only) {
@@ -305,16 +319,16 @@ async function searched(
       pending--
     }
     previous = offset
-    if (flags.only && !spans?.length) continue
+    if (flags.only && !spans.length) continue
     const mark = selected ? sep : contextSep
     let column = 0
-    if (flags.column && (spans?.length || selected)) {
-      const start = spans?.[0]?.[0] ?? 0
+    if (flags.column && (spans.length || selected)) {
+      const start = spans[0]?.[0] ?? 0
       column = 1 + fromByteView(line.slice(0, start), flags.utf8).length
     }
     if (flags.only) {
       let end = 0
-      for (const [start, stop] of spans ?? []) {
+      for (const [start, stop] of spans) {
         if (start === stop) continue
         const fragment = fromByteView(line.slice(start, stop), flags.utf8)
         rows.push(...row(flags, label, mark, number, fragment, column))

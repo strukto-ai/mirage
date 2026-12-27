@@ -197,37 +197,6 @@ def test_git_words_a_walk_value_as_its_revision_parser_does(verb):
     ) == (b"fatal: 'x': not an integer\n", 128, None)
 
 
-# An option a walk knows only as --x=value is, bare, one it does not have.
-@pytest.mark.parametrize(
-    "verb,option,line,code",
-    [
-        ("log", "--min-parents", "fatal: unrecognized argument: {}\n", 128),
-        ("reflog", "--max-parents", "fatal: unrecognized argument: {}\n", 128),
-        ("log", "--glob", "fatal: Option '{}' requires a value\n", 128),
-        ("shortlog", "--glob", "error: unknown option `{}'\n", 129),
-        ("shortlog", "--exclude", "error: unknown option `{}'\n", 129),
-        ("shortlog", "--min-parents", "error: unknown option `{}'\n", 129),
-        ("rev-list", "--min-parents", "", 129),
-        (
-            "rev-list",
-            "--diff-merges",
-            "fatal: Option '{}' requires a value\n",
-            128,
-        ),
-    ],
-)
-def test_git_words_an_option_it_knows_only_joined_as_unknown(
-    verb: str, option: str, line: str, code: int
-):
-    parsed = _refused(
-        needs_value_options=[option], option_error_kinds=["needs_value"]
-    )
-    usage = git_usage(verb, SPEC) if code == 129 else ""
-    assert leaf_refusal(
-        UsageStyle.GIT, ARGPARSE_MESSAGE, parsed, verb, SPEC
-    ) == ((line.format(option) + usage).encode(), code, None)
-
-
 def test_the_default_style_is_left_exactly_as_it_was():
     # Every other installed CLI has to keep argparse's shape and its
     # exit 2: an installed name is not a GNU tool with a pinned exit.

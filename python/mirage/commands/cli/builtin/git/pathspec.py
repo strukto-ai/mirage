@@ -111,7 +111,7 @@ def named_file(location: RepoLocation, start: str, word: str) -> PathSpec:
         return location.worktree.join(word[2:])
     if LETTERS.get(word[1:2]) == EXCLUDE and word.startswith(MAGIC):
         word = word[2:]
-    return PathSpec.from_str_path(absolute_operand(start, word))
+    return PathSpec.from_str_path(word, cwd=start)
 
 
 def path_base(location: RepoLocation) -> str:
@@ -454,11 +454,11 @@ def pattern_roots(patterns: Iterable[PathPattern]) -> tuple[str, ...] | None:
     Args:
         patterns (Iterable[PathPattern]): the pathspecs.
     """
-    roots = [root_of(pattern) for pattern in patterns if not pattern.exclude]
+    roots = [_root_of(pattern) for pattern in patterns if not pattern.exclude]
     return tuple(roots) if roots and all(roots) else None
 
 
-def root_of(pattern: PathPattern) -> str:
+def _root_of(pattern: PathPattern) -> str:
     """The path a pathspec spells, or the directory above its first
     wildcard; empty for the whole tree.
 
@@ -506,6 +506,23 @@ def left_whole(directory: str, patterns: Iterable[PathPattern]) -> bool:
         patterns (Iterable[PathPattern]): the pathspecs.
     """
     return any(_holds(directory, item) for item in patterns if item.exclude)
+
+
+def may_skip(directory: str, patterns: Iterable[PathPattern]) -> bool:
+    """Whether an exclusion may leave out a folder below a directory whole,
+    so that a walk lists it a folder at a time. One that ends in a wildcard
+    other than ``*``, as ``*.md`` does, is taken to name files.
+
+    Args:
+        directory (str): repository-relative directory.
+        patterns (Iterable[PathPattern]): the pathspecs.
+    """
+    for item in patterns:
+        if item.exclude and _reaches(directory, item):
+            last = stem_of(item.path).rpartition(SLASH)[2]
+            if item.literal or last.endswith("*") or not WILDCARD.match(last):
+                return True
+    return False
 
 
 def _reaches(path: str, pattern: PathPattern) -> bool:

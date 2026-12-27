@@ -341,6 +341,17 @@ async def test_output_opens_a_file_as_linux_does():
                 for word, told in words.items()
             }
             assert await answers(setup, asked, where) == asked
+    # A link is followed before the dots after it are read.
+    linked = f"{setup} && mkdir -p o/deep && ln -s /repo/o/deep d/link"
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        assert (await ws.shell(linked)).exit_code == 0
+        for where, word in (("", "d/link/../new"), ("d", "link/../new")):
+            line = f"git log --format=%s --output={word} && cat /repo/o/new"
+            got = await ws.shell(
+                f"cd /repo/{where} && rm -f /repo/o/new; {line}"
+            )
+            assert await got.stdout_str() == "one\n"
     kept = f"{setup} && git log --output=f/; cat f"
     with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         ws.register_cli("git", GIT)

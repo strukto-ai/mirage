@@ -20,6 +20,7 @@ from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
     HEAD,
+    RIGHT_MARK,
     TERMINATED_KINDS,
     TREE,
 )
@@ -39,19 +40,28 @@ from mirage.commands.cli.builtin.git.diff_output import (
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     GitError,
+    UnrecognizedArgumentError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.history import (
+    DO_WALK,
+    NO_WALK,
+    NOT_OPTION,
     UNSORTED,
     LogFlags,
+    Walk,
     WalkEnds,
+    bare_option,
     decorations,
     displayed,
+    in_print_order,
+    listed_tips,
+    names_revisions,
     parse_flags,
-    select,
     unwarned,
     walk_ends,
     walk_operands,
+    walked,
 )
 from mirage.commands.cli.builtin.git.io import exists
 from mirage.commands.cli.builtin.git.log import logged
@@ -62,8 +72,10 @@ from mirage.commands.cli.builtin.git.pathspec import (
     wildcard,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
+from mirage.commands.cli.builtin.git.refs import EXCLUDE_OPTION
 from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.revparse import (
+    NEGATION,
     parent_rows,
     range_ends,
     resolve_commit,
@@ -159,10 +171,32 @@ def _tag_block(
     return block + ("" if end == -1 else text[end + 1 :]), target
 
 
+def _shown_names(repo: BaseRepo, word: str) -> list[str]:
+    """The revisions one word shows, less the ones it hides: the ends of a
+    range, or what a parent shorthand stands for.
+
+    Args:
+        repo (BaseRepo): repository to read.
+        word (str): the revision as typed.
+    """
+    if word.startswith(NEGATION):
+        return []
+    ends = range_ends(word)
+    if ends is not None:
+        left, right, symmetric = ends
+        return [left, right] if symmetric else [right]
+    parents = parent_rows(repo, word)
+    if parents is not None:
+        return [name for name, _, hidden in parents if not hidden]
+    return [word]
+
+
 def _named_objects(
     repo: BaseRepo, words: tuple[str, ...]
 ) -> list[tuple[str, ShaFile]]:
     """Each object a line shows, under its name, HEAD when it names none.
+    What a ref an option lists points at is left out where the session
+    cannot see it.
 
     A tree it lists is read here, so an entry git refuses refuses the
     line before anything prints; a tag's tree the session cannot see is
@@ -170,21 +204,31 @@ def _named_objects(
 
     Args:
         repo (BaseRepo): repository to read.
-        words (tuple[str, ...]): the revisions as typed, none of which
-            hides anything.
+        words (tuple[str, ...]): the words, as ``walk_operands`` gives
+            them.
     """
-    names: list[str] = []
-    for word in words or (HEAD,):
-        ends = range_ends(word)
-        parents = parent_rows(repo, word)
-        if ends is not None:
-            # An ``A...B`` with no merge base, which is both its ends.
-            names.extend(ends[:2])
-        elif parents is not None:
-            names.extend(name for name, *_ in parents)
+    objects: list[tuple[str, ShaFile]] = []
+    excludes: list[str] = []
+    negated = False
+    for word in words if names_revisions(words) else (HEAD,):
+        option, _, value = word.partition("=")
+        if word == NOT_OPTION:
+            negated = not negated
+        elif option == EXCLUDE_OPTION:
+            excludes.append(value)
+        elif negated or option in (NO_WALK, DO_WALK):
+            continue
+        elif word.startswith("--"):
+            for name, _, sha in listed_tips(repo, word, excludes):
+                obj = located(repo, repo.object_store[ObjectID(sha)])
+                if obj is not None:
+                    objects.append((name, obj))
+            excludes = []
         else:
-            names.append(word)
-    objects = [(name, resolve_object(repo, name)) for name in names]
+            objects += [
+                (name, resolve_object(repo, name))
+                for name in _shown_names(repo, word)
+            ]
     for _, obj in objects:
         target = obj
         while isinstance(target, Tag):
@@ -202,6 +246,7 @@ def _render(
     flags: LogFlags,
     diff: DiffFlags,
     sides: dict[bytes, list[Side]],
+    walk: Walk,
 ) -> bytes:
     """Render every resolved object a line names, synchronously.
 
@@ -211,7 +256,8 @@ def _render(
     tag and tree but the first thing shown, and ahead of every later
     commit unless the format ends each entry itself (oneline, tformat);
     a blob takes none and counts for none. A commit named twice prints
-    once, and one the paths leave out not at all.
+    once, one the line's options leave out not at all, and its
+    ``--boundary`` ones after it.
 
     Args:
         repo (BaseRepo): repository to read.
@@ -221,6 +267,7 @@ def _render(
         diff (DiffFlags): the diff options.
         sides (dict[bytes, list[Side]]): the comparisons of each commit
             that prints, as the session sees them.
+        walk (Walk): the commits the line shows.
     """
     decor = decorations(repo, flags.decorate)
     ids = Abbreviator(repo)
@@ -253,30 +300,34 @@ def _render(
                 )
             )
             shown_one = True
-        elif target.id in sides and target.id not in shown_commits:
-            assert isinstance(target, Commit)
-            shown_commits.add(target.id)
-            entry = commit_entry(
-                repo,
-                ids,
-                target,
-                flags,
-                diff,
-                sides[target.id],
-                decor,
-                diff.summary
-                and not diff.no_patch
-                and flags.pretty.kind != "oneline",
-            )
-            parts.append(
-                (
-                    diff.terminator.encode()
-                    if shown_one and not terminated
-                    else b""
+        elif isinstance(target, Commit):
+            edge = [at for at in walk.boundary if at.id in target.parents]
+            for commit in (target, *edge):
+                if commit.id not in sides or commit.id in shown_commits:
+                    continue
+                shown_commits.add(commit.id)
+                entry = commit_entry(
+                    repo,
+                    ids,
+                    commit,
+                    flags,
+                    diff,
+                    sides[commit.id],
+                    decor,
+                    diff.summary
+                    and not diff.no_patch
+                    and flags.pretty.kind != "oneline",
+                    mark=walk.marks.get(commit.id, RIGHT_MARK),
                 )
-                + entry
-            )
-            shown_one = True
+                parts.append(
+                    (
+                        diff.terminator.encode()
+                        if shown_one and not terminated
+                        else b""
+                    )
+                    + entry
+                )
+                shown_one = True
     return b"".join(parts)
 
 
@@ -293,10 +344,11 @@ async def show(
     its listing and a blob as its bytes. Every name resolves before
     anything prints (pinned against git 2.50.1).
 
-    The operands are read as ``log`` reads its own: paths limit the diff
-    and leave out a commit that changes none of them, and a range, or
-    anything else that hides a commit, makes the whole line a walk that
-    prints as ``log`` would, trees, blobs and tags left out (git 2.50.1).
+    The line is read as ``log`` reads its own: paths limit the diff and
+    leave out a commit that changes none of them, as a filter leaves out
+    one it does not match, and a range, a count or ``--do-walk`` makes the
+    whole line a walk that prints as ``log`` would, trees, blobs and tags
+    left out (git 2.50.1).
 
     Args:
         client (BackendClient): git reaches no service.
@@ -314,6 +366,8 @@ async def show(
         vfs, location, fl, default_merge="dense-combined"
     )
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
+    if (bare := bare_option(fl)) is not None:
+        raise UnrecognizedArgumentError(bare)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty
     )
@@ -324,7 +378,7 @@ async def show(
         decorate=decorate,
         pathspecs=patterns,
     )
-    diff = replace(diff, pathspecs=patterns)
+    diff = replace(diff, pathspecs=patterns, pickaxe=parsed.pickaxe)
 
     def resolved() -> tuple[WalkEnds, list[tuple[str, ShaFile]]]:
         # On a worker thread: resolving reads objects.
@@ -332,19 +386,22 @@ async def show(
         if ends.no_walk is None:
             return ends, []
         with unwarned(repo):
-            return ends, _named_objects(repo, words)
+            named = _named_objects(repo, words)
+        return replace(ends, no_walk=UNSORTED), named
 
     ends, objects = await asyncio.to_thread(resolved)
     if ends.no_walk is None:
         return await logged(repo, location, ends, parsed, diff)
-    commits = await asyncio.to_thread(select, repo, ends, parsed, diff)
+    walk = await asyncio.to_thread(walked, repo, ends, parsed, diff)
+    commits = in_print_order(walk, parsed)
     rows, spans = await asyncio.to_thread(
         commit_deltas, repo, location, commits, diff
     )
 
     async def render(shown: list[Delta]) -> ByteSource | None:
+        sides = commit_shown(shown, spans)
         return await asyncio.to_thread(
-            _render, repo, objects, parsed, diff, commit_shown(shown, spans)
+            _render, repo, objects, parsed, diff, sides, walk
         )
 
     return None, IOResult(rows=Rows(rows, render))

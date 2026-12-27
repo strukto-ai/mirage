@@ -389,6 +389,7 @@ impl Program {
             crlf: options.crlf,
             whole_line: false,
             one_line: !options.null_data && !options.multiline && !options.crlf,
+            inside: false,
         };
         let chars = pcre::pattern_chars(display.as_bytes(), mode.bytes)
             .map_err(|err| StreamError::new(err.message))?;

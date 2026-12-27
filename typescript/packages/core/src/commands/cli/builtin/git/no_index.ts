@@ -26,15 +26,15 @@ import { InaccessiblePathError, UnhashableFileError } from './errors.ts'
 import { fsStrerror, isEacces } from '../../../../errors/fs.ts'
 import { entryBytes, lstat, readNames, statOf } from './io.ts'
 import { DEV_NULL } from './patch.ts'
-import { absoluteOperand } from './pathspec.ts'
 import type { Repo } from './repo.ts'
 import type { TreeEntry } from './tree.ts'
+import { FileCount } from './worktree.ts'
 
 /** A path as it is named on the line, and what stands there. */
 type End = readonly [string, FileStat]
 
 function place(start: string, word: string): PathSpec {
-  return PathSpec.fromStrPath(absoluteOperand(start, word))
+  return PathSpec.fromStrPath(word, undefined, start)
 }
 
 /**
@@ -86,11 +86,14 @@ async function operands(
 
 /**
  * Every file at two ends beside the one of its name at the other, in the order of
- * the names, folder by folder.
+ * the names, folder by folder, each one in a folder counted.
+ *
+ * @throws WorkTreeLimitError when a mount's `walkLimit` is spent
  */
 async function pairs(
   vfs: Files,
   start: string,
+  count: FileCount,
   old: End | null,
   fresh: End | null,
 ): Promise<[End | null, End | null][]> {
@@ -108,13 +111,10 @@ async function pairs(
   for (const name of [...new Set([...mine, ...theirs])].sort(compareCodePoints)) {
     const inside = async (folder: string | null, names: Set<string>): Promise<End | null> =>
       folder !== null && names.has(name) ? await standing(vfs, start, below(folder, name)) : null
-    for (const pair of await pairs(
-      vfs,
-      start,
-      await inside(left, mine),
-      await inside(right, theirs),
-    ))
-      found.push(pair)
+    const ends = [await inside(left, mine), await inside(right, theirs)] as const
+    for (const end of ends)
+      if (end !== null && folderOf(end) === null) count.add(place(start, end[0]))
+    for (const pair of await pairs(vfs, start, count, ...ends)) found.push(pair)
   }
   return found
 }
@@ -186,7 +186,6 @@ async function renamed(repo: Repo, rows: Change[], threshold: number): Promise<C
  * @param repo the repository whose store holds the blobs
  * @param start absolute virtual path git is running in
  * @param words the old path and the new
- * @param prefix that folder below the top of the work tree
  * @param threshold how alike two files have to be to pair as a rename, null to
  *   pair none
  */
@@ -198,7 +197,9 @@ export async function pathChanges(
   threshold: number | null,
 ): Promise<Change[]> {
   const rows: Change[] = []
-  for (const [before, after] of await pairs(vfs, start, ...(await operands(vfs, start, words)))) {
+  const count = new FileCount(vfs, 'the folders')
+  const ends = await operands(vfs, start, words)
+  for (const [before, after] of await pairs(vfs, start, count, ...ends)) {
     const old = await entryOf(vfs, start, repo, before)
     const fresh = await entryOf(vfs, start, repo, after)
     if (old !== null && old.oid === fresh?.oid && old.mode === fresh.mode) continue

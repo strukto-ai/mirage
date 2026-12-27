@@ -34,7 +34,6 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.io import stat_of
 from mirage.commands.cli.builtin.git.objects import load_object_store
-from mirage.commands.cli.builtin.git.pathspec import absolute_operand
 from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_values,
@@ -155,14 +154,13 @@ async def _unopened(vfs: Files, start: str, word: str) -> FsCondition | None:
     *folders, last = name.split("/")
     at = "/" if word.startswith("/") else ""
     for folder in filter(None, folders):
-        at += f"{folder}/"
-        info = await stat_of(
-            vfs, PathSpec.from_str_path(absolute_operand(start, at))
-        )
+        at += folder
+        info = await stat_of(vfs, PathSpec.from_str_path(at, cwd=start))
         if info is None:
             return FsCondition.ENOENT
         if info.type is not FileType.DIRECTORY:
             return FsCondition.ENOTDIR
+        at += "/"
     return FsCondition.EISDIR if name != word or last in (".", "..") else None
 
 
@@ -188,7 +186,7 @@ async def _write_output(
     refused = await _unopened(vfs, start, word)
     if refused is not None:
         raise UnwritableOutputError(word, posix_phrase(refused))
-    target = PathSpec.from_str_path(absolute_operand(start, word))
+    target = PathSpec.from_str_path(word, cwd=start)
     try:
         await vfs.write(target, data)
     except OSError as exc:

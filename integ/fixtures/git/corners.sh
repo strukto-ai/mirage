@@ -41,6 +41,9 @@ mkdir -p .git/worktrees/linked
 echo 'ref: refs/heads/other' > .git/worktrees/linked/HEAD
 echo ../.. > .git/worktrees/linked/commondir
 echo "$1-linked/.git" > .git/worktrees/linked/gitdir
+mkdir .git/worktrees/linked/logs
+printf '%040d %s Ada <ada@example.com> 1049371200 +0000\tcheckout: moved\n' \
+  0 "$(git rev-parse other)" > .git/worktrees/linked/logs/HEAD
 # Moves made long after the commits they are to.
 at 2025-05-05T12:00:00Z
 git reset -q --hard HEAD~1
@@ -60,3 +63,8 @@ echo y >> 'a*/sub/x.txt'
 echo y >> ab/sub/x.txt
 echo z > 'a*/z.txt'
 git stash store -m kept "$(git stash create)"
+# Tags of a commit, a tree and a file.
+git tag -a -m heavy heavy HEAD~1
+git tag -a -m folder folder 'HEAD^{tree}'
+git tag tree 'HEAD^{tree}'
+git tag blob HEAD:file

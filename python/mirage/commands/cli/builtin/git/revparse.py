@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import posixpath
 import re
 from collections.abc import Iterable
@@ -73,6 +74,8 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.commands.cli.builtin.git.util import multivar
 from mirage.shell.bytes import decode_text, encode_text
+
+logger = logging.getLogger(__name__)
 
 ANCESTOR = "~"
 PARENT = "^"
@@ -512,7 +515,10 @@ def parent_rows(
     base, tail = match[1], match[2]
     try:
         commit = resolve_commit(repo, base)
-    except UnresolvedRevisionError:
+    except UnresolvedRevisionError as exc:
+        logger.debug(
+            "%r names no commit, so %r is one name: %s", base, word, exc
+        )
         return None
     parents = [parent.decode() for parent in commit.parents]
     numbered = [(f"{base}^{at + 1}", oid) for at, oid in enumerate(parents)]

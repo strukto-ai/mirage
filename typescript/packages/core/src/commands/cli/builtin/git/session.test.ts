@@ -265,5 +265,15 @@ it('opens an --output file as Linux does', async () => {
   ws.registerCli('git', GIT)
   const kept = await ws.shell(`${setup} && git log --output=f/; cat f`)
   expect(kept.stdoutText).toBe('kept\n')
+  // A link is followed before the dots after it are read.
+  await ws.shell('mkdir -p /repo/o/deep && ln -s /repo/o/deep /repo/d/link')
+  for (const [where, word] of [
+    ['', 'd/link/../new'],
+    ['d', 'link/../new'],
+  ] as const) {
+    const line = `git log --format=%s --output=${word} && cat /repo/o/new`
+    const got = await ws.shell(`cd /repo/${where} && rm -f /repo/o/new; ${line}`)
+    expect(got.stdoutText).toBe('one\n')
+  }
   await ws.close()
 })

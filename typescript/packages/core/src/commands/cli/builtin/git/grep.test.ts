@@ -101,6 +101,25 @@ it('checks the words that follow the pattern', async () => {
   })
 })
 
+// As git 2.50.1 answers without color, but for the name of its function.
+it('picks a line by the first match in it', async () => {
+  const line = `ok ${'a'.repeat(40)}b`
+  const slow = String.raw`(a+)+\1$`
+  const limit = refused('pcre2_jit_match failed with error code -47: match limit exceeded')
+  await tells(`git init -q /repo && cd /repo && echo ${line} > f && git add f`, {
+    [`grep -P 'ok|${slow}'`]: `f:${line}`,
+    [`grep -Pw 'ok|${slow}'`]: `f:${line}`,
+    [`grep -P --column 'ok|${slow}'`]: `f:1:${line}`,
+    [`grep -Pco 'ok|${slow}'`]: 'f:1',
+    [`grep -Pv 'ok|${slow}'`]: [1, '', ''],
+    [`grep -Po 'ok|${slow}'`]: limit,
+    // Each pattern is asked for its first match, but under -v.
+    [`grep -Pl -e ok -e '${slow}'`]: limit,
+    [`grep -Pv -e ok -e '${slow}'`]: [1, '', ''],
+    [`grep -Pv -e '${slow}' -e ok`]: limit,
+  })
+})
+
 it('stops a Perl search past its limit with a fatal', async () => {
   const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
   ws.registerCli('git', GIT)

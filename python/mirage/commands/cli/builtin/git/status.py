@@ -276,6 +276,7 @@ async def _selected_rows(
     rows: list[StatusRow],
     show_ignored: bool,
     patterns: Sequence[PathPattern],
+    ignored: str,
 ) -> list[StatusRow]:
     """The rows a pathspec keeps, reading inside any untracked directory
     it does not name whole.
@@ -287,6 +288,7 @@ async def _selected_rows(
         rows (list[StatusRow]): the report's rows.
         show_ignored (bool): whether ignored files are reported.
         patterns (Sequence[PathPattern]): the pathspecs.
+        ignored (str): what ``--ignore-submodules`` leaves out.
     """
     # An ignored directory is listed for a file in it that a pathspec names.
     kept = [
@@ -309,6 +311,7 @@ async def _selected_rows(
             UNTRACKED_ALL,
             show_ignored,
             patterns,
+            ignored=ignored,
         )
         files = [row.name for row in every if row.index_status == UNTRACKED]
     return kept + [
@@ -366,6 +369,10 @@ async def status(
         True,
     )
     threshold = await _rename_threshold(vfs, location, fl)
+    ignored = ignored_submodules(
+        fl,
+        IGNORE_UNTRACKED if parsed.untracked == UNTRACKED_NO else IGNORE_NONE,
+    )
     rows, state, no_commits = await collect(
         vfs,
         repo,
@@ -374,16 +381,11 @@ async def status(
         parsed.ignored,
         patterns,
         embedded={},
-        ignored=ignored_submodules(
-            fl,
-            IGNORE_UNTRACKED
-            if parsed.untracked == UNTRACKED_NO
-            else IGNORE_NONE,
-        ),
+        ignored=ignored,
     )
     if patterns:
         rows = await _selected_rows(
-            vfs, repo, location, rows, parsed.ignored, patterns
+            vfs, repo, location, rows, parsed.ignored, patterns, ignored
         )
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     prefix = (

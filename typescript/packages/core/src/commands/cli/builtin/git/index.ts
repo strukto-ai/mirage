@@ -275,10 +275,14 @@ const LOG_OPTIONS = [
   new Argument('--before', { help: 'Commits older than a date, like --until' }),
   new Argument('--max-parents', {
     type: 'int',
+    nargs: '?',
+    attachedOnly: true,
     help: 'Show only commits with at most this many parents',
   }),
   new Argument('--min-parents', {
     type: 'int',
+    nargs: '?',
+    attachedOnly: true,
     help: 'Show only commits with at least this many parents',
   }),
   new Argument('--merges', { action: 'store_true', help: 'Show only merge commits' }),
@@ -424,14 +428,14 @@ const MAILMAP_OPTIONS = [
   new Argument('--no-use-mailmap', { action: 'store_true', help: 'Use recorded identities' }),
 ]
 
-const SHOW_OPTIONS = [
+// What `log` and `show` take alike.
+const HISTORY_OPTIONS = [
+  ...LOG_OPTIONS,
   ...MAILMAP_OPTIONS,
-  new Argument('--oneline', { action: 'store_true', help: 'One abbreviated line per commit' }),
+  ...ABBREV_OPTIONS,
+  ...ABBREV_COMMIT_OPTIONS,
   ...DIFF_OPTIONS,
-  ...MERGE_OPTIONS,
-  DATE_OPTION,
-  PRETTY_OPTION,
-  FORMAT_OPTION,
+  REVISION,
 ]
 
 const STATUS_OPTIONS = [
@@ -1399,11 +1403,30 @@ export const GIT = new CLI({
         description: 'Summarize commit history',
         arguments: [
           ...COLOR_OPTIONS,
-          ...LOG_OPTIONS.filter((opt) => !opt.names.includes('-n')),
+          ...LOG_OPTIONS.filter(
+            (opt) => !opt.names.some((name) => ['-n', '--glob', '--exclude'].includes(name)),
+          ),
           new Argument('--max-count', {
             type: 'int',
             numericShorthand: true,
             help: 'Limit the number of commits',
+          }),
+          // shortlog reads these two only with a value joined on.
+          new Argument('--glob', {
+            action: 'append',
+            nargs: '?',
+            attachedOnly: true,
+            metavar: 'pattern',
+            help: 'Start from every ref that matches',
+          }),
+          new Argument('--exclude', {
+            action: 'append',
+            nargs: '?',
+            attachedOnly: true,
+            metavar: 'pattern',
+            help:
+              'Leave refs that match out of the next --all, --branches, ' +
+              '--tags, --remotes or --glob',
           }),
           new Argument(['-s', '--summary'], {
             action: 'store_true',
@@ -1575,7 +1598,16 @@ export const GIT = new CLI({
         name: 'diff-tree',
         description: 'Compare a commit with its parent, or two trees',
         arguments: [
-          ...SHOW_OPTIONS,
+          ...MAILMAP_OPTIONS,
+          new Argument('--oneline', {
+            action: 'store_true',
+            help: 'One abbreviated line per commit',
+          }),
+          ...DIFF_OPTIONS,
+          ...MERGE_OPTIONS,
+          DATE_OPTION,
+          PRETTY_OPTION,
+          FORMAT_OPTION,
           ...DIFF_RESULT_OPTIONS,
           new Argument('--no-commit-id', { action: 'store_true', help: 'Suppress commit ID' }),
           new Argument('-r', { action: 'store_true', help: 'Recurse into subtrees' }),
@@ -1762,25 +1794,12 @@ export const GIT = new CLI({
       new CommandSpec({
         name: 'log',
         description: 'Show commit logs',
-        arguments: [
-          ...LOG_OPTIONS,
-          ...MAILMAP_OPTIONS,
-          ...ABBREV_OPTIONS,
-          ...ABBREV_COMMIT_OPTIONS,
-          ...DIFF_OPTIONS,
-          REVISION,
-        ],
+        arguments: HISTORY_OPTIONS,
       }),
       new CommandSpec({
         name: 'show',
         description: 'Show a commit and its diff',
-        arguments: [
-          ...SHOW_OPTIONS,
-          ...ABBREV_OPTIONS,
-          ...ABBREV_COMMIT_OPTIONS,
-          ...DECORATE_OPTIONS,
-          REVISION,
-        ],
+        arguments: HISTORY_OPTIONS,
       }),
       new CommandSpec({
         name: 'diff',

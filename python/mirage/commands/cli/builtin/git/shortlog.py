@@ -6,6 +6,7 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.format import subject
 from mirage.commands.cli.builtin.git.history import (
+    bare_option,
     parse_flags,
     select,
     walk_ends,
@@ -43,7 +44,7 @@ async def shortlog(
         ctx (Context): the line's context.
     """
     fl = FlagView(ctx.flags)
-    word = option_operand(ctx, texts)
+    word = option_operand(ctx, texts) or bare_option(fl)
     if word is not None:
         raise ShortlogOptionError(word, verb_usage(ctx))
     repo, location = await opened(ctx, fl)

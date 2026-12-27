@@ -284,8 +284,8 @@ export async function loadRefs(
 }
 
 /**
- * The commits a repository's other checkouts are at, each with git's name for that
- * HEAD; none for one on a branch with no commit yet.
+ * The HEADs of a repository's other checkouts: git's name for each, its git
+ * directory and the commit it is at; none for one on a branch with no commit yet.
  *
  * The main checkout's is first, then the linked worktrees' by name, which git
  * takes in the order the file system lists them (2.50.1).
@@ -298,22 +298,22 @@ export async function otherHeads(
   vfs: Files,
   location: RepoLocation,
   table: ReadonlyMap<string, string>,
-): Promise<[string, string][]> {
+): Promise<[string, PathSpec, string][]> {
   const checkouts: [string, PathSpec][] = [['main-worktree', location.commondir]]
   const root = location.commondir.join(WORKTREES)
   const names = (await readNames(vfs, root)).map((entry) => entryName(entry))
   for (const name of names.sort(compareCodePoints)) {
     const linked = root.join(name)
-    if ((await readOptional(vfs, linked.join(GITDIR_FILE))) !== null)
+    if ((await readOptional(vfs, linked.join(GITDIR_FILE)))?.length)
       checkouts.push([`${WORKTREES}/${name}`, linked])
   }
-  const heads: [string, string][] = []
+  const heads: [string, PathSpec, string][] = []
   for (const [name, gitdir] of checkouts) {
     if (gitdir.virtual === location.gitdir.virtual) continue
     let value = await rawRef(vfs, gitdir, new Map(), HEAD_FILE)
     if (value?.startsWith(SYMREF_PREFIX) === true)
       value = await rawRef(vfs, gitdir, table, value.slice(SYMREF_PREFIX.length).trim())
-    if (value !== null && HEX_ID.test(value)) heads.push([`${name}/${HEAD_FILE}`, value])
+    if (value !== null && HEX_ID.test(value)) heads.push([`${name}/${HEAD_FILE}`, gitdir, value])
   }
   return heads
 }

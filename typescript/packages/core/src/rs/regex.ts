@@ -361,6 +361,21 @@ export class LineRegex {
   }
 
   /**
+   * The leftmost match in the line, found without the rest of it. Throws
+   * SearchLimit when a -P search gives up at PCRE2's match limit.
+   */
+  async first(line: string, signal?: AbortSignal): Promise<Span | null> {
+    const subject = fromByteView(line, this.utf8)
+    try {
+      const found = await this.streams.ask({ op: 'search' }, subject, signal)
+      return spans(line, subject.length, found)[0] ?? null
+    } catch (err) {
+      if (err instanceof StreamRefusal) throw new SearchLimit(err.message, [])
+      throw err
+    }
+  }
+
+  /**
    * Each match grep -o prints from the line. Throws SearchLimit, carrying the
    * matches found before it, when a -P search gives up at PCRE2's match limit.
    */

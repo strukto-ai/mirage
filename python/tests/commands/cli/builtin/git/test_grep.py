@@ -136,3 +136,30 @@ async def test_a_perl_search_past_its_limit_is_a_fatal(repo_path: Path):
         b"fatal: pcre2_jit_match failed with error code -47: "
         b"match limit exceeded\n"
     )
+
+
+# As git 2.50.1 answers without color, but for the name of its function.
+@pytest.mark.asyncio
+async def test_a_line_is_picked_by_the_first_match_in_it():
+    line = "ok " + "a" * 40 + "b"
+    setup = f"git init -q /repo && cd /repo && echo {line} > f && git add f"
+    slow = r"(a+)+\1$"
+    limit = (
+        128,
+        "",
+        "fatal: pcre2_jit_match failed with error code -47: "
+        "match limit exceeded\n",
+    )
+    asked = {
+        f"grep -P 'ok|{slow}'": (0, f"f:{line}", ""),
+        f"grep -Pw 'ok|{slow}'": (0, f"f:{line}", ""),
+        f"grep -P --column 'ok|{slow}'": (0, f"f:1:{line}", ""),
+        f"grep -Pco 'ok|{slow}'": (0, "f:1", ""),
+        f"grep -Pv 'ok|{slow}'": (1, "", ""),
+        f"grep -Po 'ok|{slow}'": limit,
+        # Each pattern is asked for its first match, but under -v.
+        f"grep -Pl -e ok -e '{slow}'": limit,
+        f"grep -Pv -e ok -e '{slow}'": (1, "", ""),
+        f"grep -Pv -e '{slow}' -e ok": limit,
+    }
+    assert await answers(setup, asked) == asked

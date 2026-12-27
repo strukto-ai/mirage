@@ -57,6 +57,7 @@ pub(super) fn patterns(typed: &[String], utf8: bool) -> Result<Vec<Regex>, Strea
                 line: false,
                 terminator: b'\n',
                 extents: false,
+                inside: false,
             };
             Regex::compile(std::slice::from_ref(&raw), &options)
                 .map(|compiled| compiled.regex)

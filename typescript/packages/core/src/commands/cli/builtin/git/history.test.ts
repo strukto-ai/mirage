@@ -6,7 +6,13 @@ import { decorationStyle, parseFlags, type LinePattern } from './history.ts'
 import { Decoration } from './types.ts'
 import { parseCommand, parseToKwargs } from '../../../spec/parser.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { TOPIC, answers, tells, type Answer } from '../../../../../tests/fixtures/git_lines.ts'
+import {
+  ambiguous,
+  type Answer,
+  answers,
+  tells,
+  TOPIC,
+} from '../../../../../tests/fixtures/git_lines.ts'
 
 async function hits(pattern: LinePattern | undefined, text: string): Promise<boolean> {
   if (pattern === undefined) return false
@@ -394,6 +400,9 @@ it('shows only the commits a line names under --no-walk', async () => {
     'log --format=%s --no-walk main~2..main': 'c3 mg t1',
     'log --format=%s main~2..main --no-walk v1 alone': 'alone c3',
     'log --format=%s --no-walk topic --do-walk --': 't1 c1',
+    'log --format=%s --no-walk --max-count=-1 topic --': 't1 c1',
+    'log --format=%s --max-count=-1 --no-walk topic --': 't1',
+    'shortlog -s --no-walk --max-count=2 main': '1 A',
     'rev-list --count --no-walk main topic main --': '2',
     'log --graph --no-walk main': [
       128,
@@ -479,6 +488,46 @@ it('names a branch with no commit', async () => {
     'log --all': '',
     'rev-list --branches': '',
   })
+})
+
+it('has no option that is typed without its value', async () => {
+  const setup =
+    'export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com && ' +
+    'git init -q /repo && cd /repo && echo f > f && git add f && git commit -qm one'
+  const lost: Answer = [128, '', 'fatal: unrecognized argument: --max-parents\n']
+  const asked: Record<string, Answer> = {}
+  for (const verb of ['log', 'reflog'])
+    for (const rest of ['', ' HEAD', '=1 --max-parents'])
+      asked[`${verb} --max-parents${rest}`] = lost
+  // The word after it is an operand, which is read first.
+  for (const verb of ['log', 'reflog', 'rev-list'])
+    asked[`${verb} --min-parents 1`] = [128, '', ambiguous('1')]
+  await tells(setup, { ...asked, [`shortlog --glob='heads/*' -s --max-parents=0`]: '1 A' })
+  const unknown = (option: string): string =>
+    `error: unknown option \`${option}'\nusage: git shortlog `
+  const usage = {
+    'shortlog --glob x': unknown('--glob'),
+    'shortlog --all --exclude': unknown('--exclude'),
+    'shortlog --max-parents 1': unknown('--max-parents'),
+    'rev-list --max-parents HEAD': 'usage: git rev-list ',
+  }
+  const told = await answers(setup, Object.keys(usage))
+  for (const [line, start] of Object.entries(usage)) {
+    const [code, out, err] = told[line] ?? []
+    expect([line, code, out, err?.slice(0, start.length)]).toEqual([line, 129, '', start])
+  }
+})
+
+it('takes a word for a path where the link in it leads', async () => {
+  await tells(
+    'git init -q /repo && cd /repo && mkdir -p o/deep && echo f > f && echo o > o/out && ' +
+      'ln -s o/deep link && git add f && git commit -qm one',
+    {
+      'log --format=%s link/../out': '',
+      'log --format=%s link/../f': [128, '', ambiguous('link/../f')],
+      'rev-parse link/../out': 'link/../out',
+    },
+  )
 })
 
 it('refuses an option after a path', async () => {

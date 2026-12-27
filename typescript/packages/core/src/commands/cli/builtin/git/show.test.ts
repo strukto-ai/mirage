@@ -61,6 +61,33 @@ it('reads its words as log does', async () => {
   })
 })
 
+it('takes the options of log', async () => {
+  await tells(TOPIC, {
+    'show -s --format=%s --branches': 'again alone c3 t1',
+    'show -s --format=%s --all': 'again alone c3 t1 c2 1 c1',
+    'show -s --format=%s --exclude=alone --branches': 'again c3 t1',
+    'show -s --format=%s --tags': '1 c1',
+    'show -s --format=%s --skip=1 main main~1^2 alone': 't1 alone',
+    'show -s --format=%s --grep=c main blob alone v1': 'c3 1 c1',
+    'show -s --format=%s --merges --branches': 'again',
+    'show -s --format=%s v1 main~1..main --no-walk': 'c1 c3',
+    'show -s --format=%s main main~1^! --no-walk': 'c3 mg',
+    'show -s --format=%m%s --boundary main': '>c3 -mg',
+    'show --format=%s --name-only -S3 main main~1^2': 'c3 m',
+    // A count and --do-walk make it a walk, which leaves out the blob.
+    'show -s --format=%s -2 blob main': 'c3 mg',
+    'show -s --format=%s --do-walk main~1': 'mg t1 c2 c1',
+    'show -s --format=%s --not v1 --not main': 'c3 mg t1 c2',
+    'show --graph main': [
+      128,
+      '',
+      "fatal: options '--no-walk' and '--graph' cannot be used together\n",
+    ],
+    'show --max-parents main': [128, '', 'fatal: unrecognized argument: --max-parents\n'],
+    'show -n': [128, '', 'error: -n requires an argument\n'],
+  })
+})
+
 it('names what a revision holds by a path from here', async () => {
   const refused = (message: string): [number, string, string] => [128, '', `fatal: ${message}\n`]
   await tells(

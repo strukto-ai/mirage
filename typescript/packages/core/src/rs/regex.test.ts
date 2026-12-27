@@ -158,6 +158,8 @@ describe('LineRegex', () => {
     [['foo', '\\bbar'], 'perl', false, 'foobar', ['foo', 'bar']],
     [['foo|\\bbar'], 'extended', false, 'foobar', ['foo', 'bar']],
     [['é', '\\w'], 'perl', false, 'éé_', ['é', 'é', '_']],
+    [['é', '(?<!.)b'], 'perl', false, 'éb', ['é', 'b']],
+    [['é', '(?<=.)b|^b'], 'perl', false, 'éb', ['é']],
     [[' +'], 'extended', true, 'a-  b', []],
     [['(ab){2}-?'], 'perl', true, 'abab-ab', []],
     [['a', 'é'], 'extended', true, 'aéé', ['a', 'é', 'é']],
@@ -167,6 +169,7 @@ describe('LineRegex', () => {
       const regex = new LineRegex(patterns, syntax, false, true, word, false, true)
       const found = await regex.extents(line)
       expect(found.map(([start, end]) => line.slice(start, end))).toEqual(want)
+      expect(await regex.first(line)).toEqual(found[0] ?? null)
       expect(await regex.matches(line)).toBe(want.length > 0)
     },
   )

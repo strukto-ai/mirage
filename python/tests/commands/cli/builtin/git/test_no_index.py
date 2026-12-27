@@ -20,7 +20,8 @@ from pathlib import Path
 import pytest
 
 from mirage.commands.cli.builtin.git import GIT
-from mirage.types import MountMode
+from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.types import Limit, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.commands.cli.builtin.git.conftest import answers
@@ -38,6 +39,7 @@ seq 1 30 > a/old && seq 1 30 > b/new && echo f > a/x && echo g > b/x &&
 echo 1 > a/k/f && echo 1 > b/k && printf 'x \n' > b/ws &&
 printf 'x\n' > a/ws && echo q > 'a/q"t' && ln -s old a/l && ln -s new b/l &&
 printf '\0\1' > a/bin && printf '\0\2' > b/bin && echo t > t && ln -s a la &&
+ln -s a/k lk &&
 echo o > ../out/f && printf 'o \n' > ../out/g
 """
 LINES = [
@@ -59,6 +61,10 @@ LINES = [
     ("r", "diff --no-index --exit-code a/x a/x"),
     ("r", "diff --no-index -R /dev/null t"),
     ("r", "diff --no-index a nosuch"),
+    ("r", "diff --no-index lk/../x b/x"),
+    ("r/b", "diff --no-index x ../lk/../x"),
+    ("r", "diff --no-index --name-status lk/.. b"),
+    ("r", "diff --no-index lk/../t b/x"),
     ("r/a", "diff --no-index --relative ./x ../b/x"),
     ("r/a", "diff ../../out/f x"),
     ("r/a", "diff --name-only -- ../../out/f ../../out/g"),
@@ -89,6 +95,28 @@ async def test_two_paths_compare_as_git_compares_them(tmp_path: Path):
                 native.stdout,
                 native.stderr,
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, limit, refused",
+    [("a b", 3, True), ("a b", 4, False), ("a/x b/x", 0, False)],
+)
+async def test_folders_past_the_walk_limit_are_not_compared(
+    line: str, limit: int, refused: bool
+):
+    limits = {ALL_COMMANDS: Limit(walk_limit=limit)}
+    with Workspace(
+        {"/w/": (RAMVFS(), MountMode.WRITE, limits)}, mode=MountMode.WRITE
+    ) as ws:
+        ws.register_cli("git", GIT)
+        setup = "mkdir -p a/k b/k && for f in a/x a/k/f; do echo 1 > $f; done"
+        setup += " && for f in b/x b/k/f; do echo 2 > $f; done"
+        assert (await ws.shell(f"cd /w && {setup}")).exit_code == 0
+        got = await ws.shell(f"cd /w && git diff --no-index --quiet {line}")
+    told = f"fatal: more than {limit} files in the folders (walk_limit)\n"
+    want = (128, told) if refused else (1, "")
+    assert (got.exit_code, await got.stderr_str()) == want
 
 
 @pytest.mark.asyncio

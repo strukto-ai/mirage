@@ -36,6 +36,7 @@ from mirage.commands.cli.builtin.git.diff_output import (
     read_diff_flags,
     separator_line,
 )
+from mirage.commands.cli.builtin.git.errors import UnrecognizedArgumentError
 from mirage.commands.cli.builtin.git.format import (
     FULL_SHA,
     Cut,
@@ -52,6 +53,7 @@ from mirage.commands.cli.builtin.git.history import (
     Walk,
     WalkEnds,
     WalkStep,
+    bare_option,
     decorations,
     displayed,
     in_print_order,
@@ -366,6 +368,8 @@ async def log(
     parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
+    if (bare := bare_option(fl)) is not None:
+        raise UnrecognizedArgumentError(bare)
     parsed = replace(parsed, pathspecs=patterns)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty

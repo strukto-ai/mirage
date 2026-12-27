@@ -127,9 +127,9 @@ const PLACED_OPTIONS = [
   'no_walk',
   'do_walk',
 ]
-const NOT_OPTION = '--not'
-const NO_WALK = '--no-walk'
-const DO_WALK = '--do-walk'
+export const NOT_OPTION = '--not'
+export const NO_WALK = '--no-walk'
+export const DO_WALK = '--do-walk'
 const SORTED = 'sorted'
 export const UNSORTED = 'unsorted'
 // What `log` and `show` label while the config names no other set.
@@ -493,6 +493,20 @@ export function parseFlags(
   }
 }
 
+// The options a walk reads only with a value joined on (`--x=value`); of these
+// `log` and its kin take `--glob` and `--exclude` either way.
+const JOINED_OPTIONS = ['max_parents', 'min_parents', 'glob', 'exclude']
+
+/**
+ * The first of `JOINED_OPTIONS` a line gives no value, which makes it one the walk
+ * does not have; null for none. git reads the word after it as an operand, and says
+ * so of the option last (git 2.50.1).
+ */
+export function bareOption(fl: FlagView): string | null {
+  const bare = fl.occurrences(...JOINED_OPTIONS).find(([, value]) => value === true)
+  return bare === undefined ? null : `--${bare[0].replaceAll('_', '-')}`
+}
+
 // The `--diff-merges` values that diff a merge against its parents, one by one
 // or the first alone.
 const PARENT_DIFFS = new Set(['on', '1', 'm', 'separate', 'first-parent'])
@@ -507,7 +521,9 @@ function lateOption(argv: readonly string[], paths: readonly string[]): string |
 
 /**
  * A walk's revisions, each option of `PLACED_OPTIONS` where it was typed among
- * them, and the patterns of the paths the walk is limited to; see `operands`.
+ * them, and the patterns of the paths the walk is limited to; see `operands`. A
+ * count stands there as `--do-walk`, which it also is but for `shortlog`
+ * (git 2.50.1).
  *
  * @param ctx the line's context, carrying its argv
  * @param fl the verb's flags, for `-C`
@@ -533,10 +549,13 @@ export async function walkOperands(
   const [words, paths] = await operands(repo, leading, dashed, present, inside)
   const late = permuted ? null : lateOption(argv, paths)
   if (late !== null) throw new LateOptionError(late)
-  for (const [at, [name, value]] of fl.occurrences(OPERAND, ...PLACED_OPTIONS).entries()) {
+  const count = permuted ? [] : ['max_count']
+  const typed = fl.occurrences(OPERAND, ...PLACED_OPTIONS, ...count)
+  for (const [at, [name, value]] of typed.entries()) {
     if (name === OPERAND || value === false) continue
     const option = `--${name.replaceAll('_', '-')}`
-    words.splice(at, 0, value === true ? option : `${option}=${String(value)}`)
+    const word = value === true ? option : `${option}=${String(value)}`
+    words.splice(at, 0, name === 'max_count' ? DO_WALK : word)
   }
   const base = pathBase(repo.location)
   return [words, pathspecPatterns(repo.location, base, [...paths, ...marked])]
@@ -745,9 +764,37 @@ export async function resolvedRefs(repo: Repo): Promise<Map<string, string>> {
 }
 
 /**
- * Every commit the refs an option lists point at, tags peeled, in name order.
- * `--all` goes on to HEAD, then to the HEADs of the repository's other checkouts
- * (git 2.50.1).
+ * What the refs an option lists point at, in name order: each ref as the option
+ * spells it, its full name and the id. `--all` goes on to HEAD, then to the HEADs
+ * of the repository's other checkouts (git 2.50.1).
+ *
+ * @param repo repository whose refs to enumerate
+ * @param word the option as typed
+ * @param excludes the `--exclude` patterns before it
+ */
+export async function listedTips(
+  repo: Repo,
+  word: string,
+  excludes: readonly string[],
+): Promise<[string, string, string][]> {
+  const refs = await resolvedRefs(repo)
+  const names = [...refs.keys()].sort(compareCodePoints)
+  const chosen = [...(listedRefs(names, word, excludes) ?? [])]
+  const every = word === ALL_REFS
+  if (every && !excludedRef(HEAD, excludes)) chosen.push([HEAD, HEAD])
+  const tips: [string, string, string][] = []
+  for (const [short, name] of chosen) {
+    const oid = refs.get(name)
+    if (oid !== undefined) tips.push([short, name, oid])
+  }
+  if (every)
+    for (const [name, , oid] of await otherHeads(repo.vfs, repo.location, refs))
+      if (!excludedRef(name, excludes)) tips.push([name, name, oid])
+  return tips
+}
+
+/**
+ * Every commit the refs an option lists point at, tags peeled.
  *
  * @param repo repository whose refs to enumerate
  * @param word the option as typed
@@ -759,21 +806,8 @@ async function refCommits(
   word: string,
   excludes: readonly string[],
 ): Promise<CommitFacts[]> {
-  const refs = await resolvedRefs(repo)
-  const names = [...refs.keys()].sort(compareCodePoints)
-  const chosen = (listedRefs(names, word, excludes) ?? []).map(([, name]) => name)
-  const every = word === ALL_REFS
-  if (every && !excludedRef(HEAD, excludes)) chosen.push(HEAD)
-  const named: [string, string][] = []
-  for (const name of chosen) {
-    const oid = refs.get(name)
-    if (oid !== undefined) named.push([name, oid])
-  }
-  if (every)
-    for (const head of await otherHeads(repo.vfs, repo.location, refs))
-      if (!excludedRef(head[0], excludes)) named.push(head)
   const commits: CommitFacts[] = []
-  for (const [name, oid] of named) {
+  for (const [, name, oid] of await listedTips(repo, word, excludes)) {
     try {
       const commit = await peelToCommit(repo, oid)
       if (commit !== null) commits.push(commit)

@@ -606,6 +606,9 @@ for p in u/private/s ig/deep/d ig/a v/a; do echo 1 > $p; done
         ),
         "status --short --ignored --ignore-submodules -- . ':!u/private' "
         "':!ig/deep'": (0, b"?? v/\n!! ig/\n"),
+        "status --short --ignore-submodules -- v/a sub": (0, b"?? v/a\n"),
+        "status --short --ignore-submodules -- "
+        "':(exclude,glob)**/private/**'": (0, b"?? v/\n"),
     }
     with Workspace(
         {"/repo/": RAMVFS()},

@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::look::LookMatcher;
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
-use regex_syntax::hir::Hir;
+use regex_syntax::hir::{Hir, Look};
 
 use self::backtrack::splits_char;
 use self::backtrack::{Program, Scratch, Shape};
@@ -58,6 +58,7 @@ pub(crate) enum Syntax {
 /// What grep says of a -P list of more than one pattern.
 const PERL_SINGLE: &str = "the -P option only supports a single pattern";
 
+#[derive(Clone, Copy)]
 pub(crate) struct Options {
     pub(crate) syntax: Syntax,
     pub(crate) ignore_case: bool,
@@ -69,6 +70,8 @@ pub(crate) struct Options {
     /// The caller asks where matches end (-o), which takes a second
     /// automaton.
     pub(crate) extents: bool,
+    /// git's -P for what is left of a line past a match: `^` holds nowhere.
+    pub(crate) inside: bool,
 }
 
 /// What finds the matches of patterns without back-references.
@@ -654,6 +657,7 @@ impl Regex {
             ignore_case: options.ignore_case,
             whole_line: options.line,
             one_line: options.terminator == b'\n',
+            inside: options.inside,
             ..pcre::Mode::default()
         };
         let compiled = Pcre::new(&chars, mode).map_err(|err| err.message)?;
@@ -814,13 +818,14 @@ impl Regex {
         }
     }
 
-    /// Whether what comes before a place can decide if a match starts there.
+    /// Whether where the text starts, or what comes before a place in it, can
+    /// decide if a match starts there.
     pub(crate) fn looks_back(&self) -> bool {
         match &self.matcher {
             Matcher::Posix(_) => true,
             Matcher::Perl(perl) => {
                 let looks = perl.compiled.hir.properties().look_set();
-                !perl.compiled.exact || looks.contains_word()
+                !perl.compiled.exact || looks.contains_word() || looks.contains(Look::Start)
             }
         }
     }
@@ -947,6 +952,7 @@ mod tests {
             line: flags.contains('x'),
             terminator: b'\n',
             extents: true,
+            inside: false,
         }
     }
 
@@ -1234,6 +1240,7 @@ mod tests {
             line: false,
             terminator: b'\n',
             extents: true,
+            inside: false,
         };
         let mut regex = Regex::compile(&[vec![0xA9]], &options)
             .expect("compiles")
@@ -1346,6 +1353,7 @@ mod tests {
             line: false,
             terminator: b'\n',
             extents: true,
+            inside: false,
         };
         let deep = |n: usize| format!("{}a{}", "(".repeat(n), ")".repeat(n)).into_bytes();
         assert!(Regex::compile(&[deep(100)], &options).is_ok());

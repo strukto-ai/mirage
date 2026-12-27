@@ -41,7 +41,9 @@ import {
   renderTemplate,
 } from './format.ts'
 import { CommitGraph } from './graph.ts'
+import { UnrecognizedArgumentError } from './errors.ts'
 import {
+  bareOption,
   displayed,
   decorations,
   inPrintOrder,
@@ -288,6 +290,8 @@ export async function log(
   const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
+  const bare = bareOption(fl)
+  if (bare !== null) throw new UnrecognizedArgumentError(bare)
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
   const diffFlags = await logDiffFlags(repo, fl, parsed)

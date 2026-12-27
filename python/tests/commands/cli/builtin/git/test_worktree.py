@@ -300,6 +300,15 @@ class ListedRAM(RAMVFS):
             ["", "app", "app/[id]", "app/i"],
         ),
         ("diff -- ':!big'", ["", "app"]),
+        (
+            "diff -- ':(exclude,glob)**/deep/**'",
+            ["", "app", "app/[id]", "app/i", "big", "big/b"],
+        ),
+        ("diff -- ':!*.md'", ["", "app", "big"]),
+        (
+            "diff -- ':!*.md' ':(exclude,glob)app/**/er/**'",
+            ["", "app", "app/[id]", "app/deep", "app/i", "big"],
+        ),
         ("add -- ':!big' ':!app/i'", ["", "app", "app/[id]", "app/deep"]),
         ("add 'app/[id]/page.tsx'", ["", "app", "app/[id]", "app/i"]),
         ("add 'app/[id]/page.tsx' ':!app/i'", ["", "app", "app/[id]"]),

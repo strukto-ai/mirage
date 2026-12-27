@@ -40,9 +40,9 @@ from mirage.commands.cli.builtin.git.pathspec import (
     left_out,
     left_whole,
     may_hold,
+    may_skip,
     named_whole,
     pathspec_selects,
-    root_of,
     stem_of,
     under,
 )
@@ -83,6 +83,51 @@ def tracked_directories(tracked: set[str]) -> set[str]:
         for depth in range(len(parts)):
             directories.add("/".join(parts[: depth + 1]))
     return directories
+
+
+class FileCount:
+    """The files one walk has come to on each mount, held to the mount's
+    ``walk_limit``.
+
+    Args:
+        vfs (Files): the session's files.
+        place (str): what holds the files, for the refusal.
+    """
+
+    def __init__(self, vfs: Files, place: str = "the work tree") -> None:
+        self._mounts = mount_view(vfs, crossing=True)
+        self._place = place
+        self._counted: dict[str, int] = {}
+
+    def left(self, path: PathSpec) -> int | None:
+        """How many more files the walk may come to on the mount serving a
+        path, None for any number.
+
+        Args:
+            path (PathSpec): the path.
+        """
+        if self._mounts is None or self._mounts.walk_limit is None:
+            return None
+        limit = self._mounts.walk_limit(path.virtual)
+        spent = self._counted.get(self._mounts.root_of(path.virtual), 0)
+        return None if limit < 0 else max(limit - spent, 0)
+
+    def add(self, path: PathSpec) -> None:
+        """Count one file against the mount serving it.
+
+        Args:
+            path (PathSpec): the file.
+
+        Raises:
+            WorkTreeLimitError: the mount's ``walk_limit`` is spent.
+        """
+        if self._mounts is None or self._mounts.walk_limit is None:
+            return
+        if self.left(path) == 0:
+            limit = self._mounts.walk_limit(path.virtual)
+            raise WorkTreeLimitError(limit, self._place)
+        root = self._mounts.root_of(path.virtual)
+        self._counted[root] = self._counted.get(root, 0) + 1
 
 
 class Scanner:
@@ -137,9 +182,7 @@ class Scanner:
             for pattern in patterns
             if not pattern.exclude
         }
-        self._holes = [root_of(item) for item in patterns if item.exclude]
-        self._mounts = mount_view(vfs, crossing=True)
-        self._counted: dict[str, int] = {}
+        self._files = FileCount(vfs)
         links = link_view(vfs)
         self._read_tree = dispatched_read_tree(
             vfs.dispatch,
@@ -170,16 +213,8 @@ class Scanner:
         Raises:
             WorkTreeLimitError: the mount's ``walk_limit`` is spent.
         """
-        if relative in self._named:
-            return
-        if self._mounts is None or self._mounts.walk_limit is None:
-            return
-        virtual = self._absolute(relative).virtual
-        limit = self._mounts.walk_limit(virtual)
-        root = self._mounts.root_of(virtual)
-        if 0 <= limit <= self._counted.get(root, 0):
-            raise WorkTreeLimitError(limit)
-        self._counted[root] = self._counted.get(root, 0) + 1
+        if relative not in self._named:
+            self._files.add(self._absolute(relative))
 
     async def _subtree(
         self, path: PathSpec, limit: int | None = None, level: bool = False
@@ -196,13 +231,9 @@ class Scanner:
         """
         if level:
             return await self._read_tree(path, level=True)
-        mounts = self._mounts
-        if mounts is not None and mounts.walk_limit is not None:
-            walk_limit = mounts.walk_limit(path.virtual)
-            if walk_limit >= 0:
-                spent = self._counted.get(mounts.root_of(path.virtual), 0)
-                left = max(walk_limit - spent, 0) + 1
-                limit = left if limit is None else min(left, limit)
+        left = self._files.left(path)
+        if left is not None:
+            limit = left + 1 if limit is None else min(left + 1, limit)
         if limit is None:
             return await self._read_tree(path)
         return await self._read_tree(path, limit=limit)
@@ -211,8 +242,8 @@ class Scanner:
         """Whether the walk reads a directory's whole subtree, which a
         mount's ``read_tree`` may then answer in one call: any below the
         work tree's root, whose own subtree holds the git directory the
-        walk skips, that a pathspec names and that holds nothing an
-        exclusion spells.
+        walk skips, that a pathspec names and below which no exclusion
+        leaves out a folder.
 
         Args:
             relative (str): repository-relative path of the directory.
@@ -220,7 +251,7 @@ class Scanner:
         return (
             bool(relative)
             and self._takes(relative)
-            and not any(under(hole, relative) for hole in self._holes)
+            and not may_skip(relative, self._patterns)
         )
 
     def _skips(self, relative: str, ignored: bool) -> bool:

@@ -87,12 +87,17 @@ rm headless/HEAD pruned/gitdir
   const gitdir = repo.join('.git')
   const main = { gitdir, commondir: gitdir, worktree: repo, mountRoot: repo }
   const linked = { ...main, gitdir: gitdir.join('worktrees/a') }
-  const rest = [
-    ['worktrees/b/HEAD', sha],
-    ['worktrees/branch/HEAD', tip],
+  const head = (name: string, id = sha): [string, PathSpec, string] => [
+    `worktrees/${name}/HEAD`,
+    gitdir.join(`worktrees/${name}`),
+    id,
   ]
-  expect(await otherHeads(ws.vfs, main, table)).toEqual([['worktrees/a/HEAD', sha], ...rest])
-  expect(await otherHeads(ws.vfs, linked, table)).toEqual([['main-worktree/HEAD', sha], ...rest])
+  const rest = [head('b'), head('branch', tip)]
+  expect(await otherHeads(ws.vfs, main, table)).toEqual([head('a'), ...rest])
+  expect(await otherHeads(ws.vfs, linked, table)).toEqual([
+    ['main-worktree/HEAD', gitdir, sha],
+    ...rest,
+  ])
   await ws.close()
 })
 
