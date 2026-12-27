@@ -1048,16 +1048,12 @@ async def _fill_managed(
     as_program = is_program_invocation(effective_session)
 
     async def readers_of(
-        session: SessionState,
-        nodes: Sequence[TSNodeLike],
-        among: Mapping[str, CLIInstall] | None = None,
+        session: SessionState, nodes: Sequence[TSNodeLike]
     ) -> _Readers:
         return _Readers(
             nodes,
             await guest_bound(nodes, decision, budget),
-            await cli_reads(
-                nodes, session, ws.registry, as_program, budget, among
-            ),
+            await cli_reads(nodes, session, ws.registry, as_program, budget),
         )
 
     async def names_of(
@@ -1074,7 +1070,9 @@ async def _fill_managed(
     session = planning_session(effective_session)
     readers = await readers_of(session, await line_nodes(ast, session, budget))
     names = await names_of(session, readers)
-    if names:
+    # Judged again after each plan, until the policies have admitted all that
+    # the last one reads for and no CLI of it was replaced while they did.
+    while names:
         served = await unrefused_nodes(
             readers.nodes,
             effective_session,
@@ -1087,38 +1085,39 @@ async def _fill_managed(
         )
         if not served:
             return
-        # Again after each plan, which takes turns of its own.
-        while len(served) != len(readers.nodes) or not still_run(
+        settled = still_run(
             readers.clis.installs, effective_session, ws.registry, as_program
-        ):
-            session = planning_session(effective_session)
-            readers = await readers_of(session, served, readers.clis.installs)
-            names = await names_of(session, readers)
-        # A fetched value can name another managed variable
-        # (the arithmetic chase recurses through values), and
-        # what a value spells is unknowable before its fetch,
-        # so the plan reruns for the same admitted readers until
-        # it reaches nothing new. fill_names returns pending
-        # names only, so every pass fetches names the last one
-        # could not see and the loop settles.
-        while names:
-            # Built here, not above the plan: the declarations
-            # are read only once an admitted node actually
-            # wants a value, so a line the per-command gate
-            # refuses never reaches a bootstrap source either.
-            # An unknown source name already fails at
-            # construction; what is left for this to discover
-            # is an unreadable dotenv or a config the source
-            # refuses, which is the same treatment an
-            # unreachable store gets. Memoized, so the loop's
-            # later passes cost one await.
-            sources = await ws.secret_sources()
-            await run_with_network(
-                ws.registry.network,
-                fill_env(effective_session, names, sources),
-            )
-            session = planning_session(effective_session)
-            names = await names_of(session, readers)
+        )
+        if settled and len(served) == len(readers.nodes):
+            break
+        session = planning_session(effective_session)
+        readers = await readers_of(session, served)
+        names = await names_of(session, readers)
+    # A fetched value can name another managed variable
+    # (the arithmetic chase recurses through values), and
+    # what a value spells is unknowable before its fetch,
+    # so the plan reruns for the same admitted readers until
+    # it reaches nothing new. fill_names returns pending
+    # names only, so every pass fetches names the last one
+    # could not see and the loop settles.
+    while names:
+        # Built here, not above the plan: the declarations
+        # are read only once an admitted node actually
+        # wants a value, so a line the per-command gate
+        # refuses never reaches a bootstrap source either.
+        # An unknown source name already fails at
+        # construction; what is left for this to discover
+        # is an unreadable dotenv or a config the source
+        # refuses, which is the same treatment an
+        # unreachable store gets. Memoized, so the loop's
+        # later passes cost one await.
+        sources = await ws.secret_sources()
+        await run_with_network(
+            ws.registry.network,
+            fill_env(effective_session, names, sources),
+        )
+        session = planning_session(effective_session)
+        names = await names_of(session, readers)
 
 
 async def _run_on_line_runtime(

@@ -267,9 +267,6 @@ export function stillRun(
  * filled when its mount runs it (`MountRegistry.fillEnv`): which mount's tree
  * a head word reaches is known only then, after any `cd` before it on the
  * line.
- *
- * A search after the policy pass is `among` the installations the one before it
- * found: the pass has not judged any other (`stillRun`).
  */
 export async function cliReads(
   nodes: TSNodeLike[],
@@ -277,7 +274,6 @@ export async function cliReads(
   registry: MountRegistry,
   asProgram: boolean,
   budget: YieldBudget,
-  among: ReadonlyMap<string, CLIInstall> | null = null,
 ): Promise<CliReads> {
   const installs = new Map<string, CLIInstall>()
   const out = new Set<string>()
@@ -287,7 +283,6 @@ export async function cliReads(
       if (head === null) continue
       const install = cliRun(head, session, registry, asProgram)
       if (install === null) continue
-      if (among !== null && among.get(head) !== install) continue
       const literal = args.filter((arg): arg is string => arg !== null)
       const whole = literal.length === args.length
       const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null

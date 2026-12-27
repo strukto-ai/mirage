@@ -3123,6 +3123,34 @@ it.each<[string, string | null, string, Act, boolean]>([
 
 // The refusal of printenv has the line planned again. The host uninstalls the CLI
 // at each turn, those of the second plan too.
+// The host answers the question after it has put another CLI in the first one's
+// place. The policies judge that one too, on the same approval.
+it('a CLI replaced while its line is asked about gets its value', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-asked', FakeConfig, fetch)
+  const ws = makeWs(
+    {
+      CLI_ROOT: { from: 'fake-asked', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-asked', ref: 'other' },
+    },
+    SessionProfile({ commands: { probe: { decision: 'ask', reason: 'probe needs sign-off' } } }),
+    async (record) => {
+      calls.push('ask')
+      await replaceProbe(ws)
+      return { ...record, outcome: Outcome.ALLOW }
+    },
+  )
+  try {
+    ws.registerCli('probe', probeCli())
+    const io = await ws.shell('probe')
+    expect(io.exitCode).toBe(0)
+    expect(calls).toEqual(['ask', 'other'])
+    expect(ws.decisions.pending()).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
 it('a source is never asked for a CLI that is gone', async () => {
   let gone = false
   const asked: boolean[] = []

@@ -1402,14 +1402,10 @@ async function fillManaged(
 ): Promise<ExecuteResult | null> {
   const budget = new YieldBudget(killed)
   const asProgram = isProgramInvocation(effectiveSession)
-  const readersOf = async (
-    session: SessionState,
-    nodes: TSNodeLike[],
-    among?: CliReads['installs'],
-  ): Promise<Readers> => ({
+  const readersOf = async (session: SessionState, nodes: TSNodeLike[]): Promise<Readers> => ({
     nodes,
     guest: await guestBound(nodes, decision, budget),
-    clis: await cliReads(nodes, session, env.registry, asProgram, budget, among),
+    clis: await cliReads(nodes, session, env.registry, asProgram, budget),
   })
   // The readers `find` answers and the managed names they read, both found in
   // one state of the session.
@@ -1438,9 +1434,12 @@ async function fillManaged(
           }
         : readersOf(session, await lineNodes(rootNode, session, budget)),
     )
-    if (names.size > 0 && !wholeLine) {
+    // Judged again after each plan, until the policies have admitted all that
+    // the last one reads for and no CLI of it was replaced while they did.
+    while (names.size > 0 && !wholeLine) {
+      const { nodes, clis } = readers
       const served = await unrefusedNodes(
-        readers.nodes,
+        nodes,
         effectiveSession,
         env.registry,
         env.namespace,
@@ -1451,14 +1450,9 @@ async function fillManaged(
         killed,
       )
       if (served.length === 0) return null
-      // Again after each plan, which takes turns of its own.
-      while (
-        served.length !== readers.nodes.length ||
-        !stillRun(readers.clis.installs, effectiveSession, env.registry, asProgram)
-      ) {
-        const { installs } = readers.clis
-        ;[readers, names] = await plan((session) => readersOf(session, served, installs))
-      }
+      const settled = stillRun(clis.installs, effectiveSession, env.registry, asProgram)
+      if (settled && served.length === nodes.length) break
+      ;[readers, names] = await plan((session) => readersOf(session, served))
     }
     // A fetched value can name another managed variable (the
     // arithmetic chase recurses through values), and what a value

@@ -3382,6 +3382,36 @@ async def test_a_cli_replaced_during_the_plan_is_never_fetched_for(
 
 
 @pytest.mark.asyncio
+async def test_a_cli_replaced_while_its_line_is_asked_about_gets_its_value():
+    # The host answers the question after it has put another CLI in the first
+    # one's place. The policies judge that one too, on the same approval.
+    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def approve(record: Decision) -> Decision:
+        calls.append("ask")
+        await _replace_probe(ws)
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    ws = _asking_ws(
+        "probe",
+        {
+            "CLI_ROOT": {"from": "fake", "ref": "root"},
+            "OTHER_ROOT": {"from": "fake", "ref": "other"},
+        },
+        approve,
+    )
+    try:
+        ws.register_cli("probe", _probe_cli())
+        io = await ws.shell("probe")
+        assert io.exit_code == 0
+        assert calls == ["ask", "other"]
+        assert ws.decisions.pending() == ()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
     # The refusal of printenv has the line planned again. The host uninstalls
     # the CLI at each turn, those of the second plan too.

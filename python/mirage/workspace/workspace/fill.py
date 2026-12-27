@@ -290,7 +290,6 @@ async def cli_reads(
     registry: MountRegistry,
     as_program: bool,
     budget: YieldBudget,
-    among: Mapping[str, CLIInstall] | None = None,
 ) -> CliReads:
     """What the line's installed CLIs are about to read from the env.
 
@@ -308,9 +307,6 @@ async def cli_reads(
     (``MountRegistry.fill_env``): which mount's tree a head word reaches
     is known only then, after any ``cd`` before it on the line.
 
-    A search after the policy pass is ``among`` the installations the one
-    before it found: the pass has not judged any other (``still_run``).
-
     Args:
         nodes (Sequence[TSNodeLike]): the line's walked set
             (``line_nodes``).
@@ -319,8 +315,6 @@ async def cli_reads(
         as_program (bool): whether the line's commands are invoked as
             programs, past a function of the name.
         budget (YieldBudget): the plan's turns.
-        among (Mapping[str, CLIInstall] | None): the only installations
-            to count, by name; None counts any.
     """
     installs: dict[str, CLIInstall] = {}
     out: set[str] = set()
@@ -331,8 +325,6 @@ async def cli_reads(
                 continue
             install = _cli_run(head, session, registry, as_program)
             if install is None:
-                continue
-            if among is not None and among.get(head) is not install:
                 continue
             literal = [arg for arg in args if arg is not None]
             if len(literal) != len(args):
