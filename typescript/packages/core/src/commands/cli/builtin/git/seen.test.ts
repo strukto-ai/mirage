@@ -47,6 +47,18 @@ const PROFILES: Record<string, SessionProfile> = {
   sealed: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'sealed', paths: ['/repo/secret.txt'] } },
   }),
+  kept: SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'kept', paths: ['/repo/box/secret.txt'] } },
+  }),
+  asked: SessionProfile({
+    commands: { '*': { decision: 'ask', reason: 'asked', paths: ['/repo/box/secret.txt'] } },
+  }),
+  reserved: SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'reserved', paths: ['/repo/new/secret.txt'] } },
+  }),
+  named: SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'named', paths: ['*secret.txt'] } },
+  }),
   half: { paths: { hide: ['/repo/a/secret.txt'] } },
   fresh: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'fresh', paths: ['/repo/new.txt'] } },
@@ -55,6 +67,9 @@ const PROFILES: Record<string, SessionProfile> = {
     commands: { '*': { decision: 'deny', reason: 'walled', paths: ['/repo/boxf/secret.txt'] } },
   }),
 }
+
+/** Every file with its text, and what git says of them. */
+const HELD = 'for f in $(find . -name "*.txt" | sort); do echo $f; cat $f; done; git status --short'
 
 /** Write one file and commit it. */
 async function commit(ws: Workspace, name: string, text: string, message: string): Promise<void> {
@@ -543,6 +558,63 @@ describe('an entry with a mark', () => {
       'git mv: /repo/secret.txt: Permission denied\n',
     ])
     expect(await shell(ws, 'ls ok.txt; ls to')).toEqual([0, 'ok.txt\n', ''])
+  })
+
+  it.each([
+    'git mv -f secret.txt ok.txt',
+    'git mv ok.txt secret.txt to',
+    'git mv -k ok.txt secret.txt to',
+    'git rm -f ok.txt secret.txt',
+    'git rm -r -f .',
+  ])('leaves every file where it was when a line is refused: %s', async (line) => {
+    const ws = await history()
+    await shell(ws, 'mkdir to')
+    const before = await shell(ws, HELD)
+    const verb = line.split(' ').slice(0, 2).join(' ')
+    expect(await shell(ws, line, 'sealed')).toEqual([
+      1,
+      '',
+      `${verb}: /repo/secret.txt: Permission denied\n`,
+    ])
+    expect(await shell(ws, HELD)).toEqual(before)
+  })
+
+  it.each(
+    [
+      ['git mv box new', 'kept', 'box/secret.txt'],
+      ['git mv box new', 'asked', 'box/secret.txt'],
+      ['git mv box new', 'reserved', 'new/secret.txt'],
+      ['git mv -k ok.txt box to', 'kept', 'box/secret.txt'],
+    ].flatMap((row) => [
+      [...row, true] as [string, string, string, boolean],
+      [...row, false] as [string, string, string, boolean],
+    ]),
+  )(
+    'takes no file out from under its rule with a folder: %s as %s, %s tracked %s',
+    async (line, session, refused, tracked) => {
+      const ws = await history()
+      await shell(ws, 'mkdir to')
+      if (!tracked)
+        expect(await shell(ws, 'git rm -q --cached box/secret.txt')).toEqual([0, '', ''])
+      const before = await shell(ws, HELD)
+      expect(await shell(ws, line, session)).toEqual([
+        1,
+        '',
+        `git mv: /repo/${refused}: Permission denied\n`,
+      ])
+      expect(await shell(ws, HELD)).toEqual(before)
+    },
+  )
+
+  it('moves a folder where the rule holds at both ends', async () => {
+    const ws = await history()
+    expect(await shell(ws, 'git mv box new', 'named')).toEqual([0, '', ''])
+    expect(await shell(ws, 'cat new/pub.txt')).toEqual([0, 'pub\n', ''])
+    expect(await shell(ws, 'cat new/secret.txt', 'named')).toEqual([
+      1,
+      '',
+      'cat: new/secret.txt: Permission denied\n',
+    ])
   })
 
   it.each(['', ' --no-renames'])('pairs with no denied file in status%s', async (option) => {

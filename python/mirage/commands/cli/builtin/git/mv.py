@@ -14,9 +14,11 @@
 
 import posixpath
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from mirage.commands.cli.builtin.git.constants import GIT_DIR, GITLINK
 from mirage.commands.cli.builtin.git.errors import (
+    GitError,
     MoveOverlapError,
     MoveRefusedError,
     NotADirectoryDestinationError,
@@ -30,19 +32,30 @@ from mirage.commands.cli.builtin.git.index_file import (
     write_index,
 )
 from mirage.commands.cli.builtin.git.io import (
+    LeadingDirs,
+    blocking_ancestor,
+    is_directory,
+    is_link,
     lstat,
+    read_names,
     remove_file,
     rename_path,
+    stat_of,
 )
 from mirage.commands.cli.builtin.git.pathspec import (
-    decoded,
     repo_relative,
     under,
-    visible_entries,
     visible_path,
 )
-from mirage.commands.cli.builtin.git.seen import check_rules
+from mirage.commands.cli.builtin.git.seen import check_rules, refuse_escapes
 from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.submodules import (
+    check_modules,
+    edit_section,
+    pointers,
+    stage_modules,
+    tie,
+)
 from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
@@ -52,14 +65,16 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.context.session_context import session_visibility
 from mirage.core.api.base import BackendClient
-from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.classify import classify
 from mirage.errors.fs import eacces
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
+from mirage.utils.hidden import move_reveals
 from mirage.workspace.files import Files
 
 # git's own wording for each way a source can be refused, in the shape
@@ -68,6 +83,10 @@ BAD_SOURCE = "bad source"
 INTO_ITSELF = "can not move directory into itself"
 DESTINATION_EXISTS = "destination exists"
 DESTINATION_ALREADY_EXISTS = "destination already exists"
+NO_DESTINATION_DIRECTORY = "destination directory does not exist"
+DESTINATION_NOT_A_DIRECTORY = "destination is not a directory"
+BEYOND_A_LINK = "destination is beyond a symbolic link"
+CANNOT_OVERWRITE = "Cannot overwrite"
 SOURCE_DIRECTORY_EMPTY = "source directory is empty"
 NOT_UNDER_VERSION_CONTROL = "not under version control"
 MULTIPLE_SOURCES = "multiple sources for the same target"
@@ -75,6 +94,9 @@ CONFLICTED = "conflicted"
 # Not wording but a case of its own: a skip-worktree file that is not there,
 # which git answers with advice.
 SKIPPED = "skipped"
+UNSTAGED_MODULES = (
+    "Please stage your changes to .gitmodules or stash them to proceed"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,8 +108,8 @@ class MvFlags:
         skip (bool): ``-k``, skip a source that cannot move rather than
             refusing the line.
         dry_run (bool): ``-n``, report what would move and move nothing.
-        verbose (bool): ``-v``, print one line per move; implied by
-            ``-n``.
+        verbose (bool): ``-v``, print one line per move, as ``-n`` does,
+            and say what ``-f`` overwrites.
         sparse (bool): ``--sparse``, move skip-worktree entries whose file
             is not there.
     """
@@ -105,93 +127,48 @@ def parse_flags(fl: FlagView) -> MvFlags:
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
     """
-    dry_run = fl.as_bool("dry_run")
     return MvFlags(
         force=fl.as_bool("force"),
         skip=fl.as_bool("k"),
-        dry_run=dry_run,
-        verbose=fl.as_bool("verbose") or dry_run,
+        dry_run=fl.as_bool("dry_run"),
+        verbose=fl.as_bool("verbose"),
         sparse=fl.as_bool("sparse"),
     )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class Move:
-    """One source and where it goes.
+    """One path to move and where it goes.
+
+    A folder is one, and so is each entry in it, which git checks as if it
+    had been named itself.
 
     Args:
         source (str): repository-relative path being moved.
-        destination (str): repository-relative path it moves to, already
-            joined with the source's basename when the destination was a
-            directory.
-        paths (tuple[str, ...]): the tracked paths that move with it: the
-            source itself for a file, everything under it for a
-            directory.
-        directory (bool): whether the source is a directory.
-        absent (tuple[str, ...]): of ``paths``, the skip-worktree ones
-            whose file is not there, of which only the index entry moves.
+        destination (str): repository-relative path it moves to, ending in
+            a slash where the line asks for a folder that is not there.
+        parent (Move | None): the folder it goes with, None for a path the
+            line names.
+        folder (bool): a folder, which has no entry of its own.
+        absent (bool): a skip-worktree entry whose file is not there, so
+            that only the entry moves.
+        submodule (bool): another repository's folder.
+        beyond (bool): a folder that lands beyond a symlink, where git
+            moves no file.
+        pointers (list[tuple[str, PathSpec]]): the git directories that
+            name a submodule's folder (``pointers``).
+        failed (bool): a rename that failed, which ``-k`` goes on past.
     """
 
     source: str
     destination: str
-    paths: tuple[str, ...]
-    directory: bool
-    absent: tuple[str, ...] = ()
-
-
-def moved_path(move: Move, path: str) -> str:
-    """Where one tracked path lands after a move.
-
-    Args:
-        move (Move): the move.
-        path (str): one of ``move.paths``.
-    """
-    if not move.directory:
-        return move.destination
-    return f"{move.destination}{path[len(move.source) :]}"
-
-
-def conflicting(move: Move, conflicted: set[str]) -> tuple[str, str] | None:
-    """The first path in a move that the index left unmerged.
-
-    Named the way the collision is named, by the path itself rather than
-    by the operand that carried it, which is what git reports for a
-    directory holding one.
-
-    Args:
-        move (Move): the move being planned.
-        conflicted (set[str]): repository-relative paths with stages.
-
-    Returns:
-        tuple: the source path and the landing it wanted, or None.
-    """
-    for path in move.paths:
-        if path in conflicted:
-            return path, moved_path(move, path)
-    return None
-
-
-def clashing(move: Move, claimed: set[str]) -> tuple[str, str] | None:
-    """The first path in a move that lands where an earlier one already does.
-
-    Landings are compared one tracked path at a time rather than one
-    operand at a time, because a directory operand moves every path
-    under it and two directories sharing a child name collide there and
-    nowhere else. git reports that collision by the colliding path too,
-    not by the operand that carried it.
-
-    Args:
-        move (Move): the move being planned.
-        claimed (set[str]): every landing the earlier moves take.
-
-    Returns:
-        tuple: the source path and the landing it wanted, or None.
-    """
-    for path in move.paths:
-        landing = moved_path(move, path)
-        if landing in claimed:
-            return path, landing
-    return None
+    parent: "Move | None" = None
+    folder: bool = False
+    absent: bool = False
+    submodule: bool = False
+    beyond: bool = False
+    pointers: list[tuple[str, PathSpec]] = field(default_factory=list)
+    failed: bool = False
 
 
 def spanning(vfs: Files, path: PathSpec, landing: PathSpec) -> bool:
@@ -223,301 +200,487 @@ def spanning(vfs: Files, path: PathSpec, landing: PathSpec) -> bool:
     return there is not None and vfs.mount_of(path) != there
 
 
-async def check(
-    vfs: Files,
-    location: RepoLocation,
-    source: str,
-    destination: str,
-    tracked: set[str],
-    conflicted: set[str],
-    skipped: set[str],
-    flags: MvFlags,
-) -> tuple[str | None, tuple[str, ...], bool]:
-    """Whether one source can move, in git's own order of refusals.
+def entries_below(
+    location: RepoLocation, state: IndexState, folder: Move
+) -> list[Move] | None:
+    """What moves with a folder: each path the index holds in it, or None
+    where the session does not see one of them, before or after.
 
-    The index is read before the destination is looked at, which is
-    git's order and observable: a conflicted source is refused as
-    conflicted even when the destination is occupied, and a directory
-    holding an unmerged path is refused for that rather than for a
-    destination that already exists.
+    The rename takes every file along, so leaving such an entry out would
+    leave it at a path that no longer exists.
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        state (IndexState): the index.
+        folder (Move): the folder.
+    """
+    prefix = encode_text(folder.source) + b"/"
+    found = []
+    held = {*state.entries, *state.conflicts}
+    for path in sorted(path for path in held if path.startswith(prefix)):
+        source = decode_text(path)
+        landing = folder.destination + source[len(folder.source) :]
+        if not visible_path(location, source) or not visible_path(
+            location, landing
+        ):
+            return None
+        found.append(Move(source, landing, folder))
+    return found
+
+
+async def unreachable(
+    vfs: Files, location: RepoLocation, destination: str, dirs: LeadingDirs
+) -> str | None:
+    """Why git would put no file at a free name, or None: a symlink stands
+    above it, or no folder does (git 2.56).
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
-        source (str): repository-relative source.
-        destination (str): repository-relative destination.
-        tracked (set[str]): repository-relative paths the index holds,
-            unmerged ones included.
-        conflicted (set[str]): of those, the ones left unmerged.
-        skipped (set[str]): the ones with a skip-worktree entry.
-        flags (MvFlags): the parsed flags.
-
-    Returns:
-        tuple: the refusal wording or None, the tracked paths that move,
-        and whether the source is a directory.
+        destination (str): the name, repository-relative.
+        dirs (LeadingDirs): the folders the line has looked at.
     """
-    info = await lstat(vfs, location.worktree.join(source))
-    if info is None and not (source in skipped and flags.sparse):
-        return SKIPPED if source in skipped else BAD_SOURCE, (), False
-    if destination == source or destination.startswith(f"{source}/"):
-        return INTO_ITSELF, (), False
     landing = location.worktree.join(destination)
+    above = await blocking_ancestor(vfs, location.worktree, destination, dirs)
+    if above is None:
+        return None if dirs.may_hold(landing) else NO_DESTINATION_DIRECTORY
+    if await is_link(vfs, above):
+        return BEYOND_A_LINK
+    if above.virtual == landing.parent.virtual:
+        return DESTINATION_NOT_A_DIRECTORY
+    return NO_DESTINATION_DIRECTORY
+
+
+async def check(
+    vfs: Files,
+    location: RepoLocation,
+    state: IndexState,
+    move: Move,
+    claimed: set[str],
+    dirs: LeadingDirs,
+    flags: MvFlags,
+    warned: list[str],
+) -> str | None:
+    """Why a path cannot move, in git's own order of refusals, or None.
+
+    What it learns about the path on the way is noted on the move. Pinned
+    against git 2.56.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        state (IndexState): the index.
+        move (Move): the move, filled in.
+        claimed (set[str]): where the files before this one land.
+        dirs (LeadingDirs): the folders the line has looked at.
+        flags (MvFlags): the parsed flags.
+        warned (list[str]): what the verb says on stderr, added to.
+
+    Raises:
+        GitError: a refusal ``-k`` does not go on past.
+    """
+    source = location.worktree.join(move.source)
+    entry = state.entries.get(encode_text(move.source))
+    info = await lstat(vfs, source) if move.source else None
+    if info is None:
+        if entry is None or not entry.skip_worktree:
+            return BAD_SOURCE
+        if not visible_path(location, move.source):
+            return BAD_SOURCE
+        move.absent = True
+        if move.parent is None and not flags.sparse:
+            return SKIPPED
+    if move.destination == move.source or under(move.destination, move.source):
+        return INTO_ITSELF
+    slashed = move.destination.endswith("/")
+    # Nothing is below a folder's new name, which was found to be free.
+    target = None
+    if move.destination and move.parent is None:
+        landing = location.worktree.join(move.destination.rstrip("/"))
+        target = await lstat(vfs, landing)
     if info is not None and info.type is FileType.DIRECTORY:
-        inside = tuple(sorted(path for path in tracked if under(path, source)))
-        # Renaming a directory moves every child; filtering the index alone
-        # would leave hidden children tracked at paths that no longer exist.
-        if any(
-            not visible_path(location, path)
-            or not visible_path(location, destination + path[len(source) :])
-            for path in inside
+        if target is not None:
+            return DESTINATION_ALREADY_EXISTS
+        if entry is None:
+            move.folder = True
+            reason = await unreachable(vfs, location, move.destination, dirs)
+            move.beyond = reason == BEYOND_A_LINK
+            return None
+        if entry.mode != GITLINK:
+            raise GitError(
+                f"Directory {move.source} is in index and no submodule?"
+            )
+        await check_modules(vfs, location, state, UNSTAGED_MODULES)
+        move.submodule = True
+        move.pointers = await pointers(vfs, source, move.source)
+        return None
+    if entry is None:
+        if encode_text(move.source) in state.conflicts:
+            return CONFLICTED
+        return NOT_UNDER_VERSION_CONTROL
+    if move.absent:
+        # An entry moved alone is in the way of no file, but of another
+        # entry.
+        if (
+            flags.sparse
+            and not flags.force
+            and encode_text(move.destination) in state.entries
+            and visible_path(location, move.destination)
         ):
-            return posix_phrase(FsCondition.EACCES), (), True
-        if any(path in conflicted for path in inside):
-            return CONFLICTED, inside, True
-        if await lstat(vfs, landing) is not None:
-            return DESTINATION_ALREADY_EXISTS, (), True
-        if not inside:
-            return SOURCE_DIRECTORY_EMPTY, (), True
-        return None, inside, True
-    if source not in tracked or not visible_path(location, source):
-        return NOT_UNDER_VERSION_CONTROL, (), False
-    if source in conflicted:
-        return CONFLICTED, (source,), False
-    # What stands at the new name is in the way of a file alone.
-    target = None if info is None else await lstat(vfs, landing)
-    if target is not None and (
-        not flags.force or target.type is FileType.DIRECTORY
-    ):
-        return DESTINATION_EXISTS, (), False
-    return None, (source,), False
+            return DESTINATION_EXISTS
+    elif target is not None and not slashed:
+        if not flags.force:
+            return DESTINATION_EXISTS
+        if target.type is FileType.DIRECTORY:
+            return CANNOT_OVERWRITE
+        if flags.verbose:
+            warned.append(f"warning: overwriting '{move.destination}'\n")
+    elif move.parent is not None and move.parent.beyond:
+        return BEYOND_A_LINK
+    elif move.parent is None and not slashed:
+        reason = await unreachable(vfs, location, move.destination, dirs)
+        if reason is not None:
+            return reason
+    if move.destination in claimed:
+        return MULTIPLE_SOURCES
+    return NO_DESTINATION_DIRECTORY if slashed else None
 
 
 def overlapping(moves: list[Move]) -> tuple[str, str] | None:
-    """The first source that sits inside another source in the same line.
+    """The first path a line names that sits inside a folder it names too.
 
-    git reads this off the whole line once every source has passed its
-    own checks, which is why a source with a fault of its own is still
-    refused for that fault first, and why ``-k`` skipping a source
-    takes it out of this comparison too. The pair reported is the first
-    directory source in operand order and the first source under it,
-    named child first whatever order the line put them in.
+    git reads this off the whole line once every path has passed its own
+    checks, which is why a path with a fault of its own is still refused
+    for that fault first, and why ``-k`` passing over one takes it out of
+    this comparison too. The pair reported is the first folder in operand
+    order and the first path under it, named child first whatever order the
+    line put them in.
 
     Args:
-        moves (list[Move]): the moves planned so far, in operand order.
+        moves (list[Move]): the moves planned.
 
     Returns:
-        tuple: the source inside the other and the directory holding
-        it, or None when no source sits inside another.
+        tuple: the path inside the other and the folder holding it, or None
+        when no path sits inside another.
     """
-    for move in moves:
-        if not move.directory:
+    named = [move for move in moves if move.parent is None]
+    for move in named:
+        if not move.folder:
             continue
-        for other in moves:
+        for other in named:
             if under(other.source, move.source):
                 return other.source, move.source
     return None
 
 
+def operand_path(
+    location: RepoLocation, start: str, operand: str, kept: str = ""
+) -> str:
+    """An operand relative to the repository.
+
+    One that ends in a dot (``.``, ``p/q/..``) keeps a slash after the
+    folder it comes to. The index holds nothing by such a name, so git
+    never moves the folder a line stands in (git 2.50.1).
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        start (str): absolute virtual path git is running in.
+        operand (str): the operand as typed.
+        kept (str): the slash, where a typed one is kept too.
+    """
+    path = repo_relative(location, start, operand)
+    dotted = posixpath.basename(operand.rstrip("/")) in (".", "..")
+    slashed = dotted or bool(kept) and operand.endswith(kept)
+    return f"{path}/" if path and slashed else path
+
+
 async def plan(
     vfs: Files,
     location: RepoLocation,
+    state: IndexState,
     start: str,
     operands: Sequence[str],
-    tracked: set[str],
-    conflicted: set[str],
-    skipped: set[str],
     flags: MvFlags,
-) -> tuple[list[Move], list[str]]:
+    lines: list[str],
+    warned: list[str],
+) -> list[Move]:
     """Decide every move before making any, which is git's order too.
 
-    The last operand is the destination. With several sources it has to
-    be a directory that exists; with one, an existing directory takes
-    the source under its own name and anything else is the new name.
+    The last operand is the destination. With several sources it has to be
+    a directory that exists; with one, an existing directory takes the
+    source under its own name and anything else is the new name.
 
-    Returns the moves, then the skip-worktree paths whose file is not
-    there, which git moves only with ``--sparse``.
+    The entries of a folder join the end of the list, so a path the line
+    names later is refused before one in a folder it named first. ``-k``
+    passes over the paths that cannot move, one in a folder keeping its
+    entry where it is while the folder goes.
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
+        state (IndexState): the index.
         start (str): absolute virtual path git is running in.
         operands (Sequence[str]): the operands as typed.
-        tracked (set[str]): repository-relative paths the index holds,
-            unmerged ones included.
-        conflicted (set[str]): of those, the ones left unmerged.
-        skipped (set[str]): the ones with a skip-worktree entry.
         flags (MvFlags): the parsed flags.
+        lines (list[str]): what the verb prints, added to.
+        warned (list[str]): what the verb says on stderr, added to.
+
+    Raises:
+        SparsePathsError: a skip-worktree file is not there, and neither
+            ``--sparse`` nor ``-k`` was given.
     """
     destination = repo_relative(location, start, operands[-1])
-    target = await lstat(vfs, location.worktree.join(destination))
+    sources = [
+        operand_path(location, start, operand) for operand in operands[:-1]
+    ]
+    # A slash after a link stands for the folder the link leads to.
+    look = stat_of if operands[-1].endswith("/") else lstat
+    target = await look(vfs, location.worktree.join(destination))
     into = destination == "" or (
         target is not None and target.type is FileType.DIRECTORY
     )
-    if len(operands) > 2 and not into:
+    # Only a folder takes a new name with a slash after it.
+    if not into and not (
+        len(sources) == 1
+        and await is_directory(vfs, location.worktree.join(sources[0]))
+    ):
+        destination = operand_path(location, start, operands[-1], "/")
+    if len(sources) > 1 and not into:
         raise NotADirectoryDestinationError(destination)
+    listed = [
+        Move(
+            source,
+            posixpath.join(destination, posixpath.basename(source))
+            if into
+            else destination,
+        )
+        for source in sources
+    ]
     moves: list[Move] = []
     outside: list[str] = []
     claimed: set[str] = set()
-    held = tracked - conflicted
-    for operand in operands[:-1]:
-        source = repo_relative(location, start, operand)
-        landing = (
-            posixpath.join(destination, posixpath.basename(source))
-            if into
-            else destination
+    dirs = LeadingDirs()
+    for move in listed:
+        if flags.dry_run:
+            lines.append(
+                f"Checking rename of '{move.source}' to '{move.destination}'\n"
+            )
+        reason = await check(
+            vfs, location, state, move, claimed, dirs, flags, warned
         )
-        reason, paths, directory = await check(
-            vfs,
-            location,
-            source,
-            landing,
-            tracked,
-            conflicted,
-            skipped,
-            flags,
-        )
-        absent = [
-            path
-            for path in (paths or (source,))
-            if path in skipped
-            and await lstat(vfs, location.worktree.join(path)) is None
-        ]
-        if reason in (None, SKIPPED) and not flags.sparse:
-            outside += absent
+        if move.absent and not flags.sparse and reason in (None, SKIPPED):
+            outside.append(move.source)
         if reason == SKIPPED:
             continue
-        move = Move(source, landing, paths, directory, tuple(absent))
-        named = (source, landing)
-        if reason == CONFLICTED:
-            # git names the unmerged path, which for a directory is one
-            # of the paths inside rather than the operand.
-            found = conflicting(move, conflicted)
-            if found is not None:
-                named = found
-        if reason is None and flags.sparse and not flags.force:
-            # An entry moved alone is in the way of no file, but of another
-            # entry (git 2.50.1).
-            for path in absent:
-                name = moved_path(move, path)
-                if name in held and visible_path(location, name):
-                    reason, named = DESTINATION_EXISTS, (path, name)
-                    break
-        if reason is None:
-            # Last of the per-source refusals, which is git's order:
-            # a source with a fault of its own is refused for that
-            # fault even when it also collides with an earlier one.
-            clash = clashing(move, claimed)
-            if clash is not None:
-                reason, named = MULTIPLE_SOURCES, clash
-        if reason is None and spanning(
-            vfs,
-            location.worktree.join(source),
-            location.worktree.join(landing),
+        below: list[Move] | None = []
+        if reason is None and move.folder:
+            below = entries_below(location, state, move)
+            if below is None:
+                reason = posix_phrase(FsCondition.EACCES)
+            elif not below:
+                reason = SOURCE_DIRECTORY_EMPTY
+        if (
+            reason is None
+            and (move.folder or move.submodule)
+            and move_reveals(
+                session_visibility(),
+                location.worktree.join(move.source).virtual,
+                location.worktree.join(move.destination).virtual,
+            )
+        ):
+            reason = posix_phrase(FsCondition.EACCES)
+        if (
+            reason is None
+            and move.parent is None
+            and spanning(
+                vfs,
+                location.worktree.join(move.source),
+                location.worktree.join(move.destination),
+            )
         ):
             # Last, after every check git itself makes, so a source git
-            # would refuse anyway is refused in git's own words. ``-k``
-            # skips it like any other rename this source cannot survive.
-            # git has no word for a mount, mirage's own boundary, so the
-            # refusal borrows the kernel's EBUSY for a rename it will not
-            # perform.
+            # would refuse anyway is refused in git's own words. git has no
+            # word for a mount, mirage's own boundary, so the refusal
+            # borrows the kernel's EBUSY for a rename it will not perform.
             if flags.skip:
                 continue
-            raise RenameFailedError(source, FsCondition.EBUSY)
+            raise RenameFailedError(
+                move.source, move.destination, FsCondition.EBUSY
+            )
         if reason is not None:
             if flags.skip:
                 continue
-            raise MoveRefusedError(reason, named[0], named[1])
-        claimed.update(moved_path(move, path) for path in move.paths)
+            raise MoveRefusedError(reason, move.source, move.destination)
+        if not move.folder and not move.submodule:
+            claimed.add(move.destination)
+        # One listing answers for every file in a folder, where a mount
+        # may have to be asked about each.
+        for parent in sorted(
+            {posixpath.dirname(m.source) for m in below or []}
+        ):
+            await read_names(vfs, location.worktree.join(parent))
+        listed += below or []
         moves.append(move)
     # After the per-source loop rather than inside it, which is git's
-    # order and observable twice over: a source with a fault of its own
-    # outranks this, and so does a same-target collision anywhere on
-    # the line. ``-k`` does not reach it, since an overlap is not a
-    # rename this source could survive being skipped for: moving the
-    # directory first is what makes the other source disappear.
+    # order. ``-k`` does not reach it, since an overlap is not a rename
+    # this source could survive being skipped for: moving the directory
+    # first is what makes the other source disappear.
     overlap = overlapping(moves)
     if overlap is not None:
         raise MoveOverlapError(overlap[0], overlap[1])
-    return moves, outside
+    if outside:
+        refused = SparsePathsError(outside)
+        if not flags.skip:
+            raise refused
+        warned.append(f"{refused}\n")
+    return moves
 
 
-def admit(
-    location: RepoLocation, state: IndexState, moves: Sequence[Move]
+async def admit(
+    vfs: Files,
+    location: RepoLocation,
+    state: IndexState,
+    moves: Sequence[Move],
 ) -> None:
-    """Refuse moves that change an entry kept from the session.
+    """Refuse moves of a path kept from the session, or to one.
 
     Asked before the first file moves, so a refusal leaves nothing half
-    moved. An entry moved alone touches no file, so the rules are asked
-    about both its names here, as the rename of a file asks them. A new
-    name takes the place of no hidden entry (``displaced``).
+    moved and no file taken away for ``-f``. A new name takes the place of
+    no hidden entry (``displaced``).
 
     Args:
+        vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
         state (IndexState): the index as read.
         moves (Sequence[Move]): the moves planned.
     """
     for move in moves:
-        for path in move.absent:
-            for name in (path, moved_path(move, path)):
-                check_rules(location, name)
-                if not visible_path(location, name):
-                    raise eacces(location.worktree.join(name))
+        if move.parent is not None and not move.absent:
+            continue
+        for name in (move.source, move.destination):
+            check_rules(location, name)
+            if not visible_path(location, name):
+                raise eacces(location.worktree.join(name))
+        if move.folder or move.submodule:
+            await refuse_escapes(
+                vfs,
+                location.worktree.join(move.source),
+                location.worktree.join(move.destination),
+            )
+        for below, gitdir in move.pointers:
+            # Both are written once the folder has moved.
+            pointer = posixpath.join(move.destination, below, GIT_DIR)
+            check_rules(location, pointer)
+            config = gitdir.join("config").virtual
+            check_rules(
+                location, posixpath.relpath(config, location.worktree.virtual)
+            )
     displaced(
         location,
         state.entries,
-        [
-            encode_text(moved_path(move, path))
-            for move in moves
-            for path in move.paths
-        ],
+        [encode_text(move.destination) for move in moves if not move.folder],
     )
+
+
+async def rename(
+    vfs: Files, location: RepoLocation, move: Move, force: bool
+) -> None:
+    """Move a file or a folder in the working tree.
+
+    Through the mount's own rename, so a folder carries its untracked files
+    along.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        move (Move): the move to make.
+        force (bool): whether ``-f`` was given, which removes a file
+            already at the destination first.
+
+    Raises:
+        RenameFailedError: the mount could not do it.
+    """
+    source = location.worktree.join(move.source)
+    destination = location.worktree.join(move.destination)
+    if force and not move.folder and not move.submodule:
+        await remove_file(vfs, destination)
+    try:
+        await rename_path(vfs, source, destination)
+    except PermissionError:
+        raise
+    except (OSError, ValueError) as exc:
+        reason = classify(exc)
+        if reason is None and isinstance(exc, OSError):
+            raise
+        raise RenameFailedError(
+            move.source, move.destination, reason or FsCondition.ENOENT
+        ) from exc
 
 
 async def apply(
     vfs: Files,
     location: RepoLocation,
     state: IndexState,
-    move: Move,
-    force: bool,
+    moves: Sequence[Move],
+    flags: MvFlags,
+    lines: list[str],
+    warned: list[str],
 ) -> None:
-    """Make one move in the working tree and the index.
+    """Make the moves in the working tree and the index.
 
-    The working tree moves first, through the mount's own rename so a
-    directory carries its untracked files along, and the index entries
-    are re-keyed with their blob ids and modes untouched. That is what
-    lets ``status`` read the result as a rename rather than a delete
-    beside an add.
+    The entries are re-keyed with their blob ids and modes untouched. That
+    is what lets ``status`` read the result as a rename rather than a
+    delete beside an add.
+
+    A rename that fails ends the line, and with ``-k`` only what it would
+    have moved stays. git 2.50.1 deletes a folder whose rename failed under
+    ``-k``, untracked files and all, and moves its entries; here the folder
+    and its entries stay as they were.
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
         state (IndexState): the index, updated in place.
-        move (Move): the move to make.
-        force (bool): whether ``-f`` was given, which removes a file
-            already at the destination first.
+        moves (Sequence[Move]): the moves planned.
+        flags (MvFlags): the parsed flags.
+        lines (list[str]): what the verb prints, added to.
+        warned (list[str]): what the verb says on stderr, added to.
     """
-    source = location.worktree.join(move.source)
-    destination = location.worktree.join(move.destination)
-    if move.directory or not move.absent:
-        if force and not move.directory:
-            await remove_file(vfs, destination)
-        try:
-            await rename_path(vfs, source, destination)
-        except MISS_ERRORS as exc:
-            raise RenameFailedError(move.source) from exc
-    for path in move.paths:
-        entry = state.entries.pop(encode_text(path))
-        landing = encode_text(moved_path(move, path))
-        state.entries[landing] = entry
-        # The stages of whatever was standing at the destination go
-        # with it. ``-f`` is the only way to reach an occupied
-        # destination, and git's own answer there is one stage-0 entry
-        # holding the source: ``ls-files -u`` is empty afterwards.
-        # Leaving them is not a smaller divergence but a worse one,
-        # since write_index lays the stages back over the entry and the
-        # moved blob is the copy that disappears. Pinned against git
-        # 2.50.1.
+    edited = False
+    for move in moves:
+        if move.parent is not None and move.parent.failed:
+            continue
+        if flags.verbose or flags.dry_run:
+            lines.append(f"Renaming {move.source} to {move.destination}\n")
+        if flags.dry_run:
+            continue
+        if move.parent is None and not move.absent:
+            try:
+                await rename(vfs, location, move, flags.force)
+            except RenameFailedError:
+                if not flags.skip:
+                    raise
+                move.failed = True
+                continue
+        if move.submodule:
+            if await edit_section(
+                vfs, location, state, move.source, move.destination, warned
+            ):
+                edited = True
+            folder = location.worktree.join(move.destination)
+            for below, gitdir in move.pointers:
+                at = folder.join(below) if below else folder
+                await tie(vfs, at, gitdir, warned)
+        if move.folder:
+            continue
+        landing = encode_text(move.destination)
+        state.entries[landing] = state.entries.pop(encode_text(move.source))
+        # The stages of whatever was standing at the destination go with
+        # it: git's own answer is one stage-0 entry holding the source, and
+        # write_index would lay the stages back over it.
         state.conflicts.pop(landing, None)
+    if edited:
+        await stage_modules(vfs, location, state)
 
 
 async def mv(
@@ -543,45 +706,27 @@ async def mv(
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl, work_tree=True)
     state = await read_index(vfs, location.gitdir)
-    conflicted = decoded(state.conflicts)
-    # An unmerged path holds no ordinary entry, so a tracked set
-    # built from the entries alone would call it untracked and let
-    # a directory holding one move with its stages left behind.
-    tracked = decoded(state.entries) | conflicted
-    moves, outside = await plan(
-        vfs,
-        location,
-        start_point(fl).virtual,
-        texts,
-        tracked,
-        conflicted,
-        decoded(
-            path
-            for path, entry in visible_entries(location, state.entries).items()
-            if entry.skip_worktree
-        ),
-        flags,
-    )
-    told = None
-    if outside:
-        refused = SparsePathsError(outside)
-        if not flags.skip:
-            raise refused
-        told = encode_text(f"{refused}\n")
     lines: list[str] = []
-    if flags.dry_run:
-        lines.extend(
-            f"Checking rename of '{move.source}' to '{move.destination}'"
-            for move in moves
+    warned: list[str] = []
+    try:
+        moves = await plan(
+            vfs,
+            location,
+            state,
+            start_point(fl).virtual,
+            texts,
+            flags,
+            lines,
+            warned,
         )
-    if flags.verbose:
-        lines.extend(
-            f"Renaming {move.source} to {move.destination}" for move in moves
-        )
+        if not flags.dry_run:
+            await admit(vfs, location, state, moves)
+        await apply(vfs, location, state, moves, flags, lines, warned)
+    except GitError as exc:
+        exc.report, exc.warned = "".join(lines), "".join(warned)
+        raise
     if not flags.dry_run:
-        admit(location, state, moves)
-        for move in moves:
-            await apply(vfs, location, state, move, flags.force)
         await write_index(vfs, location, state)
-    out = encode_text("".join(f"{line}\n" for line in lines))
-    return out or None, IOResult(stderr=told)
+    return encode_text("".join(lines)) or None, IOResult(
+        stderr=encode_text("".join(warned)) or None
+    )

@@ -280,14 +280,14 @@ async def refuse_ruled(
             continue
         info = await stat_of(vfs, where)
         if info is not None and info.type is FileType.DIRECTORY:
-            await _refuse_ruled_under(vfs, location, where)
+            await refuse_ruled_under(vfs, location, where)
 
 
-async def _refuse_ruled_under(
+async def refuse_ruled_under(
     vfs: Files, location: RepoLocation, path: PathSpec
 ) -> None:
-    """Ask the rules about every name under a directory the restore
-    removes whole, walked as ``remove_tree`` walks it: a link is not
+    """Ask the rules about every name under a directory that is
+    removed whole, walked as ``remove_tree`` walks it: a link is not
     descended into, a file lists as nothing below it, and a name no
     rule could reach at or under is passed over.
 
@@ -306,7 +306,7 @@ async def _refuse_ruled_under(
             continue
         check_rules(location, relative)
         if not await is_link(vfs, child):
-            await _refuse_ruled_under(vfs, location, child)
+            await refuse_ruled_under(vfs, location, child)
 
 
 def _relative(location: RepoLocation, path: PathSpec) -> str:

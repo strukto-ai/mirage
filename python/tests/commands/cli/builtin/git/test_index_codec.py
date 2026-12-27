@@ -14,6 +14,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -142,11 +143,30 @@ def marked(tmp_path_factory) -> Path:
     return path
 
 
+def version(text: str) -> list[int]:
+    """The first two numbers of a version.
+
+    Args:
+        text (str): the version, or a line that names it.
+    """
+    return [int(number) for number in re.findall(r"\d+", text)[:2]]
+
+
+GIT = version(run("git --version", FIXTURE).stdout.decode())
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("given", "line"),
     [
-        (group["given"], line)
+        pytest.param(
+            group["given"],
+            line,
+            marks=pytest.mark.skipif(
+                GIT < version(group.get("since", "")),
+                reason=f"git answers so since {group.get('since')}",
+            ),
+        )
         for group in json.loads((FIXTURE / "marks.json").read_text())
         for line in group["lines"]
     ],
@@ -165,9 +185,10 @@ async def test_a_marked_entry_goes_through_a_verb_as_in_git(
             "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com"
         )
         got = await ws.shell(f"cd /repo && {line}")
+    here = os.fsencode(native)
     assert (got.exit_code, got.stdout or b"", got.stderr or b"") == (
         real.returncode,
-        real.stdout,
-        real.stderr,
+        real.stdout.replace(here, b"/repo"),
+        real.stderr.replace(here, b"/repo"),
     )
     assert listed(repo) == listed(native)

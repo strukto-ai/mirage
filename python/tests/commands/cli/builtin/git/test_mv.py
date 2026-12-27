@@ -17,29 +17,12 @@ from pathlib import Path
 import pytest
 
 from mirage.commands.cli.builtin.git import GIT
-from mirage.commands.cli.builtin.git.mv import Move, moved_path, parse_flags
-from mirage.commands.spec.flag_view import FlagView
 from mirage.types import MountMode
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.commands.cli.builtin.git.conftest import MOUNT, conflict_index
 from tests.commands.cli.builtin.git.conftest import run as run
-
-
-def test_dry_run_implies_verbose():
-    parsed = parse_flags(FlagView({"dry_run": True}))
-    assert parsed.dry_run and parsed.verbose
-
-
-def test_a_file_lands_at_its_destination():
-    move = Move("a.txt", "b/c.txt", ("a.txt",), False)
-    assert moved_path(move, "a.txt") == "b/c.txt"
-
-
-def test_a_directory_keeps_the_path_below_it():
-    move = Move("docs", "notes", ("docs/one.md", "docs/sub/two.md"), True)
-    assert moved_path(move, "docs/sub/two.md") == "notes/sub/two.md"
 
 
 @pytest.mark.asyncio
@@ -129,6 +112,46 @@ async def test_a_directory_moves_with_everything_under_it(
     )
 
 
+class ListedRAM(RAMVFS):
+    """Keeps listings, as a bucket mount does, and notes each path it is
+    asked to stat."""
+
+    index_ttl = 600
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+
+    async def stat(self, path):
+        self.asked.append(path.virtual)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["mv p z", "mv -n p z"])
+async def test_the_files_of_a_moved_folder_are_listed_not_asked_about(
+    line: str,
+):
+    vfs = ListedRAM()
+    mounts = {"/repo/": vfs}
+    # A workspace of its own, so the move starts with no listing kept.
+    with (
+        Workspace(mounts, mode=MountMode.WRITE) as first,
+        Workspace(mounts, mode=MountMode.WRITE) as ws,
+    ):
+        for each in (first, ws):
+            each.register_cli("git", GIT)
+        made = await first.shell(
+            "cd /repo && git init -q && mkdir -p p/q && "
+            "touch p/a p/b p/q/c && git add ."
+        )
+        assert made.exit_code == 0
+        vfs.asked.clear()
+        assert (await ws.shell(f"git -C /repo {line}")).exit_code == 0
+    inside = ("/repo/p/", "/repo/z/")
+    assert [path for path in vfs.asked if path.startswith(inside)] == []
+
+
 @pytest.mark.asyncio
 async def test_dry_run_moves_nothing(git_rw, repo_path: Path):
     code, out, _err = await run(git_rw, "mv -n a.txt c.txt")
@@ -145,11 +168,12 @@ async def test_k_skips_a_source_that_cannot_move(git_rw):
 
 
 @pytest.mark.asyncio
-async def test_a_missing_destination_directory_is_the_renames_failure(git_rw):
+async def test_a_file_needs_a_folder_to_land_in(git_rw):
     code, _out, err = await run(git_rw, "mv a.txt nodir/c.txt")
     assert code == 128
     assert err == (
-        b"fatal: renaming 'a.txt' failed: No such file or directory\n"
+        b"fatal: destination directory does not exist, source=a.txt, "
+        b"destination=nodir/c.txt\n"
     )
 
 
@@ -280,7 +304,7 @@ async def test_a_directory_holding_a_mount_will_not_move(repo_path: Path):
         code, _out, err = await run(ws, "mv docs notes")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'docs' failed: Device or resource busy\n"
+            b"fatal: renaming 'docs' to 'notes' failed: Device or resource busy\n"
         )
         assert (repo_path / "docs" / "one.md").exists()
         assert not (repo_path / "notes").exists()
@@ -301,7 +325,7 @@ async def test_a_mount_root_itself_will_not_move(repo_path: Path):
         code, _out, err = await run(ws, "mv inner elsewhere")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'inner' failed: Device or resource busy\n"
+            b"fatal: renaming 'inner' to 'elsewhere' failed: Device or resource busy\n"
         )
 
 
@@ -326,7 +350,8 @@ async def test_a_file_will_not_move_into_another_mount(repo_path: Path):
         code, _out, err = await run(ws, "mv one.md inner/one.md")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'one.md' failed: Device or resource busy\n"
+            b"fatal: renaming 'one.md' to 'inner/one.md' failed: "
+            b"Device or resource busy\n"
         )
         assert (repo_path / "one.md").exists()
 
@@ -346,7 +371,8 @@ async def test_a_file_will_not_move_out_of_a_nested_mount(repo_path: Path):
         code, _out, err = await run(ws, "mv inner/one.md one.md")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'inner/one.md' failed: Device or resource busy\n"
+            b"fatal: renaming 'inner/one.md' to 'one.md' failed: "
+            b"Device or resource busy\n"
         )
 
 

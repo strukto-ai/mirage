@@ -38,19 +38,31 @@ const COMMON_DIR = 'commondir'
  * A `.git` that is a file rather than a directory holds one `gitdir: <path>`
  * line. git writes one for every linked worktree (`git worktree add`) and every
  * submodule, so the real git directory sits outside the tree being worked in.
+ *
+ * @param vfs the session's files
+ * @param gitfile absolute virtual path of the `.git` file
+ * @param shown the file as a refusal names it, its own path by default
+ * @param checked whether to refuse a target that is no repository too
  */
-async function followGitfile(vfs: Files, gitfile: PathSpec): Promise<PathSpec> {
+export async function followGitfile(
+  vfs: Files,
+  gitfile: PathSpec,
+  shown: string = gitfile.virtual,
+  checked = false,
+): Promise<PathSpec> {
   const line = decodeText(await readFile(vfs, gitfile)).trim()
-  if (!line.startsWith(GITDIR_PREFIX)) throw new InvalidGitFileError(gitfile.virtual)
-  const target = line.slice(GITDIR_PREFIX.length).trim()
-  if (target === '') throw new InvalidGitFileError(gitfile.virtual)
+  const target = line.startsWith(GITDIR_PREFIX) ? line.slice(GITDIR_PREFIX.length).trim() : ''
+  if (target === '') throw new InvalidGitFileError(shown)
   const resolved = PathSpec.fromStrPath(target, undefined, gitfile.parent)
-  if ((await statOf(vfs, resolved)) === null) {
+  if (
+    (await statOf(vfs, resolved)) === null ||
+    (checked && (await validated(vfs, resolved)) === null)
+  ) {
     // An absolute pointer names a path on the backend's own filesystem, which
     // is only reachable when the mount happens to span it: a worktree mounted
     // alone cannot see the repository it was cut from. git says the same thing
     // when the target is gone.
-    throw new NotARepositoryError(resolved.virtual, false)
+    throw new NotARepositoryError(shown, true)
   }
   return resolved
 }
@@ -134,16 +146,10 @@ export async function discover(
     const candidate = gitdir
     const info = await statOf(vfs, candidate)
     if (info === null) throw new NotARepositoryError(gitdir.rawPath)
-    // git names the target a pointer leads to unquoted, as it does for one met
-    // on the way up.
     const pointer = info.type !== FileType.DIRECTORY
-    const resolved = pointer ? await followGitfile(vfs, candidate) : candidate
+    const resolved = pointer ? await followGitfile(vfs, candidate, gitdir.rawPath) : candidate
     const common = await validated(vfs, resolved)
-    if (common === null) {
-      throw pointer
-        ? new NotARepositoryError(resolved.virtual, false)
-        : new NotARepositoryError(gitdir.rawPath)
-    }
+    if (common === null) throw new NotARepositoryError(gitdir.rawPath, pointer)
     return location(vfs, resolved, common, start, worktree, root, start, true)
   }
   let current = start

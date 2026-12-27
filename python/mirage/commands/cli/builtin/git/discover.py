@@ -38,7 +38,12 @@ GITDIR_PREFIX = "gitdir:"
 COMMON_DIR = "commondir"
 
 
-async def _follow_gitfile(vfs: Files, gitfile: PathSpec) -> PathSpec:
+async def follow_gitfile(
+    vfs: Files,
+    gitfile: PathSpec,
+    shown: str | None = None,
+    checked: bool = False,
+) -> PathSpec:
     """Read a ``.git`` file and return the directory it points at.
 
     A ``.git`` that is a file rather than a directory holds one
@@ -49,21 +54,26 @@ async def _follow_gitfile(vfs: Files, gitfile: PathSpec) -> PathSpec:
     Args:
         vfs (Files): the session's files.
         gitfile (PathSpec): absolute virtual path of the ``.git`` file.
+        shown (str | None): the file as a refusal names it, its own path by
+            default.
+        checked (bool): whether to refuse a target that is no repository
+            too.
     """
+    named = shown or gitfile.virtual
     text = decode_text(await read_file(vfs, gitfile))
     line = text.strip()
-    if not line.startswith(GITDIR_PREFIX):
-        raise InvalidGitFileError(gitfile.virtual)
-    target = line[len(GITDIR_PREFIX) :].strip()
-    if not target:
-        raise InvalidGitFileError(gitfile.virtual)
+    target = line.removeprefix(GITDIR_PREFIX).strip()
+    if not line.startswith(GITDIR_PREFIX) or not target:
+        raise InvalidGitFileError(named)
     resolved = PathSpec.from_str_path(target, cwd=gitfile.parent)
-    if await stat_of(vfs, resolved) is None:
+    if await stat_of(vfs, resolved) is None or (
+        checked and await _validated(vfs, resolved) is None
+    ):
         # An absolute pointer names a path on the backend's own
         # filesystem, which is only reachable when the mount happens to
         # span it: a worktree mounted alone cannot see the repository it
         # was cut from. git says the same thing when the target is gone.
-        raise NotARepositoryError(resolved.virtual, quoted=False)
+        raise NotARepositoryError(named, gitfile=True)
     return resolved
 
 
@@ -166,19 +176,15 @@ async def discover(
         info = await stat_of(vfs, candidate)
         if info is None:
             raise NotARepositoryError(gitdir.raw_path)
-        # git names the target a pointer leads to unquoted, as it does for
-        # one met on the way up.
         pointer = info.type is not FileType.DIRECTORY
         resolved = (
-            await _follow_gitfile(vfs, candidate) if pointer else candidate
+            await follow_gitfile(vfs, candidate, gitdir.raw_path)
+            if pointer
+            else candidate
         )
         common = await _validated(vfs, resolved)
         if common is None:
-            raise (
-                NotARepositoryError(resolved.virtual, quoted=False)
-                if pointer
-                else NotARepositoryError(gitdir.raw_path)
-            )
+            raise NotARepositoryError(gitdir.raw_path, gitfile=pointer)
         return await _location(
             vfs, resolved, common, start, worktree, root, start, True
         )
@@ -191,7 +197,7 @@ async def discover(
             gitdir = (
                 candidate
                 if info.type is FileType.DIRECTORY
-                else await _follow_gitfile(vfs, candidate)
+                else await follow_gitfile(vfs, candidate)
             )
             common = await _common_dir(vfs, gitdir)
             return await _location(

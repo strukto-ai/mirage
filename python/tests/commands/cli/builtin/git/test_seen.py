@@ -70,6 +70,42 @@ PROFILES = {
             }
         }
     },
+    "kept": {
+        "commands": {
+            "*": {
+                "decision": "deny",
+                "reason": "kept",
+                "paths": ["/repo/box/secret.txt"],
+            }
+        }
+    },
+    "asked": {
+        "commands": {
+            "*": {
+                "decision": "ask",
+                "reason": "asked",
+                "paths": ["/repo/box/secret.txt"],
+            }
+        }
+    },
+    "reserved": {
+        "commands": {
+            "*": {
+                "decision": "deny",
+                "reason": "reserved",
+                "paths": ["/repo/new/secret.txt"],
+            }
+        }
+    },
+    "named": {
+        "commands": {
+            "*": {
+                "decision": "deny",
+                "reason": "named",
+                "paths": ["*secret.txt"],
+            }
+        }
+    },
     "half": {"paths": {"hide": ["/repo/a/secret.txt"]}},
     "cellared": {"paths": {"hide": ["/repo/cellar"]}},
     "fresh": {
@@ -850,6 +886,76 @@ async def test_a_line_that_would_move_a_hidden_entry_moves_no_file(
     )
     assert (history / "ok.txt").exists() and not list(
         (history / "to").iterdir()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git mv -f secret.txt ok.txt",
+        "git mv ok.txt secret.txt to",
+        "git mv -k ok.txt secret.txt to",
+        "git rm -f ok.txt secret.txt",
+        "git rm -r -f .",
+    ],
+)
+async def test_a_refused_line_leaves_every_file_where_it_was(
+    history: Path, line: str
+):
+    (history / "to").mkdir()
+    before = {path: path.read_bytes() for path in history.rglob("*.txt")}
+    verb = " ".join(line.split()[:2])
+    assert await shell(history, line, "sealed") == (
+        1,
+        "",
+        f"{verb}: /repo/secret.txt: Permission denied\n",
+    )
+    assert before == {
+        path: path.read_bytes() for path in history.rglob("*.txt")
+    }
+    assert await shell(history, "git status --short") == (0, "", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "session", "refused"),
+    [
+        ("git mv box new", "kept", "box/secret.txt"),
+        ("git mv box new", "asked", "box/secret.txt"),
+        ("git mv box new", "reserved", "new/secret.txt"),
+        ("git mv -k ok.txt box to", "kept", "box/secret.txt"),
+    ],
+)
+@pytest.mark.parametrize("tracked", [True, False])
+async def test_a_folder_does_not_take_a_file_out_from_under_its_rule(
+    history: Path, line: str, session: str, refused: str, tracked: bool
+):
+    (history / "to").mkdir()
+    if not tracked:
+        made = await shell(history, "git rm -q --cached box/secret.txt")
+        assert made == (0, "", "")
+    before = {path: path.read_bytes() for path in history.rglob("*.txt")}
+    assert await shell(history, line, session) == (
+        1,
+        "",
+        f"git mv: /repo/{refused}: Permission denied\n",
+    )
+    assert before == {
+        path: path.read_bytes() for path in history.rglob("*.txt")
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_folder_moves_where_the_rule_holds_at_both_ends(
+    history: Path,
+):
+    assert await shell(history, "git mv box new", "named") == (0, "", "")
+    assert await shell(history, "cat new/pub.txt") == (0, "pub\n", "")
+    assert await shell(history, "cat new/secret.txt", "named") == (
+        1,
+        "",
+        "cat: new/secret.txt: Permission denied\n",
     )
 
 

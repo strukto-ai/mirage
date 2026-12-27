@@ -56,7 +56,7 @@ export class GitError extends Error {
   readonly prefix: string | null = 'fatal'
   readonly exitCode: number = FATAL_EXIT
   readonly stream: 'stdout' | 'stderr' = 'stderr'
-  readonly report: string = ''
+  report = ''
   /** What the verb had said on stderr before it refused, such as the advice about skip-worktree entries. */
   warned = ''
 }
@@ -64,19 +64,21 @@ export class GitError extends Error {
 /**
  * No `.git` at the start point or above it, up to the mount root.
  *
- * git quotes a path the user typed (`--git-dir`, `GIT_DIR`) and leaves unquoted
- * one it read out of a `.git` file, pinned against git 2.50.1.
+ * `gitfile` says that the path is a `.git` file, which leads to no repository
+ * (git 2.56).
  */
 export class NotARepositoryError extends GitError {
   constructor(
     readonly gitdir: string | null = null,
-    quoted = true,
+    gitfile = false,
   ) {
     // One call: a bundle that lowers the field cannot follow several.
     super(
       gitdir === null
         ? 'not a git repository (or any of the parent directories): .git'
-        : `not a git repository: ${quoted ? `'${gitdir}'` : gitdir}`,
+        : gitfile
+          ? `gitfile does not point to a valid repository: ${gitdir}`
+          : `not a git repository: '${gitdir}'`,
     )
   }
 }
@@ -191,6 +193,30 @@ export class BadConfigValueError extends GitError {
 export class BadNumericConfigError extends GitError {
   constructor(value: string, key: string, reason: string) {
     super(`bad numeric config value '${value}' for '${key}': ${reason}`)
+  }
+}
+
+/** A config file git cannot read, by the number of the line it gave up on. */
+export class BadConfigLineError extends GitError {
+  constructor(line: number, shown: string) {
+    super(`bad config line ${String(line)} in ${shown}`)
+  }
+}
+
+/**
+ * A config file with a section name git cannot read, as `git config` says when it
+ * writes; elsewhere it is a bad line (git 2.50.1). `name` is the name as far as
+ * git read it.
+ */
+export class BadConfigHeaderError extends GitError {
+  override readonly prefix: string | null = 'error'
+  override readonly exitCode: number = 3
+  constructor(
+    name: string,
+    readonly line: number,
+    shown: string,
+  ) {
+    super(`invalid section name '${name}'\nerror: invalid config ${shown}`)
   }
 }
 
@@ -1100,7 +1126,7 @@ export class CheckoutConflictError extends GitError {
 export class ResolveIndexError extends GitError {
   override readonly prefix = 'error'
   override readonly exitCode = 1
-  override readonly report: string
+  override report: string
 
   constructor(paths: readonly string[]) {
     super('you need to resolve your current index first')
@@ -1385,17 +1411,25 @@ export class RemovalRefusedError extends GitError {
  * git names the path and the strerror. The one reason a mount gives is a
  * directory standing where a tracked file was: `unlink` refuses that, and git
  * reports it rather than removing the tree.
- *
- * The `rm` lines ride along on stdout because git prints them for every
- * selected path before it deletes anything, so the ones printed before the
- * failure are printed whether the line goes through or not.
  */
 export class RemovePathError extends GitError {
-  override readonly report: string
-
-  constructor(path: string, report = '', reason: FsCondition = 'EISDIR') {
+  constructor(path: string, reason: FsCondition = 'EISDIR') {
     super(`git rm: '${path}': ${posixPhrase(reason)}`)
-    this.report = report
+  }
+}
+
+/**
+ * `rm` of a submodule a symlink stands for, or stands above, which git does not
+ * follow (git 2.50.1). `link` is the submodule itself or a folder above it.
+ */
+export class SubmoduleLinkError extends GitError {
+  override readonly prefix: string | null = 'error'
+  constructor(path: string, link: string) {
+    super(
+      link === path
+        ? `expected submodule path '${path}' not to be a symbolic link`
+        : `expected '${link}' in submodule path '${path}' not to be a symbolic link`,
+    )
   }
 }
 
@@ -1458,13 +1492,13 @@ export class NotADirectoryDestinationError extends GitError {
 /**
  * `mv` whose rename the mount refused.
  *
- * git names the source and the strerror. The one reason a mount gives is a
- * destination whose directory does not exist: git does not create it, and
- * neither does this.
+ * git names both ends and the strerror. For a folder, a destination whose
+ * directory does not exist is one reason: git does not create it, and neither
+ * does this.
  */
 export class RenameFailedError extends GitError {
-  constructor(source: string, reason: FsCondition = 'ENOENT') {
-    super(`renaming '${source}' failed: ${posixPhrase(reason)}`)
+  constructor(source: string, destination: string, reason: FsCondition) {
+    super(`renaming '${source}' to '${destination}' failed: ${posixPhrase(reason)}`)
   }
 }
 

@@ -1597,6 +1597,17 @@ describe('git rm', () => {
   })
 })
 
+/** Keeps listings, as a bucket mount does, and notes each path it is asked to stat. */
+class ListedRAM extends RAMVFS {
+  override readonly indexTtl: number = 600
+  readonly asked: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.asked.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
 describe('git mv', () => {
   it('renames and stages the rename', async () => {
     const h = await harness()
@@ -1651,6 +1662,27 @@ describe('git mv', () => {
       'fatal: not under version control, source=u.txt, destination=dest\n',
     ])
   })
+
+  it.each(['mv p z', 'mv -n p z'])(
+    'lists the files of a moved folder rather than ask about each: %s',
+    async (line) => {
+      const vfs = new ListedRAM()
+      const mounts = { '/repo': vfs }
+      // A workspace of its own, so the move starts with no listing kept.
+      const first = new Workspace(mounts, { mode: MountMode.WRITE })
+      const ws = new Workspace(mounts, { mode: MountMode.WRITE })
+      for (const each of [first, ws]) each.registerCli('git', GIT)
+      const made = await first.shell(
+        'cd /repo && git init -q && mkdir -p p/q && touch p/a p/b p/q/c && git add .',
+      )
+      expect(made.exitCode).toBe(0)
+      vfs.asked.length = 0
+      expect((await ws.shell(`git -C /repo ${line}`)).exitCode).toBe(0)
+      expect(vfs.asked.filter((path) => /^\/repo\/[pz]\//.test(path))).toEqual([])
+      await first.close()
+      await ws.close()
+    },
+  )
 
   it('moves nothing on a dry run', async () => {
     const h = await harness()
@@ -2162,7 +2194,7 @@ describe('a rename that would leave a mount behind', () => {
     const h = await harness(undefined, '/repo/docs/inner')
     const [code, , err] = await h.run('mv docs notes')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'docs' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'docs' to 'notes' failed: Device or resource busy\n")
     expect(await h.run('status --porcelain')).toEqual([0, '', ''])
   })
 
@@ -2172,7 +2204,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add inner')
     const [code, , err] = await h.run('mv inner elsewhere')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'inner' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'inner' to 'elsewhere' failed: Device or resource busy\n")
   })
 
   it('skips it under -k', async () => {
@@ -2192,7 +2224,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add one.md')
     const [code, , err] = await h.run('mv one.md inner/one.md')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'one.md' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'one.md' to 'inner/one.md' failed: Device or resource busy\n")
   })
 
   it('refuses a file moving out of a nested mount', async () => {
@@ -2201,7 +2233,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add inner/one.md')
     const [code, , err] = await h.run('mv inner/one.md one.md')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'inner/one.md' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'inner/one.md' to 'one.md' failed: Device or resource busy\n")
   })
 
   it('still moves inside one mount', async () => {

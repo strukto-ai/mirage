@@ -155,7 +155,10 @@ export function unchanged(entry: StagedEntry, info: FileStat): boolean {
  * `git add`, and every path is then untracked, which is what an empty table
  * already says.
  */
-export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
+export async function readIndex(
+  repo: { readonly location: Pick<RepoLocation, 'gitdir'> },
+  vfs: Files,
+): Promise<IndexState> {
   const merging = await exists(vfs, repo.location.gitdir.join(MERGE_HEAD))
   const entries = new Map<string, IndexEntry>()
   const conflicts = new Map<string, ConflictedEntry>()

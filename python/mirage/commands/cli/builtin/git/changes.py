@@ -485,12 +485,12 @@ class EmbeddedChange:
     Args:
         note (str): the long format's words for it: ``new commits,
             modified content``.
-        head (str | None): the embedded repository's HEAD, None on an
-            unborn branch.
+        head (str): the embedded repository's HEAD, the recorded commit on
+            an unborn branch.
     """
 
     note: str
-    head: str | None
+    head: str
 
 
 def ignored_submodules(fl: FlagView, default: str) -> str:
@@ -538,7 +538,7 @@ def submodule_paths(
     }
 
 
-async def _embedded_change(
+async def embedded_change(
     vfs: Files, worktree: PathSpec, name: str, recorded: bytes, ignored: str
 ) -> EmbeddedChange | None:
     """What changed in the repository a gitlink records, as git's long
@@ -555,7 +555,8 @@ async def _embedded_change(
     location = await embedded_location(vfs, worktree.join(name))
     if location is None:
         return None
-    head = await embedded_head(vfs, location)
+    # On an unborn branch it has no commit to differ by (git 2.50.1).
+    head = await embedded_head(vfs, location) or recorded.decode()
     moved = [] if head == recorded.decode() else ["new commits"]
     if ignored == IGNORE_DIRTY:
         return EmbeddedChange(", ".join(moved), head) if moved else None
@@ -650,7 +651,7 @@ async def work_changes(
             )
             changes[name] = ADDED if there else DELETED
             if linked and embedded is not None and name in found.repos:
-                change = await _embedded_change(
+                change = await embedded_change(
                     vfs, worktree, name, entry.sha, IGNORE_DIRTY
                 )
                 if change is not None:
@@ -663,7 +664,7 @@ async def work_changes(
                 changes[name] = TYPE_CHANGED
             if name not in found.repos:
                 continue
-            change = await _embedded_change(
+            change = await embedded_change(
                 vfs, worktree, name, entry.sha, ignored
             )
             if change is not None:
@@ -696,7 +697,7 @@ async def work_changes(
     return changes
 
 
-def _gitlinks(state: IndexState) -> frozenset[str]:
+def gitlinks(state: IndexState) -> frozenset[str]:
     """The submodules the index holds.
 
     Args:
@@ -816,7 +817,7 @@ async def work_entries(
         tracked,
         UNTRACKED_NO,
         patterns=patterns,
-        gitlinks=_gitlinks(state),
+        gitlinks=gitlinks(state),
         closed=ignored == IGNORE_ALL,
     )
     embedded: dict[str, EmbeddedChange] = {}
@@ -831,9 +832,8 @@ async def work_entries(
         # shows it.
         moved = embedded.get(name)
         if moved is not None:
-            if moved.head is not None:
-                dirty = DIRTY if "content" in moved.note else ""
-                entries[path] = (GITLINK, encode_text(f"{moved.head}{dirty}"))
+            dirty = DIRTY if "content" in moved.note else ""
+            entries[path] = (GITLINK, encode_text(f"{moved.head}{dirty}"))
             continue
         info = found.files.get(name)
         if path in state.conflicts:
@@ -1091,7 +1091,7 @@ async def collect(
         mode,
         show_ignored,
         patterns,
-        gitlinks=_gitlinks(state),
+        gitlinks=gitlinks(state),
         closed=ignored == IGNORE_ALL,
     )
     unstaged = await work_changes(

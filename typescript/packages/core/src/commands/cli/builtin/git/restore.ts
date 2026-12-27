@@ -227,7 +227,7 @@ export async function refuseRuled(
 }
 
 /**
- * Ask the rules about every name under a directory the restore removes whole,
+ * Ask the rules about every name under a directory that is removed whole,
  * walked as `removeTree` walks it: a link is not descended into, a file lists
  * as nothing below it, and a name no rule could reach at or under is passed
  * over.
@@ -236,7 +236,11 @@ export async function refuseRuled(
  * @param location the discovered repository
  * @param path the directory, or whatever stands there
  */
-async function refuseRuledUnder(vfs: Files, location: RepoLocation, path: PathSpec): Promise<void> {
+export async function refuseRuledUnder(
+  vfs: Files,
+  location: RepoLocation,
+  path: PathSpec,
+): Promise<void> {
   for (const entry of await readNames(vfs, path)) {
     const name = entryName(entry)
     if (name === '') continue
