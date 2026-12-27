@@ -2278,3 +2278,23 @@ def test_set_e_acts_on_the_writes_the_store_did_not_take(operator, body, said):
         store=_Filling,
     )
     assert stdout == f"bash: line 1: f: No space left on device\n{said}\n"
+
+
+class _Unanswered(RAMVFS):
+    """Takes a write whole and fails all the same, as a service whose answer
+    is lost."""
+
+    async def write(self, path, data, *, atomic=False):
+        body = await materialize(data)
+        await super().write(path, body, atomic=atomic)
+        if body:
+            raise OSError(errno.EIO, "Input/output error")
+
+
+def test_set_e_acts_on_a_write_whose_answer_was_lost():
+    [(stdout, _, _)] = shell_lines(
+        "{ set -e; trap 'echo a; exit 0' EXIT; } 2>&1 >f | cat; "
+        'echo "${PIPESTATUS[*]}"',
+        store=_Unanswered,
+    )
+    assert stdout == "bash: line 1: f: Input/output error\n1 0\n"

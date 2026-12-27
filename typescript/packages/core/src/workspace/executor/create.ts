@@ -557,6 +557,7 @@ export class FileWriters implements OpenFiles {
   }
 
   private failed(file: FileDescription, error: unknown): void {
+    const written = file.offset
     this.stand(file)
     if (
       error instanceof PipeClosed ||
@@ -565,11 +566,13 @@ export class FileWriters implements OpenFiles {
     )
       throw error
     this.broken.set(file, error)
-    // A write the store took did not fail, though a later one of the same commit
-    // did. How much of an append it took is not known.
+    // The last write of a commit that failed did fail, and so did one that ends
+    // past where the store stopped; an earlier one may have landed. How much of
+    // an append landed is not known.
     const ends = this.strict.get(file)
     this.strict.delete(file)
-    if (ends !== undefined && (file.append || ends > file.offset)) this.endedShell = true
+    if (ends !== undefined && (file.append || ends >= written || ends > file.offset))
+      this.endedShell = true
     this.failure ??= [file, error]
   }
 }

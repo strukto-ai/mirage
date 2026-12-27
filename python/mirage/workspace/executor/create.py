@@ -662,14 +662,18 @@ class FileWriters:
 
     def _failed(self, key: int, exc: Exception) -> None:
         file = self._files[key]
+        written = file.offset
         self._stand(key)
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
         self._broken[key] = exc
-        # A write the store took did not fail, though a later one of the same
-        # commit did. How much of an append it took is not known.
+        # The last write of a commit that failed did fail, and so did one that
+        # ends past where the store stopped; an earlier one may have landed.
+        # How much of an append landed is not known.
         ends = self._strict.pop(key, None)
-        if ends is not None and (file.append or ends > file.offset):
+        if ends is not None and (
+            file.append or ends >= written or ends > file.offset
+        ):
             self.ended_shell = True
         if self.failure is None:
             self.failure = file, exc

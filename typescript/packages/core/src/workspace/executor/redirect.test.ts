@@ -2344,3 +2344,27 @@ it.each<[string, string, string]>([
   )
   expect(outcome[0]?.[0]).toBe(`bash: line 1: f: No space left on device\n${said}\n`)
 })
+
+/** Takes a write whole and fails all the same, as a service whose answer is lost. */
+class Unanswered extends RAMVFS {
+  override async write(
+    path: PathSpec,
+    data: ByteSource,
+    signal?: AbortSignal,
+    handed?: Handed,
+    atomic = false,
+  ): Promise<void> {
+    const body = await materialize(data)
+    await super.write(path, body, signal, handed, atomic)
+    if (body.byteLength > 0) throw Object.assign(new Error('Input/output error'), { code: 'EIO' })
+  }
+}
+
+it('set -e acts on a write whose answer was lost', async () => {
+  const line = "{ set -e; trap 'echo a; exit 0' EXIT; } 2>&1 >f | cat; " + 'echo "${PIPESTATUS[*]}"'
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new Unanswered(), line),
+  )
+  expect(outcome[0]?.[0]).toBe('bash: line 1: f: Input/output error\n1 0\n')
+})
