@@ -32,6 +32,9 @@ export async function setAttrs(
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
   const full = await resolveInside(client.root, path)
+  const refused = (err: unknown): never => {
+    throw diskError(err, path)
+  }
   let st
   try {
     st = await fsStat(full)
@@ -42,7 +45,7 @@ export async function setAttrs(
   const residual: Record<string, number | string> = {}
   if (fields.mode !== undefined) {
     const keep = st.isDirectory() ? 0o700 : 0o600
-    await chmod(full, fields.mode | keep)
+    await chmod(full, fields.mode | keep).catch(refused)
     client.usage?.stale()
     if ((fields.mode | keep) !== fields.mode) residual.mode = fields.mode
   }
@@ -51,7 +54,7 @@ export async function setAttrs(
   if (fields.atime !== undefined || fields.mtime !== undefined) {
     const newAtime = fields.atime !== undefined ? new Date(fields.atime) : st.atime
     const newMtime = fields.mtime !== undefined ? new Date(fields.mtime) : st.mtime
-    await utimes(full, newAtime, newMtime)
+    await utimes(full, newAtime, newMtime).catch(refused)
   }
   return residual
 }

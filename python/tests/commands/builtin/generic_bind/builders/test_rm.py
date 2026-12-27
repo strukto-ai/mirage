@@ -302,6 +302,38 @@ GNU_RM_REFUSALS = [
     ),
     (
         [
+            ("rmdir", "/d/m", "EBUSY"),
+        ],
+        "mkdir -p d/m; "
+        "printf a > d/i; "
+        "printf b > x; "
+        "rm -rv d x; "
+        "echo rc=$?; "
+        "find d",
+        "removed 'd/i'\nremoved 'x'\nrc=1\nd\nd/m\n",
+        "rm: cannot remove 'd/m': Device or resource busy\n",
+        0,
+    ),
+    (
+        [
+            ("rmdir", "/d/b", "EBUSY"),
+            ("unlink", "/d/e/f", "EACCES"),
+        ],
+        "mkdir -p d/b d/e; "
+        "printf a > d/e/f; "
+        "rm -r d 2>&1 | sort; "
+        "find d | sort",
+        "rm: cannot remove 'd/b': Device or resource busy\n"
+        "rm: cannot remove 'd/e/f': Permission denied\n"
+        "d\n"
+        "d/b\n"
+        "d/e\n"
+        "d/e/f\n",
+        "",
+        0,
+    ),
+    (
+        [
             ("stat", "/d/f", "EACCES"),
             ("read", "/d/f", "EACCES"),
             ("readdir", "/d", "EACCES"),
@@ -374,9 +406,10 @@ GNU_RM_REFUSALS = [
 async def test_rm_refusals_answer_as_gnu_does(
     faults, line, stdout, stderr, status
 ):
-    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # Outputs from coreutils 9.7 (debian:stable-slim) run as an unprivileged
     # user, each line in a fresh directory after a chmod that makes its
-    # refusals; here the mount refuses the same calls instead.
+    # refusals, or a mount for a busy folder; here the mount refuses the
+    # same calls instead.
     ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
     try:
         await ws.shell("cd /data")

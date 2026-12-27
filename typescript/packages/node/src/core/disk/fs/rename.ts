@@ -18,7 +18,7 @@ import { rename as fsRename, stat as fsStat } from 'node:fs/promises'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import { enoent } from '@struktoai/mirage-core/errors/fs'
+import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -30,22 +30,21 @@ export async function rename(client: DiskState, src: PathSpec, dst: PathSpec): P
   // Named as the object stores name it: a moved directory took its subtree,
   // which only "rename_prefix" retracts. Asked before the move, so the
   // records follow the move with nothing in between.
-  const isDir = await fsStat(s).then(
-    (st) => st.isDirectory(),
-    (err: unknown) => {
-      logger.debug?.(`rename source not probed ${src.virtual}: ${String(err)}`)
-      return false
-    },
-  )
-  const op = isDir ? 'rename_prefix' : 'rename'
+  const source = await fsStat(s).catch((err: unknown) => {
+    logger.debug?.(`rename source not probed ${src.virtual}: ${String(err)}`)
+    return null
+  })
+  const op = source?.isDirectory() === true ? 'rename_prefix' : 'rename'
   const timer = startOp()
   try {
     await fsRename(s, d)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw enoent(src)
-    }
-    throw err
+    // What stands in the way of a source that is there is the destination's;
+    // every other refusal is reported against the source.
+    const blocked = ['EEXIST', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY'].includes(
+      (err as NodeJS.ErrnoException).code ?? '',
+    )
+    throw diskError(err, blocked && source !== null ? dst : src)
   }
   record(op, src.virtual, VFSName.DISK, 0, timer)
   record(op, dst.virtual, VFSName.DISK, 0, timer)

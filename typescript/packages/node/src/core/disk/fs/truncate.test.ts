@@ -12,12 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFile, writeFile } from 'node:fs/promises'
+import type * as fsPromises from 'node:fs/promises'
+import { mkdir, open, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { truncate } from './truncate.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let client: DiskState
@@ -57,4 +60,29 @@ describe('core/disk/fs/truncate', () => {
 it('no-create leaves a missing file absent', async () => {
   await truncate(client, spec('/missing'), 3, true)
   await expect(readFile(join(root, 'missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('names the path on the mount when a cut is refused', async () => {
+  await mkdir(join(root, 'd'))
+  const folder = truncate(client, spec('/d'), 0)
+  await expect(folder).rejects.toMatchObject({ code: 'EISDIR', message: '/d' })
+
+  await writeFile(join(root, 'x'), 'hello')
+  const real = await vi.importActual<typeof fsPromises>('node:fs/promises')
+  const file = vi.fn()
+  // The mount opens the parent folder first, to prove the path stays inside.
+  vi.mocked(open).mockImplementation((path, ...rest) =>
+    path === join(root, 'x') ? (file() as ReturnType<typeof open>) : real.open(path, ...rest),
+  )
+  file.mockRejectedValue(Object.assign(new Error(`EROFS: '${root}/x'`), { code: 'EROFS' }))
+  const opened = truncate(client, spec('/x'), 0)
+  await expect(opened).rejects.toMatchObject({ code: 'EROFS', message: '/x' })
+
+  const full = Object.assign(new Error('ENOSPC: ftruncate'), { code: 'ENOSPC' })
+  const handle = { truncate: vi.fn().mockRejectedValue(full), close: vi.fn() }
+  file.mockResolvedValue(handle)
+  const cut = truncate(client, spec('/x'), 9)
+  await expect(cut).rejects.toMatchObject({ code: 'ENOSPC', message: '/x' })
+  expect(handle.close).toHaveBeenCalledOnce()
+  vi.mocked(open).mockReset()
 })

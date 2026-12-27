@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { eacces, fsError } from '../../../../errors/fs.ts'
+import { captureLogs } from '../../../../test-utils.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
@@ -38,12 +39,15 @@ function ctx(): CondContext {
 
 /** A context whose every stat fails as `fail` builds it. */
 function failingStat(fail: (path: PathSpec) => Error): CondContext {
+  const same = (path: string): string => path
   return {
     dispatch: ((op: string, path: PathSpec) =>
       op === 'stat'
         ? Promise.reject(fail(path))
         : Promise.reject(new Error(`unexpected ${op}`))) as unknown as DispatchFn,
-    namespace: { sessionLinks: () => ({ follow: (v: string) => v }) } as unknown as Namespace,
+    namespace: {
+      sessionLinks: () => ({ follow: same, followParent: same }),
+    } as unknown as Namespace,
     session: { cwd: '/data' } as unknown as SessionState,
     name: 'test',
   }
@@ -186,6 +190,23 @@ describe('evalFlat', () => {
     expect(await evalFlat(unsized, ['-s', '/data/zt.txt'])).toBe(true)
     expect(pulled).toEqual(['x'.repeat(10)])
     expect(closed).toBe(true)
+  })
+
+  // Mirrors python's test_a_refused_stat_is_told_at_debug.
+  it.each([
+    ['-e', 'no stat for'],
+    ['-h', 'no link at'],
+  ])('tells a refused stat at debug: %s', async (op, told) => {
+    const logs = captureLogs()
+    try {
+      const busy = failingStat((path) => fsError(path, 'EBUSY'))
+      expect(await evalFlat(busy, [op, '/data/b'])).toBe(false)
+    } finally {
+      logs.restore()
+    }
+    expect(logs.records).toHaveLength(1)
+    expect(logs.records[0]?.level).toBe('debug')
+    expect(logs.records[0]?.message).toContain(`file test: ${told} /data/b: `)
   })
 
   // Mirrors python's test_a_stat_refused_eperm_reads_as_absent.

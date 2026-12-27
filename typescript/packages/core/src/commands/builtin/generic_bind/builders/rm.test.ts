@@ -285,6 +285,23 @@ it.each([
     0,
   ],
   [
+    [['rmdir', '/d/m', 'EBUSY']],
+    'mkdir -p d/m; printf a > d/i; printf b > x; rm -rv d x; echo rc=$?; find d',
+    "removed 'd/i'\nremoved 'x'\nrc=1\nd\nd/m\n",
+    "rm: cannot remove 'd/m': Device or resource busy\n",
+    0,
+  ],
+  [
+    [
+      ['rmdir', '/d/b', 'EBUSY'],
+      ['unlink', '/d/e/f', 'EACCES'],
+    ],
+    'mkdir -p d/b d/e; printf a > d/e/f; rm -r d 2>&1 | sort; find d | sort',
+    "rm: cannot remove 'd/b': Device or resource busy\nrm: cannot remove 'd/e/f': Permission denied\nd\nd/b\nd/e\nd/e/f\n",
+    '',
+    0,
+  ],
+  [
     [
       ['stat', '/d/f', 'EACCES'],
       ['read', '/d/f', 'EACCES'],

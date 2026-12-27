@@ -61,6 +61,17 @@
         "stdout": "3\n1\n",
         "stderr": "bash: line 1: /data/new: Disk quota exceeded\n"
       }
+    },
+    {
+      "id": "rm_r_goes_on_past_an_entry_it_may_not_remove",
+      "seq": 7,
+      "targets": ["disk-capacity-permissions"],
+      "command": "( cd /data/refused; rm -r d p/q 2>&1 | sort; echo rc=${PIPESTATUS[0]}; find d p | sort; rm -rv d/g; echo rc=$?; chmod 755 d/e d/g p; rm -r d p; echo rc=$?; find . )",
+      "expect": {
+        "exit": 0,
+        "stdout": "rm: cannot remove 'd/e/f': Permission denied\nrm: cannot remove 'd/e/s': Permission denied\nrm: cannot remove 'd/g/h': Permission denied\nrm: cannot remove 'p/q': Permission denied\nrc=1\nd\nd/e\nd/e/f\nd/e/s\nd/g\nd/g/h\np\np/q\nrc=1\nrc=0\n.\n",
+        "stderr": "rm: cannot remove 'd/g/h': Permission denied\n"
+      }
     }
   ]
 }

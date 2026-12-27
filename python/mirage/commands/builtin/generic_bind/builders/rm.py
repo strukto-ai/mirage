@@ -13,8 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-import errno
-
 from mirage.commands.builtin.generic.cp import walk
 from mirage.commands.builtin.generic.rm_cmd import (
     gone_entries,
@@ -136,14 +134,18 @@ async def rm(
                             declined = True
                         except FS_ERRORS as exc:
                             # One call that failed part-way took what it
-                            # could, which -v still names. A failure on an
-                            # entry inside goes on entry by entry, so each
-                            # entry it could not take is named and the rest
-                            # still go, as GNU's walk does; a refusal at
-                            # the operand is that operand's failure.
+                            # could, which -v still names. An entry inside
+                            # that is refused or busy goes on entry by
+                            # entry, so each one it could not take is named
+                            # and the rest still go; a refusal at the
+                            # operand is that operand's failure.
                             if not inner_suffix(p, exc) or classify(
                                 exc
-                            ) not in (FsCondition.EACCES, FsCondition.EPERM):
+                            ) not in (
+                                FsCondition.EACCES,
+                                FsCondition.EPERM,
+                                FsCondition.EBUSY,
+                            ):
                                 verbose_parts.extend(
                                     removal_lines(
                                         await gone_entries(listed, stat), p
@@ -201,17 +203,12 @@ async def rm(
             else:
                 await files.unlink(p)
                 entry_lines = [f"removed '{p.raw_path}'"]
-        except OSError as exc:
-            # ENOTEMPTY has no class FS_ERRORS could name: a directory a
-            # child was written into while it went is one failed operand
-            # all the same.
-            if not isinstance(exc, FS_ERRORS) and exc.errno != errno.ENOTEMPTY:
-                raise
-            # GNU rm names the entry below the operand it could not
-            # remove (the guard blames a read-only region by its
+        except FS_ERRORS as exc:
+            # The line names the entry below the operand that could not
+            # be removed (the guard blames a read-only region by its
             # anchor), and the operand as typed for a refusal that names
-            # no path below it (a store's refused key), and keeps
-            # removing the rest.
+            # no path below it (a store's refused key), and the rest
+            # still go.
             errors.append(
                 "rm: cannot remove "
                 f"'{with_inner(p.raw_path, inner_suffix(p, exc))}': "

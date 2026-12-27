@@ -196,6 +196,16 @@ class QuotaExceededError(OSError):
     """
 
 
+class OperandError(OSError):
+    """EBUSY, ENOTEMPTY, EXDEV or ENXIO: a refusal of one operand that
+    neither CPython nor mirage has a class of its own for.
+
+    Stamped like the other per-operand errors, so a command renders
+    ``<cmd>: <path>: Device or resource busy`` and moves on; the errno
+    tells the four apart.
+    """
+
+
 class InvalidNameError(OSError):
     """EINVAL: a new name the store cannot hold, such as one that is not
     UTF-8 where names are text.

@@ -35,6 +35,23 @@
       }
     },
     {
+      "id": "capacity_ln_reports_its_own_line_and_links_the_rest",
+      "seq": 18600016,
+      "targets": [
+        "ram"
+      ],
+      "mount_capacity": {
+        "/data2": 10
+      },
+      "note": "A hard link copies its target here, so it needs room. debian:stable-slim (coreutils 9.7) on a full tmpfs: `ln: failed to create hard link 'out/b': No space left on device`, exit 1 and the line goes on; the target is not named beside a link the disk had no room for, as it is for any other refusal.",
+      "command": "cd /data2; printf 1 > a; printf 1234 > b; printf 1 > c; mkdir out; ln a b c out; echo $?; ls out; echo next",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\na\nc\nnext\n",
+        "stderr": "ln: failed to create hard link 'out/b': Disk quota exceeded\n"
+      }
+    },
+    {
       "id": "capacity_mv_across_mounts_keeps_the_source",
       "seq": 18600014,
       "targets": [

@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiskState } from '../client.ts'
-import { mkdir as fsMkdir } from 'node:fs/promises'
+import { mkdir as fsMkdir, stat as fsStat } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
@@ -22,6 +23,36 @@ import { norm } from '@struktoai/mirage-core/utils/path'
 import { mkdirComponentError } from './dest.ts'
 import { diskError, diskWalkError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.disk.fs.mkdir')
+
+/**
+ * Make a directory and each one missing above it, content with one that is
+ * there already, as Python's `os.makedirs` is. Not Node's own recursive
+ * mkdir, which hides a reason it has no case for (a read-only file system)
+ * behind the ENOENT of a stat of its own.
+ *
+ * @param host - the directory.
+ * @param parents - whether one missing above it is made first.
+ */
+async function makeDirs(host: string, parents = true): Promise<void> {
+  try {
+    await fsMkdir(host)
+  } catch (err) {
+    if (parents && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      await makeDirs(dirname(host))
+      await makeDirs(host, false)
+      return
+    }
+    // Asked whatever the reason: a system may give another before EEXIST.
+    const found = await fsStat(host).catch((unseen: unknown) => {
+      logger.debug?.(`mkdir: no stat for ${host}: ${String(unseen)}`)
+      return null
+    })
+    if (found?.isDirectory() !== true) throw err
+  }
+}
 
 export async function mkdir(client: DiskState, path: PathSpec, parents = false): Promise<void> {
   const root = client.root
@@ -29,7 +60,7 @@ export async function mkdir(client: DiskState, path: PathSpec, parents = false):
   const timer = startOp()
   if (parents) {
     try {
-      await fsMkdir(full, { recursive: true })
+      await makeDirs(full)
     } catch (err) {
       // The kernel names the whole path for ENOTDIR; GNU names the component
       // it tripped on, so the chain is walked only now that it is known to be

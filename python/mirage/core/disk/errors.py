@@ -17,9 +17,16 @@ import posixpath
 from contextlib import AbstractContextManager
 from types import TracebackType
 
+from mirage.errors.classify import classify
+from mirage.errors.constants import CONDITION_CLASS
+
 
 def disk_error(exc: OSError, virtual: str) -> OSError:
     """Restamp one OSError against the mount path (mirrors TS ``diskError``).
+
+    The kernel's error becomes the class mirage raises for its condition
+    (EROFS a ``ReadOnlyError``), because commands go on past the errors
+    they name by class and end at a plain ``OSError``.
 
     Used directly by call sites that only know which operand to blame after
     seeing the failure, such as a two-operand copy where ENOENT can mean
@@ -29,7 +36,11 @@ def disk_error(exc: OSError, virtual: str) -> OSError:
         exc (OSError): The raw error from the real filesystem.
         virtual (str): The operand's virtual path, stamped as ``filename``.
     """
-    return type(exc)(exc.errno, exc.strerror, virtual)
+    condition = classify(exc)
+    kind = CONDITION_CLASS.get(condition) if condition is not None else None
+    if kind is None or isinstance(exc, kind):
+        kind = type(exc)
+    return kind(exc.errno, exc.strerror, virtual)
 
 
 def disk_walk_error(exc: OSError, host: str, virtual: str) -> OSError:

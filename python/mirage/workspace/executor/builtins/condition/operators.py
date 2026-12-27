@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from functools import partial
 
 from mirage.commands.builtin.utils.links import stdin_link
@@ -25,7 +26,7 @@ from mirage.context.session_context import (
     effective_path_mode,
     session_access,
 )
-from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import read_prefix
 from mirage.policy import PolicyDenied
@@ -54,6 +55,8 @@ from mirage.workspace.executor.builtins.links import follow_paths
 from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
 from mirage.workspace.executor.builtins.shared import abs_path
 from mirage.workspace.session.state import element_is_set, nameref_target
+
+logger = logging.getLogger(__name__)
 
 # The kind ``path_kind`` names each non-regular type by.
 _KINDS: dict[FileType, str] = {
@@ -149,9 +152,10 @@ async def path_kind(
         stat = await resolve_path_stat(ctx.dispatch, scope)
     except PolicyDenied:
         raise
-    except PermissionError:
+    except FS_ERRORS as exc:
         # bash reads a file test whose stat, or a stat on the way to it,
-        # a store refuses as false.
+        # fails as false.
+        logger.debug("file test: no stat for %s: %s", walk.virtual, exc)
         return None, None
     if stat is None:
         return None, None
@@ -171,9 +175,8 @@ async def _store_link(ctx: CondContext, where: str) -> bool:
         row, _ = await ctx.dispatch(
             "stat", PathSpec.from_str_path(where), nofollow=True
         )
-    except MISS_ERRORS:
-        return False
-    except PermissionError:
+    except WALK_ERRORS as exc:
+        logger.debug("file test: no link at %s: %s", where, exc)
         return False
     return isinstance(row, FileStat) and row.type is FileType.SYMLINK
 

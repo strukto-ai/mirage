@@ -13,10 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import errno
 import os
 
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.client import DiskState
+from mirage.core.disk.errors import disk_error
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -36,7 +38,20 @@ async def rename(
         # subtree, which only "rename_prefix" retracts. Asked before the
         # move, so nothing awaits between the move and its records.
         folder = os.path.isdir(src)
-        os.rename(src, dst)
+        try:
+            os.rename(src, dst)
+        except OSError as exc:
+            # What stands in the way of a source that is there is the
+            # destination's; every other refusal is reported against the
+            # source.
+            blocked = exc.errno in (
+                errno.EEXIST,
+                errno.EISDIR,
+                errno.ENOTDIR,
+                errno.ENOTEMPTY,
+            ) and os.path.exists(src)
+            blame = dst_spec if blocked else src_spec
+            raise disk_error(exc, blame.virtual) from exc
 
     timer = start_op()
     done = True

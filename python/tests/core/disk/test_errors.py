@@ -18,7 +18,9 @@ import gc
 import pytest
 
 from mirage.core.disk.errors import disk_errors, disk_walk_error
-from mirage.errors.fs import fs_strerror
+from mirage.errors.constants import ERRNO_ARMS, FS_ERRORS, OPERAND_CONDITIONS
+from mirage.errors.fs import fs_error, fs_strerror
+from mirage.errors.types import FsCondition
 
 
 def test_disk_errors_passes_success_through():
@@ -45,6 +47,29 @@ def test_disk_errors_preserves_the_type_and_errno():
             raise FileExistsError(errno.EEXIST, "File exists", "/real/a.txt")
     assert caught.value.errno == errno.EEXIST
     assert fs_strerror(caught.value) == "File exists"
+
+
+@pytest.mark.parametrize(
+    ("number", "condition"),
+    [
+        pytest.param(number, condition, id=condition.name)
+        for number, condition in ERRNO_ARMS.items()
+        if condition in OPERAND_CONDITIONS - {FsCondition.EPIPE}
+    ],
+)
+def test_a_host_error_is_raised_as_its_conditions_class(number, condition):
+    # The kernel's EBUSY and EROFS are plain OSErrors, at which a command
+    # would end instead of going on with its next operand.
+    with pytest.raises(FS_ERRORS) as caught:
+        with disk_errors("/data/a"):
+            raise OSError(number, "the kernel's words", "/host/a")
+    raised = caught.value
+    assert type(raised) is type(fs_error("/data/a", condition))
+    assert (raised.errno, raised.strerror, raised.filename) == (
+        number,
+        "the kernel's words",
+        "/data/a",
+    )
 
 
 def test_disk_errors_leaves_non_os_errors_alone():

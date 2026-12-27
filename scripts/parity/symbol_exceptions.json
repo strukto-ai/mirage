@@ -452,6 +452,11 @@
     "scopeOf": "TypeScript's opsRegistry.call takes a PathSpec; Python's dispatcher takes the path itself."
    }
   },
+  "core/disk/fs/mkdir": {
+   "typescript_only": {
+    "makeDirs": "os.makedirs is Python's own; Node's recursive mkdir answers a reason it has no case for (EROFS) with the ENOENT of a stat of its own."
+   }
+  },
   "core/disk/utils": {
    "python_only": {
     "_libc": "Python reaches the native realpath on macOS through ctypes, loading libc once; Node's fs.realpath calls the native realpath itself."
@@ -861,6 +866,11 @@
    },
    "python_only": {
     "numbered": "pathlib reads an OSError's errno to tell a missing path from a broken one, so the Python file adapter renumbers an error a third-party mount raised without one; a TypeScript error carries its code, which is what node callers read."
+   }
+  },
+  "errors/types": {
+   "python_only": {
+    "OperandError": "Python commands catch an operand's error by class, so the four conditions neither CPython nor mirage has a class for share this one; TypeScript catches them by code (isFsError)."
    }
   },
   "types": {
