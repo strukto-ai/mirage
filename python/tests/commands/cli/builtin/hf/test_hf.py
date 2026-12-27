@@ -37,8 +37,16 @@ async def test_env_names_the_endpoint_and_whether_a_token_is_set():
     out, _ = await env_cmd(*leaf_args(config=ANON))
     anonymous = await materialize(out)
     assert anonymous.endswith(b"- token: not set\n")
-    out, _ = await env_cmd(*leaf_args(config=HfConfig(token="", endpoint="")))
+    out, _ = await env_cmd(*leaf_args(config=HfConfig(token="")))
     assert await materialize(out) == anonymous
+
+
+@pytest.mark.parametrize("endpoint", ["", "  "])
+def test_blank_hub_endpoint_is_refused_before_authentication(endpoint):
+    with pytest.raises(
+        ValueError, match="Hugging Face endpoint cannot be blank"
+    ):
+        HfAccountClient(HfConfig(endpoint=endpoint, token="hf_test"))
 
 
 @pytest.mark.asyncio

@@ -256,6 +256,18 @@
       }
     },
     {
+      "id": "hf_datasets_rejects_an_explicitly_blank_endpoint",
+      "vfs": "hf_datasets",
+      "config": {
+        "repo_id": "ns/name",
+        "endpoint": "",
+        "token": "t"
+      },
+      "expect": {
+        "refused": "Hugging Face endpoint cannot be blank"
+      }
+    },
+    {
       "id": "gcs_region_is_optional",
       "vfs": "gcs",
       "config": {

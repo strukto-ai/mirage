@@ -21,7 +21,7 @@ import {
   type HfRepoConfig,
 } from '../../vfs/hf_buckets/config.ts'
 import type { HfConfig } from './config.ts'
-import { API_BASE, DEFAULT_REVISION } from './constants.ts'
+import { DEFAULT_REVISION } from './constants.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 
 /**
@@ -32,6 +32,7 @@ import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 export class HfAccountClient extends BackendClient {
   constructor(readonly config: HfConfig) {
     super()
+    if (config.endpoint.trim() === '') throw new Error('Hugging Face endpoint cannot be blank')
   }
 
   get token(): string | undefined {
@@ -39,7 +40,7 @@ export class HfAccountClient extends BackendClient {
   }
 
   get endpoint(): string {
-    return this.config.endpoint === '' ? API_BASE : this.config.endpoint
+    return this.config.endpoint
   }
 }
 

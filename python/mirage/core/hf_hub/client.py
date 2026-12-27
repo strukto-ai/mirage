@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from mirage.core.api.base import BackendClient, SessionClient
 from mirage.core.hf_hub.config import HfConfig
-from mirage.core.hf_hub.constants import API_BASE, DEFAULT_REVISION
+from mirage.core.hf_hub.constants import DEFAULT_REVISION
 from mirage.utils import key_prefix as kp
 from mirage.vfs.hf_buckets.config import HfBucketsConfig, HfRepoConfig
 
@@ -32,6 +32,8 @@ class HfAccountClient(SessionClient):
     """
 
     def __init__(self, config: HfConfig) -> None:
+        if not config.endpoint.strip():
+            raise ValueError("Hugging Face endpoint cannot be blank")
         # aiohttp's own replay of a dropped PUT or DELETE would run beneath
         # RETRY and WRITE_RETRY; the policies decide every resend.
         super().__init__(config.timeout, retry_connection=False)
@@ -43,7 +45,7 @@ class HfAccountClient(SessionClient):
 
     @property
     def endpoint(self) -> str:
-        return self.config.endpoint or API_BASE
+        return self.config.endpoint
 
 
 def account_of(config: HfRepoConfig | HfBucketsConfig) -> HfAccountClient:

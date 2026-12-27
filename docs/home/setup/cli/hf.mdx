@@ -24,6 +24,10 @@ access and set `HF_TOKEN` in the host environment. For a gated repository,
 request access on its Hub page first. Uploading, deleting, creating repositories
 and creating or deleting tags need write access.
 
+Omit `endpoint` to use the public Hub. For a private Hub, set `endpoint` to
+its origin. Mirage rejects an empty or whitespace-only endpoint before
+sending any credentials.
+
 Use `--create-pr` with `hf upload` or `hf repos delete-files` to propose
 changes to an existing repository. The repository must allow pull requests
 and a fine-grained token needs `discussion.write` for that repository.
