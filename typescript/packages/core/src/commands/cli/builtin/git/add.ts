@@ -35,16 +35,27 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   BeyondLinkError,
+  GitError,
   IgnoredPathsError,
   NothingSpecifiedError,
   PathspecError,
+  SparsePathsError,
   SubmodulePathspecError,
   UnbornEmbeddedError,
   UnindexableFileError,
   UnknownPathspecError,
 } from './errors.ts'
 import { embeddedHead, embeddedLocation } from './embedded.ts'
-import { readIndex, stillStats, withFingerprint, writeIndex } from './index_file.ts'
+import { INTENT_TO_ADD } from './index_codec.ts'
+import {
+  assumed,
+  intentToAdd,
+  readIndex,
+  skipWorktree,
+  stillStats,
+  writeIndex,
+  withFingerprint,
+} from './index_file.ts'
 import { entryBytes, isLink, lstat } from './io.ts'
 
 import { configValues, repoArgs, type Repo } from './repo.ts'
@@ -75,6 +86,10 @@ interface AddFlags {
   readonly force: boolean
   /** `-v`, name each path as it is staged. */
   readonly verbose: boolean
+  /** `-N`, record a new path without its content. */
+  readonly intent: boolean
+  /** `--sparse`, refuse no skip-worktree entry. */
+  readonly sparse: boolean
 }
 
 /** Read the raw add flag kwargs into a frozen struct. */
@@ -84,6 +99,8 @@ function parseFlags(fl: FlagView): AddFlags {
     update: fl.asBool('update'),
     force: fl.asBool('force'),
     verbose: fl.asBool('verbose'),
+    intent: fl.asBool('intent_to_add'),
+    sparse: fl.asBool('sparse'),
   }
 }
 
@@ -131,7 +148,8 @@ async function throughLink(vfs: Files, location: RepoLocation, path: string): Pr
 }
 
 /**
- * Which tracked paths `-u` operands select.
+ * Which tracked paths `-u` operands select, and the operands that match only
+ * skip-worktree entries, which `skipped` names.
  *
  * `-u` restages what the index already holds, so an operand narrows that set
  * rather than adding to it: an untracked file under one is still not staged. git
@@ -144,10 +162,12 @@ async function updateScope(
   vfs: Files,
   location: RepoLocation,
   tracked: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
   patterns: readonly PathPattern[],
-): Promise<Set<string>> {
+): Promise<[Set<string>, string[]]> {
   const met: PathPattern[] = []
   const selected = new Set<string>()
+  const sparse: string[] = []
   for (const pattern of patterns) {
     if (pattern.exclude === true) continue
     const hits = matched(tracked, pattern)
@@ -155,16 +175,18 @@ async function updateScope(
     else if ((await standing(vfs, location, pattern)) === null) {
       throw new PathspecError(pattern.typed)
     }
+    if (hits.size > 0 && [...hits].every((path) => skipped.has(path))) sparse.push(pattern.typed)
     for (const path of hits) selected.add(path)
   }
   const unknown = unmet(patterns, met)
   if (unknown.length > 0) throw new UnknownPathspecError(unknown, true)
-  return new Set([...selected].filter((path) => !leftOut(path, patterns)))
+  return [new Set([...selected].filter((path) => !leftOut(path, patterns))), sparse]
 }
 
 /**
- * The paths some pathspecs stage, the ones they unstage, and the ones git
- * refuses because an ignore rule covers them.
+ * The paths some pathspecs stage, the ones they unstage, the ones git refuses
+ * because an ignore rule covers them, and the pathspecs that match only
+ * skip-worktree entries, which `skipped` names.
  *
  * A pathspec that names nothing in either the working tree or the index is git's
  * fatal, and so is a pattern with only ignored files to match. Naming an ignored
@@ -179,9 +201,10 @@ async function resolve(
   patterns: readonly PathPattern[],
   found: WorkTree,
   tracked: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
   linked: ReadonlySet<string>,
   force: boolean,
-): Promise<[Set<string>, Set<string>, string[]]> {
+): Promise<[Set<string>, Set<string>, string[], string[]]> {
   const repos = new Set(found.repos)
   const wanted = new Set([...tracked, ...found.untracked.map(stemOf)])
   const addable = [...found.files.keys(), ...found.repos].filter(
@@ -193,6 +216,7 @@ async function resolve(
   const stage = new Set<string>()
   const remove = new Set<string>()
   const ignored: string[] = []
+  const sparse: string[] = []
   // A repository of its own is matched as the directory git lists.
   const listed = (path: string): string => (repos.has(path) ? `${path}/` : path)
   for (const pattern of patterns) {
@@ -212,6 +236,8 @@ async function resolve(
     }
     const hits = addable.filter((path) => matches(listed(path), pattern))
     const gone = matched(lost, pattern)
+    const met = [...hits, ...gone]
+    if (met.length > 0 && met.every((path) => skipped.has(path))) sparse.push(operand)
     for (const path of hits) stage.add(path)
     for (const path of gone) remove.add(path)
     // A path that stands with nothing to stage is no mistake: an empty
@@ -225,7 +251,7 @@ async function resolve(
     ignored.push(...stopped)
   }
   const kept = (path: string): boolean => !leftOut(listed(path), patterns)
-  return [new Set([...stage].filter(kept)), new Set([...remove].filter(kept)), ignored]
+  return [new Set([...stage].filter(kept)), new Set([...remove].filter(kept)), ignored, sparse]
 }
 
 /**
@@ -235,6 +261,9 @@ async function resolve(
  * paths the index already held whose content or mode changed, a removal among
  * them, then the new paths, each group sorted. A path restaged unchanged is not
  * named (pinned against git 2.50).
+ *
+ * With `intent` a new path is recorded with no content, and one the index holds
+ * keeps what it has, though a changed one is named (git 2.50.1).
  */
 export async function stageChanges(
   repo: Repo,
@@ -243,6 +272,7 @@ export async function stageChanges(
   found: WorkTree,
   stage: ReadonlySet<string>,
   remove: ReadonlySet<string>,
+  intent = false,
 ): Promise<[Map<string, StagedEntry>, string[]]> {
   const staged = new Map<string, StagedEntry>()
   const changed: [string, string][] = []
@@ -256,6 +286,12 @@ export async function stageChanges(
       const location = await embeddedLocation(vfs, repo.location.worktree.join(path))
       const head = location === null ? null : await embeddedHead(vfs, location)
       if (head === null) throw new UnbornEmbeddedError(path)
+      if (intent) {
+        if (before !== undefined) continue
+        added.push(path)
+        staged.set(path, await intended(repo, GITLINK))
+        continue
+      }
       if (before === undefined) added.push(path)
       else if (before.oid !== head || before.mode !== GITLINK) changed.push([path, 'add'])
       staged.set(path, { oid: head, mode: GITLINK, size: 0 })
@@ -263,6 +299,11 @@ export async function stageChanges(
     }
     const info = found.files.get(path)
     if (info === undefined) continue
+    if (intent && before === undefined) {
+      added.push(path)
+      staged.set(path, await intended(repo, entryMode(info)))
+      continue
+    }
     let data: Uint8Array
     try {
       data = await entryBytes(vfs, repo.location.worktree.join(path), info)
@@ -273,6 +314,11 @@ export async function stageChanges(
         fsStrerror(err) ?? 'Permission denied',
         before !== undefined,
       )
+    }
+    if (intent && before !== undefined) {
+      const { oid } = await git.hashBlob({ object: data })
+      if (before.oid !== oid || before.mode !== entryMode(info)) changed.push([path, 'add'])
+      continue
     }
     const oid = await git.writeBlob({ ...repoArgs(repo), blob: data })
     const kept =
@@ -295,6 +341,12 @@ export async function stageChanges(
       ...added.map((path) => `add '${path}'`),
     ],
   ]
+}
+
+/** The entry `-N` records: the empty blob, marked as no content yet. */
+async function intended(repo: Repo, mode: number): Promise<StagedEntry> {
+  const oid = await git.writeBlob({ ...repoArgs(repo), blob: new Uint8Array() })
+  return { oid, mode, size: 0, marks: INTENT_TO_ADD }
 }
 
 /**
@@ -323,8 +375,9 @@ async function standingGitlinks(
  *
  * What `add -u` does with no pathspec and `commit -a` does first: a modified
  * file is hashed again, a deleted one leaves the index, and an untracked one
- * stays untracked. `state` is updated to match; the caller writes the returned
- * entries and removals with `writeIndex` once it means to keep them.
+ * stays untracked, as does an entry git takes as it is. `state` is updated to
+ * match; the caller writes the returned entries and removals with `writeIndex`
+ * once it means to keep them.
  */
 export async function stageTracked(
   repo: Repo,
@@ -335,12 +388,18 @@ export async function stageTracked(
   const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO)
   const present = new Set([...found.files.keys(), ...found.repos])
   const linked = await standingGitlinks(vfs, repo.location, state, tracked)
+  for (const path of settled(state)) tracked.delete(path)
   const kept = new Set([...tracked].filter((path) => present.has(path)))
   const removed = new Set([...tracked].filter((path) => !present.has(path) && !linked.has(path)))
   const [staged] = await stageChanges(repo, vfs, state.entries, found, kept, removed)
   for (const path of removed) state.entries.delete(path)
   for (const [path, entry] of staged) state.entries.set(path, { path, ...entry, stage: 0 })
   return [staged, removed]
+}
+
+/** The paths whose entry git takes as it is, which nothing restages. */
+function settled(state: IndexState): Set<string> {
+  return new Set([...state.entries].filter(([, entry]) => assumed(entry)).map(([path]) => path))
 }
 
 /**
@@ -368,7 +427,13 @@ export async function add(
   if (texts.length === 0 && !parsed.every && !parsed.update) throw new NothingSpecifiedError()
   const repo: Repo = await opened(ctx, fl, true)
   const state = await readIndex(repo, vfs)
-  const tracked = new Set(visibleEntries(repo.location, state.entries).keys())
+  const tracked = new Set([
+    ...visibleEntries(repo.location, state.entries).keys(),
+    ...visibleEntries(repo.location, state.conflicts).keys(),
+  ])
+  const skipped = new Set(
+    [...state.entries].filter(([, entry]) => skipWorktree(entry)).map(([path]) => path),
+  )
   const typed = pathspecPatterns(repo.location, startPoint(fl).virtual, texts)
   const patterns = typed.length > 0 ? typed : [folderPattern('')]
   // `-f` walks ignored directories too, as git enters them for it.
@@ -387,39 +452,69 @@ export async function add(
   )
   const present = new Set([...found.files.keys(), ...found.repos])
   const linked = await standingGitlinks(vfs, repo.location, state, tracked)
+  if (parsed.sparse) {
+    // Only what stands there is then matched (git 2.50.1).
+    for (const path of skipped) if (!present.has(path)) tracked.delete(path)
+    skipped.clear()
+  }
   const missing = (path: string): boolean => !present.has(path) && !linked.has(path)
   let stage: Set<string>
   let remove: Set<string>
   let ignored: string[] = []
+  let sparse: string[] = []
   if (parsed.update) {
-    const scope =
-      texts.length > 0 ? await updateScope(vfs, repo.location, tracked, patterns) : tracked
+    let scope = tracked
+    if (texts.length > 0)
+      [scope, sparse] = await updateScope(vfs, repo.location, tracked, skipped, patterns)
     stage = new Set([...scope].filter((path) => present.has(path)))
     remove = new Set([...scope].filter(missing))
   } else {
-    ;[stage, remove, ignored] = await resolve(
+    ;[stage, remove, ignored, sparse] = await resolve(
       vfs,
       repo.location,
       patterns,
       found,
       tracked,
+      skipped,
       linked,
       parsed.force,
     )
   }
-  const [staged, lines] = await stageChanges(repo, vfs, state.entries, found, stage, remove)
+  const kept = settled(state)
+  if (parsed.intent)
+    // Read only where `-v` has a changed one to name.
+    for (const [path, entry] of state.entries)
+      if (present.has(path) && (intentToAdd(entry) || !parsed.verbose)) kept.add(path)
+  for (const path of kept) {
+    stage.delete(path)
+    remove.delete(path)
+  }
+  let warned =
+    sparse.length > 0 && texts.length > 0 ? `${new SparsePathsError(sparse).message}\n` : ''
+  const exitCode = warned !== '' || ignored.length > 0 ? 1 : 0
+  const [staged, lines] = await stageChanges(
+    repo,
+    vfs,
+    state.entries,
+    found,
+    stage,
+    remove,
+    parsed.intent,
+  ).catch((err: unknown) => {
+    if (err instanceof GitError) err.warned = warned
+    throw err
+  })
   await writeIndex(repo, staged, remove)
   const embedded = [...staged]
     .filter(([path, entry]) => entry.mode === GITLINK && !state.entries.has(path))
     .map(([path]) => path)
-  let warned = await embeddedWarnings(vfs, repo.location, embedded)
-  const refusal = new IgnoredPathsError(ignored)
-  if (ignored.length > 0) warned = `${refusal.message}\n${warned}`
+  if (ignored.length > 0) warned += `${new IgnoredPathsError(ignored).message}\n`
+  warned += await embeddedWarnings(vfs, repo.location, embedded)
   const out = parsed.verbose && lines.length > 0 ? lines.map((line) => `${line}\n`).join('') : ''
   return [
     out === '' ? null : encodeText(out),
     new IOResult({
-      exitCode: ignored.length > 0 ? refusal.exitCode : 0,
+      exitCode,
       stderr: warned === '' ? null : encodeText(warned),
     }),
   ]

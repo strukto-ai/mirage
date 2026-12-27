@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from dulwich import porcelain
+from dulwich.index import EXTENDED_FLAG_SKIP_WORKTREE, FLAG_VALID
 from dulwich.objects import ObjectID, Tree
 from dulwich.repo import Repo
 
@@ -25,6 +26,11 @@ from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.cat_file import typed_bytes
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.discover import discover
+from mirage.commands.cli.builtin.git.index_codec import (
+    IndexRow,
+    parse_index,
+    render_index,
+)
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.seen import (
     located,
@@ -39,6 +45,7 @@ from mirage.context.session_context import (
 )
 from mirage.types import MountMode
 from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.commands.cli.builtin.git.conftest import (
     REPO,
@@ -708,6 +715,214 @@ async def test_a_hidden_name_reads_as_an_absent_one(history: Path, line: str):
     other = await shell(history, absent, "veiled")
     named = out.replace("secret.txt", "nosuch.t")
     assert (code, named, err.replace("secret.txt", "nosuch.t")) == other
+
+
+def marked(
+    rows: list[IndexRow], *plain: bytes, **marks: int
+) -> list[IndexRow]:
+    """Index rows with a mark on each, as ``git update-index`` leaves them.
+
+    Args:
+        rows (list[IndexRow]): the rows as read.
+        *plain (bytes): the paths to leave as they are.
+        **marks (int): the flags to set.
+    """
+    return [
+        row
+        if row.path in plain
+        else row._replace(entry=replace(row.entry, **marks))
+        for row in rows
+    ]
+
+
+def mark(repo: Path, *plain: bytes, **marks: int) -> None:
+    """Mark the entries of a repository's index.
+
+    Args:
+        repo (Path): the repository's working tree.
+        *plain (bytes): the paths to leave as they are.
+        **marks (int): the flags to set.
+    """
+    index = repo / ".git/index"
+    version, rows = parse_index(index.read_bytes())
+    index.write_bytes(render_index(version, marked(rows, *plain, **marks)))
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_file_left_out_of_the_work_tree_reads_as_an_absent_one(
+    history: Path,
+):
+    # git's advice about a skip-worktree entry would say the index has it.
+    mark(history, extended_flags=EXTENDED_FLAG_SKIP_WORKTREE)
+    (history / "secret.txt").unlink()
+    assert await shell(history, "git mv secret.txt x", "veiled") == (
+        128,
+        "",
+        "fatal: bad source, source=secret.txt, destination=x\n",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, session",
+    [
+        ("git mv --sparse ok.txt secret.txt", "veiled"),
+        ("git mv --sparse -f ok.txt secret.txt", "sealed"),
+        ("git mv --sparse secret.txt x && git show :x", "sealed"),
+    ],
+)
+async def test_an_entry_moved_alone_asks_the_rules_as_a_rename_does(
+    history: Path, line: str, session: str
+):
+    mark(history, extended_flags=EXTENDED_FLAG_SKIP_WORKTREE)
+    for name in ("ok.txt", "secret.txt"):
+        (history / name).unlink()
+    before = (history / ".git/index").read_bytes()
+    assert await shell(history, line, session) == (
+        1,
+        "",
+        "git mv: /repo/secret.txt: Permission denied\n",
+    )
+    assert (history / ".git/index").read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, marks",
+    [
+        ("add box", {}),
+        ("add -N box", {}),
+        ("add -A", {}),
+        ("mv ok.txt box", {}),
+        (
+            "mv --sparse ok.txt box",
+            {"extended_flags": EXTENDED_FLAG_SKIP_WORKTREE},
+        ),
+        ("restore --staged --source=f box", {}),
+        ("checkout f -- box", {}),
+        ("reset f -- box", {}),
+    ],
+)
+async def test_a_new_path_takes_no_hidden_entry_with_it(
+    history: Path, line: str, marks: dict[str, int]
+):
+    # A branch where box is a file, and an index where a hidden entry is
+    # below it still.
+    verb = line.split()[0]
+    file = "echo x > box; " if verb == "add" else ""
+    gone = "rm ok.txt; " if marks else ""
+    setup = (
+        "git switch -qc f; git rm -rq box; echo f > box; git add box; "
+        "git commit -qm f; git switch -q main; rm -r box; "
+    )
+    assert (await shell(history, setup + file + gone + "true"))[::2] == (0, "")
+    if marks:
+        mark(history, **marks)
+    index = history / ".git/index"
+    before = (
+        index.read_bytes(),
+        sorted(path.name for path in history.iterdir()),
+    )
+    assert await shell(history, f"git {line}", "boxed") == (
+        1,
+        "",
+        f"git {verb}: /repo/box: Permission denied\n",
+    )
+    after = index.read_bytes(), sorted(path.name for path in history.iterdir())
+    assert after == before
+    # Without the hide the new path takes the place of both.
+    assert (await shell(history, f"git {line}"))[0] == 0
+    staged = await shell(history, "git ls-files")
+    assert [name for name in staged[1].split() if "box" in name] == ["box"]
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_would_move_a_hidden_entry_moves_no_file(
+    history: Path,
+):
+    mark(history, b"ok.txt", extended_flags=EXTENDED_FLAG_SKIP_WORKTREE)
+    (history / "secret.txt").unlink()
+    line = "mkdir to; git mv --sparse ok.txt secret.txt to"
+    assert await shell(history, line, "sealed") == (
+        1,
+        "",
+        "git mv: /repo/secret.txt: Permission denied\n",
+    )
+    assert (history / "ok.txt").exists() and not list(
+        (history / "to").iterdir()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["", " --no-renames"])
+async def test_status_pairs_no_rename_with_a_denied_file(
+    history: Path, option: str
+):
+    await shell(history, "echo new > new.txt; git add -N new.txt; rm ok.txt")
+    assert await shell(history, f"git status --short{option}", "fresh") == (
+        0,
+        " A new.txt\n D ok.txt\n",
+        "",
+    )
+
+
+@pytest.mark.asyncio
+async def test_add_keeps_its_advice_when_a_file_is_denied(history: Path):
+    mark(history, b"secret.txt", extended_flags=EXTENDED_FLAG_SKIP_WORKTREE)
+    (history / "secret.txt").write_text("other\n")
+    code, _, err = await shell(history, "git add ok.txt secret.txt", "sealed")
+    told = [line for line in err.splitlines() if not line.startswith("hint:")]
+    assert (code, told[3:]) == (
+        128,
+        [
+            "ok.txt",
+            'error: open("secret.txt"): Permission denied',
+            "error: unable to index file 'secret.txt'",
+            "fatal: updating files failed",
+        ],
+    )
+
+
+class StatRAM(RAMVFS):
+    """A RAM work tree noting each path it is asked to stat."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+
+    async def stat(self, path):
+        self.asked.append(path.virtual)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, out, asked",
+    [
+        ("ls-files -d -- ok.txt", b"ok.txt\n", ["/repo/ok.txt"]),
+        ("ls-files -o -- '*.txt'", b"", []),
+    ],
+)
+async def test_ls_files_looks_for_the_assume_unchanged_files_it_lists(
+    line: str, out: bytes, asked: list[str]
+):
+    vfs = StatRAM()
+    gone = ("/repo/ok.txt", "/repo/copy.txt")
+    with Workspace({"/repo/": vfs}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        await ws.shell(
+            "cd /repo && git init -q && touch ok.txt copy.txt && git add ."
+        )
+        version, rows = parse_index(vfs._store.files["/.git/index"])
+        vfs._store.files["/.git/index"] = render_index(
+            version, marked(rows, flags=FLAG_VALID)
+        )
+        for path in gone:
+            await ws.shell(f"rm {path}")
+        vfs.asked.clear()
+        got = await ws.shell(f"git -C /repo {line}")
+    assert got.stdout == out
+    assert [path for path in vfs.asked if path in gone] == asked
 
 
 @pytest.mark.asyncio

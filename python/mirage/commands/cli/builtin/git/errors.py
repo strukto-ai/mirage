@@ -34,6 +34,13 @@ ADVICE_EMPTY_PATHSPEC = (
     'hint: Disable this message with "git config '
     'set advice.addEmptyPathspec false"'
 )
+ADVICE_SPARSE = (
+    "hint: If you intend to update such entries, try one of the following:\n"
+    "hint: * Use the --sparse option.\n"
+    "hint: * Disable or modify the sparsity rules.\n"
+    'hint: Disable this message with "git config set '
+    'advice.updateSparsePath false"'
+)
 ADVICE_REF_FORMAT = "hint: See `man git check-ref-format`"
 ADVICE_REF_SYNTAX = (
     'hint: Disable this message with "git config set advice.refSyntax false"'
@@ -55,12 +62,16 @@ class GitError(Exception):
     streams: the sentence saying it refused goes to stderr, and the
     per-path diagnosis naming what is in the way goes to stdout, which
     is where the same lines would have gone had the command run.
+
+    ``warned`` is what the verb had said on stderr before it refused, such
+    as the advice about skip-worktree entries.
     """
 
     prefix: str | None = "fatal"
     exit_code = FATAL_EXIT
     stream = "stderr"
     report = ""
+    warned = ""
 
 
 class UnbornEmbeddedError(GitError):
@@ -723,6 +734,29 @@ class IgnoredPathsError(GitError):
             f"The following paths are ignored by one of your "
             f".gitignore files:\n{listed}\nhint: Use -f if you "
             f"really want to add them.\n{ADVICE_IGNORED}"
+        )
+
+
+class SparsePathsError(GitError):
+    """Pathspecs that match nothing but skip-worktree entries, which
+    ``add``, ``rm`` and ``mv`` leave as they are without ``--sparse``.
+
+    Exit 1, the rest of the line done (git 2.50.1).
+
+    Args:
+        names (list[str]): the pathspecs as typed, or the paths ``mv``
+            found.
+    """
+
+    prefix = None
+    exit_code = 1
+
+    def __init__(self, names: list[str]) -> None:
+        listed = "\n".join(names)
+        super().__init__(
+            "The following paths and/or pathspecs matched paths that exist\n"
+            "outside of your sparse-checkout definition, so will not be\n"
+            f"updated in the index:\n{listed}\n{ADVICE_SPARSE}"
         )
 
 

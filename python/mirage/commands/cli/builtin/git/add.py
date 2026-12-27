@@ -16,8 +16,8 @@ import posixpath
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from dulwich.index import IndexEntry
-from dulwich.objects import ObjectID
+from dulwich.index import EXTENDED_FLAG_INTEND_TO_ADD, IndexEntry
+from dulwich.objects import Blob, ObjectID
 
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.builtin.git.constants import (
@@ -33,15 +33,19 @@ from mirage.commands.cli.builtin.git.embedded import (
 )
 from mirage.commands.cli.builtin.git.errors import (
     BeyondLinkError,
+    GitError,
     IgnoredPathsError,
     NothingSpecifiedError,
     PathspecError,
+    SparsePathsError,
     SubmodulePathspecError,
     UnbornEmbeddedError,
     UnindexableFileError,
     UnknownPathspecError,
 )
 from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
+    intent_to_add,
     read_index,
     still_stats,
     with_fingerprint,
@@ -104,12 +108,16 @@ class AddFlags:
         update (bool): ``-u``, stage changes to tracked files only.
         force (bool): ``-f``, stage a path an ignore rule covers.
         verbose (bool): ``-v``, name each path as it is staged.
+        intent (bool): ``-N``, record a new path without its content.
+        sparse (bool): ``--sparse``, refuse no skip-worktree entry.
     """
 
     every: bool
     update: bool
     force: bool
     verbose: bool = False
+    intent: bool = False
+    sparse: bool = False
 
 
 def parse_flags(fl: FlagView) -> AddFlags:
@@ -123,6 +131,8 @@ def parse_flags(fl: FlagView) -> AddFlags:
         update=fl.as_bool("update"),
         force=fl.as_bool("force"),
         verbose=fl.as_bool("verbose"),
+        intent=fl.as_bool("intent_to_add"),
+        sparse=fl.as_bool("sparse"),
     )
 
 
@@ -208,9 +218,11 @@ async def _update_scope(
     vfs: Files,
     location: RepoLocation,
     tracked: set[str],
+    skipped: set[str],
     patterns: Sequence[PathPattern],
-) -> set[str]:
-    """Which tracked paths ``-u`` operands select.
+) -> tuple[set[str], list[str]]:
+    """Which tracked paths ``-u`` operands select, and the operands that
+    match only skip-worktree entries.
 
     ``-u`` restages what the index already holds, so an operand narrows
     that set rather than adding to it: an untracked file under one is
@@ -223,10 +235,12 @@ async def _update_scope(
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
         tracked (set[str]): repository-relative paths the index holds.
+        skipped (set[str]): the ones with a skip-worktree entry.
         patterns (Sequence[PathPattern]): the pathspecs.
     """
     met: list[PathPattern] = []
     selected: set[str] = set()
+    sparse: list[str] = []
     for pattern in patterns:
         if pattern.exclude:
             continue
@@ -235,11 +249,14 @@ async def _update_scope(
             met.append(pattern)
         elif await _standing(vfs, location, pattern) is None:
             raise PathspecError(pattern.typed)
+        if hits and hits <= skipped:
+            sparse.append(pattern.typed)
         selected |= hits
     unknown = unmet(patterns, met)
     if unknown:
         raise UnknownPathspecError(*unknown, fatal=True)
-    return {path for path in selected if not left_out(path, patterns)}
+    chosen = {path for path in selected if not left_out(path, patterns)}
+    return chosen, sparse
 
 
 async def _resolve(
@@ -248,11 +265,13 @@ async def _resolve(
     patterns: Sequence[PathPattern],
     found: WorkTree,
     tracked: set[str],
+    skipped: set[str],
     linked: set[str],
     force: bool,
-) -> tuple[set[str], set[str], list[str]]:
-    """The paths some pathspecs stage, the ones they unstage, and the
-    ones git refuses because an ignore rule covers them.
+) -> tuple[set[str], set[str], list[str], list[str]]:
+    """The paths some pathspecs stage, the ones they unstage, the ones
+    git refuses because an ignore rule covers them, and the pathspecs that
+    match only skip-worktree entries.
 
     A pathspec that names nothing in either the working tree or the
     index is git's fatal, and so is a pattern with only ignored files to
@@ -267,6 +286,7 @@ async def _resolve(
         patterns (Sequence[PathPattern]): the pathspecs.
         found (WorkTree): what the walk of the working tree found.
         tracked (set[str]): repository-relative paths the index holds.
+        skipped (set[str]): the ones with a skip-worktree entry.
         linked (set[str]): the tracked paths that are gitlinks.
         force (bool): whether ``-f`` was given.
     """
@@ -282,6 +302,7 @@ async def _resolve(
     stage: set[str] = set()
     remove: set[str] = set()
     ignored: list[str] = []
+    sparse: list[str] = []
 
     def listed(path: str) -> str:
         # A repository of its own is matched as the directory git lists.
@@ -313,6 +334,8 @@ async def _resolve(
             ]
         hits = {path for path in addable if matches(listed(path), pattern)}
         gone = matched(lost, pattern)
+        if hits | gone and hits | gone <= skipped:
+            sparse.append(operand)
         stage |= hits
         remove |= gone
         # A path that stands with nothing to stage is no mistake: an empty
@@ -327,7 +350,7 @@ async def _resolve(
     def kept(paths: set[str]) -> set[str]:
         return {path for path in paths if not left_out(listed(path), patterns)}
 
-    return kept(stage), kept(remove), ignored
+    return kept(stage), kept(remove), ignored, sparse
 
 
 async def stage_changes(
@@ -337,6 +360,7 @@ async def stage_changes(
     found: WorkTree,
     stage: set[str],
     remove: set[str],
+    intent: bool = False,
 ) -> list[str]:
     """Hash the staged paths into the index and drop the removed ones.
 
@@ -345,6 +369,10 @@ async def stage_changes(
     them, then the new paths, each group sorted. A path restaged
     unchanged is not named (pinned against git 2.50).
 
+    With ``intent`` a new path is recorded with no content, and one the
+    index holds keeps what it has, though a changed one is named (git
+    2.50.1).
+
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
@@ -352,12 +380,15 @@ async def stage_changes(
         found (WorkTree): what the walk of the working tree found.
         stage (set[str]): repository-relative paths to stage.
         remove (set[str]): repository-relative paths to unstage.
+        intent (bool): ``-N``.
     """
     changed: list[tuple[str, str]] = []
     added: list[str] = []
     mounts = mount_view(vfs)
     for path in sorted(stage):
         before = state.entries.get(encode_text(path))
+        # Staging a path is what settles its conflict.
+        state.conflicts.pop(encode_text(path), None)
         if path in found.repos:
             # git records an embedded repository as a gitlink to the
             # commit it has out, and adds nothing when it has none.
@@ -371,6 +402,13 @@ async def stage_changes(
             )
             if head is None:
                 raise UnbornEmbeddedError(path)
+            if intent:
+                if before is None:
+                    added.append(path)
+                    state.entries[encode_text(path)] = await _intended(
+                        vfs, location, GITLINK
+                    )
+                continue
             sha = ObjectID(head.encode())
             if before is None:
                 added.append(path)
@@ -388,6 +426,12 @@ async def stage_changes(
                 sha=sha,
             )
             continue
+        if intent and before is None:
+            added.append(path)
+            state.entries[encode_text(path)] = await _intended(
+                vfs, location, entry_mode(found.files[path])
+            )
+            continue
         try:
             data = await entry_bytes(
                 vfs, location.worktree.join(path), found.files[path]
@@ -398,8 +442,13 @@ async def stage_changes(
                 fs_strerror(exc) or "Permission denied",
                 before is not None,
             ) from exc
-        sha = await store_blob(vfs, location.commondir, data)
         info = found.files[path]
+        if intent and before is not None:
+            staged = Blob.from_string(data).id, entry_mode(info)
+            if staged != (before.sha, before.mode):
+                changed.append((path, "add"))
+            continue
+        sha = await store_blob(vfs, location.commondir, data)
         if info.fingerprint and (
             await still_stats(vfs, location.worktree.join(path), info, mounts)
             is None
@@ -413,10 +462,35 @@ async def stage_changes(
         state.entries[encode_text(path)] = entry
     for path in remove:
         state.entries.pop(encode_text(path), None)
+        state.conflicts.pop(encode_text(path), None)
         changed.append((path, "remove"))
     return [f"{verb} '{path}'" for path, verb in sorted(changed)] + [
         f"add '{path}'" for path in added
     ]
+
+
+async def _intended(
+    vfs: Files, location: RepoLocation, mode: int
+) -> IndexEntry:
+    """The entry ``-N`` records: the empty blob, marked as no content yet.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        mode (int): the mode git would record for what stands there.
+    """
+    return IndexEntry(
+        ctime=0,
+        mtime=0,
+        dev=0,
+        ino=0,
+        mode=mode,
+        uid=0,
+        gid=0,
+        size=0,
+        sha=await store_blob(vfs, location.commondir, b""),
+        extended_flags=EXTENDED_FLAG_INTEND_TO_ADD,
+    )
 
 
 async def _standing_gitlinks(
@@ -454,7 +528,7 @@ async def stage_tracked(
 
     What ``add -u`` does with no pathspec and ``commit -a`` does first:
     a modified file is hashed again, a deleted one leaves the index, and
-    an untracked one stays untracked.
+    an untracked one stays untracked, as does an entry git takes as it is.
 
     Args:
         vfs (Files): the session's files.
@@ -465,13 +539,25 @@ async def stage_tracked(
     found = await scan(vfs, location, tracked, UNTRACKED_NO)
     present = set(found.files) | set(found.repos)
     linked = await _standing_gitlinks(vfs, location, state, tracked)
+    settled = _settled(state)
     await stage_changes(
         vfs,
         location,
         state,
         found,
-        tracked & present,
-        tracked - present - linked,
+        tracked & present - settled,
+        tracked - present - linked - settled,
+    )
+
+
+def _settled(state: IndexState) -> set[str]:
+    """The paths whose entry git takes as it is, which nothing restages.
+
+    Args:
+        state (IndexState): the index.
+    """
+    return decoded(
+        path for path, entry in state.entries.items() if assumed(entry)
     )
 
 
@@ -509,6 +595,10 @@ async def add(
     _repo, location = await opened(ctx, fl, work_tree=True)
     state = await read_index(vfs, location.gitdir)
     tracked = decoded(visible_entries(location, state.entries))
+    tracked |= decoded(visible_entries(location, state.conflicts))
+    skipped = decoded(
+        path for path, entry in state.entries.items() if entry.skip_worktree
+    )
     patterns = pathspec_patterns(location, start_point(fl).virtual, texts) or (
         folder_pattern(""),
     )
@@ -529,31 +619,65 @@ async def add(
     )
     present = set(found.files) | set(found.repos)
     linked = await _standing_gitlinks(vfs, location, state, tracked)
+    if parsed.sparse:
+        # Only what stands there is then matched (git 2.50.1).
+        tracked -= skipped - present
+        skipped = set()
     ignored: list[str] = []
+    sparse: list[str] = []
     if parsed.update:
         scope = tracked
         if texts:
-            scope = await _update_scope(vfs, location, tracked, patterns)
+            scope, sparse = await _update_scope(
+                vfs, location, tracked, skipped, patterns
+            )
         stage = scope & present
         remove = scope - present - linked
     else:
-        stage, remove, ignored = await _resolve(
-            vfs, location, patterns, found, tracked, linked, parsed.force
+        stage, remove, ignored, sparse = await _resolve(
+            vfs,
+            location,
+            patterns,
+            found,
+            tracked,
+            skipped,
+            linked,
+            parsed.force,
         )
+    settled = _settled(state)
+    if parsed.intent:
+        # Read only where ``-v`` has a changed one to name.
+        settled |= (
+            decoded(
+                path
+                for path, entry in state.entries.items()
+                if intent_to_add(entry) or not parsed.verbose
+            )
+            & present
+        )
+    stage, remove = stage - settled, remove - settled
     held = set(state.entries)
-    lines = await stage_changes(vfs, location, state, found, stage, remove)
-    await write_index(vfs, location.gitdir, state)
+    warned = f"{SparsePathsError(sparse)}\n" if sparse and texts else ""
+    exit_code = 1 if warned or ignored else 0
+    try:
+        lines = await stage_changes(
+            vfs, location, state, found, stage, remove, parsed.intent
+        )
+    except GitError as exc:
+        exc.warned = warned
+        raise
+    await write_index(vfs, location, state)
     embedded = [
         path
         for path in sorted(stage)
         if path in found.repos and encode_text(path) not in held
     ]
-    warned = await _embedded_warnings(vfs, location, embedded)
     if ignored:
-        warned = f"{IgnoredPathsError(ignored)}\n{warned}"
+        warned += f"{IgnoredPathsError(ignored)}\n"
+    warned += await _embedded_warnings(vfs, location, embedded)
     out = "".join(f"{line}\n" for line in lines) if parsed.verbose else ""
     return (encode_text(out) if out else None), IOResult(
-        exit_code=IgnoredPathsError.exit_code if ignored else 0,
+        exit_code=exit_code,
         stderr=encode_text(warned) if warned else None,
     )
 

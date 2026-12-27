@@ -324,7 +324,7 @@ export function requireVfs(ctx: Context): Files {
  */
 export function fatal(exc: GitError): CommandFnResult {
   const body = exc.prefix === null ? `${exc.message}\n` : `${exc.prefix}: ${exc.message}\n`
-  const data = encodeText(body)
+  const data = encodeText(exc.warned + body)
   if (exc.stream === 'stdout') return [data, new IOResult({ exitCode: exc.exitCode })]
   const told = exc.report === '' ? null : encodeText(exc.report)
   return [told, new IOResult({ exitCode: exc.exitCode, stderr: data })]

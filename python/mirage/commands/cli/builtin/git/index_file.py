@@ -14,28 +14,30 @@
 
 import hashlib
 import logging
+from collections.abc import Collection
 from dataclasses import replace
-from io import BytesIO
-from typing import IO, BinaryIO, cast
 
 from dulwich.index import (
+    EXTENDED_FLAG_INTEND_TO_ADD,
+    FLAG_VALID,
     ConflictedIndexEntry,
     IndexEntry,
-    read_index_dict,
-    write_index_dict,
 )
 
-from mirage.commands.cli.builtin.git.errors import (
-    CorruptIndexError,
-    GitError,
-    ResolveIndexError,
+from mirage.commands.cli.builtin.git.errors import ResolveIndexError
+from mirage.commands.cli.builtin.git.index_codec import (
+    IndexRow,
+    parse_index,
+    render_index,
 )
 from mirage.commands.cli.builtin.git.io import (
     lstat,
     read_optional,
     write_file,
 )
-from mirage.commands.cli.builtin.git.types import IndexState
+from mirage.commands.cli.builtin.git.pathspec import visible_path
+from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
+from mirage.errors.fs import eacces
 from mirage.shell.bytes import decode_text
 from mirage.types import FileStat, PathSpec
 from mirage.view.types import MountView
@@ -44,6 +46,27 @@ from mirage.workspace.files import Files
 logger = logging.getLogger(__name__)
 
 MERGE_HEAD = "MERGE_HEAD"
+
+
+def intent_to_add(entry: IndexEntry) -> bool:
+    """Whether an entry is what ``add -N`` leaves: a path to be added, with
+    no content yet.
+
+    Args:
+        entry (IndexEntry): what the index records for the path.
+    """
+    return bool(entry.extended_flags & EXTENDED_FLAG_INTEND_TO_ADD)
+
+
+def assumed(entry: IndexEntry) -> bool:
+    """Whether git takes the file to be as the entry has it and never
+    looks: ``update-index --skip-worktree``, which a sparse checkout sets
+    too, or ``--assume-unchanged``.
+
+    Args:
+        entry (IndexEntry): what the index records for the path.
+    """
+    return entry.skip_worktree or bool(entry.flags & FLAG_VALID)
 
 
 def _kept(fingerprint: str) -> tuple[int, int]:
@@ -159,56 +182,122 @@ async def read_index(vfs: Files, gitdir: PathSpec) -> IndexState:
         return IndexState(
             entries={}, conflicts={}, merging=merging is not None
         )
-    # A broken file in git's words, pinned against git 2.50.1: a header and
-    # a SHA-1 are the least it holds.
-    if len(data) < 32:
-        raise GitError(".git/index: index file smaller than expected")
-    if data[:4] != b"DIRC":
-        raise CorruptIndexError(f"bad signature 0x{data[:4].hex()}")
-    version = int.from_bytes(data[4:8], "big")
-    if version not in (2, 3, 4):
-        raise CorruptIndexError(f"bad index version {version}")
-    # Cast because dulwich types the parameter as BinaryIO while reading
-    # it through the buffer protocol, which BytesIO satisfies.
-    parsed = read_index_dict(cast(BinaryIO, BytesIO(data)))
+    version, rows = parse_index(data)
     entries: dict[bytes, IndexEntry] = {}
     conflicts: dict[bytes, ConflictedIndexEntry] = {}
-    for path, entry in parsed.items():
-        if isinstance(entry, ConflictedIndexEntry):
-            conflicts[path] = entry
-        else:
+    for path, stage, entry in rows:
+        if stage == 0:
             entries[path] = entry
+            continue
+        sides = conflicts.setdefault(path, ConflictedIndexEntry())
+        if stage == 1:
+            sides.ancestor = entry
+        elif stage == 2:
+            sides.this = entry
+        else:
+            sides.other = entry
     return IndexState(
-        entries=entries, conflicts=conflicts, merging=merging is not None
+        entries, conflicts, merging is not None, version, frozenset(entries)
     )
 
 
-async def write_index(vfs: Files, gitdir: PathSpec, state: IndexState) -> None:
+def _folders(path: bytes) -> list[bytes]:
+    """Every folder above a path, the nearest first.
+
+    Args:
+        path (bytes): a repository-relative path.
+    """
+    found: list[bytes] = []
+    while (cut := path.rfind(b"/")) > 0:
+        path = path[:cut]
+        found.append(path)
+    return found
+
+
+def displaced(
+    location: RepoLocation, held: Collection[bytes], staged: Collection[bytes]
+) -> set[bytes]:
+    """The paths that give way to new ones.
+
+    A path is not both a file and a folder, so a new one takes the place of
+    an entry above or below it, and of another new one above it: ``mv
+    --sparse`` may bring a file and a folder to one name. A path the index
+    held already takes none, and the stages of a conflict stay (git 2.50.1).
+
+    An entry the session cannot see is not dropped. The new path is refused
+    instead, and named, since the entry cannot be.
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        held (Collection[bytes]): the paths the index had an entry for.
+        staged (Collection[bytes]): the paths it is to have one for.
+
+    Raises:
+        PermissionError: a new path would take the place of a hidden entry.
+    """
+    new = {path for path in staged if path not in held}
+    if not new:
+        return set()
+    taken = [
+        (folder, path)
+        for path in new
+        for folder in _folders(path)
+        if folder in held or folder in new
+    ]
+    taken += [
+        (path, folder)
+        for path in held
+        for folder in _folders(path)
+        if folder in new
+    ]
+    refused = [
+        path
+        for entry, path in taken
+        if not visible_path(location, decode_text(entry))
+    ]
+    if refused:
+        raise eacces(location.worktree.join(decode_text(min(refused))))
+    return {entry for entry, _ in taken}
+
+
+async def write_index(
+    vfs: Files, location: RepoLocation, state: IndexState
+) -> None:
     """Write ``.git/index`` back through the dispatcher.
 
     Written whole, because that is what the format is: a header, every
-    entry in path order, then a checksum over all of it, which dulwich
-    leaves to its own ``Index.write``. git writes a temporary file and
-    renames it so a reader never sees half an index; that cannot be
-    reproduced here, since a mount offers no atomic rename across every
-    backend, and a torn write would leave the repository unreadable. What
-    bounds the risk instead is that the index is small and written in one
-    call.
+    entry in path order, then a checksum over all of it. git writes a
+    temporary file and renames it so a reader never sees half an index;
+    that cannot be reproduced here, since a mount offers no atomic rename
+    across every backend, and a torn write would leave the repository
+    unreadable. What bounds the risk instead is that the index is small
+    and written in one call.
+
+    The paths that give way to new ones (``displaced``) leave the state as
+    well as the file.
 
     Args:
         vfs (Files): the session's files.
-        gitdir (PathSpec): absolute virtual path of this checkout's git
-            directory.
+        location (RepoLocation): the discovered repository.
         state (IndexState): what the index should now say.
     """
-    merged: dict[bytes, IndexEntry | ConflictedIndexEntry] = {}
-    merged.update(state.entries)
-    merged.update(state.conflicts)
-    buffer = BytesIO()
-    write_index_dict(cast(IO[bytes], buffer), merged)
-    data = buffer.getvalue()
+    for path in displaced(location, state.held, state.entries):
+        state.entries.pop(path, None)
+    rows = [
+        IndexRow(path, 0, entry)
+        for path, entry in state.entries.items()
+        if path not in state.conflicts
+    ]
+    for path, sides in state.conflicts.items():
+        rows.extend(
+            IndexRow(path, stage, entry)
+            for stage, entry in enumerate(
+                (sides.ancestor, sides.this, sides.other), 1
+            )
+            if entry is not None
+        )
     await write_file(
-        vfs, gitdir.join("index"), data + hashlib.sha1(data).digest()
+        vfs, location.gitdir.join("index"), render_index(state.version, rows)
     )
 
 

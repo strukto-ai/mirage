@@ -1,0 +1,50 @@
+{
+  "targets": [
+    "git-ram",
+    "git-disk"
+  ],
+  "cases": [
+    {
+      "id": "git_add_n_plans_a_file",
+      "seq": 17700400,
+      "command": "(git init -q -b main /repo/marks && cd /repo/marks && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && mkdir d && echo 1 | tee a.txt b.txt > d/c.txt && git add . && git commit -qm one && git checkout -q -b side && echo 2 | tee b.txt > d/c.txt && git commit -qam two && git checkout -q main && left() { echo $(git ls-files -v) version $(od -An -tu1 -j7 -N1 .git/index); } && echo new > new.txt && git add -N new.txt && left && for line in 'status' 'status --short --branch' 'diff' 'diff --cached' 'diff HEAD --stat' 'ls-files -s new.txt' 'commit -m two' 'rm new.txt' 'checkout side'; do echo \"$line:\"; git $line; echo $?; done && git add new.txt && git status --short && left && git commit -qm two && git show --stat --format=%s); rm -rf /repo/marks",
+      "expect": {
+        "exit": 0,
+        "stdout": "H a.txt H b.txt H d/c.txt H new.txt version 3\nstatus:\nOn branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tnew file:   new.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n0\nstatus --short --branch:\n## main\n A new.txt\n0\ndiff:\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\nindex 0000000..3e75765\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n0\ndiff --cached:\n0\ndiff HEAD --stat:\n new.txt | 1 +\n 1 file changed, 1 insertion(+)\n0\nls-files -s new.txt:\n100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\tnew.txt\n0\ncommit -m two:\nOn branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tnew file:   new.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n1\nrm new.txt:\n1\ncheckout side:\nA\tnew.txt\n0\nA  new.txt\nH a.txt H b.txt H d/c.txt H new.txt version 2\ntwo\n\n new.txt | 1 +\n 1 file changed, 1 insertion(+)\n",
+        "stderr": "error: the following file has staged content different from both the\nfile and the HEAD:\n    new.txt\n(use -f to force removal)\nSwitched to branch 'side'\n"
+      }
+    },
+    {
+      "id": "git_add_n_takes_every_new_file",
+      "seq": 17700401,
+      "command": "(git init -q -b main /repo/marks && cd /repo/marks && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && mkdir d && echo 1 | tee a.txt b.txt > d/c.txt && git add . && git commit -qm one && git checkout -q -b side && echo 2 | tee b.txt > d/c.txt && git commit -qam two && git checkout -q main && left() { echo $(git ls-files -v) version $(od -An -tu1 -j7 -N1 .git/index); } && mkdir e && echo x > e/x && chmod +x e/x && ln -s a.txt l && echo 2 > a.txt && mv b.txt moved.txt && git add -N e l moved.txt && left && for line in 'status' 'diff --raw' 'diff --stat' 'add -N .' 'status --short'; do echo \"$line:\"; git $line 2>&1; echo $?; done && git commit -qam three && git show --name-status --format=%s && git status --short); rm -rf /repo/marks",
+      "expect": {
+        "exit": 0,
+        "stdout": "H a.txt H b.txt H d/c.txt H e/x H l H moved.txt version 3\nstatus:\nOn branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   a.txt\n\tnew file:   e/x\n\tnew file:   l\n\trenamed:    b.txt -> moved.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n0\ndiff --raw:\n:100644 100644 d00491f 0000000 M\ta.txt\n:000000 100755 0000000 587be6b A\te/x\n:000000 120000 0000000 8d14cbf A\tl\n:100644 100644 d00491f d00491f R100\tb.txt\tmoved.txt\n0\ndiff --stat:\n a.txt              | 2 +-\n e/x                | 1 +\n l                  | 1 +\n b.txt => moved.txt | 0\n 4 files changed, 3 insertions(+), 1 deletion(-)\n0\nadd -N .:\n0\nstatus --short:\n M a.txt\nD  b.txt\n A e/x\n A l\n A moved.txt\n0\nthree\n\nM\ta.txt\nA\te/x\nA\tl\nR100\tb.txt\tmoved.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_reads_the_marks_of_a_version_4_index",
+      "seq": 17700402,
+      "note": "Pinned against git 2.50.1, whose update-index marked the entries.",
+      "command": "(git init -q -b main /repo/marks && cd /repo/marks && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && mkdir d && echo 1 | tee a.txt b.txt > d/c.txt && git add . && git commit -qm one && git checkout -q -b side && echo 2 | tee b.txt > d/c.txt && git commit -qam two && git checkout -q main && left() { echo $(git ls-files -v) version $(od -An -tu1 -j7 -N1 .git/index); } && echo RElSQwAAAAQAAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBpAAAAAAAAAAAAAAAAtAEkf1+W7b6KMUXoLsyuLUGU51NQAVAAABhLnR4dAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIGkAAAAAAAAAAAAAAAC0ASR/X5btvooxReguzK4tQZTnU2ABQViLnR4dAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIGkAAAAAAAAAAAAAAAC0ASR/X5btvooxReguzK4tQZTnU1AB0AABWQvYy50eHQA8vSU/3pQw7TZ4y/PybAYCZeoCNc= | base64 -d > .git/index && echo 2 | tee a.txt > b.txt && rm d/c.txt && left && for line in 'status' 'diff HEAD' 'ls-files -t' 'ls-files -d' 'grep -c 1' 'grep -c --cached 1' 'add a.txt b.txt' 'add .' 'rm d/c.txt' 'mv d/c.txt x.txt' 'commit -am x' 'checkout side'; do echo \"$line:\"; git $line 2>&1; echo $?; done && left)",
+      "expect": {
+        "exit": 0,
+        "stdout": "S a.txt h b.txt S d/c.txt version 4\nstatus:\nOn branch main\nnothing to commit, working tree clean\n0\ndiff HEAD:\n0\nls-files -t:\nS a.txt\nH b.txt\nS d/c.txt\n0\nls-files -d:\n0\ngrep -c 1:\nb.txt:1\n0\ngrep -c --cached 1:\na.txt:1\nb.txt:1\nd/c.txt:1\n0\nadd a.txt b.txt:\nThe following paths and/or pathspecs matched paths that exist\noutside of your sparse-checkout definition, so will not be\nupdated in the index:\na.txt\nhint: If you intend to update such entries, try one of the following:\nhint: * Use the --sparse option.\nhint: * Disable or modify the sparsity rules.\nhint: Disable this message with \"git config set advice.updateSparsePath false\"\n1\nadd .:\n0\nrm d/c.txt:\nThe following paths and/or pathspecs matched paths that exist\noutside of your sparse-checkout definition, so will not be\nupdated in the index:\nd/c.txt\nhint: If you intend to update such entries, try one of the following:\nhint: * Use the --sparse option.\nhint: * Disable or modify the sparsity rules.\nhint: Disable this message with \"git config set advice.updateSparsePath false\"\n1\nmv d/c.txt x.txt:\nThe following paths and/or pathspecs matched paths that exist\noutside of your sparse-checkout definition, so will not be\nupdated in the index:\nd/c.txt\nhint: If you intend to update such entries, try one of the following:\nhint: * Use the --sparse option.\nhint: * Disable or modify the sparsity rules.\nhint: Disable this message with \"git config set advice.updateSparsePath false\"\n1\ncommit -am x:\nOn branch main\nnothing to commit, working tree clean\n1\ncheckout side:\nerror: Your local changes to the following files would be overwritten by checkout:\n\tb.txt\nPlease commit your changes or stash them before you switch branches.\nAborting\n1\nS a.txt h b.txt S d/c.txt version 4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_keeps_the_marks_of_a_version_4_index",
+      "seq": 17700403,
+      "note": "Pinned against git 2.50.1, whose update-index marked the entries.",
+      "command": "(left() { echo $(git ls-files -v) version $(od -An -tu1 -j7 -N1 .git/index); } && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && for line in 'add --sparse a.txt' 'rm -r .' 'rm d/c.txt :!b.txt' 'rm --sparse d/c.txt' 'mv --sparse d/c.txt x.txt' 'mv --sparse d/c.txt a.txt' 'mv --sparse -f d/c.txt a.txt' 'mv --sparse d/c.txt b.txt/x' 'mv b.txt e.txt' 'reset side -- .' 'restore --staged --source=side .' 'restore b.txt'; do cp -r /repo/marks /repo/kept; echo \"$line:\"; (cd /repo/kept && git $line 2>&1; echo $?; left); rm -r /repo/kept; done); rm -rf /repo/marks",
+      "expect": {
+        "exit": 0,
+        "stdout": "add --sparse a.txt:\n0\nS a.txt h b.txt S d/c.txt version 4\nrm -r .:\nrm 'b.txt'\n0\nS a.txt S d/c.txt version 4\nrm d/c.txt :!b.txt:\nThe following paths and/or pathspecs matched paths that exist\noutside of your sparse-checkout definition, so will not be\nupdated in the index:\nd/c.txt\n:!b.txt\nhint: If you intend to update such entries, try one of the following:\nhint: * Use the --sparse option.\nhint: * Disable or modify the sparsity rules.\nhint: Disable this message with \"git config set advice.updateSparsePath false\"\n1\nS a.txt h b.txt S d/c.txt version 4\nrm --sparse d/c.txt:\nrm 'd/c.txt'\n0\nS a.txt h b.txt version 4\nmv --sparse d/c.txt x.txt:\n0\nS a.txt h b.txt S x.txt version 4\nmv --sparse d/c.txt a.txt:\nfatal: destination exists, source=d/c.txt, destination=a.txt\n128\nS a.txt h b.txt S d/c.txt version 4\nmv --sparse -f d/c.txt a.txt:\n0\nS a.txt h b.txt version 4\nmv --sparse d/c.txt b.txt/x:\n0\nS a.txt S b.txt/x version 4\nmv b.txt e.txt:\n0\nS a.txt S d/c.txt h e.txt version 4\nreset side -- .:\n0\nS a.txt H b.txt S d/c.txt version 4\nrestore --staged --source=side .:\n0\nS a.txt H b.txt H d/c.txt version 4\nrestore b.txt:\n0\nS a.txt h b.txt S d/c.txt version 4\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

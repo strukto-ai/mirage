@@ -683,7 +683,7 @@
       "expect": {
         "exit": 129,
         "stdout": "",
-        "stderr": "error: unknown switch `Z'\nusage: git add [<options>] [--] <pathspec>...\n\n    -A, --all             Stage every change\n    -u, --update          Stage changes to tracked files only\n    -f, --force           Stage paths an ignore rule covers\n    -v, --verbose         Name each path as it is added or removed\n\n"
+        "stderr": "error: unknown switch `Z'\nusage: git add [<options>] [--] <pathspec>...\n\n    -A, --all             Stage every change\n    -u, --update          Stage changes to tracked files only\n    -f, --force           Stage paths an ignore rule covers\n    -v, --verbose         Name each path as it is added or removed\n    -N, --intent-to-add   Record that a path will be added, without its content\n    --sparse              Allow paths outside of a sparse checkout\n\n"
       }
     },
     {
@@ -1691,7 +1691,7 @@
       "expect": {
         "exit": 129,
         "stdout": "",
-        "stderr": "usage: git mv [<options>] <source>... <destination>\n\n    -f, --force           Force move/rename even if target exists\n    -k                    Skip move/rename errors\n    -n, --dry-run         Dry run\n    -v, --verbose         Be verbose\n\n"
+        "stderr": "usage: git mv [<options>] <source>... <destination>\n\n    -f, --force           Force move/rename even if target exists\n    -k                    Skip move/rename errors\n    -n, --dry-run         Dry run\n    -v, --verbose         Be verbose\n    --sparse              Allow paths outside of a sparse checkout\n\n"
       }
     },
     {
@@ -2307,7 +2307,7 @@
       "expect": {
         "exit": 129,
         "stdout": "",
-        "stderr": "error: unknown switch `d'\nusage: git rm [-f | --force] [-r] [--cached] [--ignore-unmatch]\n              [--quiet] [--] [<pathspec>...]\n\n    -r                    Allow recursive removal\n    --cached              Only remove from the index, keeping the file\n    -f, --force           Override the up-to-date check\n    -q, --quiet           Do not list removed files\n    --ignore-unmatch      Exit with a zero status even if nothing matched\n\n"
+        "stderr": "error: unknown switch `d'\nusage: git rm [-f | --force] [-r] [--cached] [--ignore-unmatch]\n              [--quiet] [--] [<pathspec>...]\n\n    -r                    Allow recursive removal\n    --cached              Only remove from the index, keeping the file\n    -f, --force           Override the up-to-date check\n    -q, --quiet           Do not list removed files\n    --ignore-unmatch      Exit with a zero status even if nothing matched\n    --sparse              Allow paths outside of a sparse checkout\n\n"
       }
     },
     {
@@ -2951,7 +2951,7 @@
       "expect": {
         "exit": 129,
         "stdout": "",
-        "stderr": "error: unknown switch `x'\nusage: git mv [<options>] <source>... <destination>\n\n    -f, --force           Force move/rename even if target exists\n    -k                    Skip move/rename errors\n    -n, --dry-run         Dry run\n    -v, --verbose         Be verbose\n\n"
+        "stderr": "error: unknown switch `x'\nusage: git mv [<options>] <source>... <destination>\n\n    -f, --force           Force move/rename even if target exists\n    -k                    Skip move/rename errors\n    -n, --dry-run         Dry run\n    -v, --verbose         Be verbose\n    --sparse              Allow paths outside of a sparse checkout\n\n"
       }
     },
     {
@@ -2965,7 +2965,7 @@
       "expect": {
         "exit": 129,
         "stdout": "",
-        "stderr": "error: unknown switch `d'\nusage: git add [<options>] [--] <pathspec>...\n\n    -A, --all             Stage every change\n    -u, --update          Stage changes to tracked files only\n    -f, --force           Stage paths an ignore rule covers\n    -v, --verbose         Name each path as it is added or removed\n\n"
+        "stderr": "error: unknown switch `d'\nusage: git add [<options>] [--] <pathspec>...\n\n    -A, --all             Stage every change\n    -u, --update          Stage changes to tracked files only\n    -f, --force           Stage paths an ignore rule covers\n    -v, --verbose         Name each path as it is added or removed\n    -N, --intent-to-add   Record that a path will be added, without its content\n    --sparse              Allow paths outside of a sparse checkout\n\n"
       }
     },
     {

@@ -19,7 +19,6 @@ from mirage.shell.bytes import decode_text, encode_text
 
 UNCHANGED = " "
 UNTRACKED = "?"
-UNMERGED_COLUMN = "U"
 
 # Width of the label column, which git fixes per section rather than
 # measuring: wide enough for the longest label the section can print
@@ -38,8 +37,10 @@ STAGED_LABELS = {
 }
 
 WORK_LABELS = {
+    "A": "new file:",
     "M": "modified:",
     "D": "deleted:",
+    "R": "renamed:",
     "T": "typechange:",
 }
 
@@ -71,6 +72,8 @@ DETACHED_AT = "HEAD detached at "
 DETACHED_FROM = "HEAD detached from "
 NO_BRANCH = "Not currently on any branch."
 NO_COMMITS = "No commits yet"
+# What ``commit`` says in its place, when it prints the report.
+INITIAL_COMMIT = "Initial commit"
 BRANCH_MARK = "## "
 NO_COMMITS_BRANCH = "No commits yet on "
 
@@ -349,6 +352,20 @@ def _labelled(label: str, path: str, width: int) -> str:
     return f"\t{label:<{width}}{path}"
 
 
+def _changed_path(row: StatusEntry, letter: str, fully: bool) -> str:
+    """The path of an entry line, after the one it was renamed from.
+
+    Args:
+        row (StatusEntry): the row.
+        letter (str): the section's own column of it.
+        fully (bool): ``core.quotePath``.
+    """
+    path = quote_path(row.path, False, fully)
+    if letter != "R" or row.original is None:
+        return path
+    return f"{quote_path(row.original, False, fully)} -> {path}"
+
+
 def _staged_entries(rows: list[StatusEntry], fully: bool) -> list[str]:
     """The entry lines of the "Changes to be committed" section.
 
@@ -358,12 +375,10 @@ def _staged_entries(rows: list[StatusEntry], fully: bool) -> list[str]:
     """
     lines = []
     for row in rows:
-        if row.index_status in (UNCHANGED, UNTRACKED, UNMERGED_COLUMN, "!"):
+        if row.unmerged or row.index_status in (UNCHANGED, UNTRACKED, "!"):
             continue
         label = STAGED_LABELS.get(row.index_status, "modified:")
-        path = quote_path(row.path, False, fully)
-        if row.original is not None:
-            path = f"{quote_path(row.original, False, fully)} -> {path}"
+        path = _changed_path(row, row.index_status, fully)
         lines.append(_labelled(label, path, LABEL_WIDTH))
     return lines
 
@@ -377,14 +392,10 @@ def _work_entries(rows: list[StatusEntry], fully: bool) -> list[str]:
     """
     lines = []
     for row in rows:
-        if row.index_status == UNMERGED_COLUMN or row.tree_status in (
-            UNCHANGED,
-            UNTRACKED,
-            "!",
-        ):
+        if row.unmerged or row.tree_status in (UNCHANGED, UNTRACKED, "!"):
             continue
         label = WORK_LABELS.get(row.tree_status, "modified:")
-        path = quote_path(row.path, False, fully)
+        path = _changed_path(row, row.tree_status, fully)
         if row.embedded is not None:
             path = f"{path} ({row.embedded})"
         lines.append(_labelled(label, path, LABEL_WIDTH))
@@ -400,12 +411,11 @@ def _unmerged_entries(rows: list[StatusEntry], fully: bool) -> list[str]:
     """
     lines = []
     for row in rows:
-        code = f"{row.index_status}{row.tree_status}"
-        if code not in CONFLICT_LABELS:
+        if not row.unmerged:
             continue
         lines.append(
             _labelled(
-                CONFLICT_LABELS[code],
+                CONFLICT_LABELS[f"{row.index_status}{row.tree_status}"],
                 quote_path(row.path, False, fully),
                 CONFLICT_WIDTH,
             )
@@ -472,6 +482,7 @@ def long_format(
     fully: bool = True,
     upstream: Upstream | None = None,
     ahead_behind: bool = True,
+    unborn: str = NO_COMMITS,
 ) -> str:
     """The default, human-readable status report.
 
@@ -486,6 +497,7 @@ def long_format(
         fully (bool): ``core.quotePath``.
         upstream (Upstream | None): the branch's upstream, if any.
         ahead_behind (bool): count the commits, or only say they differ.
+        unborn (str): what a branch with no commit is told as.
     """
     staged = _staged_entries(rows, fully)
     unmerged = _unmerged_entries(rows, fully)
@@ -495,7 +507,7 @@ def long_format(
     if upstream is not None:
         lines.extend([*tracking_lines(upstream, ahead_behind), ""])
     if no_commits:
-        lines.extend(["", NO_COMMITS, ""])
+        lines.extend(["", unborn, ""])
     if merging:
         lines.extend(CONFLICT_HEADER if unmerged else RESOLVED_HEADER)
         lines.append("")

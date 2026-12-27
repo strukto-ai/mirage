@@ -13,13 +13,23 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ResolveIndexError } from './errors.ts'
-import { isEacces } from '../../../../errors/fs.ts'
-import { parseIndex, renderIndex, rowEntry, stagedRow } from './index_codec.ts'
+import { eacces, isEacces } from '../../../../errors/fs.ts'
+import {
+  ASSUME_UNCHANGED,
+  INTENT_TO_ADD,
+  parseIndex,
+  renderIndex,
+  rowEntry,
+  SKIP_WORKTREE,
+  stagedRow,
+} from './index_codec.ts'
 import { exists, lstat, readOptional, rewriting, writeFile } from './io.ts'
+import { visiblePath } from './pathspec.ts'
 import { Digest } from '../../../../utils/hash.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
 
 import type { Repo } from './repo.ts'
-import type { ConflictedEntry, IndexEntry, IndexState, StagedEntry } from './types.ts'
+import type { ConflictedEntry, IndexEntry, IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -28,6 +38,25 @@ import { getLogger } from '../../../../utils/log.ts'
 const logger = getLogger('mirage.commands.cli.builtin.git.index_file')
 
 const MERGE_HEAD = 'MERGE_HEAD'
+
+/** Whether an entry is what `add -N` leaves: a path to be added, with no content yet. */
+export function intentToAdd(entry: StagedEntry): boolean {
+  return ((entry.marks ?? 0) & INTENT_TO_ADD) !== 0
+}
+
+/** Whether an entry is one a sparse checkout, or `--skip-worktree`, left out of the work tree. */
+export function skipWorktree(entry: StagedEntry): boolean {
+  return ((entry.marks ?? 0) & SKIP_WORKTREE) !== 0
+}
+
+/**
+ * Whether git takes the file to be as the entry has it and never looks:
+ * `update-index --skip-worktree`, which a sparse checkout sets too, or
+ * `--assume-unchanged`.
+ */
+export function assumed(entry: StagedEntry): boolean {
+  return ((entry.marks ?? 0) & (SKIP_WORKTREE | ASSUME_UNCHANGED)) !== 0
+}
 
 /**
  * The `dev` and `ino` an entry keeps a fingerprint as: the first eight bytes
@@ -130,7 +159,7 @@ export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
   const merging = await exists(vfs, repo.location.gitdir.join(MERGE_HEAD))
   const entries = new Map<string, IndexEntry>()
   const conflicts = new Map<string, ConflictedEntry>()
-  const rows = parseIndex(await readOptional(vfs, repo.location.gitdir.join('index')))
+  const [, rows] = parseIndex(await readOptional(vfs, repo.location.gitdir.join('index')))
   for (const row of rows.map(rowEntry)) {
     if (row.stage === 0) {
       entries.set(row.path, row)
@@ -149,8 +178,53 @@ export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
   return { entries, conflicts, merging }
 }
 
+/** Every folder above a path, the nearest first. */
+function folders(path: string): string[] {
+  const found: string[] = []
+  for (let cut = path.lastIndexOf('/'); cut > 0; cut = path.lastIndexOf('/', cut - 1))
+    found.push(path.slice(0, cut))
+  return found
+}
+
 /**
- * Replace the staged entries, leaving conflicts alone.
+ * The paths that give way to new ones.
+ *
+ * A path is not both a file and a folder, so a new one takes the place of an
+ * entry above or below it, and of another new one above it: `mv --sparse` may
+ * bring a file and a folder to one name. A path the index held already takes
+ * none, and the stages of a conflict stay (git 2.50.1).
+ *
+ * An entry the session cannot see is not dropped. The new path is refused
+ * instead, and named, since the entry cannot be.
+ *
+ * @param location the discovered repository
+ * @param held the paths the index had an entry for
+ * @param staged the paths it is to have one for
+ */
+export function displaced(
+  location: RepoLocation,
+  held: ReadonlySet<string>,
+  staged: Iterable<string>,
+): Set<string> {
+  const fresh = new Set([...staged].filter((path) => !held.has(path)))
+  const taken: [string, string][] = []
+  for (const path of fresh)
+    for (const folder of folders(path))
+      if (held.has(folder) || fresh.has(folder)) taken.push([folder, path])
+  if (fresh.size > 0)
+    for (const path of held)
+      for (const folder of folders(path)) if (fresh.has(folder)) taken.push([path, folder])
+  const refused = taken
+    .filter(([entry]) => !visiblePath(location, entry))
+    .map(([, path]) => path)
+    .sort(compareCodePoints)[0]
+  if (refused !== undefined) throw eacces(location.worktree.join(refused))
+  return new Set(taken.map(([entry]) => entry))
+}
+
+/**
+ * Replace the staged entries, leaving conflicts alone. The paths that give way
+ * to new ones (`displaced`) go.
  *
  * The times are written zeroed, which git reads as "do not trust them": a
  * mount serves none git could hold a later stat against. `dev` and `ino` keep
@@ -170,9 +244,15 @@ export async function writeIndex(
   if (gone.size === 0) return
   const path = repo.location.gitdir.join('index')
   await rewriting(path, async () => {
-    const kept = parseIndex(await readOptional(repo.vfs, path)).filter((row) => !gone.has(row.path))
-    const rows = [...kept, ...[...staged].map(([name, entry]) => stagedRow(name, entry))]
-    await writeFile(repo.vfs, path, renderIndex(rows))
+    const [version, read] = parseIndex(await readOptional(repo.vfs, path))
+    const held = new Set(read.filter((row) => row.stage === 0).map((row) => row.path))
+    const taken = displaced(repo.location, held, staged.keys())
+    const kept = read.filter(
+      (row) => !gone.has(row.path) && !(row.stage === 0 && taken.has(row.path)),
+    )
+    const added = [...staged].filter(([name]) => !taken.has(name))
+    const rows = [...kept, ...added.map(([name, entry]) => stagedRow(name, entry))]
+    await writeFile(repo.vfs, path, renderIndex(version, rows))
   })
 }
 

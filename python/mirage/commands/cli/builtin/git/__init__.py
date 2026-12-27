@@ -865,6 +865,12 @@ BRANCH_OPTIONS = (
 
 PATHSPEC = Argument("text", nargs="*", metavar="")
 
+SPARSE_OPTION = Argument(
+    "--sparse",
+    action="store_true",
+    help="Allow paths outside of a sparse checkout",
+)
+
 ADD_OPTIONS = (
     Argument("-A", "--all", action="store_true", help="Stage every change"),
     Argument(
@@ -885,6 +891,13 @@ ADD_OPTIONS = (
         action="store_true",
         help="Name each path as it is added or removed",
     ),
+    Argument(
+        "-N",
+        "--intent-to-add",
+        action="store_true",
+        help="Record that a path will be added, without its content",
+    ),
+    SPARSE_OPTION,
 )
 
 COMMIT_OPTIONS = (
@@ -965,6 +978,7 @@ RM_OPTIONS = (
         action="store_true",
         help="Exit with a zero status even if nothing matched",
     ),
+    SPARSE_OPTION,
 )
 
 MV_OPTIONS = (
@@ -977,6 +991,7 @@ MV_OPTIONS = (
     Argument("-k", action="store_true", help="Skip move/rename errors"),
     Argument("-n", "--dry-run", action="store_true", help="Dry run"),
     Argument("-v", "--verbose", action="store_true", help="Be verbose"),
+    SPARSE_OPTION,
 )
 
 TAG_OPTIONS = (
@@ -1531,7 +1546,11 @@ GIT = CLI(
                         action="store_true",
                         help="Prefix each row with its status",
                     ),
-                    Argument("-v", action="store_true", help="Same as -t"),
+                    Argument(
+                        "-v",
+                        action="store_true",
+                        help="-t, in lower case for assume-unchanged files",
+                    ),
                     Argument("-f", action="store_true", help="Same as -t"),
                     Argument(
                         "--directory",

@@ -15,7 +15,6 @@
 import posixpath
 
 from mirage.commands.builtin.utils.stream import read_stdin_async
-from mirage.commands.cli.builtin.git.changes import staged_entries
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     UsageError,
@@ -161,7 +160,7 @@ def _tracked(state: IndexState) -> set[str]:
         state (IndexState): the parsed index.
     """
     seen: set[str] = set()
-    for raw in (*staged_entries(state), *state.conflicts):
+    for raw in (*state.entries, *state.conflicts):
         name = decode_text(raw)
         while name and name not in seen:
             seen.add(name)

@@ -26,16 +26,18 @@ import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { DELETED, headEntries, MODIFIED, TYPE_CHANGED, workChanges } from './changes.ts'
+import { ADDED, DELETED, headEntries, MODIFIED, TYPE_CHANGED, workChanges } from './changes.ts'
 import {
+  GitError,
   NoPathspecRemoveError,
   NotRecursiveError,
   PathspecError,
   RemovalRefusedError,
   RemovePathError,
+  SparsePathsError,
 } from './errors.ts'
-import { readIndex, writeIndex } from './index_file.ts'
-import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from './io.ts'
+import { assumed, intentToAdd, readIndex, skipWorktree, writeIndex } from './index_file.ts'
+import { blockingAncestor, isLink, lstat, removeEmptyParents, removeFile, statOf } from './io.ts'
 
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
@@ -59,6 +61,8 @@ export interface RmFlags {
   readonly quiet: boolean
   /** `--ignore-unmatch`, an operand naming nothing is not an error. */
   readonly ignoreUnmatch: boolean
+  /** `--sparse`, remove skip-worktree entries too. */
+  readonly sparse?: boolean
 }
 
 /** Read the raw rm flag kwargs into a frozen struct. */
@@ -69,6 +73,7 @@ function parseFlags(fl: FlagView): RmFlags {
     force: fl.asBool('force'),
     quiet: fl.asBool('quiet'),
     ignoreUnmatch: fl.asBool('ignore_unmatch'),
+    sparse: fl.asBool('sparse'),
   }
 }
 
@@ -80,19 +85,21 @@ function parseFlags(fl: FlagView): RmFlags {
  * without `-r` rather than expanded, a wildcard that crosses one is not, and a
  * pathspec that names nothing tracked is a fatal unless `--ignore-unmatch` says
  * otherwise. An untracked file is "nothing tracked": git has nothing to remove
- * it from.
+ * it from. The skip-worktree entries, which `skipped` names, stay.
  */
 export function select(
   patterns: readonly PathPattern[],
   tracked: ReadonlySet<string>,
   flags: RmFlags,
+  skipped: ReadonlySet<string> = new Set(),
 ): string[] {
   const selected = new Set<string>()
   for (const pattern of patterns) {
     if (pattern.exclude === true) continue
-    const hits = matched(tracked, pattern)
-    if (hits.size === 0 && !flags.ignoreUnmatch) throw new PathspecError(pattern.typed)
-    if (!flags.recursive && [...hits].some((path) => goesInto(path, pattern))) {
+    const met = matched(tracked, pattern)
+    if (met.size === 0 && !flags.ignoreUnmatch) throw new PathspecError(pattern.typed)
+    const hits = [...met].filter((path) => !skipped.has(path))
+    if (!flags.recursive && hits.some((path) => goesInto(path, pattern))) {
       throw new NotRecursiveError(pattern.typed)
     }
     for (const path of hits) selected.add(path)
@@ -141,7 +148,8 @@ export async function shadowed(
  * ways is refused outright; one that differs one way is refused unless
  * `--cached` keeps the file. A file already gone from the working tree has no
  * local change to lose, which is what makes `git rm <deleted>` the way to stage
- * a deletion. Pinned against git 2.50.1.
+ * a deletion, and what `add -N` put there has nothing staged to lose. Pinned
+ * against git 2.50.1.
  */
 export async function refuseLostWork(
   repo: Repo,
@@ -163,11 +171,16 @@ export async function refuseLostWork(
   const staged: string[] = []
   const local: string[] = []
   for (const [path, entry] of chosen) {
+    const code = unstaged.get(path)
+    const gone =
+      code === DELETED ||
+      (assumed(entry) && (await lstat(vfs, repo.location.worktree.join(path))) === null)
+    if (gone && !hidden.has(path)) continue
+    if (cached && intentToAdd(entry)) continue
     const recorded = tree.get(path)
     const stagedChanges =
       recorded?.oid !== entry.oid || Number.parseInt(recorded.mode, 8) !== entry.mode
-    const code = unstaged.get(path)
-    const localChanges = code === MODIFIED || code === TYPE_CHANGED || hidden.has(path)
+    const localChanges = [ADDED, MODIFIED, TYPE_CHANGED].includes(code ?? '') || hidden.has(path)
     if (localChanges && stagedChanges) both.push(path)
     else if (!cached) {
       if (stagedChanges) staged.push(path)
@@ -252,22 +265,52 @@ export async function rm(
   const start = pathBase(repo.location)
   const here = repoRelative(repo.location, start, '.')
   const patterns = pathspecPatterns(repo.location, start, texts, here)
-  const selected = select(patterns, tracked, flags)
-  if (!flags.force) {
-    const checkable = selected.filter((path) => state.entries.has(path))
-    const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
-    const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
-    await refuseLostWork(repo, vfs, tree, state.entries, found, checkable, flags.cached)
-  }
+  const skipped = new Set(
+    [...state.entries]
+      .filter(([, entry]) => flags.sparse !== true && skipWorktree(entry))
+      .map(([path]) => path),
+  )
+  const selected = select(patterns, tracked, flags, skipped)
+  const hits = new Map(
+    patterns
+      .filter((pattern) => pattern.exclude !== true)
+      .map((pattern) => [pattern, [...matched(tracked, pattern)]]),
+  )
+  // git names an exclusion too where nothing but such entries is matched.
+  const alone = [...hits.values()].every((found) => found.every((path) => skipped.has(path)))
+  const sparse = patterns.filter((pattern) => {
+    const found = hits.get(pattern)
+    if (found === undefined) return alone
+    return found.length > 0 && found.every((path) => skipped.has(path))
+  })
+  let warned = ''
+  if (sparse.length > 0 && !flags.ignoreUnmatch)
+    warned = `${new SparsePathsError(sparse.map((pattern) => pattern.typed)).message}\n`
   const lines = flags.quiet ? '' : selected.map((path) => `rm '${path}'\n`).join('')
-  if (!flags.cached) {
-    await clearWorktree(vfs, repo.location.worktree, selected, lines)
+  try {
+    if (!flags.force) {
+      const checkable = selected.filter((path) => state.entries.has(path))
+      const walked = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
+      const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
+      await refuseLostWork(repo, vfs, tree, state.entries, walked, checkable, flags.cached)
+    }
+    if (!flags.cached) {
+      await clearWorktree(vfs, repo.location.worktree, selected, lines)
+    }
+  } catch (err) {
+    if (err instanceof GitError) err.warned = warned
+    throw err
   }
   // Last, because the deletions above can fail: git writes the index only
   // once the working tree is done with, so a refused deletion leaves the
   // entry staged exactly as it stood rather than staging a removal that
   // never happened.
   await writeIndex(repo, new Map(), selected)
-  if (flags.quiet) return [null, new IOResult()]
-  return [encodeText(selected.map((path) => `rm '${path}'\n`).join('')), new IOResult()]
+  return [
+    lines === '' ? null : encodeText(lines),
+    new IOResult({
+      exitCode: warned === '' ? 0 : 1,
+      stderr: warned === '' ? null : encodeText(warned),
+    }),
+  ]
 }

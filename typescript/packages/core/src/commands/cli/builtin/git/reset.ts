@@ -37,6 +37,7 @@ import {
   InvalidPathError,
   RevisionResetError,
 } from './errors.ts'
+import { SKIP_WORKTREE } from './index_codec.ts'
 import { readIndex, writeIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
@@ -104,9 +105,12 @@ async function recorded(repo: Repo, source: string | null): Promise<Tree> {
  * serves none of them meaningfully, and git reads a zeroed entry as one whose
  * cache it should not trust rather than as a corrupt one. The size is zero
  * because the blob was never read; every reader here takes that as "not stated".
+ *
+ * @param held the entry it takes the place of, which passes on a skip-worktree
+ *   mark and no other (git 2.50.1)
  */
-export function restored(oid: string, mode: number): StagedEntry {
-  return { oid, mode, size: 0 }
+export function restored(oid: string, mode: number, held?: StagedEntry): StagedEntry {
+  return { oid, mode, size: 0, marks: (held?.marks ?? 0) & SKIP_WORKTREE }
 }
 
 /**
@@ -118,6 +122,8 @@ export function restored(oid: string, mode: number): StagedEntry {
  *
  * A pathspec limits the reset to those paths, which is how a single file is
  * unstaged, and lets a revision before it say what they are put back to.
+ *
+ * An entry that says so already is left as it is, marks and all.
  */
 export async function reset(
   _client: ConfigClient,
@@ -155,15 +161,14 @@ export async function reset(
       continue
     }
     const mode = Number.parseInt(entry.mode, 8)
-    // git checks only an entry the reset changes.
-    const changes = held?.oid !== entry.oid || held.mode !== mode
-    if (changes && !validPath(name, entry.mode)) {
+    if (held?.oid === entry.oid && held.mode === mode) continue
+    if (!validPath(name, entry.mode)) {
       throw new InvalidPathError(
         [name],
         [new GitError(`make_cache_entry failed for path '${name}'`)],
       )
     }
-    staged.set(name, restored(entry.oid, mode))
+    staged.set(name, restored(entry.oid, mode, held))
   }
   // The tree is walked before the index is written, so a work tree past its
   // walk_limit leaves the index as it was.

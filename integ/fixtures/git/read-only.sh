@@ -182,3 +182,15 @@ printf 'staged\n' > staged.txt
 git add staged.txt
 printf 'not staged\n' >> staged.txt
 printf 'unstaged\n' >> README.md
+# Marked entries in a version 4 index: two files to be added, one of them
+# gone, and three git takes to be as the index has them, one of them gone.
+printf 'planned\n' > planned.txt
+printf 'gone\n' > dropped.txt
+git add -N planned.txt dropped.txt
+rm dropped.txt
+git update-index --assume-unchanged docs/notes.md
+printf 'unseen\n' >> docs/notes.md
+git update-index --skip-worktree app.txt feature.txt
+printf 'unseen\n' >> app.txt
+rm feature.txt
+git update-index --index-version 4

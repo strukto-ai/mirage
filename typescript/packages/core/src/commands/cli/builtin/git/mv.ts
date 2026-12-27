@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visiblePath, repoRelative, under as inside } from './pathspec.ts'
+import { visibleEntries, visiblePath, repoRelative, under as inside } from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
-import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
+import { eacces, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
@@ -25,14 +25,16 @@ import {
   MoveRefusedError,
   NotADirectoryDestinationError,
   RenameFailedError,
+  SparsePathsError,
   UsageError,
 } from './errors.ts'
-import { readIndex, writeIndex } from './index_file.ts'
+import { displaced, readIndex, skipWorktree, writeIndex } from './index_file.ts'
 import { lstat, removeFile, renamePath } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
+import { checkRules } from './seen.ts'
 import { opened } from './session.ts'
-import type { IndexEntry, RepoLocation, StagedEntry } from './types.ts'
+import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -48,6 +50,9 @@ const SOURCE_DIRECTORY_EMPTY = 'source directory is empty'
 const NOT_UNDER_VERSION_CONTROL = 'not under version control'
 const MULTIPLE_SOURCES = 'multiple sources for the same target'
 const CONFLICTED = 'conflicted'
+// Not wording but a case of its own: a skip-worktree file that is not there,
+// which git answers with advice.
+const SKIPPED = 'skipped'
 
 /** The parsed shape of a `git mv` invocation. */
 export interface MvFlags {
@@ -59,6 +64,8 @@ export interface MvFlags {
   readonly dryRun: boolean
   /** `-v`, print one line per move; implied by `-n`. */
   readonly verbose: boolean
+  /** `--sparse`, move skip-worktree entries whose file is not there. */
+  readonly sparse?: boolean
 }
 
 /** Read the raw mv flag kwargs into a frozen struct. */
@@ -69,6 +76,7 @@ function parseFlags(fl: FlagView): MvFlags {
     skip: fl.asBool('k'),
     dryRun,
     verbose: fl.asBool('verbose') || dryRun,
+    sparse: fl.asBool('sparse'),
   }
 }
 
@@ -88,6 +96,11 @@ export interface Move {
   readonly paths: readonly string[]
   /** Whether the source is a directory. */
   readonly directory: boolean
+  /**
+   * Of `paths`, the skip-worktree ones whose file is not there, of which only
+   * the index entry moves.
+   */
+  readonly absent?: readonly string[]
 }
 
 /** Where one tracked path lands after a move. */
@@ -153,7 +166,8 @@ export function overlapping(moves: readonly Move[]): [string, string] | null {
  * and observable: a conflicted source is refused as conflicted even when the
  * destination is occupied, and a directory holding an unmerged path is refused
  * for that rather than for a destination that already exists. What it finds is
- * a reason, or the paths that move.
+ * a reason, or the paths that move. `skipped` names the tracked paths with a
+ * skip-worktree entry.
  */
 export async function check(
   vfs: Files,
@@ -162,19 +176,22 @@ export async function check(
   destination: string,
   tracked: ReadonlySet<string>,
   conflicted: ReadonlySet<string>,
-  force: boolean,
+  skipped: ReadonlySet<string>,
+  flags: MvFlags,
 ): Promise<{
   readonly reason: string | null
   readonly paths: readonly string[]
   readonly directory: boolean
 }> {
   const info = await lstat(vfs, location.worktree.join(source))
-  if (info === null) return { reason: BAD_SOURCE, paths: [], directory: false }
+  if (info === null && !(skipped.has(source) && flags.sparse === true)) {
+    return { reason: skipped.has(source) ? SKIPPED : BAD_SOURCE, paths: [], directory: false }
+  }
   if (destination === source || destination.startsWith(`${source}/`)) {
     return { reason: INTO_ITSELF, paths: [], directory: false }
   }
   const landing = location.worktree.join(destination)
-  if (info.type === FileType.DIRECTORY) {
+  if (info?.type === FileType.DIRECTORY) {
     const held = [...tracked].filter((path) => inside(path, source)).sort(compareCodePoints)
     // Renaming a directory moves every child; filtering the index alone
     // would leave hidden children tracked at paths that no longer exist.
@@ -199,8 +216,9 @@ export async function check(
   if (!tracked.has(source) || !visiblePath(location, source))
     return { reason: NOT_UNDER_VERSION_CONTROL, paths: [], directory: false }
   if (conflicted.has(source)) return { reason: CONFLICTED, paths: [source], directory: false }
-  const target = await lstat(vfs, landing)
-  if (target !== null && (!force || target.type === FileType.DIRECTORY)) {
+  // What stands at the new name is in the way of a file alone.
+  const target = info === null ? null : await lstat(vfs, landing)
+  if (target !== null && (!flags.force || target.type === FileType.DIRECTORY)) {
     return { reason: DESTINATION_EXISTS, paths: [], directory: false }
   }
   return { reason: null, paths: [source], directory: false }
@@ -236,6 +254,9 @@ function spanning(vfs: Files, path: PathSpec, landing: PathSpec): boolean {
  * The last operand is the destination. With several sources it has to be a
  * directory that exists; with one, an existing directory takes the source
  * under its own name and anything else is the new name.
+ *
+ * Returns the moves, then the skip-worktree paths whose file is not there, which
+ * git moves only with `--sparse`.
  */
 export async function plan(
   vfs: Files,
@@ -244,13 +265,15 @@ export async function plan(
   operands: readonly string[],
   tracked: ReadonlySet<string>,
   conflicted: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
   flags: MvFlags,
-): Promise<Move[]> {
+): Promise<[Move[], string[]]> {
   const destination = repoRelative(location, start, operands[operands.length - 1] ?? '')
   const target = await lstat(vfs, location.worktree.join(destination))
   const into = destination === '' || target?.type === FileType.DIRECTORY
   if (operands.length > 2 && !into) throw new NotADirectoryDestinationError(destination)
   const moves: Move[] = []
+  const outside: string[] = []
   const claimed = new Set<string>()
   for (const operand of operands.slice(0, -1)) {
     const source = repoRelative(location, start, operand)
@@ -259,20 +282,38 @@ export async function plan(
         ? entryName(source)
         : `${destination}/${entryName(source)}`
       : destination
-    const verdict = await check(vfs, location, source, landing, tracked, conflicted, flags.force)
+    const verdict = await check(vfs, location, source, landing, tracked, conflicted, skipped, flags)
+    let reason = verdict.reason
+    const absent: string[] = []
+    for (const path of verdict.paths.length > 0 ? verdict.paths : [source])
+      if (skipped.has(path) && (await lstat(vfs, location.worktree.join(path))) === null)
+        absent.push(path)
+    if ((reason === null || reason === SKIPPED) && flags.sparse !== true) outside.push(...absent)
+    if (reason === SKIPPED) continue
     const move: Move = {
       source,
       destination: landing,
       paths: verdict.paths,
       directory: verdict.directory,
+      absent,
     }
-    let reason = verdict.reason
     let named: [string, string] = [source, landing]
     if (reason === CONFLICTED) {
       // git names the unmerged path, which for a directory is one of the paths
       // inside rather than the operand.
       const found = conflicting(move, conflicted)
       if (found !== null) named = found
+    }
+    if (reason === null && flags.sparse === true && !flags.force) {
+      // An entry moved alone is in the way of no file, but of another entry (git
+      // 2.50.1).
+      for (const path of absent) {
+        const name = movedPath(move, path)
+        if (!tracked.has(name) || conflicted.has(name) || !visiblePath(location, name)) continue
+        reason = DESTINATION_EXISTS
+        named = [path, name]
+        break
+      }
     }
     if (reason === null) {
       // Last of the per-source refusals, which is git's order: a source with a
@@ -311,7 +352,29 @@ export async function plan(
   // disappear.
   const overlap = overlapping(moves)
   if (overlap !== null) throw new MoveOverlapError(overlap[0], overlap[1])
-  return moves
+  return [moves, outside]
+}
+
+/**
+ * Refuse moves that change an entry kept from the session.
+ *
+ * Asked before the first file moves, so a refusal leaves nothing half moved. An
+ * entry moved alone touches no file, so the rules are asked about both its names
+ * here, as the rename of a file asks them. A new name takes the place of no
+ * hidden entry (`displaced`).
+ */
+function admit(location: RepoLocation, state: IndexState, moves: readonly Move[]): void {
+  for (const move of moves)
+    for (const path of move.absent ?? [])
+      for (const name of [path, movedPath(move, path)]) {
+        checkRules(location, name)
+        if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+      }
+  displaced(
+    location,
+    new Set(state.entries.keys()),
+    moves.flatMap((move) => move.paths.map((path) => movedPath(move, path))),
+  )
 }
 
 /**
@@ -329,6 +392,7 @@ async function apply(
 ): Promise<void> {
   const source = location.worktree.join(move.source)
   const destination = location.worktree.join(move.destination)
+  if (!move.directory && (move.absent ?? []).length > 0) return
   if (force && !move.directory) await removeFile(vfs, destination)
   try {
     await renamePath(vfs, source, destination)
@@ -365,15 +429,26 @@ export async function mv(
   // entries alone would call it untracked and let a directory holding one
   // move with its stages left behind.
   const tracked = new Set([...state.entries.keys(), ...conflicted])
-  const moves = await plan(
+  const [moves, outside] = await plan(
     vfs,
     repo.location,
     startPoint(fl).virtual,
     texts,
     tracked,
     conflicted,
+    new Set(
+      [...visibleEntries(repo.location, state.entries)]
+        .filter(([, entry]) => skipWorktree(entry))
+        .map(([path]) => path),
+    ),
     flags,
   )
+  let told: Uint8Array | null = null
+  if (outside.length > 0) {
+    const refused = new SparsePathsError(outside)
+    if (!flags.skip) throw refused
+    told = encodeText(`${refused.message}\n`)
+  }
   if (flags.dryRun) {
     for (const move of moves) {
       lines.push(`Checking rename of '${move.source}' to '${move.destination}'`)
@@ -385,23 +460,18 @@ export async function mv(
   if (!flags.dryRun) {
     const staged = new Map<string, StagedEntry>()
     const removed: string[] = []
+    admit(repo.location, state, moves)
     for (const move of moves) {
       await apply(vfs, repo.location, move, flags.force)
       for (const path of move.paths) {
-        const entry: IndexEntry | undefined = state.entries.get(path)
+        const entry = state.entries.get(path)
         if (entry === undefined) continue
         removed.push(path)
-        staged.set(movedPath(move, path), {
-          oid: entry.oid,
-          mode: entry.mode,
-          size: entry.size,
-          dev: entry.dev ?? 0,
-          ino: entry.ino ?? 0,
-        })
+        staged.set(movedPath(move, path), entry)
       }
     }
     await writeIndex(repo, staged, removed)
   }
-  if (lines.length === 0) return [null, new IOResult()]
-  return [encodeText(lines.map((line) => `${line}\n`).join('')), new IOResult()]
+  const out = lines.length === 0 ? null : encodeText(lines.map((line) => `${line}\n`).join(''))
+  return [out, new IOResult({ stderr: told })]
 }

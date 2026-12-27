@@ -276,7 +276,8 @@ async def test_a_mount_with_no_modes_claims_nothing_about_them(
 
 
 def test_a_path_can_hold_a_letter_in_both_columns():
-    rows = merge({"a.txt": ("M", None, 0)}, {"a.txt": "M"}, {}, [])
+    letter = {"a.txt": ("M", None, 0)}
+    rows = merge(letter, letter, {}, [])
     assert len(rows) == 1
     assert (rows[0].index_status, rows[0].tree_status) == ("M", "M")
 

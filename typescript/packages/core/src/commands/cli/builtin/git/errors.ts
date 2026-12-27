@@ -29,6 +29,11 @@ const ADVICE_IGNORED =
   'hint: Disable this message with "git config set advice.addIgnoredFile false"'
 const ADVICE_EMPTY_PATHSPEC =
   'hint: Disable this message with "git config set advice.addEmptyPathspec false"'
+const ADVICE_SPARSE =
+  'hint: If you intend to update such entries, try one of the following:\n' +
+  'hint: * Use the --sparse option.\n' +
+  'hint: * Disable or modify the sparsity rules.\n' +
+  'hint: Disable this message with "git config set advice.updateSparsePath false"'
 const ADVICE_REF_FORMAT = 'hint: See `man git check-ref-format`'
 const ADVICE_REF_SYNTAX = 'hint: Disable this message with "git config set advice.refSyntax false"'
 
@@ -52,6 +57,8 @@ export class GitError extends Error {
   readonly exitCode: number = FATAL_EXIT
   readonly stream: 'stdout' | 'stderr' = 'stderr'
   readonly report: string = ''
+  /** What the verb had said on stderr before it refused, such as the advice about skip-worktree entries. */
+  warned = ''
 }
 
 /**
@@ -820,6 +827,25 @@ export class IgnoredPathsError extends GitError {
     super(
       `The following paths are ignored by one of your .gitignore files:\n` +
         `${listed}\nhint: Use -f if you really want to add them.\n${ADVICE_IGNORED}`,
+    )
+  }
+}
+
+/**
+ * Pathspecs that match nothing but skip-worktree entries, which `add`, `rm` and
+ * `mv` leave as they are without `--sparse`. Exit 1, the rest of the line done
+ * (git 2.50.1).
+ */
+export class SparsePathsError extends GitError {
+  override readonly prefix = null
+  override readonly exitCode = 1
+
+  /** @param names the pathspecs as typed, or the paths `mv` found */
+  constructor(names: readonly string[]) {
+    super(
+      'The following paths and/or pathspecs matched paths that exist\n' +
+        'outside of your sparse-checkout definition, so will not be\n' +
+        `updated in the index:\n${names.join('\n')}\n${ADVICE_SPARSE}`,
     )
   }
 }

@@ -148,6 +148,18 @@
    ]
   },
   {
+   "id": "a_new_git_path_takes_no_hidden_entry_with_it",
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
+   "steps": [
+    {"op": "session", "id": "agent", "profile": {"cwd": "/data", "paths": {"hide": ["/data/box/secret.txt"]}}},
+    {"op": "exec", "command": "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com; cd /data && git init -q . && mkdir box && echo s > box/secret.txt && echo p > box/pub.txt && echo o > ok.txt && git add . && git commit -qm one && git switch -qc f && git rm -rq box && echo f > box && git add box && git commit -qm two && git switch -q master && rm -r box", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "for line in 'mv ok.txt box' 'restore --staged --source=f box' 'checkout f -- box' 'reset f -- box'; do git $line; done; ls", "expect": {"value": {"exit_code": 0, "stdout": "ok.txt\n", "stderr": "git mv: /data/box: Permission denied\ngit restore: /data/box: Permission denied\ngit checkout: /data/box: Permission denied\ngit reset: /data/box: Permission denied\n", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "echo x > box; git add box; git add -N box; git add -A", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "git add: /data/box: Permission denied\ngit add: /data/box: Permission denied\ngit add: /data/box: Permission denied\n", "decision": null}}},
+    {"op": "exec", "command": "git ls-files", "expect": {"value": {"exit_code": 0, "stdout": "box/pub.txt\nbox/secret.txt\nok.txt\n", "stderr": "", "decision": null}}},
+    {"op": "exec", "command": "git add box && git ls-files", "expect": {"value": {"exit_code": 0, "stdout": "box\nok.txt\n", "stderr": "", "decision": null}}}
+   ]
+  },
+  {
    "id": "a_hidden_mount_root_is_absent_to_the_shell",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}, "/data/vault": {"vfs": "ram", "config": {}}}},
    "steps": [

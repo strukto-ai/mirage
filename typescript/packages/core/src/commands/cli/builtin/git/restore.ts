@@ -39,7 +39,7 @@ import {
   UnreadableTreeError,
   UnresolvableSourceError,
 } from './errors.ts'
-import { readIndex, writeIndex } from './index_file.ts'
+import { intentToAdd, readIndex, skipWorktree, writeIndex } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -305,6 +305,15 @@ export async function restorePaths(
           ...visibleEntries(repo.location, tree).keys(),
           ...visibleEntries(repo.location, state.conflicts).keys(),
         ])
+  // Whether the source has what the index holds, or nothing to put there.
+  const same = (name: string): boolean => {
+    const entry = tree.get(name) ?? held.get(name)
+    return entry?.oid === held.get(name)?.oid && entry?.mode === held.get(name)?.mode
+  }
+  // A skip-worktree entry is matched only by a source that has other content
+  // for it (git 2.50.1).
+  for (const [name, entry] of state.entries)
+    if (skipWorktree(entry) && same(name)) names.delete(name)
   // git drops the paths it rejects before matching the operands.
   const patterns = pathspecPatterns(repo.location, start, operands)
   const matching = new Set<string>()
@@ -366,7 +375,10 @@ export async function restorePaths(
     const staged = new Map<string, StagedEntry>()
     for (const name of present) {
       const entry = tree.get(name)
-      if (entry !== undefined) staged.set(name, restored(entry.oid, Number.parseInt(entry.mode, 8)))
+      const kept = state.entries.get(name)
+      // An entry that says so already keeps its marks.
+      if (entry === undefined || (kept !== undefined && same(name) && !intentToAdd(kept))) continue
+      staged.set(name, restored(entry.oid, Number.parseInt(entry.mode, 8)))
     }
     await writeIndex(repo, staged, absent)
   }

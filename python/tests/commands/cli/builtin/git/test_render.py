@@ -115,7 +115,12 @@ def test_a_merge_in_progress_drops_the_unstage_hint():
 
 def test_an_unresolved_merge_says_which_conflicts_remain():
     body = long_format(
-        [row("f.txt", "U", "U")], "main", "", False, True, False
+        [StatusEntry("f.txt", "U", "U", unmerged=True)],
+        "main",
+        "",
+        False,
+        True,
+        False,
     )
     assert "You have unmerged paths." in body
     assert "\tboth modified:   f.txt" in body
@@ -132,10 +137,10 @@ def test_every_conflict_shape_has_its_own_label():
         ("U", "U"): "both modified:",
     }
     for (index, tree), label in labels.items():
-        body = long_format(
-            [row("f.txt", index, tree)], "main", "", False, True, False
-        )
+        entry = StatusEntry("f.txt", index, tree, unmerged=True)
+        body = long_format([entry], "main", "", False, True, False)
         assert f"\t{label:<17}f.txt" in body
+        assert body.count("f.txt") == 1
 
 
 def test_a_staged_change_silences_the_trailer():

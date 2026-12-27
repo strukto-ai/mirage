@@ -219,11 +219,17 @@ class IndexState:
             unmerged, each holding whichever of the three stages exist.
         merging (bool): whether ``MERGE_HEAD`` is present, which is what
             distinguishes a merge in progress from its leftovers.
+        version (int): the format version of the file, 2 where there is
+            none.
+        held (frozenset[bytes]): the paths the file had an entry for, by
+            which a path is told to be new.
     """
 
     entries: dict[bytes, IndexEntry]
     conflicts: dict[bytes, ConflictedIndexEntry]
     merging: bool
+    version: int = 2
+    held: frozenset[bytes] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +251,7 @@ class StatusEntry:
         embedded (str | None): what changed in the repository a gitlink
             records, as the long format names it after the path (``new
             commits, untracked content``); None for any other path.
+        unmerged (bool): whether the two letters are a conflict code.
     """
 
     path: str
@@ -252,6 +259,7 @@ class StatusEntry:
     tree_status: str
     original: str | None = None
     embedded: str | None = None
+    unmerged: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,12 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 
 from dulwich.index import IndexEntry
 
 from mirage.commands.cli.builtin.git.changes import (
+    ADDED,
     DELETED,
     MODIFIED,
     TYPE_CHANGED,
@@ -26,16 +27,24 @@ from mirage.commands.cli.builtin.git.changes import (
     work_changes,
 )
 from mirage.commands.cli.builtin.git.errors import (
+    GitError,
     NoPathspecRemoveError,
     NotRecursiveError,
     PathspecError,
     RemovalRefusedError,
     RemovePathError,
+    SparsePathsError,
 )
-from mirage.commands.cli.builtin.git.index_file import read_index, write_index
+from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
+    intent_to_add,
+    read_index,
+    write_index,
+)
 from mirage.commands.cli.builtin.git.io import (
     blocking_ancestor,
     is_link,
+    lstat,
     remove_empty_parents,
     remove_file,
     stat_of,
@@ -82,6 +91,7 @@ class RmFlags:
         quiet (bool): ``-q``, print no ``rm`` line per path.
         ignore_unmatch (bool): ``--ignore-unmatch``, an operand naming
             nothing is not an error.
+        sparse (bool): ``--sparse``, remove skip-worktree entries too.
     """
 
     recursive: bool
@@ -89,6 +99,7 @@ class RmFlags:
     force: bool
     quiet: bool
     ignore_unmatch: bool
+    sparse: bool = False
 
 
 def parse_flags(fl: FlagView) -> RmFlags:
@@ -103,11 +114,15 @@ def parse_flags(fl: FlagView) -> RmFlags:
         force=fl.as_bool("force"),
         quiet=fl.as_bool("quiet"),
         ignore_unmatch=fl.as_bool("ignore_unmatch"),
+        sparse=fl.as_bool("sparse"),
     )
 
 
 def select(
-    patterns: Sequence[PathPattern], tracked: set[str], flags: RmFlags
+    patterns: Sequence[PathPattern],
+    tracked: set[str],
+    flags: RmFlags,
+    skipped: Set[str] = frozenset(),
 ) -> list[str]:
     """Which tracked paths the pathspecs remove, in index order.
 
@@ -122,6 +137,8 @@ def select(
         patterns (Sequence[PathPattern]): the pathspecs.
         tracked (set[str]): repository-relative paths the index holds.
         flags (RmFlags): the parsed flags.
+        skipped (Set[str]): the ones with a skip-worktree entry, which
+            stay.
     """
     selected: set[str] = set()
     for pattern in patterns:
@@ -130,6 +147,7 @@ def select(
         hits = matched(tracked, pattern)
         if not hits and not flags.ignore_unmatch:
             raise PathspecError(pattern.typed)
+        hits -= skipped
         if not flags.recursive and any(
             goes_into(path, pattern) for path in hits
         ):
@@ -190,8 +208,9 @@ async def refuse_lost_work(
     that differs both ways is refused outright; one that differs one
     way is refused unless ``--cached`` keeps the file. A file already
     gone from the working tree has no local change to lose, which is
-    what makes ``git rm <deleted>`` the way to stage a deletion. Pinned
-    against git 2.50.1.
+    what makes ``git rm <deleted>`` the way to stage a deletion, and what
+    ``add -N`` put there has nothing staged to lose. Pinned against git
+    2.50.1.
 
     Args:
         vfs (Files): the session's files.
@@ -210,6 +229,12 @@ async def refuse_lost_work(
     local: list[str] = []
     for path in paths:
         entry = chosen[encode_text(path)]
+        gone = unstaged.get(path) == DELETED or (
+            assumed(entry)
+            and await lstat(vfs, location.worktree.join(path)) is None
+        )
+        if gone and path not in hidden:
+            continue
         recorded = tree.get(encode_text(path))
         staged_changes = (
             recorded is None
@@ -217,8 +242,11 @@ async def refuse_lost_work(
             or recorded[0] != entry.mode
         )
         local_changes = (
-            unstaged.get(path) in (MODIFIED, TYPE_CHANGED) or path in hidden
+            unstaged.get(path) in (ADDED, MODIFIED, TYPE_CHANGED)
+            or path in hidden
         )
+        if cached and intent_to_add(entry):
+            continue
         if local_changes and staged_changes:
             both.append(path)
         elif not cached:
@@ -309,38 +337,68 @@ async def rm(
     start = path_base(location)
     here = repo_relative(location, start, ".")
     patterns = pathspec_patterns(location, start, texts, here)
-    selected = select(patterns, tracked, flags)
-    if not flags.force:
-        checkable = [
-            path for path in selected if encode_text(path) in state.entries
-        ]
-        found = await scan(
-            vfs,
-            location,
-            tracked,
-            UNTRACKED_NO,
-            patterns=patterns,
+    skipped: set[str] = set()
+    if not flags.sparse:
+        skipped = decoded(
+            path
+            for path, entry in state.entries.items()
+            if entry.skip_worktree
         )
-        tree = await asyncio.to_thread(head_entries, repo) or {}
-        await refuse_lost_work(
-            vfs,
-            location,
-            tree,
-            state.entries,
-            found,
-            checkable,
-            flags.cached,
+    selected = select(patterns, tracked, flags, skipped)
+    hits = {
+        pattern: matched(tracked, pattern)
+        for pattern in patterns
+        if not pattern.exclude
+    }
+    # git names an exclusion too where nothing but such entries is matched.
+    alone = not any(found - skipped for found in hits.values())
+    sparse = [
+        pattern.typed
+        for pattern in patterns
+        if (
+            alone
+            if pattern.exclude
+            else hits[pattern] and hits[pattern] <= skipped
         )
+    ]
+    warned = ""
+    if sparse and not flags.ignore_unmatch:
+        warned = f"{SparsePathsError(sparse)}\n"
     lines = (
         "" if flags.quiet else "".join(f"rm '{path}'\n" for path in selected)
     )
-    if not flags.cached:
-        await clear_worktree(
-            vfs,
-            location,
-            selected,
-            lines,
-        )
+    try:
+        if not flags.force:
+            checkable = [
+                path for path in selected if encode_text(path) in state.entries
+            ]
+            walked = await scan(
+                vfs,
+                location,
+                tracked,
+                UNTRACKED_NO,
+                patterns=patterns,
+            )
+            tree = await asyncio.to_thread(head_entries, repo) or {}
+            await refuse_lost_work(
+                vfs,
+                location,
+                tree,
+                state.entries,
+                walked,
+                checkable,
+                flags.cached,
+            )
+        if not flags.cached:
+            await clear_worktree(
+                vfs,
+                location,
+                selected,
+                lines,
+            )
+    except GitError as exc:
+        exc.warned = warned
+        raise
     # Last, because the deletions above can fail: git writes the
     # index only once the working tree is done with, so a refused
     # deletion leaves the entry staged exactly as it stood rather
@@ -348,7 +406,8 @@ async def rm(
     for path in selected:
         state.entries.pop(encode_text(path), None)
         state.conflicts.pop(encode_text(path), None)
-    await write_index(vfs, location.gitdir, state)
-    if flags.quiet:
-        return None, IOResult()
-    return encode_text(lines), IOResult()
+    await write_index(vfs, location, state)
+    return encode_text(lines) or None, IOResult(
+        exit_code=SparsePathsError.exit_code if warned else 0,
+        stderr=encode_text(warned) or None,
+    )

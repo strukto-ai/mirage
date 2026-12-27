@@ -14,13 +14,13 @@
 
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
-import { FileStat, FileType, MountMode } from '../../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { Digest } from '../../../../utils/hash.ts'
 import { toHex } from '../../../../utils/hex.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
-import { unchanged, withFingerprint } from './index_file.ts'
-import type { StagedEntry } from './types.ts'
+import { displaced, unchanged, withFingerprint } from './index_file.ts'
+import type { RepoLocation, StagedEntry } from './types.ts'
 
 const INDEX = '/r/a/.git/index'
 const ENTRY: StagedEntry = { oid: '0'.repeat(40), mode: 0o100644, size: 3 }
@@ -50,6 +50,20 @@ describe('withFingerprint', () => {
       dev: 0x1c236b98,
       ino: 0x703ac08a,
     })
+  })
+})
+
+describe('displaced', () => {
+  const at = PathSpec.fromStrPath('/r')
+  const location: RepoLocation = { gitdir: at, commondir: at, worktree: at, mountRoot: at }
+  it.each([
+    [['d/c', 'd/e/f', 'd.c', 'da'], ['d'], ['d/c', 'd/e/f']],
+    [['d', 'a'], ['d/e/f'], ['d']],
+    [['d', 'd/c'], ['d', 'd/c'], []],
+    [['d/c'], ['d/e'], []],
+    [['a'], ['a', 'd', 'd/c'], ['d']],
+  ])('names the entries of %j above or below the new of %j', (held, staged, taken) => {
+    expect([...displaced(location, new Set(held), staged)]).toEqual(taken)
   })
 })
 

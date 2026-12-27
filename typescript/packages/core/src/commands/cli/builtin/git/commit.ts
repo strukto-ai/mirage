@@ -185,7 +185,8 @@ async function buildCommit(
     return fresh
   }
   ensure('')
-  for (const [path, entry] of [...state.entries].sort(([a], [b]) => compareCodePoints(a, b))) {
+  const recorded = [...stagedEntries(state)].sort(([a], [b]) => compareCodePoints(a, b))
+  for (const [path, entry] of recorded) {
     const cut = path.lastIndexOf('/')
     const dir = cut === -1 ? '' : path.slice(0, cut)
     for (let at = dir; at !== '';) {
@@ -194,7 +195,7 @@ async function buildCommit(
       at = up === -1 ? '' : at.slice(0, up)
     }
     ensure(dir).push({
-      mode: entry.mode.toString(8),
+      mode: entry.mode,
       path: cut === -1 ? path : path.slice(cut + 1),
       oid: entry.oid,
     })
@@ -280,16 +281,15 @@ export async function commit(
   const before = await headEntries(repo)
   const after = stagedEntries(state)
   const same =
-    before !== null &&
-    before.size === after.size &&
+    (before?.size ?? 0) === after.size &&
     [...after].every(([path, entry]) => {
-      const held = before.get(path)
+      const held = before?.get(path)
       return held?.oid === entry.oid && held.mode === entry.mode
     })
   if (same && !fl.asBool('allow_empty')) {
     // Printed on stdout, where the status report it stands in for would
     // have gone, and exits 1.
-    const reportOf = await reportRows(repo, vfs, head, startPoint(fl).virtual)
+    const reportOf = await reportRows(repo, vfs, head, startPoint(fl).virtual, state)
     return [null, new IOResult({ exitCode: 1, rows: reportOf })]
   }
   const parents = before === null ? [] : [await refOid(repo, 'HEAD')]

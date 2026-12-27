@@ -174,6 +174,8 @@ export interface IndexEntry {
   /** The fingerprint the entry keeps (`withFingerprint`); 0 for none. */
   readonly dev?: number
   readonly ino?: number
+  /** `INTENT_TO_ADD` and the other marks of `index_codec`; 0 for none. */
+  readonly marks?: number
   /** 1, 2 or 3 for a conflicted entry; 0 for an ordinary one. */
   readonly stage: number
 }
@@ -186,6 +188,8 @@ export interface StagedEntry {
   /** The fingerprint the entry keeps, as `withFingerprint` sets it; 0 for none. */
   readonly dev?: number
   readonly ino?: number
+  /** `INTENT_TO_ADD` and the other marks of `index_codec`; 0 for none. */
+  readonly marks?: number
 }
 
 /** Whichever of the three merge stages a conflicted path has. */
@@ -238,6 +242,8 @@ export interface StatusEntry {
    * any other path.
    */
   readonly embedded?: string
+  /** Whether the two letters are a conflict code. */
+  readonly unmerged?: boolean
 }
 
 /** What one walk of the working tree found. */
