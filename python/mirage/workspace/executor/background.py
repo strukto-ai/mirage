@@ -49,7 +49,7 @@ from mirage.execution.process.types import ProcessRunner
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
 from mirage.io.errors import LineEnded, PipeClosed
-from mirage.io.pipe import BytePipe, pipe_read_by
+from mirage.io.pipe import BytePipe, pipe_read_by, writes_to
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, UnreadableInput
 from mirage.io.yield_budget import run_first
@@ -192,8 +192,9 @@ async def pump(
     ends with its own status or a broken pipe as bash's writer does;
     output already made (bytes) is steady. What a pipeline passes on (the
     stream of its last pipe) waits as that pipe does, which feeds the one
-    written here meanwhile. A write that fails closes the source too, as
-    TypeScript's ``for await`` does. With ``io``, the stderr the command
+    written here meanwhile. What the source reads as it is pulled knows
+    where it writes (``writes_to``). A write that fails closes the source
+    too, as TypeScript's ``for await`` does. With ``io``, the stderr the command
     writes as its stream is read goes out among the chunks
     (``interleaved``); the rest stays on ``io``.
 
@@ -205,10 +206,30 @@ async def pump(
     """
     if stream is None:
         return
+    own = console.pipe_for(channel)
+    with writes_to(own):
+        await _pull(console, channel, stream, io, own)
+
+
+async def _pull(
+    console: JobConsole,
+    channel: Channel,
+    stream: ByteSource,
+    io: IOResult | None,
+    own: BytePipe | None,
+) -> None:
+    """Pull a command's output into a console (``pump``).
+
+    Args:
+        console (JobConsole): where the output goes.
+        channel (Channel): which stream the bytes belong to.
+        stream (ByteSource): the output to drain.
+        io (IOResult | None): the result whose stderr the stream writes.
+        own (BytePipe | None): the pipe the output goes into, if any.
+    """
     steady = isinstance(stream, bytes) or (
         isinstance(stream, OutputStream) and stream.steady
     )
-    own = console.pipe_for(channel)
     relayed = pipe_read_by(stream)
     if own is not None:
         own.begin_writer(steady, relayed)

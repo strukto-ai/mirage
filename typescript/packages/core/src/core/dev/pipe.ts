@@ -87,6 +87,7 @@ export class DevicePipe {
     if (signal?.aborted === true) throw makeAbortError(signal)
     this.pipe.checkReader()
     if (this.pending.byteLength === 0) {
+      this.pipe.noteReader()
       this.source ??= this.pipe.stream()[Symbol.asyncIterator]()
       // A pull outlives a reader that gives up while it waits: what it
       // brings is left for the next reader, as Python's shielded pull is.

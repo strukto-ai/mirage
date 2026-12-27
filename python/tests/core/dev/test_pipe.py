@@ -5,7 +5,7 @@ import pytest
 
 from mirage.core.dev.pipe import DevicePipe
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import BytePipe
+from mirage.io.pipe import BytePipe, writes_to
 from mirage.types import PathSpec
 
 PATH = PathSpec.from_str_path("/dev/fd/63")
@@ -85,10 +85,11 @@ async def test_a_reader_past_its_own_leaves_the_rest_to_the_next():
     await endpoint.pipe.write(b"b")
     out.run_on(1)
     stream = endpoint.stream(PATH)
-    assert [await anext(stream), await anext(stream)] == [b"a", b"b"]
-    with pytest.raises(PipeClosed):
-        await anext(stream)
-    out.stop_run_on()
+    with writes_to(out):
+        assert [await anext(stream), await anext(stream)] == [b"a", b"b"]
+        with pytest.raises(PipeClosed):
+            await anext(stream)
     await endpoint.pipe.write(b"c")
+    await endpoint.pipe.write(b"d")
     endpoint.pipe.end()
-    assert await endpoint.read(PATH) == b"c"
+    assert await endpoint.read(PATH) == b"cd"

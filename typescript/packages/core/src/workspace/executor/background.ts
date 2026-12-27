@@ -19,7 +19,7 @@ import { type Caller, currentCaller, bindCaller } from '../../context/session_co
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
-import { type BytePipe, pipeReadBy } from '../../io/pipe.ts'
+import { type BytePipe, pipeReadBy, writesTo } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
 import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
@@ -112,9 +112,9 @@ const logger = getLogger('mirage.workspace.executor.background')
  * (`runOn`), so it ends with its own status or a broken pipe as bash's writer
  * does; output already made (bytes) is steady. What a pipeline passes on (the
  * stream of its last pipe) waits as that pipe does, which feeds the one
- * written here meanwhile. With `io`, the stderr the command writes as its
- * stream is read goes out among the chunks (`interleaved`); the rest stays on
- * `io`.
+ * written here meanwhile. What the source reads as it is pulled knows where it
+ * writes (`writesTo`). With `io`, the stderr the command writes as its stream
+ * is read goes out among the chunks (`interleaved`); the rest stays on `io`.
  */
 export async function pump(
   console_: JobConsole,
@@ -123,8 +123,19 @@ export async function pump(
   io: IOResult | null = null,
 ): Promise<void> {
   if (stream === null) return
-  const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
   const own = console_.pipeFor(channel)
+  await writesTo(own, () => pull(console_, channel, stream, io, own))
+}
+
+/** Pull a command's output into a console (`pump`), `own` being the pipe it goes into, if any. Mirrors Python's `_pull`. */
+async function pull(
+  console_: JobConsole,
+  channel: Channel,
+  stream: ByteSource,
+  io: IOResult | null,
+  own: BytePipe | null,
+): Promise<void> {
+  const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
   const relayed = pipeReadBy(stream)
   own?.beginWriter(steady, relayed)
   try {

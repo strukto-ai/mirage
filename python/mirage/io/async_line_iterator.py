@@ -169,6 +169,8 @@ class AsyncLineIterator:
         async with self._pull_lock:
             if self._loaded != seen:
                 return b""
+            if self._pipe is not None:
+                self._pipe.note_reader()
             try:
                 data = await self._source.__anext__()
             finally:

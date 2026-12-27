@@ -1,6 +1,9 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from types import AsyncGeneratorType
 from weakref import WeakKeyDictionary
 
@@ -40,10 +43,8 @@ class BytePipe:
         fed_unsteadily (bool): the writer reads an input that is no pipe
             of a shell line, which may wait on anything.
         shared (bool): commands read here in turn, through something that
-            outlasts each of them and calls ``check_reader`` for them (an
-            ``AsyncLineIterator``, a ``<( )``).
-        ends_reader (bool): the command reading here goes on past its own
-            reader (``run_on``), so what came after that ends it.
+            outlasts each of them and calls ``check_reader`` and
+            ``note_reader`` for them (an ``AsyncLineIterator``, a ``<( )``).
         feeds (BytePipe | None): the pipe the pipeline's stage reading here
             writes.
         read_last (bool): that stage is the pipeline's last.
@@ -74,11 +75,11 @@ class BytePipe:
         self.feeders: list[BytePipe] = []
         self.fed_unsteadily = False
         self.shared = False
-        self.ends_reader = False
         self.feeds: BytePipe | None = None
         self.read_last = False
         self.passed_on = False
         self.onward: BytePipe | None = None
+        self._reader: _Writer | None = None
         self._started = False
         self._paced = 0
         self._begun = 0
@@ -188,8 +189,6 @@ class BytePipe:
             ahead (int): the bytes its reader was handed last, which
                 count as unread.
         """
-        for feeder in self.feeders:
-            feeder.ends_reader = True
         self.run_on_room = self._capacity
         self.take_room(ahead)
 
@@ -210,8 +209,6 @@ class BytePipe:
         """End ``run_on``, leaving what is left of its input to the next
         command."""
         self.run_on_room = None
-        for feeder in self.feeders:
-            feeder.ends_reader = False
 
     def _leave(self) -> None:
         """Note that the reader left: what the commands begun by now write
@@ -248,16 +245,49 @@ class BytePipe:
         return self._later is not None and self._given > self._later
 
     def reader_ends(self) -> bool:
-        """Whether the command reading here goes on past its own reader
-        (``run_on``) and was handed bytes that came after it, so its next
-        write is refused."""
-        return self.ends_reader and self.handed_later()
+        """Whether the command that asks, which reads here, goes on past
+        its own reader (``run_on``) and was handed bytes that came after
+        it, so its next write is refused."""
+        reader = _WRITER.get()
+        pipe = None if reader is None else reader.pipe
+        return (
+            pipe is not None
+            and pipe.run_on_room is not None
+            and self.handed_later()
+        )
 
     def check_reader(self) -> None:
         """End the command that comes back to read here if it has come to
         its end (``reader_ends``) without a write."""
         if self.reader_ends():
             raise PipeClosed()
+
+    def note_reader(self) -> None:
+        """Note the command that takes what comes here next (``writes_to``),
+        which may have to wait for it."""
+        reader = _WRITER.get()
+        if reader is not self._reader:
+            self._reader = reader
+            self._changed.set()
+
+    def _idle(self) -> bool:
+        """Whether whoever reads here waits for more to come."""
+        return self._waiting and not self._chunks
+
+    def _unheard(self) -> bool:
+        """Whether the command reading here writes for nobody: the reader
+        of its pipe, or one further down the line, left."""
+        seen: set[BytePipe] = set()
+        reader = self._reader
+        while reader is not None:
+            pipe = reader.pipe
+            if pipe is None or pipe in seen:
+                return False
+            if pipe.closed_reader:
+                return True
+            seen.add(pipe)
+            reader = pipe._reader
+        return False
 
     def check_remaining(self, remaining: int) -> None:
         """Stop a copy that cannot fit after its reader has left.
@@ -280,8 +310,7 @@ class BytePipe:
         """Whether every reader down the line waits for more to come, or
         left."""
         return all(
-            pipe.closed_reader or (pipe._waiting and not pipe._chunks)
-            for pipe in self._downstream()
+            pipe.closed_reader or pipe._idle() for pipe in self._downstream()
         )
 
     async def readers_first(self) -> None:
@@ -382,13 +411,13 @@ class BytePipe:
 
     async def reader_gone(self) -> None:
         """Wait until nobody waits for a job left to write here: the
-        reader closes, or one further down the line has left and the job
-        was started beside more than one command that wrote. It may never
-        end, nor write, and a single command's reader waits as for any
-        input."""
+        reader closes, or waits for more only to write it for nobody
+        (``_unheard``), and the job was started beside more than one
+        command that wrote. It may never end, nor write, and a single
+        command's reader waits as for any input."""
         while not (
             self._reader_closed
-            or (self._begun_by_then is not None and self._begun > 1)
+            or (self._begun > 1 and self._idle() and self._unheard())
         ):
             self._changed.clear()
             await self._changed.wait()
@@ -408,6 +437,8 @@ class BytePipe:
         self._reading = True
         self._changed.set()
         try:
+            if not self.shared:
+                self.note_reader()
             while not self._reader_closed:
                 if self._chunks:
                     count = len(self._chunks) if joined else 1
@@ -434,6 +465,7 @@ class BytePipe:
                     self._changed.set()
                     if not self.shared:
                         self.check_reader()
+                        self.note_reader()
                 elif self._ended:
                     if self._failure is not None:
                         raise self._failure
@@ -445,6 +477,41 @@ class BytePipe:
                     self._waiting = False
         finally:
             self.release()
+
+
+@dataclass(slots=True, eq=False)
+class _Writer:
+    """A command whose output is pulled into a pipe (``writes_to``).
+
+    Args:
+        pipe (BytePipe | None): the pipe, None once it was pulled for the
+            last time.
+    """
+
+    pipe: BytePipe | None
+
+
+# The command whose output is pulled by what runs now.
+_WRITER: ContextVar[_Writer | None] = ContextVar("mirage_writer", default=None)
+
+
+@contextmanager
+def writes_to(pipe: BytePipe | None) -> Iterator[None]:
+    """Pull a command that writes to ``pipe``, which the pipes it reads
+    meanwhile know it by (``BytePipe.reader_ends``).
+
+    Args:
+        pipe (BytePipe | None): the pipe, None for a command that writes
+            to none, or goes on once nobody reads it (``tee -p``).
+    """
+    writer = None if pipe is None else _Writer(pipe)
+    token = _WRITER.set(writer)
+    try:
+        yield
+    finally:
+        _WRITER.reset(token)
+        if writer is not None:
+            writer.pipe = None
 
 
 # The pipe of a shell line each stage's stream reads, by the stream.

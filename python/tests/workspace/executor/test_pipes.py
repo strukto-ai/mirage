@@ -698,6 +698,11 @@ GONE_FILE = "until [ -e gone ]; do sleep 0.01; done"
 FIRST = f"echo a; echo b; : > go; {GONE}"
 LAST = "echo $BASHPID > last"
 LATE = f"{{ {LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }}"
+# Its `cat` goes on past its reader until the line says it is done.
+PAST = (
+    "{ echo x; echo y; until [ -e done ]; do sleep 0.01; done; } | cat | "
+    f"{{ {LAST}; head -n 1 >/dev/null; }}"
+)
 
 
 @pytest.mark.asyncio
@@ -922,6 +927,11 @@ async def test_a_stage_past_its_reader_ends_at_a_job_s_write(feed, said):
         ("{ FEED; } | sed -u 'w all'", "echo c", "0 141 0 a b c"),
         ("{ FEED; } | rg --line-buffered .", "echo c", "0 1 0"),
         ("{ FEED; } | rg --line-buffered b", ":", "0 0 0"),
+        (
+            "echo z > z; rg --line-buffered -j1 . z - < <(FEED)",
+            "echo c; until [ -e never ]; do sleep 0.01; done",
+            "0 0",
+        ),
     ],
 )
 async def test_a_stage_past_its_reader_answers_a_refused_write(
@@ -954,6 +964,7 @@ async def test_a_stage_past_its_reader_answers_a_refused_write(
         ("grep --line-buffered tick0", "141 141 0"),
         ("rg --line-buffered tick0", "141 1 0"),
         ("sed -u -n -e /tick0/p -e 'w all'", "141 141 0 tick0 tick1"),
+        ("{ grep --line-buffered tick0; }", "141 141 0"),
     ],
 )
 async def test_a_filter_past_its_reader_ends_without_a_match(command, said):
@@ -967,6 +978,99 @@ async def test_a_filter_past_its_reader_ends_without_a_match(command, said):
                 'echo "${PIPESTATUS[*]}" $(head -n 2 all)'
             )
         assert await io.stdout_str() == f"tick0\n{said}\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "feed",
+    [
+        f"echo a; {GONE}; echo b; echo c",
+        f"echo a; echo b; ({GONE}; echo c) &",
+    ],
+    ids=["later", "a job"],
+)
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [
+        ('cat "$1"', "a\nb\nc\n"),
+        ('sort -r "$1"', "c\nb\na\n"),
+        ('wc -l < "$1"', "3\n"),
+        ('tee all < "$1" >/dev/null; cat all', "a\nb\nc\n"),
+        ('while read x; do echo "$x"; done < "$1"', "a\nb\nc\n"),
+        ('mapfile -t lines < "$1"; echo "${lines[*]}"', "a b c\n"),
+    ],
+    ids=["cat", "sort", "wc", "tee", "read", "mapfile"],
+)
+async def test_a_stage_past_its_reader_ends_no_other_command(
+    command, said, feed
+):
+    # It may read the `<( )` too, but another command does.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(
+                f"cd /data; f() {{ {PAST} & {command}; : > done; wait; }}; "
+                f"f <({feed})"
+            )
+        assert (await io.stdout_str(), io.exit_code) == (said, 0)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (f"{{ FEED }} | tee -p all | {LATE}; cat all", "a\nb\nc\n"),
+        (f"tee -p all < <(FEED) | {LATE}; cat all", "a\nb\nc\n"),
+        (
+            '{ FEED } | while read x; do echo "$x" >> all; [ $x = a ] && '
+            f"echo hi; done | {LATE}; cat all",
+            "a\nb\nc\n",
+        ),
+        (
+            f"{{ FEED }} | {{ echo hi; cat > all; }} | {LATE}; cat all",
+            "a\nb\nc\n",
+        ),
+        (
+            f'f() {{ head -n 2 "$1" | {LATE}; cat "$1"; }}; f <(FEED)',
+            "c\n",
+        ),
+    ],
+    ids=["tee", "tee of a substitution", "a loop", "a file", "the next"],
+)
+async def test_a_job_writes_to_who_reads_on_past_a_reader(line, said):
+    # What a command reads is not for its stdout alone, nor its input for
+    # it alone (bash 5.2.37 on debian:stable-slim).
+    feed = f"echo a; echo b; : > go; ({GONE}; echo c) &"
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(f"cd /data; {line.replace('FEED', feed)}")
+        assert await io.stdout_str() == said
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_filter_past_its_reader_ends_when_another_already_did():
+    # Both may read the `<( )`; the first goes on past its reader until the
+    # second one's has left too.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(
+                "cd /data; f() { { { echo x; echo y; until [ -e gone ]; do "
+                "sleep 0.01; done; } | cat | head -n 1 >/dev/null; "
+                ': > over; } & grep --line-buffered k "$1" | '
+                f'{LATE}; echo "${{PIPESTATUS[*]}}"; }}; '
+                f"f <(echo k; echo k; : > go; {GONE}; : > gone; "
+                "until [ -e over ]; do sleep 0.01; done; "
+                "while :; do echo b; sleep 0.01; done)"
+            )
+        assert await io.stdout_str() == "141 0\n"
     finally:
         await ws.close()
 

@@ -1124,7 +1124,10 @@ async def rg_generic(
                     if unpruned is None
                     else partial(holds_files, *unpruned),
                     named,
-                )
+                ),
+                pipe_reader_of(ctx.stdin)
+                if any(is_stdin(p) for p in paths)
+                else None,
             )
         )
         return _owned(pat, (out, io))

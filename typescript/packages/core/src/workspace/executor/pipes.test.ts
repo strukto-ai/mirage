@@ -817,6 +817,10 @@ const GONE_FILE = 'until [ -e gone ]; do sleep 0.01; done'
 const FIRST = `echo a; echo b; : > go; ${GONE}`
 const LAST = 'echo $BASHPID > last'
 const LATE = `{ ${LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }`
+// Its `cat` goes on past its reader until the line says it is done.
+const PAST =
+  '{ echo x; echo y; until [ -e done ]; do sleep 0.01; done; } | cat | ' +
+  `{ ${LAST}; head -n 1 >/dev/null; }`
 
 // Mirrors python's test_a_stage_past_its_reader_ends_as_bash_s_does.
 it.each([
@@ -1000,6 +1004,11 @@ it.each([
   ["{ FEED; } | sed -u 'w all'", 'echo c', '0 141 0 a b c'],
   ['{ FEED; } | rg --line-buffered .', 'echo c', '0 1 0'],
   ['{ FEED; } | rg --line-buffered b', ':', '0 0 0'],
+  [
+    'echo z > z; rg --line-buffered -j1 . z - < <(FEED)',
+    'echo c; until [ -e never ]; do sleep 0.01; done',
+    '0 0',
+  ],
 ])(
   'answers a refused write past its reader: %s',
   async (command, more, said) => {
@@ -1026,6 +1035,7 @@ it.each([
   ['grep --line-buffered tick0', '141 141 0'],
   ['rg --line-buffered tick0', '141 1 0'],
   ["sed -u -n -e /tick0/p -e 'w all'", '141 141 0 tick0 tick1'],
+  ['{ grep --line-buffered tick0; }', '141 141 0'],
 ])(
   'ends a filter past its reader without a match: %s',
   async (command, said) => {
@@ -1043,6 +1053,85 @@ it.each([
   },
   10_000,
 )
+
+const OTHERS: [string, string, string][] = [
+  ['cat', 'cat "$1"', 'a\nb\nc\n'],
+  ['sort', 'sort -r "$1"', 'c\nb\na\n'],
+  ['wc', 'wc -l < "$1"', '3\n'],
+  ['tee', 'tee all < "$1" >/dev/null; cat all', 'a\nb\nc\n'],
+  ['read', 'while read x; do echo "$x"; done < "$1"', 'a\nb\nc\n'],
+  ['mapfile', 'mapfile -t lines < "$1"; echo "${lines[*]}"', 'a b c\n'],
+]
+
+// Mirrors python's test_a_stage_past_its_reader_ends_no_other_command.
+it.each(
+  OTHERS.flatMap(([name, command, said]): [string, string, string, string][] => [
+    [`${name}, later`, command, said, `echo a; ${GONE}; echo b; echo c`],
+    [`${name}, a job`, command, said, `echo a; echo b; (${GONE}; echo c) &`],
+  ]),
+)(
+  'ends no other command with a stage past its reader: %s',
+  async (_name, command, said, feed) => {
+    // It may read the `<( )` too, but another command does.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(
+        `cd /data; f() { ${PAST} & ${command}; : > done; wait; }; f <(${feed})`,
+      )
+      expect([io.stdoutText, io.exitCode]).toEqual([said, 0])
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_job_writes_to_who_reads_on_past_a_reader.
+it.each([
+  ['tee', `{ FEED } | tee -p all | ${LATE}; cat all`, 'a\nb\nc\n'],
+  ['tee of a substitution', `tee -p all < <(FEED) | ${LATE}; cat all`, 'a\nb\nc\n'],
+  [
+    'a loop',
+    '{ FEED } | while read x; do echo "$x" >> all; [ $x = a ] && echo hi; done | ' +
+      `${LATE}; cat all`,
+    'a\nb\nc\n',
+  ],
+  ['a file', `{ FEED } | { echo hi; cat > all; } | ${LATE}; cat all`, 'a\nb\nc\n'],
+  ['the next', `f() { head -n 2 "$1" | ${LATE}; cat "$1"; }; f <(FEED)`, 'c\n'],
+])(
+  'hands what a job writes to who reads on past a reader: %s',
+  async (_name, line, said) => {
+    // What a command reads is not for its stdout alone, nor its input for it
+    // alone (bash 5.2.37 on debian:stable-slim).
+    const feed = `echo a; echo b; : > go; (${GONE}; echo c) &`
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`cd /data; ${line.replace('FEED', () => feed)}`)
+      expect(io.stdoutText).toBe(said)
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_filter_past_its_reader_ends_when_another_already_did.
+it('ends a filter past its reader when another already did', async () => {
+  // Both may read the `<( )`; the first goes on past its reader until the
+  // second one's has left too.
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      'cd /data; f() { { { echo x; echo y; until [ -e gone ]; do sleep 0.01; done; } | cat | ' +
+        'head -n 1 >/dev/null; : > over; } & grep --line-buffered k "$1" | ' +
+        `${LATE}; echo "\${PIPESTATUS[*]}"; }; f <(echo k; echo k; : > go; ${GONE}; : > gone; ` +
+        'until [ -e over ]; do sleep 0.01; done; while :; do echo b; sleep 0.01; done)',
+    )
+    expect(io.stdoutText).toBe('141 0\n')
+  } finally {
+    await ws.close()
+  }
+}, 10_000)
 
 // Mirrors python's test_a_writer_running_a_second_command_runs_on_no_more.
 it('runs a writer on no more once it runs a second command', async () => {
