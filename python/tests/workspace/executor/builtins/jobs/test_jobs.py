@@ -104,6 +104,11 @@ async def test_jobs_reaps_the_completed_entries_it_reported():
             "[1]-  Running                 sleep 100 &\n"
             "[2]+  Done                    sleep 1\n",
         ),
+        (
+            "sleep 100 & sleep 1 & sleep 2",
+            'f() { cat "$1"; }; echo "$(jobs %2; f <(sleep 1; jobs) | cat)"',
+            f"[2]+  Done                    sleep 1\n{RUNNING}",
+        ),
     ],
 )
 def test_a_child_shell_marks_what_it_lists_for_itself(started, line, said):

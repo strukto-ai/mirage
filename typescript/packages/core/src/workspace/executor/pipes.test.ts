@@ -541,9 +541,9 @@ const OWN = '[1]+  Running                 sleep 1 &\n'
 // Each line comes after `sleep 100 &` on a line of its own, and before `jobs`
 // on another. bash forks a stage with none of its shell's jobs, so nothing it
 // runs waits for them or reaches them. A stage that is one command still lists
-// them while its words expand, and as it runs when it is `jobs`. The last stage
-// under `lastpipe` is the shell itself. Mirrors Python's
-// test_a_stage_knows_only_the_jobs_it_started.
+// them while its words expand, a `<( )` among them for as long as it runs, and
+// as it runs when it is `jobs`. The last stage under `lastpipe` is the shell
+// itself. Mirrors Python's test_a_stage_knows_only_the_jobs_it_started.
 it.each([
   ['{ sleep 1 & wait; jobs; echo x; } | cat', 'x\n' + RUNNING],
   ['f() { sleep 1 & wait; jobs; echo x; }; f | cat', 'x\n' + RUNNING],
@@ -561,6 +561,9 @@ it.each([
   ['jobs -n | cat; jobs -n', RUNNING.repeat(3)],
   ['echo "$(jobs)" | cat; cat <<< "$(jobs)" | cat', RUNNING.repeat(3)],
   ['f() { echo "$1"; jobs; }; f "$(jobs)" | cat', RUNNING.repeat(2)],
+  ['f() { cat "$1"; }; f <(sleep 1; jobs) | cat', RUNNING.repeat(2)],
+  ['f() { sleep 1 & cat "$1"; }; f <(sleep 2; jobs) | cat', RUNNING.repeat(2)],
+  ['eval cat <(sleep 1; jobs) | cat', RUNNING.repeat(2)],
   ['f() { :; }; : | f > "/x$(jobs | wc -l)" | cat; echo /x*', '/x0\n' + RUNNING],
   ['for x in "<$(jobs)>"; do echo "$x"; done | cat', '<>\n' + RUNNING],
   ['shopt -s lastpipe; true | { wait; echo x; }', 'x\n'],
