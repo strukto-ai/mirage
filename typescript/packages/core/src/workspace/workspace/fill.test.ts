@@ -2913,7 +2913,7 @@ it('an approval names the definition as it is once the question before it was an
   }
 })
 
-it('a CLI that a fetch uncovers reads nothing the policy pass did not admit', async () => {
+it('a CLI that a fetch uncovers gets its value', async () => {
   const { calls, fetch } = countingSource({ A: '1', CLI_ROOT: 'r0' })
   const held: { session?: SessionState } = {}
   registerSecrets('fake-uncovered', FakeConfig, (config, ref) => {
@@ -2925,11 +2925,12 @@ it('a CLI that a fetch uncovers reads nothing the policy pass did not admit', as
     CLI_ROOT: { from: 'fake-uncovered', ref: 'root' },
   })
   try {
-    ws.registerCli('probe', probeCli())
+    await installProbe(ws)
     await ws.shell('probe() { :; }')
     held.session = ws.getSession(ws.defaultSessionId)
-    await ws.shell('echo "$A"; probe')
-    expect(calls).toEqual(['a'])
+    const io = await ws.shell('echo "$A"; probe')
+    expect(stdoutStr(io)).toBe('1\nr0\n')
+    expect(calls).toEqual(['a', 'root'])
   } finally {
     await ws.close()
   }
@@ -3070,7 +3071,7 @@ const replaceProbe: Act = async (ws) => {
   await ws.unregisterCli('probe')
   const spec = new CommandSpec({
     name: 'probe',
-    arguments: [new Argument('--other', { env: 'OTHER_ROOT' })],
+    arguments: [new Argument('--token', { env: 'OTHER_ROOT' })],
   })
   ws.registerCli('probe', new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } }))
 }
@@ -3121,13 +3122,18 @@ it.each<[string, string | null, string, Act, boolean]>([
   }
 })
 
-// The refusal of printenv has the line planned again. The host uninstalls the CLI
-// at each turn, those of the second plan too.
-// The host answers the question after it has put another CLI in the first one's
-// place. The policies judge that one too, on the same approval.
-it('a CLI replaced while its line is asked about gets its value', async () => {
+// The host puts another CLI in the first one's place before it answers the
+// question, or while the first one's value is fetched. The policies judge that
+// one too, on the same approval.
+it.each<[string, string[]]>([
+  ['ask', ['ask', 'other']],
+  ['root', ['ask', 'root', 'other']],
+])('a CLI replaced while its line waits gets its value: %s', async (wait, waits) => {
   const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
-  registerSecrets('fake-asked', FakeConfig, fetch)
+  registerSecrets('fake-asked', FakeConfig, async (config, ref) => {
+    if (ref === wait) await replaceProbe(ws)
+    return fetch(config, ref)
+  })
   const ws = makeWs(
     {
       CLI_ROOT: { from: 'fake-asked', ref: 'root' },
@@ -3136,21 +3142,23 @@ it('a CLI replaced while its line is asked about gets its value', async () => {
     SessionProfile({ commands: { probe: { decision: 'ask', reason: 'probe needs sign-off' } } }),
     async (record) => {
       calls.push('ask')
-      await replaceProbe(ws)
+      if (wait === 'ask') await replaceProbe(ws)
       return { ...record, outcome: Outcome.ALLOW }
     },
   )
   try {
     ws.registerCli('probe', probeCli())
     const io = await ws.shell('probe')
-    expect(io.exitCode).toBe(0)
-    expect(calls).toEqual(['ask', 'other'])
+    expect(stdoutStr(io)).toBe('o0\n')
+    expect(calls).toEqual(waits)
     expect(ws.decisions.pending()).toEqual([])
   } finally {
     await ws.close()
   }
 })
 
+// The refusal of printenv has the line planned again. The host uninstalls the CLI
+// at each turn, those of the second plan too.
 it('a source is never asked for a CLI that is gone', async () => {
   let gone = false
   const asked: boolean[] = []
@@ -3190,10 +3198,19 @@ it('a source is never asked for a CLI that is gone', async () => {
 // The host puts another CLI in the first one's place, at each turn. Between the
 // body's two statements, the search meets both. The body is planned and never
 // run: a CLI that runs cannot be uninstalled before it ends.
-it('a fetch never reads for two CLIs of one name', async () => {
-  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
-  registerSecrets('fake-two', FakeConfig, fetch)
+it('a fetch reads for the CLI in place', async () => {
+  let replaced = false
+  const seen = new Set<string>()
+  registerSecrets('fake-two', FakeConfig, (_config, ref) => {
+    seen.add(`${ref} ${replaced ? 'after' : 'before'}`)
+    return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
+  })
+  const replace: Act = async (ws) => {
+    await replaceProbe(ws)
+    replaced = true
+  }
   const turnsReplacedAt = async (at: number): Promise<number> => {
+    replaced = false
     const ws = makeWs({
       CLI_ROOT: { from: 'fake-two', ref: 'root' },
       OTHER_ROOT: { from: 'fake-two', ref: 'other' },
@@ -3201,18 +3218,12 @@ it('a fetch never reads for two CLIs of one name', async () => {
     try {
       await installProbe(ws)
       ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
-      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replaceProbe]]))
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]))
     } finally {
       await ws.close()
     }
   }
-  const seen = new Set<string>()
   const alone = await turnsReplacedAt(0)
-  for (let at = 1; at <= alone; at++) {
-    calls.length = 0
-    await turnsReplacedAt(at)
-    expect(calls.length, String(at)).toBeLessThanOrEqual(1)
-    for (const ref of calls) seen.add(ref)
-  }
-  expect([...seen].sort()).toEqual(['other', 'root'])
+  for (let at = 1; at <= alone; at++) await turnsReplacedAt(at)
+  expect([...seen].sort()).toEqual(['other after', 'root before'])
 })

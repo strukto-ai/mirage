@@ -2871,7 +2871,7 @@ async def test_an_approval_names_the_definition_as_it_is_when_asked():
 
 
 @pytest.mark.asyncio
-async def test_a_cli_a_fetch_uncovers_reads_nothing_the_pass_did_not_admit():
+async def test_a_cli_a_fetch_uncovers_gets_its_value():
     calls, source = counting_source({"A": "1", "CLI_ROOT": "r0"})
     session: SessionState | None = None
 
@@ -2888,11 +2888,12 @@ async def test_a_cli_a_fetch_uncovers_reads_nothing_the_pass_did_not_admit():
         }
     )
     try:
-        ws.register_cli("probe", _probe_cli())
+        _install_probe(ws)
         await ws.shell("probe() { :; }")
         session = ws.get_session(ws.default_session_id)
-        await ws.shell('echo "$A"; probe')
-        assert calls == ["a"]
+        io = await ws.shell('echo "$A"; probe')
+        assert (await io.stdout_str()) == "1\nr0\n"
+        assert calls == ["a", "root"]
     finally:
         await ws.close()
 
@@ -3288,7 +3289,7 @@ async def _reinstall_probe(ws: Workspace) -> None:
 async def _replace_probe(ws: Workspace) -> None:
     await ws.unregister_cli("probe")
     spec = CommandSpec(
-        name="probe", arguments=[Argument("--other", env="OTHER_ROOT")]
+        name="probe", arguments=[Argument("--token", env="OTHER_ROOT")]
     )
     ws.register_cli(
         "probe", CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)})
@@ -3382,15 +3383,27 @@ async def test_a_cli_replaced_during_the_plan_is_never_fetched_for(
 
 
 @pytest.mark.asyncio
-async def test_a_cli_replaced_while_its_line_is_asked_about_gets_its_value():
-    # The host answers the question after it has put another CLI in the first
-    # one's place. The policies judge that one too, on the same approval.
-    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+@pytest.mark.parametrize(
+    ("wait", "waits"),
+    [("ask", ["ask", "other"]), ("root", ["ask", "root", "other"])],
+)
+async def test_a_cli_replaced_while_its_line_waits_gets_its_value(wait, waits):
+    # The host puts another CLI in the first one's place before it answers the
+    # question, or while the first one's value is fetched. The policies judge
+    # that one too, on the same approval.
+    calls, source = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+
+    async def fetch(config: Any, ref: str) -> ResolvedSecret:
+        if ref == wait:
+            await _replace_probe(ws)
+        return await source(config, ref)
+
     register_secrets("fake", FakeConfig, fetch)
 
     async def approve(record: Decision) -> Decision:
         calls.append("ask")
-        await _replace_probe(ws)
+        if wait == "ask":
+            await _replace_probe(ws)
         return dataclasses.replace(record, outcome=Outcome.ALLOW)
 
     ws = _asking_ws(
@@ -3404,8 +3417,8 @@ async def test_a_cli_replaced_while_its_line_is_asked_about_gets_its_value():
     try:
         ws.register_cli("probe", _probe_cli())
         io = await ws.shell("probe")
-        assert io.exit_code == 0
-        assert calls == ["ask", "other"]
+        assert (await io.stdout_str()) == "o0\n"
+        assert calls == waits
         assert ws.decisions.pending() == ()
     finally:
         await ws.close()
@@ -3458,15 +3471,27 @@ async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_fetch_never_reads_for_two_clis_of_one_name(monkeypatch):
+async def test_a_fetch_reads_for_the_cli_in_place(monkeypatch):
     # The host puts another CLI in the first one's place, at each turn. Between
     # the body's two statements, the search meets both. The body is planned and
     # never run: a CLI that runs cannot be uninstalled before it ends.
-    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
-    register_secrets("fake", FakeConfig, fetch)
+    replaced = False
     seen = set()
 
+    async def fetch(config: Any, ref: str) -> ResolvedSecret:
+        seen.add((ref, replaced))
+        return ResolvedSecret(fields={"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+
+    async def replace(ws: Workspace) -> None:
+        nonlocal replaced
+        await _replace_probe(ws)
+        replaced = True
+
+    register_secrets("fake", FakeConfig, fetch)
+
     async def turns_replaced_at(at: int) -> int:
+        nonlocal replaced
+        replaced = False
         ws = _ws(
             {
                 "CLI_ROOT": {"from": "fake", "ref": "root"},
@@ -3478,14 +3503,11 @@ async def test_a_fetch_never_reads_for_two_clis_of_one_name(monkeypatch):
             session = ws.get_session(ws.default_session_id)
             session.functions["f"] = "f() { probe; probe; }"
             return await _run_acting(
-                monkeypatch, ws, "[ -n '' ] && f", {at: _replace_probe}
+                monkeypatch, ws, "[ -n '' ] && f", {at: replace}
             )
         finally:
             await ws.close()
 
     for at in range(1, await turns_replaced_at(0) + 1):
-        calls.clear()
         await turns_replaced_at(at)
-        assert len(calls) <= 1, at
-        seen.update(calls)
-    assert seen == {"root", "other"}
+    assert seen == {("root", False), ("other", True)}

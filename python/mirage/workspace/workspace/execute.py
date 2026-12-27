@@ -154,7 +154,6 @@ from mirage.workspace.workspace.failure import (
     placement_refused,
 )
 from mirage.workspace.workspace.fill import (
-    CliReads,
     cli_reads,
     fill_env,
     fill_names,
@@ -998,19 +997,18 @@ async def _unreadable_line(
     return unreadable
 
 
-class _Readers(NamedTuple):
-    """What reads variables on a line. The policy pass admits these, so a
-    plan made after a fetch reads for the same ones.
+class _Plan(NamedTuple):
+    """What one plan of a line found.
 
     Attributes:
-        nodes: the walked nodes.
-        guest: whether a guest runtime reads for one of them.
-        clis: the installed CLIs they run, and what those read.
+        nodes: the nodes it read.
+        installs: the installed CLIs they run that read the env, by name.
+        names: the managed names to fetch.
     """
 
     nodes: Sequence[TSNodeLike]
-    guest: bool
-    clis: CliReads
+    installs: Mapping[str, CLIInstall]
+    names: frozenset[str]
 
 
 async def _fill_managed(
@@ -1047,34 +1045,28 @@ async def _fill_managed(
     budget = YieldBudget()
     as_program = is_program_invocation(effective_session)
 
-    async def readers_of(
-        session: SessionState, nodes: Sequence[TSNodeLike]
-    ) -> _Readers:
-        return _Readers(
-            nodes,
-            await guest_bound(nodes, decision, budget),
-            await cli_reads(nodes, session, ws.registry, as_program, budget),
+    async def plan(given: Sequence[TSNodeLike] | None = None) -> _Plan:
+        # For ``given``, or for all that the line walks to, in one state
+        # of the session.
+        session = planning_session(effective_session)
+        nodes = given or await line_nodes(ast, session, budget)
+        guest = await guest_bound(nodes, decision, budget)
+        clis = await cli_reads(nodes, session, ws.registry, as_program, budget)
+        names = await fill_names(
+            session, nodes, budget, whole=guest, cli_env_names=clis.names
         )
+        return _Plan(nodes, clis.installs, names)
 
-    async def names_of(
-        session: SessionState, readers: _Readers
-    ) -> frozenset[str]:
-        return await fill_names(
-            session,
-            readers.nodes,
-            budget,
-            whole=readers.guest,
-            cli_env_names=readers.clis.names,
-        )
-
-    session = planning_session(effective_session)
-    readers = await readers_of(session, await line_nodes(ast, session, budget))
-    names = await names_of(session, readers)
-    # Judged again after each plan, until the policies have admitted all that
-    # the last one reads for and no CLI of it was replaced while they did.
-    while names:
+    planned = await plan()
+    # A fetch goes out only right after a policy pass that refused no node
+    # of the plan, with each CLI it found still in place. A new plan
+    # follows either way: the pass can drop a node, the host can replace a
+    # CLI while it is asked or a fetch is out, and a fetched value can name
+    # another managed variable (the arithmetic chase recurses through
+    # values). Names are pending ones only, so the loop settles.
+    while planned.names:
         served = await unrefused_nodes(
-            readers.nodes,
+            planned.nodes,
             effective_session,
             ws.registry,
             ws.namespace,
@@ -1085,39 +1077,25 @@ async def _fill_managed(
         )
         if not served:
             return
-        settled = still_run(
-            readers.clis.installs, effective_session, ws.registry, as_program
-        )
-        if settled and len(served) == len(readers.nodes):
-            break
-        session = planning_session(effective_session)
-        readers = await readers_of(session, served)
-        names = await names_of(session, readers)
-    # A fetched value can name another managed variable
-    # (the arithmetic chase recurses through values), and
-    # what a value spells is unknowable before its fetch,
-    # so the plan reruns for the same admitted readers until
-    # it reaches nothing new. fill_names returns pending
-    # names only, so every pass fetches names the last one
-    # could not see and the loop settles.
-    while names:
-        # Built here, not above the plan: the declarations
-        # are read only once an admitted node actually
-        # wants a value, so a line the per-command gate
-        # refuses never reaches a bootstrap source either.
-        # An unknown source name already fails at
-        # construction; what is left for this to discover
-        # is an unreadable dotenv or a config the source
-        # refuses, which is the same treatment an
-        # unreachable store gets. Memoized, so the loop's
-        # later passes cost one await.
-        sources = await ws.secret_sources()
-        await run_with_network(
-            ws.registry.network,
-            fill_env(effective_session, names, sources),
-        )
-        session = planning_session(effective_session)
-        names = await names_of(session, readers)
+        if len(served) == len(planned.nodes) and still_run(
+            planned.installs, effective_session, ws.registry, as_program
+        ):
+            # Built here, not above the plan: the declarations
+            # are read only once an admitted node actually
+            # wants a value, so a line the per-command gate
+            # refuses never reaches a bootstrap source either.
+            # An unknown source name already fails at
+            # construction; what is left for this to discover
+            # is an unreadable dotenv or a config the source
+            # refuses, which is the same treatment an
+            # unreachable store gets. Memoized, so the loop's
+            # later passes cost one await.
+            sources = await ws.secret_sources()
+            await run_with_network(
+                ws.registry.network,
+                fill_env(effective_session, planned.names, sources),
+            )
+        planned = await plan(served)
 
 
 async def _run_on_line_runtime(

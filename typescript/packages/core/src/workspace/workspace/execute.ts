@@ -1364,15 +1364,13 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
- * What reads variables on a line: the walked nodes, whether a guest runtime
- * reads for one of them, and the installed CLIs they run. The policy pass
- * admits these, so a plan made after a fetch reads for the same ones. Mirrors
- * Python's `_Readers`.
+ * What one plan of a line found: the nodes it read, the installed CLIs they run
+ * that read the env, and the managed names to fetch. Mirrors Python's `_Plan`.
  */
-interface Readers {
+interface Plan {
   readonly nodes: TSNodeLike[]
-  readonly guest: boolean
-  readonly clis: CliReads
+  readonly installs: CliReads['installs']
+  readonly names: ReadonlySet<string>
 }
 
 /**
@@ -1402,83 +1400,71 @@ async function fillManaged(
 ): Promise<ExecuteResult | null> {
   const budget = new YieldBudget(killed)
   const asProgram = isProgramInvocation(effectiveSession)
-  const readersOf = async (session: SessionState, nodes: TSNodeLike[]): Promise<Readers> => ({
-    nodes,
-    guest: await guestBound(nodes, decision, budget),
-    clis: await cliReads(nodes, session, env.registry, asProgram, budget),
-  })
-  // The readers `find` answers and the managed names they read, both found in
-  // one state of the session.
-  const plan = async (
-    find: (session: SessionState) => Readers | Promise<Readers>,
-  ): Promise<[Readers, ReadonlySet<string>]> => {
+  // Plan for `given`, or for all that the line walks to, in one state of the
+  // session. The walk carries stored function bodies and alias expansions too,
+  // so a body invoked by bare name still fills what it reads. A whole-line
+  // program may read any name, so it is not walked.
+  const plan = async (given?: TSNodeLike[]): Promise<Plan> => {
     const session = planningSession(effectiveSession)
     try {
-      const readers = await find(session)
-      const { nodes, guest, clis } = readers
-      return [readers, await fillNames(session, nodes, guest, clis.names, budget)]
+      if (wholeLine) {
+        const names = await fillNames(session, [rootNode], true, new Set(), budget)
+        return { nodes: [rootNode], installs: new Map(), names }
+      }
+      const nodes = given ?? (await lineNodes(rootNode, session, budget))
+      const guest = await guestBound(nodes, decision, budget)
+      const clis = await cliReads(nodes, session, env.registry, asProgram, budget)
+      const names = await fillNames(session, nodes, guest, clis.names, budget)
+      return { nodes, installs: clis.installs, names }
     } finally {
       session.vars.shell.close()
     }
   }
   try {
-    // A whole-line program may read any name, so the walk is not consulted. The
-    // walk carries stored function bodies and alias expansions too, so a body
-    // invoked by bare name still fills what it reads.
-    let [readers, names] = await plan(async (session) =>
-      wholeLine
-        ? {
-            nodes: [rootNode],
-            guest: true,
-            clis: { installs: new Map(), names: new Set() },
-          }
-        : readersOf(session, await lineNodes(rootNode, session, budget)),
-    )
-    // Judged again after each plan, until the policies have admitted all that
-    // the last one reads for and no CLI of it was replaced while they did.
-    while (names.size > 0 && !wholeLine) {
-      const { nodes, clis } = readers
-      const served = await unrefusedNodes(
-        nodes,
-        effectiveSession,
-        env.registry,
-        env.namespace,
-        handed,
-        reparse,
-        budget,
-        asProgram,
-        killed,
-      )
+    let planned = await plan()
+    // A fetch goes out only right after a policy pass that refused no node of
+    // the plan, with each CLI it found still in place. A new plan follows either
+    // way: the pass can drop a node, the host can replace a CLI while it is
+    // asked or a fetch is out, and a fetched value can name another managed
+    // variable (the arithmetic chase recurses through values). Names are pending
+    // ones only, so the loop settles.
+    while (planned.names.size > 0) {
+      const { nodes, installs, names } = planned
+      const served = wholeLine
+        ? nodes
+        : await unrefusedNodes(
+            nodes,
+            effectiveSession,
+            env.registry,
+            env.namespace,
+            handed,
+            reparse,
+            budget,
+            asProgram,
+            killed,
+          )
       if (served.length === 0) return null
-      const settled = stillRun(clis.installs, effectiveSession, env.registry, asProgram)
-      if (settled && served.length === nodes.length) break
-      ;[readers, names] = await plan((session) => readersOf(session, served))
-    }
-    // A fetched value can name another managed variable (the
-    // arithmetic chase recurses through values), and what a value
-    // spells is unknowable before its fetch, so the plan reruns
-    // for the same admitted readers until it reaches nothing new.
-    // fillNames returns pending names only, so every pass fetches
-    // names the last one could not see and the loop settles.
-    const admitted = readers
-    while (names.size > 0) {
-      // Built here, not above the plan: the declarations are read
-      // only once an admitted node actually wants a value, so a line
-      // the per-command gate refuses never reaches a bootstrap
-      // source either. An unknown source name already fails at
-      // construction; what is left for this to discover is an
-      // unreadable dotenv or a config the source refuses, which is
-      // the same treatment an unreachable store gets. Memoized, so
-      // the loop's later passes cost one await.
-      // Both run under the workspace's network, as the line does. The
-      // plan's own turns do not: in a browser a rule in force there
-      // would hold for every other workspace's requests too.
-      const wanted = names
-      await runWithNetwork(env.registry.network, async () => {
-        const sources = await abortable(env.secretSources(), killed)
-        await fillEnv(effectiveSession, wanted, sources, killed)
-      })
-      ;[, names] = await plan(() => admitted)
+      if (
+        served.length === nodes.length &&
+        stillRun(installs, effectiveSession, env.registry, asProgram)
+      ) {
+        // Built here, not above the plan: the declarations are read
+        // only once an admitted node actually wants a value, so a line
+        // the per-command gate refuses never reaches a bootstrap
+        // source either. An unknown source name already fails at
+        // construction; what is left for this to discover is an
+        // unreadable dotenv or a config the source refuses, which is
+        // the same treatment an unreachable store gets. Memoized, so
+        // the loop's later passes cost one await.
+        // Both run under the workspace's network, as the line does. The
+        // plan's own turns do not: in a browser a rule in force there
+        // would hold for every other workspace's requests too.
+        await runWithNetwork(env.registry.network, async () => {
+          const sources = await abortable(env.secretSources(), killed)
+          await fillEnv(effectiveSession, names, sources, killed)
+        })
+      }
+      planned = await plan(served)
     }
     return null
   } catch (err) {
