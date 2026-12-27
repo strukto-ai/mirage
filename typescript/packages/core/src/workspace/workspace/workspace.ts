@@ -3193,9 +3193,15 @@ export class Workspace {
   }
 
   private runShell(command: string, options: ExecuteOptions): Promise<ExecuteResult> {
-    return this.runTopLevel(options.sessionId, options.signal, (signal) =>
-      this.executeInternal(command, { ...options, signal }),
-    )
+    const run = () =>
+      this.runTopLevel(options.sessionId, options.signal, (signal) =>
+        this.executeInternal(command, { ...options, signal }),
+      )
+    // A Code Mode cell can outlive the call that started it. On a host without
+    // task isolation, keep its command and output private until the line settles.
+    if (!asyncContextIsolatesTasks && options.lineHandle?.codeControl !== undefined)
+      return Promise.resolve(privateScope.active.run(this.observer, run))
+    return run()
   }
 
   /** @internal Admit and track a shell line or a direct MCP call until it settles. */

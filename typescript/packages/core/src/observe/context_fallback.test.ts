@@ -15,6 +15,7 @@
 import { trace, type Attributes, type SpanOptions, type Tracer } from '@opentelemetry/api'
 import { describe, expect, it, vi } from 'vitest'
 import { currentCaller, bindCaller } from '../context/session_context.ts'
+import { MontyRuntime } from '../runtime/python/monty/index.ts'
 import { Tool } from '../tools/base.ts'
 import { MountMode } from '../types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -68,26 +69,31 @@ describe('revision pins on the fallback storage', () => {
   })
 })
 
+function captureSpans(): Attributes[] {
+  const spans: Attributes[] = []
+  const tracer = {
+    startSpan(name: string, options: SpanOptions = {}) {
+      const attributes: Attributes = { name, ...options.attributes }
+      spans.push(attributes)
+      const span = trace.wrapSpanContext({
+        traceId: 'a'.repeat(32),
+        spanId: String(spans.length).padStart(16, '0'),
+        traceFlags: 1,
+      })
+      span.setAttribute = (key, value) => {
+        attributes[key] = value
+        return span
+      }
+      return span
+    },
+  } as Tracer
+  trace.setGlobalTracerProvider({ getTracer: () => tracer })
+  return spans
+}
+
 describe('recording on the fallback storage', () => {
   it('keeps each workspace’s private calls guarded until they settle', async () => {
-    const spans: Attributes[] = []
-    const tracer = {
-      startSpan(name: string, options: SpanOptions = {}) {
-        const attributes: Attributes = { name, ...options.attributes }
-        spans.push(attributes)
-        const span = trace.wrapSpanContext({
-          traceId: 'a'.repeat(32),
-          spanId: String(spans.length).padStart(16, '0'),
-          traceFlags: 1,
-        })
-        span.setAttribute = (key, value) => {
-          attributes[key] = value
-          return span
-        }
-        return span
-      },
-    } as Tracer
-    trace.setGlobalTracerProvider({ getTracer: () => tracer })
+    const spans = captureSpans()
     const options = { mode: MountMode.EXEC, sessionId: 'same', workspaceId: 'same' }
     const a = new Workspace({ '/': new RAMVFS() }, options)
     const b = new Workspace({ '/': new RAMVFS() }, options)
@@ -141,6 +147,44 @@ describe('recording on the fallback storage', () => {
       releaseA()
       releaseB()
       await Promise.all([a.close(), b.close()])
+      trace.disable()
+    }
+  })
+
+  it('keeps a Code Mode shell private when it starts after the first yield', async () => {
+    const spans = captureSpans()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: [new MontyRuntime()],
+      },
+    )
+    const [start, release] = gate()
+    const [done, finish] = gate()
+    const shell = ws.codeShell.bind(ws)
+    vi.spyOn(ws, 'codeShell').mockImplementationOnce(async (...args) => {
+      await start
+      const execution = await shell(...args)
+      execution.onSettled(finish)
+      return execution
+    })
+    try {
+      const first = await ws.tools.codeExecute('monty', "print('private-source')", {
+        yieldTimeMs: 0,
+      })
+      if (!first.cellId) throw new Error('missing cell')
+      release()
+      await done
+      const last = await ws.tools.codeWait(first.cellId)
+      expect(last.content[0]?.text).toContain('private-source')
+      expect(spans).toContainEqual(expect.objectContaining({ name: 'shell' }))
+      expect(JSON.stringify(spans)).not.toContain('private-source')
+      await ws.shell('echo visible')
+      expect(spans).toContainEqual(expect.objectContaining({ 'mirage.command': 'echo visible' }))
+    } finally {
+      release()
+      await ws.close()
       trace.disable()
     }
   })
