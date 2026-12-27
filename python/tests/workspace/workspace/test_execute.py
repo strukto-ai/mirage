@@ -1306,7 +1306,7 @@ async def test_a_jobs_output_waits_for_a_line_its_policies_judge():
     ws = _judged_ws(judge)
     try:
         # The job prints while the policy answers for the line it started in.
-        line = f"({_ONCE_PRINTED}; echo secret; echo oops >&2) & echo hi"
+        line = f"({_ONCE_PRINTED}; echo oops >&2; echo secret) & echo hi"
         running = asyncio.create_task(_answered(ws, line))
         while not (deciding.is_set() or running.done()):
             await asyncio.sleep(0)

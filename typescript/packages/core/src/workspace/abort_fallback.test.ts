@@ -27,7 +27,7 @@ import {
   setCurrentEvaluation,
 } from '../context/session_context.ts'
 import { EvaluationContext } from './evaluation.ts'
-import { MountMode, PathSpec } from '../types.ts'
+import { Limit, MountMode, PathSpec } from '../types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from './workspace/workspace.ts'
 
@@ -270,6 +270,42 @@ describe('a job on the fallback storage', () => {
       expect(new TextDecoder().decode(io.stdout)).toBe('present:0\n')
     } finally {
       await ws.close()
+    }
+  })
+})
+
+describe('a line its policies judge on the fallback storage', () => {
+  it.each([
+    ['echo secret; kill $$', 143],
+    ['echo secret; sleep 99', 124],
+  ])('is judged when it is stopped: %s', async (line, status) => {
+    for (const refuses of [false, true]) {
+      const heard: [number, string][] = []
+      const ws = new Workspace(
+        { '/data': new RAMVFS() },
+        {
+          mode: MountMode.WRITE,
+          commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
+          policies: [
+            {
+              async postExecute(ctx) {
+                const words = new TextDecoder().decode(await ctx.vfs?.read('/data/words'))
+                const output = new TextDecoder().decode(ctx.output)
+                heard.push([ctx.exitCode, output])
+                return refuses && output === words ? { kind: 'deny', reason: 'no' } : null
+              },
+            },
+          ],
+        },
+      )
+      try {
+        await ws.vfs.write('/data/words', new TextEncoder().encode('secret\n'))
+        const io = await ws.shell(line)
+        expect(heard).toEqual([[status, 'secret\n']])
+        expect([io.exitCode, io.stdoutText]).toEqual(refuses ? [126, ''] : [status, 'secret\n'])
+      } finally {
+        await ws.close()
+      }
     }
   })
 })

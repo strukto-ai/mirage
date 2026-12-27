@@ -887,7 +887,7 @@ it("leaves a job's output for a line its policies judge", async () => {
   })
   const ws: Workspace = judgedWs(judge)
   // The job prints while the policy answers for the line it started in.
-  const running = answered(ws, `(${ONCE_PRINTED}; echo secret; echo oops >&2) & echo hi`)
+  const running = answered(ws, `(${ONCE_PRINTED}; echo oops >&2; echo secret) & echo hi`)
   await deciding
   await ws.vfs.write('/ram/go', new Uint8Array())
   expect((await running).slice(0, 2)).toEqual([0, 'hi\n'])
@@ -1077,5 +1077,50 @@ describe('a nested line under a postExecute policy', () => {
       ['echo hi', false],
       ['x=$(echo hi)', false],
     ])
+  })
+})
+
+describe('a stopped line whose write never settles', () => {
+  class Slow extends RAMVFS {
+    override write(): Promise<never> {
+      return new Promise<never>(() => undefined)
+    }
+  }
+  const run = async (line: string, signal?: AbortSignal): Promise<[unknown, number]> => {
+    const ws = new Workspace(
+      { '/slow': new Slow() },
+      {
+        mode: MountMode.WRITE,
+        policies: [new Judge()],
+        commandLimits: { '@line': new Limit({ timeoutSeconds: 0.3 }) },
+      },
+    )
+    open.push(ws)
+    const start = performance.now()
+    const got = await ws.shell(line, signal === undefined ? {} : { signal }).then(
+      (io): unknown => [io.exitCode, io.stdoutText],
+      (error: unknown): unknown => (error as Error).name,
+    )
+    return [got, performance.now() - start]
+  }
+
+  // The stop bound of ten seconds is for the policies of a line inside it.
+  it.each(['echo a; echo x > /slow/f', "eval 'echo a; echo x > /slow/f'"])(
+    'is left behind once it had its grace: %s',
+    async (line) => {
+      const [got, took] = await run(line)
+      expect(got).toEqual([124, 'a\n'])
+      expect(took).toBeLessThan(5000)
+    },
+  )
+
+  it('is left at once when its caller aborts it meanwhile', async () => {
+    const abort = new AbortController()
+    setTimeout(() => {
+      abort.abort()
+    }, 400)
+    const [got, took] = await run("eval 'echo a; echo x > /slow/f'", abort.signal)
+    expect(got).toBe('AbortError')
+    expect(took).toBeLessThan(5000)
   })
 })

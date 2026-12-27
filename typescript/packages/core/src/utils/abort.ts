@@ -246,29 +246,30 @@ export const ABORT_JOIN_MS = 250
  * `graceMs` to reach a checkpoint, close its producers and settle with
  * its own error (which keeps the caller's abort reason); a leaf that is
  * blocked past that is left running and the caller is released. A
- * function is asked for the grace when the signal fires.
+ * function is asked for the grace when the signal fires; it may answer with
+ * a promise that resolves once the grace is over, and is told by its own
+ * signal when nobody waits for that any more.
  */
 export async function runCancellable<T>(
   promise: Promise<T>,
   signal: AbortSignal | undefined,
-  graceMs: number | (() => number) = ABORT_JOIN_MS,
+  graceMs: number | ((done: AbortSignal) => number | Promise<void>) = ABORT_JOIN_MS,
 ): Promise<T> {
   if (signal === undefined) return promise
   try {
     return await abortable(promise, signal)
   } catch (error) {
     if (!signal.aborted) throw error
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const ms = typeof graceMs === 'function' ? graceMs() : graceMs
-    const grace = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(makeAbortError(signal))
-      }, ms)
+    const done = new AbortController()
+    const left = typeof graceMs === 'function' ? graceMs(done.signal) : graceMs
+    const over = typeof left === 'number' ? sleep(left, done.signal) : left
+    const grace = over.then((): never => {
+      throw makeAbortError(signal)
     })
     try {
       return await Promise.race([promise, grace])
     } finally {
-      clearTimeout(timer)
+      done.abort()
     }
   }
 }

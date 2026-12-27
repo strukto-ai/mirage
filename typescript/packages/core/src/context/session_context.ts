@@ -102,6 +102,14 @@ export interface LineAbortFrame {
    * inherits: `signal` fires for a kill of its shell too.
    */
   caller?: AbortSignal
+  /** The lines running inside this one. */
+  inner: Set<InnerLine>
+}
+
+/** A line another runs: what stops it, and what settles once it has ended. */
+export interface InnerLine {
+  readonly signal: AbortSignal | undefined
+  readonly ended: Promise<void>
 }
 
 /**

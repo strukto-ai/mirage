@@ -469,3 +469,61 @@ describe('shadowed captures', () => {
     }
   })
 })
+
+/** One that goes on past its stop: it prints again once told to. */
+class Late extends Box {
+  readonly printed = latch()
+  readonly again = latch()
+  readonly refused: unknown[] = []
+  private runs = 0
+
+  override async runLine(...args: Parameters<Box['runLine']>): Promise<RunResult> {
+    const [, , , , output, errors] = args
+    await super.runLine(...args)
+    if (this.runs++ > 0) return { exitCode: 0 }
+    this.printed.open()
+    await this.again.promise
+    for (const write of [errors, output]) {
+      await write(ENC.encode('late\n')).catch((error: unknown) => this.refused.push(error))
+    }
+    return { exitCode: 0 }
+  }
+}
+
+it.each([
+  ['its deadline', true],
+  ['its deadline', false],
+  ['its caller', true],
+  ['its caller', false],
+])(
+  'keeps what a runtime prints after %s stopped its line from the next one, judged %s',
+  async (stopped, judged) => {
+    const box = new Late('box', '@line')
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: [box],
+        policies: judged ? [{ postExecute: () => null }] : [],
+        commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
+      },
+    )
+    const abort = new AbortController()
+    try {
+      const first = ws.shell('python3 -c x', { signal: abort.signal }).then(
+        (io) => io.exitCode,
+        (error: unknown) => (error as Error).name,
+      )
+      await box.printed.promise
+      if (stopped === 'its caller') abort.abort()
+      expect(await first).toBe(stopped === 'its caller' ? 'AbortError' : 124)
+      box.again.open()
+      await vi.waitFor(() => {
+        expect(box.refused).toHaveLength(2)
+      })
+      expect(await python3(ws)).toEqual([0, 'box\n', ''])
+    } finally {
+      await ws.close()
+    }
+  },
+)

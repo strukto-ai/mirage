@@ -61,6 +61,7 @@ import {
   getCurrentEvaluation,
   isProgramInvocation,
   setCurrentEvaluation,
+  type InnerLine,
   syntaxHead,
   voiceName,
 } from '../../context/session_context.ts'
@@ -81,9 +82,10 @@ import {
   runCancellable,
   SignalStop,
   settledWithin,
+  sleep,
   stopSignal,
 } from '../../utils/abort.ts'
-import { lineStatusWriter, runWithLineAbort } from '../abort.ts'
+import { lineStatusWriter, runAsInner, runWithLineAbort } from '../abort.ts'
 import { currentRequest } from '../../io/web/request.ts'
 import type { Dispatcher } from '../dispatcher/index.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -339,7 +341,7 @@ export async function executeLine(
     early: null,
   }
   try {
-    let result = await runLine(env, command, options, frame, argv)
+    let result = await runAsInner(runLine(env, command, options, frame, argv), options.signal)
     // The drain is the last await of the line, and a stalled store would
     // hold `shell` open past an abort; it joins under the same grace as
     // the tree.
@@ -793,7 +795,7 @@ function recurse(
           try {
             if (route === null) [io] = await reading()
             else {
-              io = await runJudged(
+              const judging = runJudged(
                 env,
                 reading,
                 cmd,
@@ -806,6 +808,7 @@ function recurse(
                 { early: null },
                 true,
               )
+              io = await runAsInner(judging, innerSignal)
               await drainToSink(capture, await resultOf(io))
             }
           } catch (err) {
@@ -1619,6 +1622,28 @@ function joinGrace(killed: AbortSignal | undefined, judged: boolean): number {
 }
 
 /**
+ * How long the tree of a stopped line gets: `joinGrace`, or for one its
+ * policies judge, the stop bound for the lines stopped with it, whose own
+ * policies are asked first, then an aborted line's grace, unless nobody waits
+ * for it any more. `done` ends the wait.
+ */
+function treeGrace(
+  killed: AbortSignal | undefined,
+  judged: boolean,
+  done: AbortSignal,
+): number | Promise<void> {
+  const frame = currentCaller().lineAbort
+  const grace = joinGrace(killed, false)
+  if (!judged || frame === null || grace > ABORT_JOIN_MS) return grace
+  const inner = [...frame.inner].filter((one) => hasAborted(one.signal)).map((one) => one.ended)
+  if (inner.length === 0) return grace
+  const bound = Promise.race([Promise.all(inner), sleep(STOP_WAIT_SECONDS * 1000, done)])
+  return abortable(bound, frame.caller)
+    .catch(() => undefined)
+    .then(() => sleep(ABORT_JOIN_MS, done))
+}
+
+/**
  * Run a line's tree, or the policies judging what it printed, under the
  * workspace's clock and limits and what is left of the line's deadline: every
  * object a line builds must fit in what the workspace's max_memory has left, a
@@ -1673,7 +1698,7 @@ async function runLimited<T>(
     const result = await runCancellable(
       running,
       mergeSignals(killed, deadline?.expiry.signal),
-      () => joinGrace(killed, judged),
+      (done) => treeGrace(killed, judged, done),
     )
     if (hasAborted(killed)) throw makeAbortError(killed)
     return result
@@ -1756,10 +1781,22 @@ function onlyCommand(env: ExecuteEnv, route: RouteContext): Producer | null {
  * runs would answer to them. Mirrors Python's `_run_apart`.
  */
 function runApart<T>(context: EvaluationContext, work: () => Promise<T>): Promise<T> {
-  if (!asyncContextIsolatesTasks) return work()
+  const bound = currentCaller()
   const apart = new EvaluationContext(context.session, context.frame.fork(), context)
   apart.frame.abortSignal = null
-  return bindCaller({ ...currentCaller(), evaluation: apart, lineAbort: null, process: null }, work)
+  // Without task isolation a call answers to the one signal every live line of
+  // its session shares, so what a policy does needs a line beside the stopped
+  // one, on a copy of its session: no status is written on that.
+  const lineAbort =
+    asyncContextIsolatesTasks || bound.lineAbort === null
+      ? null
+      : {
+          signal: bound.lineAbort.caller,
+          sessions: [context.session.fork()],
+          writer: Symbol('line'),
+          inner: new Set<InnerLine>(),
+        }
+  return bindCaller({ ...bound, evaluation: apart, lineAbort, process: null }, work)
 }
 
 /**
