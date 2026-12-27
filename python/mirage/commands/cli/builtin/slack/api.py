@@ -21,7 +21,7 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import SlackApiError, slack_get, slack_post
+from mirage.core.slack.transport import SlackApiError
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
@@ -77,16 +77,16 @@ async def api(
             raise UsageError("GET does not accept a JSON body")
     except UsageError as exc:
         return b"", IOResult(
-            stderr=encode_text(client.mask(f"{exc}\n")), exit_code=1
+            stderr=encode_text(client.transport.mask(f"{exc}\n")), exit_code=1
         )
     payload: dict[str, Any] | None
     result = IOResult()
     try:
         if verb == "GET":
-            payload = await slack_get(client, method, fields)
+            payload = await client.transport.call(method, fields)
         else:
-            payload = await slack_post(
-                client, method, fields, form=not as_json
+            payload = await client.transport.call(
+                method, body=fields, form=not as_json
             )
     except SlackApiError as exc:
         payload = exc.payload
@@ -96,8 +96,8 @@ async def api(
             f"{reason}\n"
         )
         result = IOResult(
-            stderr=encode_text(client.mask(message)), exit_code=1
+            stderr=encode_text(client.transport.mask(message)), exit_code=1
         )
     if payload is None:
         return None, result
-    return client.mask(compact_json_text(payload)).encode(), result
+    return client.transport.mask(compact_json_text(payload)).encode(), result

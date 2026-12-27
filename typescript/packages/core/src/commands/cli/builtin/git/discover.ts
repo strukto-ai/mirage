@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { configValues } from './fs.ts'
+import { configValues } from './repo.ts'
 import { GIT_DIR } from './constants.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import {

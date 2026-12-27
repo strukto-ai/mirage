@@ -137,6 +137,8 @@ class SessionClient(BackendClient):
         timeout (float): seconds a request may wait to connect, or between
             two reads of its response.
         retry_connection (bool): allow aiohttp's automatic connection retry.
+        shared (SessionClient | None): reuse this client's pool and timeout
+            until both clients have closed.
     """
 
     def __init__(
@@ -144,25 +146,22 @@ class SessionClient(BackendClient):
         timeout: float = DEFAULT_TIMEOUT,
         *,
         retry_connection: bool = True,
+        shared: "SessionClient | None" = None,
     ) -> None:
         from mirage.core.api.client import (  # noqa: PLC0415 - cold start
             SessionPool,
         )
 
-        self.pool = SessionPool(
-            timeout=timeout, retry_connection=retry_connection
+        self.pool: SessionPool = (
+            shared.pool.share()
+            if shared is not None
+            else SessionPool(
+                timeout=timeout, retry_connection=retry_connection
+            )
         )
 
     async def close(self) -> None:
         await self.pool.close()
-
-    def share(self, other: "SessionClient") -> None:
-        """Ride ``other``'s pool; whichever closes last drains it.
-
-        Args:
-            other (SessionClient): the client whose pool to ride.
-        """
-        self.pool = other.pool.share()
 
     async def __aenter__(self) -> Self:
         return self

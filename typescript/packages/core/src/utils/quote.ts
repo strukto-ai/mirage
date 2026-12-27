@@ -15,26 +15,6 @@
 import { openStreamSync } from '../rs/stream.ts'
 import { decodeText, encodeText } from '../shell/bytes.ts'
 
-// '#' starts a comment and '~' starts a home-directory expansion, but
-// only as the first character of a word, so GNU quotes them there alone.
-export const LEADING_SPECIAL = new Set('#~')
-
-// What rules out the "name" form for a name holding a single quote.
-// Narrower than the trigger set: a space and a ':' are harmless inside
-// double quotes, while the conditional characters #, ~, { and } lose their
-// position rule and always rule it out.
-export const DQ_BLOCKERS = new Set('!"#$&()*;<=>?[\\^`{|}~')
-
-export const NAMED_ESCAPES = new Map([
-  ['\x07', 'a'],
-  ['\b', 'b'],
-  ['\t', 't'],
-  ['\n', 'n'],
-  ['\v', 'v'],
-  ['\f', 'f'],
-  ['\r', 'r'],
-])
-
 // The commands whose operand mirage reports shell-quoted, each one probed
 // against its own GNU original on debian:stable-slim. GNU picks the policy
 // per diagnostic, not per command family: cat/wc/cut and most of the read

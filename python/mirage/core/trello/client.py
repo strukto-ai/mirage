@@ -12,36 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import (
-    CommandAnswers,
-    ListingBodies,
-    ResponseCache,
-)
+from mirage.core.api.responses import ResponseCache
 from mirage.core.trello.config import TrelloConfig
+from mirage.core.trello.transport import HttpTrelloTransport
 
 
 class TrelloClient(SessionClient):
-    def __init__(
-        self,
-        config: TrelloConfig,
-        capped: Callable[[], bool] = lambda: True,
-    ) -> None:
+    def __init__(self, config: TrelloConfig) -> None:
         """Args:
         config (TrelloConfig): the account and its visibility filter.
-        capped (Callable[[], bool]): whether the mount walks under a
-            ``walk_limit``, asked when a listing runs, since the mount
-            settles its own once mounted; a listing then keeps each
-            card's unsearched text for the search.
         """
         super().__init__(config.timeout)
         self.config = config
-        self.capped = capped
-        self.bodies = ListingBodies()
-        self.answers = CommandAnswers()
+        self.transport = HttpTrelloTransport(config, self.pool)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.bodies, self.answers)
+        return (self.transport.answers,)

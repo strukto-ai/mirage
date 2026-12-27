@@ -340,30 +340,28 @@ export interface VarFields {
  * so a snapshot or copy can carry the declaration.
  */
 export function varsToFields(table: Record<string, ShellVar>): VarFields {
-  const managed = ownRecord<ManagedRef>()
+  return variableFields(Object.entries(table))
+}
+
+// Templates and sessions share the same representation of managed names.
+function variableFields(records: readonly [string, ShellVar][]): VarFields {
   const env = ownRecord<string>()
   const letters = ownRecord<string>()
-  for (const [name, v] of Object.entries(table)) {
-    if (v.managed !== undefined) managed[name] = v.managed
+  const refs = ownRecord<{ from: string; ref: string; key: string; fetch?: string }>()
+  for (const [name, v] of records) {
     if (v.attrs.size > 0) letters[name] = storedAttrs(v)
-  }
-  for (const [name, v] of Object.entries(table)) {
-    if (typeof v.value === 'string' && !Object.hasOwn(managed, name)) env[name] = v.value
-  }
-  const fields: VarFields = { env, var_attrs: letters }
-  if (Object.keys(managed).length > 0) {
-    const refs = ownRecord<{ from: string; ref: string; key: string; fetch?: string }>()
-    for (const [name, ref] of Object.entries(managed)) {
-      const entry: { from: string; ref: string; key: string; fetch?: string } = {
+    const ref = v.managed
+    if (ref !== undefined) {
+      refs[name] = {
         from: ref.source,
         ref: ref.ref,
         key: ref.key,
+        ...(ref.eager ? { fetch: 'eager' } : {}),
       }
-      if (ref.eager) entry.fetch = 'eager'
-      refs[name] = entry
-    }
-    fields.managed = refs
+    } else if (typeof v.value === 'string') env[name] = v.value
   }
+  const fields: VarFields = { env, var_attrs: letters }
+  if (Object.keys(refs).length > 0) fields.managed = refs
   return fields
 }
 
@@ -477,11 +475,6 @@ export function letGoHeld(held: Substitution[]): void {
     child.holds -= 1
     if (child.holds === 0 && child.letGo) letGo(child)
   }
-}
-
-/** A shell's draw from an id source, which holds no session: its secure draw (`secureDraw`). */
-function drawFrom(ids: IdSource): () => number {
-  return secureDraw(ids)
 }
 
 /** Where the shell found a command on PATH, as `hash` remembers it. Mirrors Python's `HashedCommand`. */
@@ -844,7 +837,7 @@ export class SessionState {
     this.records = value instanceof ShellVars ? value : ShellVars.of(value)
     // The shell draws a first `$RANDOM` seed from the session's ids, so a new
     // shell binds as it lands, as a new source does.
-    this.records.shell.useIds(drawFrom(this.idSource))
+    this.records.shell.useIds(secureDraw(this.idSource))
     this.hideVars()
   }
 
@@ -854,7 +847,7 @@ export class SessionState {
 
   set ids(ids: IdSource) {
     this.idSource = ids
-    this.records.shell.useIds(drawFrom(ids))
+    this.records.shell.useIds(secureDraw(ids))
   }
 
   /** What exists for this session; the shell takes its hidden names as it lands. */
@@ -1514,28 +1507,15 @@ export class SessionState {
     // last word, the shell's own and gone by the next one, so no record
     // keeps it: `echo $TOKEN` would store the secret.
     const records = this.vars.records().filter(([name]) => name !== '_')
-    const managed = ownRecord<ManagedRef>()
-    for (const [name, v] of records) {
-      if (v.managed !== undefined) managed[name] = v.managed
-    }
-    // `env` is every scalar and `var_attrs` the letters set on the names
-    // that carry any, rather than one key holding both: `env` is the
-    // shape an embedder writes and the other language reads, so it stays
-    // a plain name/value map, and the attributes ride beside it. Without
-    // the second key a reload could only guess, and guessing "exported"
-    // turned every plain `X=hello` into an exported one on the first
-    // round trip.
-    const scalars = ownRecord<string>()
-    for (const [name, v] of records) {
-      if (typeof v.value === 'string' && !Object.hasOwn(managed, name)) scalars[name] = v.value
-    }
-    const data: Record<string, unknown> = { env: scalars }
+    const fields = variableFields(records)
+    const data: Record<string, unknown> = { env: fields.env }
     // Arrays ride beside `env`, which stays the plain name/value map an
     // embedder reads: an indexed array by index, an associative one in the
     // order its keys were first assigned.
     const arrays = ownRecord<Record<string, string>>()
     const assocs = ownRecord<Record<string, string>>()
     for (const [name, v] of records) {
+      if (v.managed !== undefined) continue
       if (v.value instanceof ShellArray) {
         arrays[name] = Object.fromEntries(
           [...v.value.elements].map(([index, value]) => [String(index), value]),
@@ -1544,38 +1524,25 @@ export class SessionState {
     }
     if (Object.keys(arrays).length > 0) data.arrays = arrays
     if (Object.keys(assocs).length > 0) data.assocs = assocs
-    const letters = ownRecord<string>()
-    for (const [name, v] of records) {
-      if (v.attrs.size > 0) letters[name] = storedAttrs(v)
-    }
     // Always written, even empty, because its *presence* is the
     // discriminator: a payload without it is read as a bare process
     // environment and every name in it comes back exported. Writing it
     // only when non-empty made `export -n X` (or any session whose last
     // attribute was cleared) serialize as a process environment, so the
     // reload re-exported everything it held.
-    data.var_attrs = letters
+    data.var_attrs = fields.var_attrs
     // A name declared and never assigned (`declare x`, `declare -a y`) holds
     // no value: with no attribute either it would not be saved at all, and
     // an array would come back assigned and empty.
     const shell = this.vars.shell
     const unassigned = records
       .filter(
-        ([name, v]) =>
-          !Object.hasOwn(managed, name) && (v.value === null || shell.isUnassigned(name)),
+        ([name, v]) => v.managed === undefined && (v.value === null || shell.isUnassigned(name)),
       )
       .map(([name]) => name)
       .sort(compareCodePoints)
     if (unassigned.length > 0) data.unassigned = unassigned
-    if (Object.keys(managed).length > 0) {
-      const refs = ownRecord<Record<string, string>>()
-      for (const [name, ref] of Object.entries(managed)) {
-        const entry: Record<string, string> = { from: ref.source, ref: ref.ref, key: ref.key }
-        if (ref.eager) entry.fetch = 'eager'
-        refs[name] = entry
-      }
-      data.managed = refs
-    }
+    if (fields.managed !== undefined) data.managed = fields.managed
     return data
   }
 

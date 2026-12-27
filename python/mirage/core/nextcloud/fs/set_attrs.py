@@ -1,9 +1,9 @@
 from datetime import datetime
 from http import HTTPStatus
-from xml.etree import ElementTree
 
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.dav import answered, dav_request, dav_url
+from mirage.core.nextcloud.search.xml import parse_xml
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
@@ -67,8 +67,7 @@ async def set_attrs(
     if response.status_code == HTTPStatus.NOT_FOUND:
         raise enoent(path)
     if response.status_code != HTTPStatus.MULTI_STATUS or (
-        answered(ElementTree.fromstring(response.content), "lastmodified")
-        is None
+        answered(parse_xml(response.content), "lastmodified") is None
     ):
         residual["mtime"] = mtime
     return residual

@@ -26,7 +26,7 @@ import {
   RemovalRefusedError,
   RemovePathError,
 } from './errors.ts'
-import { readIndex, updateIndex } from './index_file.ts'
+import { readIndex, writeIndex } from './index_file.ts'
 import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from './io.ts'
 
 import type { Repo } from './repo.ts'
@@ -267,7 +267,7 @@ export async function rm(
   // once the working tree is done with, so a refused deletion leaves the
   // entry staged exactly as it stood rather than staging a removal that
   // never happened.
-  await updateIndex(repo, new Map(), selected)
+  await writeIndex(repo, new Map(), selected)
   if (flags.quiet) return [null, new IOResult()]
   return [encodeText(selected.map((path) => `rm '${path}'\n`).join('')), new IOResult()]
 }

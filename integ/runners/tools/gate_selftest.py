@@ -1017,38 +1017,34 @@ def selftest_strict_exit() -> None:
     cannot be what fires; this pins the new per-target gate on its own.
     """
     blanked = {"TRELLO_URL": ""}
-    code = run_main(["--target", "trello", "--strict"], blanked)
+    code = run_main(["--target", "cli-trello", "--strict"], blanked)
     check("strict: a skipped target exits non-zero", code != 0, f"exit {code}")
 
-    code = run_main(["--target", "trello"], blanked)
+    code = run_main(["--target", "cli-trello"], blanked)
     check(
         "permissive: the same run still exits 0 for local convenience",
         code == 0,
         f"exit {code}",
     )
 
-    # The partial-skip case the facet guard cannot see: one target of a
-    # facet ran and another skipped for env. No facet mixes an env-free
-    # target with a gated one (project's linear and trello both need a URL
-    # on both hosts), so a --facet run here would lose every target and the
-    # facet guard would be what fired. The verdict is asserted directly.
-    partial = ["trello (TRELLO_URL)"]
-    verdict = runner_main.run_verdict("project", 1, True, partial, [])
+    # A partial skip exercises the per-target guard while the facet still runs.
+    partial = ["cli-trello (TRELLO_URL)"]
+    verdict = runner_main.run_verdict("cli", 1, True, partial, [])
     check(
         "strict: a facet that loses only some targets fails",
         verdict is not None and verdict.startswith("strict:"),
         str(verdict),
     )
-    verdict = runner_main.run_verdict("project", 1, False, partial, [])
+    verdict = runner_main.run_verdict("cli", 1, False, partial, [])
     check(
         "permissive: that same partial facet passes",
         verdict is None,
         str(verdict),
     )
-    verdict = runner_main.run_verdict("project", 0, True, partial, [])
+    verdict = runner_main.run_verdict("cli", 0, True, partial, [])
     check(
         "facet guard: a facet that ran nothing fails first",
-        verdict == "facet 'project' ran no targets",
+        verdict == "facet 'cli' ran no targets",
         str(verdict),
     )
     verdict = runner_main.run_verdict(None, 1, True, [], ["nosuchtarget"])
@@ -1068,7 +1064,8 @@ def selftest_strict_exit() -> None:
     # provision; a declared skip is tolerated, a typo'd one is rejected so
     # the list cannot rot into silently widening what --strict accepts.
     code = run_main(
-        ["--target", "trello", "--strict", "--allow-skip", "trello"], blanked
+        ["--target", "cli-trello", "--strict", "--allow-skip", "trello"],
+        blanked,
     )
     check(
         "allow-skip: a declared skip is tolerated under --strict",
@@ -1076,7 +1073,7 @@ def selftest_strict_exit() -> None:
         f"exit {code}",
     )
     code = run_main(
-        ["--target", "trello", "--strict", "--allow-skip", "nosuchsvc"],
+        ["--target", "cli-trello", "--strict", "--allow-skip", "nosuchsvc"],
         blanked,
     )
     check(
@@ -2531,13 +2528,13 @@ def selftest_typescript_gates(require: bool) -> None:
     )
 
     blanked = {"TRELLO_URL": ""}
-    code, err = run_typescript(["--target", "trello", "--strict"], blanked)
+    code, err = run_typescript(["--target", "cli-trello", "--strict"], blanked)
     check(
         "strict (ts): a skipped target exits non-zero",
         code != 0,
         f"exit {code}: {err}",
     )
-    code, err = run_typescript(["--target", "trello"], blanked)
+    code, err = run_typescript(["--target", "cli-trello"], blanked)
     check(
         "permissive (ts): the same run still exits 0",
         code == 0,

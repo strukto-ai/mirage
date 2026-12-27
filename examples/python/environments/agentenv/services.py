@@ -24,9 +24,9 @@ CLIS = {"gdrive": "gws"}
 # What the benchmark's own servers still hold of Google Workspace.
 NOT_OURS = ("gmail", "calendar", "people")
 # The services a workspace can also mount.
-MOUNTED = ("linear", "airtable", "gdrive")
+MOUNTED = ("airtable", "gdrive")
 # The benchmark's tools each service on Mirage's mock serves at the gateway,
-# which the service's own CLI and mount stand in for in a workspace.
+# which the CLI and any available mount stand in for in a workspace.
 GATEWAY_TOOLS = {
     "linear": (
         "linear_list_teams",
@@ -117,7 +117,7 @@ def key(service: str, user: str) -> str:
 
 def account(service: str, user: str) -> dict:
     """The config of ``user``'s account at the mock an env named
-    ``service`` serves, for its CLI and its mount.
+    ``service`` serves, for its CLI and any available mount.
 
     Args:
         service (str): ``linear``, ``airtable``, ``hubspot`` or ``gdrive``.

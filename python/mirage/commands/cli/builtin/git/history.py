@@ -77,6 +77,7 @@ from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_bool,
     config_values,
+    read_commit,
 )
 from mirage.commands.cli.builtin.git.revparse import split_revisions
 from mirage.commands.cli.builtin.git.types import (
@@ -628,6 +629,26 @@ def peel_to_commit(repo: BaseRepo, sha: bytes) -> Commit | None:
     return obj if isinstance(obj, Commit) else None
 
 
+def _resolved_refs(
+    repo: BaseRepo, *, include_head: bool = True
+) -> Iterator[tuple[bytes, bytes]]:
+    """Yield refs in name order, omitting unborn symbolic refs.
+
+    Args:
+        repo (BaseRepo): the repository whose refs to enumerate.
+        include_head (bool): whether HEAD is part of this walk.
+    """
+    for name in sorted(repo.refs.allkeys()):
+        if not include_head and name == HEADREF:
+            continue
+        try:
+            sha = repo.refs[name]
+        except KeyError as exc:
+            logger.debug("ref %r names no commit yet: %s", name, exc)
+            continue
+        yield name, sha
+
+
 def ref_commits(repo: BaseRepo) -> list[Commit]:
     """Every commit a ref points at, tags peeled, for ``--all``.
 
@@ -635,13 +656,7 @@ def ref_commits(repo: BaseRepo) -> list[Commit]:
         repo (BaseRepo): repository whose refs to enumerate.
     """
     commits: list[Commit] = []
-    for name in sorted(repo.refs.allkeys()):
-        try:
-            sha = repo.refs[name]
-        except KeyError as exc:
-            # A symref to an unborn branch names nothing yet.
-            logger.debug("ref %r names no commit yet: %s", name, exc)
-            continue
+    for _, sha in _resolved_refs(repo):
         commit = peel_to_commit(repo, sha)
         if commit is not None:
             commits.append(commit)
@@ -770,14 +785,7 @@ def decorations(
         return None
     full = style is Decoration.FULL
     labels: dict[bytes, list[str]] = {}
-    for name in sorted(repo.refs.allkeys()):
-        if name == HEADREF:
-            continue
-        try:
-            sha = repo.refs[name]
-        except KeyError as exc:
-            logger.debug("ref %r names no commit yet: %s", name, exc)
-            continue
+    for name, sha in _resolved_refs(repo, include_head=False):
         commit = peel_to_commit(repo, sha)
         if commit is None:
             continue
@@ -835,21 +843,6 @@ def _decorate_head(
         names.insert(0, f"HEAD -> {branch}")
     else:
         names.insert(0, "HEAD")
-
-
-def _load_commit(repo: BaseRepo, sha: bytes) -> Commit:
-    """One commit by id, for a walk that only ever follows parents.
-
-    Args:
-        repo (BaseRepo): repository holding the object.
-        sha (bytes): hex object id.
-    """
-    obj = repo.object_store[ObjectID(sha)]
-    if not isinstance(obj, Commit):
-        raise TypeError(
-            f"{sha.decode()} is a {obj.type_name.decode()}, not a commit"
-        )
-    return obj
 
 
 class _Simplifier:
@@ -911,7 +904,7 @@ class _Simplifier:
         if sha not in self._views:
             held = entries(
                 self._repo,
-                _load_commit(self._repo, sha).tree,
+                read_commit(self._repo, sha).tree,
                 True,
                 self._patterns,
             )
@@ -1076,7 +1069,7 @@ def _walk_history(
                 stack.extend(known.parents)
             elif sha not in seen:
                 seen.add(sha)
-                queue.append(_load_commit(repo, sha))
+                queue.append(read_commit(repo, sha))
 
     for commit in hidden:
         if commit.id not in seen:
@@ -1123,7 +1116,7 @@ def _walk_history(
         for parent in parents:
             if parent not in seen:
                 seen.add(parent)
-                queue.append(_load_commit(repo, parent))
+                queue.append(read_commit(repo, parent))
     yield from (commit for commit in held if commit.id not in excluded)
 
 
@@ -1339,7 +1332,7 @@ def _boundary_of(
         commit = step.commit
         for parent in parents.get(commit.id, tuple(commit.parents)):
             if parent not in walked and parent not in found:
-                found[parent] = _load_commit(repo, parent)
+                found[parent] = read_commit(repo, parent)
 
     def newest(shas: Iterable[bytes]) -> list[bytes]:
         return sorted(shas, key=lambda sha: -found[sha].commit_time)

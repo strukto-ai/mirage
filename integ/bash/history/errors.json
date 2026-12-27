@@ -77,6 +77,20 @@
         "stdout": "",
         "stderr": "bash: line 1: history: too many arguments\n"
       }
+    },
+    {
+      "id": "history_signed_ascii_count_and_offset",
+      "seq": 310078,
+      "targets": [
+        "ram-history"
+      ],
+      "session": "s2",
+      "command": "history -c; history -s marker; history 1_0; echo count=$?; history -d １; echo delete=$?; history +1",
+      "expect": {
+        "exit": 0,
+        "stdout": "count=1\ndelete=1\n1  marker\n",
+        "stderr": "bash: line 1: history: 1_0: numeric argument required\nbash: line 1: history: １: history position out of range\n"
+      }
     }
   ]
 }

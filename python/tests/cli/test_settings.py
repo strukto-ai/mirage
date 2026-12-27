@@ -199,6 +199,14 @@ def test_the_header_names_the_context_and_its_team_on_a_terminal(
     )
 
 
+def test_explicit_config_reports_the_same_parse_error_as_the_daemon(tmp_path):
+    path = tmp_path / "custom.toml"
+    path.write_text("[daemon]\nnot toml\n")
+    for read in (load_daemon_settings, list_config):
+        with pytest.raises(DaemonConfigError, match="malformed"):
+            read(path)
+
+
 def test_list_config_returns_written_keys(tmp_path):
     p = tmp_path / "config.toml"
     set_config("url", "http://a:1", path=p)

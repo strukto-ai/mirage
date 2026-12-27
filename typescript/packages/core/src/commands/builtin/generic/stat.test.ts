@@ -14,8 +14,13 @@
 
 import { describe, expect, it } from 'vitest'
 import { enoent } from '../../../errors/fs.ts'
+import { MemoryExhausted } from '../../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
+import type { Policy } from '../../../policy/base.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
+import type { Action, VfsContext } from '../../../policy/types.ts'
+import { openStreamSync } from '../../../rs/stream.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import {
   CapacityState,
@@ -591,3 +596,274 @@ it.each([
     }
   },
 )
+
+describe('stat parity, escapes, memory limits, and dispatcher requests', () => {
+  it('covers --printf vs -c, option orders, -t, escapes, NUL, and merged 2>&1 order', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const enc = new TextEncoder()
+    try {
+      await ws.shell('cd /data')
+      await ws.shell('head -c 42 /dev/zero > a && printf hi > b')
+
+      let io = await ws.shell("stat --printf='%n %s\\n' a")
+      expect([io.stdout, io.stderr, io.exitCode]).toEqual([
+        enc.encode('a 42\n'),
+        new Uint8Array(),
+        0,
+      ])
+
+      io = await ws.shell("stat -c '%n %s\\n' a")
+      expect([io.stdout, io.stderr, io.exitCode]).toEqual([
+        enc.encode('a 42\\n\n'),
+        new Uint8Array(),
+        0,
+      ])
+
+      io = await ws.shell("stat -t -c '%n' --printf='%s' a a")
+      expect([DEC.decode(io.stdout), io.exitCode]).toEqual(['4242', 0])
+
+      io = await ws.shell("stat --printf='%s' -c '%n' -t a a")
+      expect([DEC.decode(io.stdout), io.exitCode]).toEqual(['a\na\n', 0])
+
+      io = await ws.shell("stat --printf='\\x00\\0\\101\\377\\400\\xb\\45n%\\n' a")
+      expect([[...io.stdout], io.stderr.byteLength, io.exitCode]).toEqual([
+        [0, 0, 65, 255, 0, 11, 37, 110, 63, 110],
+        0,
+        0,
+      ])
+
+      io = await ws.shell("stat --printf='a\\xz\\' a")
+      expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([
+        'axz\\',
+        "stat: warning: unrecognized escape '\\x'\nstat: warning: backslash at end of format\n",
+        0,
+      ])
+
+      io = await ws.shell("stat --printf='é%n\\q' a missing b")
+      expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([
+        'éaqébq',
+        "stat: warning: unrecognized escape '\\q'\n" +
+          "stat: cannot statx 'missing': No such file or directory\n" +
+          "stat: warning: unrecognized escape '\\q'\n",
+        1,
+      ])
+
+      io = await ws.shell("stat --printf='é%n\\q' a missing b 2>&1")
+      expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([
+        "éastat: warning: unrecognized escape '\\q'\nq" +
+          "stat: cannot statx 'missing': No such file or directory\n" +
+          "ébstat: warning: unrecognized escape '\\q'\nq",
+        '',
+        1,
+      ])
+
+      io = await ws.shell("stat --printf='' a missing")
+      expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([
+        '',
+        "stat: cannot statx 'missing': No such file or directory\n",
+        1,
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('handles edge directives, types, quoting, year-9999 times, non-ASCII owners, split feeds, and huge -f counts', async () => {
+    expect(await renderNamed('[%.n] [%05.1n] [%05', '-abc')).toBe('[] [0000-] [%05\n')
+    expect(await render('[%😀]', fs())).toBe('[?]')
+    const [warnOut, warnIo] = await statGeneric(
+      [PathSpec.fromStrPath('/data/a')],
+      { stdin: null, flags: { printf: '\\😀' }, cwd: PathSpec.fromStrPath('/') },
+      () => Promise.resolve(fs()),
+    )
+    expect([
+      DEC.decode(await materialize(warnOut)),
+      DEC.decode(await materialize(warnIo.stderr)),
+      warnIo.exitCode,
+    ]).toEqual(['😀', "stat: warning: unrecognized escape '\\😀'\n", 0])
+
+    expect(await renderNamed('%N', "a\x01'b")).toBe("'a'$'\\001'\\''b'\n")
+    expect(await renderNamed('%N', '')).toBe("''\n")
+    expect(await render('%-4N', linkFs('t'))).toBe('/data/f.txt -> t   ')
+
+    for (const kind of [FileType.BLOCK_DEVICE, FileType.SOCKET]) {
+      expect(await render('%F', fs({ type: kind, size: 10 }))).toBe('regular file')
+      expect(await render('%F', fs({ type: kind, size: 0 }))).toBe('regular empty file')
+    }
+
+    expect(await render('%Y', fs({ modified: '9999-12-31T23:59:59.999999Z' }))).toBe('253402300799')
+    const y9999 = fs({ modified: '9999-12-31T23:59:59-05:00' })
+    expect(await render('%y', y9999)).toBe('10000-01-01 04:59:59.000000000 +0000')
+    expect((await defaultLines(y9999))[5]).toBe('Modify: 10000-01-01 04:59:59.000000000 +0000')
+
+    // Default layout pads owner/group by bytes.
+    const nonAscii = fs({ uid: 'é', gid: 'é' })
+    expect((await defaultLines(nonAscii))[3]).toContain(
+      'Uid: (    ?/      é)   Gid: (    ?/      é)',
+    )
+
+    // Split-feed past 96 KiB WASM input window.
+    const hugeName = 'x'.repeat(100_000)
+    expect(await renderNamed('%n', hugeName)).toBe(`${hugeName}\n`)
+
+    // Large -f counts (2^76, 2^64, used > total, %#a, past_field_max).
+    const capacity = {
+      state: CapacityState.QUOTA,
+      total: 2 ** 76,
+      used: 2 ** 76 + 1024,
+      available: 2 ** 64,
+      inodes: 2 ** 64,
+      inodesUsed: 0,
+    }
+    const dispatch: DispatchFn = () => Promise.resolve([['ssh', capacity], new IOResult()])
+    const quotaCtx: Context = {
+      stdin: null,
+      flags: {
+        printf: '%b|%f|%a|%c|%d|%#a|[%2147483648n]|[%.2147483648b]',
+        file_system: true,
+      },
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    }
+    const [fsOut, fsIo] = await statGeneric([PathSpec.fromStrPath('/data/f')], quotaCtx, () =>
+      Promise.resolve(fs()),
+    )
+    expect([DEC.decode(await materialize(fsOut)), fsIo.exitCode]).toEqual([
+      '73786976294838206464|0|18014398509481984|18446744073709551616|18446744073709551616|18014398509481984|[]|[]',
+      0,
+    ])
+
+    // Explicit used > total for normal-scale counts.
+    const overUsed = {
+      state: CapacityState.QUOTA,
+      total: 1024,
+      used: 2049,
+      available: 0,
+      inodes: 10,
+      inodesUsed: 15,
+    }
+    const overDispatch: DispatchFn = () => Promise.resolve([['ssh', overUsed], new IOResult()])
+    const [overOut] = await statGeneric(
+      [PathSpec.fromStrPath('/data/f')],
+      {
+        stdin: null,
+        flags: { printf: '%f|%d', file_system: true },
+        cwd: PathSpec.fromStrPath('/'),
+        vfs: new Files(overDispatch, null, null, { logOps: false }),
+      },
+      () => Promise.resolve(fs()),
+    )
+    expect(DEC.decode(await materialize(overOut))).toBe('-1|-5')
+  })
+
+  it('refuses oversized records without trapping the shared WASM instance', async () => {
+    const peer = openStreamSync('quote', { style: 'shell_always' })
+    try {
+      peer.feed(new TextEncoder().encode("it's"))
+
+      await expect(
+        statGeneric([PathSpec.fromStrPath('/data/a')], ctx('%536870889n'), () =>
+          Promise.resolve(fs()),
+        ),
+      ).rejects.toThrow(MemoryExhausted)
+
+      await expect(
+        runWithMemory(new MemoryBudget(4096, () => 0), () =>
+          statGeneric([PathSpec.fromStrPath('/data/a')], ctx('%3000n%3000n'), () =>
+            Promise.resolve(fs()),
+          ),
+        ),
+      ).rejects.toThrow(MemoryExhausted)
+
+      await expect(
+        runWithMemory(new MemoryBudget(0, () => 0), () =>
+          statGeneric([PathSpec.fromStrPath('/data/a')], { ...ctx(''), flags: {} }, () =>
+            Promise.resolve(fs()),
+          ),
+        ),
+      ).rejects.toThrow(MemoryExhausted)
+
+      expect(DEC.decode(peer.finish())).toBe('"it\'s"')
+    } finally {
+      peer.close()
+    }
+  })
+
+  it('adds no extra dispatcher requests for directive-heavy, default, or -f formats', async () => {
+    const ops: [string, string][] = []
+    const recordAndDeny: Policy = {
+      preVfs: (vfsCtx: VfsContext): Action | null => {
+        ops.push([vfsCtx.call.name, vfsCtx.path.virtual])
+        if (vfsCtx.path.virtual === '/data/denied') return { kind: 'deny', reason: 'blocked' }
+        return null
+      },
+    }
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        policies: [recordAndDeny],
+      },
+    )
+    try {
+      await ws.shell('cd /data && printf hello > a && ln -s a l')
+
+      ops.length = 0
+      expect((await ws.shell("stat --printf='%n %s\\n' a")).exitCode).toBe(0)
+      const shortOps = [...ops]
+
+      ops.length = 0
+      expect(
+        (
+          await ws.shell(
+            "stat -c '%n %N %s %b %B %o %F %a %A %f %u %U %g %G %h %d %D %Hd %Ld %r %R %t %T %Hr %Lr %x %X %y %Y %z %Z %w %W %i %%' a",
+          )
+        ).exitCode,
+      ).toBe(0)
+      const heavyOps = [...ops]
+
+      ops.length = 0
+      expect((await ws.shell('stat a')).exitCode).toBe(0)
+      const defaultOps = [...ops]
+
+      expect(heavyOps).toEqual(shortOps)
+      expect(defaultOps).toEqual(shortOps)
+
+      ops.length = 0
+      expect((await ws.shell("stat -f --printf='%n %T %b %f %a %c %d\\n' a")).exitCode).toBe(0)
+      expect(ops.filter(([op]) => op === 'stat')).toHaveLength(1)
+      expect(ops.filter(([op]) => op === 'statfs')).toHaveLength(1)
+
+      ops.length = 0
+      const refused = await ws.shell("stat --printf='%n %s\\n' /data/denied")
+      expect(refused.exitCode).toBe(1)
+      expect(DEC.decode(refused.stderr)).toBe(
+        "stat: cannot statx '/data/denied': Permission denied\n",
+      )
+      expect(ops).toEqual([['stat', '/data/denied']])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('orders batched warnings across flushes and interleaved failures', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data && printf x > a && printf yy > bb')
+      const merged = await ws.shell("stat --printf='é%n\\q' a bb missing a bb 2>&1")
+      expect(merged.exitCode).toBe(1)
+      const warn = "stat: warning: unrecognized escape '\\q'\n"
+      const missing = "stat: cannot statx 'missing': No such file or directory\n"
+      expect(DEC.decode(merged.stdout)).toBe(`éa${warn}qébb${warn}q${missing}éa${warn}qébb${warn}q`)
+
+      // 300 operands (~17,400 chars) cross the 16,384-char batch threshold so
+      // multiple flushes preserve exact warning offsets for every record.
+      const names = Array.from({ length: 300 }, () => 'bb').join(' ')
+      const many = await ws.shell(`stat --printf='é%n\\q\\n' ${names} 2>&1`)
+      expect(many.exitCode).toBe(0)
+      expect(DEC.decode(many.stdout)).toBe(`ébb${warn}q\n`.repeat(300))
+    } finally {
+      await ws.close()
+    }
+  })
+})

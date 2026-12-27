@@ -45,7 +45,7 @@ from mirage.types import JsonValue, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
 
-HOST = "mirage.commands.cli.builtin.gh.host.github_raw_response"
+HOST = "mirage.core.github.transport.HttpGitHubTransport.request_raw"
 UPLOAD = {
     "op": "upload_attachment",
     "name": "a & b.png",
@@ -69,7 +69,7 @@ class _Github:
         self.calls: list[tuple] = []
 
     async def __call__(
-        self, account, method, path, body=None, params=None, *, headers=None
+        self, method, path, body=None, params=None, *, headers=None
     ) -> ApiResponse:
         self.calls.append((method, path, body, params, headers))
         if isinstance(self.reply, Exception):
@@ -419,7 +419,7 @@ class _Paging:
         self.calls = 0
 
     async def __call__(
-        self, account, method, path, body=None, params=None, *, headers=None
+        self, method, path, body=None, params=None, *, headers=None
     ) -> ApiResponse:
         self.calls += 1
         link = f'<https://api.github.com{self.nexts(self.calls)}>; rel="next"'

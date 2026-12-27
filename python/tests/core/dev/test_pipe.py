@@ -4,6 +4,8 @@ import errno
 import pytest
 
 from mirage.core.dev.pipe import DevicePipe
+from mirage.io.errors import PipeClosed
+from mirage.io.pipe import BytePipe, writes_to
 from mirage.types import PathSpec
 
 PATH = PathSpec.from_str_path("/dev/fd/63")
@@ -71,3 +73,23 @@ async def test_cancelled_reader_leaves_its_chunk_to_the_next_reader():
     endpoint.pipe.end()
     assert not endpoint.pipe.closed_reader
     assert await asyncio.wait_for(endpoint.read(PATH), 3) == b"data"
+
+
+@pytest.mark.asyncio
+async def test_a_reader_past_its_own_leaves_the_rest_to_the_next():
+    endpoint = DevicePipe(True)
+    await endpoint.pipe.write(b"a")
+    out = BytePipe(shell=True)
+    out.feeders.append(endpoint.pipe)
+    out.close_reader()
+    await endpoint.pipe.write(b"b")
+    out.run_on(1)
+    stream = endpoint.stream(PATH)
+    with writes_to(out):
+        assert [await anext(stream), await anext(stream)] == [b"a", b"b"]
+        with pytest.raises(PipeClosed):
+            await anext(stream)
+    await endpoint.pipe.write(b"c")
+    await endpoint.pipe.write(b"d")
+    endpoint.pipe.end()
+    assert await endpoint.read(PATH) == b"cd"

@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.auth.input import validate_resolved_auth, vfs_input
+from mirage.auth.input import resolved_vfs_input
 from mirage.auth.types import Auth
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.core.github.client import GitHubClient, GitHubRepository
@@ -146,8 +146,7 @@ class GitHubVFS(VFS):
                 else {"owner": owner, "repo": repo, "ref": ref}
             )
             if auth is not None:
-                fields = vfs_input("github", {**fields, "auth": auth})
-                validate_resolved_auth("github", fields)
+                fields = resolved_vfs_input("github", {**fields, "auth": auth})
             config = GitHubConfig.model_validate(fields)
         owner = owner or config.owner
         repo = repo or config.repo

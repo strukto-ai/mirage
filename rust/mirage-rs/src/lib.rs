@@ -22,7 +22,7 @@ use commands::builtin::general::{bc, colrm, date, envsubst, expr, seq};
 use commands::builtin::generic::{
     awk, base32, base64, cat, cmp, column, comm, cut, diff, digest, expand, file, fold, grep,
     hexdump, iconv, join, jq, look, ls, nl, numfmt, od, paste, patch, reflow, rev, rg, sed, select,
-    shuf, sort, split, strings, tac, tar, tr, tsort, uniq, wc, xxd, zip,
+    shuf, sort, split, stat, strings, tac, tar, tr, tsort, uniq, wc, xxd, zip,
 };
 use commands::builtin::utils::strftime;
 use commands::builtin::{find_printf, rg_format};
@@ -32,7 +32,7 @@ use core::email::mime;
 use io::{network, sync_archive};
 use policy::document;
 use utils::{compress, glob, quote, regex, sanitize, width};
-use workspace::executor::builtins::printf;
+use workspace::executor::builtins::{printf, xargs};
 
 use constants::FLUSH;
 use request::{StandardInput, standard_input};
@@ -179,6 +179,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "policy_compose" => policy::composition::open(config),
         "document" => document::open(config),
         "printf" => printf::open(config),
+        "xargs" => xargs::open(config),
         "regex" => regex::stream::open(config),
         "rev" => rev::open(config),
         "rg" => rg::open(config),
@@ -200,6 +201,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "shuf" => shuf::open(config),
         "sort" => sort::open(config),
         "split" => split::open(config),
+        "stat" => stat::open(config),
         "strings" => strings::open(config),
         "tac" => tac::open(config),
         "tar" => tar::stream::open(config),

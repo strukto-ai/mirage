@@ -881,6 +881,21 @@ it('a substitution lists a job numbered as one it forgets', async () => {
   await outer.killAll()
 })
 
+it('what jobs has shown is kept no longer than its job', async () => {
+  const table = new JobTable()
+  const gone = await sleeping(table)
+  const kept = await sleeping(table)
+  await table.markShown([gone, kept], 's')
+  expect([...table.shownJobs('s')]).toEqual([gone.consoleName, kept.consoleName])
+  expect(table.shownJobs('other').size).toBe(0)
+  await table.disown(gone.id, 's')
+  await table.markShown([], 's')
+  expect([...table.shownJobs('s')]).toEqual([kept.consoleName])
+  await table.closeSession('s')
+  expect(table.shownJobs('s').size).toBe(0)
+  await table.killAll()
+})
+
 /** A runner that exits at once with `code`. */
 function exitWith(code: number): JobRunner {
   return () =>

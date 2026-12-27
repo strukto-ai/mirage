@@ -14,8 +14,9 @@
 
 import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
-import { SharedInput } from '../../../io/async_line_iterator.ts'
+import { SharedInput, pipeReaderOf } from '../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../io/errors.ts'
+import type { BytePipe } from '../../../io/pipe.ts'
 import {
   IOResult,
   materialize,
@@ -43,7 +44,7 @@ import {
 import type { CommandFnResult, Context } from '../../config.ts'
 import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
-import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
+import { FlagView, flagBag } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, lossyText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
@@ -771,6 +772,7 @@ export async function rgGeneric(
         stream,
         stdinOrigin,
         named,
+        isStdin(first) ? pipeReaderOf(ctx.stdin ?? null) : null,
         ctx.signal,
       )
       if (single !== null) return owned(pat, await noted(single, notes, f))
@@ -877,6 +879,7 @@ export async function rgGeneric(
               unpruned === undefined ? undefined : holdsFiles.bind(null, unpruned),
               named,
             ),
+            paths.some((path) => isStdin(path)) ? pipeReaderOf(ctx.stdin ?? null) : null,
           )
     return owned(pat, [out, io])
   } catch (error) {
@@ -997,6 +1000,8 @@ async function searchSingle(
   stdin: Origin,
   // The line named the operand, and no walk found it.
   named: boolean,
+  // The pipe stdin reads, when it is the operand.
+  piped: BytePipe | null,
   signal?: AbortSignal,
 ): Promise<CommandFnResult | null> {
   let size: number | null = null
@@ -1042,6 +1047,7 @@ async function searchSingle(
         name,
         pat,
       ),
+      piped,
     ),
     io,
   ]
@@ -1051,9 +1057,13 @@ async function searchSingle(
 // last chunk; the search runs on to its next write, which the closed pipe
 // refuses as ripgrep's is refused, and the search's own end settles its
 // status and what it reports: ripgrep ignores SIGPIPE, so that status stands
-// (its `closedStdout`). `chunks` stops at a `PipeClosed` thrown into
-// it.
-async function* written(chunks: AsyncGenerator<Uint8Array>): AsyncGenerator<Uint8Array> {
+// (its `closedStdout`). A search of a pipe (`piped`) that was handed what came
+// after its reader left was refused the last chunk, and its input may never
+// bring another write. `chunks` stops at a `PipeClosed` thrown into it.
+async function* written(
+  chunks: AsyncGenerator<Uint8Array>,
+  piped: BytePipe | null = null,
+): AsyncGenerator<Uint8Array> {
   let pending = false
   try {
     for (;;) {
@@ -1064,15 +1074,15 @@ async function* written(chunks: AsyncGenerator<Uint8Array>): AsyncGenerator<Uint
       pending = false
     }
   } finally {
-    if (pending) await refuseNextWrite(chunks)
+    if (pending) await refuseWrite(chunks, piped?.handedLater() === true)
     await chunks.return(undefined)
   }
 }
 
-// Run a search on to its next write and refuse it.
-async function refuseNextWrite(chunks: AsyncGenerator<Uint8Array>): Promise<void> {
-  const next = await chunks.next()
-  if (next.done === true) return
+// Refuse a search's write: the one it `handed` over last, or else the next
+// one, which it runs on to.
+async function refuseWrite(chunks: AsyncGenerator<Uint8Array>, handed: boolean): Promise<void> {
+  if (!handed && (await chunks.next()).done === true) return
   try {
     await chunks.throw(new PipeClosed())
   } catch (err) {
@@ -1690,8 +1700,7 @@ async function* searchAll(
 
 // The flags with -H added, unless -I is the line's last word on it.
 export function labelFlags(bag: Readonly<Record<string, FlagValue>>): Record<string, FlagValue> {
-  const flags = { ...bag }
-  flagOccurrences(flags).push(...flagOccurrences(bag))
+  const flags = flagBag(bag)
   if (filenameFlag(new FlagView(bag, specOf('rg'))) !== 'no_filename') flags.with_filename = true
   return flags
 }

@@ -54,6 +54,21 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { linksOf, stdinLink } from '../utils/links.ts'
 import { dotRefusal, linkFollow, statOrEnoent, vfsStatPath } from '../utils/paths.ts'
 
+/** Build the walk options from the parsed expression supplied by the executor. */
+function parseFindArgs(texts: readonly string[], find?: FindExpr | null): FindArgs {
+  const expr = find ?? parseFindExpression(texts)
+  return {
+    tree: expr.tree,
+    maxDepth: expr.maxDepth,
+    minDepth: expr.minDepth,
+    minSize: expr.minSize,
+    maxSize: expr.maxSize,
+    mtimeMin: expr.mtimeMin,
+    mtimeMax: expr.mtimeMax,
+    depthFirst: expr.depthFirst,
+  }
+}
+
 // The structured row the action layer acts on: the resolved path, spelled
 // as it prints.
 function matchedPath(row: string, root: PathSpec): PathSpec {
@@ -236,17 +251,7 @@ export function findGeneric(
             resolved: false,
           }),
         ]
-  const expr = ctx.find ?? parseFindExpression(texts)
-  const options: FindArgs = {
-    tree: expr.tree,
-    maxDepth: expr.maxDepth,
-    minDepth: expr.minDepth,
-    minSize: expr.minSize,
-    maxSize: expr.maxSize,
-    mtimeMin: expr.mtimeMin,
-    mtimeMax: expr.mtimeMax,
-    depthFirst: expr.depthFirst,
-  }
+  const options = parseFindArgs(texts, ctx.find)
   const records: PathRecord[] = []
   const io = new IOResult({ records })
   const utf8 = utf8Locale(ctx.env)

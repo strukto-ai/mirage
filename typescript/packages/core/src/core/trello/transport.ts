@@ -15,6 +15,7 @@
 import { asArray } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { CommandAnswers } from '../api/responses.ts'
+import { maskValues } from '../../secrets/summary.ts'
 import { apiRequest } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { TrelloConfig } from './config.ts'
@@ -38,7 +39,7 @@ export interface TrelloTransport {
     params?: Record<string, string>,
     body?: unknown,
   ): Promise<unknown>
-  /** What the running command has already asked, for a mount's client. */
+  /** Responses cached for the running command. */
   readonly answers?: CommandAnswers
 }
 
@@ -75,7 +76,8 @@ export class HttpTrelloTransport implements TrelloTransport {
           ? { json: body, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
           : {}),
         read,
-        errorOf: (response, text) => new TrelloApiError(path, response.status, text),
+        errorOf: (response, text) =>
+          new TrelloApiError(path, response.status, maskValues(text, [this.apiKey, this.apiToken])),
       })
     return method === 'GET'
       ? this.answers.ask([path, params], send)
@@ -156,32 +158,6 @@ export async function listListCards(
     member_fields: 'id,username,fullName',
   })
   return asArray(result) as Record<string, unknown>[]
-}
-
-/** The cards Trello's search names for `query`, ids only. */
-export async function searchCards(
-  transport: TrelloTransport,
-  query: string,
-  limit: number,
-): Promise<Record<string, unknown>[]> {
-  const result = await transport.call('GET', '/search', {
-    query,
-    modelTypes: 'cards',
-    card_fields: 'id',
-    cards_limit: String(limit),
-    partial: 'false',
-  })
-  const cards = asObject(result, '/search').cards
-  const valid =
-    Array.isArray(cards) &&
-    cards.every(
-      (card: unknown) =>
-        card !== null &&
-        typeof card === 'object' &&
-        typeof (card as Record<string, unknown>).id === 'string',
-    )
-  if (!valid) throw new TrelloApiError('/search', 0, 'unexpected response shape')
-  return cards as Record<string, unknown>[]
 }
 
 export async function getCard(

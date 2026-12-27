@@ -116,11 +116,13 @@ if TYPE_CHECKING:
     from mirage.utils.ids import new_session_id, new_workspace_id, uuid7
     from mirage.utils.log import configure_logging
     from mirage.vfs.base import VFS
+    from mirage.vfs.discord import DiscordVFS
     from mirage.vfs.disk import DiskVFS
     from mirage.vfs.github import GitHubVFS
     from mirage.vfs.mcp import MCPVFS
     from mirage.vfs.ram import RAMVFS
     from mirage.vfs.registry import build_vfs, known_vfs_names, register_vfs
+    from mirage.vfs.slack import SlackVFS
     from mirage.vfs.testing import (
         MutationFixture,
         ReadFixture,
@@ -151,10 +153,12 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.io.config": ("IOConfig",),
     "mirage.workspace.shell_execution": ("ShellExecution",),
+    "mirage.vfs.discord": ("DiscordVFS",),
     "mirage.vfs.disk": ("DiskVFS",),
     "mirage.vfs.github": ("GitHubVFS",),
     "mirage.vfs.mcp": ("MCPVFS",),
     "mirage.vfs.ram": ("RAMVFS",),
+    "mirage.vfs.slack": ("SlackVFS",),
     "mirage.commands.config": ("Context", "command"),
     "mirage.commands.cli": (
         "CLI",
@@ -280,6 +284,8 @@ __all__ = [
     "Workspace",
     "WorkspaceRunner",
     "RAMVFS",
+    "SlackVFS",
+    "DiscordVFS",
     "DiskVFS",
     "GitHubVFS",
     "MCPVFS",

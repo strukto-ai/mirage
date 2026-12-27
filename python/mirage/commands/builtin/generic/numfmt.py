@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
@@ -12,6 +13,19 @@ from mirage.rs.stream import (
 )
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue
+
+
+def typed(fl: FlagView, name: str) -> list[str]:
+    """Every value of an option, a bare --header counting one record.
+
+    Args:
+        fl (FlagView): the numfmt flags.
+        name (str): the repeated option.
+    """
+    return [
+        "1" if name == "header" and value is True else str(value)
+        for _, value in fl.occurrences(name)
+    ]
 
 
 async def numfmt_generic(
@@ -44,7 +58,7 @@ async def numfmt_generic(
             exit_code=1,
             stderr=b"numfmt: --grouping cannot be combined with --format\n",
         )
-    typed = {
+    options = {
         "from_unit": from_unit,
         "to_unit": to_unit,
         "padding": padding,
@@ -63,7 +77,7 @@ async def numfmt_generic(
         "invalid": invalid,
         **{
             name: None if text is None else byte_view(text)
-            for name, text in typed.items()
+            for name, text in options.items()
         },
     }
     try:
@@ -115,4 +129,4 @@ def _converted(
     return OutputStream(output(), close)
 
 
-__all__ = ["numfmt_generic"]
+__all__ = ["numfmt_generic", "typed"]

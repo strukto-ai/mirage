@@ -20,6 +20,7 @@ from dulwich.objects import Blob, Commit, ObjectID
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
+from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry
 from mirage.commands.cli.builtin.git.util import columns
 from mirage.shell.bytes import decode_text, encode_text
 
@@ -68,14 +69,12 @@ def gitlink_line(sha: bytes) -> bytes:
     return b"Subproject commit " + sha + b"\n"
 
 
-def _blob_data(
-    store: BaseObjectStore, entry: tuple[int, bytes] | None
-) -> bytes:
+def _blob_data(store: BaseObjectStore, entry: TreeEntry | None) -> bytes:
     """Count a gitlink's commit line without the worktree dirtiness marker.
 
     Args:
         store (BaseObjectStore): the object database.
-        entry (tuple[int, bytes] | None): the mode and id, or a missing side.
+        entry (TreeEntry | None): the mode and id, or a missing side.
     """
     if entry is None:
         return b""
@@ -111,8 +110,8 @@ def _count_lines(
 
 def diffstat(
     store: BaseObjectStore,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
+    before: Tree,
+    after: Tree,
     ignore: str = "",
 ) -> list[FileStat]:
     """Per-path change counts between two trees, in path order.

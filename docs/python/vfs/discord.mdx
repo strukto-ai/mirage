@@ -23,11 +23,10 @@ pip install mirage-ai
 ```python
 import os
 
-from mirage import MountMode, Workspace
-from mirage.vfs.discord import DiscordConfig, DiscordVFS
+from mirage import Auth, DiscordVFS, MountMode, Workspace
 
-config = DiscordConfig(token=os.environ["DISCORD_BOT_TOKEN"])
-ws = Workspace({"/discord": DiscordVFS(config)}, mode=MountMode.READ)
+auth: Auth = {"type": "token", "token": os.environ["DISCORD_BOT_TOKEN"]}
+ws = Workspace({"/discord": DiscordVFS(auth=auth)}, mode=MountMode.READ)
 
 result = await ws.shell("ls /discord && tree -L 2 /discord")
 print(await result.stdout_str())

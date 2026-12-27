@@ -15,7 +15,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import quote
 
 import httpx
@@ -113,7 +113,15 @@ def ref(name: str) -> str:
     return f"/{quote(name, safe='')}"
 
 
-def items_of(answer: Any) -> list[dict[str, Any]]:
+class PolicyName(TypedDict):
+    name: str
+
+
+class PolicyBody(PolicyName):
+    source: str
+
+
+def items_of(answer: Any) -> list[PolicyName]:
     """A list's policies, from ``{items}`` or a bare array.
 
     Args:
@@ -127,7 +135,9 @@ def items_of(answer: Any) -> list[dict[str, Any]]:
 @app.command("create")
 def create_cmd(name: str = NAME, source: str = SOURCE) -> None:
     """Save a new policy; a name already saved is refused."""
-    saved = call("POST", "", {"name": name, "source": read_source(source)})
+    saved: PolicyBody = call(
+        "POST", "", {"name": name, "source": read_source(source)}
+    )
     emit(saved, human=lambda p: f"Created policy {p['name']}.")
 
 
@@ -147,7 +157,8 @@ def get_cmd(
     output: Output | None = OUTPUT,
 ) -> None:
     """Show one policy; in a terminal, its source."""
-    show(call("GET", ref(name)), output, lambda p: p["source"].rstrip("\n"))
+    got: PolicyBody = call("GET", ref(name))
+    show(got, output, lambda p: p["source"].rstrip("\n"))
 
 
 @app.command("update")
@@ -156,7 +167,7 @@ def update_cmd(
     source: str = SOURCE,
 ) -> None:
     """Replace a saved policy's source."""
-    saved = call("PUT", ref(name), {"source": read_source(source)})
+    saved: PolicyBody = call("PUT", ref(name), {"source": read_source(source)})
     emit(saved, human=lambda p: f"Updated policy {p['name']}.")
 
 

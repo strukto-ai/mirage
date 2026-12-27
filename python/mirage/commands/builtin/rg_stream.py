@@ -12,6 +12,7 @@ from mirage.commands.builtin.rg_search import (
     folds_case,
 )
 from mirage.commands.errors import UsageError
+from mirage.io.errors import PipeClosed
 from mirage.io.stream import close_quietly, discard_streams
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
@@ -226,7 +227,7 @@ async def stream_haystack(
         if final_piece is not None:
             yield final_piece
     except BaseException as exc:
-        if not isinstance(exc, GeneratorExit):
+        if not isinstance(exc, (GeneratorExit, PipeClosed)):
             await discard_streams(source)
         raise
     finally:

@@ -15,7 +15,6 @@
 from typing import Any
 
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get, slack_post
 
 
 async def add_reaction(
@@ -32,10 +31,9 @@ async def add_reaction(
     Returns:
         dict: API response.
     """
-    return await slack_post(
-        client,
+    return await client.transport.call(
         "reactions.add",
-        {"channel": channel_id, "timestamp": timestamp, "name": reaction},
+        body={"channel": channel_id, "timestamp": timestamp, "name": reaction},
     )
 
 
@@ -52,10 +50,8 @@ async def get_reactions(
     Returns:
         dict: the message item with its reactions array.
     """
-    data = await slack_get(
-        client,
-        "reactions.get",
-        {"channel": channel_id, "timestamp": timestamp},
+    data = await client.transport.call(
+        "reactions.get", {"channel": channel_id, "timestamp": timestamp}
     )
     message = data.get("message")
     return message if isinstance(message, dict) else {}

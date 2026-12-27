@@ -369,6 +369,26 @@ async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(
 
 
 @pytest.mark.asyncio
+async def test_an_override_reads_only_the_credential_in_http_auth():
+    register_secrets("fake", FakeConfig, _fetch)
+    entry = {
+        ToolKey.NAME: "api",
+        ToolKey.GRAPHQL: "query Viewer { viewer { id } }",
+    }
+    state = {StateKey.TOOLS: [entry]}
+    for config in (
+        {"auth": {"type": "basic", "username": POINTER, "token": "t"}},
+        {"oauth": {"client_id": POINTER, "refresh_token": "t"}},
+    ):
+        with pytest.raises(ValueError, match="must be public"):
+            await resolve_tool_overrides(state, {"api": config}, None)
+
+    auth = {"type": "basic", "username": "user", "token": POINTER}
+    tools = await resolve_tool_overrides(state, {"api": {"auth": auth}}, None)
+    assert tools == {"api": {"auth": {**auth, "token": "t0"}}}
+
+
+@pytest.mark.asyncio
 async def test_a_modelless_cli_override_refuses_a_pointer():
     """A CLI with no config model has its config written into every
     snapshot as it is, as a script's is, so a pointer read into it would
@@ -470,11 +490,18 @@ FRUIT = MCPSource(
 
 
 @pytest.mark.asyncio
-async def test_a_replacement_cli_cannot_receive_a_secret_endpoint():
+@pytest.mark.parametrize(
+    "config,message",
+    [
+        ({"url": POINTER}, "public"),
+        ({"auth": {"type": "header", "name": "Host", "token": "t"}}, "safe"),
+    ],
+)
+async def test_a_replacement_cli_checks_its_http_settings(config, message):
     state = {StateKey.TOOLS: [{ToolKey.NAME: "fruit", ToolKey.SPEC: "git"}]}
-    with pytest.raises(ValueError, match="public"):
+    with pytest.raises(ValueError, match=message):
         await resolve_tool_overrides(
-            state, {"fruit": (build_cli(FRUIT), {"url": POINTER})}, None
+            state, {"fruit": (build_cli(FRUIT), config)}, None
         )
 
 
@@ -921,7 +948,17 @@ async def test_a_colon_reference_subclassing_a_builtin_keeps_the_subclass(
     finally:
         await ws.close()
     assert state[StateKey.MOUNTS][0][MountKey.VFS_STATE]["type"] == "ram"
+    loads = tmp_path / "loads"
+    module.write_text(
+        SEEDED_MODULE
+        + f"\nwith open({str(loads)!r}, 'a') as log:\n    log.write('loaded\\n')\n"
+    )
+    live = RAMVFS()
+    placed = build_mount_args(state, mounts={"/s": live})
+    assert placed.mount_args["/s/"].vfs is live
+    assert not loads.exists()
     rebuilt = build_mount_args(state).mount_args["/s/"].vfs
+    assert loads.read_text() == "loaded\n"
     assert type(rebuilt).__name__ == "SeededRAM"
     assert type(rebuilt) is not RAMVFS
 
@@ -1871,9 +1908,11 @@ async def test_a_load_override_keeps_the_saved_write_policy(override, message):
     [
         ("mount", None, "missing its write policy"),
         ("mount", 1, "unknown write policy '1'"),
+        ("mount", [], "unknown write policy"),
         ("mount", "conditional", "ram does not"),
         ("workspace", None, "missing its workspace write policy"),
         ("workspace", 1, "unknown write policy '1'"),
+        ("workspace", ["unconditional"], "unknown write policy"),
     ],
 )
 async def test_a_saved_write_policy_is_judged_at_load(level, value, message):
@@ -2184,6 +2223,20 @@ async def test_a_ram_capacity_round_trips_through_state_copy_and_load():
                 await other.close()
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_restoring_a_ram_capacity_uses_the_mount_size_parser(track):
+    state = await _saved_state({"/": RAMVFS()})
+    mount = state[StateKey.MOUNTS][0]
+    mount[MountKey.VFS_STATE][VFSStateKey.CONFIG] = {"capacity": "1K"}
+    restored = track(await Workspace.from_state(state))
+    await restored.vfs.write("/full", b"x" * 1024)
+    with pytest.raises(QuotaExceededError):
+        await restored.vfs.write("/extra", b"x")
+    mount[MountKey.VFS_STATE][VFSStateKey.CONFIG] = {"capacity": "bad"}
+    with pytest.raises(VFSConfigError, match="capacity must be a size"):
+        await Workspace.from_state(state)
 
 
 @pytest.mark.asyncio

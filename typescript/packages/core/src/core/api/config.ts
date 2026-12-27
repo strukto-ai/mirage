@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
-import { checkHeaders, HTTPAuth } from '../../auth/http.ts'
+import { checkHeaders, HTTPAuth, httpEndpoint } from '../../auth/http.ts'
 import { OAuthConfig } from '../../auth/oauth/config.ts'
 import { type ConfigOf, secretStr } from '../../secrets/schema.ts'
 import { DEFAULT_TIMEOUT, LOOPBACK_HOSTS } from './constants.ts'
@@ -31,24 +31,7 @@ export const defaultRequestTimeout = timeoutSeconds.default(DEFAULT_TIMEOUT).met
 /** An HTTP API's fixed endpoint, headers and credentials. */
 export const HTTPConfig = z
   .strictObject({
-    baseUrl: z.string().refine(
-      (value) => {
-        if (!URL.canParse(value)) return false
-        const url = new URL(value)
-        return (
-          (url.protocol === 'http:' || url.protocol === 'https:') &&
-          url.hostname !== '' &&
-          url.search === '' &&
-          url.hash === '' &&
-          url.username === '' &&
-          url.password === ''
-        )
-      },
-      {
-        message:
-          'base_url must be an http(s) URL with a host and no query, fragment or credentials',
-      },
-    ),
+    baseUrl: z.string(),
     /** Headers sent with each call. Credentials take precedence over headers of the same name. */
     headers: z.record(z.string(), secretStr()).superRefine(checkHeaders).nullish(),
     auth: HTTPAuth.nullish(),
@@ -59,8 +42,16 @@ export const HTTPConfig = z
     if ((config.auth ?? null) !== null && (config.oauth ?? null) !== null) {
       ctx.addIssue({ code: 'custom', message: 'set auth or oauth, not both' })
     }
-    if (!URL.canParse(config.baseUrl)) return
-    const url = new URL(config.baseUrl)
+    const url = httpEndpoint(config.baseUrl)
+    if (url === null || /[?#]/.test(config.baseUrl)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseUrl'],
+        message:
+          'base_url must be an http(s) URL with a host and no query, fragment or credentials',
+      })
+      return
+    }
     const host = url.hostname.replace(/^\[|\]$/g, '')
     const local = LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost')
     const sends =

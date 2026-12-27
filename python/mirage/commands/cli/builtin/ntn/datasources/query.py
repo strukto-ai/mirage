@@ -31,7 +31,7 @@ from mirage.core.notion.pages import (
     get_database,
     query_data_source_page,
 )
-from mirage.core.notion.transport import NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 from mirage.workspace.files import Files
@@ -78,7 +78,9 @@ def parse_sort(spec: str) -> dict[str, JsonValue]:
     return {"property": spec, "direction": "ascending"}
 
 
-async def resolve_source(client: NotionClient, ref: str) -> dict[str, Any]:
+async def resolve_source(
+    transport: HttpNotionTransport, ref: str
+) -> dict[str, Any]:
     """Fetch the data source an operand names, following a database.
 
     A database id is accepted in the same slot as a data source id, so
@@ -86,14 +88,14 @@ async def resolve_source(client: NotionClient, ref: str) -> dict[str, Any]:
     database endpoint misses too.
 
     Args:
-        client (NotionClient): this line's client.
+        transport (HttpNotionTransport): this line's versioned transport.
         ref (str): the id to resolve.
 
     Returns:
         dict: the data source object.
     """
     try:
-        return await get_data_source(client, ref)
+        return await get_data_source(transport, ref)
     except NotionAPIError as miss:
         if miss.status != 404:
             raise
@@ -104,7 +106,7 @@ async def resolve_source(client: NotionClient, ref: str) -> dict[str, Any]:
     # second miss would tell the user their data source id is not a
     # database id, which they never claimed it was.
     try:
-        database = await get_database(client, ref)
+        database = await get_database(transport, ref)
     except NotionAPIError as second:
         if second.status != 404:
             raise
@@ -112,7 +114,7 @@ async def resolve_source(client: NotionClient, ref: str) -> dict[str, Any]:
     stubs = database.get("data_sources") or []
     if not stubs or not isinstance(stubs[0], dict):
         raise UsageError(f"database {ref} has no data sources")
-    return await get_data_source(client, str(stubs[0].get("id", "")))
+    return await get_data_source(transport, str(stubs[0].get("id", "")))
 
 
 async def filter_body(fl: FlagView, vfs: Files | None) -> dict[str, JsonValue]:

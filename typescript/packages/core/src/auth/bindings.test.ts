@@ -34,14 +34,14 @@ const connections = {
   notes: { type: 'notion', fields: { api_key: token } },
 }
 
-it.each(['airtable', 'discord', 'github', 'linear', 'mcp', 'notion', 'slack'])(
+it.each(['airtable', 'discord', 'github', 'mcp', 'notion', 'slack'])(
   'infers the VFS for mountable provider %s',
   (kind) => {
     expect(inferVfs(kind)).toBe(kind)
   },
 )
 
-it.each(['graphql', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
+it.each(['graphql', 'linear', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
   expect(() => inferVfs(kind)).toThrow(/no default VFS/)
 })
 
@@ -283,16 +283,30 @@ it('requires a mapping for a bound mount config', () => {
   }
 })
 
-it.each(['HTTPS://example.org/spec', 'https://bad^host/spec'])(
-  'refuses an OpenAPI spec that cannot be fetched as an HTTPS URL: %s',
-  (url) => {
-    const fields = { spec: url, base_url: base, token }
-    const host = { orders: { type: 'openapi', fields } }
-    expect(() => bindTool('orders', host, { openapi: url })).toThrow(
-      /^spec must be an HTTPS URL without credentials, query or fragment$/,
-    )
-  },
-)
+it.each([
+  'HTTPS://example.org/spec',
+  'http://localhost/spec',
+  'https://@example.org/spec',
+  'https://%65xample.org/spec',
+  'https://example.org/spec?',
+  'https://example.org/spec#',
+  'https://example.org/a\\b',
+  'https://bad^host/spec',
+  'https://example.org:/spec',
+  'https://[::1]:',
+])('refuses an OpenAPI spec that cannot be fetched as an HTTPS URL: %s', (url) => {
+  const fields = { spec: url, base_url: base, token }
+  const host = { orders: { type: 'openapi', fields } }
+  expect(() => bindTool('orders', host, { openapi: url })).toThrow(
+    /^spec must be an HTTPS URL without credentials, query or fragment$/,
+  )
+})
+
+it('allows escapes and at signs in the provider path', () => {
+  const url = 'https://example.org:8443/team%20docs/@me'
+  const host = { wiki: { type: 'mcp', fields: { url, token } } }
+  expect(bindMount('wiki', host, undefined).config).toHaveProperty('url', url)
+})
 
 it('validates host values before use', () => {
   expect(() => bindTool('work', connections, { cli: 'gh', mcp })).toThrow(/does not match/)

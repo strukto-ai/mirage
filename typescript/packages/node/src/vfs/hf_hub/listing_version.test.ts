@@ -63,10 +63,10 @@ afterEach(async () => {
   repos = []
 })
 
-// A model repository of its own holding a.txt and docs/sub/b.txt, its
+// A dataset repository of its own holding a.txt and docs/sub/b.txt, its
 // requests recorded from then on.
 async function hubOf(): Promise<HubRepo> {
-  const repo = await madeRepo(origin)
+  const repo = await madeRepo(origin, 'datasets')
   repos.push(repo)
   await repo.commit({ 'a.txt': ENC.encode('alpha\n'), 'docs/sub/b.txt': ENC.encode('bravo\n') })
   await repo.run.recordRequests()
@@ -76,14 +76,14 @@ async function hubOf(): Promise<HubRepo> {
 function vfsOf(repo: HubRepo, revision?: string): Promise<VFS> {
   const config = repo.config()
   if (revision !== undefined) config.revision = revision
-  return buildVfs('hf_models', config)
+  return buildVfs('hf_datasets', config)
 }
 
 function prefixedOf(repo: HubRepo, keyPrefix?: string, revision?: string): Promise<VFS> {
   const config = repo.config()
   if (keyPrefix !== undefined) config.key_prefix = keyPrefix
   if (revision !== undefined) config.revision = revision
-  return buildVfs('hf_models', config)
+  return buildVfs('hf_datasets', config)
 }
 
 function wsOf(vfs: VFS, index: IndexCacheStore | null = null, clock?: ManualClock): Workspace {

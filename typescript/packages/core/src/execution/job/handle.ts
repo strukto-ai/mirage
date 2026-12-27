@@ -101,8 +101,6 @@ export class JobHandle {
   ending = 0
   private static endings = 0
   reported = false
-  /** A `jobs` has shown it, which `jobs -n` leaves out while it goes on running. */
-  listed = false
 
   constructor(init: {
     id: number

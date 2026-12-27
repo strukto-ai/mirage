@@ -14,26 +14,13 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
-from types import AsyncGeneratorType
-from weakref import WeakKeyDictionary
 
-from mirage.io.async_line_iterator import SharedInput
+from mirage.io.async_line_iterator import SharedInput, pipe_reader_of
 from mirage.io.memory import check_memory
-from mirage.io.pipe import CAPACITY, BytePipe
+from mirage.io.pipe import CAPACITY, BytePipe, reads_pipe
 from mirage.io.types import ByteSource
 from mirage.shell.console.job_console import JobConsole, Outside
 from mirage.shell.console.types import Channel, OwnedStream
-
-_READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
-    WeakKeyDictionary()
-)
-
-
-def _pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
-    given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
-    return (
-        _READERS.get(given) if isinstance(given, AsyncGeneratorType) else None
-    )
 
 
 def inherit_pipe_reader(
@@ -45,9 +32,9 @@ def inherit_pipe_reader(
         stdin (ByteSource): the original input, possibly shared.
         reader (AsyncIterator[bytes]): the wrapper yielding the same bytes.
     """
-    pipe = _pipe_reader_of(stdin)
+    pipe = pipe_reader_of(stdin)
     if pipe is not None:
-        _READERS[reader] = pipe
+        reads_pipe(reader, pipe)
 
 
 def mark_pipe_reader_draining(
@@ -61,7 +48,7 @@ def mark_pipe_reader_draining(
     Returns:
         A callback to release the mark on exit, or None without a live pipe.
     """
-    pipe = _pipe_reader_of(stdin)
+    pipe = pipe_reader_of(stdin)
     if pipe is None or pipe.closed_reader:
         return None
     pipe.drains_to_eof = True
@@ -111,8 +98,10 @@ class PipeConsole(JobConsole):
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
+        self._pipe.passed_on = ordered
         if ordered and errors is not None:
             self._pipe.unread = partial(errors.unread, Channel.STDOUT)
+            self._pipe.onward = errors.pipe_for(Channel.STDOUT)
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:
@@ -166,6 +155,9 @@ class PipeConsole(JobConsole):
     def closed_reader(self) -> bool:
         return self._pipe.closed_reader
 
+    async def settled(self) -> None:
+        await self._pipe.settled()
+
     async def reader_gone(self) -> None:
         await self._pipe.reader_gone()
 
@@ -177,15 +169,16 @@ class PipeConsole(JobConsole):
 
     def stream(self) -> AsyncIterator[bytes]:
         reader = self._pipe.stream(joined=True)
-        _READERS[reader] = self._pipe
+        reads_pipe(reader, self._pipe)
         return reader
 
     def reads(
         self, stdin: ByteSource | None, substitutions: list[BytePipe]
     ) -> None:
         """Name the inputs this pipe's writer reads, so the writer goes on
-        past a reader that left only while they are steadily fed too
-        (``BytePipe.runs_on``): its stdin, which may wait on anything
+        past a reader that left unless they may wait
+        (``BytePipe.runs_on``), up to what comes into them after that
+        (``BytePipe.run_on``): its stdin, which may wait on anything
         unless it is none, bytes or another shell pipe, and the ``<( )``
         open where it runs, which it may read by path.
 
@@ -198,8 +191,9 @@ class PipeConsole(JobConsole):
         given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
         if given is None or isinstance(given, bytes):
             return
-        feeder = _pipe_reader_of(stdin)
+        feeder = pipe_reader_of(stdin)
         if feeder is None:
             self._pipe.fed_unsteadily = True
         else:
             self._pipe.feeders.append(feeder)
+            feeder.feeds, feeder.read_last = self._pipe, self._ordered

@@ -16,7 +16,9 @@ import { OutputStream, closeQuietly } from '../../../io/stream.ts'
 
 import { type ClosedPipe, IOResult, type ByteSource } from '../../../io/types.ts'
 import { ByteSpool } from '../../../io/spool.ts'
+import { pipeReaderOf } from '../../../io/async_line_iterator.ts'
 import { chunks } from '../../../io/cooperative.ts'
+import { writesTo } from '../../../io/pipe.ts'
 import { ByteWriter } from '../../../io/writer.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { LineFacts, type PathSpec, type StatFn } from '../../../types.ts'
@@ -429,7 +431,15 @@ async function* teeStream(
     }
     return true
   }
+  const piped = pipeReaderOf(source)
+  const goesOn =
+    parsed.pipeErrors !== PipeErrors.SIGNAL &&
+    !(parsed.pipeErrors === PipeErrors.REPORT && parsed.stopOnError)
   const input = chunks(source)[Symbol.asyncIterator]()
+  if (piped !== null) piped.readsOn = goesOn
+  // A tee that goes on once nobody reads its stdout reads for its files alone.
+  const taken = (): Promise<IteratorResult<Uint8Array>> =>
+    goesOn ? writesTo(null, () => input.next()) : input.next()
   let interrupted = false
   let closed = true
   try {
@@ -449,8 +459,11 @@ async function* teeStream(
       }
     }
     for (;;) {
-      const next = await input.next()
-      if (next.done === true || !(await feed(next.value))) {
+      const next = await taken()
+      // tee writes to stdout before its files, so what that refuses reaches
+      // them only when it goes on without it.
+      const refused = piped?.readerEnds() === true
+      if (next.done === true || ((goesOn || !refused) && !(await feed(next.value)))) {
         closed = false
         return
       }
@@ -465,14 +478,10 @@ async function* teeStream(
   } finally {
     // stdout's reader left: GNU's tee goes on copying its input to the
     // files unless that ends it (SIGPIPE, or exit).
-    if (
-      closed &&
-      parsed.pipeErrors !== PipeErrors.SIGNAL &&
-      !(parsed.pipeErrors === PipeErrors.REPORT && parsed.stopOnError)
-    ) {
+    if (closed && goesOn) {
       try {
         while (writers.size > 0) {
-          const next = await input.next()
+          const next = await taken()
           if (next.done === true || !(await feed(next.value))) break
         }
       } catch (error) {

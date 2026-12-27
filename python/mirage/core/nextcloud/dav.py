@@ -5,9 +5,8 @@ import httpx
 
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.search.client import auth
-from mirage.core.nextcloud.search.response import successful_status
 from mirage.core.nextcloud.search.types import XmlElement
-from mirage.core.nextcloud.search.xml import dav
+from mirage.core.nextcloud.search.xml import dav, successful_properties
 from mirage.core.nextcloud.util import nextcloud_key
 from mirage.types import PathSpec
 from mirage.vfs.secrets import reveal_secret
@@ -84,10 +83,8 @@ def answered(root: XmlElement, name: str) -> str | None:
         root (XmlElement): a multistatus answer.
         name (str): the DAV property, e.g. ``lastmodified``.
     """
-    for propstat in root.iter(dav("propstat")):
-        prop = propstat.find(f"{dav('prop')}/{dav(name)}")
-        if prop is not None and successful_status(
-            propstat.findtext(dav("status"), "")
-        ):
+    for group in successful_properties(root):
+        prop = group.find(dav(name))
+        if prop is not None:
             return (prop.text or "").strip()
     return None

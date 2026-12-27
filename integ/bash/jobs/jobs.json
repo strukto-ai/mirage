@@ -209,6 +209,41 @@
         "stdout": "[1]+  Running                 sleep 1 &\ndone\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "job_a_child_shell_marks_its_own_list",
+      "seq": 513032,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(sleep 5 & s=$!; echo \"$(jobs -n; echo in; jobs -n)\"; jobs -n; echo out; jobs -n; kill $s; wait) 2>/dev/null; (true & while [ -n \"$(jobs -r)\" ]; do sleep 0.01; done; echo \"$(jobs; echo in; jobs)\"; jobs; echo out; jobs)",
+      "expect": {
+        "exit": 0,
+        "stdout": "[1]+  Running                 sleep 5 &\nin\n[1]+  Running                 sleep 5 &\nout\n[1]+  Done                    true\nin\n[1]+  Done                    true\nout\n",
+        "stderr": ""
+      }
     }
   ]
 }

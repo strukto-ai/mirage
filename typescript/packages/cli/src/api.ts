@@ -18,7 +18,7 @@ import type { Command } from 'commander'
 import { makeClient } from './client.ts'
 import { emit, fail, handleResponse, writeBody } from './output.ts'
 
-interface ApiOptions {
+interface ApiCmdOptions {
   method?: string
   input?: string
 }
@@ -95,6 +95,55 @@ function isJson(contentType: string | null): boolean {
   return type === 'application/json' || type.endsWith('+json')
 }
 
+async function apiCmd(route: string, opts: ApiCmdOptions, cmd: Command): Promise<void> {
+  if (route.includes('://') || route.startsWith('-')) {
+    fail('api takes a route of the server first, such as /v1/workspaces', 2)
+  }
+  const fields = await parseFields(cmd.args.slice(1))
+  if (opts.input !== undefined && fields.length > 0) {
+    fail('give fields or --input, not both', 2)
+  }
+  const hasBody = opts.input !== undefined || fields.length > 0
+  const method = (opts.method ?? (hasBody ? 'POST' : 'GET')).toUpperCase()
+  const bodyless = method === 'GET' || method === 'HEAD'
+  if (bodyless && opts.input !== undefined) fail(`${method} takes no body; give -X`, 2)
+  let body: unknown
+  if (opts.input !== undefined) {
+    const { parse } = await import('yaml')
+    try {
+      body = parse(await text(opts.input)) as unknown
+    } catch (err) {
+      fail(`invalid YAML/JSON in ${opts.input}: ${String(err)}`, 2)
+    }
+  } else if (fields.length > 0) {
+    body = Object.fromEntries(fields)
+  }
+  let path = route.startsWith('/') ? route : `/${route}`
+  if (bodyless) {
+    // As gh does: a GET's fields are its query string.
+    if (fields.length > 0) {
+      const query = new URLSearchParams(
+        fields.map(([key, value]): [string, string] => [key, queryText(value)]),
+      )
+      path += `${path.includes('?') ? '&' : '?'}${query.toString()}`
+    }
+    body = undefined
+  }
+  const c = makeClient()
+  await c.ensureRunning({ allowSpawn: false })
+  const r = await c.request(method, path, {
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    timeoutMs: null,
+  })
+  if (r.status >= 400) await handleResponse(r)
+  if (isJson(r.headers.get('content-type'))) {
+    const answer = await r.text()
+    if (answer !== '') emit(JSON.parse(answer))
+    return
+  }
+  await writeBody(r)
+}
+
 /**
  * Call any route of the server the CLI points at, as `gh api` does:
  * with the CLI's own login or token, so nothing else needs one. Every
@@ -124,52 +173,5 @@ export function registerApiCommand(program: Command): void {
     )
     .allowUnknownOption()
     .allowExcessArguments()
-    .action(async (route: string, opts: ApiOptions, cmd: Command) => {
-      if (route.includes('://') || route.startsWith('-')) {
-        fail('api takes a route of the server first, such as /v1/workspaces', 2)
-      }
-      const fields = await parseFields(cmd.args.slice(1))
-      if (opts.input !== undefined && fields.length > 0) {
-        fail('give fields or --input, not both', 2)
-      }
-      const hasBody = opts.input !== undefined || fields.length > 0
-      const method = (opts.method ?? (hasBody ? 'POST' : 'GET')).toUpperCase()
-      const bodyless = method === 'GET' || method === 'HEAD'
-      if (bodyless && opts.input !== undefined) fail(`${method} takes no body; give -X`, 2)
-      let body: unknown
-      if (opts.input !== undefined) {
-        const { parse } = await import('yaml')
-        try {
-          body = parse(await text(opts.input)) as unknown
-        } catch (err) {
-          fail(`invalid YAML/JSON in ${opts.input}: ${String(err)}`, 2)
-        }
-      } else if (fields.length > 0) {
-        body = Object.fromEntries(fields)
-      }
-      let path = route.startsWith('/') ? route : `/${route}`
-      if (bodyless) {
-        // As gh does: a GET's fields are its query string.
-        if (fields.length > 0) {
-          const query = new URLSearchParams(
-            fields.map(([key, value]): [string, string] => [key, queryText(value)]),
-          )
-          path += `${path.includes('?') ? '&' : '?'}${query.toString()}`
-        }
-        body = undefined
-      }
-      const c = makeClient()
-      await c.ensureRunning({ allowSpawn: false })
-      const r = await c.request(method, path, {
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        timeoutMs: null,
-      })
-      if (r.status >= 400) await handleResponse(r)
-      if (isJson(r.headers.get('content-type'))) {
-        const answer = await r.text()
-        if (answer !== '') emit(JSON.parse(answer))
-        return
-      }
-      await writeBody(r)
-    })
+    .action(apiCmd)
 }

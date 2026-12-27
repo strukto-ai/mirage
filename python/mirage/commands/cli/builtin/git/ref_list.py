@@ -52,6 +52,7 @@ from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
     config_bool,
+    raw_object,
 )
 from mirage.commands.cli.builtin.git.revparse import (
     refs_named,
@@ -73,7 +74,7 @@ from mirage.commands.cli.builtin.git.types import (
     RefObject,
     RefSortKey,
 )
-from mirage.commands.cli.builtin.git.util import git_bool
+from mirage.commands.cli.builtin.git.util import git_bool, multivar
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import IOResult
 from mirage.shell.bytes import decode_text, encode_text
@@ -255,7 +256,6 @@ def match_short(
     )
 
 
-OBJECT_TYPES = {1: "commit", 2: "tree", 3: "blob", 4: "tag"}
 OBJECT_HEADER = b"object "
 
 
@@ -267,13 +267,11 @@ def ref_object(repo: BaseRepo, oid: str) -> RefObject:
         repo (BaseRepo): the opened repository.
         oid (str): the hex object id.
     """
-    kind, raw = repo.object_store.get_raw(ObjectID(oid.encode()))
-    kind_name = OBJECT_TYPES.get(kind, "")
-    # A tree's bytes name its entries, so a ref to one lists only those
-    # the session sees there.
-    if kind_name == "tree" and guarded(repo):
-        raw = shown_raw(repo, repo.object_store[ObjectID(oid.encode())])
-    return RefObject(oid=oid, type=kind_name, raw=raw)
+    obj = raw_object(repo, oid)
+    if obj.type == "tree" and guarded(repo):
+        tree = repo.object_store[ObjectID(oid.encode())]
+        return replace(obj, raw=shown_raw(repo, tree))
+    return obj
 
 
 def _peeled(repo: BaseRepo, obj: RefObject) -> RefObject | None:
@@ -364,22 +362,6 @@ def ref_table(repo: BaseRepo) -> dict[str, str]:
         if raw is not None:
             table[decode_text(key)] = decode_text(raw)
     return table
-
-
-def config_values(
-    cfg: ConfigFile, section: tuple[bytes, ...], name: bytes
-) -> list[bytes]:
-    """Every value one variable takes in a config section, in order.
-
-    Args:
-        cfg (ConfigFile): the config.
-        section (tuple[bytes, ...]): the section, and its subsection
-            when it has one.
-        name (bytes): the variable, lowercase.
-    """
-    if not cfg.has_section(section):
-        return []
-    return [value for key, value in cfg.items(section) if key.lower() == name]
 
 
 def reached(repo: BaseRepo, oid: ObjectID) -> set[bytes]:
@@ -668,13 +650,13 @@ async def ref_listing(
         items = [
             replace(item, worktree=heads.get(item.name, "")) for item in items
         ]
-    suffixes = config_values(
-        cfg, (b"versionsort",), b"suffix"
-    ) or config_values(cfg, (b"versionsort",), b"prereleasesuffix")
+    suffixes = multivar(cfg, (b"versionsort",), b"suffix") or multivar(
+        cfg, (b"versionsort",), b"prereleasesuffix"
+    )
     ctx = RefContext(
         known=known,
         strict=git_bool(
-            config_values(cfg, (b"core",), b"warnambiguousrefs"),
+            multivar(cfg, (b"core",), b"warnambiguousrefs"),
             "core.warnambiguousrefs",
             True,
         ),
@@ -755,7 +737,7 @@ def configured_sort(cfg: ConfigFile, verb: bytes) -> tuple[str, ...]:
         cfg (ConfigFile): the repository's config.
         verb (bytes): ``tag`` or ``branch``.
     """
-    values = config_values(cfg, (verb,), b"sort")
+    values = multivar(cfg, (verb,), b"sort")
     return tuple(decode_text(v) for v in values) if values else ("refname",)
 
 

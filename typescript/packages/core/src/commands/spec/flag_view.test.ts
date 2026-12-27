@@ -17,12 +17,27 @@ import { specOf } from './builtins.ts'
 import { flagKwargName, OPERAND, REFUSED } from './constants.ts'
 import { CommandSpec, Argument } from './types.ts'
 
-import { FlagView, specFlagNames, typedValues } from './flag_view.ts'
+import { flagBag, flagOccurrences, FlagView, specFlagNames, typedValues } from './flag_view.ts'
 import { parseCommand, parseToKwargs } from './parser.ts'
 
 // Mirrors python/tests/commands/spec/test_types.py.
 
 describe('FlagView', () => {
+  it('copies the scan order independently', () => {
+    const flags = { name: 'two' }
+    flagOccurrences(flags).push(['name', 'one'], ['name', 'two'])
+    const copied = flagBag(flags, { name: 'default', enabled: true })
+    expect(copied).toEqual({ name: 'two', enabled: true })
+    copied.name = 'three'
+    flagOccurrences(copied).push(['name', 'three'])
+    expect(flags.name).toBe('two')
+    expect(new FlagView(flags).texts('name')).toEqual([
+      ['name', 'one'],
+      ['name', 'two'],
+    ])
+    expect(new FlagView(copied).places('name')).toEqual([0, 1, 2])
+  })
+
   it('reads each flag shape at its declared type', () => {
     const path = PathSpec.fromStrPath('hidden/../file', undefined, '/repo')
     const fl = new FlagView({

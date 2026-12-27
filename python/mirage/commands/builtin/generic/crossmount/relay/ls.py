@@ -16,7 +16,10 @@ import functools
 from dataclasses import replace
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
-from mirage.commands.builtin.generic.crossmount.utils import flat_scopes
+from mirage.commands.builtin.generic.crossmount.utils import (
+    flat_scopes,
+    readdir_op,
+)
 from mirage.commands.builtin.generic.ls import ls as generic_ls
 from mirage.commands.builtin.generic.ls import parse_flags
 from mirage.commands.builtin.generic_bind.files import dispatched_call
@@ -38,31 +41,6 @@ from mirage.workspace.planner.walk import (
     dispatched_read_tree,
     tree_walk,
 )
-
-
-async def relayed_readdir(
-    dispatch: DispatchFn,
-    path: PathSpec,
-    nofollow: bool = False,
-    limit: int | None = None,
-) -> list[str]:
-    """Read one directory on the mount that owns it, which consults its
-    own index. The dispatcher's listing names the links among the
-    entries.
-
-    Args:
-        dispatch (DispatchFn): Workspace operation dispatcher.
-        path (PathSpec): Directory addressed by its full virtual path.
-        nofollow (bool): unused; a walk's readdir takes it.
-        limit (int | None): a walk's ``limit`` for the backend.
-    """
-    names: list[str] = await dispatched_call(
-        dispatch,
-        "readdir",
-        path,
-        **({} if limit is None else {"limit": limit}),
-    )
-    return names
 
 
 async def relayed_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:
@@ -123,7 +101,7 @@ async def run_ls(
     """
     p = functools.partial
     links = link_view(vfs)
-    readdir: WalkCall = p(relayed_readdir, dispatch)
+    readdir: WalkCall = readdir_op(dispatch)
     stat_fn: WalkCall = p(relayed_stat, dispatch)
     # Only -R walks; a plain listing reads one directory.
     flags = parse_flags(

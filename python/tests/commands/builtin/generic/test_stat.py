@@ -4,7 +4,10 @@ from functools import partial
 import pytest
 
 from mirage.commands.builtin.generic.stat import stat
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
+from mirage.policy import Action, Deny, Policy, VfsContext
 from mirage.types import (
     DEVICE_NUMBERS_KEY,
     LINK_TARGET_KEY,
@@ -839,5 +842,321 @@ async def test_stat_sees_the_stdin_names_as_linux_links(
             await io.stderr_str(),
             io.exit_code,
         ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_printf_option_orders_escapes_nul_and_merged_2_to_1_order():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        await ws.shell("head -c 42 /dev/zero > a && printf hi > b")
+
+        # File a size 42 with --printf vs -c literal backslashes and newline.
+        io = await ws.shell("stat --printf='%n %s\\n' a")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            b"a 42\n",
+            b"",
+            0,
+        )
+        io = await ws.shell("stat -c '%n %s\\n' a")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            b"a 42\\n\n",
+            b"",
+            0,
+        )
+
+        # Both option orders (-c then --printf vs --printf then -c),
+        # -t, repeated operands, no trailing newline.
+        io = await ws.shell("stat -t -c '%n' --printf='%s' a a")
+        assert (await materialize(io.stdout), io.exit_code) == (b"4242", 0)
+        io = await ws.shell("stat --printf='%s' -c '%n' -t a a")
+        assert (await materialize(io.stdout), io.exit_code) == (b"a\na\n", 0)
+
+        # Octal, hex, NUL, and malformed escapes + adversarial scanner inputs.
+        io = await ws.shell(
+            "stat --printf='\\x00\\0\\101\\377\\400\\xb\\45n%\\n' a"
+        )
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            b"\x00\x00A\xff\x00\x0b%n?n",
+            b"",
+            0,
+        )
+        io = await ws.shell("stat --printf='a\\xz\\' a")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            b"axz\\",
+            b"stat: warning: unrecognized escape '\\x'\n"
+            b"stat: warning: backslash at end of format\n",
+            0,
+        )
+
+        # Multibyte warning and failed operand between successes:
+        # separate streams AND merged 2>&1.
+        io = await ws.shell("stat --printf='é%n\\q' a missing b")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            "éaqébq".encode(),
+            b"stat: warning: unrecognized escape '\\q'\n"
+            b"stat: cannot statx 'missing': No such file or directory\n"
+            b"stat: warning: unrecognized escape '\\q'\n",
+            1,
+        )
+        io = await ws.shell("stat --printf='é%n\\q' a missing b 2>&1")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            "éa".encode()
+            + b"stat: warning: unrecognized escape '\\q'\nq"
+            + b"stat: cannot statx 'missing': No such file or directory\n"
+            + "éb".encode()
+            + b"stat: warning: unrecognized escape '\\q'\nq",
+            b"",
+            1,
+        )
+
+        # Empty --printf record + missing operand keeps empty-record stderr ordering.
+        io = await ws.shell("stat --printf='' a missing")
+        assert (
+            await materialize(io.stdout),
+            await materialize(io.stderr),
+            io.exit_code,
+        ) == (
+            b"",
+            b"stat: cannot statx 'missing': No such file or directory\n",
+            1,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_edge_directives_types_quoting_times_and_fs_i128():
+    # Bare dot precision, placeholder-before-truncation, incomplete directive, non-BMP.
+    assert await _render_named("[%.n] [%05.1n] [%05", "-abc") == (
+        "[] [0000-] [%05"
+    )
+    assert await _render("[%😀]", _fs()) == "[?]"
+    out, io = await stat(
+        [PathSpec.from_str_path("/data/a")],
+        stat_fn=partial(_const_stat, _fs()),
+        c="\\😀",
+        printf=True,
+    )
+    assert (await materialize(out), io.stderr, io.exit_code) == (
+        "😀".encode(),
+        "stat: warning: unrecognized escape '\\😀'\n".encode(),
+        0,
+    )
+
+    # %N quoting including <ctrl>', empty name, flagged %N.
+    assert await _render_named("%N", "a\x01'b") == "'a'$'\\001'\\''b'"
+    assert await _render_named("%N", "") == "''"
+    assert await _render("%-4N", _link_fs("t")) == "/data/f.txt -> t   "
+
+    # Block device and socket map to regular [empty] file.
+    for kind in (FileType.BLOCK_DEVICE, FileType.SOCKET):
+        assert await _render("%F", _fs(type=kind, size=10)) == "regular file"
+        assert (
+            await _render("%F", _fs(type=kind, size=0)) == "regular empty file"
+        )
+
+    # Year-9999 exact floor and -05:00 agreement between default and -c.
+    assert (
+        await _render("%Y", _fs(modified="9999-12-31T23:59:59.999999Z"))
+        == "253402300799"
+    )
+    y9999 = _fs(modified="9999-12-31T23:59:59-05:00")
+    assert await _render("%y", y9999) == "10000-01-01 04:59:59.000000000 +0000"
+    assert (await _default(y9999))[5] == (
+        "Modify: 10000-01-01 04:59:59.000000000 +0000"
+    )
+
+    # Default layout byte padding for non-ASCII owner/group.
+    non_ascii = _fs(uid="é", gid="é")
+    assert (
+        "Uid: (    ?/      é)   Gid: (    ?/      é)"
+        in (await _default(non_ascii))[3]
+    )
+
+    # Split-feed past 96 KiB WASM input window.
+    huge_name = "x" * 100_000
+    assert await _render_named("%n", huge_name) == huge_name
+
+    # -f mode with u64::MAX, used > total, past_field_max, and %#a.
+    async def huge_fs(_p: PathSpec) -> tuple[str, CapacityResult]:
+        return "ssh", CapacityResult(
+            state=CapacityState.QUOTA,
+            total=(1 << 64) - 1,
+            used=(1 << 64) + 1024,
+            available=1 << 76,
+            inodes=(1 << 64) - 1,
+            inodes_used=15,
+        )
+
+    out, io = await stat(
+        [PathSpec.from_str_path("/data/f")],
+        stat_fn=partial(_const_stat, _fs()),
+        c="%b|%f|%a|%c|%d|%#a|[%2147483648n]|[%.2147483648b]",
+        f=True,
+        printf=True,
+        statfs=huge_fs,
+    )
+    assert (await materialize(out), io.exit_code) == (
+        b"18014398509481984|-1|73786976294838206464|"
+        b"18446744073709551615|18446744073709551600|"
+        b"73786976294838206464|[]|[]",
+        0,
+    )
+
+    # -f --printf with missing capacity.
+    out, io = await stat(
+        [PathSpec.from_str_path("/data/f")],
+        stat_fn=partial(_const_stat, _fs()),
+        c="%n %T %b %f %a %c %d\\n",
+        f=True,
+        printf=True,
+    )
+    assert (await materialize(out), io.exit_code) == (
+        b"/data/f - - - - - -\n",
+        0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_memory_room_and_field_room_refusals():
+    # Single field past FIELD_ROOM refuses without workspace budget.
+    with pytest.raises(MemoryExhausted):
+        await stat(
+            [PathSpec.from_str_path("/data/a")],
+            stat_fn=partial(_const_stat, _fs()),
+            c="%536870889n",
+        )
+
+    # Combined fields past workspace memory_room refuse cleanly.
+    budget = MemoryBudget(4096, lambda: 0)
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(
+            budget,
+            stat(
+                [PathSpec.from_str_path("/data/a")],
+                stat_fn=partial(_const_stat, _fs()),
+                c="%3000n%3000n",
+            ),
+        )
+
+    # Zero room refuses plain default output too.
+    zero = MemoryBudget(0, lambda: 0)
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(
+            zero,
+            stat(
+                [PathSpec.from_str_path("/data/a")],
+                stat_fn=partial(_const_stat, _fs()),
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_formatting_adds_no_extra_dispatcher_requests():
+    ops: list[tuple[str, str]] = []
+
+    class RecordAndDeny(Policy):
+        async def pre_vfs(self, ctx: VfsContext) -> Action | None:
+            ops.append((ctx.call.name, ctx.path.virtual))
+            if ctx.path.virtual == "/data/denied":
+                return Deny("blocked")
+            return None
+
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        policies=[RecordAndDeny()],
+    )
+    try:
+        await ws.shell("cd /data && printf hello > a && ln -s a l")
+
+        ops.clear()
+        io = await ws.shell("stat --printf='%n %s\\n' a")
+        assert io.exit_code == 0
+        short_ops = list(ops)
+
+        ops.clear()
+        io = await ws.shell(
+            "stat -c '%n %N %s %b %B %o %F %a %A %f %u %U %g %G %h "
+            "%d %D %Hd %Ld %r %R %t %T %Hr %Lr %x %X %y %Y %z %Z %w %W "
+            "%i %%' a"
+        )
+        assert io.exit_code == 0
+        heavy_ops = list(ops)
+
+        ops.clear()
+        io = await ws.shell("stat a")
+        assert io.exit_code == 0
+        default_ops = list(ops)
+
+        assert heavy_ops == short_ops
+        assert default_ops == short_ops
+
+        ops.clear()
+        io = await ws.shell("stat -f --printf='%n %T %b %f %a %c %d\\n' a")
+        assert io.exit_code == 0
+        assert [op for op, _ in ops].count("stat") == 1
+        assert [op for op, _ in ops].count("statfs") == 1
+
+        ops.clear()
+        io = await ws.shell("stat --printf='%n %s\\n' /data/denied")
+        assert io.exit_code == 1
+        assert (
+            await io.stderr_str()
+            == "stat: cannot statx '/data/denied': Permission denied\n"
+        )
+        assert ops == [("stat", "/data/denied")]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_batched_warnings_and_multi_batch_threshold():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data && printf x > a && printf yy > bb")
+        io = await ws.shell("stat --printf='é%n\\q' a bb missing a bb 2>&1")
+        assert io.exit_code == 1
+        warn = "stat: warning: unrecognized escape '\\q'\n"
+        missing = "stat: cannot statx 'missing': No such file or directory\n"
+        assert (
+            await io.stdout_str()
+            == f"éa{warn}qébb{warn}q{missing}éa{warn}qébb{warn}q"
+        )
+
+        # 300 operands (~17,400 chars) push the NDJSON payload past the
+        # 16,384-char batch threshold so multiple flushes execute with
+        # warnings on every record.
+        names = " ".join(["bb"] * 300)
+        io = await ws.shell(f"stat --printf='é%n\\q\\n' {names} 2>&1")
+        assert io.exit_code == 0
+        assert await io.stdout_str() == f"ébb{warn}q\n" * 300
     finally:
         await ws.close()

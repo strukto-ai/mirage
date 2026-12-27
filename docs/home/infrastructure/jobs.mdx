@@ -8,7 +8,8 @@ icon: list-check
 The execution store keeps:
 
 - Each session's background jobs, the ones `cmd &` starts, and each job's
-  output.
+  output. A job started in a child shell (`( )`, `$( )`, `bash -c` or a forked
+  pipeline stage) is that shell's own, so only its process is kept.
 - The processes the workspace runs, which `ps` lists.
 - Which instance of the workspace runs them, and when it was last seen.
 

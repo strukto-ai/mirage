@@ -1,6 +1,9 @@
 from mirage.commands.builtin.generic.numfmt import (
     numfmt_generic as generic_numfmt,
 )
+from mirage.commands.builtin.generic.numfmt import (
+    typed,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
@@ -30,12 +33,9 @@ async def numfmt(
         layout=fl.as_str("format"),
         invalid=fl.as_str("invalid") or "abort",
         grouping=fl.as_bool("grouping"),
-        fields=[str(value) for _, value in fl.occurrences("field")],
-        delimiters=[str(value) for _, value in fl.occurrences("delimiter")],
-        headers=[
-            "1" if value is True else str(value)
-            for _, value in fl.occurrences("header")
-        ],
+        fields=typed(fl, "field"),
+        delimiters=typed(fl, "delimiter"),
+        headers=typed(fl, "header"),
         zero_terminated=fl.as_bool("zero_terminated"),
     )
 

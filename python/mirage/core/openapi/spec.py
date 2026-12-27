@@ -44,6 +44,7 @@ from mirage.core.openapi.types import (
 )
 from mirage.types import JsonValue
 from mirage.utils.naming import slug
+from mirage.utils.records import pick_string
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ def build_source(
     spent = 0
     output_budget = MAX_SPEC_NODES
     for path, method, item, op in selected:
-        name = command_name(op.get("operationId"), method, path)
+        name = command_name(pick_string(op, "operationId"), method, path)
         budget = [MAX_SCHEMA_NODES]
         made = _command_of(
             document, base_url, name, path, method, item, op, budget
@@ -310,10 +311,9 @@ def _command_of(
     unsendable = _unsendable(method, path, params, content)
     if unsendable is not None:
         return unsendable
-    operation_id = op.get("operationId")
     operation = _operation(
         name,
-        operation_id if isinstance(operation_id, str) else None,
+        pick_string(op, "operationId"),
         text,
         method,
         path,
@@ -431,9 +431,9 @@ def _select(
 def _names_of(op: Mapping[str, Any], method: str, path: str) -> set[str]:
     """What ``operations`` may call an operation: its command name, and
     its operationId when it has one."""
-    operation_id = op.get("operationId")
+    operation_id = pick_string(op, "operationId")
     names = {command_name(operation_id, method, path)}
-    if isinstance(operation_id, str):
+    if operation_id is not None:
         names.add(operation_id)
     return names
 

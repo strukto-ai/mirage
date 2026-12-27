@@ -16,25 +16,24 @@ from typing import Any
 
 import aiohttp
 
-from mirage.core.notion.client import NotionClient
-from mirage.core.notion.transport import notion_request
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.types import JsonValue
 
 
 async def create_file_upload(
-    client: NotionClient, body: dict[str, JsonValue]
+    transport: HttpNotionTransport, body: dict[str, JsonValue]
 ) -> dict[str, Any]:
     """Open a file upload.
 
     Args:
-        client (NotionClient): the install's client.
+        transport (HttpNotionTransport): the transport for this request.
         body (dict[str, JsonValue]): the upload's mode and metadata.
     """
-    return await notion_request(client, "POST", "/file_uploads", body)
+    return await transport.request("POST", "/file_uploads", body)
 
 
 async def send_file_part(
-    client: NotionClient,
+    transport: HttpNotionTransport,
     upload_id: str,
     filename: str,
     content_type: str,
@@ -44,7 +43,7 @@ async def send_file_part(
     """Send one part of a multi-part upload.
 
     Args:
-        client (NotionClient): the install's client.
+        transport (HttpNotionTransport): the transport for this request.
         upload_id (str): the upload's id.
         filename (str): the file's name.
         content_type (str): the file's MIME type.
@@ -64,41 +63,41 @@ async def send_file_part(
         content_type=content_type,
     )
     form.add_field("part_number", str(part_number))
-    return await notion_request(
-        client, "POST", f"/file_uploads/{upload_id}/send", form=form
+    return await transport.request(
+        "POST", f"/file_uploads/{upload_id}/send", form=form
     )
 
 
 async def complete_file_upload(
-    client: NotionClient, upload_id: str
+    transport: HttpNotionTransport, upload_id: str
 ) -> dict[str, Any]:
     """Close a multi-part upload once every part has been sent.
 
     Args:
-        client (NotionClient): the install's client.
+        transport (HttpNotionTransport): the transport for this request.
         upload_id (str): the upload's id.
     """
-    return await notion_request(
-        client, "POST", f"/file_uploads/{upload_id}/complete"
+    return await transport.request(
+        "POST", f"/file_uploads/{upload_id}/complete"
     )
 
 
 async def get_file_upload(
-    client: NotionClient, upload_id: str
+    transport: HttpNotionTransport, upload_id: str
 ) -> dict[str, Any]:
     """Retrieve one file upload.
 
     Args:
-        client (NotionClient): the install's client.
+        transport (HttpNotionTransport): the transport for this request.
         upload_id (str): the upload's id.
     """
-    return await notion_request(client, "GET", f"/file_uploads/{upload_id}")
+    return await transport.request("GET", f"/file_uploads/{upload_id}")
 
 
-async def list_file_uploads(client: NotionClient) -> dict[str, Any]:
+async def list_file_uploads(transport: HttpNotionTransport) -> dict[str, Any]:
     """The first page of the integration's file uploads.
 
     Args:
-        client (NotionClient): the install's client.
+        transport (HttpNotionTransport): the transport for this request.
     """
-    return await notion_request(client, "GET", "/file_uploads")
+    return await transport.request("GET", "/file_uploads")

@@ -70,6 +70,8 @@ describe('isoToEpoch', () => {
   it('honors an explicit offset and truncates sub-seconds', () => {
     expect(isoToEpoch('2021-01-01T01:00:00+01:00')).toBe(1609459200)
     expect(isoToEpoch('2026-07-22T06:57:48.064802Z')).toBe(1784703468)
+    expect(isoToEpoch('9999-12-31T23:59:59.999999Z')).toBe(253402300799)
+    expect(isoToEpoch('1970-01-01T00:59:59.999999+01:00')).toBe(-1)
   })
   it('floors a negative fractional epoch (parity with Python)', () => {
     expect(isoToEpoch('1969-12-31T23:59:59.500Z')).toBe(-1)
@@ -78,6 +80,10 @@ describe('isoToEpoch', () => {
 })
 
 describe('isoTimestamp', () => {
+  it('keeps microseconds on either side of the epoch, including offsets', () => {
+    expect(isoTimestamp('1969-12-31T23:59:59.999999Z')).toBe(-0.000001)
+    expect(isoTimestamp('2001-02-03T05:05:07.123456789+01:00')).toBe(981173107.123456)
+  })
   it('keeps the fraction and answers null for what is no date', () => {
     expect(isoTimestamp('2026-01-02T15:30:45.500Z')).toBe(1767367845.5)
     for (const text of [null, undefined, '', 'not-a-date']) expect(isoTimestamp(text)).toBeNull()
@@ -697,6 +703,7 @@ describe('stampAfter', () => {
 
 describe('stampIso', () => {
   it('spells every nanosecond', () => {
+    expect(stampIso(-1n)).toBe('1969-12-31T23:59:59.999999999Z')
     expect(stampIso(1_800_000_000_000_000_001n)).toBe('2027-01-15T08:00:00.000000001Z')
   })
 })

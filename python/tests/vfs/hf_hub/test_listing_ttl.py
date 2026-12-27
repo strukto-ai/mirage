@@ -33,7 +33,7 @@ async def _seeded(hub: HubRepo) -> None:
 
 
 def _vfs(hub: HubRepo):
-    return build_vfs("hf_models", hub.config())
+    return build_vfs("hf_datasets", hub.config())
 
 
 def _ws(vfs, ttl: int = 600) -> Workspace:

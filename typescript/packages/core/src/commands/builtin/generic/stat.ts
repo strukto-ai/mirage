@@ -12,14 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { util } from 'zod'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import { atOffsets, eachOperand, guarded, operandStat } from '../utils/operands.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
-import { checkMemory } from '../../../io/memory.ts'
+import { memoryRoom } from '../../../io/memory.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
+import { StreamRefusal } from '../../../rs/errors.ts'
+import { openStream, openStreamSync, type OpenStream } from '../../../rs/stream.ts'
 import {
   CapacityState,
   DEVICE_NUMBERS_KEY,
@@ -32,29 +35,21 @@ import {
   type PathSpec,
 } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { isoTimestamp, statEpoch } from '../../../utils/dates.ts'
+import { statEpoch } from '../../../utils/dates.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { enoent, fsStrerror, isFsError } from '../../../errors/fs.ts'
+import { concat } from '../../../utils/bytes.ts'
+import { shellQuoteAlways } from '../../../utils/quote.ts'
 import {
-  DQ_BLOCKERS,
-  LEADING_SPECIAL,
-  NAMED_ESCAPES,
-  shellQuoteAlways,
-} from '../../../utils/quote.ts'
-import {
-  BLKSIZE,
-  BLOCK_UNIT,
-  ALL_MODE_BITS,
   blockCount,
   contentSize,
-  deviceRdev,
   isCharDevice,
   linkCount,
   posixMode,
   sizeUnknown,
 } from '../../../utils/stat_view.ts'
 import type { Context } from '../../config.ts'
-import { fullIsoTime, idText, lsModeString } from '../utils/formatting.ts'
+import { idText, lsModeString, nanosecondsOf } from '../utils/formatting.ts'
 import {
   UNKNOWN_ID_NAME,
   groupId,
@@ -64,82 +59,20 @@ import {
   ownerName,
   type Identity,
 } from '../utils/identity.ts'
-import { formatRecords } from '../utils/output.ts'
 import { missingOperandError, wordRefusalError } from '../../spec/usage.ts'
-import { byteChar, decodeText, encodeText } from '../../../shell/bytes.ts'
+import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { linksOf, mountsOf, dispatchOf, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { isStdin, stdinFstat } from '../utils/stream.ts'
 
-const TYPE_LABELS: Partial<Record<FileType, string>> = {
-  [FileType.DIRECTORY]: 'directory',
-  [FileType.SYMLINK]: 'symbolic link',
-  [FileType.CHAR_DEVICE]: 'character special file',
-  [FileType.FILE]: 'regular file',
-  [FileType.FIFO]: 'fifo',
-}
+const ENC = new TextEncoder()
+const DEC = new TextDecoder()
 
-function typeLabel(s: FileStat): string {
-  const label = TYPE_LABELS[s.type] ?? 'regular file'
-  return label === 'regular file' && s.size === 0 ? 'regular empty file' : label
-}
-
-function effectiveMode(s: FileStat): number {
-  return posixMode(s) & ALL_MODE_BITS
-}
-
-function epoch(iso: string | null): string {
-  return String(statEpoch(iso) ?? 0)
-}
-
-const STR_DIRECTIVES = new Set(['n', 'N', 'F', 'U', 'G'])
-// The ids, which a precision pads to that many digits, as printf pads an
-// unsigned integer.
-const ID_DIRECTIVES = new Set(['u', 'g'])
-const FORMAT_FLAGS = new Set(["'", '-', '+', ' ', '#', '0', 'I'])
-const ASCII_DIGITS = new Set('0123456789')
-
-// The directives GNU knows (coreutils 9.7). It prints any other as a bare
-// '?', which no width pads; one it knows that a VFS cannot answer is padded
-// like the value it stands for.
-const KNOWN = new Set([...Array.from('aAbBCdDfFgGhimnNorRstTuUwWxXyYzZ%'), 'Hd', 'Ld', 'Hr', 'Lr'])
-
-// The placeholders for a value that is not known, which a 0 flag pads with
-// spaces rather than zeros.
-const PLACEHOLDERS = new Set(['-', '?'])
-// The widest field printf takes, INT_MAX: past it a directive prints nothing,
-// as GNU stat does.
-const FIELD_MAX = 2147483647
-// The longest field either host builds, V8's longest string: a longer one is
-// "memory exhausted" on both, whatever the workspace's max_memory.
-const FIELD_ROOM = 2 ** 29 - 24
-
-// The conversions %H and %L split into a device's major and minor; in
-// file-system mode they are no prefix at all.
-const DEVICE_HALVES = 'dr'
-
-// GNU's file-system report (coreutils 9.7 stat -f), in its directives.
-// What -t prints, as stat's own --help states it: one line of the fields a
-// script splits on blanks.
+// GNU's terse layouts (-t), in their directives.
 const TERSE = '%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o'
 const TERSE_FS = '%n %i %l %t %s %S %b %f %a %c %d'
 
-// The escapes --printf reads, each the byte it stands for.
-const ESCAPES: Readonly<Record<string, number>> = {
-  a: 7,
-  b: 8,
-  e: 27,
-  f: 12,
-  n: 10,
-  r: 13,
-  t: 9,
-  v: 11,
-  '"': 34,
-  '\\': 92,
-}
-const OCTAL = /^[0-7]$/
-const HEX = /^[0-9a-fA-F]$/
-
+// GNU's file-system report (coreutils 9.7 stat -f), in its directives.
 const FS_LAYOUT = [
   '  File: "%n"',
   '    ID: %-8i Namelen: %-7l Type: %T',
@@ -147,16 +80,6 @@ const FS_LAYOUT = [
   'Blocks: Total: %-10b Free: %-10f Available: %a',
   'Inodes: Total: %-10c Free: %d',
 ].join('\n')
-
-// A mount reports its capacity in bytes; -f counts it in 1K blocks, the
-// unit df reports in.
-const FS_BLOCK = 1024
-
-const FS_STRINGS = new Set(['n', 'T'])
-
-const FS_KNOWN = new Set('abcdfilnsStT%')
-
-const FS_COUNTS = new Set('abcdf')
 
 const FS_STDIN = "using '-' to denote standard input does not work in file system mode"
 
@@ -166,482 +89,207 @@ type StatfsFn = (p: PathSpec) => Promise<[string, CapacityResult]>
 // system that holds a path.
 const NO_FILE_SYSTEM: [string, CapacityResult] = ['-', { state: CapacityState.UNKNOWN }]
 
-interface FormatDirective {
-  end: number
-  flags: string
-  width: string
-  precision: string | undefined
-  spec: string
+const EXHAUSTED = new MemoryExhausted().message
+const BATCH_CHARS = 16384
+
+interface FormatNeeds {
+  readonly warnings: boolean
+  readonly times: boolean
+  readonly mode: boolean
+  readonly identity: boolean
+  readonly device: boolean
+  readonly link: boolean
 }
 
-// Whether GNU spells a character as a $'..' escape: a control character, or
-// any byte past ASCII, as the C locale prints it.
-function needsEscape(char: string): boolean {
-  return char < ' ' || char >= '\x7f'
+function statStamp(value: string | null): [number, number] | null {
+  const seconds = statEpoch(value)
+  return seconds === null ? null : [seconds, nanosecondsOf(value)]
 }
 
-// Spell one character the way bash's $'..' does, a character past ASCII as
-// the octal escape of each of its UTF-8 bytes.
-function escapeChar(char: string): string {
-  const named = NAMED_ESCAPES.get(char)
-  if (named !== undefined) return `\\${named}`
-  return Array.from(encodeText(char), (byte) => '\\' + byte.toString(8).padStart(3, '0')).join('')
+function fileKind(s: FileStat): string {
+  if (s.type === FileType.DIRECTORY) return 'directory'
+  if (s.type === FileType.SYMLINK) return 'symlink'
+  if (isCharDevice(s)) return 'char_device'
+  if (s.type === FileType.FIFO) return 'fifo'
+  return 'file'
 }
 
-// Whether a name holding an apostrophe still fits in double quotes. GNU only
-// reaches for them when nothing else in the name would stay live inside them,
-// so a'b renders as "a'b" but a'b$c does not. # and ~ count as special only
-// away from the front.
-function doubleQuotable(name: string): boolean {
-  for (let index = 0; index < name.length; index += 1) {
-    const char = name.charAt(index)
-    if (needsEscape(char)) return false
-    if (DQ_BLOCKERS.has(char) && !(index === 0 && LEADING_SPECIAL.has(char))) return false
-  }
-  return true
-}
-
-// Single-quoted runs spliced with $'..' escape segments.
-function singleQuoted(name: string): string {
-  const parts: string[] = []
-  let index = 0
-  while (index < name.length) {
-    const escaped = needsEscape(name.charAt(index))
-    let end = index
-    while (end < name.length && needsEscape(name.charAt(end)) === escaped) end += 1
-    if (escaped) {
-      // A leading escape keeps the empty quotes GNU emits; a trailing one does not.
-      if (index === 0) parts.push("''")
-      let text = ''
-      for (const char of name.slice(index, end)) text += escapeChar(char)
-      parts.push("$'" + text + "'")
-    } else {
-      parts.push("'" + name.slice(index, end).replaceAll("'", "'\\''") + "'")
-    }
-    index = end
-  }
-  return parts.length > 0 ? parts.join('') : "''"
-}
-
-// Shell-safe quoting for %N, mirroring GNU's default: single quotes are the
-// rule, with each apostrophe escaped as '\'' and every unprintable character
-// lifted into a $'..' segment. A name whose only awkward character is an
-// apostrophe reads better in double quotes, and GNU renders that one case
-// that way.
-function quoteName(name: string): string {
-  if (name.includes("'") && doubleQuotable(name)) return `"${name}"`
-  return singleQuoted(name)
-}
-
-// Apply GNU printf flags, width and precision to a rendered directive,
-// counting bytes as printf does; a precision cuts short only a directive that
-// prints a string (`text`).
-function applyFlags(
-  value: string,
-  flags: string,
-  width: string,
-  precision: string | undefined,
-  text: boolean,
-): string {
-  let raw = encodeText(value)
-  if (precision !== undefined && text) raw = raw.subarray(0, fieldNumber(precision))
-  const pad = fieldNumber(width) - raw.length
-  if (pad <= 0) return decodeText(raw)
-  checkField(raw.length + pad)
-  const fill = flags.includes('0') && !flags.includes('-') && !PLACEHOLDERS.has(value) ? '0' : ' '
-  const padding = fill.repeat(pad)
-  return flags.includes('-') ? decodeText(raw) + padding : padding + decodeText(raw)
-}
-
-// Whether a width or precision is past FIELD_MAX.
-function pastFieldMax(digits: string | undefined): boolean {
-  const significant = (digits ?? '').replace(/^0+/, '')
-  return significant.length > String(FIELD_MAX).length || fieldNumber(significant) > FIELD_MAX
-}
-
-// Refuse a field too long to build: past the workspace's memory budget or
-// FIELD_ROOM. Throws MemoryExhausted.
-function checkField(size: number): void {
-  checkMemory(size)
-  if (size > FIELD_ROOM) throw new MemoryExhausted()
-}
-
-// A width or precision as a number, leading zeros and all; empty is 0, as
-// printf reads a bare `.`.
-function fieldNumber(digits: string | undefined): number {
-  return Number((digits ?? '').replace(/^0+/, '') || '0')
-}
-
-function directiveValue(
-  spec: string,
+function fileRecord(
   s: FileStat,
   name: string,
   identity: Identity | null,
-): string {
-  if (spec === '%') return '%'
-  if (spec === 'n') return name
-  if (spec === 's') return sizeUnknown(s) ? '-' : String(contentSize(s))
-  if (spec === 'F') return typeLabel(s)
-  if (spec === 'a') return effectiveMode(s).toString(8)
-  if (spec === 'A') return lsModeString(s)
-  if (spec === 'f') return posixMode(s).toString(16)
-  if (spec === 'u') return idText(ownerId(s.uid, identity))
-  if (spec === 'U') return ownerName(s.uid, identity) ?? UNKNOWN_ID_NAME
-  if (spec === 'g') return idText(groupId(s.gid, identity))
-  if (spec === 'G') return groupName(s.gid, identity) ?? UNKNOWN_ID_NAME
-  if (spec === 'x') return statTime(s.atime ?? s.modified)
-  if (spec === 'X') return epoch(s.atime ?? s.modified)
-  if (spec === 'y') return statTime(s.modified)
-  if (spec === 'Y') return epoch(s.modified)
-  if (spec === 'z') return statTime(s.ctime)
-  if (spec === 'Z') return epoch(s.ctime)
-  if (spec === 'w') return statTime(s.birthtime)
-  if (spec === 'W') return epoch(s.birthtime)
-  if (spec === 'B') return String(BLOCK_UNIT)
-  if (spec === 'b') return String(blockCount(s) ?? '?')
-  if (spec === 'o') return String(BLKSIZE)
-  if (spec === 'h') return String(linkCount(s))
-  if (spec === 'd') return s.dev === null ? '?' : String(s.dev)
-  if (spec === 'D') return s.dev === null ? '?' : s.dev.toString(16)
-  const device = s.extra[DEVICE_NUMBERS_KEY]
-  const numbers = Array.isArray(device) && device.length === 2 ? (device as [number, number]) : null
-  if (spec === 't') return numbers !== null ? numbers[0].toString(16) : '0'
-  if (spec === 'T') return numbers !== null ? numbers[1].toString(16) : '0'
-  if (spec === 'r' || spec === 'R') {
-    const rdev = deviceRdev(s)
-    return spec === 'r' ? String(rdev) : rdev.toString(16)
+  needs: FormatNeeds,
+): Record<string, util.JSONType> {
+  const record: Record<string, util.JSONType> = {
+    name: byteView(name),
+    kind: fileKind(s),
+    size: sizeUnknown(s) ? null : contentSize(s),
+    blocks: blockCount(s),
+    nlink: linkCount(s),
   }
-  if (spec.length === 2 && (spec.startsWith('H') || spec.startsWith('L'))) {
-    // %Hr/%Lr are rdev major/minor in decimal; %Hd/%Ld are the device the
-    // file resides on: its mount's.
-    const half = spec.startsWith('H') ? 0 : 1
-    if (spec[1] === 'r' || spec[1] === 'R') {
-      if (numbers === null) return '0'
-      return String(numbers[half])
-    }
-    return s.dev === null ? '?' : String(deviceHalves(s.dev)[half])
-  }
-  return '?'
-}
-
-/**
- * A device number's major and minor, split as glibc's `major(3)` and
- * `minor(3)` split a `dev_t`. The id is up to 48 bits, past the 32 a
- * bitwise operator keeps, so the shifts are divisions.
- */
-function deviceHalves(dev: number): [number, number] {
-  const major =
-    ((Math.floor(dev / 2 ** 8) & 0xfff) | (Math.floor(dev / 2 ** 32) & 0xfffff000)) >>> 0
-  const minor = ((dev % 2 ** 8) | (Math.floor(dev / 2 ** 12) & 0xffffff00)) >>> 0
-  return [major, minor]
-}
-
-// The fields %N renders: the name, plus a symlink's target. GNU shell-quotes
-// each one only for a bare %N; any flag, width or precision drops the quotes.
-function nameParts(s: FileStat, name: string, quoted: boolean): string[] {
-  const parts = [name]
-  if (s.type === FileType.SYMLINK) {
+  if (needs.link && s.type === FileType.SYMLINK) {
     const target = s.extra[LINK_TARGET_KEY]
-    if (typeof target === 'string' && target !== '') parts.push(target)
+    if (typeof target === 'string' && target !== '') record.link_target = byteView(target)
   }
-  return quoted ? parts.map(quoteName) : parts
-}
-
-function renderDirective(
-  d: FormatDirective,
-  s: FileStat,
-  name: string,
-  identity: Identity | null,
-): string {
-  if (!KNOWN.has(d.spec)) return '?'
-  if (pastFieldMax(d.width) || pastFieldMax(d.precision)) return ''
-  if (d.spec === 'N') {
-    // GNU formats the name and a symlink's target as two separate fields,
-    // so a width pads each one rather than the joined line.
-    const bare = d.flags === '' && d.width === '' && d.precision === undefined
-    return nameParts(s, name, bare)
-      .map((part) => applyFlags(part, d.flags, d.width, d.precision, true))
-      .join(' -> ')
+  if (needs.mode) {
+    record.posix_mode = posixMode(s)
+    record.mode_str = lsModeString(s)
   }
-  let value = directiveValue(d.spec, s, name, identity)
-  if (d.flags.includes('#') && d.spec === 'a' && !value.startsWith('0')) value = '0' + value
-  let flags = d.flags
-  if (ID_DIRECTIVES.has(d.spec) && d.precision !== undefined && /^[0-9]+$/.test(value)) {
-    const digits = fieldNumber(d.precision)
-    checkField(digits)
-    value = value === '0' && digits === 0 ? '' : value.padStart(digits, '0')
-    flags = flags.replaceAll('0', '')
+  if (needs.identity) {
+    record.uid = byteView(idText(ownerId(s.uid, identity)))
+    record.owner = byteView(ownerName(s.uid, identity) ?? UNKNOWN_ID_NAME)
+    record.gid = byteView(idText(groupId(s.gid, identity)))
+    record.group = byteView(groupName(s.gid, identity) ?? UNKNOWN_ID_NAME)
   }
-  return applyFlags(value, flags, d.width, d.precision, STR_DIRECTIVES.has(d.spec))
-}
-
-// A byte count as 1K blocks, rounded up like df, or '-' when unknown.
-function fsBlocks(nbytes: number | null | undefined): string {
-  return nbytes === null || nbytes === undefined ? '-' : String(Math.ceil(nbytes / FS_BLOCK))
-}
-
-// One file-system directive's value. A mount has no file system ID, name
-// limit, type number or transfer size, so those print '?'. Its counts print
-// '-' unless it reports a quota, as df shows them.
-function fsValue(spec: string, kind: string, cap: CapacityResult, name: string): string {
-  if (spec === '%') return '%'
-  if (spec === 'n') return name
-  if (spec === 'T') return kind
-  if (spec === 'S') return String(FS_BLOCK)
-  if (!FS_COUNTS.has(spec)) return '?'
-  if (cap.state !== CapacityState.QUOTA) return '-'
-  if (spec === 'b') return fsBlocks(cap.total)
-  if (spec === 'a') return fsBlocks(cap.available)
-  if (spec === 'f') {
-    if (cap.total == null || cap.used == null) return '-'
-    return fsBlocks(cap.total - cap.used)
+  if (needs.times) {
+    record.atime = statStamp(s.atime ?? s.modified)
+    record.mtime = statStamp(s.modified)
+    record.ctime = statStamp(s.ctime)
+    record.birthtime = statStamp(s.birthtime)
   }
-  if (spec === 'c') return cap.inodes == null ? '-' : String(cap.inodes)
-  if (cap.inodes == null || cap.inodesUsed == null) return '-'
-  return String(cap.inodes - cap.inodesUsed)
-}
-
-function renderFsDirective(
-  d: FormatDirective,
-  kind: string,
-  cap: CapacityResult,
-  name: string,
-): string {
-  if (!FS_KNOWN.has(d.spec)) return '?'
-  return applyFlags(
-    fsValue(d.spec, kind, cap, name),
-    d.flags,
-    d.width,
-    d.precision,
-    FS_STRINGS.has(d.spec),
-  )
-}
-
-// Scan one directive starting at a `%`. Any character converts, and one GNU
-// does not know prints '?'; `halves` are the conversions an H or L prefix
-// takes.
-function parseFormatDirective(fmt: string, start: number, halves: string): FormatDirective | null {
-  let cursor = start + 1
-  let flags = ''
-  while (cursor < fmt.length && FORMAT_FLAGS.has(fmt[cursor] ?? '')) {
-    flags += fmt.charAt(cursor)
-    cursor += 1
-  }
-
-  let width = ''
-  while (cursor < fmt.length && ASCII_DIGITS.has(fmt[cursor] ?? '')) {
-    width += fmt.charAt(cursor)
-    cursor += 1
-  }
-
-  let precision: string | undefined
-  if (fmt[cursor] === '.') {
-    cursor += 1
-    precision = ''
-    while (cursor < fmt.length && ASCII_DIGITS.has(fmt[cursor] ?? '')) {
-      precision += fmt.charAt(cursor)
-      cursor += 1
+  if (needs.device) {
+    record.dev = s.dev
+    const device = s.extra[DEVICE_NUMBERS_KEY]
+    if (
+      Array.isArray(device) &&
+      device.length === 2 &&
+      typeof device[0] === 'number' &&
+      typeof device[1] === 'number'
+    ) {
+      record.rdev = [device[0], device[1]]
     }
   }
-
-  if (cursor >= fmt.length) return null
-  const first = fmt.charAt(cursor)
-  let spec = first
-  cursor += 1
-  if (
-    (first === 'H' || first === 'L') &&
-    cursor < fmt.length &&
-    halves.includes(fmt.charAt(cursor))
-  ) {
-    spec += fmt.charAt(cursor)
-    cursor += 1
-  }
-  return { end: cursor, flags, width, precision, spec }
+  return record
 }
 
-/**
- * The text one `--printf` backslash escape stands for, and the index after
- * it. Up to three octal digits or two hex digits after `x` give a byte; the
- * named escapes give theirs; any other character is printed as it is, with a
- * warning, as is a backslash that ends the format. Mirrors Python's _escape.
- */
-function escape(fmt: string, start: number, warnings: string[]): [string, number] {
-  const cursor = start + 1
-  if (cursor === fmt.length) {
-    warnings.push('stat: warning: backslash at end of format\n')
-    return ['\\', cursor]
-  }
-  const char = fmt.charAt(cursor)
-  if (OCTAL.test(char)) {
-    let end = cursor
-    while (end < fmt.length && end - cursor < 3 && OCTAL.test(fmt.charAt(end))) end += 1
-    return [byteChar(parseInt(fmt.slice(cursor, end), 8)), end]
-  }
-  if (char === 'x' && HEX.test(fmt.charAt(cursor + 1))) {
-    let end = cursor + 1
-    while (end < fmt.length && end - cursor < 3 && HEX.test(fmt.charAt(end))) end += 1
-    return [byteChar(parseInt(fmt.slice(cursor + 1, end), 16)), end]
-  }
-  const named = ESCAPES[char]
-  if (named !== undefined) return [String.fromCharCode(named), cursor + 1]
-  warnings.push(`stat: warning: unrecognized escape '\\${char}'\n`)
-  return [char, cursor + 1]
+function countText(value: number | null | undefined): string | null {
+  return value == null || !Number.isFinite(value) ? null : BigInt(Math.trunc(value)).toString()
 }
 
-// Expand a format string, each directive through `render`. `warnings` is
-// --printf's, which reads the backslash escapes and adds each warning there
-// with where in the report it was said; null reads a backslash as itself.
-function format(
-  fmt: string,
-  halves: string,
-  render: (d: FormatDirective) => string,
-  warnings: [number, string][] | null = null,
-): string {
-  const parts: string[] = []
-  let length = 0
-  const put = (text: string): void => {
-    parts.push(text)
-    length += text.length
+function fsRecord(name: string, kind: string, cap: CapacityResult): Record<string, util.JSONType> {
+  const quota = cap.state === CapacityState.QUOTA
+  const record: Record<string, util.JSONType> = {
+    name: byteView(name),
+    kind: byteView(kind),
+    quota,
   }
-  let cursor = 0
-  while (cursor < fmt.length) {
-    const start = fmt.indexOf('%', cursor)
-    if (warnings !== null) {
-      const slash = fmt.indexOf('\\', cursor)
-      if (slash !== -1 && (start === -1 || slash < start)) {
-        put(fmt.slice(cursor, slash))
-        const said: string[] = []
-        const [text, next] = escape(fmt, slash, said)
-        for (const line of said) warnings.push([length, line])
-        put(text)
-        cursor = next
-        continue
+  if (quota) {
+    record.total = countText(cap.total)
+    record.used = countText(cap.used)
+    record.available = countText(cap.available)
+    record.inodes = countText(cap.inodes)
+    record.inodes_used = countText(cap.inodesUsed)
+  }
+  return record
+}
+
+class StatBatch {
+  private stream: OpenStream | null = null
+  private needs: FormatNeeds | null = null
+  private readonly pending: string[] = []
+  private pendingChars = 0
+  private readonly chunks: Uint8Array[] = []
+  private readonly notes: [number, Uint8Array][] = []
+  private offset = 0
+  private emitted = 0
+  private failed = false
+
+  constructor(
+    private readonly fmt: string | null,
+    private readonly printf: boolean,
+    private readonly fileSystem: boolean,
+  ) {}
+
+  async ensureOpen(): Promise<FormatNeeds> {
+    if (this.needs === null) {
+      const before = memoryRoom()
+      const config = {
+        format: this.fmt === null ? null : byteView(this.fmt),
+        printf: this.printf,
+        file_system: this.fileSystem,
+        memory_room: before,
+      }
+      this.stream = await openStream('stat', config)
+      const after = memoryRoom()
+      if (after !== before) {
+        this.stream.close()
+        this.stream = openStreamSync('stat', { ...config, memory_room: after })
+      }
+      const meta = JSON.parse(DEC.decode(this.stream.metadata())) as { needs: FormatNeeds }
+      this.needs = meta.needs
+    }
+    return this.needs
+  }
+
+  flush(): void {
+    if (this.pending.length === 0) return
+    if (this.stream === null || this.needs === null) {
+      throw new Error('stat batch flushed before stream opened')
+    }
+    const payload = ENC.encode(this.pending.join(''))
+    this.pending.length = 0
+    this.pendingChars = 0
+    let rendered: Uint8Array
+    try {
+      rendered = this.stream.feed(payload)
+    } catch (err) {
+      if (err instanceof StreamRefusal && err.message === EXHAUSTED) throw new MemoryExhausted()
+      throw err
+    }
+    if (this.needs.warnings) {
+      const meta = JSON.parse(DEC.decode(this.stream.metadata())) as {
+        warnings: [number, string][]
+      }
+      for (const [localAt, msg] of meta.warnings) {
+        this.notes.push([this.offset + localAt, fromByteView(msg)])
       }
     }
-    if (start === -1) {
-      put(fmt.slice(cursor))
-      break
-    }
-    put(fmt.slice(cursor, start))
-    const directive = parseFormatDirective(fmt, start, halves)
-    if (directive === null) {
-      put('%')
-      cursor = start + 1
-      continue
-    }
-    put(render(directive))
-    cursor = directive.end
+    this.chunks.push(rendered)
+    this.offset += rendered.byteLength
   }
-  return parts.join('')
+
+  add(record: Readonly<Record<string, util.JSONType>>): void {
+    const line = JSON.stringify(record) + '\n'
+    if (this.pending.length > 0 && this.pendingChars + line.length > BATCH_CHARS) {
+      this.flush()
+    }
+    this.pending.push(line)
+    this.pendingChars += line.length
+    this.emitted += 1
+    if (this.pendingChars >= BATCH_CHARS) this.flush()
+  }
+
+  fail(line: Uint8Array): void {
+    this.flush()
+    this.notes.push([this.offset, line])
+    this.failed = true
+  }
+
+  finish(): CommandOutput {
+    this.flush()
+    return noted(this.chunks, this.emitted, this.notes, this.failed)
+  }
+
+  close(): void {
+    this.stream?.close()
+    this.stream = null
+  }
 }
 
-function formatStat(
-  fmt: string,
-  s: FileStat,
-  name: string,
-  identity: Identity | null,
-  warnings: [number, string][] | null = null,
-): string {
-  return format(fmt, DEVICE_HALVES, (d) => renderDirective(d, s, name, identity), warnings)
-}
-
-// The fraction of a second as the backend spelled it, so both hosts print
-// the digits the stamp carries rather than what their clock type keeps.
-
-/** A known timestamp in GNU's layout, in UTC, or '-' when unknown. A naive
- * stamp is UTC, as everywhere else a backend time is read. */
-function statTime(value: string | null): string {
-  return isoTimestamp(value) === null ? '-' : fullIsoTime(value)
-}
-
-/** GNU coreutils 9.7's default layout, with unknown fields marked. A VFS has
- * rendered bytes, modes, logical owners and its mount's device, and the
- * blocks, IO block size and link count `%b`, `%o` and `%h` print, but no
- * inode: that prints '?'. An absent size or time prints '-'. Each time is the one its directive
- * prints (`%x %y %z %w`), the name is unquoted as GNU's default prints it,
- * and times are UTC. */
-function renderStat(s: FileStat, name: string, identity: Identity | null): string {
-  const size = directiveValue('s', s, name, identity)
-  const uid = idText(ownerId(s.uid, identity)).padStart(5)
-  const gid = idText(groupId(s.gid, identity)).padStart(5)
-  const owner = (ownerName(s.uid, identity) ?? UNKNOWN_ID_NAME).padStart(8)
-  const group = (groupName(s.gid, identity) ?? UNKNOWN_ID_NAME).padStart(8)
-  const count = directiveValue('h', s, name, identity)
-  const links = isCharDevice(s)
-    ? `Links: ${count.padEnd(5)} Device type: ${directiveValue('Hr', s, name, identity)},${directiveValue('Lr', s, name, identity)}`
-    : `Links: ${count}`
-  const blocks = directiveValue('b', s, name, identity)
-  const ioBlock = directiveValue('o', s, name, identity)
-  const device = s.dev === null ? '?' : deviceHalves(s.dev).join(',')
-  return [
-    `  File: ${nameParts(s, name, false).join(' -> ')}`,
-    `  Size: ${size.padEnd(10)}\tBlocks: ${blocks.padEnd(10)} IO Block: ${ioBlock.padEnd(6)} ${typeLabel(s)}`,
-    `Device: ${device}\tInode: ${'?'.padEnd(10)}  ${links}`,
-    `Access: (${effectiveMode(s).toString(8).padStart(4, '0')}/${lsModeString(s)})  Uid: (${uid}/${owner})   Gid: (${gid}/${group})`,
-    `Access: ${statTime(s.atime ?? s.modified)}`,
-    `Modify: ${statTime(s.modified)}`,
-    `Change: ${statTime(s.ctime)}`,
-    ` Birth: ${statTime(s.birthtime)}`,
-  ].join('\n')
-}
-
-// One operand's report: the -c format when given, else GNU's default layout.
-function renderOne(
-  s: FileStat,
-  name: string,
-  fmt: string | null,
-  identity: Identity | null,
-  warnings: [number, string][] | null = null,
-): string {
-  if (fmt !== null) return formatStat(fmt, s, name, identity, warnings)
-  return renderStat(s, name, identity)
-}
-
-// The reports as output: one per line, or as --printf wrote them, with no
-// newline of its own.
-function records(lines: readonly string[], printf: boolean): Uint8Array {
-  return printf ? encodeText(lines.join('')) : formatRecords(lines)
-}
-
-// Add one report, each warning it raised noted where in it it was said (GNU
-// prints `/f` before a `\q` warning and `q` after it), leaving the warnings
-// empty. Mirrors Python's _report.
-function report(
-  lines: string[],
-  notes: [number, number, string][],
-  line: string,
-  warnings: [number, string][] | null,
-): void {
-  for (const [at, text] of warnings ?? []) notes.push([lines.length, at, text])
-  if (warnings !== null) warnings.length = 0
-  lines.push(line)
-}
-
-// The reports as output, each stderr line where it was said. Mirrors
+// The reports as output, each stderr line at its exact byte offset. Mirrors
 // Python's _noted.
 function noted(
-  lines: readonly string[],
-  notes: readonly [number, number, string][],
-  printf: boolean,
+  chunks: readonly Uint8Array[],
+  emitted: number,
+  notes: readonly (readonly [number, Uint8Array])[],
   failed: boolean,
 ): CommandOutput {
   const io = new IOResult({ exitCode: failed ? 1 : 0 })
-  if (lines.length === 0) {
-    const err = notes.map(([, , line]) => line).join('')
-    if (err !== '') io.stderr = encodeText(err)
+  if (emitted === 0) {
+    if (notes.length > 0) io.stderr = concat(notes.map(([, line]) => line))
     return [null, io]
   }
-  const starts = [0]
-  for (const line of lines) starts.push((starts.at(-1) ?? 0) + records([line], printf).byteLength)
-  const placed = notes.map(
-    ([row, at, text]) =>
-      [
-        (starts[row] ?? 0) +
-          (row < lines.length ? encodeText((lines[row] ?? '').slice(0, at)).byteLength : 0),
-        encodeText(text),
-      ] as const,
-  )
-  return [atOffsets(records(lines, printf), placed, io), io]
+  return [atOffsets(concat(chunks), notes, io), io]
 }
 
 // Report the file system each operand is on, GNU `stat -f`. The operand stat
@@ -652,7 +300,7 @@ async function fileSystems(
   fmt: string,
   probe: (p: PathSpec, stop: AbortSignal) => Promise<FileStat>,
   statfs: StatfsFn | null,
-  warnings: [number, string][] | null = null,
+  printf = false,
 ): Promise<CommandOutput> {
   const found = async (
     p: PathSpec,
@@ -668,38 +316,38 @@ async function fileSystems(
       return { error: e }
     }
   }
-  const lines: string[] = []
-  const notes: [number, number, string][] = []
-  let failed = false
   // The operands are asked about together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
   const answers = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
-  for (const [p, answer] of answers) {
-    if (answer === null) {
-      notes.push([lines.length, 0, `stat: ${FS_STDIN}\n`])
-      failed = true
-      continue
+  const batch = new StatBatch(fmt, printf, true)
+  let opened = false
+  try {
+    for (const [p, answer] of answers) {
+      if (answer === null) {
+        batch.fail(encodeText(`stat: ${FS_STDIN}\n`))
+        continue
+      }
+      if ('error' in answer) {
+        const strerror = fsStrerror(answer.error)
+        batch.fail(
+          encodeText(
+            `stat: cannot read file system information for ${shellQuoteAlways(p.rawPath)}` +
+              `${strerror !== null ? `: ${strerror}` : ''}\n`,
+          ),
+        )
+        continue
+      }
+      if (!opened) {
+        await batch.ensureOpen()
+        opened = true
+      }
+      const [kind, cap] = answer.system
+      batch.add(fsRecord(p.rawPath, kind, cap))
     }
-    if ('error' in answer) {
-      const strerror = fsStrerror(answer.error)
-      notes.push([
-        lines.length,
-        0,
-        `stat: cannot read file system information for ${shellQuoteAlways(p.rawPath)}` +
-          `${strerror !== null ? `: ${strerror}` : ''}\n`,
-      ])
-      failed = true
-      continue
-    }
-    const [kind, cap] = answer.system
-    report(
-      lines,
-      notes,
-      format(fmt, '', (d) => renderFsDirective(d, kind, cap, p.rawPath), warnings),
-      warnings,
-    )
+    return batch.finish()
+  } finally {
+    batch.close()
   }
-  return noted(lines, notes, warnings !== null, failed)
 }
 
 // statfs through the dispatcher.
@@ -742,7 +390,7 @@ const CACHED_WORDS = ['default', 'never', 'always']
 export async function statGeneric(
   paths: PathSpec[],
   ctx: Context,
-  stat: (p: PathSpec) => Promise<FileStat>,
+  backendStat: (p: PathSpec) => Promise<FileStat>,
   readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
 ): Promise<CommandOutput> {
   const cached = new FlagView(ctx.flags, specOf('stat')).asStr('cached')
@@ -754,28 +402,34 @@ export async function statGeneric(
   const parsed = parseFlags(ctx.flags)
   if (paths.length === 0) throw missingOperandError('stat', null)
   if (!parsed.fileSystem && paths.length > 1) await readMany?.(paths, { firstLines: 0 })
+  return stat(paths, parsed, backendStat, ctx)
+}
+
+/** Report either filesystem capacity or the individual file operands. */
+async function stat(
+  paths: PathSpec[],
+  parsed: StatFlags,
+  backendStat: (p: PathSpec) => Promise<FileStat>,
+  ctx: Context,
+): Promise<CommandOutput> {
   const fmt = parsed.format ?? (parsed.terse ? (parsed.fileSystem ? TERSE_FS : TERSE) : null)
-  const warnings: [number, string][] | null = parsed.printf ? [] : null
   const statPath = vfsStatPath(ctx.vfs)
+  // A failed operand stops later requests, including their namespace stats.
+  const probe = (p: PathSpec, stop: AbortSignal): Promise<FileStat> =>
+    operandStat(
+      p,
+      guarded(stop, backendStat),
+      statPath === undefined ? undefined : guarded(stop, statPath),
+      mountsOf(ctx),
+      linksOf(ctx),
+      !parsed.fileSystem && parsed.deref,
+    )
   if (parsed.fileSystem) {
     const dispatch = dispatchOf(ctx)
-    // Once another operand has failed, this one asks for nothing more, its
-    // namespace stat included.
-    const probe = (p: PathSpec, stop: AbortSignal): Promise<FileStat> =>
-      operandStat(
-        p,
-        guarded(stop, stat),
-        statPath === undefined ? undefined : guarded(stop, statPath),
-        mountsOf(ctx),
-        linksOf(ctx),
-      )
     const statfs: StatfsFn | null =
       dispatch !== undefined ? (p) => dispatchedStatfs(dispatch, p) : null
-    return fileSystems(paths, fmt ?? FS_LAYOUT, probe, statfs, warnings)
+    return fileSystems(paths, fmt ?? FS_LAYOUT, probe, statfs, parsed.printf)
   }
-  const lines: string[] = []
-  const notes: [number, number, string][] = []
-  let failed = false
   const links = parsed.deref ? null : (linksOf(ctx) ?? null)
   const identity = identityOf(ctx)
   const found = async (
@@ -796,18 +450,7 @@ export async function statGeneric(
         ? null
         : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
       if (linked !== null) return { stat: linked }
-      return {
-        // Once another operand has failed, this one asks for nothing more,
-        // its namespace stat included.
-        stat: await operandStat(
-          p,
-          guarded(stop, stat),
-          statPath === undefined ? undefined : guarded(stop, statPath),
-          mountsOf(ctx),
-          linksOf(ctx),
-          parsed.deref,
-        ),
-      }
+      return { stat: await probe(p, stop) }
     } catch (e) {
       if (!isFsError(e)) throw e
       return { error: e }
@@ -816,22 +459,28 @@ export async function statGeneric(
   // The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
   const stats = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
-  for (const [p, s] of stats) {
-    if ('error' in s) {
-      // GNU stat keeps reporting the remaining operands, exit 1.
-      const line =
-        p.rawPath === '-'
-          ? `stat: cannot stat standard input: ${String(fsStrerror(s.error))}\n`
-          : parsed.deref && isStdin(p, false)
-            ? fsErrorLine('stat', p, enoent(p))
-            : fsErrorLine('stat', p, s.error)
-      notes.push([lines.length, 0, line])
-      failed = true
-      continue
+  const batch = new StatBatch(fmt, parsed.printf, false)
+  let needs: FormatNeeds | null = null
+  try {
+    for (const [p, s] of stats) {
+      if ('error' in s) {
+        // GNU stat keeps reporting the remaining operands, exit 1.
+        const line =
+          p.rawPath === '-'
+            ? `stat: cannot stat standard input: ${String(fsStrerror(s.error))}\n`
+            : parsed.deref && isStdin(p, false)
+              ? fsErrorLine('stat', p, enoent(p))
+              : fsErrorLine('stat', p, s.error)
+        batch.fail(encodeText(line))
+        continue
+      }
+      needs ??= await batch.ensureOpen()
+      batch.add(fileRecord(s.stat, p.rawPath, identity, needs))
     }
-    report(lines, notes, renderOne(s.stat, p.rawPath, fmt, identity, warnings), warnings)
+    return batch.finish()
+  } finally {
+    batch.close()
   }
-  return noted(lines, notes, parsed.printf, failed)
 }
 
 /** A stat line reports a link itself unless `-L`. Mirrors Python's `facts`. */

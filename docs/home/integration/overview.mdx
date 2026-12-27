@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 51 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 47 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -268,26 +268,6 @@ Lists folders in the volume and reads file contents for text searches.
 </section>
 
 <section className="vfs-service">
-<Accordion title="Hugging Face Models" id="hf_models" icon="/images/huggingface-logo.svg">
-
-- <span>`sha256sum`</span> Git LFS files only.
-
-</Accordion>
-<a href="/python/vfs/hf_models#integration" title="Hugging Face Models in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Models in Python" /></a>
-<a href="/typescript/vfs/hf_models#integration" title="Hugging Face Models in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Models in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Hugging Face Spaces" id="hf_spaces" icon="/images/huggingface-logo.svg">
-
-- <span>`sha256sum`</span> Git LFS files only.
-
-</Accordion>
-<a href="/python/vfs/hf_spaces#integration" title="Hugging Face Spaces in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Spaces in Python" /></a>
-<a href="/typescript/vfs/hf_spaces#integration" title="Hugging Face Spaces in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Spaces in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Langfuse" id="langfuse" icon="/images/langfuse-logo.svg">
 
 Reads traces, prompts and dataset files to search their contents.
@@ -295,17 +275,6 @@ Reads traces, prompts and dataset files to search their contents.
 </Accordion>
 <a href="/python/vfs/langfuse" title="Langfuse in Python"><img noZoom src="/images/python-logo.svg" alt="Langfuse in Python" /></a>
 <a href="/typescript/vfs/langfuse" title="Langfuse in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Langfuse in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Linear" id="linear" icon="/images/linear-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Searches issues. Recent edits may lag. Always reads comments.
-- <span>`grep -r` `rg`</span> ASCII in members, projects, cycles and documents up to 8 KiB.
-
-</Accordion>
-<a href="/python/vfs/linear#integration" title="Linear in Python"><img noZoom src="/images/python-logo.svg" alt="Linear in Python" /></a>
-<a href="/typescript/vfs/linear#integration" title="Linear in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Linear in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">
@@ -571,16 +540,6 @@ Lists folders and reads file contents for text searches. Also works with drive9.
 </Accordion>
 <a href="/python/vfs/tidb_filesystem" title="TiDB Cloud Filesystem in Python"><img noZoom src="/images/python-logo.svg" alt="TiDB Cloud Filesystem in Python" /></a>
 <a href="/typescript/vfs/tidb_filesystem" title="TiDB Cloud Filesystem in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="TiDB Cloud Filesystem in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Trello" id="trello" icon="/images/trello-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Searches cards. Recent edits may lag. Always reads comments and board files.
-
-</Accordion>
-<a href="/python/vfs/trello#integration" title="Trello in Python"><img noZoom src="/images/python-logo.svg" alt="Trello in Python" /></a>
-<a href="/typescript/vfs/trello#integration" title="Trello in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Trello in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

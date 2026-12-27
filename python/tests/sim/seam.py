@@ -744,49 +744,19 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
         fake (FakeSlack): the shared Slack workspace.
     """
     conn = _SlackConnection(network, fake)
-    with ExitStack() as stack:
-        for module in (
-            "transport",
-            "paginate",
-            "fs.readdir",
-            "users",
-            "history",
-            "react",
-            "emoji",
-            "pins",
-            "search",
-            "events.hook",
-        ):
-            stack.enter_context(
-                patch(
-                    f"mirage.core.slack.{module}.slack_get",
-                    new=conn.get,
-                )
-            )
-        stack.enter_context(
-            patch(
-                "mirage.core.slack.fs.read.download_file",
-                new=conn.download,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.slack.fs.read.download_file_stream",
-                new=conn.download_stream,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.slack.transport.download_file",
-                new=conn.download,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.slack.transport.download_file_stream",
-                new=conn.download_stream,
-            )
-        )
+    with (
+        patch(
+            "mirage.core.slack.transport.HttpSlackTransport.call",
+            autospec=True,
+            side_effect=conn.get,
+        ),
+        patch("mirage.core.slack.fs.read.download_file", new=conn.download),
+        patch(
+            "mirage.core.slack.transport.HttpSlackTransport.download_file_stream",
+            autospec=True,
+            side_effect=conn.download_stream,
+        ),
+    ):
         yield
 
 

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import importlib.metadata
 import os
 
 import pytest
@@ -154,7 +155,9 @@ class NamelessVFS(VFS):
 @pytest.fixture
 def clean_registry(monkeypatch):
     monkeypatch.setattr(registry, "_CUSTOM", {})
-    monkeypatch.setattr(registry, "_entry_points_loaded", False)
+    registry._load_entry_point_vfs.cache_clear()
+    yield
+    registry._load_entry_point_vfs.cache_clear()
 
 
 def test_register_vfs_class_and_config(clean_registry):
@@ -246,28 +249,31 @@ def test_known_vfs_names_includes_custom(clean_registry):
     assert "s3" in names
 
 
-def test_entry_point_discovery(clean_registry, monkeypatch):
-    import importlib.metadata
-
+def test_entry_point_discovery_keeps_the_first_match(
+    clean_registry, monkeypatch
+):
     ep = importlib.metadata.EntryPoint(
         name="fake_ep",
         value="tests.vfs.test_registry:FakeKwargsVFS",
         group="mirage.vfs",
     )
+    duplicate = importlib.metadata.EntryPoint(
+        name=ep.name,
+        value="tests.vfs.test_registry:FakeConfigClsVFS",
+        group=ep.group,
+    )
 
     def fake_entry_points(*, group):
         assert group == "mirage.vfs"
-        return [ep]
+        return [ep, duplicate]
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
+    assert known_vfs_names().count("fake_ep") == 1
     built = build_vfs("fake_ep", {"root": "/ep"})
     assert built.root == "/ep"
-    assert "fake_ep" in known_vfs_names()
 
 
 def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
-    import importlib.metadata
-
     ep = importlib.metadata.EntryPoint(
         name="fake_custom",
         value="tests.vfs.test_registry:FakeKwargsVFS",
@@ -277,6 +283,7 @@ def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
         importlib.metadata, "entry_points", lambda *, group: [ep]
     )
     register_vfs("fake_custom", FakeCustomVFS, FakeCustomConfig)
+    assert known_vfs_names().count("fake_custom") == 1
     built = build_vfs("fake_custom", {"url": "http://z"})
     assert isinstance(built, FakeCustomVFS)
 
@@ -310,11 +317,10 @@ class FakeOpenKwargsVFS(VFS):
 
 
 def test_an_unknown_config_key_is_refused_by_name():
-    """A key no field takes used to be dropped without a word, so a
-    typo'd ``team_idz`` built a linear mount that exposed every team."""
+    """A typo in the configured bases must never expand access."""
     with pytest.raises(ValueError) as caught:
-        build_vfs("linear", {"api_key": "k", "team_idz": ["x"]})
-    assert str(caught.value) == "linear: team_idz: extra_forbidden"
+        build_vfs("airtable", {"token": "k", "base_idz": ["x"]})
+    assert str(caught.value) == "airtable: base_idz: extra_forbidden"
 
 
 def test_every_unknown_key_is_named_in_the_order_given():

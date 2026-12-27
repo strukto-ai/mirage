@@ -67,7 +67,7 @@ def _vfs(hub: HubRepo, revision: str | None = None):
     config = hub.config()
     if revision is not None:
         config["revision"] = revision
-    return build_vfs("hf_models", config)
+    return build_vfs("hf_datasets", config)
 
 
 def _ws(vfs, index=None, clock: ManualClock | None = None) -> Workspace:
@@ -472,7 +472,7 @@ def _prefixed(hub: HubRepo, key_prefix: str | None, revision: str | None):
         config["key_prefix"] = key_prefix
     if revision is not None:
         config["revision"] = revision
-    return build_vfs("hf_models", config)
+    return build_vfs("hf_datasets", config)
 
 
 # Index keys are mount-relative, so two mounts of one repository with

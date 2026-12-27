@@ -179,15 +179,15 @@
     },
     {
       "id": "unknown_key_is_refused_by_name",
-      "vfs": "linear",
+      "vfs": "airtable",
       "config": {
-        "api_key": "k",
-        "team_idz": [
+        "token": "k",
+        "base_idz": [
           "x"
         ]
       },
       "expect": {
-        "refused": "linear: team_idz: "
+        "refused": "airtable: base_idz: "
       }
     },
     {
@@ -732,6 +732,27 @@
           "stdout": "mcp__reports__orders array integer\n",
           "stderr": ""
         }
+      }
+    },
+    {
+      "id": "graphql_refuses_a_malformed_endpoint_before_discovery",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "tools": {
+          "reports": {
+            "source": {
+              "graphql": "query Orders { total }"
+            },
+            "config": {
+              "base_url": "https://example.org:/graphql",
+              "schema_sdl": "type Query { total: Int! }"
+            }
+          }
+        }
+      },
+      "expect": {
+        "refused": "CLI 'reports': base"
       }
     },
     {

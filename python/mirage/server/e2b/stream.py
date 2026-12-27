@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 _process_ids = count(1)
 
 
+def remaining_seconds(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    return max(0.0, deadline - asyncio.get_running_loop().time())
+
+
 async def _open_process(
     lease: Sandbox, command: StartCommand, deadline: float | None
 ) -> tuple[int, LiveProcess]:
@@ -168,10 +174,7 @@ class ProcessResponse(Response):
                         }
                     )
         except TimeoutError:
-            if timeout.expired() or (
-                self._deadline is not None
-                and self._deadline <= asyncio.get_running_loop().time()
-            ):
+            if timeout.expired() or remaining_seconds(self._deadline) == 0:
                 terminal = end_stream(
                     "deadline_exceeded", constants.DEADLINE_MESSAGE
                 )

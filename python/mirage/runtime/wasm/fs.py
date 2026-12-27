@@ -75,7 +75,7 @@ from mirage.runtime.wasm.stat import (
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.utils.clock import system_now
-from mirage.utils.dates import timestamp_iso
+from mirage.utils.dates import stamp_iso
 from mirage.utils.stat_view import CHAR_MODE
 
 logger = logging.getLogger(__name__)
@@ -118,9 +118,9 @@ def _stamp(
         now (float): the host clock, read once for both stamps.
     """
     if fst_flags & now_bit:
-        return timestamp_iso(now)
+        return stamp_iso(round(now * 1_000_000_000))
     if fst_flags & set_bit:
-        return timestamp_iso(value / 1_000_000_000)
+        return stamp_iso(value)
     return None
 
 

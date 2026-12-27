@@ -186,6 +186,7 @@ export interface Target {
   // Scope an installed account CLI to this mount's folder, so the CLI and
   // the mount are pointed at the same place.
   cli_scope?: string
+  trello_scope?: { workspace_id?: string; board_ids?: string[] }
   // The target's profiles (`profiles:` in YAML). A profile is the whole
   // permission document a session runs under, per-mount rules included;
   // validated by the parser the YAML loader uses.

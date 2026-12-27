@@ -66,8 +66,15 @@ describe('readDaemonTable', () => {
 
   it('reads [daemon] keys, stripping quotes', () => {
     const home = mkdtempSync(join(tmpdir(), 'mir-'))
-    writeFileSync(join(home, 'config.toml'), '[daemon]\nlogin_client_id = "mirage-cli"\n')
-    expect(readDaemonTable(home).login_client_id).toBe('mirage-cli')
+    writeFileSync(
+      join(home, 'config.toml'),
+      '[daemon]\nurl = "http://h:1/#test" # fragment\n' +
+        "login_client_id = 'mirage-cli' # literal\n",
+    )
+    expect(readDaemonTable(home)).toEqual({
+      url: 'http://h:1/#test',
+      login_client_id: 'mirage-cli',
+    })
   })
 })
 

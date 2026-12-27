@@ -96,15 +96,17 @@ describe('OpenAPIConfig', () => {
     },
   )
 
-  it.each(['http://127.0.0.1:8000', 'http://localhost', 'http://[::1]'])(
-    'keeps credentials over plain http to %s',
-    (baseUrl) => {
-      const config = parseOpenAPIConfig({
-        spec: 'x',
-        base_url: baseUrl,
-        auth: { type: 'bearer', token: 't' },
-      })
-      expect(config.baseUrl).toBe(baseUrl)
-    },
-  )
+  it.each([
+    'http://127.0.0.1:8000',
+    'http://localhost',
+    'http://[::1]',
+    'http://[0:0:0:0:0:0:0:1]/v1',
+  ])('keeps credentials over plain http to %s', (baseUrl) => {
+    const config = parseOpenAPIConfig({
+      spec: 'x',
+      base_url: baseUrl,
+      auth: { type: 'bearer', token: 't' },
+    })
+    expect(config.baseUrl).toBe(baseUrl)
+  })
 })

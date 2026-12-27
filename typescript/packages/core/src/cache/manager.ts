@@ -24,7 +24,7 @@ import {
 import { abortable } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
 import { enotsup, isAborting } from '../errors/fs.ts'
-import { activeRecords, lineVersion, lostPaths, recordIndex } from '../observe/context.ts'
+import { activeLost, activeRecords, lineVersion } from '../observe/context.ts'
 import type { OpRecord } from '../observe/record.ts'
 import { DEFAULT_READ_TTL, FileChangeKind, type FileStat, PathSpec } from '../types.ts'
 import { type Clock, SystemClock } from '../utils/clock.ts'
@@ -541,7 +541,7 @@ export class CacheManager {
       '/' + mountKey(path.virtual, this.prefix),
       OwnRead.ABSENT,
     )
-    const lost = lostPaths(caller?.recording?.records)
+    const lost = caller?.recording?.lost
     lost?.lift(path.virtual, lost.count)
   }
 
@@ -594,7 +594,7 @@ export class CacheManager {
   async readVersions(paths: readonly PathSpec[]): Promise<(Measured | null)[]> {
     const history = this.sessionHistory(paths[0] ?? this.prefix)
     if (history !== null) {
-      const lost = lostPaths(activeRecords())
+      const lost = activeLost()
       return paths.map((path) => {
         const token = lost?.holds(path.virtual) === true ? lost.version(path.virtual) : null
         return token !== null && token !== ''
@@ -604,13 +604,11 @@ export class CacheManager {
     }
     const out: (Measured | null)[] = paths.map(() => null)
     const pending: [number, string][] = []
-    const records = activeRecords()
-    const lost = lostPaths(records)
-    const index = records !== undefined ? recordIndex(records) : undefined
+    const recording = currentCaller().recording
     paths.forEach((path, i) => {
       const key = this.cacheKey(path)
-      if (index !== undefined) {
-        const [known, version] = lineVersion(index, lost, key)
+      if (recording !== null) {
+        const [known, version] = lineVersion(recording.index, recording.lost, key)
         if (known) {
           out[i] = version
           return

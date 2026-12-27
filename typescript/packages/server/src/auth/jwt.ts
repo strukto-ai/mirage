@@ -46,18 +46,14 @@ export async function verifyJwt(
   let header: ReturnType<typeof decodeProtectedHeader>
   try {
     header = decodeProtectedHeader(token)
-  } catch (e) {
-    throw new JWTVerificationError(`JWT header unreadable: ${String(e)}`)
+  } catch {
+    throw new JWTVerificationError('JWT header unreadable')
   }
   if (header.alg !== cfg.algorithm) {
-    throw new JWTVerificationError(
-      `JWT alg ${JSON.stringify(header.alg)} does not match configured ${JSON.stringify(cfg.algorithm)}`,
-    )
+    throw new JWTVerificationError('JWT alg does not match configuration')
   }
   if (header.typ !== undefined && header.typ !== 'JWT') {
-    throw new JWTVerificationError(
-      `JWT typ header must be "JWT" when present, got ${JSON.stringify(header.typ)}`,
-    )
+    throw new JWTVerificationError('JWT typ header must be "JWT" when present')
   }
   let payload: JWTPayload
   try {
@@ -78,7 +74,18 @@ export async function verifyJwt(
     }
   } catch (e) {
     if (e instanceof JWTVerificationError) throw e
-    throw new JWTVerificationError(`JWT rejected: ${String(e)}`)
+    throw new JWTVerificationError('JWT rejected')
+  }
+  // PyJWT also checks the issue time and the optional token identifier.
+  if (
+    payload.iat !== undefined &&
+    (!Number.isFinite(payload.iat) ||
+      Math.trunc(payload.iat) > Date.now() / 1000 + cfg.clockSkewSeconds)
+  ) {
+    throw new JWTVerificationError('JWT rejected')
+  }
+  if (payload.jti !== undefined && typeof payload.jti !== 'string') {
+    throw new JWTVerificationError('JWT rejected')
   }
   if (typeof payload.sub !== 'string' || payload.sub === '') {
     throw new JWTVerificationError('JWT sub must name an account')
@@ -86,13 +93,17 @@ export async function verifyJwt(
   const aud = payload.aud
   if (aud !== undefined) {
     const named = typeof aud === 'string' ? [aud] : aud
-    if (!named.some((a) => cfg.audiences.includes(a))) {
-      throw new JWTVerificationError(`JWT aud ${JSON.stringify(aud)} not in audiences`)
+    if (
+      !Array.isArray(named) ||
+      !named.every((a) => typeof a === 'string') ||
+      !named.some((a) => cfg.audiences.includes(a))
+    ) {
+      throw new JWTVerificationError('JWT aud not in audiences')
     }
   } else if (cfg.authorizedParties.length > 0) {
     const azp = payload.azp
     if (typeof azp !== 'string' || !cfg.authorizedParties.includes(azp)) {
-      throw new JWTVerificationError(`JWT azp ${JSON.stringify(azp)} not in authorized_parties`)
+      throw new JWTVerificationError('JWT azp not in authorized_parties')
     }
   } else if (cfg.audiences.length > 0) {
     throw new JWTVerificationError('JWT has no aud')

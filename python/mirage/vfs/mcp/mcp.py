@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from mirage.auth.input import validate_resolved_auth, vfs_input
+from mirage.auth.input import resolved_vfs_input
 from mirage.auth.types import Auth
 from mirage.core.mcp.client import MCPClient
 from mirage.core.mcp.config import MCPMountConfig
@@ -93,8 +93,7 @@ class MCPVFS(VFS):
             if auth is not None:
                 if "auth" in fields or "oauth" in fields:
                     raise VFSConfigError("mcp: give only one credential")
-                fields = vfs_input("mcp", {**fields, "auth": auth})
-                validate_resolved_auth("mcp", fields)
+                fields = resolved_vfs_input("mcp", {**fields, "auth": auth})
             try:
                 config = MCPMountConfig.model_validate(fields)
             except ValidationError as exc:

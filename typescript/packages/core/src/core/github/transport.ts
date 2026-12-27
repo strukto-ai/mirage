@@ -30,6 +30,7 @@ import { AppTokens, appMinter, type MintedToken } from '../../auth/github_app.ts
 import type { GitHubAppAuth } from '../../auth/github_config.ts'
 import { API_BASE, API_VERSION, GRAPHQL_PATH, RAW_MEDIA_TYPE } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { sortedJson } from '../../utils/sort.ts'
 import { rstripChars } from '../../utils/text.ts'
 
 // A rate limit is a wait, not a failure, but an unbounded wait is a hang;
@@ -137,26 +138,35 @@ export class HttpGitHubTransport implements GitHubTransport {
   private readonly fixedToken: string | undefined
   private readonly appTokens: AppTokens | undefined
   private readonly mint: (() => Promise<MintedToken>) | undefined
-  private readonly anonymous: boolean
+  readonly anonymous: boolean
 
   constructor(opts: { token?: string; app?: GitHubAppAuth; baseUrl?: string; timeout?: number }) {
     if (opts.token !== undefined && opts.app !== undefined) {
       throw new Error('GitHub auth takes at most one of token or app; got both')
     }
-    this.baseUrl = opts.baseUrl ?? API_BASE
+    this.baseUrl = rstripSlash(opts.baseUrl ?? API_BASE)
     this.timeout = opts.timeout
     this.fetcher = stallTimeout(opts.timeout)
     this.fixedToken = opts.token
     this.anonymous = opts.token === undefined && opts.app === undefined
     if (opts.app !== undefined) {
-      this.appTokens = new AppTokens(opts.app)
+      const app = structuredClone(opts.app)
+      this.appTokens = new AppTokens(app)
       // Minting rides a client of its own: one through this kit would pass
       // the hook below, which asks for the token being minted.
-      this.mint = appMinter(opts.app, async () => {
+      this.mint = appMinter(app, async () => {
         const { Octokit } = await import('@octokit/core')
         return new Octokit({ baseUrl: this.baseUrl, request: { fetch: this.fetcher } }).request
       })
     }
+  }
+
+  /** Compare the credentials used to send requests and mint tokens on the same API base. */
+  sameCredentials(other: HttpGitHubTransport): boolean {
+    if (this.fixedToken !== other.fixedToken) return false
+    if (this.appTokens === undefined || other.appTokens === undefined)
+      return this.appTokens === other.appTokens
+    return sortedJson(this.appTokens.app) === sortedJson(other.appTokens.app)
   }
 
   private async getKit(): Promise<Octokit> {
@@ -257,7 +267,7 @@ export class HttpGitHubTransport implements GitHubTransport {
     repositoryId: string,
     data: Uint8Array,
   ): Promise<ApiResponse> {
-    if (rstripSlash(this.baseUrl) !== API_BASE)
+    if (this.baseUrl !== API_BASE)
       throw new GitHubApiError('attaching files is not supported on GitHub Enterprise Server', 0)
     try {
       const token = await this.token()

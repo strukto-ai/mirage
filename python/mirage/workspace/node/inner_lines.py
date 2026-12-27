@@ -200,6 +200,13 @@ class InnerLine:
         return self.line is not None or bool(self.argv)
 
 
+_UNREADABLE = InnerLine()
+
+
+def _as_argv(argv: Sequence[Word], *, open_: bool = False) -> list[InnerLine]:
+    return [InnerLine(argv=tuple(argv), open=open_)] if argv else []
+
+
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _ENV_FLAGS = frozenset({"-i", "--ignore-environment", "-0", "--null", "-"})
 _ENV_VALUED = ("unset", "chdir", "argv0")
@@ -229,15 +236,14 @@ def _command_inner(args: Sequence[Word]) -> list[InnerLine]:
     i = 0
     while i < len(args) and args[i].value.startswith("-"):
         if args[i].text is None:
-            return [InnerLine()]
+            return [_UNREADABLE]
         word = args[i].value
         i += 1
         if word == "--":
             break
         if "v" in word or "V" in word:
             return []
-    rest = tuple(args[i:])
-    return [InnerLine(argv=rest)] if rest else []
+    return _as_argv(args[i:])
 
 
 def _exec_inner(args: Sequence[Word]) -> list[InnerLine]:
@@ -248,21 +254,20 @@ def _exec_inner(args: Sequence[Word]) -> list[InnerLine]:
     i = 0
     while i < len(args) and args[i].value.startswith("-"):
         if args[i].text is None:
-            return [InnerLine()]
+            return [_UNREADABLE]
         word = args[i].value
         i += 1
         if word == "--":
             break
         if "l" in word:
-            return [InnerLine()]
+            return [_UNREADABLE]
         if word.endswith("a"):
             if i < len(args) and (
                 args[i].text is None or args[i].value.startswith("-")
             ):
-                return [InnerLine()]
+                return [_UNREADABLE]
             i += 1
-    rest = tuple(args[i:])
-    return [InnerLine(argv=rest)] if rest else []
+    return _as_argv(args[i:])
 
 
 def _splits(word: str) -> bool:
@@ -365,12 +370,12 @@ def _env_inner(args: Sequence[Word]) -> list[InnerLine]:
     while i < len(args):
         word = args[i].value
         if word.startswith("-") and args[i].text is None:
-            return [InnerLine()]
+            return [_UNREADABLE]
         if word == "--":
             i += 1
             break
         if _splits(word):
-            return [InnerLine()]
+            return [_UNREADABLE]
         if word in _ENV_FLAGS:
             changed = changed or word not in ("-0", "--null")
             i += 1
@@ -386,7 +391,7 @@ def _env_inner(args: Sequence[Word]) -> list[InnerLine]:
                 argv0.text is None or argv0.value.startswith("-")
             ):
                 # A leading `-` in argv0 makes a shell a login shell.
-                return [InnerLine()]
+                return [_UNREADABLE]
             i += 2 if _takes_next(word) else 1
             continue
         break
@@ -400,13 +405,13 @@ def _env_inner(args: Sequence[Word]) -> list[InnerLine]:
         if is_hook(name) or (
             args[i].text is None and not _ENV_NAME.fullmatch(name)
         ):
-            return [InnerLine()]
+            return [_UNREADABLE]
         changed = True
         i += 1
     if changed and foreign:
         # The tree's env refuses an option the machine's takes, so the
         # environment its command runs in is not one the gate can build.
-        return [InnerLine()]
+        return [_UNREADABLE]
     rest = tuple(args[i:])
     return [InnerLine(argv=rest, chdir=chdir)] if rest else []
 
@@ -429,7 +434,7 @@ def _timeout_inner(args: Sequence[Word]) -> list[InnerLine]:
     operands = _spec_operands("timeout", args)
     if operands is None or len(operands) < 2:
         return []
-    return [InnerLine(argv=operands[1:])]
+    return _as_argv(operands[1:])
 
 
 def _xargs_inner(args: Sequence[Word]) -> list[InnerLine]:
@@ -439,7 +444,7 @@ def _xargs_inner(args: Sequence[Word]) -> list[InnerLine]:
     if operands is None:
         return []
     argv = operands or (Word("echo", "echo"),)
-    return [InnerLine(argv=argv, open=True)]
+    return _as_argv(argv, open_=True)
 
 
 def _mapfile_inner(args: Sequence[Word]) -> list[InnerLine]:
@@ -491,8 +496,7 @@ def _time_inner(args: Sequence[Word]) -> list[InnerLine]:
     i = 0
     while i < len(args) and args[i].value in ("-p", "--"):
         i += 1
-    rest = tuple(args[i:])
-    return [InnerLine(argv=rest)] if rest else []
+    return _as_argv(args[i:])
 
 
 def _trap_inner(args: Sequence[Word]) -> list[InnerLine]:
@@ -506,7 +510,7 @@ def _trap_inner(args: Sequence[Word]) -> list[InnerLine]:
     first = args[0].value if args else ""
     if first.startswith("-") and args[0].text is None:
         # The run may expand it to `--`, leaving an action to run.
-        return [InnerLine()]
+        return [_UNREADABLE]
     if first.startswith("-") and first not in ("-", "--"):
         return []
     rest = args[1:] if first == "--" else args
@@ -527,11 +531,11 @@ def _loads(args: Sequence[Word], letter: str) -> list[InnerLine]:
     for word in args:
         if word.text is None:
             # The run may expand it to the loading option.
-            return [InnerLine()]
+            return [_UNREADABLE]
         if word.value == "--" or not word.value.startswith("-"):
             break
         if letter in word.value[1:]:
-            return [InnerLine()]
+            return [_UNREADABLE]
     return []
 
 
@@ -542,8 +546,7 @@ def _argv_inner(args: Sequence[Word]) -> list[InnerLine]:
     Args:
         args (Sequence[Word]): the words after the wrapper command.
     """
-    rest = tuple(args[1:] if args and args[0].value == "--" else args)
-    return [InnerLine(argv=rest)] if rest else []
+    return _as_argv(args[1:] if args and args[0].value == "--" else args)
 
 
 def _starts_rc(words: Sequence[str]) -> bool:
@@ -589,13 +592,13 @@ def _shell_inner(args: Sequence[Word]) -> list[InnerLine]:
             break
         literal.append(word.text)
     if _starts_rc(literal):
-        return [InnerLine()]
+        return [_UNREADABLE]
     parsed = parse_bash_args(literal)
     if parsed.help or parsed.version:
         return []
     if parsed.script is not None:
         return [InnerLine(line=parsed.script)]
-    return [InnerLine()]
+    return [_UNREADABLE]
 
 
 def inner_lines(head: str, args: Sequence[Word]) -> list[InnerLine]:
@@ -618,13 +621,13 @@ def inner_lines(head: str, args: Sequence[Word]) -> list[InnerLine]:
         args (Sequence[Word]): the words after it.
     """
     if "/" in head:
-        return [InnerLine()]
+        return [_UNREADABLE]
     if head == "eval":
         return (
             [InnerLine(line=" ".join(w.value for w in args))] if args else []
         )
     if head in ("source", "."):
-        return [InnerLine()] if args else []
+        return [_UNREADABLE] if args else []
     if head in ("sh", "bash"):
         return _shell_inner(args)
     if head == "command":
@@ -650,7 +653,7 @@ def inner_lines(head: str, args: Sequence[Word]) -> list[InnerLine]:
     if head == "trap":
         return _trap_inner(args)
     if head == "coproc":
-        return [InnerLine(argv=tuple(args))] if args else []
+        return _as_argv(args)
     if head == "hash":
         return _loads(args, "p")
     if head == "enable":
@@ -661,7 +664,7 @@ def inner_lines(head: str, args: Sequence[Word]) -> list[InnerLine]:
         for w in args
     ):
         # A whole line's shell expands a later word to the value.
-        return [InnerLine()]
+        return [_UNREADABLE]
     return []
 
 

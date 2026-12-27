@@ -75,9 +75,6 @@ export interface Exports {
 
 /** The `u32`s one node takes in a parse's table: kind | field << 16 | flags << 24, then spans and links. */
 const WORDS = 10
-/** `u32::MAX`: the extras' word for no value. */
-const NONE = 0xffffffff
-
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 let exports: Exports | undefined
@@ -125,6 +122,80 @@ const kept = new FinalizationRegistry<number>((handle) => {
 
 /** A shell program as mirage's own parser reads it. Mirrors Python's ShellTree. */
 export class ShellTree {
+  /** `u32::MAX`: the extras' word for no value. */
+  private static readonly NONE = 0xffffffff
+
+  static read(wasm: Exports, source: string, count: number): ShellTree {
+    const handle = wasm.mirage_rs_shell_tree()
+    try {
+      const ptr = wasm.mirage_rs_shell_table()
+      const table = new Uint32Array(wasm.memory.buffer, ptr, count * WORDS).slice()
+      const at = wasm.mirage_rs_shell_error_at()
+      let error: ShellTree['error'] = null
+      if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
+      const readsOn = wasm.mirage_rs_shell_reads_on() === 1
+      const extras = ShellTree.readExtras(wasm, source)
+      return new ShellTree(source, table, handle, error, extras, readsOn)
+    } catch (error) {
+      wasm.mirage_rs_shell_drop_tree(handle)
+      throw error
+    }
+  }
+
+  /** What a parse says of the line beyond its nodes: its extras, laid out as
+   * `mirage_rs_shell_extras` describes them. */
+  private static readExtras(wasm: Exports, original?: string) {
+    const words = new Uint32Array(
+      wasm.memory.buffer,
+      wasm.mirage_rs_shell_extras(),
+      wasm.mirage_rs_shell_extras_len(),
+    ).slice()
+    const text = bytesAt(wasm, wasm.mirage_rs_shell_text(), wasm.mirage_rs_shell_text_len())
+    const [sourceBytes = 0, heredocCount = 0, inlinedCount = 0, mapCount = 0] = words
+    let at = sourceBytes
+    const next = (bytes: number): string => decodeText(text.subarray(at, (at += bytes)))
+    const source =
+      mapCount === 0 && original !== undefined && !SURROGATE.test(original)
+        ? original
+        : decodeText(text.subarray(0, sourceBytes))
+    let word = 4
+    const offsets = mapCount === 0 ? undefined : words.subarray(word, (word += mapCount))
+    const heredocs: Heredoc[] = []
+    for (let index = 0; index < heredocCount; index += 1, word += 11) {
+      const [atSource = 0, operatorStart = 0, wordEnd = 0, bodyStart = 0, end = 0, flags = 0] =
+        words.subarray(word, word + 6)
+      const heredocWord = next(words[word + 6] ?? 0)
+      const delimiter = next(words[word + 7] ?? 0)
+      const bodyBytes = text.subarray(at, (at += words[word + 8] ?? 0))
+      const failsAt = words[word + 9] ?? ShellTree.NONE
+      heredocs.push({
+        at: atSource,
+        operatorStart,
+        wordEnd,
+        bodyStart,
+        end,
+        word: heredocWord,
+        delimiter,
+        body: decodeText(bodyBytes),
+        quoted: (flags & 1) !== 0,
+        terminated: (flags & 2) !== 0,
+        dash: (flags & 4) !== 0,
+        deferred:
+          failsAt === ShellTree.NONE
+            ? null
+            : {
+                at: decodeText(bodyBytes.subarray(0, failsAt)).length,
+                row: words[word + 10] ?? 0,
+              },
+      })
+    }
+    const inlined = new Map<number, string>()
+    for (let index = 0; index < inlinedCount; index += 1, word += 2) {
+      inlined.set(words[word] ?? 0, next(words[word + 1] ?? 0))
+    }
+    return { source, offsets, heredocs, inlined }
+  }
+
   /** Unique per tree, so node ids differ across trees. */
   readonly serial = trees++
 
@@ -142,7 +213,12 @@ export class ShellTree {
       readonly index: number
       readonly status: number
     } | null,
-    private extras: ReturnType<typeof readExtras>,
+    private extras: {
+      source: string
+      offsets: Uint32Array | undefined
+      heredocs: Heredoc[]
+      inlined: Map<number, string>
+    },
     /**
      * Whether bash's reader takes another line before it runs the line: it
      * ended inside a construct, a quote or a heredoc's body, or on a line
@@ -215,7 +291,7 @@ export class ShellTree {
    * `<<` stands on the input's first `rows` rows, or all.
    */
   warnings(head: string, first: number, rows?: number | null): string {
-    return this.words(1, head, first, false, rows ?? NONE)
+    return this.words(1, head, first, false, rows ?? ShellTree.NONE)
   }
 
   /**
@@ -225,7 +301,7 @@ export class ShellTree {
    */
   refusal(head: string, first: number, utf8: boolean): string {
     this.check()
-    return this.error === null ? '' : this.words(0, head, first, utf8, NONE)
+    return this.error === null ? '' : this.words(0, head, first, utf8, ShellTree.NONE)
   }
 
   private words(what: number, head: string, first: number, utf8: boolean, rows: number): string {
@@ -538,7 +614,7 @@ export function parseShell(
 ): ShellTree {
   const wasm = instance()
   const [length, names] = writeSource(wasm, source, aliases)
-  return readTree(wasm, source, wasm.mirage_rs_shell_parse(length, names, extglob ? 1 : 0))
+  return ShellTree.read(wasm, source, wasm.mirage_rs_shell_parse(length, names, extglob ? 1 : 0))
 }
 
 /** Only a handle survives a turn. Another line can grow WASM memory
@@ -557,7 +633,7 @@ export async function parseShellAsync(
     for (;;) {
       const count = wasm.mirage_rs_shell_advance(handle)
       if (count < 0) throw new Error('shell parse ended')
-      if (count > 0) return readTree(wasm, source, count)
+      if (count > 0) return ShellTree.read(wasm, source, count)
       await turn()
       if (hasAborted(signal)) throw makeAbortError(signal)
     }
@@ -573,77 +649,6 @@ function writeSource(wasm: Exports, source: string, aliases: Iterable<string>): 
   bytesAt(wasm, args, bytes.byteLength).set(bytes)
   bytesAt(wasm, args + bytes.byteLength, names.byteLength).set(names)
   return [bytes.byteLength, names.byteLength]
-}
-
-function readTree(wasm: Exports, source: string, count: number): ShellTree {
-  const handle = wasm.mirage_rs_shell_tree()
-  try {
-    const ptr = wasm.mirage_rs_shell_table()
-    const table = new Uint32Array(wasm.memory.buffer, ptr, count * WORDS).slice()
-    const at = wasm.mirage_rs_shell_error_at()
-    let error: ShellTree['error'] = null
-    if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
-    const readsOn = wasm.mirage_rs_shell_reads_on() === 1
-    const extras = readExtras(wasm, source)
-    return new ShellTree(source, table, handle, error, extras, readsOn)
-  } catch (error) {
-    wasm.mirage_rs_shell_drop_tree(handle)
-    throw error
-  }
-}
-
-/** What a parse says of the line beyond its nodes: its extras, laid out as
- * `mirage_rs_shell_extras` describes them. */
-export function readExtras(wasm: Exports, original?: string) {
-  const words = new Uint32Array(
-    wasm.memory.buffer,
-    wasm.mirage_rs_shell_extras(),
-    wasm.mirage_rs_shell_extras_len(),
-  ).slice()
-  const text = bytesAt(wasm, wasm.mirage_rs_shell_text(), wasm.mirage_rs_shell_text_len())
-  const [sourceBytes = 0, heredocCount = 0, inlinedCount = 0, mapCount = 0] = words
-  let at = sourceBytes
-  const next = (bytes: number): string => decodeText(text.subarray(at, (at += bytes)))
-  const source =
-    mapCount === 0 && original !== undefined && !SURROGATE.test(original)
-      ? original
-      : decodeText(text.subarray(0, sourceBytes))
-  let word = 4
-  const offsets = mapCount === 0 ? undefined : words.subarray(word, (word += mapCount))
-  const heredocs: Heredoc[] = []
-  for (let index = 0; index < heredocCount; index += 1, word += 11) {
-    const [atSource = 0, operatorStart = 0, wordEnd = 0, bodyStart = 0, end = 0, flags = 0] =
-      words.subarray(word, word + 6)
-    const heredocWord = next(words[word + 6] ?? 0)
-    const delimiter = next(words[word + 7] ?? 0)
-    const bodyBytes = text.subarray(at, (at += words[word + 8] ?? 0))
-    const failsAt = words[word + 9] ?? NONE
-    heredocs.push({
-      at: atSource,
-      operatorStart,
-      wordEnd,
-      bodyStart,
-      end,
-      word: heredocWord,
-      delimiter,
-      body: decodeText(bodyBytes),
-      quoted: (flags & 1) !== 0,
-      terminated: (flags & 2) !== 0,
-      dash: (flags & 4) !== 0,
-      deferred:
-        failsAt === NONE
-          ? null
-          : {
-              at: decodeText(bodyBytes.subarray(0, failsAt)).length,
-              row: words[word + 10] ?? 0,
-            },
-    })
-  }
-  const inlined = new Map<number, string>()
-  for (let index = 0; index < inlinedCount; index += 1, word += 2) {
-    inlined.set(words[word] ?? 0, next(words[word + 1] ?? 0))
-  }
-  return { source, offsets, heredocs, inlined }
 }
 
 /**
@@ -664,101 +669,115 @@ export type Item =
 // A lone surrogate stands for a byte, which only `encodeText` writes.
 const SURROGATE = /[\uD800-\uDFFF]/
 
-let scratch = new Uint8Array(4096)
-let scratchView = new DataView(scratch.buffer)
-let used = 0
+/** A reusable request buffer for one engine instance. Its tagged shell
+ * items use a different encoding from the filesystem's direct calls. */
+class ItemWriter {
+  // A short ASCII string can be copied without allocating its own buffer.
+  private static readonly SHORT_TEXT = 64
+  private buffer = new Uint8Array(4096)
+  private view = new DataView(this.buffer.buffer)
+  private used = 0
 
-// A string this short is copied a unit at a time when it is ASCII, rather than
-// encoded into a buffer of its own.
-const SHORT_TEXT = 64
-
-function room(len: number): void {
-  if (used + len <= scratch.length) return
-  const grown = new Uint8Array(Math.max(scratch.length * 2, used + len))
-  grown.set(scratch.subarray(0, used))
-  scratch = grown
-  scratchView = new DataView(scratch.buffer)
-}
-
-function putWord(tag: number, value: number): void {
-  room(5)
-  scratch[used] = tag
-  scratchView.setUint32(used + 1, value, true)
-  used += 5
-}
-
-function putWide(tag: number, value: bigint): void {
-  room(9)
-  scratch[used] = tag
-  scratchView.setBigInt64(used + 1, value, true)
-  used += 9
-}
-
-/** A safe integer as the engine's int, its two halves written as they are. */
-function putInt(value: number): void {
-  room(9)
-  const high = Math.floor(value / 0x100000000)
-  scratch[used] = 3
-  scratchView.setUint32(used + 1, value - high * 0x100000000, true)
-  scratchView.setInt32(used + 5, high, true)
-  used += 9
-}
-
-/** A short ASCII string's units as its bytes; false, writing nothing, for any other. */
-function putAscii(text: string): boolean {
-  const len = text.length
-  if (len > SHORT_TEXT) return false
-  room(5 + len)
-  const start = used + 5
-  for (let index = 0; index < len; index++) {
-    const unit = text.charCodeAt(index)
-    if (unit > 0x7f) return false
-    scratch[start + index] = unit
+  encode(item: Item): Uint8Array {
+    this.used = 0
+    this.encodeItem(item)
+    return this.buffer.subarray(0, this.used)
   }
-  scratch[used] = 4
-  scratchView.setUint32(used + 1, len, true)
-  used = start + len
-  return true
-}
 
-function putBytes(tag: number, bytes: Uint8Array): void {
-  putWord(tag, bytes.byteLength)
-  room(bytes.byteLength)
-  scratch.set(bytes, used)
-  used += bytes.byteLength
-}
+  get capacity(): number {
+    return this.buffer.byteLength
+  }
 
-function encodeItem(item: Item): void {
-  if (item === null) {
-    room(1)
-    scratch[used++] = 0
-  } else if (typeof item === 'boolean') {
-    room(1)
-    scratch[used++] = item ? 2 : 1
-  } else if (typeof item === 'number') {
-    const whole = Math.trunc(item)
-    if (Number.isSafeInteger(whole)) putInt(whole)
-    else putWide(3, BigInt(whole))
-  } else if (typeof item === 'bigint') {
-    putWide(7, item)
-  } else if (typeof item === 'string') {
-    if (!putAscii(item)) {
-      putBytes(4, SURROGATE.test(item) ? encodeText(item) : encoder.encode(item))
+  private room(len: number): void {
+    if (this.used + len <= this.buffer.length) return
+    const grown = new Uint8Array(Math.max(this.buffer.length * 2, this.used + len))
+    grown.set(this.buffer.subarray(0, this.used))
+    this.buffer = grown
+    this.view = new DataView(this.buffer.buffer)
+  }
+
+  private putWord(tag: number, value: number): void {
+    this.room(5)
+    this.buffer[this.used] = tag
+    this.view.setUint32(this.used + 1, value, true)
+    this.used += 5
+  }
+
+  private putWide(tag: number, value: bigint): void {
+    this.room(9)
+    this.buffer[this.used] = tag
+    this.view.setBigInt64(this.used + 1, value, true)
+    this.used += 9
+  }
+
+  /** A safe integer as the engine's int, its two halves written as they are. */
+  private putInt(value: number): void {
+    this.room(9)
+    const high = Math.floor(value / 0x100000000)
+    this.buffer[this.used] = 3
+    this.view.setUint32(this.used + 1, value - high * 0x100000000, true)
+    this.view.setInt32(this.used + 5, high, true)
+    this.used += 9
+  }
+
+  /** A short ASCII string's units as its bytes; false, writing nothing, for any other. */
+  private putAscii(text: string): boolean {
+    const len = text.length
+    if (len > ItemWriter.SHORT_TEXT) return false
+    this.room(5 + len)
+    const start = this.used + 5
+    for (let index = 0; index < len; index++) {
+      const unit = text.charCodeAt(index)
+      if (unit > 0x7f) return false
+      this.buffer[start + index] = unit
     }
-  } else if (item instanceof Uint8Array) {
-    putBytes(8, item)
-  } else if (item instanceof Map) {
-    putWord(6, item.size)
-    for (const [key, value] of item as ReadonlyMap<Item, Item>) {
-      encodeItem(key)
-      encodeItem(value)
+    this.buffer[this.used] = 4
+    this.view.setUint32(this.used + 1, len, true)
+    this.used = start + len
+    return true
+  }
+
+  private putBytes(tag: number, bytes: Uint8Array): void {
+    this.putWord(tag, bytes.byteLength)
+    this.room(bytes.byteLength)
+    this.buffer.set(bytes, this.used)
+    this.used += bytes.byteLength
+  }
+
+  private encodeItem(item: Item): void {
+    if (item === null) {
+      this.room(1)
+      this.buffer[this.used++] = 0
+    } else if (typeof item === 'boolean') {
+      this.room(1)
+      this.buffer[this.used++] = item ? 2 : 1
+    } else if (typeof item === 'number') {
+      const whole = Math.trunc(item)
+      if (Number.isSafeInteger(whole)) this.putInt(whole)
+      else this.putWide(3, BigInt(whole))
+    } else if (typeof item === 'bigint') {
+      this.putWide(7, item)
+    } else if (typeof item === 'string') {
+      if (!this.putAscii(item)) {
+        this.putBytes(4, SURROGATE.test(item) ? encodeText(item) : encoder.encode(item))
+      }
+    } else if (item instanceof Uint8Array) {
+      this.putBytes(8, item)
+    } else if (item instanceof Map) {
+      this.putWord(6, item.size)
+      for (const [key, value] of item as ReadonlyMap<Item, Item>) {
+        this.encodeItem(key)
+        this.encodeItem(value)
+      }
+    } else {
+      const items = item as readonly Item[]
+      this.putWord(5, items.length)
+      for (const element of items) this.encodeItem(element)
     }
-  } else {
-    const items = item as readonly Item[]
-    putWord(5, items.length)
-    for (const element of items) encodeItem(element)
   }
 }
+
+const scratch = new WeakMap<Exports, ItemWriter>()
 
 function decodeItem(bytes: Uint8Array, view: DataView, at: { pos: number }): Item {
   const tag = bytes[at.pos++]
@@ -830,13 +849,19 @@ function batch(requests: readonly (readonly Item[])[], releaseScratch = false): 
 
 function send(request: Item, releaseScratch: boolean): Item {
   const wasm = instance()
-  used = 0
+  let writer = scratch.get(wasm)
+  if (writer === undefined) {
+    writer = new ItemWriter()
+    scratch.set(wasm, writer)
+  }
+  let used = 0
   let length = 0
   let status: number | undefined
   try {
-    encodeItem(request)
+    const requestBytes = writer.encode(request)
+    used = requestBytes.byteLength
     const ptr = wasm.mirage_rs_args(used)
-    bytesAt(wasm, ptr, used).set(scratch.subarray(0, used))
+    bytesAt(wasm, ptr, used).set(requestBytes)
     status = wasm.mirage_rs_engine(used)
     length = wasm.mirage_rs_engine_output_len()
     const out = bytesAt(wasm, wasm.mirage_rs_engine_output(), length)
@@ -847,10 +872,7 @@ function send(request: Item, releaseScratch: boolean): Item {
       if (status !== undefined && (used > 64 * 1024 || length > 64 * 1024)) {
         wasm.mirage_rs_engine_release()
       }
-      if (scratch.byteLength > 64 * 1024) {
-        scratch = new Uint8Array(4096)
-        scratchView = new DataView(scratch.buffer)
-      }
+      if (writer.capacity > 64 * 1024) scratch.delete(wasm)
     }
   }
 }

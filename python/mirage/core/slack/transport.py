@@ -23,14 +23,16 @@ import aiohttp
 
 from mirage.core.api.client import (
     ReadMode,
+    SessionPool,
     api_request,
     api_stream,
     status_error,
 )
-from mirage.core.api.errors import ApiError, error_body
-from mirage.core.slack.client import SlackClient
+from mirage.core.api.errors import ApiError, error_body, mask_error
+from mirage.core.api.responses import CommandAnswers
 from mirage.core.slack.config import SlackConfig
 from mirage.errors.fs import eacces
+from mirage.secrets.summary import mask_values
 from mirage.shell.bytes import lossy_text
 from mirage.types import PathSpec
 from mirage.utils.ranges import window_for
@@ -47,23 +49,6 @@ REFUSED_ERRORS = frozenset(
         "not_authed",
     )
 )
-
-
-def slack_search_available(config: SlackConfig) -> bool:
-    if reveal_secret(config.search_token):
-        return True
-    token: str = reveal_secret(config.token)
-    return token.startswith("xoxp-")
-
-
-def slack_headers(config: SlackConfig, method: str) -> dict[str, str]:
-    token: str = reveal_secret(config.token)
-    if method.startswith("search."):
-        token = reveal_secret(config.search_token) or token
-    return {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json; charset=utf-8",
-    }
 
 
 class SlackResponse(TypedDict, total=False):
@@ -111,11 +96,15 @@ def _format_slack_error_message(method: str, data: SlackResponse) -> str:
 
 
 def _error_of(
-    resp: aiohttp.ClientResponse, text: str, *, method: str
+    resp: aiohttp.ClientResponse,
+    text: str,
+    *,
+    method: str,
+    secrets: tuple[str, ...],
 ) -> Exception:
     # Slack reports failures as ok:false payloads, usually with a 200; a
     # non-2xx that still carries one keeps Slack's own wording.
-    data = error_body(text)
+    data = mask_error(error_body(text), secrets)
     if "ok" in data:
         return SlackApiError(
             _format_slack_error_message(method, cast(SlackResponse, data)),
@@ -128,9 +117,12 @@ def _error_of(
     )
 
 
-def _checked(method: str, data: Any) -> dict[str, Any]:
+def _checked(
+    method: str, data: Any, *, secrets: tuple[str, ...]
+) -> dict[str, Any]:
     payload = data if isinstance(data, dict) else {}
     if payload.get("ok") is not True:
+        payload = mask_error(payload, secrets)
         raise SlackApiError(
             _format_slack_error_message(method, cast(SlackResponse, payload)),
             slack_error=str(payload.get("error", "unknown_error")),
@@ -160,70 +152,120 @@ def refusals_denied(path_spec: PathSpec) -> Iterator[None]:
         raise eacces(path_spec) from exc
 
 
-async def _request(
-    client: SlackClient,
-    endpoint: str,
-    params: dict[str, Any] | None = None,
-    body: dict[str, Any] | None = None,
-    *,
-    form: bool = False,
-) -> dict[str, Any]:
-    headers = slack_headers(client.config, endpoint)
-    if form:
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
+class HttpSlackTransport:
+    """HTTP calls and per-command responses for one Slack account.
 
-    async def send(read: ReadMode) -> Any:
-        return await api_request(
-            "GET" if body is None else "POST",
-            f"{client.config.base_url.rstrip('/')}/{endpoint}",
-            error_of=partial(_error_of, method=endpoint),
-            headers=headers,
-            params=params,
-            json_body=None if form else body,
-            data=urlencode(
-                {
-                    name: lossy_text(value)
-                    if isinstance(value, str)
-                    else value
-                    for name, value in (body or {}).items()
-                }
-            )
+    Args:
+        config (SlackConfig): credentials and API endpoint.
+        pool (SessionPool): the client's keep-alive sessions.
+    """
+
+    def __init__(self, config: SlackConfig, pool: SessionPool) -> None:
+        self.config = config
+        self.pool = pool
+        self.answers = CommandAnswers()
+
+    def _credentials(self) -> tuple[str, str]:
+        return (
+            reveal_secret(self.config.token),
+            reveal_secret(self.config.search_token) or "",
+        )
+
+    def mask(self, text: str) -> str:
+        return mask_values(text, self._credentials())
+
+    def search_available(self) -> bool:
+        if reveal_secret(self.config.search_token):
+            return True
+        token: str = reveal_secret(self.config.token)
+        return token.startswith("xoxp-")
+
+    def auth_headers(self, method: str = "") -> dict[str, str]:
+        token: str = reveal_secret(self.config.token)
+        if method.startswith("search."):
+            token = reveal_secret(self.config.search_token) or token
+        return {"Authorization": f"Bearer {token}"}
+
+    async def call(
+        self,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        *,
+        form: bool = False,
+    ) -> dict[str, Any]:
+        headers = self.auth_headers(endpoint)
+        secrets = self._credentials()
+        check = partial(_checked, endpoint, secrets=secrets)
+        headers["Content-Type"] = (
+            "application/x-www-form-urlencoded"
             if form
-            else None,
-            read=read,
-            session=client.pool,
+            else "application/json; charset=utf-8"
         )
 
-    data = (
-        await client.answers.ask(
-            [endpoint, params], send, partial(_checked, endpoint)
+        async def send(read: ReadMode) -> Any:
+            return await api_request(
+                "GET" if body is None else "POST",
+                f"{self.config.base_url.rstrip('/')}/{endpoint}",
+                error_of=partial(_error_of, method=endpoint, secrets=secrets),
+                headers=headers,
+                params=params,
+                json_body=None if form else body,
+                data=urlencode(
+                    {
+                        name: lossy_text(value)
+                        if isinstance(value, str)
+                        else value
+                        for name, value in (body or {}).items()
+                    }
+                )
+                if form
+                else None,
+                read=read,
+                session=self.pool,
+            )
+
+        data = (
+            await self.answers.ask([endpoint, params], send, check)
+            if body is None
+            else await self.answers.change(partial(send, "json"))
         )
-        if body is None
-        else await client.answers.change(partial(send, "json"))
-    )
-    return _checked(endpoint, data)
+        return check(data)
 
+    async def upload_bytes(self, url: str, data: bytes) -> None:
+        """Send a file's bytes to the URL ``files.getUploadURLExternal`` issued.
 
-async def slack_get(
-    client: SlackClient,
-    method: str,
-    params: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    return await _request(client, method, params=params)
+        The URL is presigned, so the request carries no token.
 
+        Args:
+            url (str): the issued ``upload_url``.
+            data (bytes): the file's bytes.
+        """
+        await api_request(
+            "POST",
+            url,
+            error_of=status_error,
+            data=data,
+            read="none",
+            session=self.pool,
+        )
 
-async def slack_post(
-    client: SlackClient,
-    method: str,
-    body: dict[str, Any] | None = None,
-    *,
-    form: bool = False,
-) -> dict[str, Any]:
-    return await _request(client, method, body=body or {}, form=form)
+    def download_file_stream(self, url: str) -> AsyncGenerator[bytes, None]:
+        """Stream an attachment with bounded reads and response cleanup.
+
+        Args:
+            url (str): attachment download URL.
+        """
+        return api_stream(
+            url,
+            error_of=status_error,
+            headers=self.auth_headers(),
+            session=self.pool,
+        )
 
 
 async def download_file(
-    client: SlackClient,
+    transport: HttpSlackTransport,
     url: str,
     offset: int = 0,
     size: int | None = None,
@@ -236,7 +278,7 @@ async def download_file(
     ``api_request`` then trims.
 
     Args:
-        client (SlackClient): Slack client.
+        transport (HttpSlackTransport): Slack API transport.
         url (str): Slack file URL (typically url_private_download).
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
@@ -244,52 +286,13 @@ async def download_file(
     Returns:
         bytes: raw file content.
     """
-    token = reveal_secret(client.config.token)
     data: bytes = await api_request(
         "GET",
         url,
         error_of=status_error,
-        headers={"Authorization": f"Bearer {token}"},
+        headers=transport.auth_headers(),
         read="bytes",
         window=window_for(offset, size),
-        session=client.pool,
+        session=transport.pool,
     )
     return data
-
-
-async def upload_bytes(client: SlackClient, url: str, data: bytes) -> None:
-    """Send a file's bytes to the URL ``files.getUploadURLExternal`` issued.
-
-    The URL is presigned, so the request carries no token.
-
-    Args:
-        client (SlackClient): Slack client.
-        url (str): the issued ``upload_url``.
-        data (bytes): the file's bytes.
-    """
-    await api_request(
-        "POST",
-        url,
-        error_of=status_error,
-        data=data,
-        read="none",
-        session=client.pool,
-    )
-
-
-def download_file_stream(
-    client: SlackClient, url: str
-) -> AsyncGenerator[bytes, None]:
-    """Stream an attachment with bounded reads and response cleanup.
-
-    Args:
-        client (SlackClient): Slack client.
-        url (str): attachment download URL.
-    """
-    token = reveal_secret(client.config.token)
-    return api_stream(
-        url,
-        error_of=status_error,
-        headers={"Authorization": f"Bearer {token}"},
-        session=client.pool,
-    )

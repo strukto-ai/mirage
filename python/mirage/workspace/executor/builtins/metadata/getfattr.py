@@ -15,6 +15,7 @@
 import base64
 import functools
 import re
+from dataclasses import dataclass
 
 from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.builtin.utils.tree import Nested, depth_first
@@ -176,6 +177,18 @@ async def _walk(
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _Wanted:
+    """Attribute selection and formatting shared by every path in one call."""
+
+    name: str | None
+    matcher: re.Pattern[str] | None
+    dump: bool
+    only_values: bool
+    encoding: str | None
+    nofollow: bool
+
+
 async def handle_getfattr(
     namespace: Namespace,
     dispatch: DispatchFn,
@@ -223,9 +236,14 @@ async def handle_getfattr(
             stderr=f'getfattr: invalid regular expression "{pattern}"\n',
         )
     name = fl.as_str("name")
-    dump = fl.as_bool("dump") or name is not None
-    only_values = fl.as_bool("only_values")
-    nofollow = fl.as_bool("no_dereference")
+    want = _Wanted(
+        name=name,
+        matcher=matcher,
+        dump=fl.as_bool("dump") or name is not None,
+        only_values=fl.as_bool("only_values"),
+        encoding=encoding,
+        nofollow=fl.as_bool("no_dereference"),
+    )
     absolute = fl.as_bool("absolute_names")
     out = bytearray()
     errors: list[str] = []
@@ -268,17 +286,7 @@ async def handle_getfattr(
                 header = label.lstrip("/") or "."
             try:
                 block, missing = await _file_block(
-                    dispatch,
-                    path,
-                    label,
-                    header,
-                    name,
-                    matcher,
-                    dump,
-                    only_values,
-                    encoding,
-                    nofollow,
-                    errors,
+                    dispatch, path, label, header, want, errors
                 )
             except (OSError, ApiError) as exc:
                 errors.append(f"getfattr: {label}: {attr_error(exc)}\n")
@@ -306,12 +314,7 @@ async def _file_block(
     path: PathSpec,
     label: str,
     header: str,
-    name: str | None,
-    matcher: re.Pattern[str] | None,
-    dump: bool,
-    only_values: bool,
-    encoding: str | None,
-    nofollow: bool,
+    want: _Wanted,
     errors: list[str],
 ) -> tuple[bytes, bool]:
     """One path's output (its ``# file:`` block, or its bare values), and
@@ -326,29 +329,26 @@ async def _file_block(
         label (str): its spelling as typed, which messages name.
         header (str): its spelling in the ``# file:`` header, which
             drops a leading ``/`` unless ``--absolute-names``.
-        name (str | None): the one attribute ``-n`` asked for.
-        matcher (re.Pattern[str] | None): the ``-m`` filter, None for all.
-        dump (bool): print values, not only names.
-        only_values (bool): print bare values and no header.
-        encoding (str | None): the ``-e`` encoding.
-        nofollow (bool): read a link's own attributes.
+        want (_Wanted): the requested attributes and output format.
         errors (list[str]): message accumulator.
     """
-    if name is not None:
-        names = [name]
+    if want.name is not None:
+        names = [want.name]
     else:
-        listed, _ = await dispatch("listxattr", path, nofollow=nofollow)
-        names = [n for n in listed if matcher is None or matcher.search(n)]
+        listed, _ = await dispatch("listxattr", path, nofollow=want.nofollow)
+        names = [
+            n for n in listed if want.matcher is None or want.matcher.search(n)
+        ]
     out = bytearray()
     block = bytearray()
     missing = False
     for attr in names:
-        if not dump and not only_values:
+        if not want.dump and not want.only_values:
             block += encode_text(attr) + b"\n"
             continue
         try:
             value, _ = await dispatch(
-                "getxattr", path, name=attr, nofollow=nofollow
+                "getxattr", path, name=attr, nofollow=want.nofollow
             )
         except OSError as exc:
             if classify(exc) is not FsCondition.NO_XATTR:
@@ -356,13 +356,13 @@ async def _file_block(
             errors.append(f"{label}: {attr}: {attr_error(exc)}\n")
             missing = True
             continue
-        if only_values:
+        if want.only_values:
             out += value
         else:
             block += (
                 encode_text(attr)
                 + b"="
-                + encode_value(value, encoding)
+                + encode_value(value, want.encoding)
                 + b"\n"
             )
     if block:

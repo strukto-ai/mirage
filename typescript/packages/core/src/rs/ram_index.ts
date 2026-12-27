@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { decode, encode, encodeInto, float, memory, text } from './namespace.ts'
+import { decode, encode, encodeInto, float, text, WireCursor } from './namespace.ts'
 import { engine, instance, type Item } from './shell.ts'
 
 /**
@@ -59,126 +59,13 @@ const stores = new FinalizationRegistry<number>((handle) => {
   call('drop', [handle])
 })
 
-// A dedicated read's arguments are written, and its reply read, in the
-// instance's memory: numbers little endian, a text as its `u32` length and
-// its bytes, a missing text as the length `u32::MAX`.
-const NONE = 0xffffffff
 const decoder = new TextDecoder()
-let cursor = 0
-let bytes: Uint8Array = new Uint8Array()
-let words = new DataView(new ArrayBuffer(0))
-
-function room(held: string | null): number {
-  return 4 + 3 * (held?.length ?? 0)
-}
 
 function termsRoom([prefix, , nested]: Terms, served: Served): number {
-  let size = 9 + room(prefix)
-  for (const held of nested) size += room(held)
-  for (const [folder] of served) size += 9 + room(folder)
+  let size = 9 + WireCursor.room(prefix)
+  for (const held of nested) size += WireCursor.room(held)
+  for (const [folder] of served) size += 9 + WireCursor.room(folder)
   return size
-}
-
-/** Take `size` bytes of the args buffer to write a read's arguments into: where they start. */
-function begin(size: number): number {
-  const wasm = instance()
-  cursor = wasm.mirage_rs_args(size)
-  bytes = memory(wasm)
-  words = new DataView(wasm.memory.buffer)
-  return cursor
-}
-
-function putByte(value: number): void {
-  bytes[cursor++] = value
-}
-
-function putWord(value: number): void {
-  words.setUint32(cursor, value, true)
-  cursor += 4
-}
-
-function putText(held: string | null): void {
-  if (held === null) {
-    putWord(NONE)
-    return
-  }
-  const len = encodeInto(held, bytes, cursor + 4)
-  words.setUint32(cursor, len, true)
-  cursor += 4 + len
-}
-
-function putTerms([prefix, owned, nested, unverified, gated]: Terms, served: Served): void {
-  putText(prefix)
-  putByte((owned ? 1 : 0) | (unverified ? 2 : 0) | (gated ? 4 : 0))
-  putWord(nested.length)
-  for (const held of nested) putText(held)
-  putWord(served.length)
-  for (const [folder, stamp, serves] of served) {
-    putText(folder)
-    putTime(stamp)
-    putByte(serves ? 1 : 0)
-  }
-}
-
-function putTime(now: number): void {
-  words.setFloat64(cursor, now, true)
-  cursor += 8
-}
-
-/** Read from the reply a dedicated read of store `handle` laid out, `size` bytes long. */
-function reply(size: number, handle: number): void {
-  if (size === -2) throw new Error(`no index ${String(handle)}`)
-  if (size < 0) throw new Error(`the index refused its arguments (${String(size)})`)
-  const wasm = instance()
-  cursor = wasm.mirage_rs_ram_index_reply()
-  bytes = memory(wasm)
-  words = new DataView(wasm.memory.buffer)
-}
-
-function takeByte(): number {
-  return bytes[cursor++] ?? 0
-}
-
-function takeWord(): number {
-  const value = words.getUint32(cursor, true)
-  cursor += 4
-  return value
-}
-
-function takeText(): string | null {
-  const len = takeWord()
-  if (len === NONE) return null
-  const out = decode(bytes.slice(cursor, cursor + len))
-  cursor += len
-  return out
-}
-
-// Keys as the engine's lay_keys writes them: all ASCII ones decoded at once
-// and cut at their ends, the rest each on its own.
-function takeKeys(): string[] {
-  const ascii = takeByte() === 1
-  const count = takeWord()
-  const ends = cursor
-  const base = ends + 4 * count
-  const total = count === 0 ? 0 : words.getUint32(ends + 4 * (count - 1), true)
-  const all = ascii ? decoder.decode(bytes.subarray(base, base + total)) : ''
-  const keys: string[] = []
-  let start = 0
-  for (let at = 0; at < count; at++) {
-    const end = words.getUint32(ends + 4 * at, true)
-    keys.push(ascii ? all.slice(start, end) : decode(bytes.slice(base + start, base + end)))
-    start = end
-  }
-  cursor = base + total
-  return keys
-}
-
-function takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null, number]] {
-  const folder = takeText() ?? ''
-  const version = takeText()
-  const stamp = words.getFloat64(cursor, true)
-  cursor += 8
-  return [Stored.ASK, [folder, version, stamp]]
 }
 
 /**
@@ -188,6 +75,7 @@ function takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null
  */
 export class RAMIndex<R> {
   private readonly handle: number
+  private readonly io = new WireCursor()
   private readonly rows: (R | undefined)[] = []
   private readonly free: number[] = []
   // One bounded decode per store. Rust checks expiry, ownership and the
@@ -202,6 +90,55 @@ export class RAMIndex<R> {
   ) {
     this.handle = call('new', [float(ttl), rows]) as number
     stores.register(this, this.handle)
+  }
+
+  private putTerms([prefix, owned, nested, unverified, gated]: Terms, served: Served): void {
+    this.io.putText(prefix)
+    this.io.putByte((owned ? 1 : 0) | (unverified ? 2 : 0) | (gated ? 4 : 0))
+    this.io.putWord(nested.length)
+    for (const held of nested) this.io.putText(held)
+    this.io.putWord(served.length)
+    for (const [folder, stamp, serves] of served) {
+      this.io.putText(folder)
+      this.io.putFloat(stamp)
+      this.io.putByte(serves ? 1 : 0)
+    }
+  }
+
+  /** Read from the reply a dedicated read of this store laid out, `size` bytes long. */
+  private reply(size: number): void {
+    if (size === -2) throw new Error(`no index ${String(this.handle)}`)
+    if (size < 0) throw new Error(`the index refused its arguments (${String(size)})`)
+    const wasm = instance()
+    this.io.reset(wasm, wasm.mirage_rs_ram_index_reply())
+  }
+
+  // Keys as the engine's lay_keys writes them: all ASCII ones decoded at once
+  // and cut at their ends, the rest each on its own.
+  private takeKeys(): string[] {
+    const ascii = this.io.takeByte() === 1
+    const count = this.io.takeWord()
+    const { bytes, words } = this.io
+    const ends = this.io.pos
+    const base = ends + 4 * count
+    const total = count === 0 ? 0 : words.getUint32(ends + 4 * (count - 1), true)
+    const all = ascii ? decoder.decode(bytes.subarray(base, base + total)) : ''
+    const keys: string[] = []
+    let start = 0
+    for (let at = 0; at < count; at++) {
+      const end = words.getUint32(ends + 4 * at, true)
+      keys.push(ascii ? all.slice(start, end) : decode(bytes.subarray(base + start, base + end)))
+      start = end
+    }
+    this.io.pos = base + total
+    return keys
+  }
+
+  private takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null, number]] {
+    const folder = this.io.takeNullableText() ?? ''
+    const version = this.io.takeNullableText()
+    const stamp = this.io.takeFloat()
+    return [Stored.ASK, [folder, version, stamp]]
   }
 
   private keep(row: R): number {
@@ -267,8 +204,9 @@ export class RAMIndex<R> {
   /** The row held at `key`, read where the key's bytes are written. */
   get(key: string): R | undefined {
     const wasm = instance()
-    const at = wasm.mirage_rs_args(3 * key.length)
-    const used = encodeInto(key, memory(wasm), at)
+    const io = this.io
+    io.begin(wasm, 3 * key.length)
+    const used = encodeInto(key, io.bytes, io.pos)
     const slot = wasm.mirage_rs_ram_index_get(this.handle, used)
     if (slot === -2) throw new Error(`no index ${String(this.handle)}`)
     return slot < 0 ? undefined : this.rows[slot]
@@ -290,20 +228,22 @@ export class RAMIndex<R> {
     owned: boolean,
     nested: readonly string[],
   ): Map<string, R> {
-    let size = 9 + room(prefix)
-    for (const key of keys) size += room(key)
-    for (const held of nested) size += room(held)
-    const at = begin(size)
-    putWord(keys.length)
-    for (const key of keys) putText(key)
-    putText(prefix)
-    putByte(owned ? 1 : 0)
-    putWord(nested.length)
-    for (const held of nested) putText(held)
-    reply(instance().mirage_rs_ram_index_rows(this.handle, cursor - at), this.handle)
+    let size = 9 + WireCursor.room(prefix)
+    for (const key of keys) size += WireCursor.room(key)
+    for (const held of nested) size += WireCursor.room(held)
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, size)
+    io.putWord(keys.length)
+    for (const key of keys) io.putText(key)
+    io.putText(prefix)
+    io.putByte(owned ? 1 : 0)
+    io.putWord(nested.length)
+    for (const held of nested) io.putText(held)
+    this.reply(wasm.mirage_rs_ram_index_rows(this.handle, io.used))
     const out = new Map<string, R>()
     for (const key of keys) {
-      const row = this.rows[takeWord()]
+      const row = this.rows[io.takeWord()]
       if (row !== undefined) out.set(key, row)
     }
     return out
@@ -331,16 +271,18 @@ export class RAMIndex<R> {
   }
 
   listDir(key: string, child: string | null, now: number): ListedRow {
-    const at = begin(8 + room(key) + room(child))
-    putText(key)
-    putText(child)
-    putTime(now)
-    reply(instance().mirage_rs_ram_index_list(this.handle, cursor - at), this.handle)
-    const status = takeByte()
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, 8 + WireCursor.room(key) + WireCursor.room(child))
+    io.putText(key)
+    io.putText(child)
+    io.putFloat(now)
+    this.reply(wasm.mirage_rs_ram_index_list(this.handle, io.used))
+    const status = io.takeByte()
     if (status !== 2) return [status, null, null, false, false]
-    const flags = takeByte()
-    const version = takeText()
-    return [2, takeKeys(), version, (flags & 1) !== 0, (flags & 2) !== 0]
+    const flags = io.takeByte()
+    const version = io.takeNullableText()
+    return [2, this.takeKeys(), version, (flags & 1) !== 0, (flags & 2) !== 0]
   }
 
   /** The one listing write: the children a complete listing no longer names, null for a retired `refill` token. */
@@ -355,41 +297,43 @@ export class RAMIndex<R> {
     refill: string | null,
     now: number,
   ): (readonly [string, boolean])[] | null {
-    let size = 25 + room(key) + room(version) + room(refill)
-    for (const path of excluded) size += room(path)
-    for (const [name] of rows) size += room(name) + 5
-    const at = begin(size)
-    putText(key)
-    putByte((expiredAt === null ? 0 : 1) | (partial ? 2 : 0) | (evict ? 4 : 0))
-    putTime(expiredAt ?? 0)
-    putTime(now)
-    putText(version)
-    putText(refill)
-    putWord(excluded.length)
-    for (const path of excluded) putText(path)
-    putWord(rows.length)
+    let size = 25 + WireCursor.room(key) + WireCursor.room(version) + WireCursor.room(refill)
+    for (const path of excluded) size += WireCursor.room(path)
+    for (const [name] of rows) size += WireCursor.room(name) + 5
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, size)
+    io.putText(key)
+    io.putByte((expiredAt === null ? 0 : 1) | (partial ? 2 : 0) | (evict ? 4 : 0))
+    io.putFloat(expiredAt ?? 0)
+    io.putFloat(now)
+    io.putText(version)
+    io.putText(refill)
+    io.putWord(excluded.length)
+    for (const path of excluded) io.putText(path)
+    io.putWord(rows.length)
     const slots: number[] = []
     try {
       for (const [name, row, directory] of rows) {
-        putText(name)
+        io.putText(name)
         const slot = this.keep(row)
         slots.push(slot)
-        putWord(slot)
-        putByte(directory ? 1 : 0)
+        io.putWord(slot)
+        io.putByte(directory ? 1 : 0)
       }
-      reply(instance().mirage_rs_ram_index_set_dir(this.handle, cursor - at), this.handle)
+      this.reply(wasm.mirage_rs_ram_index_set_dir(this.handle, io.used))
     } catch (error) {
       this.release(slots)
       throw error
     }
-    const count = takeWord()
+    const count = io.takeWord()
     for (let i = 0; i < count; i++) {
-      const slot = takeWord()
+      const slot = io.takeWord()
       this.rows[slot] = undefined
       this.free.push(slot)
     }
-    if (takeByte() === 0) return null
-    return takeKeys().map((path) => [path, takeByte() === 1] as const)
+    if (io.takeByte() === 0) return null
+    return this.takeKeys().map((path) => [path, io.takeByte() === 1] as const)
   }
 
   refillToken(): number {
@@ -398,13 +342,15 @@ export class RAMIndex<R> {
 
   invalidateMissing(paths: readonly string[], now: number): boolean {
     let size = 12
-    for (const path of paths) size += room(path)
-    const at = begin(size)
-    putTime(now)
-    putWord(paths.length)
-    for (const path of paths) putText(path)
-    reply(instance().mirage_rs_ram_index_observe(this.handle, cursor - at), this.handle)
-    return takeByte() === 1
+    for (const path of paths) size += WireCursor.room(path)
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, size)
+    io.putFloat(now)
+    io.putWord(paths.length)
+    for (const path of paths) io.putText(path)
+    this.reply(wasm.mirage_rs_ram_index_observe(this.handle, io.used))
+    return io.takeByte() === 1
   }
 
   invalidateEntry(key: string): void {
@@ -436,18 +382,20 @@ export class RAMIndex<R> {
 
   /** A stat the stored listings answer under a view's terms. */
   storedStat(key: string, terms: Terms, served: Served, now: number): StoredRow<R> {
-    const at = begin(8 + room(key) + termsRoom(terms, served))
-    putText(key)
-    putTerms(terms, served)
-    putTime(now)
-    reply(instance().mirage_rs_ram_index_stat(this.handle, cursor - at), this.handle)
-    const tag = takeByte()
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, 8 + WireCursor.room(key) + termsRoom(terms, served))
+    io.putText(key)
+    this.putTerms(terms, served)
+    io.putFloat(now)
+    this.reply(wasm.mirage_rs_ram_index_stat(this.handle, io.used))
+    const tag = io.takeByte()
     if (tag === Stored.ROW) {
-      const row = this.rows[takeWord()]
+      const row = this.rows[io.takeWord()]
       return row === undefined ? [Stored.PASS, null] : [Stored.ROW, row]
     }
     if (tag === Stored.ABSENT) return [Stored.ABSENT, null]
-    return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
+    return tag === Stored.ASK ? this.takeAsk() : [Stored.PASS, null]
   }
 
   /** A directory's listing under a view's terms. */
@@ -458,22 +406,24 @@ export class RAMIndex<R> {
     served: Served,
     now: number,
   ): StoredRow<string[]> {
-    const at = begin(17 + room(key) + termsRoom(terms, served))
-    putText(key)
-    putByte(glob ? 1 : 0)
-    putTerms(terms, served)
-    putTime(now)
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, 17 + WireCursor.room(key) + termsRoom(terms, served))
+    io.putText(key)
+    io.putByte(glob ? 1 : 0)
+    this.putTerms(terms, served)
+    io.putFloat(now)
     const held = this.decoded
-    words.setBigUint64(cursor, held?.stamp ?? 0n, true)
-    cursor += 8
-    const size = instance().mirage_rs_ram_index_listing(this.handle, cursor - at)
-    reply(size, this.handle)
-    const tag = takeByte()
-    if (tag !== Stored.ROW) return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
-    const stamp = words.getBigUint64(cursor, true)
-    cursor += 8
+    io.words.setBigUint64(io.pos, held?.stamp ?? 0n, true)
+    io.pos += 8
+    const size = wasm.mirage_rs_ram_index_listing(this.handle, io.used)
+    this.reply(size)
+    const tag = io.takeByte()
+    if (tag !== Stored.ROW) return tag === Stored.ASK ? this.takeAsk() : [Stored.PASS, null]
+    const stamp = io.words.getBigUint64(io.pos, true)
+    io.pos += 8
     if (held?.stamp === stamp) return [Stored.ROW, held.keys.slice()]
-    const keys = takeKeys()
+    const keys = this.takeKeys()
     if (stamp !== 0n && size <= 32768 && keys.length <= 1024)
       this.decoded = { stamp, keys: keys.slice() }
     return [Stored.ROW, keys]
@@ -488,19 +438,21 @@ export class RAMIndex<R> {
     limit?: number,
     level = false,
   ): StoredRow<Map<string, R>> {
-    const at = begin(13 + room(key) + termsRoom(terms, served))
-    putText(key)
-    putTerms(terms, served)
-    putTime(now)
-    putWord(limit === undefined ? NONE : Math.min(limit, NONE))
-    putByte(level ? 1 : 0)
-    reply(instance().mirage_rs_ram_index_tree(this.handle, cursor - at), this.handle)
-    const tag = takeByte()
+    const wasm = instance()
+    const io = this.io
+    io.begin(wasm, 13 + WireCursor.room(key) + termsRoom(terms, served))
+    io.putText(key)
+    this.putTerms(terms, served)
+    io.putFloat(now)
+    io.putWord(limit === undefined ? WireCursor.NONE : Math.min(limit, WireCursor.NONE))
+    io.putByte(level ? 1 : 0)
+    this.reply(wasm.mirage_rs_ram_index_tree(this.handle, io.used))
+    const tag = io.takeByte()
     if (tag === Stored.OVER) return [Stored.OVER, null]
-    if (tag !== Stored.ROW) return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
+    if (tag !== Stored.ROW) return tag === Stored.ASK ? this.takeAsk() : [Stored.PASS, null]
     const out = new Map<string, R>()
-    for (const relative of takeKeys()) {
-      const row = this.rows[takeWord()]
+    for (const relative of this.takeKeys()) {
+      const row = this.rows[io.takeWord()]
       if (row !== undefined) out.set(relative, row)
     }
     return [Stored.ROW, out]

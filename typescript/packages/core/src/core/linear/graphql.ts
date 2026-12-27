@@ -12,16 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { maskValues } from '../../secrets/summary.ts'
+import { isRecord } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest } from '../api/client.ts'
-import { errorBody } from '../api/errors.ts'
+import { errorBody, maskError } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
 import { LinearApiError } from './errors.ts'
 
 export interface LinearTransport {
   graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-  /** What the running command has already asked, for a mount's client. */
+  /** Responses cached for the running command. */
   readonly answers?: CommandAnswers
 }
 
@@ -30,28 +30,15 @@ interface GraphQLResponse {
   errors?: { message?: string }[] | null
 }
 
-/** Redact the decoded message and any details retained on the error. */
-function masked(value: unknown, apiKey: string): unknown {
-  if (typeof value === 'string') return maskValues(value, [apiKey])
-  if (Array.isArray(value)) return value.map((item) => masked(item, apiKey))
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [maskValues(key, [apiKey]), masked(item, apiKey)]),
-    )
-  }
-  return value
-}
-
-function errorMessage(errors: unknown[]): string | null {
-  const message = (errors[0] as { message?: unknown } | undefined)?.message
-  return typeof message === 'string' ? message : null
-}
-
-function errorOf(response: Response, text: string, apiKey: string): LinearApiError {
-  const raw = errorBody(text).errors
-  const errors = Array.isArray(raw) ? raw.map((item) => masked(item, apiKey)) : []
-  const msg = errorMessage(errors) ?? `Linear API error: HTTP ${String(response.status)}`
-  return new LinearApiError(msg, errors, response.status)
+function errorOf(errors: unknown, key: string, status: number | null = null): LinearApiError {
+  const safe = Array.isArray(errors) ? errors.map((item: unknown) => maskError(item, [key])) : []
+  const message = isRecord(safe[0]) ? safe[0].message : null
+  const fallback = status === null ? 'Linear API error' : `Linear API error: HTTP ${String(status)}`
+  return new LinearApiError(
+    typeof message === 'string' && message ? message : fallback,
+    safe,
+    status,
+  )
 }
 
 /**
@@ -59,11 +46,11 @@ function errorOf(response: Response, text: string, apiKey: string): LinearApiErr
  * 200 whose body carries an errors array is still a failed call. Mirrors
  * Python's `_checked`.
  */
-function checked(answer: unknown, apiKey: string): Record<string, unknown> {
+function checked(answer: unknown, key: string): Record<string, unknown> {
   const data = (answer ?? {}) as GraphQLResponse
-  if (data.errors?.length) {
-    const errors = data.errors.map((item) => masked(item, apiKey))
-    throw new LinearApiError(errorMessage(errors) ?? 'Linear API error', errors)
+  const errors = data.errors ?? []
+  if (errors.length > 0) {
+    throw errorOf(errors, key)
   }
   if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
     throw new LinearApiError('Linear API response has no data object')
@@ -98,7 +85,7 @@ export class HttpLinearTransport implements LinearTransport {
         headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
         json,
         read,
-        errorOf: (response, text) => errorOf(response, text, this.apiKey),
+        errorOf: (response, text) => errorOf(errorBody(text).errors, this.apiKey, response.status),
       })
     const check = (answer: unknown) => checked(answer, this.apiKey)
     return check(

@@ -12,9 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from urllib.parse import urlsplit
-
 from pydantic import (
+    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -23,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from mirage.auth.http import HTTPAuth, check_headers
+from mirage.auth.http import HTTPAuth, check_headers, http_endpoint
 from mirage.auth.oauth.config import OAuthConfig
 from mirage.core.api.constants import DEFAULT_TIMEOUT, LOOPBACK_HOSTS
 
@@ -64,14 +63,7 @@ class HTTPConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _v_base_url(cls, value: str) -> str:
-        parts = urlsplit(value)
-        if (
-            parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.query
-            or parts.fragment
-            or parts.username is not None
-        ):
+        if http_endpoint(value) is None or "?" in value or "#" in value:
             raise ValueError(
                 "base_url must be an http(s) URL with a host and no query, "
                 "fragment or credentials"
@@ -80,17 +72,14 @@ class HTTPConfig(BaseModel):
 
     @model_validator(mode="after")
     def _v_plain_http(self) -> "HTTPConfig":
-        host = urlsplit(self.base_url).hostname or ""
-        local = host in LOOPBACK_HOSTS or host.endswith(".localhost")
         if self.auth is not None and self.oauth is not None:
             raise ValueError("set auth or oauth, not both")
-        if (
-            urlsplit(self.base_url).scheme == "http"
-            and not local
-            and (
-                self.auth is not None or self.oauth is not None or self.headers
-            )
-        ):
+        if self.auth is None and self.oauth is None and not self.headers:
+            return self
+        endpoint = AnyHttpUrl(self.base_url)
+        host = (endpoint.host or "").strip("[]")
+        local = host in LOOPBACK_HOSTS or host.endswith(".localhost")
+        if endpoint.scheme == "http" and not local:
             raise ValueError(
                 "auth and headers need an https base_url unless its host is "
                 "local"

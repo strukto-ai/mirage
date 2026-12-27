@@ -76,8 +76,8 @@ class HfHubClient(BackendClient):
     the caller is on.
     """
 
-    REPO_TYPE: str = ""
-    VFS_NAME: str = ""
+    REPO_TYPE: str = "model"
+    VFS_NAME: str = "hf"
 
     def __init__(
         self,
@@ -88,13 +88,8 @@ class HfHubClient(BackendClient):
         """Args:
         account (HfAccountClient): the account every call rides.
         config (HfRepoConfig): repo id, revision, key prefix and listing mode.
-        repo_type (str): overrides the class's own kind, for a caller
-            that learns it from a command line rather than from
-            which VFS it mounted. The `hf` CLI is the only one:
-            its `--repo-type` picks the kind per invocation, and
-            letting it build a client is what lets the CLI reuse
-            the mount's tree and commit code instead of growing a
-            second Hub client.
+        repo_type (str): the kind selected by the hf CLI. A dataset
+            mount uses the kind declared by HfDatasetsClient.
         """
         self.account = account
         self.config = config
@@ -192,16 +187,6 @@ def hub_for(
     return HfHubClient(account, repo, repo_type=repo_type)
 
 
-class HfModelsClient(HfHubClient):
-    REPO_TYPE = "model"
-    VFS_NAME = "hf_models"
-
-
 class HfDatasetsClient(HfHubClient):
     REPO_TYPE = "dataset"
     VFS_NAME = "hf_datasets"
-
-
-class HfSpacesClient(HfHubClient):
-    REPO_TYPE = "space"
-    VFS_NAME = "hf_spaces"

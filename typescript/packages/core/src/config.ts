@@ -59,7 +59,7 @@ import {
 import { bindMount, bindTool } from './auth/bindings.ts'
 import { checkConnectionName, checkConnections, resolveConnections } from './auth/config.ts'
 import { STRUKTO } from './resources/constants.ts'
-import { validateResolvedAuth } from './auth/input.ts'
+import { validateHttpAuthInput, validateResolvedAuth } from './auth/input.ts'
 import type { Connection } from './auth/types.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
@@ -1030,6 +1030,31 @@ function buildIndexConfig(block: IndexBlock | null | undefined): IndexConfig | u
   return cfg
 }
 
+/** Resolve connection credentials before building mounts or discovering tools.
+ * Each backend resolves the remaining pointers against these same sources.
+ */
+async function resolveSecrets(
+  cfg: WorkspaceConfig,
+  connections: Readonly<Record<string, Connection>> | undefined,
+): Promise<{
+  sources: Record<string, ResolvedSource> | undefined
+  accounts: Record<string, Connection>
+  tools: ReturnType<typeof bindTools> | undefined
+  boundMounts: ReturnType<typeof bindMounts>
+}> {
+  const declared = cfg.connections ?? {}
+  const sources = await resolveSourcesFor(cfg.secrets, [
+    ...Object.values(declared),
+    ...Object.values(cfg.mounts).map((block) => block.config ?? {}),
+    ...Object.values(cfg.tools ?? {}).map((block) => block.config ?? {}),
+    ...Object.values(cfg.machines ?? {}),
+  ])
+  const accounts = await resolveConnections(declared, connections, sources)
+  const tools = cfg.tools == null ? undefined : bindTools(cfg.tools, accounts)
+  const boundMounts = bindMounts(cfg.mounts, accounts)
+  return { sources, accounts, tools, boundMounts }
+}
+
 /**
  * The mounts and the options `new Workspace` takes, minus the two the loader
  * always resolves. The options are `WorkspaceOptions` itself: spelling the
@@ -1063,19 +1088,8 @@ export async function configToWorkspaceArgs(
       }
     }
   }
-  // Built before the mounts, because a mount's config may point at one:
-  // `resolveConfigSecrets` inside `buildVfs` fetches through these.
   checkTools(cfg.tools ?? {}, sandboxNames(cfg.machines))
-  const declared = cfg.connections ?? {}
-  const sources = await resolveSourcesFor(cfg.secrets, [
-    ...Object.values(declared),
-    ...Object.values(cfg.mounts).map((block) => block.config ?? {}),
-    ...Object.values(cfg.tools ?? {}).map((block) => block.config ?? {}),
-    ...Object.values(cfg.machines ?? {}),
-  ])
-  const accounts = await resolveConnections(declared, connections, sources)
-  const tools = bindTools(cfg.tools ?? {}, accounts)
-  const boundMounts = bindMounts(cfg.mounts, accounts)
+  const { sources, accounts, tools, boundMounts } = await resolveSecrets(cfg, connections)
   for (const [prefix, block] of Object.entries(boundMounts)) {
     const r = await host.buildVfs(block.vfs, block.config ?? {}, sources)
     const connection = cfg.mounts[prefix]?.connection
@@ -1123,11 +1137,8 @@ export async function configToWorkspaceArgs(
       throw error
     }
   }
-  const listed = Object.fromEntries(Object.entries(tools).filter(([, block]) => !machineRun(block)))
   const cliEntries =
-    cfg.tools != null
-      ? await discover(listed, sources, cfg.network ?? true, new Map(), host)
-      : undefined
+    tools === undefined ? undefined : await discoverTools(tools, sources, cfg.network ?? true, host)
   return {
     mounts,
     options: {
@@ -1291,6 +1302,8 @@ function toolSettings({
       configHoldsPointer({ base_url: config.base_url, baseUrl: config.baseUrl }))
   )
     throw new Error('tool source must be public. Put credentials in config.auth')
+  if (source.mcp !== undefined || source.openapi !== undefined || source.graphql !== undefined)
+    validateHttpAuthInput(config)
   const stdio = stdioCommand(source)
   if (stdio !== null) return { ...config, ...stdio, machine }
   if (source.mcp !== undefined) return { ...config, url: source.mcp }
@@ -1325,6 +1338,17 @@ export async function buildToolEntries(
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await abortable(resolveSourcesFor(secrets, blocks.map(toolSettings)), signal)
   return discover(bound, sources, network, machines, host, signal, admit, tools)
+}
+
+/** Machine-backed servers are discovered by machineTools once the workspace owns its machines. */
+function discoverTools(
+  tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
+  sources: Readonly<Record<string, ResolvedSource>> | undefined,
+  network: NetworkSetting,
+  host: ConfigHost,
+): Promise<Record<string, ToolRegistration>> {
+  const listed = Object.fromEntries(Object.entries(tools).filter(([, block]) => !machineRun(block)))
+  return discover(listed, sources, network, new Map(), host)
 }
 
 async function discover(

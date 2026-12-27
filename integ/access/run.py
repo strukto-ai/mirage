@@ -1281,6 +1281,31 @@ async def lifecycle(
     def ids() -> list[str]:
         return sorted(i for i, s in listed().items() if s == "running")
 
+    version = await cli("--version")
+    short = await cli("-V")
+    got["version_flags"] = (
+        "ok"
+        if version == short
+        and version[0] == 0
+        and not version[2]
+        and re.fullmatch(r"\d+\.\d+\.\d+[\w.+-]*\n", version[1])
+        else "invalid"
+    )
+    malformed = root / "malformed"
+    malformed.mkdir()
+    for defect in ('auth_token "hidden"', 'auth_token = "hidden" extra'):
+        (malformed / "config.toml").write_text(f"[daemon]\n{defect}\n")
+        code, out, err = await cli(
+            "daemon",
+            "config",
+            "list",
+            use={**env, "MIRAGE_HOME": str(malformed)},
+        )
+        if code != 2 or out or "malformed" not in err or "hidden" in err:
+            got["config_malformed_token"] = "unsafe or accepted"
+            break
+    else:
+        got["config_malformed_token"] = "rejected"
     code, _, _ = await cli("daemon", "status")
     got["status_without_daemon"] = str(code)
     code, _, _ = await cli("workspace", "list")

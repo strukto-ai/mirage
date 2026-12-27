@@ -440,10 +440,13 @@ async def recurse(
             child.terminate()
 
     capture = Capture(limit, full, outside, errors)
+    sink = opts.get("sink")
+    piped = None if sink is None else sink.pipe_for(Channel.STDOUT)
     waits = JobWaits(
         capture.jobs,
         session.job_output or session.tty.jobs,
         session.job_waits,
+        gone=None if piped is None else piped.reader_gone,
     )
     if substitution:
         session.terminal_output = False

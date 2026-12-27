@@ -65,6 +65,7 @@ it.each([
 ])('never rounds %s into the next second', (stamp, shown) => {
   expect(fullIsoTime(stamp)).toBe(shown)
   expect(styledTime(stamp, 'full-iso')).toBe(shown)
+  expect(styledTime(stamp, '+%F %T')).toBe(shown.slice(0, 19))
 })
 
 // Read off GNU coreutils 9.7 (`ls -lh` on a file of each size, debian

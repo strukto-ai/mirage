@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { graphBatch, graphGet, graphList, graphStream, retryAfter } from './client.ts'
+import {
+  encodedPath,
+  idSegment,
+  graphBatch,
+  graphGet,
+  graphList,
+  graphStream,
+  retryAfter,
+} from './client.ts'
 import { resolveMsGraphConfig } from './config.ts'
 import { endlessBody } from '../../test-utils.ts'
 
@@ -33,6 +41,12 @@ describe('graphStream', () => {
 })
 
 describe('Microsoft Graph client', () => {
+  it('escapes each path segment including shell byte escapes', () => {
+    expect(idSegment('guest_x.com#EXT#@y.com')).toBe('guest_x.com%23EXT%23%40y.com')
+    expect(idSegment('b!a/b')).toBe('b!a%2Fb')
+    expect(encodedPath('/a b/\udcff#x')).toBe('a%20b/%EF%BF%BD%23x')
+  })
+
   it('refreshes a provider token once after a 401', async () => {
     const provider = vi.fn().mockReturnValueOnce('expired').mockReturnValue('fresh')
     const fetchMock = vi

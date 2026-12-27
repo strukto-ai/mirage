@@ -17,8 +17,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from mirage.context.session_context import RedirectResult as Result
 from mirage.execution.job import JobTable
-from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.shell.call_stack import CallStack
@@ -27,9 +27,6 @@ from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.expand.argv import Argv
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.types import ExecutionNode
-
-Result = tuple[ByteSource | None, IOResult, ExecutionNode]
 
 
 @dataclass(frozen=True, slots=True)

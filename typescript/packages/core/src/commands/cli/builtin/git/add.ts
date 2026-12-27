@@ -32,12 +32,11 @@ import {
   UnknownPathspecError,
 } from './errors.ts'
 import { embeddedHead, embeddedLocation } from './embedded.ts'
-import { configValues } from './fs.ts'
 import { type IgnoreStack, loadIgnores } from './ignore.ts'
-import { readIndex, stillStats, updateIndex, withFingerprint } from './index_file.ts'
+import { readIndex, stillStats, writeIndex, withFingerprint } from './index_file.ts'
 import { entryBytes, lstat, statOf } from './io.ts'
 
-import { repoArgs, type Repo } from './repo.ts'
+import { configValues, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { EXECUTABLE, GITLINK, OWNER_EXECUTE, REGULAR, SYMLINK } from './constants.ts'
 import type { IndexEntry, IndexState, RepoLocation, StagedEntry, WorkTree } from './types.ts'
@@ -299,7 +298,7 @@ async function standingGitlinks(
  * What `add -u` does with no pathspec and `commit -a` does first: a modified
  * file is hashed again, a deleted one leaves the index, and an untracked one
  * stays untracked. `state` is updated to match; the caller writes the returned
- * entries and removals with `updateIndex` once it means to keep them.
+ * entries and removals with `writeIndex` once it means to keep them.
  */
 export async function stageTracked(
   repo: Repo,
@@ -397,7 +396,7 @@ export async function add(
     )
   }
   const [staged, lines] = await stageChanges(repo, vfs, state.entries, found, stage, remove)
-  await updateIndex(repo, staged, remove)
+  await writeIndex(repo, staged, remove)
   const embedded = [...staged]
     .filter(([path, entry]) => entry.mode === GITLINK && !state.entries.has(path))
     .map(([path]) => path)

@@ -16,9 +16,9 @@ import { fstatSync, statSync } from 'node:fs'
 import { devNull } from 'node:os'
 import type { Command } from 'commander'
 import { DaemonUnreachable, makeClient } from './client.ts'
-import { resolveWorkspace } from './settings.ts'
+import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, fail } from './output.ts'
-import { answer, post, WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
+import { answer, post } from './vfs.ts'
 
 /**
  * Whether a descriptor that is no terminal may carry input for the line: an
@@ -84,6 +84,45 @@ function explainedLines(node: ExplainedNode, depth: number, out: string[]): void
   for (const child of node.children) explainedLines(child, depth + 1, out)
 }
 
+async function shellCmd(opts: {
+  workspace?: string
+  command: string
+  session?: string
+  cwd?: string
+  machine?: string
+  record: boolean
+  explain?: boolean
+  json?: boolean
+}): Promise<void> {
+  const workspace = resolveWorkspace(opts.workspace)
+  const body: Record<string, unknown> = { command: opts.command }
+  if (opts.cwd !== undefined) body.cwd = opts.cwd
+  if (opts.machine !== undefined) body.machine = opts.machine
+  if (!opts.record) body.record = false
+  if (opts.explain === true) {
+    const said = await answer(await post({ ...opts, workspace }, 'shell', body))
+    emit(said as ExplanationRecord, opts.json === true ? undefined : formatExplanation)
+    return
+  }
+  const session = opts.session === undefined ? '' : `session_id=${encodeURIComponent(opts.session)}`
+  const path = `/v1/workspaces/${encodeURIComponent(workspace)}/shell`
+  const c = makeClient()
+  await c.ensureRunning({ allowSpawn: false })
+  const { streamShell } = await import('./stream.ts')
+  try {
+    process.exitCode = await streamShell(
+      c,
+      session === '' ? `${path}?stream=true` : `${path}?${session}&stream=true`,
+      body,
+      !process.stdin.isTTY && hasInput(0),
+      opts.json === true,
+    )
+  } catch (error) {
+    if (error instanceof DaemonUnreachable) throw error
+    fail(error instanceof Error ? error.message : String(error), 2)
+  }
+}
+
 /**
  * Run a shell line with raw stdout and stderr streamed as bytes. `--json`
  * collects the same streams into the final result. Piped stdin uploads
@@ -91,13 +130,13 @@ function explainedLines(node: ExplainedNode, depth: number, out: string[]): void
  * `--no-record` keeps the line out of the session's history. `--explain`
  * runs nothing.
  */
-export function registerShellCommand(parent: Command): void {
+export function app(parent: Command): void {
   parent
     .command('shell')
     .description('Run a shell line in a workspace.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .requiredOption('-c, --command <command>', 'Shell line to run')
-    .option('-s, --session <id>', 'Session id')
+    .option(...SESSION)
     .option('--cwd <path>', 'Working directory for this line (a workspace path)')
     .option(
       '--machine <name>',
@@ -106,45 +145,5 @@ export function registerShellCommand(parent: Command): void {
     .option('--no-record', "Keep this line out of the session's history")
     .option('--json', 'Collect output and print the final result as JSON')
     .option('--explain', 'Say what the line would do, as a tree; run nothing')
-    .action(
-      async (opts: {
-        workspace?: string
-        command: string
-        session?: string
-        cwd?: string
-        machine?: string
-        record: boolean
-        explain?: boolean
-        json?: boolean
-      }) => {
-        const workspace = resolveWorkspace(opts.workspace)
-        const body: Record<string, unknown> = { command: opts.command }
-        if (opts.cwd !== undefined) body.cwd = opts.cwd
-        if (opts.machine !== undefined) body.machine = opts.machine
-        if (!opts.record) body.record = false
-        if (opts.explain === true) {
-          const said = await answer(await post({ ...opts, workspace }, 'shell', body))
-          emit(said as ExplanationRecord, opts.json === true ? undefined : formatExplanation)
-          return
-        }
-        const session =
-          opts.session === undefined ? '' : `session_id=${encodeURIComponent(opts.session)}`
-        const path = `/v1/workspaces/${encodeURIComponent(workspace)}/shell`
-        const c = makeClient()
-        await c.ensureRunning({ allowSpawn: false })
-        const { streamShell } = await import('./stream.ts')
-        try {
-          process.exitCode = await streamShell(
-            c,
-            session === '' ? `${path}?stream=true` : `${path}?${session}&stream=true`,
-            body,
-            !process.stdin.isTTY && hasInput(0),
-            opts.json === true,
-          )
-        } catch (error) {
-          if (error instanceof DaemonUnreachable) throw error
-          fail(error instanceof Error ? error.message : String(error), 2)
-        }
-      },
-    )
+    .action(shellCmd)
 }

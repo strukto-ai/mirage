@@ -34,5 +34,7 @@ async def label(
     card_id = required_flag(fl, "card_id")
     label_id = required_flag(fl, "label_id")
     await require_card(client, card_id)
-    card = await card_add_label(client, card_id=card_id, label_id=label_id)
+    card = await card_add_label(
+        client.transport, card_id=card_id, label_id=label_id
+    )
     return compact_json_bytes(normalize_card(card)), IOResult()

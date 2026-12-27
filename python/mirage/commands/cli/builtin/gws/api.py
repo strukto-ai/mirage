@@ -15,6 +15,7 @@
 import functools
 import json as json_lib
 from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -481,12 +482,16 @@ def method_leaf(method: GwsMethod) -> CommandSpec:
     )
 
 
-def _build_group(name: str, node: dict[str, Any]) -> CommandSpec:
-    leaves = tuple(method_leaf(m) for m in node.get("__methods__", ()))
+@dataclass(slots=True)
+class _GroupNode:
+    methods: list[GwsMethod] = field(default_factory=list)
+    children: dict[str, "_GroupNode"] = field(default_factory=dict)
+
+
+def _build_group(name: str, node: _GroupNode) -> CommandSpec:
+    leaves = tuple(method_leaf(m) for m in node.methods)
     groups = tuple(
-        _build_group(child, sub)
-        for child, sub in node.items()
-        if child != "__methods__"
+        _build_group(child, sub) for child, sub in node.children.items()
     )
     return CommandSpec(
         name=name,
@@ -505,15 +510,19 @@ def api_groups(service: str) -> tuple[CommandSpec, ...]:
     Args:
         service (str): "drive", "docs", "sheets", "slides" or "gmail".
     """
-    root: dict[str, Any] = {}
+    root = _GroupNode()
     for m in GWS_METHODS:
         if m.service != service:
             continue
         node = root
         for word in m.resource.split():
-            node = node.setdefault(word, {})
-        node.setdefault("__methods__", []).append(m)
-    return tuple(_build_group(name, sub) for name, sub in root.items())
+            if word not in node.children:
+                node.children[word] = _GroupNode()
+            node = node.children[word]
+        node.methods.append(m)
+    return tuple(
+        _build_group(name, sub) for name, sub in root.children.items()
+    )
 
 
 def _downloads(method: GwsMethod, flags: Collection[FlagFact]) -> bool:

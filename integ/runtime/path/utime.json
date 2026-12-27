@@ -56,6 +56,38 @@
       ]
     },
     {
+      "id": "quickjs_round_trips_epoch_milliseconds",
+      "note": "QuickJS reads whole milliseconds. A conversion through floating-point epoch seconds can place either timestamp just before its millisecond boundary.",
+      "runtimes": [
+        "quickjs"
+      ],
+      "backends": [
+        "ram",
+        "ram+cache"
+      ],
+      "world": {
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "t.txt": "hello\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "program": {
+            "js": "const path = '/data/t.txt'\nconsole.log(os.utimes(path, 1700000000123, 1700000000125))\nconst [st] = os.stat(path)\nconsole.log(st.atime, st.mtime)"
+          },
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n1700000000123 1700000000125\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "a_links_own_time_reaches_the_guest",
       "note": "monty has no lstat and quickjs no os.lstat, so only wasi and pyodide can read a link's own time.",
       "runtimes": [

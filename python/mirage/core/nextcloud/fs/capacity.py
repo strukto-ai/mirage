@@ -1,10 +1,10 @@
 from http import HTTPStatus
-from xml.etree import ElementTree
 
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import QUOTA_PROPFIND, SPACE_UNLIMITED
 from mirage.core.nextcloud.dav import answered, dav_request
 from mirage.core.nextcloud.search.types import XmlElement
+from mirage.core.nextcloud.search.xml import parse_xml
 from mirage.types import CapacityResult, CapacityState
 
 
@@ -38,7 +38,7 @@ async def capacity(client: NextcloudClient) -> CapacityResult:
     if response.status_code != HTTPStatus.MULTI_STATUS:
         response.raise_for_status()
         return CapacityResult(state=CapacityState.UNKNOWN)
-    root = ElementTree.fromstring(response.content)
+    root = parse_xml(response.content)
     available = quota_value(root, "quota-available-bytes")
     used = quota_value(root, "quota-used-bytes")
     if available == SPACE_UNLIMITED:

@@ -17,8 +17,9 @@ from collections.abc import Callable, Iterable
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
+    file_stream_op,
     flat_scopes,
-    transfer_primitives,
+    stat_op,
 )
 from mirage.commands.builtin.generic.tar.tar import parse_flags, tar
 from mirage.commands.builtin.generic_bind.archive_io import (
@@ -84,7 +85,6 @@ async def run_tar(
         if vfs is not None:
             await vfs.setattr(path, **fields)
 
-    prim = transfer_primitives(dispatch)
     links = link_view(vfs)
     tree = (
         None
@@ -101,8 +101,8 @@ async def run_tar(
         flat_scopes(operands),
         list(text_args),
         parsed,
-        stream=prim["read_stream"],
-        stat=prim["stat"],
+        stream=file_stream_op(dispatch),
+        stat=stat_op(dispatch),
         walk=relay_walk_of(
             dispatch,
             functools.partial(owed_names, vfs),

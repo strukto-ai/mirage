@@ -24,26 +24,9 @@ from tests.fixtures.simworld_server import FIXTURES, Run
 KEY = "unit-key"
 TOKEN = "unit-token"
 FIXTURE = "unit"
-WORKSPACES = "/members/me/organizations"
 BOARDS = "/organizations/:workspace/boards"
-BOARD = "/boards/:board"
-LISTS = "/boards/:board/lists"
 LIST = "/lists/:list"
-CARDS = "/lists/:list/cards"
 CARD = "/cards/:card"
-SEARCH = "/search"
-# The unit world's directories, under a mount's root.
-ACME = "workspaces/Acme__w1"
-ROADMAP = f"{ACME}/boards/Roadmap__b1"
-DOING = f"{ROADMAP}/lists/Doing__l1"
-FIX_BUG = f"{DOING}/cards/fix_bug__c1"
-# What each lookup the event hook makes is called, by its route.
-LOOKUPS = {
-    WORKSPACES: "workspaces",
-    BOARD: "board",
-    CARD: "card",
-    LIST: "list",
-}
 
 
 class TrelloAccount:
@@ -56,10 +39,7 @@ class TrelloAccount:
     (l1) holds fix bug (c1, alice's, labelled bug, with two comments, the
     newer first), Write notes (c2) and Docs (c3), each with a link in its
     description, and Done (l2) is empty. Workspace
-    Beta (w2) holds board Ideas (b3, list Next l3, card Plan c5). The
-    events world
-    (events.json): Acme's Roadmap with To Do (l1, card Ship it c1) and
-    Done (l2).
+    Beta (w2) holds board Ideas (b3, list Next l3, card Plan c5).
 
     Args:
         origin (str): the Trello fake's origin.
@@ -80,7 +60,7 @@ class TrelloAccount:
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
-        """A mount config's fields on the account.
+        """A CLI config's fields on the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
@@ -92,7 +72,7 @@ class TrelloAccount:
         } | overrides
 
     def config(self, **overrides: Any) -> TrelloConfig:
-        """A mount config on the account.
+        """A CLI config on the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
@@ -116,51 +96,6 @@ class TrelloAccount:
             card_id (str): the card's id.
         """
         return await self.run.call("GET", f"/cards/{card_id}")
-
-    async def workspace(self, workspace_id: str) -> dict[str, Any]:
-        """A workspace, as Trello lists it.
-
-        Args:
-            workspace_id (str): the workspace's id.
-        """
-        listed = await self.run.call("GET", "/members/me/organizations")
-        return next(w for w in listed if w["id"] == workspace_id)
-
-    async def update_card(self, card_id: str, **fields: str) -> None:
-        """Change a card, as another client does.
-
-        Args:
-            card_id (str): the card's id.
-            **fields (str): what Trello's update takes, by name.
-        """
-        await self.run.call("PUT", f"/cards/{card_id}", params=fields)
-
-    async def searches(self) -> list[str]:
-        """The query of each search asked since recording started."""
-        return [p["query"] for p in await self.run.params("GET", SEARCH)]
-
-    async def answer_searches(self, *bodies: Any) -> None:
-        """Answer the next searches, in order, with ``bodies``: Trello's
-        own JSON, or bytes it sent as written.
-
-        Args:
-            *bodies (Any): one answer for each search.
-        """
-        for body in bodies:
-            await self.run.answer_next("GET", SEARCH, 200, body)
-
-    async def lookups(self) -> list[str]:
-        """Each workspace, board, card and list lookup since recording
-        started: ``workspaces``, or ``board <id>`` and the like."""
-        listed = await self.run.call("GET", "/_world/requests")
-        named = []
-        for r in listed["requests"]:
-            name = LOOKUPS.get(r["route"]) if r["method"] == "GET" else None
-            if name == "workspaces":
-                named.append(name)
-            elif name is not None:
-                named.append(f"{name} {r['path'].rsplit('/', 1)[-1]}")
-        return named
 
     async def paths(self, route: str, method: str = "GET") -> list[str]:
         """The path of each request to ``route`` since recording started.

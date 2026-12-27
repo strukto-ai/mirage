@@ -114,11 +114,6 @@
     "zod": "Core's zod, re-exported whole for node, browser and server to import as a namespace, so their config schemas use core's one copy and a bundler keeps only what they read. Python's configs are pydantic models, imported from pydantic itself."
    }
   },
-  "core/nextcloud/search": {
-   "python_only": {
-    "xml": "The ElementTree adapter: it registers the d/oc/sd namespace prefixes the query is written with and the {ns}name helpers query.py and response.py share. TypeScript writes the query from template strings with literal prefixes and parses with fast-xml-parser's removeNSPrefix, so it has no adapter to mirror."
-   }
-  },
   "cache/index": {
    "python_only": {
     "null": "NullIndexCacheStore, the do-nothing default a handler's index parameter takes. TypeScript spells the same default as an optional `index?: IndexCacheStore`, so it needs no null object."
@@ -154,11 +149,6 @@
     "api": "Registers every HTTP route once (registerApi) for the Fastify daemon and the web Request/Response host of @struktoai/mirage-cloudflare alike. Python's app.py includes its routers on its one FastAPI app."
    }
   },
-  "vfs/s3": {
-   "typescript_only": {
-    "storage_id": "s3StorageLocation, shared by the node and browser S3VFS classes, which are two runtime twins of Python's one vfs/s3/s3.py (where storage_location is a method). Core cannot hold the class because each runtime's client differs."
-   }
-  },
   "workspace/snapshot": {
    "typescript_only": {
     "fs": "Core is runtime-agnostic, so the node:fs read and write of a snapshot path load behind a runtime guard here. Python's tarfile opens the path itself inside tar_io.write_tar/read_tar.",
@@ -192,9 +182,6 @@
    }
   },
   "server/e2b": {
-   "python_only": {
-    "routing": "The FastAPI boundary resolves and authenticates a sandbox from the request. The TypeScript lease table accepts header values directly."
-   },
    "typescript_only": {
     "body": "Node watches the raw input stream and closes connections with unread data; Python uses ASGI body and disconnect messages.",
     "node": "The Node server's side of the E2B adapter (its in-memory sandbox table, auth and rate-limit lookups, and the Fastify-to-web forwarder) stays out of the host-agnostic modules that the server's ./e2b export loads; Python has one host and keeps its sandbox table in e2b/sandbox."

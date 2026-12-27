@@ -86,7 +86,7 @@ import type { CLIInstall } from '../tools/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { aliasCommandText, aliasMark, expandingAliases } from '../executor/builtins/alias/index.ts'
 import { divertedFile } from '../executor/builtins/exec/index.ts'
-import { outsideOf } from '../executor/statement.ts'
+import { dropsJobs, forks, outsideOf } from '../executor/statement.ts'
 import { flagHelp } from '../executor/builtins/help/index.ts'
 import {
   acceptsLine,
@@ -817,7 +817,11 @@ async function runCommandBody(
       search,
     ),
   )
-  if (expanded !== undefined) expanded.words = [argv.name, ...argv.args]
+  const words = [argv.name, ...argv.args]
+  if (expanded !== undefined) expanded.words = words
+  const { stageJobs } = context.frame
+  if (stageJobs !== null && dropsJobs(node, session, words))
+    stageJobs.parent = context.frame.stageJobs = null
   if (context.frame.diagnostics.length > 0) await speak(context)
 
   // Capture xtrace before the body runs so `set -x` itself is not
@@ -828,6 +832,8 @@ async function runCommandBody(
     await sink.emit(Channel.STDERR, traceCommand([argv.name, ...argv.args]))
     xtrace = false
   }
+  const piped = sink?.pipeFor(Channel.STDOUT) ?? null
+  if (piped !== null && forks(node, session, words)) await piped.readersFirst(signal)
   const [ranStdout, io, execNode] = await runArgv(
     argvDeps,
     recurse,

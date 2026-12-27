@@ -164,6 +164,18 @@ export interface TemplateResponse {
   config: Record<string, JsonValue>
 }
 
+export interface TemplateList {
+  items: TemplateResponse[]
+}
+
+export interface CancelLinesResponse {
+  canceled: number
+}
+
+export interface KillJobsResponse {
+  killed: number
+}
+
 /** Live registrations. The workspace checks each block against its installed machines. */
 export const AddToolsRequest = z.strictObject({
   tools: z

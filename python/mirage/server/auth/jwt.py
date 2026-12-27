@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+import math
 from typing import Any
 
 import jwt as pyjwt
@@ -66,33 +67,38 @@ def verify_jwt(
             options={"require": ["exp", "sub"], "verify_aud": False},
             leeway=cfg.clock_skew_seconds,
         )
-    except pyjwt.PyJWTError as e:
-        raise JWTVerificationError(f"JWT rejected: {e}") from e
+    except (pyjwt.PyJWTError, OverflowError) as e:
+        raise JWTVerificationError("JWT rejected") from e
     try:
         header = pyjwt.get_unverified_header(token)
     except pyjwt.PyJWTError as e:
-        raise JWTVerificationError(f"JWT header unreadable: {e}") from e
-    typ = header.get("typ")
-    if typ is not None and typ != "JWT":
-        raise JWTVerificationError(
-            f"JWT typ header must be 'JWT' when present, got {typ!r}"
-        )
+        raise JWTVerificationError("JWT header unreadable") from e
+    if "typ" in header and header["typ"] != "JWT":
+        raise JWTVerificationError("JWT typ header must be 'JWT' when present")
+    # PyJWT coerces strings and booleans to integers for its time checks.
+    for name in ("exp", "nbf", "iat"):
+        if name in claims:
+            value = claims[name]
+            if type(value) is not int and not (
+                isinstance(value, float) and math.isfinite(value)
+            ):
+                raise JWTVerificationError(f"JWT {name} must be a number")
     sub = claims.get("sub")
     if not isinstance(sub, str) or not sub:
         raise JWTVerificationError("JWT sub must name an account")
-    aud = claims.get("aud")
-    if aud is not None:
+    if "aud" in claims:
+        aud = claims["aud"]
         named = [aud] if isinstance(aud, str) else aud
-        if not isinstance(named, list) or not any(
-            a in cfg.audiences for a in named
+        if (
+            not isinstance(named, list)
+            or not all(isinstance(a, str) for a in named)
+            or not any(a in cfg.audiences for a in named)
         ):
-            raise JWTVerificationError(f"JWT aud {aud!r} not in audiences")
+            raise JWTVerificationError("JWT aud not in audiences")
     elif cfg.authorized_parties:
         azp = claims.get("azp")
         if azp not in cfg.authorized_parties:
-            raise JWTVerificationError(
-                f"JWT azp {azp!r} not in authorized_parties"
-            )
+            raise JWTVerificationError("JWT azp not in authorized_parties")
     elif cfg.audiences:
         raise JWTVerificationError("JWT has no aud")
     return claims

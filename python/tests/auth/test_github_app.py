@@ -32,7 +32,6 @@ from mirage.commands.cli.builtin.gh.repo import token_header
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig, GitHubConfig
 from mirage.core.github.repo import login
-from mirage.core.github.transport import github_request, github_token
 from mirage.secrets.sources import resolve_config_secrets
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -120,7 +119,7 @@ def _calls() -> list[dict]:
 @pytest.mark.asyncio
 async def test_mints_an_installation_token_and_rides_it(base_url):
     async with _account(base_url) as account:
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     [mint] = _mints()
     token = mint["authorization"].removeprefix("Bearer ")
     assert jwt.get_unverified_header(token)["alg"] == "RS256"
@@ -134,9 +133,9 @@ async def test_mints_an_installation_token_and_rides_it(base_url):
 @pytest.mark.asyncio
 async def test_keeps_a_token_until_it_is_near_expiry(base_url):
     async with _account(base_url) as account:
-        await github_request(account, "GET", "/repos/o/r")
-        await github_request(account, "GET", "/repos/o/r")
-        assert await github_token(account) == "ghs_1"
+        await account.transport.request("GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
+        assert await account.transport.token() == "ghs_1"
     assert len(_mints()) == 1
 
 
@@ -144,8 +143,8 @@ async def test_keeps_a_token_until_it_is_near_expiry(base_url):
 async def test_mints_the_next_token_five_minutes_before_expiry(base_url):
     STATE["expires_in"] = 240
     async with _account(base_url) as account:
-        await github_request(account, "GET", "/repos/o/r")
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     assert len(_mints()) == 2
     assert [s["authorization"] for s in _calls()] == [
         "Bearer ghs_1",
@@ -157,8 +156,8 @@ async def test_mints_the_next_token_five_minutes_before_expiry(base_url):
 async def test_a_callers_own_authorization_wins_and_mints_nothing(base_url):
     own = {"Authorization": "Bearer other"}
     async with _account(base_url) as account:
-        await github_request(
-            account, "POST", "/repos/o/r/issues", {"title": "t"}, headers=own
+        await account.transport.request(
+            "POST", "/repos/o/r/issues", {"title": "t"}, headers=own
         )
     assert _mints() == []
     assert [s["authorization"] for s in _calls()] == ["Bearer other"]
@@ -168,9 +167,9 @@ async def test_a_callers_own_authorization_wins_and_mints_nothing(base_url):
 async def test_mints_once_for_concurrent_first_calls(base_url):
     async with _account(base_url) as account:
         await asyncio.gather(
-            github_request(account, "GET", "/a"),
-            github_request(account, "GET", "/b"),
-            github_token(account),
+            account.transport.request("GET", "/a"),
+            account.transport.request("GET", "/b"),
+            account.transport.token(),
         )
     assert len(_mints()) == 1
 
@@ -180,7 +179,7 @@ async def test_narrows_the_token_to_repositories_and_permissions(base_url):
     async with _account(
         base_url, repositories=["r"], permissions={"contents": "read"}
     ) as account:
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     assert json.loads(_mints()[0]["body"]) == {
         "repositories": ["r"],
         "permissions": {"contents": "read"},
@@ -190,7 +189,7 @@ async def test_narrows_the_token_to_repositories_and_permissions(base_url):
 @pytest.mark.asyncio
 async def test_asks_for_no_narrowing_when_none_is_configured(base_url):
     async with _account(base_url) as account:
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     assert json.loads(_mints()[0]["body"] or "{}") == {}
 
 
@@ -225,8 +224,8 @@ async def test_joined_accounts_share_one_token(base_url):
     second = _account(base_url)
     second.join([first])
     async with first, second:
-        await github_request(first, "GET", "/a")
-        await github_request(second, "GET", "/b")
+        await first.transport.request("GET", "/a")
+        await second.transport.request("GET", "/b")
     assert len(_mints()) == 1
 
 
@@ -293,7 +292,7 @@ async def test_mints_with_a_key_whose_newlines_are_escaped(base_url):
         base_url=base_url,
     )
     async with GitHubClient(config) as account:
-        assert await github_token(account) == "ghs_1"
+        assert await account.transport.token() == "ghs_1"
     token = _mints()[0]["authorization"].removeprefix("Bearer ")
     assert jwt.decode(token, PUBLIC, algorithms=["RS256"])["iss"] == "7"
 

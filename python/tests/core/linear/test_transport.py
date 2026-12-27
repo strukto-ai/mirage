@@ -1,7 +1,10 @@
 import pytest
 
 from mirage.core.linear.errors import LinearAPIError
-from mirage.core.linear.transport import list_team_issues, project_issue_pages
+from mirage.core.linear.transport import (
+    list_filtered_issues,
+    project_issue_pages,
+)
 from tests.fixtures.linear_account import GRAPHQL
 
 
@@ -33,20 +36,24 @@ async def _add_issues(linear_account, count: int) -> None:
     await linear_account.run.record_requests()
 
 
-# Each request asks for at most the number of entries the walk can still use.
+# Each request asks for at most the number of entries the caller can still use.
 @pytest.mark.asyncio
-async def test_a_team_listing_pages_no_further_than_a_walks_limit(
+async def test_an_issue_listing_pages_no_further_than_the_requested_limit(
     linear_account, client
 ):
     await _add_issues(linear_account, 60)
-    assert await list_team_issues(client, "TEAM1", 0) == []
-    assert len(await list_team_issues(client, "TEAM1", 1)) == 1
-    assert len(await list_team_issues(client, "TEAM1", 51)) == 51
-    assert len(await list_team_issues(client, "TEAM1")) == 62
+    assert await list_filtered_issues(client, "TEAM1", {}, False, 0) == []
+    assert len(await list_filtered_issues(client, "TEAM1", {}, False, 1)) == 1
+    assert (
+        len(await list_filtered_issues(client, "TEAM1", {}, False, 51)) == 51
+    )
+    assert (
+        len(await list_filtered_issues(client, "TEAM1", {}, False, None)) == 62
+    )
     sizes = [
         v["first"]
         for op, v in await linear_account.asked()
-        if op == "TeamIssues"
+        if op == "GetIssuesForState"
     ]
     assert sizes == [1, 50, 1, 50, 50]
 
@@ -55,42 +62,46 @@ async def test_a_team_listing_pages_no_further_than_a_walks_limit(
 @pytest.mark.parametrize(
     ("cursor", "calls"), [(None, 1), ("", 1), ("same", 2)]
 )
-async def test_a_team_listing_stops_on_a_stalled_cursor(
+async def test_an_issue_listing_stops_on_a_stalled_cursor(
     linear_account, client, cursor, calls
 ):
     info = {"hasNextPage": True, "endCursor": cursor}
     issues = {"nodes": [{"id": "1"}], "pageInfo": info}
-    body = {"data": {"team": {"issues": issues}}}
+    body = {"data": {"issues": issues}}
     await linear_account.run.answer_next(
         "POST", GRAPHQL, 200, body, times=calls
     )
     with pytest.raises(LinearAPIError, match="pagination did not advance"):
-        await list_team_issues(client, "TEAM1")
-    assert await linear_account.count("TeamIssues") == calls
+        await list_filtered_issues(client, "TEAM1", {}, False, None)
+    assert await linear_account.count("GetIssuesForState") == calls
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("team", [None, {}, {"issues": {"nodes": {}}}])
-async def test_a_team_listing_rejects_a_malformed_connection(
-    linear_account, client, team
+@pytest.mark.parametrize("issues", [None, {}, {"nodes": {}}])
+async def test_an_issue_listing_rejects_a_malformed_connection(
+    linear_account, client, issues
 ):
     await linear_account.run.answer_next(
-        "POST", GRAPHQL, 200, {"data": {"team": team}}
+        "POST", GRAPHQL, 200, {"data": {"issues": issues}}
     )
     with pytest.raises(
-        LinearAPIError, match=r"unexpected GraphQL shape at team\.issues"
+        LinearAPIError, match=r"unexpected GraphQL shape at issues"
     ):
-        await list_team_issues(client, "TEAM1")
+        await list_filtered_issues(client, "TEAM1", {}, False, None)
 
 
 @pytest.mark.asyncio
-async def test_a_team_listing_ignores_an_unused_cursor(linear_account, client):
+async def test_an_issue_listing_ignores_an_unused_cursor(
+    linear_account, client
+):
     nodes = [{"id": "1"}, {"id": "2"}]
     issues = {"nodes": nodes, "pageInfo": {"hasNextPage": True}}
-    body = {"data": {"team": {"issues": issues}}}
+    body = {"data": {"issues": issues}}
     await linear_account.run.answer_next("POST", GRAPHQL, 200, body)
-    assert await list_team_issues(client, "TEAM1", 1) == nodes[:1]
-    assert await linear_account.count("TeamIssues") == 1
+    assert (
+        await list_filtered_issues(client, "TEAM1", {}, False, 1) == nodes[:1]
+    )
+    assert await linear_account.count("GetIssuesForState") == 1
 
 
 # Linear filters a team's issues to the projects named, so a project

@@ -14,6 +14,7 @@
 
 import { ToolKey, ScriptKey } from './keys.ts'
 import * as z from 'zod'
+import { validateHttpAuthInput } from '../../auth/input.ts'
 import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
@@ -81,7 +82,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { VFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
-import { RAMVFS, type RAMVFSState } from '../../vfs/ram/ram.ts'
+import { RAMVFS, type RAMVFSOptions, type RAMVFSState } from '../../vfs/ram/ram.ts'
 import {
   hasRedactedSecret,
   redactedConfigDump,
@@ -534,9 +535,20 @@ export function checkFormatVersion(state: WorkspaceStateDict): void {
   }
 }
 
-/** A saved policy as its refusal names it: as Python's str() for strings and integers. */
-function savedName(value: unknown): string {
-  return typeof value === 'string' ? value : String(value as number)
+/** A snapshot must specify a write policy, even for unconditional writes. */
+function savedWritePolicy(value: unknown, prefix?: string): WritePolicy {
+  if (value === undefined || value === null || value === '') {
+    const missing =
+      prefix === undefined
+        ? 'the snapshot is missing its workspace write policy'
+        : `mount '${prefix}' is missing its write policy`
+    throw new WritePolicyError(`Workspace.fromState: ${missing}; regenerate the snapshot`)
+  }
+  // Keep the numeric diagnostic without converting an array into a policy name.
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new WritePolicyError('unknown write policy; expected a policy name')
+  }
+  return coerceWritePolicy(String(value))
 }
 
 /** Synced SQL snapshots omit the location of their persistent database. */
@@ -575,22 +587,25 @@ export async function resolveToolOverrides(
   const holding: [string, Record<string, unknown>][] = []
   for (const [name, override] of Object.entries(tools)) {
     const [spec, config] = Array.isArray(override) ? override : [null, override]
-    if (config === null || !configHoldsPointer(config)) continue
+    if (config === null) continue
+    const pointers = configHoldsPointer(config)
+    if (!pointers && config.auth == null) continue
     const entry = entries.get(name)
     const restored = spec ?? (entry === undefined ? name : await cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     const source = cli instanceof CLI ? cli.source : cli
+    if (source) validateHttpAuthInput(config)
+    if (!pointers) continue
     if (
       source &&
-      ('tools' in source
-        ? configHoldsPointer({ url: config.url })
-        : configHoldsPointer({
-            spec: config.spec,
-            base_url: config.base_url,
-            baseUrl: config.baseUrl,
-            schema_sdl: config.schema_sdl,
-            schemaSdl: config.schemaSdl,
-          }))
+      !('tools' in source) &&
+      configHoldsPointer({
+        spec: config.spec,
+        base_url: config.base_url,
+        baseUrl: config.baseUrl,
+        schema_sdl: config.schema_sdl,
+        schemaSdl: config.schemaSdl,
+      })
     )
       throw new Error('tool source must be public. Put credentials in config.auth')
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
@@ -657,9 +672,10 @@ export async function buildMountArgs(
     if (!Object.values<string>(MountMode).includes(m.mode)) {
       throw new Error(`Workspace.fromState: mount '${m.prefix}' has invalid mode '${m.mode}'`)
     }
-    const override = normalized[normDir(m.prefix)]
+    const prefix = normDir(m.prefix)
+    const override = normalized[prefix]
     // The saved scratch root is restored like any prefix, then marked.
-    const root = normDir(m.prefix) === '/' && m.anchor === true
+    const root = prefix === '/' && m.anchor === true
     anchored ||= root
     const placed = override instanceof Mount ? override : null
     // Required, never defaulted: a default would change a mount saved
@@ -689,18 +705,11 @@ export async function buildMountArgs(
     // backend. Python reads it off the overrides it was handed; here
     // `fromState` merges its rebuilds into the same map first, so it names
     // its callers' set.
-    const read: ReadSpec = userPrefixes.has(normDir(m.prefix))
+    const read: ReadSpec = userPrefixes.has(prefix)
       ? (placed?.options.read ?? DEFAULT_READ_SPEC)
       : savedSpec
     // The saved policy survives an override, as `mode` does.
-    const savedWrite = (m as { write?: unknown }).write
-    if (savedWrite === undefined || savedWrite === null || savedWrite === '') {
-      throw new WritePolicyError(
-        `Workspace.fromState: mount '${m.prefix}' is missing its write policy; ` +
-          `regenerate the snapshot`,
-      )
-    }
-    const write = coerceWritePolicy(savedName(savedWrite))
+    const write = savedWritePolicy(m.write, m.prefix)
     const optionWrite = placed?.options.write
     const asked = optionWrite !== undefined ? coerceWritePolicy(optionWrite) : undefined
     if (asked !== undefined && asked !== write) {
@@ -737,16 +746,10 @@ export async function buildMountArgs(
     // A prefix carries the label of what supplied its VFS, so a second
     // round trip rebuilds through the same entry point; a rebuild came
     // through the saved reference, so it keeps it.
-    // The capacity a saved RAM or disk store held comes back with it, as
-    // the `capacity` knob Python's `_construct_vfs` reads.
-    const saved = m.vfs_state.config as { capacity?: unknown } | undefined
-    const capacity = typeof saved?.capacity === 'number' ? saved.capacity : null
-    const [vfs, vfsRef]: [VFS, string | null] =
-      override === undefined
-        ? [new RAMVFS({ capacity }), m.vfs_ref]
-        : userPrefixes.has(normDir(m.prefix)) || override instanceof Mount
-          ? placedVfs(override, m)
-          : [override, m.vfs_ref]
+    const [vfs, vfsRef] =
+      override instanceof Mount || (override !== undefined && userPrefixes.has(prefix))
+        ? placedVfs(override, m)
+        : ([override ?? constructVfs(m), m.vfs_ref] as const)
     const index = restoreIndexConfig(m.index_config, placed?.options.index, m.prefix)
     mountArgs[m.prefix] = new Mount(vfs, {
       mode: m.mode as MountMode,
@@ -799,17 +802,10 @@ export async function buildMountArgs(
     }
   }
 
-  const savedDefault = (state as { write?: unknown }).write
-  if (savedDefault === undefined || savedDefault === null || savedDefault === '') {
-    throw new WritePolicyError(
-      'Workspace.fromState: the snapshot is missing its workspace write policy; ' +
-        'regenerate the snapshot',
-    )
-  }
   return {
     mountArgs,
     defaultSessionId: state.default_session_id,
-    writeDefault: coerceWritePolicy(savedName(savedDefault)),
+    writeDefault: savedWritePolicy(state.write),
     ...(cliEntries.length > 0 ? { tools: cliArgs } : {}),
     ...(anchored ? { anchored } : {}),
     io: new IOConfig({ bufferBytes: state.io.buffer_bytes }),
@@ -830,6 +826,12 @@ export async function buildMountArgs(
         ? { limit: state.cache.limit, maxDrainBytes: state.cache.max_drain_bytes }
         : null,
   }
+}
+
+/** Construct a fresh store for a RAM or disk snapshot, preserving its saved capacity. */
+function constructVfs(entry: MountSnapshot): VFS {
+  const saved = entry.vfs_state.config as RAMVFSOptions | undefined
+  return new RAMVFS({ capacity: saved?.capacity ?? null })
 }
 
 /**

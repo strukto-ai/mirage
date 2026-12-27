@@ -19,17 +19,20 @@ import sys
 import pytest
 
 from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
-from mirage.commands.cli.builtin.ast_grep.engine import EngineError, process
+from mirage.commands.cli.builtin.ast_grep.engine import (
+    EngineError,
+    Request,
+    process,
+)
 from mirage.commands.errors import UsageError
 from mirage.io.errors import MemoryExhausted
-from mirage.types import JsonValue
 
 pytest.importorskip("wasmtime")
 
 
 def test_parser_uses_the_room_available_for_each_file() -> None:
     ceiling = 32 * 1024**2
-    options: dict[str, str | bool | None] = {
+    options: Request = {
         "verb": "run",
         "language": "TypeScript",
         "path": "input.ts",
@@ -51,7 +54,7 @@ def test_parser_uses_the_room_available_for_each_file() -> None:
 def test_a_rust_file_is_outlined() -> None:
     # Pinned against ast-grep 0.51.3, which bundles the Rust grammar and
     # its default outline rules.
-    options: dict[str, str | bool | None] = {
+    options: Request = {
         "verb": "outline",
         "language": "Rust",
         "path": "s.rs",
@@ -75,7 +78,7 @@ def test_a_rust_file_is_outlined() -> None:
 def test_a_markdown_file_is_outlined_by_its_headings() -> None:
     # Pinned against ast-grep 0.51.3: its Markdown outline rules list ATX
     # and setext headings, never a ``#`` line inside a fenced block.
-    options: dict[str, str | bool | None] = {
+    options: Request = {
         "verb": "outline",
         "language": "Markdown",
         "path": "a.md",
@@ -112,7 +115,7 @@ def test_run_prints_a_match_ending_with_its_newline_as_ast_grep_does(
     # newline, which the match's lines drop, and the rest of the line it
     # ends on follows; a match starting by the line the block's first ends
     # on joins that block.
-    options: dict[str, str | bool | None] = {
+    options: Request = {
         "verb": "run",
         "language": "Markdown",
         "path": "b.md",
@@ -134,7 +137,7 @@ def test_debug_query_dumps_the_pattern_and_its_tree() -> None:
     ceiling = 32 * 1024**2
 
     def dump(format_: str, pattern: str) -> str:
-        options: dict[str, str | bool | None] = {
+        options: Request = {
             "verb": "debug",
             "language": "Python",
             "format": format_,
@@ -175,7 +178,7 @@ CEILING = 32 * 1024**2
 def test_a_reply_the_room_cannot_hold_is_refused_after_it_runs() -> None:
     # The guest gets its first pages and a few bytes more, which no reply
     # fits in four times over once it has run.
-    options: dict[str, JsonValue] = {"verb": "config"}
+    options: Request = {"verb": "config"}
     data = b"ruleDirs: [rules]\n"
     header = len(json.dumps(options).encode())
     room = header * 3 + len(data) + INITIAL * PAGE + 8
@@ -213,7 +216,7 @@ def test_a_bare_refusal_has_no_causes_part_or_missing_capability() -> None:
     ids=["pattern", "selector", "source"],
 )
 def test_a_refusal_names_the_part_that_failed(
-    options: dict[str, JsonValue], data: bytes, part: str
+    options: Request, data: bytes, part: str
 ) -> None:
     with pytest.raises(EngineError) as caught:
         process(options, data, CEILING, CEILING)

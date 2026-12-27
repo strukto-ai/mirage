@@ -15,7 +15,7 @@
 from typing import Any, cast
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_post_files, discord_request
+from mirage.core.discord.transport import DiscordFile
 
 
 async def send_message(
@@ -23,7 +23,7 @@ async def send_message(
     channel_id: str,
     text: str,
     message_reference_id: str | None = None,
-    file: tuple[str, bytes] | None = None,
+    file: DiscordFile | None = None,
 ) -> dict[str, Any]:
     """Send a message to a channel.
 
@@ -32,7 +32,7 @@ async def send_message(
         channel_id (str): channel ID.
         text (str): message content.
         message_reference_id (str | None): reply to message.
-        file (tuple[str, bytes] | None): a file to attach, by name and
+        file (DiscordFile | None): a file to attach, by name and
             bytes.
 
     Returns:
@@ -43,10 +43,10 @@ async def send_message(
         body["message_reference"] = {"message_id": message_reference_id}
     endpoint = f"/channels/{channel_id}/messages"
     if file is not None:
-        return await discord_post_files(client, endpoint, body, [file])
+        return await client.transport.post_files(endpoint, body, [file])
     return cast(
         dict[str, Any],
-        await discord_request(client, "POST", endpoint, body=body),
+        await client.transport.call("POST", endpoint, body=body),
     )
 
 
@@ -66,8 +66,7 @@ async def edit_message(
     """
     return cast(
         dict[str, Any],
-        await discord_request(
-            client,
+        await client.transport.call(
             "PATCH",
             f"/channels/{channel_id}/messages/{message_id}",
             body={"content": text},
@@ -85,8 +84,8 @@ async def delete_message(
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
-    await discord_request(
-        client, "DELETE", f"/channels/{channel_id}/messages/{message_id}"
+    await client.transport.call(
+        "DELETE", f"/channels/{channel_id}/messages/{message_id}"
     )
 
 
@@ -123,7 +122,7 @@ async def send_poll(
     }
     return cast(
         dict[str, Any],
-        await discord_request(
-            client, "POST", f"/channels/{channel_id}/messages", body=body
+        await client.transport.call(
+            "POST", f"/channels/{channel_id}/messages", body=body
         ),
     )

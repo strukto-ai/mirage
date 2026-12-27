@@ -109,10 +109,8 @@ ssh      = ["asyncssh[bcrypt]>=2.24.1"]
 nextcloud = ["opendal>=0.47.1"]
 
 # --- huggingface ---
-# hf_buckets is HF's Xet object store and reaches it through OpenDAL. The
-# three Hub repo VFS (hf_models / hf_datasets / hf_spaces) speak the
-# Hub API over aiohttp, which is a core dependency, so they need no extra
-# at all and must not be documented as needing this one.
+# Only hf_buckets needs OpenDAL. The hf_datasets mount and the hf CLI
+# use aiohttp, a core dependency.
 hf-buckets = ["opendal>=0.47.1"]
 
 # --- mount ---

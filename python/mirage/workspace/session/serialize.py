@@ -40,6 +40,12 @@ class RuleJSON(TypedDict):
     commands: NotRequired[list[str]]
 
 
+class TreeJSON(TypedDict):
+    mount: str
+    commands: dict[str, Any]
+    inline: NotRequired[bool]
+
+
 class ScriptJSON(TypedDict):
     profile: str
     language: str
@@ -99,21 +105,23 @@ def rule_from_dict(data: Mapping[str, Any]) -> CommandRule:
     )
 
 
-def commands_to_dict(rules: AdmissionRules) -> list[dict[str, Any]]:
+def commands_to_dict(rules: AdmissionRules) -> list[TreeJSON]:
     """A session's command trees as the record stores them, each with
     the mount it belongs to, under the ``command_trees`` field.
 
     Args:
         rules (AdmissionRules): the trees.
     """
-    return [
-        {
+    trees: list[TreeJSON] = []
+    for scoped in rules.trees:
+        entry: TreeJSON = {
             "mount": scoped.mount,
             "commands": tree_doc(scoped.tree),
-            **({"inline": True} if scoped.inline else {}),
         }
-        for scoped in rules.trees
-    ]
+        if scoped.inline:
+            entry["inline"] = True
+        trees.append(entry)
+    return trees
 
 
 def commands_from_dict(

@@ -261,7 +261,7 @@ describe('MirageFS — the op log', () => {
 })
 
 describe('MirageFS — size=null mounts (API-backed)', () => {
-  // Simulates Trello/Linear/Slack: stat() returns size=null because the bytes
+  // Simulates Slack: stat() returns size=null because the bytes
   // aren't known until the API is called. getattr reports 0 pre-open (never a
   // fake size); the mount's direct_io makes the kernel read to EOF anyway,
   // and attrTimeout '0' routes the post-open fstat to fgetattr, which serves

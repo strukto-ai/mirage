@@ -27,7 +27,7 @@ from mirage.auth.validation import (
     validate_credential,
     validate_token,
 )
-from mirage.secrets.sources import is_config_pointer
+from mirage.secrets.sources import config_holds_pointer, is_config_pointer
 
 _CLI_PROVIDERS = {
     provider.cli: kind
@@ -47,7 +47,7 @@ def _check_grant(kind: str, fields: dict[str, Any]) -> None:
         grant = OAuthConfig.model_validate(public)
     except ValidationError:
         raise InvalidConnection("invalid OAuth 2 credentials") from None
-    if not grant.client_id.strip() or (kind != "mcp" and not grant.token_url):
+    if kind != "mcp" and not grant.token_url:
         raise InvalidConnection("OAuth 2 requires a client ID and token URL")
 
 
@@ -157,6 +157,28 @@ def sdk_mount_auth(name: str, config: Mapping[str, Any]) -> bool:
     )
 
 
+def validate_http_auth_input(config: Mapping[str, Any]) -> None:
+    """Keep fetched credentials out of the public fields saved in snapshots.
+
+    Args:
+        config (Mapping[str, Any]): HTTP settings before secret resolution.
+    """
+    auth, oauth = config.get("auth"), config.get("oauth")
+    public = {"url": config.get("url")}
+    if isinstance(auth, Mapping):
+        public.update({k: auth.get(k) for k in ("type", "name", "username")})
+        if auth.get("type") == "header" and isinstance(auth.get("name"), str):
+            validate_auth_header(auth["name"])
+    if isinstance(oauth, Mapping):
+        public.update(
+            {k: oauth.get(k) for k in ("client_id", "token_url", "scope")}
+        )
+    if config_holds_pointer(public):
+        raise InvalidConnection(
+            "HTTP endpoints and auth metadata must be public"
+        )
+
+
 def vfs_input(name: str, config: dict[str, Any]) -> dict[str, Any]:
     """Translate only the registered provider's SDK auth into backend fields.
 
@@ -165,14 +187,8 @@ def vfs_input(name: str, config: dict[str, Any]) -> dict[str, Any]:
         config (dict[str, Any]): backend settings and optional auth.
     """
     if not sdk_mount_auth(name, config):
-        auth = config.get("auth")
-        if (
-            name == "mcp"
-            and isinstance(auth, dict)
-            and auth.get("type") == "header"
-            and isinstance(auth.get("name"), str)
-        ):
-            validate_auth_header(auth["name"])
+        if name == "mcp":
+            validate_http_auth_input(config)
         return config
     settings = config.copy()
     auth = settings.pop("auth")
@@ -181,6 +197,19 @@ def vfs_input(name: str, config: dict[str, Any]) -> dict[str, Any]:
     if name == "mcp":
         _check_mcp_url(settings.get("url"))
     return _authenticated(name, auth, settings)
+
+
+def resolved_vfs_input(name: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Prepare a direct mount, where secret pointers cannot be resolved.
+
+    Args:
+        name (str): a VFS registry key.
+        config (dict[str, Any]): backend settings and optional auth.
+    """
+    fields = vfs_input(name, config)
+    if config.get("auth") is not None:
+        validate_resolved_auth(name, fields)
+    return fields
 
 
 def tool_input(block: Any) -> Any:

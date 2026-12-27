@@ -25,7 +25,6 @@ from mirage import MountMode, Workspace
 from mirage.agents.openai_agents import MirageSandboxClient
 from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.vfs.github import GitHubConfig, GitHubVFS
-from mirage.vfs.linear import LinearConfig, LinearVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
 
@@ -55,22 +54,16 @@ async def main() -> None:
         repo=GITHUB_REPO,
         ref=GITHUB_REF,
     )
-    linear = LinearVFS(
-        config=LinearConfig(api_key=os.environ["LINEAR_API_KEY"])
-    )
 
     ws = Workspace(
         {
             "/": (RAMVFS(), MountMode.WRITE),
             "/slack": (slack, MountMode.READ),
             "/github": (github, MountMode.READ),
-            "/linear": (linear, MountMode.WRITE),
         }
     )
     ws.register_cli(
-        "linear",
-        LINEAR,
-        LinearConfig(api_key=os.environ["LINEAR_API_KEY"]).model_dump(),
+        "linear", LINEAR, {"api_key": os.environ["LINEAR_API_KEY"]}
     )
 
     _orig_exec = ws.shell

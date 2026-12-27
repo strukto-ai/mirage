@@ -88,9 +88,18 @@ class FlagBag(dict[str, T], Generic[T]):
 
     def __init__(self, values: Mapping[str, T] | None = None) -> None:
         super().__init__(values or {})
-        self.occurrences: list[tuple[str, str | bool | int]] = (
-            list(values.occurrences) if isinstance(values, FlagBag) else []
-        )
+        self.occurrences = list(flag_occurrences(values))
+
+
+def flag_occurrences(
+    flags: Mapping[str, T] | None,
+) -> Sequence[tuple[str, str | bool | int]]:
+    """The scan order attached to a flag bag. Keyword arguments have no tape.
+
+    Args:
+        flags (Mapping[str, T] | None): the parsed options or keyword flags.
+    """
+    return flags.occurrences if isinstance(flags, FlagBag) else ()
 
 
 def spread_operands(
@@ -190,9 +199,7 @@ class FlagView:
         wanted = {
             name if name in _TAPE_ONLY else self._key(name) for name in names
         }
-        tape = (
-            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
-        )
+        tape = flag_occurrences(self._flags)
         result: list[tuple[str, FlagValue]] = [
             (name, value)
             for name, value in tape
@@ -223,9 +230,7 @@ class FlagView:
         wanted = {
             name if name in _TAPE_ONLY else self._key(name) for name in names
         }
-        tape = (
-            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
-        )
+        tape = flag_occurrences(self._flags)
         return [
             (name, value)
             for name, value in tape[:read]
@@ -241,9 +246,7 @@ class FlagView:
             name (str): a spec-bound option name.
         """
         key = self._key(name)
-        tape = (
-            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
-        )
+        tape = flag_occurrences(self._flags)
         placed = [at for at, (typed, _) in enumerate(tape) if typed == key]
         return placed or [0 for _ in self.occurrences(name)]
 

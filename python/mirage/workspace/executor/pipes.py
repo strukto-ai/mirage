@@ -24,9 +24,8 @@ from mirage.context import (
     set_current_evaluation,
     while_paused,
 )
-from mirage.execution.job import JobWaits
+from mirage.execution.job import JobTable, JobWaits
 from mirage.execution.process.handle import ProcessHandle
-from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import share
 from mirage.io.errors import LineEnded, PipeClosed
@@ -255,20 +254,22 @@ async def handle_pipe(
     dispatch: DispatchFn,
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
-    processes: ProcessTable | None = None,
+    job_table: JobTable | None = None,
     execute_fn: Callable[..., Any] | None = None,
     buffer_bytes: int = CAPACITY,
     sink: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Connect commands via pipes: stdout -> stdin.
 
-    Each stage is a child shell, which runs its own EXIT action through
+    Each stage is a child shell, a process of ``job_table``'s with a job
+    list of its own, which runs its own EXIT action through
     ``execute_fn`` when it ends. With a ``sink`` the last stage streams
     into it as it runs instead of being collected first. What a stage
     writes to a stream from outside the pipeline (``3>&1`` around it)
     goes past its pipe.
     """
     session = context.session
+    processes = None if job_table is None else job_table.processes
     # Reassociated pipelines can enter here without execute_node resetting
     # the parent. An exemption belongs to the preceding statement only;
     # the caller applies this pipeline's own negation after it finishes.
@@ -356,6 +357,18 @@ async def handle_pipe(
                 paren=None if simple_command(cmd) else True
             )
         )
+        # A forked stage's `wait`, `kill` and `disown` know only the jobs it
+        # starts itself. One that is a single command still lists its shell's
+        # in `jobs` until that command runs (`drops_jobs`).
+        run_node, run_line = execute_node, execute_fn
+        if job_table is not None and not in_parent:
+            simple = simple_command(cmd)
+            jobs = job_table.child(job_table if simple else None)
+            if simple:
+                child_evaluation.frame.stage_jobs = jobs
+            run_node = partial(execute_node, job_table=jobs)
+            if execute_fn is not None:
+                run_line = partial(execute_fn, job_table=jobs)
         # A job a stage before the last starts writes into the pipe, and
         # the reader sees end of input only once the job has closed it, or
         # goes first.
@@ -392,7 +405,7 @@ async def handle_pipe(
         ]:
             if not in_parent:
                 return await forked_statement(
-                    lambda console: execute_node(
+                    lambda console: run_node(
                         cmd,
                         child_evaluation,
                         stage_input,
@@ -414,7 +427,7 @@ async def handle_pipe(
                 stdout, io, child_exec = await statement()
             else:
                 stdout, io, child_exec = await end_shell(
-                    execute_fn,
+                    run_line,
                     child,
                     stage_input,
                     stage_stack,
@@ -490,6 +503,8 @@ async def handle_pipe(
                 await session.release_inputs(left)
             else:
                 await child.close_inputs()
+        if i > 0:
+            await pipes[i - 1].settled()
         return io.exit_code
 
     async def reaped(i: int, process: ProcessHandle) -> int:

@@ -32,8 +32,6 @@ import { ENV_CONTEXT } from './env.ts'
 
 const logger = getLogger('mirage.cli.credentials')
 
-type Env = Record<string, string | undefined>
-
 export const LOGIN_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 const REFRESH_MARGIN_SECONDS = 60
 
@@ -71,12 +69,12 @@ function writeOwnerOnly(path: string, text: string): void {
 }
 
 /** Where a context is kept: one file each, so changing one never touches another. */
-function contextPath(name: string, env: Env): string {
+function contextPath(name: string, env: NodeJS.ProcessEnv): string {
   return join(mirageHome(env), CONTEXTS_DIR, `${checkName(name)}.json`)
 }
 
 /** Where a context's login is kept. */
-export function loginPath(name: string, env: Env = process.env): string {
+export function loginPath(name: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(mirageHome(env), LOGINS_DIR, `${checkName(name)}.json`)
 }
 
@@ -91,7 +89,7 @@ export function checkName(name: string): string {
 }
 
 /** Read a context; `local` is there even with no file; null when there is none. */
-export function readContext(name: string, env: Env = process.env): Context | null {
+export function readContext(name: string, env: NodeJS.ProcessEnv = process.env): Context | null {
   const path = contextPath(name, env)
   if (!existsSync(path)) return name === LOCAL ? emptyContext() : null
   let raw: unknown
@@ -112,18 +110,22 @@ export function readContext(name: string, env: Env = process.env): Context | nul
 }
 
 /** Store a context whole, readable by this user only. */
-export function writeContext(name: string, context: Context, env: Env = process.env): void {
+export function writeContext(
+  name: string,
+  context: Context,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
   writeOwnerOnly(contextPath(name, env), JSON.stringify(context, null, 2) + '\n')
 }
 
 /** Forget a context and its login. */
-export function removeContext(name: string, env: Env = process.env): void {
+export function removeContext(name: string, env: NodeJS.ProcessEnv = process.env): void {
   rmSync(contextPath(name, env), { force: true })
   rmSync(loginPath(name, env), { force: true })
 }
 
 /** Every context, `local` among them, sorted. */
-export function contextNames(env: Env = process.env): string[] {
+export function contextNames(env: NodeJS.ProcessEnv = process.env): string[] {
   const folder = join(mirageHome(env), CONTEXTS_DIR)
   const found = new Set([LOCAL])
   if (existsSync(folder)) {
@@ -136,14 +138,14 @@ export function contextNames(env: Env = process.env): string[] {
 }
 
 /** The saved current context, `local` when none is saved. */
-export function readCurrent(env: Env = process.env): string {
+export function readCurrent(env: NodeJS.ProcessEnv = process.env): string {
   const path = join(mirageHome(env), CURRENT_FILE)
   const stored = existsSync(path) ? readFileSync(path, 'utf-8').trim() : ''
   return stored !== '' ? stored : LOCAL
 }
 
 /** Make a context the current one. */
-export function writeCurrent(name: string, env: Env = process.env): void {
+export function writeCurrent(name: string, env: NodeJS.ProcessEnv = process.env): void {
   writeOwnerOnly(join(mirageHome(env), CURRENT_FILE), `${name}\n`)
 }
 
@@ -156,7 +158,7 @@ export function loginCommand(url: string, name: string): string {
  * The context this command asks for: `--context` or `$MIRAGE_CONTEXT`,
  * else the current one, else `local`; it may not exist.
  */
-export function chosenName(env: Env = process.env): string {
+export function chosenName(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env[ENV_CONTEXT]
   return fromEnv !== undefined && fromEnv !== '' ? fromEnv : readCurrent(env)
 }
@@ -165,7 +167,7 @@ export function chosenName(env: Env = process.env): string {
  * The context this command uses, as `chosenName` picks it. Throws
  * `ContextError` when there is none by that name.
  */
-export function currentName(env: Env = process.env): string {
+export function currentName(env: NodeJS.ProcessEnv = process.env): string {
   const name = chosenName(env)
   if (readContext(name, env) === null) {
     throw new ContextError(`no context '${name}'; run \`mirage context list\``)
@@ -255,6 +257,17 @@ export async function jsonBody(reply: Response): Promise<Record<string, unknown>
   }
 }
 
+export function issuedTokens(body: Record<string, unknown>): {
+  access: string
+  refresh: string | null
+} {
+  const { access_token: access, refresh_token: refresh } = body
+  if (typeof access !== 'string' || access.trim() === '') {
+    throw new LoginError('the issuer did not return a valid access token')
+  }
+  return { access, refresh: typeof refresh === 'string' && refresh.trim() !== '' ? refresh : null }
+}
+
 /** When a token endpoint's access token ends, or null when it gave no `expires_in`. */
 export function endsAt(body: Record<string, unknown>, now: number): number | null {
   const expiresIn = body.expires_in
@@ -294,14 +307,13 @@ export async function freshToken(login: Login, path: string = currentLoginPath()
     throw new LoginError(`could not reach the issuer: ${String(error)}`)
   }
   const body = await jsonBody(reply)
-  if (reply.status !== 200 || typeof body.access_token !== 'string') {
+  if (reply.status !== 200) {
     const reason = typeof body.error === 'string' ? body.error : String(reply.status)
     throw new LoginError(`the issuer refused to refresh the login (${reason}); ${again}`)
   }
-  login.access_token = body.access_token
-  if (typeof body.refresh_token === 'string' && body.refresh_token !== '') {
-    login.refresh_token = body.refresh_token
-  }
+  const { access, refresh } = issuedTokens(body)
+  login.access_token = access
+  if (refresh !== null) login.refresh_token = refresh
   login.expires_at = endsAt(body, now)
   writeLogin(login, path)
   return login.access_token

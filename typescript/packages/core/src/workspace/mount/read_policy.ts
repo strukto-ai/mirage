@@ -43,6 +43,17 @@ export function coerceReadPolicy(value: unknown): ReadPolicy {
   return lowered as ReadPolicy
 }
 
+/** A direct mount and a saved spec accept the same bounds. */
+function coerceReadTtl(value: unknown, context = ''): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new Error(`${context}ttl must be whole seconds, got ${JSON.stringify(value)}`)
+  }
+  if (value < 1) {
+    throw new Error(`${context}ttl must be at least 1 second, got ${String(value)}`)
+  }
+  return value
+}
+
 /**
  * Coerce a declared read policy and bound into a ReadSpec.
  *
@@ -63,18 +74,7 @@ export function resolveReadSpec(policy: unknown, ttl: unknown): ReadSpec {
   // Policy first, bound second; the Python twin matches, or one document
   // wrong in both ways yields two different refusals across the hosts.
   const resolved = coerceReadPolicy(policy)
-  const bound = ttl ?? DEFAULT_READ_TTL
-  // A non-positive bound is not a very short one: the store marks such an
-  // entry expired the moment it is written (redis EXPIRE <= 0 deletes the
-  // key outright), so the mount silently caches nothing. Refusing it is
-  // the other half of the rule that refuses `bounded` with no bound.
-  if (typeof bound !== 'number' || !Number.isInteger(bound)) {
-    throw new Error(`ttl must be whole seconds, got ${JSON.stringify(ttl)}`)
-  }
-  if (bound < 1) {
-    throw new Error(`ttl must be at least 1 second, got ${String(bound)}`)
-  }
-  return { policy: resolved, ttl: bound }
+  return { policy: resolved, ttl: coerceReadTtl(ttl ?? DEFAULT_READ_TTL) }
 }
 
 /**
@@ -114,16 +114,7 @@ export function checkReadCapability(
   // every write and keeps nothing: RAM marks the entry expired as it is
   // written and redis deletes the key outright, so the mount silently
   // caches nothing at all.
-  if (!Number.isInteger(spec.ttl)) {
-    throw new Error(
-      `mount '${prefix}': read: ttl must be whole seconds, got ${JSON.stringify(spec.ttl)}`,
-    )
-  }
-  if (spec.ttl < 1) {
-    throw new Error(
-      `mount '${prefix}': read: ttl must be at least 1 second, got ${String(spec.ttl)}`,
-    )
-  }
+  coerceReadTtl(spec.ttl, `mount '${prefix}': read: `)
   if (policy === ReadPolicy.PINNED) {
     throw new Error(
       `mount '${prefix}': read: pinned needs a version layer to pin to, and ` +

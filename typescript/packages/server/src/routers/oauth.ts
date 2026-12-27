@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RouteApp } from '../routes.ts'
+import type { RouteApp, RouteRequest, RouteReply } from '../routes.ts'
 import { PROTECTED_RESOURCE_PATH, type AuthConfig } from '../auth/config.ts'
 import { errorResponse, HttpError } from '../errors.ts'
 
@@ -22,22 +22,19 @@ import { errorResponse, HttpError } from '../errors.ts'
  * signs in as. A server that publishes no login answers 404, so the CLI
  * knows it needs none.
  */
-export function router(
-  app: RouteApp,
-  deps: {
-    auth: AuthConfig
-  },
-): void {
-  app.get(PROTECTED_RESOURCE_PATH, (req, reply) => {
-    const jwt = deps.auth.jwt
-    if (jwt?.loginClientId === undefined || jwt.issuer === undefined) {
-      return errorResponse(reply, new HttpError('not_found', 'this server publishes no login'))
-    }
-    return {
-      resource: `${req.protocol}://${req.host}`,
-      authorization_servers: [jwt.issuer],
-      bearer_methods_supported: ['header'],
-      client_id: jwt.loginClientId,
-    }
-  })
+function protectedResource(auth: AuthConfig, req: RouteRequest, reply: RouteReply) {
+  const jwt = auth.jwt
+  if (jwt?.loginClientId === undefined || jwt.issuer === undefined) {
+    return errorResponse(reply, new HttpError('not_found', 'this server publishes no login'))
+  }
+  return {
+    resource: `${req.protocol}://${req.host}`,
+    authorization_servers: [jwt.issuer],
+    bearer_methods_supported: ['header'],
+    client_id: jwt.loginClientId,
+  }
+}
+
+export function router(app: RouteApp, deps: { auth: AuthConfig }): void {
+  app.get(PROTECTED_RESOURCE_PATH, protectedResource.bind(undefined, deps.auth))
 }

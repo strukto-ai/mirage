@@ -1704,64 +1704,71 @@ class _Lines:
         return format_records(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class RenderOpts:
+    flags: LsFlags
+    lines: _Lines
+    quote: Quote | None
+    identity: Identity | None
+    align: bool
+
+
 def _render_group(
-    results: list[str],
     entries: list[FileStat],
+    render: RenderOpts,
+    results: list[str],
     *,
-    layout: LsFormat,
-    human: bool,
-    indicator: LsIndicator,
-    identity: Identity | None,
-    columns: formatting.LsColumns,
-    quote: Quote | None,
-    align: bool,
-    width: int | None,
-    tabsize: int,
     hrefs: list[str] | None = None,
     targets: list[FileStat | None] | None = None,
-    out: _Lines | None = None,
 ) -> None:
-    long = layout is LsFormat.VERBOSE
-    names = _decorated_names(entries, hrefs, long, quote, align)
+    flags = render.flags
+    long = flags.layout is LsFormat.VERBOSE
+    names = _decorated_names(entries, hrefs, long, render.quote, render.align)
     if long:
         marked = long_names(
-            entries, names, indicator, targets or [None] * len(entries)
+            entries, names, flags.indicator, targets or [None] * len(entries)
         )
         first = len(results)
         results.extend(
             formatting.format_ls_long(
                 entries,
-                human=human,
-                identity=identity,
-                columns=columns,
+                human=flags.human,
+                identity=render.identity,
+                columns=flags.columns,
                 names=marked,
             )
         )
-        if out is not None and out.dired:
+        if render.lines.dired:
             for i, entry in enumerate(entries):
                 column = (
                     marked[i]
                     if marked is not None
                     else formatting.ls_name(entry)
                 )
-                name = entry.name if quote is None else quote(entry.name)
+                name = (
+                    entry.name
+                    if render.quote is None
+                    else render.quote(entry.name)
+                )
                 start = len(encode_text(results[first + i])) - len(
                     encode_text(column)
                 )
                 skipped = len(encode_text(column[: column.find(name)]))
-                out.extents[first + i] = (
+                render.lines.extents[first + i] = (
                     start + skipped,
                     len(encode_text(name)),
                 )
     else:
         rows = format_simple(
             entries,
-            indicator=indicator,
-            columns=columns,
+            indicator=flags.indicator,
+            columns=flags.columns,
             names=names,
-            human=human,
+            human=flags.human,
         )
-        results.extend(laid_out(rows, layout, width, tabsize))
+        results.extend(
+            laid_out(rows, flags.layout, flags.width, flags.tabsize)
+        )
 
 
 def _spoken(line: str, program: str) -> str:
@@ -1834,20 +1841,13 @@ async def ls(
     lines = _Lines(
         flags.zero, flags.dired and long and not flags.hyperlink, flags.quoting
     )
-    render = functools.partial(
-        _render_group,
-        results,
-        out=lines,
-        layout=flags.layout,
-        human=flags.human,
-        indicator=flags.indicator,
-        identity=identity,
-        columns=flags.columns,
+    render = RenderOpts(
+        flags=flags,
+        lines=lines,
         quote=quote,
+        identity=identity,
         align=flags.quoting in _ALIGNED_STYLES
         and flags.layout in _ALIGNED_LAYOUTS,
-        width=flags.width,
-        tabsize=flags.tabsize,
     )
 
     if flags.list_dir:
@@ -1883,8 +1883,10 @@ async def ls(
             )
             rows = [rows[i] for i in order]
             row_hrefs = [row_hrefs[i] for i in order]
-        render(
+        _render_group(
             rows,
+            render,
+            results,
             hrefs=(
                 [_canonical(links, p) for p in row_hrefs]
                 if flags.hyperlink
@@ -2099,8 +2101,10 @@ async def ls(
         headed = flags.recursive or len(paths) > 1
         rows = [o.row for o in operands if o.row is not None]
         row_paths = [o.path.virtual for o in operands if o.row is not None]
-        render(
+        _render_group(
             rows,
+            render,
+            results,
             hrefs=(
                 [_canonical(links, p) for p in row_paths]
                 if flags.hyperlink
@@ -2148,8 +2152,10 @@ async def ls(
                     if flags.hyperlink or target_links is not None
                     else []
                 )
-                render(
+                _render_group(
                     entries,
+                    render,
+                    results,
                     hrefs=(
                         [_canonical(links, p) for p in entry_paths]
                         if flags.hyperlink

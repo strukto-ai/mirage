@@ -37,8 +37,9 @@ print(await result.stdout_str())
 await ws.close()
 ```
 
-`default_trace_limit` sets how many traces a listing shows, and
-`default_from_timestamp` lists only traces from an ISO 8601 time on.
+By default, Mirage connects to `https://cloud.langfuse.com` and lists up to
+100 traces. Set `default_trace_limit` to a whole number to change the limit.
+Set `default_from_timestamp` to include only traces from that ISO 8601 time onward.
 
 ### Fields
 

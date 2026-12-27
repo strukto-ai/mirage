@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE, SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
-import { CAPACITY, BytePipe, SEALED } from './pipe.ts'
+import { CAPACITY, BytePipe, writesTo } from './pipe.ts'
+import { runFirst } from './yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
 
 describe('BytePipe', () => {
@@ -163,3 +164,90 @@ it('refuses a write nobody reads any more in a relay', async () => {
   await expect(pipe.write(new Uint8Array([66]))).rejects.toThrow(PipeClosed)
   expect(pipe.closedReader).toBe(true)
 })
+
+function shellPipe(): BytePipe {
+  return new BytePipe(CAPACITY, false, null, true)
+}
+
+it('closes a pipe down the line early only behind a stage that waits', async () => {
+  // A program starts ahead of a loop with a line left to read, whose own
+  // reader is gone: what the loop writes for that line is still in time.
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const [read, written] = [shellPipe(), shellPipe()]
+    read.feeds = written
+    await read.write(new Uint8Array([1]))
+    written.release()
+    await read.readersFirst()
+    expect(written.closedReader).toBe(false)
+    const loop = read.stream()
+    await loop.next()
+    const more = loop.next()
+    await read.readersFirst()
+    expect(written.closedReader).toBe(true)
+    read.end()
+    expect((await more).done).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// Mirrors python's test_a_reader_that_leaves_is_told_once_to_each_pipe_upstream.
+it('tells each pipe upstream once that a reader left', () => {
+  // Nested pipelines share the pipes that feed them: following every way
+  // through these would take 2**40 steps.
+  let pipe = shellPipe()
+  for (let level = 0; level < 40; level++) {
+    const fed = shellPipe()
+    fed.feeders.push(pipe, pipe)
+    pipe = fed
+  }
+  expect(pipe.runsOn()).toBe(true)
+  pipe.closeReader()
+})
+
+// Mirrors python's test_a_command_goes_on_past_its_reader_unless_its_input_waits.
+it('lets a command go on past its reader unless its input waits', () => {
+  const [feed, passedOn, out] = [shellPipe(), shellPipe(), shellPipe()]
+  out.feeders.push(feed)
+  expect(out.runsOn()).toBe(true)
+  feed.beginWriter(false)
+  expect(out.runsOn()).toBe(false)
+  feed.endWriter(false)
+  feed.beginWriter(true, passedOn)
+  expect(out.runsOn()).toBe(true)
+  passedOn.beginWriter(false)
+  expect(out.runsOn()).toBe(false)
+  feed.endWriter(true, passedOn)
+  expect(out.runsOn()).toBe(true)
+  feed.fedUnsteadily = true
+  expect(out.runsOn()).toBe(false)
+})
+
+// Mirrors python's test_a_reader_that_writes_for_nobody_frees_a_job_up_the_line.
+it('frees a job up the line once a reader writes for nobody', async () => {
+  // The stage between them waits already, so nothing else wakes the job's
+  // shell when a command that lost its reader takes over at its pipe.
+  const [job, passedOn, out] = [shellPipe(), shellPipe(), shellPipe()]
+  passedOn.feeders.push(job)
+  passedOn.shared = true
+  for (let n = 0; n < 2; n++) {
+    job.beginWriter(true)
+    job.endWriter(true)
+  }
+  const reading = writesTo(passedOn, () => job.stream().next())
+  let freed = false
+  const waiting = job.readerGone().then(() => {
+    freed = true
+  })
+  out.closeReader()
+  await runFirst()
+  await runFirst()
+  expect(freed).toBe(false)
+  await writesTo(out, async () => {
+    passedOn.noteReader()
+    await waiting
+  })
+  job.end()
+  expect((await reading).done).toBe(true)
+}, 5000)

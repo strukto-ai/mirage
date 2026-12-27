@@ -15,7 +15,6 @@
 from typing import Any
 
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get, slack_post, upload_bytes
 
 
 async def reply_to_thread(
@@ -44,7 +43,7 @@ async def reply_to_thread(
     }
     if broadcast:
         body["reply_broadcast"] = True
-    return await slack_post(client, "chat.postMessage", body)
+    return await client.transport.call("chat.postMessage", body=body)
 
 
 async def upload_file(
@@ -71,12 +70,11 @@ async def upload_file(
     Returns:
         dict: the ``files.completeUploadExternal`` response.
     """
-    ticket = await slack_get(
-        client,
+    ticket = await client.transport.call(
         "files.getUploadURLExternal",
         {"filename": filename, "length": len(data)},
     )
-    await upload_bytes(client, str(ticket["upload_url"]), data)
+    await client.transport.upload_bytes(str(ticket["upload_url"]), data)
     body: dict[str, Any] = {
         "files": [{"id": ticket["file_id"], "title": filename}],
         "channel_id": channel_id,
@@ -85,4 +83,6 @@ async def upload_file(
         body["initial_comment"] = initial_comment
     if thread_ts:
         body["thread_ts"] = thread_ts
-    return await slack_post(client, "files.completeUploadExternal", body)
+    return await client.transport.call(
+        "files.completeUploadExternal", body=body
+    )

@@ -40,6 +40,7 @@ from mirage.types import (
     LsTimeKind,
 )
 from mirage.utils.clock import system_now
+from mirage.utils.dates import parse_iso
 from mirage.utils.stat_view import (
     ALL_MODE_BITS,
     BLOCK_UNIT,
@@ -220,12 +221,9 @@ def _parse_when(modified: str | None) -> datetime | None:
     if not modified:
         return None
     try:
-        when = datetime.fromisoformat(modified)
+        return parse_iso(modified)
     except (ValueError, TypeError):
         return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return when
 
 
 def _on_clock(when: datetime, zone: tzinfo | None) -> datetime:

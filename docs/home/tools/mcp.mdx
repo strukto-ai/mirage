@@ -75,8 +75,11 @@ tools:
 
 `everything echo --message hello` then prints `Echo: hello`.
 
-- `command` is the program, found on the machine's `PATH`, and `args`
-  its arguments, each passed as one word.
+- `command` is a program on the machine's `PATH` or a path to the program.
+  If its name starts with `-`, use a path such as `./-server` so the
+  shell's `exec` cannot read it as an option. Each entry in `args` is one
+  literal argument, even if it contains spaces or quotes. Neither the
+  program name nor its arguments can contain a NUL byte.
 - `machine` names an entry under `machines:`. The server never runs on
   the host.
 - Mirage runs the command once to list the server's tools, and again on

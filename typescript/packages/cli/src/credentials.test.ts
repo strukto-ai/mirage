@@ -116,6 +116,21 @@ describe('the stored login', () => {
     expect(stored?.expires_at).toBeGreaterThan(Date.now() / 1000 + 86000)
   })
 
+  it.each([null, 123, '', '  '])(
+    'preserves the stored login on invalid refresh %j',
+    async (access) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json({ access_token: access, refresh_token: 'new' }),
+      )
+      const ended = login({ expires_at: Date.now() / 1000 - 1 })
+      writeLogin(ended, path)
+      await expect(freshToken(ended, path)).rejects.toThrow(LoginError)
+      expect(ended.access_token).toBe('old')
+      expect(ended.refresh_token).toBe('r1')
+      expect(readLogin(path)).toEqual(ended)
+    },
+  )
+
   it('asks to log in when the issuer refuses the refresh', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({ error: 'invalid_grant' }, { status: 400 }),

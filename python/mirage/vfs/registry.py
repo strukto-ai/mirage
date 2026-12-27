@@ -16,6 +16,7 @@ import importlib.metadata
 import inspect
 import logging
 from collections.abc import Mapping
+from functools import cache
 from typing import Any, NamedTuple, cast
 
 from pydantic import ValidationError
@@ -27,8 +28,6 @@ from mirage.vfs.base import VFS
 from mirage.vfs.errors import VFSConfigError
 
 logger = logging.getLogger(__name__)
-
-ENTRY_POINT_GROUP = "mirage.vfs"
 
 
 class VFSEntry(NamedTuple):
@@ -90,14 +89,6 @@ REGISTRY: dict[str, VFSEntry] = {
         "mirage.vfs.hf_datasets:HfDatasetsVFS",
         "mirage.vfs.hf_datasets:HfDatasetsConfig",
     ),
-    "hf_models": VFSEntry(
-        "mirage.vfs.hf_models:HfModelsVFS",
-        "mirage.vfs.hf_models:HfModelsConfig",
-    ),
-    "hf_spaces": VFSEntry(
-        "mirage.vfs.hf_spaces:HfSpacesVFS",
-        "mirage.vfs.hf_spaces:HfSpacesConfig",
-    ),
     "onedrive": VFSEntry(
         "mirage.vfs.onedrive:OneDriveVFS", "mirage.vfs.onedrive:OneDriveConfig"
     ),
@@ -118,9 +109,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "wandb": VFSEntry(
         "mirage.vfs.wandb:WandbVFS", "mirage.vfs.wandb:WandbConfig"
     ),
-    "linear": VFSEntry(
-        "mirage.vfs.linear:LinearVFS", "mirage.vfs.linear:LinearConfig"
-    ),
     "gdrive": VFSEntry(
         "mirage.vfs.gdrive:GoogleDriveVFS",
         "mirage.vfs.gdrive:GoogleDriveConfig",
@@ -133,9 +121,6 @@ REGISTRY: dict[str, VFSEntry] = {
     ),
     "gmail": VFSEntry(
         "mirage.vfs.gmail:GmailVFS", "mirage.vfs.gmail:GmailConfig"
-    ),
-    "trello": VFSEntry(
-        "mirage.vfs.trello:TrelloVFS", "mirage.vfs.trello:TrelloConfig"
     ),
     "airtable": VFSEntry(
         "mirage.vfs.airtable:AirtableVFS", "mirage.vfs.airtable:AirtableConfig"
@@ -179,7 +164,6 @@ REGISTRY: dict[str, VFSEntry] = {
 }
 
 _CUSTOM: dict[str, VFSEntry] = {}
-_entry_points_loaded = False
 
 
 def register_vfs(
@@ -208,7 +192,8 @@ def register_vfs(
     _CUSTOM[name] = VFSEntry(vfs, config)
 
 
-def _load_entry_point_vfs() -> None:
+@cache
+def _load_entry_point_vfs() -> dict[str, VFSEntry]:
     """Discover VFS classes installed packages expose via entry points.
 
     Any package can ship a VFS by declaring, in its own
@@ -221,21 +206,18 @@ def _load_entry_point_vfs() -> None:
     class is picked up from its ``CONFIG_CLS`` attribute when present.
     Builtin and explicitly registered names win over entry points.
     """
-    global _entry_points_loaded
-    if _entry_points_loaded:
-        return
-    _entry_points_loaded = True
-    for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
-        if ep.name in REGISTRY or ep.name in _CUSTOM:
+    installed: dict[str, VFSEntry] = {}
+    for ep in importlib.metadata.entry_points(group="mirage.vfs"):
+        if ep.name in REGISTRY or ep.name in _CUSTOM or ep.name in installed:
             logger.debug("entry point %r shadowed by existing VFS", ep.name)
             continue
-        _CUSTOM[ep.name] = VFSEntry(ep.value, None)
+        installed[ep.name] = VFSEntry(ep.value, None)
+    return installed
 
 
 def known_vfs_names() -> list[str]:
     """All constructible registry names (builtin, registered, installed)."""
-    _load_entry_point_vfs()
-    return sorted({*REGISTRY, *_CUSTOM})
+    return sorted({*REGISTRY, *_CUSTOM, *_load_entry_point_vfs()})
 
 
 def resolve_class(ref: str | type) -> type:
@@ -272,8 +254,7 @@ def resolve_entry(name: str) -> VFSEntry | None:
         return entry
     if ":" in name:
         return VFSEntry(name, None)
-    _load_entry_point_vfs()
-    return _CUSTOM.get(name)
+    return _load_entry_point_vfs().get(name)
 
 
 def _vfs_defect(built: VFS) -> str | None:

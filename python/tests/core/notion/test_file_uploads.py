@@ -58,7 +58,7 @@ async def test_a_rate_limited_part_goes_out_again_unchanged(name, on_wire):
         )
         async with NotionClient(config) as client:
             result = await send_file_part(
-                client, "up-1", name, "text/plain", b"x\x00y", 3
+                client.transport, "up-1", name, "text/plain", b"x\x00y", 3
             )
 
     assert result == {"id": "up-1"}

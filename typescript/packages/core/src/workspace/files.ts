@@ -17,7 +17,7 @@ import { WriteBatch } from '../cache/write_batch.ts'
 import { type ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
-import { finishRecord, OpTimer, record } from '../observe/context.ts'
+import { finishRecord, freshRecorder, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { asyncContextIsolatesTasks, callersOwn, serving } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
@@ -74,13 +74,42 @@ export interface FilesOptions {
   writeOut?: ((stage: Stage, caller: Caller) => Promise<void>) | null
 }
 
-// TypeScript has no package-private: the class assigns these from its static
-// block, where its private members are in reach, and `readerOf`, `operandsOf`,
-// `pathMode` and `withCaller` are the doors through them.
-let readerOfFiles: (files: Files) => NamespaceReader
-let pathModeOfFiles: (files: Files, path: string, follow: boolean) => Promise<MountMode | null>
-let operandsOfFiles: (files: Files) => FollowOperands | null
-let callerFilesOf: (files: Files, changes: Partial<Caller>) => Files
+// Initialized by the Files static block so the namespace and the trusted
+// caller stay private to the facade.
+/**
+ * The namespace as the session a command's files run as sees it, for the
+ * helpers that walk it (`NamespaceReader`); outside a workspace, no link and
+ * no mount.
+ *
+ * The dispatcher's reader, never one of the facade's own: the link and mount
+ * tables are the namespace's, and the reader filters every answer by the rule
+ * the dispatcher refuses a call by. Mirrors Python's `reader_of`.
+ */
+export let readerOf: (files: Files) => NamespaceReader
+
+/**
+ * The mode a write at `path` meets, for the session `files` runs as
+ * (`effectivePathMode`): asked under the binding its ops run under, so a
+ * default session's profile counts, at the path a link leads to, where the
+ * write lands, unless `follow` is off. Null where no mount owns it. Mirrors
+ * Python's `path_mode`.
+ */
+export let pathMode: (files: Files, path: string, follow?: boolean) => Promise<MountMode | null>
+
+/**
+ * The line's operand resolution a command's globs give their matches, which a
+ * command's files carry; null outside a line. Mirrors Python's `operands_of`.
+ */
+export let operandsOf: (files: Files) => FollowOperands | null
+
+/**
+ * The same files with `changes` said of every op's caller: a file tool's call,
+ * a dry run's trace or a policy method's deciding mark. Never a handler's: the
+ * dispatcher trusts the caller, so one that dropped its rule gate would read
+ * past a path rule scoped to its command. Python's task context carries the
+ * caller instead.
+ */
+export let withCaller: (files: Files, changes: Partial<Caller>) => Files
 
 // The op's byte count for recording: the result first, else the input
 // (write payloads travel as the first positional argument). Mirrors
@@ -154,8 +183,8 @@ async function* recorded(
  */
 export class Files {
   static {
-    readerOfFiles = (files) => files.reader()
-    pathModeOfFiles = (files, path, follow) => {
+    readerOf = (files) => files.reader()
+    pathMode = (files, path, follow = true) => {
       const mode = (bound: SessionAccess | null): Promise<MountMode | null> => {
         const reader = files.reader()
         const virtual = follow ? reader.follow(path) : reader.followParent(path)
@@ -167,8 +196,8 @@ export class Files {
       }
       return files.bind === null ? mode(null) : files.bind(files.sessionId, mode)
     }
-    operandsOfFiles = (files) => files.follow
-    callerFilesOf = (files, changes) => files.forCaller(changes)
+    operandsOf = (files) => files.follow
+    withCaller = (files, changes) => files.forCaller(changes)
   }
 
   private readonly dispatchFn: CallerDispatchFn
@@ -414,9 +443,7 @@ export class Files {
     // Only a line this workspace runs is joined: another workspace's line
     // would take this workspace's records.
     const own: Recorder | null =
-      !isolated || outer.recording?.opLog === this.recorded
-        ? null
-        : { records: [], mountId: null, opLog: null, clock: this.clock }
+      !isolated || outer.recording?.opLog === this.recorded ? null : freshRecorder(null, this.clock)
     // The op's own list gathers every record made below it; a command the
     // op runs in on that line (a handler reaching `ws.vfs`) is charged them
     // once the op ends.
@@ -935,47 +962,4 @@ export class WorkspaceFiles extends Files {
   get cacheBytes(): number {
     return this.recorded.cacheBytes
   }
-}
-
-/**
- * The namespace as the session a command's files run as sees it, for the
- * helpers that walk it (`NamespaceReader`); outside a workspace, no link and
- * no mount.
- *
- * The dispatcher's reader, never one of the facade's own: the link and mount
- * tables are the namespace's, and the reader filters every answer by the rule
- * the dispatcher refuses a call by. Mirrors Python's `reader_of`.
- */
-export function readerOf(files: Files): NamespaceReader {
-  return readerOfFiles(files)
-}
-
-/**
- * The mode a write at `path` meets, for the session `files` runs as
- * (`effectivePathMode`): asked under the binding its ops run under, so a
- * default session's profile counts, at the path a link leads to, where the
- * write lands, unless `follow` is off. Null where no mount owns it. Mirrors
- * Python's `path_mode`.
- */
-export function pathMode(files: Files, path: string, follow = true): Promise<MountMode | null> {
-  return pathModeOfFiles(files, path, follow)
-}
-
-/**
- * The line's operand resolution a command's globs give their matches, which a
- * command's files carry; null outside a line. Mirrors Python's `operands_of`.
- */
-export function operandsOf(files: Files): FollowOperands | null {
-  return operandsOfFiles(files)
-}
-
-/**
- * The same files with `changes` said of every op's caller: a file tool's call,
- * a dry run's trace or a policy method's deciding mark. Never a handler's: the
- * dispatcher trusts the caller, so one that dropped its rule gate would read
- * past a path rule scoped to its command. Python's task context carries the
- * caller instead.
- */
-export function withCaller(files: Files, changes: Partial<Caller>): Files {
-  return callerFilesOf(files, changes)
 }

@@ -17,18 +17,15 @@ import { HttpLinearTransport } from '../../../src/core/linear/graphql.ts'
 import { LinearConfig } from '../../../src/core/linear/config.ts'
 import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
-export const KEY = 'lin_api_unit'
+const KEY = 'lin_api_unit'
 const FIXTURE = 'unit'
 export const GRAPHQL = '/graphql'
-// The unit world's directories, under a mount's root.
-export const ENG = 'teams/ENG__Engineering__TEAM1'
-export const ISSUE_DIR = `${ENG}/issues/ENG-1__ISSUE1`
 // The operation a GraphQL document names, as the fake routes it.
 const OPERATION = /(?:query|mutation)\s+(\w+)/
 
 type Row = Record<string, JsonValue>
 
-export interface ScopeOptions {
+interface ScopeOptions {
   teamIds?: readonly string[]
 }
 
@@ -41,12 +38,7 @@ export interface ScopeOptions {
  * member Alice (USER1), project Mount (PROJ1), cycle Cycle 1 (CYC1), document
  * Spec (DOC1), and issues ENG-1 (ISSUE1: Alice's, labelled bug, in Mount and
  * Cycle 1, one comment CMT1) and ENG-2 (ISSUE2, labelled chore and bug);
- * Finance (TEAM2, FIN) with member Eve (U9) and issue FIN-9 (ISSUE9). The
- * search world (search.json): Engineering (T1) with ENG-1 "Fix the login
- * page" (Todo), ENG-2 "Write release notes" (Blocked), ENG-3 "Docs" (a link in
- * its description) and documents Search plan (D1) and Runbook (D2). The
- * events world (events.json): Engineering (t1) with ENG-9 (i9), and
- * Operations (t2), where i1 now sits as OPS-3.
+ * Finance (TEAM2, FIN) with member Eve (U9) and issue FIN-9 (ISSUE9).
  */
 export class LinearAccount {
   readonly run: Run
@@ -61,7 +53,7 @@ export class LinearAccount {
     await this.run.recordRequests()
   }
 
-  /** A mount config on the workspace. */
+  /** A CLI config on the workspace. */
   config(options: ScopeOptions = {}): LinearConfig {
     return LinearConfig.parse({
       apiKey: KEY,

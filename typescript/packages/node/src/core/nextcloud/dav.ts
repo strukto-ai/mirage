@@ -2,7 +2,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { NextcloudClient } from './client.ts'
 import { auth } from './search/client.ts'
-import { records, successfulStatus } from './search/response.ts'
+import { successfulProperties } from './search/xml.ts'
 import type { XmlElement } from './search/types.ts'
 import { nextcloudKey } from './util.ts'
 
@@ -52,13 +52,8 @@ export async function davRequest(
  * such group holds it. Mirrors Python's `answered`.
  */
 export function answered(tree: XmlElement, name: string): string | null {
-  const groups = records(tree.multistatus)
-    .flatMap((multistatus) => records(multistatus.response))
-    .flatMap((answer) => records(answer.propstat))
-  for (const propstat of groups) {
-    const prop = records(propstat.prop)[0]
-    const status = typeof propstat.status === 'string' ? propstat.status : ''
-    if (prop === undefined || !(name in prop) || !successfulStatus(status)) continue
+  for (const prop of successfulProperties(tree)) {
+    if (!(name in prop)) continue
     const value = prop[name]
     return typeof value === 'string' ? value.trim() : ''
   }

@@ -266,6 +266,31 @@ async def test_inline_headers_reach_the_request(
 
 
 @pytest.mark.asyncio
+async def test_version_precedes_inline_headers_for_one_request(
+    notion_workspace, notion_client
+):
+    await notion_workspace.run.record_requests("Notion-Version")
+    await api(
+        notion_client,
+        [],
+        ["v1/users/me", "notion-version:2022-06-28"],
+        Context(),
+    )
+    await api(
+        notion_client,
+        [],
+        ["v1/users/me", "Notion-Version:2025-09-03"],
+        Context(flags={"notion_version": "2022-06-28"}),
+    )
+    await api(notion_client, [], ["v1/users/me"], Context())
+    assert await notion_workspace.run.headers("GET", USERS_ME) == [
+        {"notion-version": "2025-09-03"},
+        {"notion-version": "2022-06-28"},
+        {"notion-version": "2025-09-03"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_no_inline_header_sends_none(notion_workspace, notion_client):
     await notion_workspace.run.record_requests("X-Foo")
     await api(notion_client, [], ["v1/users/me"], Context())

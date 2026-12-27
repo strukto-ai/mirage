@@ -21,10 +21,8 @@ npm install @struktoai/mirage-node
 ```ts
 import { MountMode, SlackVFS, Workspace } from '@struktoai/mirage-node'
 
-const slack = new SlackVFS({
-  token: process.env.SLACK_BOT_TOKEN!,
-  searchToken: process.env.SLACK_USER_TOKEN!,
-})
+const auth = { type: 'token', token: process.env.SLACK_BOT_TOKEN! } as const
+const slack = new SlackVFS({ auth })
 const ws = new Workspace({ '/slack': slack }, { mode: MountMode.READ })
 
 const result = await ws.shell('ls /slack/channels && grep -rlw refund /slack/channels')
@@ -32,7 +30,8 @@ console.log(result.stdoutText)
 await ws.close()
 ```
 
-`searchToken` is optional: without it, `grep` reads the files. `startTime` and
+With only a bot token, `grep` reads the files. `searchToken` is optional.
+`startTime` and
 `endTime` bound the mount to a time range.
 
 ### Fields

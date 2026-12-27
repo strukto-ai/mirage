@@ -17,8 +17,16 @@ import License from '/snippets/cli/license/linear.mdx'
 Mirage implements a subset of [schpet/linear-cli v3.1.0](https://github.com/schpet/linear-cli/tree/02571d34be662e5487204841fb80bf23ed79b4f0).
 Run `linear issue --help` to see the available commands.
 
-Create an API key in [Linear setup](/home/setup/linear), then register it on an
-existing `ws`.
+## Connect Linear
+
+In Linear, open **Settings** → **Account** → **Security & Access** and create
+a personal API key. Grant **Read** to browse issues. To create or edit issues,
+grant the relevant create permissions or **Write**. You can limit the key to
+specific teams.
+
+Copy the key when Linear shows it and set `LINEAR_API_KEY` in the host
+environment. You can also use a [managed connection](/home/configuration/workspace#managed-connections)
+and set `team_ids` in the tool config to limit its scope.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">

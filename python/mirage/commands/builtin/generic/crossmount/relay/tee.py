@@ -18,10 +18,10 @@ from collections.abc import AsyncIterator, Callable
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
-    transfer_primitives,
+    relay_write,
+    stat_op,
 )
 from mirage.commands.builtin.generic.tee import tee_generic
-from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.spec.types import FlagValue
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource
@@ -59,16 +59,15 @@ async def run_tee(
     async def append_bytes(path: PathSpec, data: ByteSource) -> None:
         await dispatch("append", path, data=data)
 
-    p = functools.partial
     out, io = await tee_generic(
         flat_scopes(scopes),
         [],
         read_stream=read_stream,
-        write_bytes=transfer_primitives(dispatch)["write"],
+        write_bytes=functools.partial(relay_write, dispatch),
         append_bytes=append_bytes,
         stdin=stdin,
         flags=flag_kwargs,
-        stat=p(dispatched_call, dispatch, "stat"),
+        stat=stat_op(dispatch),
         output_key=storage_key,
     )
     # Relay writes are keyed by the dispatcher; keyed here they would be

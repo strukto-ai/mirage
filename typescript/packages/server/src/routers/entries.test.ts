@@ -509,6 +509,7 @@ describe('entries router', () => {
       (await call(app, 'GET', `/v1/vfs${query}`)).body.items.map((i) => i.name)
     expect(await names('')).toEqual(['github', 'notes', 'work-gh'])
     expect(await names('?type=github')).toEqual(['github', 'work-gh'])
+    expect(await names('?q=notes&q=GH&type=notion&type=github')).toEqual(['work-gh'])
     expect(await names('?q=GH')).toEqual(['work-gh'])
   })
 

@@ -15,6 +15,8 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
+from mirage.auth.input import resolved_vfs_input
+from mirage.auth.types import Auth
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.fs.read import batch_read as _batch_read
 from mirage.core.discord.fs.read import follow as _follow
@@ -66,8 +68,19 @@ class DiscordVFS(VFS):
 
     reads_ranges: bool = True
 
-    def __init__(self, config: DiscordConfig) -> None:
+    def __init__(
+        self, config: DiscordConfig | None = None, *, auth: Auth | None = None
+    ) -> None:
         super().__init__()
+        if config is None or auth is not None:
+            fields = (
+                config.model_dump(exclude_none=True)
+                if config is not None
+                else {}
+            )
+            config = DiscordConfig.model_validate(
+                resolved_vfs_input("discord", {**fields, "auth": auth})
+            )
         self.config = config
         self.client = DiscordClient(
             self.config,

@@ -32,7 +32,7 @@ import {
 } from './errors.ts'
 import { stageTracked } from './add.ts'
 import { commitSummary } from './diff_output.ts'
-import { readIndex, updateIndex } from './index_file.ts'
+import { readIndex, writeIndex } from './index_file.ts'
 import { takeLock } from './io.ts'
 
 import { record } from './reflog.ts'
@@ -302,7 +302,7 @@ export async function commit(
   if (head.ref !== null && !safeRefName(head.ref)) throw new BrokenHeadError(head.ref)
   if (head.ref !== null) await writeRef(vfs, repo.location.commondir, head.ref, oid)
   else await detachHead(vfs, repo.location.gitdir, oid)
-  if (restaged !== null) await updateIndex(repo, restaged[0], restaged[1])
+  if (restaged !== null) await writeIndex(repo, restaged[0], restaged[1])
   await record(
     vfs,
     repo.location.gitdir,

@@ -23,7 +23,6 @@ from mirage.commands.cli.builtin.linear.comment.update import (
 from mirage.commands.cli.builtin.linear.issue.create import create
 from mirage.commands.cli.builtin.linear.issue.update import update
 from mirage.commands.config import Context
-from mirage.core.linear.normalize import normalize_issue
 from mirage.core.linear.transport import (
     get_issue,
     list_issue_comments,
@@ -44,7 +43,7 @@ async def _written_issue(client, out):
         text
         == f"✓ {action} issue {data['identifier']}: {data['title']}\n{data['url']}\n"
     )
-    return normalize_issue(data)
+    return data
 
 
 @pytest.mark.asyncio
@@ -59,7 +58,7 @@ async def test_create_resolves_team_and_reads_stdin(client):
     )
     data = await _written_issue(client, out)
     assert _io.stderr == b"Creating issue in ENG\n"
-    assert data["team_id"] == "TEAM1"
+    assert data["team"]["id"] == "TEAM1"
     assert data["description"] == "body from stdin"
 
 
@@ -147,7 +146,7 @@ async def test_transition_resolves_state_name(client):
     out, _io = await update(
         client, [], ["ENG-1"], Context(flags={"state": "In Review"})
     )
-    assert (await _written_issue(client, out))["state_id"] == "ST2"
+    assert (await _written_issue(client, out))["state"]["id"] == "ST2"
 
 
 @pytest.mark.asyncio
@@ -163,7 +162,8 @@ async def test_add_label_resolves_label_name(client):
     out, _io = await update(
         client, [], ["ENG-1"], Context(flags={"add_label": "chore"})
     )
-    assert (await _written_issue(client, out))["label_ids"] == ["L1", "L2"]
+    issue = await _written_issue(client, out)
+    assert [label["id"] for label in issue["labels"]["nodes"]] == ["L1", "L2"]
 
 
 @pytest.mark.asyncio
@@ -171,7 +171,7 @@ async def test_set_project_resolves_project_name(client):
     out, _io = await update(
         client, [], ["ENG-2"], Context(flags={"project": "Mount"})
     )
-    assert (await _written_issue(client, out))["project_id"] == "PROJ1"
+    assert (await _written_issue(client, out))["project"]["id"] == "PROJ1"
 
 
 @pytest.mark.asyncio
@@ -255,7 +255,7 @@ async def test_assign_looks_an_email_up(linear_account, client):
         ["ENG-2"],
         Context(flags={"assignee": "alice@example.com"}),
     )
-    assert (await _written_issue(client, out))["assignee_id"] == "USER1"
+    assert (await _written_issue(client, out))["assignee"]["id"] == "USER1"
     with pytest.raises(FileNotFoundError):
         await update(
             client,
@@ -271,8 +271,8 @@ async def test_update_keeps_every_other_label(client):
         client, [], ["ENG-2"], Context(flags={"remove_label": "bug"})
     )
     data = await _written_issue(client, out)
-    assert data["issue_id"] == "ISSUE2"
-    assert data["label_ids"] == ["L2"]
+    assert data["id"] == "ISSUE2"
+    assert [label["id"] for label in data["labels"]["nodes"]] == ["L2"]
 
 
 @pytest.mark.asyncio
@@ -337,11 +337,9 @@ async def test_update_priority_name_and_assignee_and_labels(client):
         ),
     )
     data = await _written_issue(client, out)
-    assert (data["priority"], data["assignee_id"], data["label_ids"]) == (
-        1,
-        "USER1",
-        ["L2"],
-    )
+    assert data["priority"] == 1
+    assert data["assignee"]["id"] == "USER1"
+    assert [label["id"] for label in data["labels"]["nodes"]] == ["L2"]
 
 
 @pytest.mark.asyncio
@@ -359,12 +357,16 @@ async def test_create_sets_the_fields_named(client):
     issue = await _written_issue(
         client, (await create(client, [], [], Context(flags=flags)))[0]
     )
-    assert (issue["assignee_email"], issue["priority"]) == (
+    assert (issue["assignee"]["email"], issue["priority"]) == (
         "alice@example.com",
         2,
     )
-    assert (issue["state_id"], issue["label_names"]) == ("ST2", ["chore"])
-    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-1")
+    assert issue["state"]["id"] == "ST2"
+    assert [label["name"] for label in issue["labels"]["nodes"]] == ["chore"]
+    assert (issue["dueDate"], issue["parent"]["identifier"]) == (
+        "2026-07-08",
+        "ENG-1",
+    )
 
 
 @pytest.mark.asyncio
@@ -377,7 +379,7 @@ async def test_an_assignee_is_a_name_an_email_or_an_id(client, who, assigned):
     issue = await _written_issue(
         client, (await update(client, [], ["ENG-2"], named))[0]
     )
-    assert issue["assignee_id"] == assigned
+    assert issue["assignee"]["id"] == assigned
 
 
 @pytest.mark.asyncio
@@ -386,7 +388,7 @@ async def test_me_is_whoever_holds_the_key(client):
     issue = await _written_issue(
         client, (await update(client, [], ["ENG-2"], mine))[0]
     )
-    assert issue["assignee_id"] == "USER1"
+    assert issue["assignee"]["id"] == "USER1"
 
 
 @pytest.mark.asyncio
@@ -405,7 +407,7 @@ async def test_a_state_is_a_name_an_id_or_a_type(client, state):
     issue = await _written_issue(
         client, (await update(client, [], ["ENG-1"], moved))[0]
     )
-    assert issue["state_id"] == "ST2"
+    assert issue["state"]["id"] == "ST2"
 
 
 @pytest.mark.asyncio
@@ -414,12 +416,15 @@ async def test_update_sets_and_clears_a_due_date(client):
     issue = await _written_issue(
         client, (await update(client, [], ["ENG-1"], dated))[0]
     )
-    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-2")
+    assert (issue["dueDate"], issue["parent"]["identifier"]) == (
+        "2026-07-08",
+        "ENG-2",
+    )
     cleared = Context(flags={"clear_due_date": True, "clear_parent": True})
     issue = await _written_issue(
         client, (await update(client, [], ["ENG-1"], cleared))[0]
     )
-    assert (issue["due_date"], issue["parent_key"]) == (None, None)
+    assert (issue["dueDate"], issue["parent"]) == (None, None)
 
 
 @pytest.mark.asyncio

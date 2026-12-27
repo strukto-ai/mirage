@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any, TypeGuard
 
 
@@ -46,11 +47,11 @@ def records(value: Any) -> list[dict[str, Any]]:
     return [item for item in as_array(value) if is_record(item)]
 
 
-def pick_string(record: dict[str, Any], *keys: str) -> str | None:
+def pick_string(record: Mapping[str, Any], *keys: str) -> str | None:
     """Read the first string field, including an explicitly empty one.
 
     Args:
-        record (dict[str, Any]): the decoded record.
+        record (Mapping[str, Any]): the decoded record.
         keys (str): candidate fields in precedence order.
     """
     for key in keys:

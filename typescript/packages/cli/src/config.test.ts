@@ -154,6 +154,18 @@ describe('config list hardening', () => {
     expect(r.stderr).toContain('malformed')
   })
 
+  it.each(['auth_token "secret"', 'auth_token = "secret" extra', 'auth_token = "secret'])(
+    'rejects malformed tokens without quoting the line',
+    async (line) => {
+      writeFileSync(join(dir, 'config.toml'), '[daemon]\n' + line + '\n')
+      const r = await run(['config', 'list'])
+      expect(r.exitCode).toBe(2)
+      expect(r.stdout).toBe('')
+      expect(r.stderr).toContain('malformed')
+      expect(r.stderr).not.toContain('secret')
+    },
+  )
+
   it('--resolved shows effective values with origins', async () => {
     writeFileSync(join(dir, 'config.toml'), '[daemon]\nport = 9001\n')
     const r = await run(['config', 'list', '--resolved'])

@@ -50,10 +50,7 @@ function outOfRange(value: string): RedirectResult {
   )
 }
 
-// Mirrors Python int(): trims surrounding whitespace, accepts an
-// optional sign, requires all digits. Unlike Number.parseInt it rejects
-// trailing garbage ("3abc") and decimals ("3.5"), matching bash, which
-// treats those as a non-numeric argument.
+// Both the count and the deletion offset accept ASCII digits with an optional sign.
 function parseIntStrict(value: string): number | null {
   const trimmed = value.trim()
   if (!/^[+-]?\d+$/.test(trimmed)) return null

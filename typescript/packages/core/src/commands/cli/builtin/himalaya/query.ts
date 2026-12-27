@@ -34,6 +34,10 @@ const FLAGS: Record<string, string> = {
 }
 const QUERY_SOURCE = 'query'
 const ORDER_BY = 'order by'
+const DATE_FORMATS = {
+  yearFirst: /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/,
+  dayFirst: /^(\d{1,2})[-/](\d{1,2})[-/](\d{1,4})$/,
+}
 const QUOTED_ESCAPES = '\\"'
 const UNQUOTED_ESCAPES = '\\ ()'
 const END_OF_INPUT = 'end of input'
@@ -98,11 +102,9 @@ function validDate(year: number, month: number, day: number): Date | null {
 }
 
 function parseDateWord(text: string): Date | null {
-  let match = /^(\d{1,4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(text)
-  if (match !== null && match[1]?.length === 4) {
-    return validDate(Number(match[1]), Number(match[2]), Number(match[3]))
-  }
-  match = /^(\d{1,2})[-/](\d{1,2})[-/](\d{1,4})$/.exec(text)
+  let match = DATE_FORMATS.yearFirst.exec(text)
+  if (match !== null) return validDate(Number(match[1]), Number(match[2]), Number(match[3]))
+  match = DATE_FORMATS.dayFirst.exec(text)
   if (match !== null) return validDate(Number(match[3]), Number(match[2]), Number(match[1]))
   return null
 }

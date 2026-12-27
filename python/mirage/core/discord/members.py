@@ -17,7 +17,6 @@ from typing import NotRequired, TypedDict
 
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
-from mirage.core.discord.transport import discord_request
 from mirage.core.hierarchy.fs.readdir import held_pages
 
 
@@ -88,8 +87,7 @@ async def search_members(
     Returns:
         list[dict]: matching members.
     """
-    result = await discord_request(
-        client,
+    result = await client.transport.call(
         "GET",
         f"/guilds/{guild_id}/members/search",
         params={"query": query, "limit": limit},

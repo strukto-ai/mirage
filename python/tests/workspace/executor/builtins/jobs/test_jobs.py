@@ -15,12 +15,17 @@
 
 import pytest
 
+from mirage import RAMVFS, MountMode, Workspace
 from mirage.execution.job import JobTable
 from mirage.workspace.executor.builtins.jobs.jobs import handle_jobs
 from tests.fixtures.job_runners import (
     submit_pending,
     submit_settled,
 )
+from tests.sim.loop import run as run_in_virtual_time
+
+RUNNING = "[1]+  Running                 sleep 100 &\n"
+DONE = "[1]+  Done                    sleep 1\n"
 
 
 @pytest.mark.asyncio
@@ -49,3 +54,70 @@ async def test_jobs_reaps_the_completed_entries_it_reported():
     await table.wait(job.id)
     await handle_jobs(table, ["jobs"])
     assert table.list_jobs() == []
+
+
+# bash's child shell starts with a copy of its shell's list. Once it has listed
+# a running job, its own `jobs -n` leaves that job out, and one it reported as
+# ended is gone from its copy; its shell still shows both.
+@pytest.mark.parametrize(
+    ("started", "line", "said"),
+    [
+        (
+            "sleep 100 &",
+            'echo "$(jobs -n; echo in; jobs -n)"; jobs -n; echo out; jobs -n',
+            f"{RUNNING}in\n{RUNNING}out\n",
+        ),
+        (
+            "sleep 100 &",
+            'jobs; echo "$(jobs -n; echo in)"; sleep 90 & echo "$(jobs -n)"',
+            f"{RUNNING}in\n[2]+  Running                 sleep 90 &\n",
+        ),
+        (
+            "sleep 100 &",
+            'echo "$(jobs; echo "$(jobs -n; echo in)"; jobs)"; jobs -n',
+            f"{RUNNING}in\n{RUNNING}{RUNNING}",
+        ),
+        (
+            "sleep 100 &",
+            'echo "$(echo "$(jobs -n)"; jobs -n; echo in; jobs -n)"',
+            f"{RUNNING}{RUNNING}in\n",
+        ),
+        (
+            "sleep 100 &",
+            "exec 3< <(sleep 1; jobs -n); jobs; cat <&3",
+            RUNNING * 2,
+        ),
+        (
+            "sleep 1 & sleep 2",
+            'echo "$(jobs; echo in; jobs)"; jobs; echo out; jobs',
+            f"{DONE}in\n{DONE}out\n",
+        ),
+        (
+            "sleep 1 & sleep 2",
+            'echo "$(jobs; echo "$(jobs; echo in)"; jobs %1 2>&1)"; jobs',
+            f"{DONE}in\nbash: line 1: jobs: %1: no such job\n{DONE}",
+        ),
+        (
+            "sleep 100 & sleep 1 & sleep 2",
+            'echo "$(jobs %2; echo in; jobs)"; jobs',
+            f"[2]+  Done                    sleep 1\nin\n{RUNNING}"
+            "[1]-  Running                 sleep 100 &\n"
+            "[2]+  Done                    sleep 1\n",
+        ),
+        (
+            "sleep 100 & sleep 1 & sleep 2",
+            'f() { cat "$1"; }; echo "$(jobs %2; f <(sleep 1; jobs) | cat)"',
+            f"[2]+  Done                    sleep 1\n{RUNNING}",
+        ),
+    ],
+)
+def test_a_child_shell_marks_what_it_lists_for_itself(started, line, said):
+    async def run() -> str:
+        ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+        try:
+            await ws.shell(started)
+            return await (await ws.shell(line)).stdout_str()
+        finally:
+            await ws.close()
+
+    assert run_in_virtual_time(run())[0] == said

@@ -46,6 +46,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import type { FileStat, SetAttrFields } from '../../../../types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import { systemDate } from '../../../../utils/clock.ts'
+import { parseIso } from '../../../../utils/dates.ts'
 import { ancestors, CycleError } from '../../../../utils/path.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -146,22 +147,19 @@ export function parseTouchStamp(t: string | null, d: string | null): string | nu
     return isoformat(dt)
   }
   if (d !== null) {
-    let normalized = d.replace('Z', '+00:00').replace(' ', 'T')
-    if (!normalized.includes('T')) normalized += 'T00:00:00'
-    const hasZone = /[+-]\d{2}:\d{2}$/.test(normalized)
-    const dt = new Date(hasZone ? normalized : normalized + '+00:00')
+    const stamp = d.replace(' ', 'T')
+    const dt = new Date(parseIso(stamp.includes('T') ? stamp : stamp + 'T00:00:00'))
     if (Number.isNaN(dt.getTime())) throw new Error(d)
-    return isoformat(dt)
+    return isoformat(dt, /\.(\d{1,6})/.exec(d)?.[1])
   }
   return null
 }
 
-// Python's `datetime.isoformat()` for a UTC instant, the spelling the Python
-// touch stores: the fraction is written only when there is one, and a Date's
-// milliseconds make its last three microsecond digits zero.
-function isoformat(dt: Date): string {
-  const ms = dt.getUTCMilliseconds()
-  const fraction = ms === 0 ? '' : `.${String(ms).padStart(3, '0')}000`
+// A Date loses digits after milliseconds. Keep the input fraction to
+// microsecond precision, matching datetime.isoformat().
+function isoformat(dt: Date, digits = String(dt.getUTCMilliseconds()).padStart(3, '0')): string {
+  const micros = digits.padEnd(6, '0')
+  const fraction = micros === '000000' ? '' : `.${micros}`
   return `${dt.toISOString().slice(0, 19)}${fraction}+00:00`
 }
 

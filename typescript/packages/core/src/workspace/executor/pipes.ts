@@ -22,7 +22,6 @@ import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
-import type { ProcessTable } from '../../execution/process/table.ts'
 import { isAborting } from '../../errors/fs.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { type JobConsole, JobOutput } from '../../shell/console/index.ts'
@@ -38,7 +37,7 @@ import {
 } from '../../shell/constants.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { getRedirects, isBackgrounded } from '../../shell/helpers.ts'
-import { JobWaits } from '../../execution/job/index.ts'
+import { type JobTable, JobWaits } from '../../execution/job/index.ts'
 import { connectionRunsRight, pipelineStageForks, simpleCommand } from '../../shell/node_kind.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT } from '../../shell/types.ts'
@@ -214,8 +213,9 @@ export async function forkedStatement(
 }
 
 /**
- * Run a pipeline, each stage a child shell. What a stage writes to a stream
- * from outside the pipeline (`3>&1` around it) goes past its pipe.
+ * Run a pipeline, each stage a child shell, a process of `jobTable`'s with a
+ * job list of its own. What a stage writes to a stream from outside the
+ * pipeline (`3>&1` around it) goes past its pipe.
  */
 export async function handlePipe(
   executeNode: ExecuteNodeFn,
@@ -226,7 +226,7 @@ export async function handlePipe(
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
   signal?: AbortSignal,
-  processes?: ProcessTable,
+  jobTable?: JobTable,
   // Each stage is a child shell, which runs its own EXIT action through
   // this when it ends.
   executeFn: ExecuteFn | null = null,
@@ -236,6 +236,7 @@ export async function handlePipe(
   sink?: JobConsole,
 ): Promise<RedirectResult> {
   const session = context.session
+  const processes = jobTable?.processes
   // Reassociated pipelines can enter here without executeNode resetting
   // the parent. An exemption belongs to the preceding statement only;
   // the caller applies this pipeline's own negation after it finishes.
@@ -310,6 +311,18 @@ export async function handlePipe(
         ownOutput(child, stderrFlags[i] === true ? [FD_STDOUT, FD_STDERR] : [FD_STDOUT])
       childEvaluation.frame.abortSignal = mergeSignals(context.frame.abortSignal, stops) ?? stops
     }
+    // A forked stage's `wait`, `kill` and `disown` know only the jobs it starts
+    // itself. One that is a single command still lists its shell's in `jobs`
+    // until that command runs (`dropsJobs`).
+    let jobs: { jobTable?: JobTable } = {}
+    if (!inParent && jobTable !== undefined) {
+      const simple = simpleCommand(cmd)
+      const own = jobTable.child(simple ? jobTable : null)
+      if (simple) childEvaluation.frame.stageJobs = own
+      jobs = { jobTable: own }
+    }
+    const runLine: ExecuteFn | null =
+      executeFn === null ? null : (line, opts) => executeFn(line, { ...jobs, ...opts })
     const output = pipes[i]
     if (output === undefined) throw new Error('Missing pipeline segment')
     const upstream = pipes[i - 1]
@@ -361,7 +374,11 @@ export async function handlePipe(
       try {
         const statement = async (): Promise<RedirectResult> => {
           const running = (sink: JobConsole): Promise<RedirectResult> =>
-            executeNode(cmd, childEvaluation, stageInput, stageStack, { sink, signal: stops })
+            executeNode(cmd, childEvaluation, stageInput, stageStack, {
+              sink,
+              signal: stops,
+              ...jobs,
+            })
           if (!inParent) return forkedStatement(running, child, dispatch, output)
           const [out, ran, node] = await running(output)
           await pump(output, Channel.STDOUT, out, ran)
@@ -370,7 +387,7 @@ export async function handlePipe(
         const [stdout, result, execution] = inParent
           ? await statement()
           : await endShell(
-              executeFn,
+              runLine,
               child,
               stageInput,
               stageStack,
@@ -428,6 +445,7 @@ export async function handlePipe(
           await session.releaseInputs(left)
         } else await child.closeInputs()
       }
+      await upstream?.settled()
     }
     const isolated = () =>
       asyncContextIsolatesTasks ? setCurrentEvaluation(childEvaluation, run) : run()

@@ -136,6 +136,8 @@ jobs:
             # policy/documents and fixtures/normalized_records corpora do too.
             # Both hosts' auth/, secrets/schema and core/api/ modules and clients
             # under core/<service>/ use these whole-host filters.
+            # The host globs also cover vfs/s3/storage_id and core/nextcloud/search/xml.
+            # server/e2b/routing uses the server filters below on both hosts.
             # test_cli.yml covers cli/connections and server/workers/connections
             # with the shared workspace case in integ/access.
             # The Rust hexdump stream and its host builders, with the
@@ -407,7 +409,7 @@ jobs:
               - '!python/mirage/auth/github_{app,config}.py'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,gcs}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
-              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. Otherwise the same jobs run the focused contract

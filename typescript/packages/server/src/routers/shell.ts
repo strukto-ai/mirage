@@ -291,13 +291,13 @@ async function explained(
   return reply.send(explanationToDict(said))
 }
 
-interface ShellRoutesDeps {
+interface RouterDeps {
   registry: WorkspaceRegistry
   jobs: RequestTable
 }
 
 async function shell(
-  deps: ShellRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{
     Params: { wsId: string }
     Body: ShellRequest
@@ -445,6 +445,6 @@ async function shell(
   return job.result
 }
 
-export function router(app: RouteApp, deps: ShellRoutesDeps): void {
+export function router(app: RouteApp, deps: RouterDeps): void {
   app.post('/v1/workspaces/:wsId/shell', shell.bind(undefined, deps))
 }

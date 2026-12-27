@@ -21,7 +21,15 @@ from mirage.vfs.langfuse.config import LangfuseConfig
 def test_keys_are_kept():
     config = LangfuseConfig(public_key="pk", secret_key="sk")
     assert config.public_key == "pk"
+    assert config.default_trace_limit == 100
     assert config.secret_key.get_secret_value() == "sk"
+
+
+def test_fractional_trace_limit_is_refused():
+    with pytest.raises(ValidationError, match="default_trace_limit"):
+        LangfuseConfig(
+            public_key="pk", secret_key="sk", default_trace_limit=1.5
+        )
 
 
 @pytest.mark.parametrize("field", ["public_key", "secret_key"])

@@ -15,7 +15,6 @@
 from typing import Any
 
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_post
 
 
 async def schedule_message(
@@ -44,7 +43,7 @@ async def schedule_message(
     }
     if thread_ts:
         body["thread_ts"] = thread_ts
-    return await slack_post(client, "chat.scheduleMessage", body)
+    return await client.transport.call("chat.scheduleMessage", body=body)
 
 
 async def list_scheduled_messages(
@@ -59,7 +58,9 @@ async def list_scheduled_messages(
     body: dict[str, Any] = {"channel": channel_id} if channel_id else {}
     found: list[dict[str, Any]] = []
     while True:
-        data = await slack_post(client, "chat.scheduledMessages.list", body)
+        data = await client.transport.call(
+            "chat.scheduledMessages.list", body=body
+        )
         found.extend(data.get("scheduled_messages") or [])
         cursor = (data.get("response_metadata") or {}).get("next_cursor")
         if not cursor:
@@ -80,8 +81,7 @@ async def delete_scheduled_message(
     Returns:
         dict: API response.
     """
-    return await slack_post(
-        client,
+    return await client.transport.call(
         "chat.deleteScheduledMessage",
-        {"channel": channel_id, "scheduled_message_id": scheduled_id},
+        body={"channel": channel_id, "scheduled_message_id": scheduled_id},
     )

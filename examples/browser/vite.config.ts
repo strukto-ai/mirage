@@ -38,9 +38,6 @@ export default defineConfig({
     exclude: ['@struktoai/mirage-browser', '@struktoai/mirage-core', '@pydantic/monty'],
   },
   define: {
-    __TRELLO_API_KEY__: JSON.stringify(process.env.TRELLO_API_KEY ?? ''),
-    __TRELLO_API_TOKEN__: JSON.stringify(process.env.TRELLO_API_TOKEN ?? ''),
-    __LINEAR_API_KEY__: JSON.stringify(process.env.LINEAR_API_KEY ?? ''),
     __GITHUB_TOKEN__: JSON.stringify(process.env.GITHUB_TOKEN ?? ''),
     __GITHUB_OWNER__: JSON.stringify(process.env.GITHUB_OWNER ?? ''),
     __GITHUB_REPO__: JSON.stringify(process.env.GITHUB_REPO ?? ''),

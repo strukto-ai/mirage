@@ -34,8 +34,9 @@ console.log(result.stdoutText)
 await ws.close()
 ```
 
-`defaultTraceLimit` sets how many traces a listing shows, and
-`defaultFromTimestamp` lists only traces from an ISO 8601 time on.
+By default, Mirage connects to `https://cloud.langfuse.com` and lists up to
+100 traces. Set `defaultTraceLimit` to a whole number to change the limit.
+Set `defaultFromTimestamp` to include only traces from that ISO 8601 time onward.
 
 ### Fields
 
@@ -49,10 +50,10 @@ await ws.close()
 <ResponseField name="secretKey" type={"string"} required post={["secret"]}>
   Langfuse project secret key.
 </ResponseField>
-<ResponseField name="host" type={"string"} default={"'https://cloud.langfuse.com'"}>
+<ResponseField name="host" type={"string"} default={"DEFAULT_HOST"}>
   Langfuse API host; override for a self-hosted or regional instance.
 </ResponseField>
-<ResponseField name="defaultTraceLimit" type={"number"} default={"100"}>
+<ResponseField name="defaultTraceLimit" type={"number"} default={"DEFAULT_TRACE_LIMIT"}>
   The most traces one trace listing (`traces/` or a session's traces) shows. An older trace is still readable by its id.
 </ResponseField>
 <ResponseField name="defaultFromTimestamp" type={"string"}>

@@ -160,7 +160,13 @@ describe('HttpDiscordTransport', () => {
       { Authorization: 'Bot x' },
       fakeFetch,
     )
-    await expect(t.call('GET', '/users/@me/guilds')).rejects.toThrow(DiscordApiError)
+    const call = t.call('GET', '/users/@me/guilds')
+    await expect(call).rejects.toThrow(DiscordApiError)
+    await expect(call).rejects.toMatchObject({
+      discordError: 'rate_limited',
+      status: 429,
+      message: 'Discord API error (/users/@me/guilds): Rate limited after 3 attempts',
+    })
   })
 
   it('non-2xx throws DiscordApiError with status', async () => {
@@ -176,4 +182,29 @@ describe('HttpDiscordTransport', () => {
       endpoint: '/users/@me/guilds',
     })
   })
+})
+
+it('preserves the endpoint and masks the token in Discord errors', async () => {
+  const transport = new TestTransport(
+    'https://discord.test',
+    { Authorization: 'Bot test-bot-token' },
+    () =>
+      Promise.resolve(
+        jsonResponse({ message: 'Denied Bot test-bot-token', details: ['test-bot-token'] }, 403),
+      ),
+  )
+  const path = '/channels/c/messages'
+  await expect(transport.call('POST', path, undefined, { content: 'test' })).rejects.toMatchObject({
+    status: 403,
+    endpoint: path,
+    message: `Discord API error (${path}): Denied ***`,
+    payload: { message: 'Denied ***', details: ['***'] },
+  })
+})
+
+it('reports the retry delay without replaying a Discord write', async () => {
+  const send = vi.fn(() => Promise.resolve(jsonResponse({ retry_after: 2.5 }, 429)))
+  const transport = new TestTransport('https://discord.test', {}, send)
+  await expect(transport.call('POST', '/channels/c/messages')).rejects.toThrow('retry after 2.5s')
+  expect(send).toHaveBeenCalledTimes(1)
 })

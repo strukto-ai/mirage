@@ -2,7 +2,7 @@ from typing import Annotated, Self
 
 from pydantic import AfterValidator, BaseModel, model_validator
 
-from mirage.core.time_range import parse_time
+from mirage.core.time_range import TimeRange, parse_time
 
 
 def timestamp(value: str) -> str:
@@ -21,10 +21,6 @@ class TimeRangeConfig(BaseModel):
 
     @model_validator(mode="after")
     def ordered_times(self) -> Self:
-        if (
-            self.start_time is not None
-            and self.end_time is not None
-            and parse_time(self.start_time) >= parse_time(self.end_time)
-        ):
-            raise ValueError("start_time must be earlier than end_time")
+        if self.start_time is not None and self.end_time is not None:
+            TimeRange.from_strings(self.start_time, self.end_time)
         return self

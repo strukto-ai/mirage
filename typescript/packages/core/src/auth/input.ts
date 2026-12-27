@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { OAuthConfig, carriesCredentials } from './oauth/config.ts'
-import { isConfigPointer } from '../secrets/sources.ts'
+import { configHoldsPointer, isConfigPointer } from '../secrets/sources.ts'
 import type { JsonValue } from '../types.ts'
 import { isPlainObject } from '../utils/records.ts'
 import { CONNECTION_PROVIDERS } from './constants.ts'
@@ -39,7 +39,7 @@ function checkGrant(kind: string, fields: Record<string, unknown>): void {
   }
   const grant = OAuthConfig.safeParse(settings)
   if (!grant.success) throw new InvalidConnection('invalid OAuth 2 credentials')
-  if (!grant.data.client_id.trim() || (kind !== 'mcp' && !grant.data.token_url))
+  if (kind !== 'mcp' && !grant.data.token_url)
     throw new InvalidConnection('OAuth 2 requires a client ID and token URL')
 }
 
@@ -132,22 +132,43 @@ export function sdkMountAuth(name: string, config: Record<string, unknown>): boo
   )
 }
 
+/** Keep fetched credentials out of the public fields saved in snapshots. */
+export function validateHttpAuthInput(config: Record<string, unknown>): void {
+  const { auth, oauth, url } = config
+  const fields: Record<string, unknown> = { url }
+  if (isPlainObject(auth)) {
+    const { type, name, username } = auth
+    Object.assign(fields, { type, name, username })
+    if (type === 'header' && typeof name === 'string') validateAuthHeader(name)
+  }
+  if (isPlainObject(oauth)) {
+    const { client_id, token_url, scope } = oauth
+    Object.assign(fields, { client_id, token_url, scope })
+  }
+  if (configHoldsPointer(fields))
+    throw new InvalidConnection('HTTP endpoints and auth metadata must be public')
+}
+
 /** Translate only the registered provider's SDK auth into backend fields. */
 export function vfsInput(name: string, config: Record<string, unknown>): Record<string, unknown> {
   if (!sdkMountAuth(name, config)) {
-    if (
-      name === 'mcp' &&
-      isPlainObject(config.auth) &&
-      config.auth.type === 'header' &&
-      typeof config.auth.name === 'string'
-    )
-      validateAuthHeader(config.auth.name)
+    if (name === 'mcp') validateHttpAuthInput(config)
     return config
   }
   const { auth, ...settings } = config
   if (auth == null) return settings
   if (name === 'mcp') checkMcpUrl(settings.url)
   return authenticated(name, auth, settings)
+}
+
+/** Direct constructors require resolved credentials. Builders can resolve secret pointers. */
+export function resolvedVfsInput(
+  name: string,
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const fields = vfsInput(name, config)
+  if (config.auth != null) validateResolvedAuth(name, fields)
+  return fields
 }
 
 /** Normalize an SDK registration before validating the tool document. */

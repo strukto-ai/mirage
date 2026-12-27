@@ -75,7 +75,7 @@ export async function runLs(
     ...(sessionView !== undefined ? { session: sessionView, env: sessionView.snapshot() } : {}),
   }
   // The dispatcher's listing names the links among the entries. Mirrors
-  // Python's relayed_readdir. Only -R walks; a plain listing reads one
+  // Python's readdir_op. Only -R walks; a plain listing reads one
   // directory.
   const flags = parseFlags(new FlagView(flagKwargs, specOf('ls')), ctx.env)
   const links = linkView(vfs)

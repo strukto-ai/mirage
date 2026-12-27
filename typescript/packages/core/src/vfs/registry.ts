@@ -60,20 +60,10 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { QdrantConfig } = await import('./qdrant/config.ts')
     return new QdrantVFS(parseConfigWithSchema(QdrantConfig, config))
   },
-  trello: async (config) => {
-    const { TrelloVFS } = await import('./trello/trello.ts')
-    const { TrelloConfig } = await import('../core/trello/config.ts')
-    return new TrelloVFS(parseConfigWithSchema(TrelloConfig, config))
-  },
   wandb: async (config) => {
     const { WandbVFS } = await import('./wandb/wandb.ts')
     const { WandbConfig } = await import('../core/wandb/config.ts')
     return new WandbVFS(parseConfigWithSchema(WandbConfig, config))
-  },
-  linear: async (config) => {
-    const { LinearVFS } = await import('./linear/linear.ts')
-    const { LinearConfig } = await import('../core/linear/config.ts')
-    return new LinearVFS(parseConfigWithSchema(LinearConfig, config))
   },
   langfuse: async (config) => {
     const { LangfuseVFS } = await import('./langfuse/langfuse.ts')
@@ -249,16 +239,6 @@ export const DIRECT_REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { normalizeHfRepoConfig } = await import('./hf_buckets/config.ts')
     return new HfDatasetsVFS(normalizeHfRepoConfig(config))
   },
-  hf_models: async (config) => {
-    const { HfModelsVFS } = await import('./hf_models/hf_models.ts')
-    const { normalizeHfRepoConfig } = await import('./hf_buckets/config.ts')
-    return new HfModelsVFS(normalizeHfRepoConfig(config))
-  },
-  hf_spaces: async (config) => {
-    const { HfSpacesVFS } = await import('./hf_spaces/hf_spaces.ts')
-    const { normalizeHfRepoConfig } = await import('./hf_buckets/config.ts')
-    return new HfSpacesVFS(normalizeHfRepoConfig(config))
-  },
   email: async (config) => {
     const { EmailVFS } = await import('./email/email.ts')
     const { EmailConfig } = await import('../core/email/config.ts')
@@ -280,9 +260,7 @@ export type ConfigSchemaLoader = () => Promise<z.ZodType>
 export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   machine: async () => (await import('./machine/config.ts')).MachineVFSConfig,
   qdrant: async () => (await import('./qdrant/config.ts')).QdrantConfig,
-  trello: async () => (await import('../core/trello/config.ts')).TrelloConfig,
   wandb: async () => (await import('../core/wandb/config.ts')).WandbConfig,
-  linear: async () => (await import('../core/linear/config.ts')).LinearConfig,
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
   github: async () => (await import('../core/github/config.ts')).GitHubConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
@@ -317,8 +295,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   qingstor: async () => (await import('./qingstor/config.ts')).QingStorConfig,
   postgres: async () => (await import('./postgres/config.ts')).PostgresConfig,
   hf_datasets: async () => (await import('./hf_buckets/config.ts')).HfRepoConfig,
-  hf_models: async () => (await import('./hf_buckets/config.ts')).HfRepoConfig,
-  hf_spaces: async () => (await import('./hf_buckets/config.ts')).HfRepoConfig,
   email: async () => (await import('../core/email/config.ts')).EmailConfig,
 }
 

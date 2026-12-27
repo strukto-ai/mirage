@@ -662,6 +662,8 @@
   }
  },
  "lifecycle": {
+  "version_flags": "ok",
+  "config_malformed_token": "rejected",
   "status_without_daemon": "1",
   "list_without_daemon": "1 not started",
   "create_starts_the_daemon": "0 running",

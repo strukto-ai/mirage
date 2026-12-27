@@ -17,6 +17,7 @@ import socket
 import pytest
 import pytest_asyncio
 from aiohttp import web
+from pydantic import SecretStr
 
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig, GitHubConfig
@@ -25,10 +26,7 @@ from mirage.core.github.transport import (
     GitHubApiError,
     GitHubConnectionError,
     fetch_blob,
-    github_get,
     github_headers,
-    github_request,
-    github_request_response,
     graphql_url,
     raw_url,
     stream_raw,
@@ -54,9 +52,10 @@ def test_github_headers_without_a_token_carry_no_authorization():
 @pytest.mark.parametrize("content", [b"hello world", bytes(range(256))])
 async def test_fetch_blob_reads_its_bytes_back(repo, content):
     await repo.create({"a.bin": content})
-    result = await fetch_blob(
-        repo.client().account, repo.owner, repo.name, blob_sha(content)
-    )
+    async with repo.client().account as account:
+        result = await fetch_blob(
+            account.transport, repo.owner, repo.name, blob_sha(content)
+        )
     assert result == content
 
 
@@ -125,16 +124,47 @@ async def account(base_url):
         yield account
 
 
+@pytest.mark.asyncio
+async def test_shared_requests_keep_the_original_token_and_api_base(
+    base_url, monkeypatch
+):
+    base = f"{base_url}/api/v3"
+    monkeypatch.setattr("mirage.core.github.client.API_BASE", base)
+    config = GhConfig(token="t")
+    async with (
+        GitHubClient(config) as account,
+        _account(f"{base}/") as peer,
+    ):
+        peer.join([account])
+        assert peer.transport is account.transport
+        config.token = SecretStr("other")
+        async with GitHubClient(config) as other:
+            other.join([account])
+            assert account.reaches(other)
+            assert other.transport is not account.transport
+        config.base_url = f"{base_url}/changed"
+        assert account.api_base == base
+        await peer.transport.get("/user")
+        await peer.transport.request("POST", "graphql")
+        peer.join([account])
+        session = peer.pool.get()
+    assert session.closed
+    assert [(s["path"], s["authorization"]) for s in SEEN] == [
+        ("/api/v3/user", "Bearer t"),
+        ("/api/graphql", "Bearer t"),
+    ]
+
+
 # A mount of a public repository names neither credential, and its calls
 # carry no Authorization at all rather than an empty one.
 @pytest.mark.asyncio
 async def test_an_anonymous_mount_sends_no_authorization(base_url):
     config = GitHubConfig(owner="o", repo="r", base_url=base_url)
     async with GitHubVFS(config).client.account as anonymous:
-        await github_get(anonymous, "/repos/o/r")
-        await github_request(anonymous, "GET", "/repos/o/r")
+        await anonymous.transport.get("/repos/o/r")
+        await anonymous.transport.request("GET", "/repos/o/r")
     async with _account(base_url) as account:
-        await github_get(account, "/repos/o/r")
+        await account.transport.get("/repos/o/r")
     assert [seen["authorization"] for seen in SEEN] == [
         None,
         None,
@@ -157,7 +187,10 @@ async def test_stream_raw_sends_a_bare_get(account, base_url):
         {"status": 200, "body": b"bytes", "content_type": "text/plain"}
     )
     url = f"{base_url}/o/r/c0ffee/a.txt"
-    assert b"".join([c async for c in stream_raw(account, url)]) == b"bytes"
+    assert (
+        b"".join([c async for c in stream_raw(account.transport, url)])
+        == b"bytes"
+    )
     assert (SEEN[0]["path"], SEEN[0]["authorization"]) == (
         "/o/r/c0ffee/a.txt",
         None,
@@ -169,15 +202,17 @@ async def test_stream_raw_sends_a_bare_get(account, base_url):
 async def test_stream_raw_raises_on_a_missing_file(account, base_url):
     REPLY.update({"status": 404, "body": "404: Not Found"})
     with pytest.raises(GitHubApiError) as excinfo:
-        async for _ in stream_raw(account, f"{base_url}/o/r/c0ffee/gone"):
+        async for _ in stream_raw(
+            account.transport, f"{base_url}/o/r/c0ffee/gone"
+        ):
             pass
     assert excinfo.value.status == 404
 
 
 @pytest.mark.asyncio
 async def test_request_puts_params_on_the_query_and_no_body_on_a_get(account):
-    await github_request(
-        account, "GET", "/repos/o/r/git/trees/main", params={"recursive": "1"}
+    await account.transport.request(
+        "GET", "/repos/o/r/git/trees/main", params={"recursive": "1"}
     )
     assert SEEN[0]["query"] == {"recursive": "1"}
     assert SEEN[0]["body"] == ""
@@ -185,7 +220,7 @@ async def test_request_puts_params_on_the_query_and_no_body_on_a_get(account):
 
 @pytest.mark.asyncio
 async def test_request_sends_a_body_as_json(account):
-    await github_request(account, "PATCH", "/repos/o/r", {"name": "after"})
+    await account.transport.request("PATCH", "/repos/o/r", {"name": "after"})
     assert SEEN[0]["method"] == "PATCH"
     assert SEEN[0]["body"] == '{"name": "after"}'
     assert "application/json" in (SEEN[0]["content_type"] or "")
@@ -195,14 +230,14 @@ async def test_request_sends_a_body_as_json(account):
 # content type is a different request, and some endpoints read it as one.
 @pytest.mark.asyncio
 async def test_request_sends_no_body_when_there_is_nothing_to_send(account):
-    await github_request(account, "DELETE", "/repos/o/r")
+    await account.transport.request("DELETE", "/repos/o/r")
     assert SEEN[0]["body"] == ""
     assert SEEN[0]["content_type"] is None
 
 
 @pytest.mark.asyncio
 async def test_request_sends_an_explicit_json_null(account):
-    await github_request(account, "POST", "/repos/o/r", None)
+    await account.transport.request("POST", "/repos/o/r", None)
     assert SEEN[0]["body"] == "null"
     assert "application/json" in (SEEN[0]["content_type"] or "")
 
@@ -211,22 +246,22 @@ async def test_request_sends_an_explicit_json_null(account):
 # is a brace, never a format placeholder that eats the segment it sits in.
 @pytest.mark.asyncio
 async def test_request_does_not_format_expand_the_path(account):
-    await github_request(account, "GET", "/repos/o/r/contents/{tmpl}")
+    await account.transport.request("GET", "/repos/o/r/contents/{tmpl}")
     assert SEEN[0]["path"] == "/repos/o/r/contents/{tmpl}"
 
 
 @pytest.mark.asyncio
 async def test_request_decodes_an_empty_response_to_none(account):
     REPLY.update({"status": 204, "body": ""})
-    assert await github_request(account, "DELETE", "/repos/o/r") is None
+    assert await account.transport.request("DELETE", "/repos/o/r") is None
 
 
 @pytest.mark.asyncio
 async def test_request_response_retains_metadata_and_overrides_headers(
     account,
 ):
-    response = await github_request_response(
-        account, "GET", "/repos/o/r", headers={"accept": "text/plain"}
+    response = await account.transport.request_with_response(
+        "GET", "/repos/o/r", headers={"accept": "text/plain"}
     )
     assert SEEN[0]["accept"] == "text/plain"
     assert response.status == 200
@@ -238,7 +273,7 @@ async def test_request_response_retains_metadata_and_overrides_headers(
 async def test_request_raises_with_githubs_own_wording_and_status(account):
     REPLY.update({"status": 404, "body": '{"message":"Not Found"}'})
     with pytest.raises(GitHubApiError, match="Not Found") as excinfo:
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     assert excinfo.value.status == 404
 
 
@@ -267,8 +302,8 @@ async def test_request_error_preserves_wire_body_and_request_url(
 ):
     REPLY.update({"status": 422, "body": body})
     with pytest.raises(GitHubApiError) as caught:
-        await github_request(
-            account, "GET", "/search/issues", params={"q": "bad query"}
+        await account.transport.request(
+            "GET", "/search/issues", params={"q": "bad query"}
         )
     error = caught.value
     assert str(error) == message
@@ -303,9 +338,9 @@ async def test_graphql_goes_outside_an_enterprise_rest_base(base_url):
     # A slash-led `/graphql` is a REST path, as `gh api /graphql` is in gh.
     async with _account(base_url + "/api/v3") as account:
         query = {"query": "{ viewer { login } }"}
-        await github_request(account, "POST", "graphql", query)
-        await github_request(account, "GET", "/repos/o/r")
-        await github_request(account, "GET", "/graphql")
+        await account.transport.request("POST", "graphql", query)
+        await account.transport.request("GET", "/repos/o/r")
+        await account.transport.request("GET", "/graphql")
     assert [(seen["method"], seen["path"]) for seen in SEEN] == [
         ("POST", "/api/graphql"),
         ("GET", "/api/v3/repos/o/r"),
@@ -318,7 +353,7 @@ async def test_graphql_goes_outside_an_enterprise_rest_base(base_url):
 async def test_request_error_carries_the_response_headers(account):
     REPLY.update({"status": 404, "body": '{"message":"Not Found"}'})
     with pytest.raises(GitHubApiError) as caught:
-        await github_request(account, "GET", "/repos/o/r")
+        await account.transport.request("GET", "/repos/o/r")
     assert caught.value.headers["x-page"] == "next"
     assert caught.value.headers["content-type"].startswith("application/json")
 
@@ -333,7 +368,9 @@ async def test_request_hands_a_binary_body_back_as_bytes(account):
         }
     )
     assert (
-        await github_request(account, "GET", "/repos/o/r/actions/runs/1/logs")
+        await account.transport.request(
+            "GET", "/repos/o/r/actions/runs/1/logs"
+        )
         == b"PK\x05\x06\xff"
     )
 
@@ -344,7 +381,9 @@ async def test_request_reads_a_text_body_as_text(account):
         {"status": 200, "body": b"line one\n", "content_type": "text/plain"}
     )
     assert (
-        await github_request(account, "GET", "/repos/o/r/actions/jobs/1/logs")
+        await account.transport.request(
+            "GET", "/repos/o/r/actions/jobs/1/logs"
+        )
         == "line one\n"
     )
 
@@ -363,8 +402,8 @@ async def test_a_refused_connection_is_named_as_go_names_it():
     port = _closed_port()
     async with _account(f"http://127.0.0.1:{port}") as account:
         with pytest.raises(GitHubConnectionError) as caught:
-            await github_request(
-                account, "GET", "/repos/o/r", params={"per_page": "1"}
+            await account.transport.request(
+                "GET", "/repos/o/r", params={"per_page": "1"}
             )
     assert str(caught.value) == (
         f'Get "http://127.0.0.1:{port}/repos/o/r?per_page=1": '
@@ -376,7 +415,7 @@ async def test_a_refused_connection_is_named_as_go_names_it():
 async def test_a_host_that_does_not_resolve_is_named_as_gh_names_it():
     async with _account("http://nowhere.invalid") as account:
         with pytest.raises(GitHubConnectionError) as caught:
-            await github_request(account, "POST", "/repos/o/r/issues", {})
+            await account.transport.request("POST", "/repos/o/r/issues", {})
     assert str(caught.value) == (
         "error connecting to nowhere.invalid\n"
         "check your internet connection or https://githubstatus.com"

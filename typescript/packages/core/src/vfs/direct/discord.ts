@@ -12,12 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { resolvedVfsInput } from '../../auth/input.ts'
+import type { Auth } from '../../auth/types.ts'
 import { DiscordClient } from '../../core/discord/client.ts'
 import { NodeDiscordTransport } from '../../core/discord/transport.ts'
 import { VFSName } from '../../types.ts'
 import { DiscordConfig } from '../discord/config.ts'
 import { DiscordVFS as CoreDiscordVFS, VFS_MD } from '../discord/discord.ts'
-import type { RedactedSchema } from '../secrets.ts'
+import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import type { ConfigState } from '../types.ts'
 
 export class DiscordVFS extends CoreDiscordVFS {
@@ -31,8 +33,9 @@ export class DiscordVFS extends CoreDiscordVFS {
   readonly config: DiscordConfig
   override readonly client: DiscordClient
 
-  constructor(config: DiscordConfig) {
+  constructor(input: DiscordConfig | (Omit<DiscordConfig, 'token'> & { auth: Auth })) {
     super()
+    const config = parseConfigWithSchema(DiscordConfig, resolvedVfsInput('discord', input))
     this.config = config
     this.client = new DiscordClient(
       new NodeDiscordTransport(config.token, config.baseUrl, config.timeout),

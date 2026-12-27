@@ -180,6 +180,14 @@ def test_timestamp_iso_round_trips_through_iso_timestamp():
     assert iso_timestamp(timestamp_iso(1_700_000_123.5)) == 1_700_000_123.5
 
 
+def test_iso_timestamp_keeps_microseconds_across_the_epoch():
+    assert iso_timestamp("1969-12-31T23:59:59.999999Z") == -0.000001
+    assert (
+        iso_timestamp("2001-02-03T05:05:07.123456789+01:00")
+        == 981173107.123456
+    )
+
+
 def test_timestamp_iso_spells_utc():
     assert timestamp_iso(0) == "1970-01-01T00:00:00+00:00"
 
@@ -722,6 +730,8 @@ def test_iso_to_epoch_reads_naive_stamp_as_utc():
 def test_iso_to_epoch_honors_offset_and_truncates_sub_second():
     assert iso_to_epoch("2021-01-01T01:00:00+01:00") == 1609459200
     assert iso_to_epoch("2026-07-22T06:57:48.064802Z") == 1784703468
+    assert iso_to_epoch("9999-12-31T23:59:59.999999Z") == 253402300799
+    assert iso_to_epoch("1970-01-01T00:59:59.999999+01:00") == -1
 
 
 def test_epoch_floors_negative_fractional_like_typescript():
@@ -850,6 +860,7 @@ async def test_a_stamp_follows_the_clock_once_it_moves_past_the_last():
 
 
 def test_a_stamp_spells_every_nanosecond():
+    assert stamp_iso(-1) == "1969-12-31T23:59:59.999999999Z"
     assert (
         stamp_iso(1_800_000_000_000_000_001)
         == "2027-01-15T08:00:00.000000001Z"

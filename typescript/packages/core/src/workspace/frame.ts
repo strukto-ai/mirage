@@ -1,6 +1,7 @@
 import { SharedInput } from '../io/async_line_iterator.ts'
 import type { BytePipe } from '../io/pipe.ts'
 import type { ByteSource, IOResult } from '../io/types.ts'
+import type { JobTable } from '../execution/job/index.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
 import type { Ask, Claimant, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
 import type { JobConsole } from '../shell/console/index.ts'
@@ -112,6 +113,9 @@ export class ExecutionFrame {
   // subshell is replaced by, whose redirects its shell never puts back: it ends
   // with the command, so bash keeps no copy of what they replace.
   ending: number | null = null
+  // The job list of a pipeline stage that is one command, which lists its
+  // shell's jobs until the command runs (`dropsJobs`).
+  stageJobs: JobTable | null = null
   // The machines holding each folder a command of the line stood in, by
   // folder, asked once for the whole line and shared by every frame it forks
   // (`folderHolders`).

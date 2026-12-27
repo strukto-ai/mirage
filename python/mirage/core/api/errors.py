@@ -15,9 +15,11 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from mirage.errors.types import FileTooLargeError
+from mirage.secrets.summary import mask_values
 from mirage.utils.records import as_object
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,41 @@ class ApiError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+def header_secrets(headers: Mapping[str, str]) -> tuple[str, ...]:
+    """Collect credentials a service might echo, with or without a scheme.
+
+    Args:
+        headers (Mapping[str, str]): the request headers.
+    """
+    values: list[str] = []
+    for name, value in headers.items():
+        if name.lower() in ("authorization", "proxy-authorization"):
+            values.append(value)
+            values.append(value.partition(" ")[2].strip())
+        elif name.lower() in ("x-api-key", "cookie"):
+            values.append(value)
+    return tuple(values)
+
+
+def mask_error(value: Any, secrets: tuple[str, ...]) -> Any:
+    """Remove credentials from a decoded service error, including details.
+
+    Args:
+        value (Any): JSON from an error response.
+        secrets (tuple[str, ...]): the credentials used for the request.
+    """
+    if isinstance(value, str):
+        return mask_values(value, secrets)
+    if isinstance(value, list):
+        return [mask_error(item, secrets) for item in value]
+    if isinstance(value, dict):
+        return {
+            mask_values(name, secrets): mask_error(item, secrets)
+            for name, item in value.items()
+        }
+    return value
 
 
 def error_body(text: str) -> dict[str, Any]:

@@ -29,7 +29,7 @@ from mirage.core.slack.events.payload import day_of
 from mirage.core.slack.fs.readdir import readdir
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
-from mirage.core.slack.transport import SlackApiError, slack_get
+from mirage.core.slack.transport import SlackApiError
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.record_search import record_queries
@@ -399,7 +399,7 @@ async def search_messages(
         "page": page,
         "sort": "timestamp",
     }
-    data = await slack_get(client, "search.messages", params=params)
+    data = await client.transport.call("search.messages", params=params)
     return compact_json_bytes(data)
 
 
@@ -417,7 +417,7 @@ async def _fetch_name_words(client: SlackClient) -> frozenset[str]:
                 profile.get("display_name"),
                 profile.get("first_name"),
             ]
-    auth = await slack_get(client, "auth.test")
+    auth = await client.transport.call("auth.test")
     names.append(auth.get("url"))
     words: set[str] = set()
     for name in names:
@@ -480,8 +480,7 @@ async def _matches(
     found: list[dict[str, Any]] = []
     page = 1
     while True:
-        data = await slack_get(
-            client,
+        data = await client.transport.call(
             method,
             params={
                 "query": query,
@@ -599,8 +598,9 @@ async def _searched_channels(
     if not reveal_secret(search_token):
         return None
     config = client.config.model_copy(update={"token": search_token})
-    async with SlackClient(config, client.time_range) as searcher:
-        searcher.share(client)
+    async with SlackClient(
+        config, client.time_range, shared=client
+    ) as searcher:
         return frozenset(
             channel["id"]
             for channel in await list_channels(searcher, types=_SEARCHED_TYPES)

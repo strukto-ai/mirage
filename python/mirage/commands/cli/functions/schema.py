@@ -40,6 +40,8 @@ from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
 
+type Schema = dict[str, JsonValue]
+
 KINDS: dict[str, str] = {
     "builtins.str": "string",
     "builtins.int": "integer",
@@ -83,12 +85,12 @@ UNBOUND = ("builtins", "typing")
 CODE = (TokenKind.NAME, TokenKind.NUMBER, TokenKind.STRING, TokenKind.OP)
 ELLIPSIS = Other("...")
 EMPTY_TUPLE = Other("()")
-NULL: dict[str, JsonValue] = {"type": "null"}
+NULL: Schema = {"type": "null"}
 
 
 def schema_of(
     annotation: Expression | None, imports: Mapping[str, str]
-) -> dict[str, JsonValue]:
+) -> Schema:
     """The JSON schema an annotation states, as the MCP Python SDK
     states it for the same parameter, less its titles.
 
@@ -252,9 +254,7 @@ def literal_value(found: Sequence[Token]) -> "JsonValue | Unstated":
     return parsed[0]
 
 
-def _subscripted(
-    annotation: Subscript, imports: Mapping[str, str]
-) -> dict[str, JsonValue]:
+def _subscripted(annotation: Subscript, imports: Mapping[str, str]) -> Schema:
     kind = KINDS.get(_qualified(annotation.value, imports), "")
     items = annotation.items
     if kind == "annotated" and items:
@@ -266,7 +266,7 @@ def _subscripted(
     if kind == "literal" and items:
         return _literal_schema(items)
     if kind in ("list", "set") and len(items) == 1:
-        array: dict[str, JsonValue] = {
+        array: Schema = {
             "type": "array",
             "items": schema_of(items[0], imports),
         }
@@ -281,7 +281,7 @@ def _subscripted(
     return {}
 
 
-def _bare(kind: str) -> dict[str, JsonValue]:
+def _bare(kind: str) -> Schema:
     if kind in SCALARS:
         return {"type": kind}
     if kind in ("list", "tuple"):
@@ -295,7 +295,7 @@ def _bare(kind: str) -> dict[str, JsonValue]:
 
 def _tuple_schema(
     items: tuple[Expression, ...], imports: Mapping[str, str]
-) -> dict[str, JsonValue]:
+) -> Schema:
     if len(items) == 2 and items[1] == ELLIPSIS:
         return {"type": "array", "items": schema_of(items[0], imports)}
     if items == (EMPTY_TUPLE,):
@@ -310,14 +310,14 @@ def _tuple_schema(
     }
 
 
-def _literal_schema(items: tuple[Expression, ...]) -> dict[str, JsonValue]:
+def _literal_schema(items: tuple[Expression, ...]) -> Schema:
     values: list[JsonValue] = []
     for item in items:
         if not isinstance(item, Constant):
             return {}
         values.append(item.value)
     kinds = {_json_type(value) for value in values}
-    schema: dict[str, JsonValue] = {}
+    schema: Schema = {}
     if len(kinds) == 1:
         schema["type"] = kinds.pop()
     if len(values) == 1:
@@ -327,7 +327,7 @@ def _literal_schema(items: tuple[Expression, ...]) -> dict[str, JsonValue]:
     return schema
 
 
-def _either(schemas: list[dict[str, JsonValue]]) -> dict[str, JsonValue]:
+def _either(schemas: list[Schema]) -> Schema:
     branches: list[JsonValue] = []
     seen: set[str] = set()
     for schema in schemas:

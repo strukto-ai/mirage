@@ -69,24 +69,17 @@ export const CONNECT_STATUS: Record<FileError['code'], number> = {
   unimplemented: 501,
 }
 
+const HTTP_CONNECT_CODE: Partial<Record<number, string>> = {
+  400: 'invalid_argument',
+  401: 'unauthenticated',
+  403: 'permission_denied',
+  404: 'not_found',
+  413: 'resource_exhausted',
+  429: 'resource_exhausted',
+  501: 'unimplemented',
+  503: 'unavailable',
+}
+
 export function connectCode(status: number): string {
-  switch (status) {
-    case 400:
-      return 'invalid_argument'
-    case 401:
-      return 'unauthenticated'
-    case 403:
-      return 'permission_denied'
-    case 404:
-      return 'not_found'
-    case 413:
-    case 429:
-      return 'resource_exhausted'
-    case 501:
-      return 'unimplemented'
-    case 503:
-      return 'unavailable'
-    default:
-      return 'internal'
-  }
+  return HTTP_CONNECT_CODE[status] ?? 'internal'
 }

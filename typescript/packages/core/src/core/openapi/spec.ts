@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../types.ts'
+import type { JsonObject, JsonValue } from '../../types.ts'
+import { asArray, isRecord, pickString } from '../../utils/records.ts'
 import { slug } from '../../utils/naming.ts'
 import {
   COOKIE_NAME,
@@ -33,24 +34,11 @@ import { baseOf, bodyKind } from './media.ts'
 import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 
-type Doc = Record<string, unknown>
-type Found = readonly [string, string, Doc, Doc]
+type Found = readonly [string, string, JsonObject, JsonObject]
 type Entry = [string, Location, string, JsonValue, boolean]
 
-function isDoc(value: unknown): value is Doc {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function docOf(value: unknown): Doc {
-  return isDoc(value) ? value : {}
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? (value as unknown[]) : []
-}
-
-function operationIdOf(op: Doc): string | null {
-  return typeof op.operationId === 'string' ? op.operationId : null
+function docOf(value: unknown): JsonObject {
+  return isRecord(value) ? value : {}
 }
 
 /** A string as it is, a number or boolean printed, anything else empty. */
@@ -71,7 +59,7 @@ export function readYamlWith(parse: (text: string) => unknown): void {
 }
 
 /** A spec's text, JSON or YAML (when a host reads YAML), as a mapping. Throws OpenAPISpecError for anything else. */
-export function loadDocument(text: string): Doc {
+export function loadDocument(text: string): JsonObject {
   let document: unknown
   try {
     document = JSON.parse(text)
@@ -80,7 +68,7 @@ export function loadDocument(text: string): Doc {
     document = undefined
   }
   if (document !== undefined) {
-    if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
+    if (!isRecord(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
     return document
   }
   if (yamlParse === null) {
@@ -93,7 +81,7 @@ export function loadDocument(text: string): Doc {
   } catch (error) {
     throw new OpenAPISpecError('the spec is not a JSON or YAML mapping', { cause: error })
   }
-  if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
+  if (!isRecord(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
   return document
 }
 
@@ -132,7 +120,7 @@ export function commandName(
  * operations whose schemas together expand past `MAX_SPEC_NODES`.
  */
 export function buildSource(
-  document: Doc,
+  document: JsonObject,
   tags: readonly string[] | null = null,
   operations: readonly string[] | null = null,
   baseUrl: string | null = null,
@@ -159,7 +147,7 @@ export function buildSource(
   let spent = 0
   let outputBudget = MAX_SPEC_NODES
   for (const [path, method, item, op] of selected) {
-    const name = commandName(operationIdOf(op), method, path)
+    const name = commandName(pickString(op, 'operationId'), method, path)
     const budget = { left: MAX_SCHEMA_NODES }
     let made = commandOf(document, baseUrl, name, path, method, item, op, budget)
     spent += MAX_SCHEMA_NODES - budget.left
@@ -198,15 +186,15 @@ export function buildSource(
 
 /** Read one unambiguous JSON success schema without requiring it for CLI use. */
 function responseSchema(
-  document: Doc,
-  op: Doc,
+  document: JsonObject,
+  op: JsonObject,
   budget: { left: number },
 ): Record<string, JsonValue> | null {
   const replies = Object.entries(docOf(op.responses)).filter(([key]) =>
     /^2(?:[0-9]{2}|XX)$/.test(key),
   )
   if (replies.length !== 1) return null
-  let reply: Doc
+  let reply: JsonObject
   try {
     reply = docOf(expand(document, replies[0]?.[1], [], budget))
   } catch (error) {
@@ -217,14 +205,14 @@ function responseSchema(
   const content = Object.entries(docOf(reply.content))
   if (content.length !== 1 || !content[0] || bodyKind(content[0][0]) !== 'json') return null
   const { schema } = docOf(content[0][1])
-  if (!isDoc(schema)) return null
+  if (!isRecord(schema)) return null
   if (textOf(document.openapi).startsWith('3.0.')) normalizeV30(schema, false)
   return schema as Record<string, JsonValue>
 }
 
 /** Translate OpenAPI 3.0 keywords, retaining explicit nulls through JSON body options. */
 function normalizeV30(schema: unknown, jsonBody: boolean): void {
-  if (!isDoc(schema)) return
+  if (!isRecord(schema)) return
   if (schema.nullable === true && typeof schema.type === 'string') {
     if (jsonBody && !('anyOf' in schema)) {
       schema.anyOf = [{ type: schema.type }, { const: null }]
@@ -251,19 +239,19 @@ function normalizeV30(schema: unknown, jsonBody: boolean): void {
     if (key in schema) normalizeV30(schema[key], jsonBody)
   }
   for (const key of ['allOf', 'oneOf', 'anyOf']) {
-    for (const child of listOf(schema[key])) normalizeV30(child, jsonBody)
+    for (const child of asArray(schema[key])) normalizeV30(child, jsonBody)
   }
 }
 
 /** The command an operation becomes, or why it cannot become one; expanding its schemas spends `budget`. */
 function commandOf(
-  document: Doc,
+  document: JsonObject,
   baseUrl: string | null,
   name: string,
   path: string,
   method: string,
-  item: Doc,
-  op: Doc,
+  item: JsonObject,
+  op: JsonObject,
   budget: { left: number },
 ): OpenAPIOperation | string {
   const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
@@ -271,8 +259,8 @@ function commandOf(
     .join('\n')
   if (text === '') return 'no description'
   if (ownServers(document, item, op, baseUrl)) return 'names its own servers'
-  let params: Doc[]
-  let body: Doc
+  let params: JsonObject[]
+  let body: JsonObject
   try {
     params = paramsOf(document, item, op, budget)
     body = docOf(expand(document, op.requestBody ?? {}, [], budget))
@@ -285,14 +273,14 @@ function commandOf(
   const content =
     (verb === 'GET' || verb === 'HEAD') &&
     body.required !== true &&
-    !Object.values(docOf(body.content)).some((media) => isDoc(media) && 'schema' in media)
+    !Object.values(docOf(body.content)).some((media) => isRecord(media) && 'schema' in media)
       ? {}
       : docOf(body.content)
   const reason = unsendable(method, path, params, content)
   if (reason !== null) return reason
   const made = operation(
     name,
-    operationIdOf(op),
+    pickString(op, 'operationId'),
     text,
     method,
     path,
@@ -308,8 +296,8 @@ function commandOf(
 }
 
 /** What `operations` may call an operation: its command name, and its operationId when it has one. */
-function namesOf(op: Doc, method: string, path: string): string[] {
-  const id = operationIdOf(op)
+function namesOf(op: JsonObject, method: string, path: string): string[] {
+  const id = pickString(op, 'operationId')
   return [commandName(id, method, path), ...(id === null ? [] : [id])]
 }
 
@@ -318,21 +306,30 @@ function namesOf(op: Doc, method: string, path: string): string[] {
  * not: its calls belong elsewhere, never at `baseUrl`. One of them being
  * `baseUrl` itself, trailing `/` aside, keeps them.
  */
-function ownServers(document: Doc, item: Doc, op: Doc, baseUrl: string | null): boolean {
-  const shared = new Set(listOf(document.servers).map((server) => textOf(docOf(server).url)))
-  const servers = listOf(op.servers).length > 0 ? listOf(op.servers) : listOf(item.servers)
+function ownServers(
+  document: JsonObject,
+  item: JsonObject,
+  op: JsonObject,
+  baseUrl: string | null,
+): boolean {
+  const shared = new Set(asArray(document.servers).map((server) => textOf(docOf(server).url)))
+  const servers = asArray(op.servers).length > 0 ? asArray(op.servers) : asArray(item.servers)
   const base = baseUrl?.replace(/\/+$/, '')
   if (
     base !== undefined &&
-    servers.some((server) => isDoc(server) && textOf(server.url).replace(/\/+$/, '') === base)
+    servers.some((server) => isRecord(server) && textOf(server.url).replace(/\/+$/, '') === base)
   ) {
     return false
   }
-  return servers.some((server) => !isDoc(server) || !shared.has(textOf(server.url)))
+  return servers.some((server) => !isRecord(server) || !shared.has(textOf(server.url)))
 }
 
 /** A referenced path item, its chain of references followed and its operations left as written. */
-function pathItem(document: Doc, item: Doc, seen: readonly string[] = []): Doc {
+function pathItem(
+  document: JsonObject,
+  item: JsonObject,
+  seen: readonly string[] = [],
+): JsonObject {
   const ref = item.$ref
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
@@ -341,22 +338,22 @@ function pathItem(document: Doc, item: Doc, seen: readonly string[] = []): Doc {
     throw new OpenAPISpecError(`path item $ref '${seen[0] ?? ref}' refers back to itself`)
   }
   const found = pointer(document, ref)
-  if (!isDoc(found)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
+  if (!isRecord(found)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
   const target = '$ref' in found ? pathItem(document, found, [...seen, ref]) : found
   const rest = Object.fromEntries(Object.entries(item).filter(([key]) => key !== '$ref'))
   return { ...target, ...rest }
 }
 
-function found(document: Doc): Found[] {
+function found(document: JsonObject): Found[] {
   const out: Found[] = []
   for (const [path, item] of Object.entries(docOf(document.paths))) {
     if (path.startsWith('x-')) continue
-    if (!isDoc(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
+    if (!isRecord(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
     const resolved = '$ref' in item ? pathItem(document, item) : item
     for (const method of METHODS) {
       const op = resolved[method]
       if (op === undefined || op === null) continue
-      if (!isDoc(op)) {
+      if (!isRecord(op)) {
         throw new OpenAPISpecError(`${method.toUpperCase()} ${path} is not an operation`)
       }
       out.push([path, method, resolved, op])
@@ -380,7 +377,7 @@ function select(
     const [path, method, , op] = entry
     const names = namesOf(op, method, path)
     for (const name of names) known.add(name)
-    const opTags = listOf(op.tags).map(textOf)
+    const opTags = asArray(op.tags).map(textOf)
     for (const tag of opTags) seenTags.add(tag)
     const hit = names.some((name) => wanted.has(name)) || opTags.some((tag) => tagged.has(tag))
     if (hit) out.push(entry)
@@ -394,9 +391,14 @@ function select(
   return out
 }
 
-function paramsOf(document: Doc, item: Doc, op: Doc, budget: { left: number }): Doc[] {
-  const merged = new Map<string, Doc>()
-  for (const raw of [...listOf(item.parameters), ...listOf(op.parameters)]) {
+function paramsOf(
+  document: JsonObject,
+  item: JsonObject,
+  op: JsonObject,
+  budget: { left: number },
+): JsonObject[] {
+  const merged = new Map<string, JsonObject>()
+  for (const raw of [...asArray(item.parameters), ...asArray(op.parameters)]) {
     const param = docOf(expand(document, raw, [], budget))
     merged.set(JSON.stringify([textOf(param.in), textOf(param.name)]), param)
   }
@@ -410,7 +412,7 @@ function paramsOf(document: Doc, item: Doc, op: Doc, budget: { left: number }): 
  * but no parameter declares, as LangSmith's `{owner}`: the call cannot be made
  * without a value for it.
  */
-function undeclared(path: string, params: Doc[]): Doc[] {
+function undeclared(path: string, params: JsonObject[]): JsonObject[] {
   const declared = new Set(params.filter((p) => p.in === 'path').map((p) => textOf(p.name)))
   const placeholders = new Set<string>()
   for (const [, placeholder] of path.matchAll(/\{([^}]+)\}/g)) {
@@ -429,7 +431,7 @@ function undeclared(path: string, params: Doc[]): Doc[] {
  * The body media type the CLI sends: JSON or a form first, then multipart,
  * then the first of any other type, whose bytes come from standard input.
  */
-function mediaOf(content: Doc): [string, Doc] | null {
+function mediaOf(content: JsonObject): [string, JsonObject] | null {
   for (const wanted of [['json', 'form'], ['multipart'], ['raw']]) {
     for (const [media, value] of Object.entries(content)) {
       if (wanted.includes(bodyKind(media) ?? '')) return [media, docOf(value)]
@@ -439,8 +441,8 @@ function mediaOf(content: Doc): [string, Doc] | null {
 }
 
 /** A parameter written as `content`: its one media type and that type's entry; null for one written with a schema. */
-function paramContent(param: Doc): [string, Doc] | null {
-  if (!isDoc(param.content)) return null
+function paramContent(param: JsonObject): [string, JsonObject] | null {
+  if (!isRecord(param.content)) return null
   const entries = Object.entries(param.content)
   const entry = entries[0]
   if (entries.length !== 1 || entry === undefined) return null
@@ -467,7 +469,7 @@ function partType(encoding: unknown): string | null {
  * a 3.1 type list that also allows `null` reads as its one other type.
  */
 function isFile(schema: unknown): boolean {
-  if (!isDoc(schema)) return false
+  if (!isRecord(schema)) return false
   const type: unknown = schema.type
   const others = Array.isArray(type) ? (type as unknown[]).filter((item) => item !== 'null') : null
   const kind: unknown =
@@ -487,7 +489,12 @@ function isFile(schema: unknown): boolean {
  * body with no schema (GitHub's `repos-get-content`) is read as none before
  * this check.
  */
-function unsendable(method: string, path: string, params: Doc[], content: Doc): string | null {
+function unsendable(
+  method: string,
+  path: string,
+  params: JsonObject[],
+  content: JsonObject,
+): string | null {
   const verb = method.toUpperCase()
   if (verb === 'TRACE') return 'TRACE method'
   if (!path.startsWith('/')) return `path '${path}' does not start with /`
@@ -550,9 +557,9 @@ function closed(extra: unknown): boolean {
 }
 
 /** Whether a body's properties become the command's own keys: an object of fixed properties, open to no other key and never null. */
-function flattens(schema: Doc): boolean {
+function flattens(schema: JsonObject): boolean {
   return (
-    isDoc(schema.properties) &&
+    isRecord(schema.properties) &&
     (schema.type ?? 'object') === 'object' &&
     closed(schema.additionalProperties) &&
     closed(schema.unevaluatedProperties) &&
@@ -563,7 +570,7 @@ function flattens(schema: Doc): boolean {
 }
 
 /** How a parameter's value is written, and whether a list or object spreads; `json` for one written as JSON `content`. */
-function styleOf(param: Doc): [string, boolean] {
+function styleOf(param: JsonObject): [string, boolean] {
   const written = paramContent(param)
   if (written !== null && bodyKind(written[0]) === 'json') return ['json', false]
   const style =
@@ -577,9 +584,9 @@ function operation(
   text: string,
   method: string,
   path: string,
-  params: Doc[],
-  body: Doc,
-  content: Doc,
+  params: JsonObject[],
+  body: JsonObject,
+  content: JsonObject,
   openapi30: boolean,
 ): OpenAPIOperation {
   const styles = new Map<string, [string, boolean]>(
@@ -587,7 +594,7 @@ function operation(
   )
   let entries: Entry[] = params.map((param) => {
     const written = paramContent(param)
-    let schema: Doc = { ...docOf(written === null ? param.schema : written[1].schema) }
+    let schema: JsonObject = { ...docOf(written === null ? param.schema : written[1].schema) }
     if (written !== null && bodyKind(written[0]) !== 'json') schema = { type: 'string' }
     if (textOf(param.description) !== '') schema.description = param.description
     return [
@@ -617,7 +624,7 @@ function operation(
     const schema = docOf(media[1].schema)
     const needed = body.required === true
     if (flattens(schema)) {
-      const wanted = new Set(needed ? listOf(schema.required).map(textOf) : [])
+      const wanted = new Set(needed ? asArray(schema.required).map(textOf) : [])
       for (const [prop, value] of Object.entries(docOf(schema.properties))) {
         entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
       }
@@ -629,7 +636,7 @@ function operation(
     const json = media !== null && !isForm(media[0])
     for (const [, location, own, schema] of entries) {
       if (styles.get(`${location} ${own}`)?.[0] === 'file') {
-        if (isDoc(schema)) delete schema.nullable
+        if (isRecord(schema)) delete schema.nullable
         continue
       }
       normalizeV30(schema, json && (location === 'body' || location === 'body_whole'))
@@ -689,7 +696,7 @@ class TooLarge extends Error {}
  */
 function spend(budget: { left: number }, node: unknown): void {
   if (typeof node === 'string') budget.left -= 1 + Math.floor(codePoints(node) / NODE_CHARS)
-  else if (isDoc(node)) {
+  else if (isRecord(node)) {
     const chars = Object.keys(node).reduce((sum, key) => sum + codePoints(key), 0)
     budget.left -= 1 + Math.floor(chars / NODE_CHARS)
   } else budget.left -= 1
@@ -719,7 +726,7 @@ function spendAll(budget: { left: number }, value: unknown): void {
     spend(budget, node)
     const children = Array.isArray(node)
       ? (node as unknown[])
-      : isDoc(node)
+      : isRecord(node)
         ? Object.values(node)
         : []
     for (const item of children) stack.push(item)
@@ -733,7 +740,7 @@ function spendAll(budget: { left: number }, value: unknown): void {
  * are names, never references; both are charged.
  */
 function expand(
-  document: Doc,
+  document: JsonObject,
   node: unknown,
   stack: readonly string[],
   budget: { left: number },
@@ -745,9 +752,9 @@ function expand(
   }
   if (Array.isArray(node))
     return (node as unknown[]).map((item) => expand(document, item, stack, budget, depth + 1))
-  if (!isDoc(node)) return node
+  if (!isRecord(node)) return node
   const ref = node.$ref
-  const siblings: Doc = Object.fromEntries(
+  const siblings: JsonObject = Object.fromEntries(
     Object.entries(node)
       .filter(([key]) => ref === undefined || key !== '$ref')
       .map(([key, value]) => [key, child(document, key, value, stack, budget, depth)]),
@@ -758,11 +765,11 @@ function expand(
   }
   if (stack.includes(ref)) return siblings
   const target = expand(document, pointer(document, ref), [...stack, ref], budget, depth + 1)
-  return isDoc(target) ? { ...target, ...siblings } : target
+  return isRecord(target) ? { ...target, ...siblings } : target
 }
 
 function child(
-  document: Doc,
+  document: JsonObject,
   key: string,
   value: unknown,
   stack: readonly string[],
@@ -773,7 +780,7 @@ function child(
     spendAll(budget, value)
     return value
   }
-  if (MAP_KEYS.has(key) && isDoc(value)) {
+  if (MAP_KEYS.has(key) && isRecord(value)) {
     spend(budget, value)
     return Object.fromEntries(
       Object.entries(value).map(([name, schema]) => [
@@ -795,11 +802,11 @@ export function decodedPointer(ref: string): string {
   }
 }
 
-function pointer(document: Doc, ref: string): unknown {
+function pointer(document: JsonObject, ref: string): unknown {
   let current: unknown = document
   for (const part of decodedPointer(ref.slice(2)).split('/')) {
     const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
-    if (isDoc(current) && key in current) {
+    if (isRecord(current) && key in current) {
       current = current[key]
     } else if (
       Array.isArray(current) &&

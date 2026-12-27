@@ -16,7 +16,6 @@ from collections.abc import AsyncIterator
 from typing import NotRequired, TypedDict
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_request
 
 
 class DiscordChannel(TypedDict):
@@ -45,7 +44,7 @@ async def list_channels_stream(
     Yields:
         list[dict]: filtered text-channel dicts.
     """
-    raw = await discord_request(client, "GET", f"/guilds/{guild_id}/channels")
+    raw = await client.transport.call("GET", f"/guilds/{guild_id}/channels")
     if not isinstance(raw, list):
         return
     yield [c for c in raw if c.get("type") in TEXT_CHANNEL_TYPES]

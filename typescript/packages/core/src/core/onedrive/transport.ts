@@ -14,7 +14,7 @@
 
 import type { resolveOneDriveConfig } from './client.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { encodedPath } from '../msgraph/client.ts'
+import { encodedPath, idSegment } from '../msgraph/client.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { DriveLoc } from '../msgraph/drive.ts'
 
@@ -31,10 +31,10 @@ import { DriveLoc } from '../msgraph/drive.ts'
  */
 export function driveBase(config: ReturnType<typeof resolveOneDriveConfig>): string {
   const api = graphApi(config)
-  if (config.driveId !== null) return `${api}/drives/${encodeURIComponent(config.driveId)}`
-  if (config.siteId !== null) return `${api}/sites/${encodeURIComponent(config.siteId)}/drive`
-  if (config.groupId !== null) return `${api}/groups/${encodeURIComponent(config.groupId)}/drive`
-  if (config.userId !== null) return `${api}/users/${encodeURIComponent(config.userId)}/drive`
+  if (config.driveId !== null) return `${api}/drives/${idSegment(config.driveId)}`
+  if (config.siteId !== null) return `${api}/sites/${idSegment(config.siteId)}/drive`
+  if (config.groupId !== null) return `${api}/groups/${idSegment(config.groupId)}/drive`
+  if (config.userId !== null) return `${api}/users/${idSegment(config.userId)}/drive`
   return `${api}/me/drive`
 }
 

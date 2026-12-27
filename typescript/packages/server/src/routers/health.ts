@@ -22,13 +22,13 @@ interface ShutdownResponse {
   pid: number
 }
 
-interface HealthRoutesDeps {
+interface RouterDeps {
   registry: WorkspaceRegistry
   startedAt: number
   exit: () => void
 }
 
-function health(deps: HealthRoutesDeps): HealthResponse {
+function health(deps: RouterDeps): HealthResponse {
   return {
     status: 'ok',
     workspaces: deps.registry.size(),
@@ -36,7 +36,7 @@ function health(deps: HealthRoutesDeps): HealthResponse {
   }
 }
 
-function ready(deps: HealthRoutesDeps, _req: RouteRequest, reply: RouteReply) {
+function ready(deps: RouterDeps, _req: RouteRequest, reply: RouteReply) {
   const { registry } = deps
   let status = 'ready'
   if (registry.draining) status = 'shutting_down'
@@ -45,7 +45,7 @@ function ready(deps: HealthRoutesDeps, _req: RouteRequest, reply: RouteReply) {
 }
 
 function shutdown(
-  deps: HealthRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest,
   reply: RouteReply,
 ): ShutdownResponse | RouteReply {
@@ -59,7 +59,7 @@ function shutdown(
   return { status: 'shutting_down', pid: process.pid }
 }
 
-export function router(app: RouteApp, deps: HealthRoutesDeps): void {
+export function router(app: RouteApp, deps: RouterDeps): void {
   app.get('/v1/health', health.bind(undefined, deps))
   // Whether the server takes new workspaces: 503 while it drains for
   // shutdown or holds maxWorkspaces, so a load balancer sends new work

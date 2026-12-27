@@ -23,6 +23,7 @@ from mirage.policy.profile import SessionProfile
 from mirage.server.constants import SESSION_LIMIT_FIX
 from mirage.server.errors import ErrorCode, HttpError, loader_error
 from mirage.server.metrics import refused
+from mirage.server.registry import WorkspaceEntry
 from mirage.server.routers.vfs import require_entry, session_of
 from mirage.server.schemas import CancelLinesResponse, KillJobsResponse
 from mirage.workspace.session import SessionState
@@ -104,12 +105,19 @@ async def list_sessions(workspace_id: str, request: Request) -> SessionList:
     )
 
 
+async def session_workspace(
+    request: Request, workspace_id: str, session_id: str
+) -> WorkspaceEntry:
+    entry = require_entry(request, workspace_id)
+    await session_of(entry, session_id)
+    return entry
+
+
 @router.delete("/{session_id}", response_model=DeleteSessionResponse)
 async def delete_session(
     workspace_id: str, session_id: str, request: Request
 ) -> DeleteSessionResponse:
-    entry = require_entry(request, workspace_id)
-    await session_of(entry, session_id)
+    entry = await session_workspace(request, workspace_id, session_id)
     await entry.runner.call(entry.runner.ws.close_session(session_id))
     return DeleteSessionResponse(session_id=session_id)
 
@@ -122,8 +130,7 @@ async def cancel_session_lines(
 
     The session stays open; returns once those lines have ended.
     """
-    entry = require_entry(request, workspace_id)
-    await session_of(entry, session_id)
+    entry = await session_workspace(request, workspace_id, session_id)
     canceled = await entry.runner.call(entry.runner.ws.cancel(session_id))
     return CancelLinesResponse(canceled=canceled)
 
@@ -133,8 +140,7 @@ async def kill_session_jobs(
     workspace_id: str, session_id: str, request: Request
 ) -> KillJobsResponse:
     """Kill the session's background jobs and runners; it stays open."""
-    entry = require_entry(request, workspace_id)
-    await session_of(entry, session_id)
+    entry = await session_workspace(request, workspace_id, session_id)
     killed = await entry.runner.call(entry.runner.ws.kill(session_id))
     return KillJobsResponse(killed=killed)
 

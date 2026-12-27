@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '@struktoai/mirage-node'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 import { buildApp, type BuildAppOptions } from '../app.ts'
 import { WorkspaceRegistry } from '../registry.ts'
@@ -328,6 +329,27 @@ describe('AuthMiddleware integration', () => {
         })
         expect(r.statusCode).toBe(401)
       } finally {
+        await app.close()
+      }
+    })
+
+    it('reports unauthorized without echoing claims', async () => {
+      const app = jwtApp()
+      const warn = vi.fn()
+      const restore = onLog('mirage.server.auth.middleware', 'warn', warn)
+      try {
+        const headers = await bearer({ sub: 'agent', aud: 'private-marker' })
+        const response = await app.inject({ method: 'GET', url: '/v1/workspaces', headers })
+        expect(response.statusCode).toBe(401)
+        expect(response.headers['www-authenticate']).toBe('Bearer')
+        expect(response.json()).toEqual({
+          error: { code: 'unauthorized', message: 'unauthorized' },
+        })
+        expect(warn).toHaveBeenCalled()
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('private-marker')
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(headers.authorization?.slice(7))
+      } finally {
+        restore()
         await app.close()
       }
     })

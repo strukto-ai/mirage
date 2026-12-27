@@ -27,6 +27,17 @@ from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.types import PathSpec
 
 
+def test_flag_bag_copies_the_scan_order_independently():
+    flags = FlagBag({"name": "two"})
+    flags.occurrences.extend([("name", "one"), ("name", "two")])
+    copied = FlagBag(flags)
+    copied["name"] = "three"
+    copied.occurrences.append(("name", "three"))
+    assert flags["name"] == "two"
+    assert FlagView(flags).texts("name") == [("name", "one"), ("name", "two")]
+    assert FlagView(copied).places("name") == [0, 1, 2]
+
+
 def test_flag_view_typed_reads():
     path = PathSpec.from_str_path("hidden/../file", cwd="/repo")
     fl = FlagView(

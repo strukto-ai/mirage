@@ -15,6 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ResponseTooLargeError } from '../api/errors.ts'
+import { GitHubClient } from './client.ts'
 import {
   GitHubApiError,
   GitHubConnectionError,
@@ -74,6 +75,28 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = REAL_FETCH
+})
+
+it('shared requests keep the original token and API base', async () => {
+  const baseUrl = 'https://ghe.example/api/v3'
+  const config = { token: 't', baseUrl }
+  const account = new GitHubClient(config)
+  const peer = new GitHubClient({ token: 't', baseUrl: `${baseUrl}/` })
+  peer.join([account])
+  expect(peer.transport).toBe(account.transport)
+  config.token = 'other'
+  const other = new GitHubClient(config)
+  other.join([account])
+  expect(account.reaches(other)).toBe(true)
+  expect(other.transport).not.toBe(account.transport)
+  config.baseUrl = 'https://elsewhere.example'
+  expect(account.apiBase).toBe(baseUrl)
+  await peer.transport.get('/user')
+  await peer.transport.request('POST', 'graphql')
+  expect(SEEN.map((s) => [s.url, s.authorization])).toEqual([
+    ['https://ghe.example/api/v3/user', 'token t'],
+    ['https://ghe.example/api/graphql', 'token t'],
+  ])
 })
 
 // gh's GraphQLEndpoint beside its RESTPrefix (cli/cli internal/ghinstance):

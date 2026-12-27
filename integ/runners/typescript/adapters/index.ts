@@ -22,7 +22,6 @@ import {
 import { QdrantClient } from '@qdrant/js-client-rest'
 import { Workspace as BrowserWorkspace, OPFSVFS } from '@struktoai/mirage-browser'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
-import { TrelloConfig } from '@struktoai/mirage-core/core/trello/config'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
@@ -63,12 +62,9 @@ import {
   HF,
   HfBucketsVFS,
   HfDatasetsVFS,
-  HfModelsVFS,
-  HfSpacesVFS,
   HIMALAYA,
   LangfuseVFS,
   LINEAR,
-  LinearVFS,
   mcpCli,
   MCPTool,
   MCPVFS,
@@ -106,7 +102,6 @@ import {
   TencentVFS,
   TiDBFilesystemVFS,
   TRELLO,
-  TrelloVFS,
   HUBSPOT,
   TVLY,
   WasabiVFS,
@@ -476,6 +471,7 @@ function permissionOptions(target: Target): {
 }
 
 async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
+  if (target.service === 'hf-hub') return openHfHub(target, options)
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {
     const backend = m.backend
@@ -529,20 +525,11 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
       })
     }
   }
-  if (target.service === 'linear' && target.clis?.includes('tracker') === true) {
-    const { graphql } = await resetLinear()
-    await ws.addTools({
-      tracker: new GraphQLTool(
-        readFileSync(join(integRoot(), 'tools/graphql/team-issues.graphql'), 'utf8'),
-        {
-          auth: { type: 'bearer', token: 'integ-key' },
-          config: { base_url: graphql },
-        },
-      ),
-    })
-  }
+  const linear = target.service === 'linear' ? await installLinear(ws, target) : undefined
+  const trello = target.service === 'trello' ? await installTrello(ws, target) : undefined
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
   const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
+  const faults = linear ?? trello ?? hubspot?.endpoint
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await tavily?.close()
@@ -555,7 +542,7 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   return {
     ws: ws as unknown as ExecWorkspace,
     cleanup,
-    ...(hubspot ? { faults: hubspot.endpoint } : {}),
+    ...(faults !== undefined ? { faults } : {}),
   }
 }
 
@@ -1070,46 +1057,25 @@ async function openHfHub(target: Target, options?: OpenOptions): Promise<Open> {
   // sends it verbatim on every Hub call and the fake reads it off
   // Authorization, so a per-run token isolates two runs against one server.
   const token = `integ-hfhub-${runId()}`
-  // Not optional, unlike every object-store fake here. A Hub mount NAMES a
-  // repository and mounting never creates one, so the repositories the target
-  // mounts have to exist before the mount is built. File CONTENT still arrives
-  // the ordinary way, through each mount's own `fixture:` seed, which writes
-  // over the VFS's commit path rather than behind it. Once, before any build:
-  // the shadow workspace reads the same repositories, not a reset copy.
+  // Seed the repositories and their files once for both workspaces.
   const reset = await fetch(`${endpoint}/reset`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tenants: [token], fixture: 'v1' }),
   })
   if (!reset.ok) throw new Error(`hf-hub /reset failed: ${String(reset.status)}`)
-  // Every kind is named, and an unrecognized one throws. The three differ
-  // only by the `repo_type` they send, so falling back to models for an
-  // unknown name does not fail: it silently exercises the wrong endpoints
-  // and reports the models implementation as the one under test.
-  const kinds = {
-    hf_models: HfModelsVFS,
-    hf_datasets: HfDatasetsVFS,
-    hf_spaces: HfSpacesVFS,
-  }
-  const hubMount = (m: Mount): HfModelsVFS | HfDatasetsVFS | HfSpacesVFS => {
-    // A Hub mount NAMES a repository, so an absent one is a broken target
-    // rather than a default: `repoId: ''` would reach the fake as a request
-    // for the repository called nothing.
+  const hubMount = (m: Mount): HfDatasetsVFS => {
+    if (m.vfs !== 'hf_datasets') throw new Error(`hf-hub cannot mount ${m.vfs}`)
     if (m.repo === undefined) throw new Error(`hf-hub mount ${m.path} needs a repo`)
-    const config = {
+    return new HfDatasetsVFS({
       repoId: m.repo,
       token,
       endpoint,
       ...(m.prefix !== undefined ? { keyPrefix: m.prefix } : {}),
-    }
-    const kind = kinds[m.vfs as keyof typeof kinds] as
-      | (new (c: typeof config) => HfModelsVFS | HfDatasetsVFS | HfSpacesVFS)
-      | undefined
-    if (kind === undefined) throw new Error(`hf-hub cannot mount ${m.vfs}`)
-    return new kind(config)
+    })
   }
   const build = (): MountMap => {
-    const mounts: Record<string, HfModelsVFS | HfDatasetsVFS | HfSpacesVFS | RAMVFS> = {}
+    const mounts: Record<string, HfDatasetsVFS | RAMVFS> = {}
     for (const m of target.mounts) mounts[m.path] = m.vfs === 'ram' ? new RAMVFS() : hubMount(m)
     return mounts
   }
@@ -2293,43 +2259,20 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
 }
 
-async function openTrello(target: Target): Promise<Open> {
+async function installTrello(ws: Workspace, target: Target): Promise<string> {
   const endpoint = process.env.TRELLO_URL
   if (!endpoint) throw new Error('trello target requires TRELLO_URL')
-  // The server outlives a single run here, so cards and comments the write
-  // cases create have to be rolled back to the fixture before they run
-  // again -- and before the other host's run, which shares this server.
   const reset = await fetch(`${endpoint}/reset`, { method: 'POST' })
   if (!reset.ok) throw new Error(`trello /reset failed: ${String(reset.status)}`)
-  const mounts: Record<string, TrelloVFS | RAMVFS | [TrelloVFS, MountMode]> = {}
-  for (const m of target.mounts) {
-    if (m.vfs === 'ram') {
-      mounts[m.path] = new RAMVFS()
-      continue
-    }
-    const vfs = new TrelloVFS(
-      parseConfigWithSchema(TrelloConfig, {
-        apiKey: 'integ-key',
-        apiToken: 'integ-token',
-        baseUrl: endpoint,
-        ...m.config,
-      }),
-    )
-    mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  // A target may scope the install to one mount's workspace and boards, so
-  // the CLI and that mount cover the same boards.
   if (target.clis?.includes('trello') === true) {
-    const scope = target.mounts.find((m) => m.path === target.cli_scope)?.config ?? {}
     ws.registerCli('trello', TRELLO, {
       api_key: 'integ-key',
       api_token: 'integ-token',
       base_url: endpoint,
-      ...scope,
+      ...target.trello_scope,
     })
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: endpoint }
+  return endpoint
 }
 
 async function openDiscord(target: Target): Promise<Open> {
@@ -2367,41 +2310,28 @@ async function openDiscord(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
-async function resetLinear(): Promise<{ origin: string; graphql: string }> {
+async function installLinear(ws: Workspace, target: Target): Promise<string> {
   const endpoint = process.env.LINEAR_URL
   if (!endpoint) throw new Error('linear target requires LINEAR_URL')
-  // The server outlives a single run here, so mutations from the CLI
-  // write cases have to be rolled back to the fixture before the read
-  // goldens run again.
-  // LINEAR_URL is an ORIGIN, like every other service's variable. The graphql
-  // path is this service's, not the variable's, so it is appended at the two
-  // call sites that speak graphql and never at /reset.
   const origin = endpoint.replace(/\/$/, '')
   const graphql = `${origin}/graphql`
-  const resetUrl = `${origin}/reset`
-  const reset = await fetch(resetUrl, { method: 'POST' })
+  const reset = await fetch(`${origin}/reset`, { method: 'POST' })
   if (!reset.ok) throw new Error(`linear /reset failed: ${String(reset.status)}`)
-  return { origin, graphql }
-}
-
-async function openLinear(target: Target): Promise<Open> {
-  const { origin, graphql } = await resetLinear()
-  const mounts: Record<string, LinearVFS | RAMVFS> = {}
-  for (const m of target.mounts) {
-    if (m.vfs === 'ram') {
-      mounts[m.path] = new RAMVFS()
-      continue
-    }
-    mounts[m.path] = new LinearVFS({
-      apiKey: 'integ-key',
-      baseUrl: graphql,
-    })
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
   if (target.clis?.includes('linear') === true) {
     ws.registerCli('linear', LINEAR, { api_key: 'integ-key', base_url: graphql })
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: origin }
+  if (target.clis?.includes('tracker') === true) {
+    await ws.addTools({
+      tracker: new GraphQLTool(
+        readFileSync(join(integRoot(), 'tools/graphql/team-issues.graphql'), 'utf8'),
+        {
+          auth: { type: 'bearer', token: 'integ-key' },
+          config: { base_url: graphql },
+        },
+      ),
+    })
+  }
+  return origin
 }
 
 // The mcp mount reads the shared fake MCP server's resources (integ/server/
@@ -2487,11 +2417,9 @@ const ARG_ERROR_VFS: Record<string, () => VFS | Promise<VFS>> = {
   gdrive: () => new GoogleDriveVFS({ clientId: 'c', refreshToken: 'r' }),
   gmail: () => new GmailVFS({ clientId: 'c', refreshToken: 'r' }),
   langfuse: () => new LangfuseVFS({ publicKey: 'p', secretKey: 's' }),
-  linear: () => new LinearVFS({ apiKey: 'k' }),
   onedrive: () => new OneDriveVFS({ accessToken: 't' }),
   sharepoint: () => new SharePointVFS({ accessToken: 't' }),
   slack: () => new SlackVFS({ token: 'x' }),
-  trello: () => new TrelloVFS({ apiKey: 'k', apiToken: 't' }),
 }
 
 // The fixture web server curl and wget fetch from. Exported through
@@ -2544,9 +2472,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   gmail: openGws,
   email: openEmail,
   hf: openHf,
-  hf_models: openHfHub,
   hf_datasets: openHfHub,
-  hf_spaces: openHfHub,
   box: openBox,
   dropbox: openDropbox,
   onedrive: openOneDrive,
@@ -2559,9 +2485,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   notion: openNotion,
   github: openGitHub,
   slack: openSlack,
-  trello: openTrello,
   discord: openDiscord,
-  linear: openLinear,
   langfuse: openLangfuse,
   mcp: openMcpMount,
   arg_error: openArgError,

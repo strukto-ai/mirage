@@ -17,6 +17,7 @@ import { concat } from '../utils/bytes.ts'
 import { ebadf, fsError } from '../errors/fs.ts'
 import { chunks } from './cooperative.ts'
 import { checkMemory } from './memory.ts'
+import type { BytePipe } from './pipe.ts'
 
 export type ByteSource = Uint8Array | AsyncIterable<Uint8Array>
 export type StreamName = 'stdout' | 'stderr'
@@ -294,6 +295,7 @@ export interface PathRecord {
 
 /** The live pipe a `PipeStream` reads, for a descriptor reading on after it. Mirrors Python's PipeEnd. */
 export interface PipeEnd {
+  readonly pipe: BytePipe
   stream(path: PathSpec, signal?: AbortSignal): AsyncIterable<Uint8Array>
 }
 

@@ -18,13 +18,11 @@
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
 from enum import Enum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
-from mirage.core.linear.graphql import graphql_request
 from mirage.core.linear.paginate import (
     connection_pages,
     next_cursor,
@@ -53,7 +51,6 @@ from mirage.core.linear.queries import (
     RELATION_ISSUE_QUERY,
     TEAM_CYCLES_QUERY,
     TEAM_DOCUMENTS_QUERY,
-    TEAM_ISSUES_QUERY,
     TEAM_LABELS_QUERY,
     TEAM_LIST_QUERY,
     TEAM_MEMBERS_QUERY,
@@ -115,29 +112,6 @@ async def list_filtered_issues(
         ("issues",),
         limit,
     )
-
-
-def team_issue_pages(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
-) -> AsyncGenerator[list[dict[str, Any]], None]:
-    return connection_pages(
-        client,
-        TEAM_ISSUES_QUERY,
-        {"teamId": team_id},
-        ("team", "issues"),
-        limit,
-    )
-
-
-async def list_team_issues(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
-) -> list[dict[str, Any]]:
-    async with aclosing(team_issue_pages(client, team_id, limit)) as pages:
-        return [row async for page in pages for row in page]
 
 
 def project_issue_pages(
@@ -213,7 +187,7 @@ async def resolve_team(client: LinearClient, key_or_id: str) -> dict[str, Any]:
 
 
 async def get_issue(client: LinearClient, issue_id: str) -> dict[str, Any]:
-    data = await graphql_request(client, ISSUE_QUERY, {"issueId": issue_id})
+    data = await client.transport.graphql(ISSUE_QUERY, {"issueId": issue_id})
     issue: dict[str, Any] = data["issue"]
     return issue
 
@@ -236,7 +210,7 @@ async def check_issue_scope(
     if not ids:
         return
     query = COMMENT_TEAM_QUERY if comment else ISSUE_TEAM_QUERY
-    data = await graphql_request(client, query, {"id": reference})
+    data = await client.transport.graphql(query, {"id": reference})
     issue = (
         (data.get("comment") or {}).get("issue")
         if comment
@@ -258,8 +232,7 @@ async def resolve_issue_id(
     team_key, _, number_str = issue_key.partition("-")
     if not team_key or not number_str.isdigit():
         raise ValueError(f"invalid issue key: {issue_key}")
-    data = await graphql_request(
-        client,
+    data = await client.transport.graphql(
         ISSUE_LOOKUP_QUERY,
         {
             "teamKey": team_key,
@@ -279,7 +252,7 @@ async def get_viewer(client: LinearClient) -> dict[str, Any]:
     Args:
         client (LinearClient): the install's Linear handle.
     """
-    data = await graphql_request(client, VIEWER_QUERY, {})
+    data = await client.transport.graphql(VIEWER_QUERY, {})
     viewer: dict[str, Any] = data["viewer"]
     return viewer
 
@@ -293,8 +266,8 @@ async def resolve_user_id(
         return assignee_id
     if not assignee_email:
         raise ValueError("assignee id or assignee email is required")
-    data = await graphql_request(
-        client, USER_LOOKUP_QUERY, {"email": assignee_email}
+    data = await client.transport.graphql(
+        USER_LOOKUP_QUERY, {"email": assignee_email}
     )
     nodes: list[dict[str, Any]] = data["users"]["nodes"]
     if not nodes:
@@ -343,8 +316,8 @@ async def issue_create(
     }
     if description:
         input_payload["description"] = description
-    data = await graphql_request(
-        client, ISSUE_CREATE_MUTATION, {"input": input_payload}
+    data = await client.transport.graphql(
+        ISSUE_CREATE_MUTATION, {"input": input_payload}
     )
     created = data.get("issueCreate")
     issue = created.get("issue") if isinstance(created, dict) else None
@@ -384,8 +357,7 @@ async def issue_update(
         payload["labelIds"] = list(label_ids)
     if not payload:
         raise ValueError("no updates provided")
-    await graphql_request(
-        client,
+    await client.transport.graphql(
         ISSUE_UPDATE_MUTATION,
         {
             "id": issue_id,
@@ -398,8 +370,7 @@ async def issue_update(
 async def comment_create(
     client: LinearClient, *, issue_id: str, body: str
 ) -> dict[str, Any]:
-    data = await graphql_request(
-        client,
+    data = await client.transport.graphql(
         COMMENT_CREATE_MUTATION,
         {"input": {"issueId": issue_id, "body": body}},
     )
@@ -414,8 +385,7 @@ async def comment_create(
 async def comment_update(
     client: LinearClient, *, comment_id: str, body: str
 ) -> dict[str, Any]:
-    data = await graphql_request(
-        client,
+    data = await client.transport.graphql(
         COMMENT_UPDATE_MUTATION,
         {"id": comment_id, "input": {"body": body}},
     )
@@ -445,7 +415,7 @@ async def search_issues(
         variables["filter"] = {"team": {"id": {"eq": team_id}}}
     elif client.config.team_ids:
         variables["filter"] = {"team": {"id": {"in": client.config.team_ids}}}
-    data = await graphql_request(client, ISSUE_SEARCH_QUERY, variables)
+    data = await client.transport.graphql(ISSUE_SEARCH_QUERY, variables)
     search = data.get("searchIssues")
     nodes = search.get("nodes") if isinstance(search, dict) else None
     if not isinstance(nodes, list) or not all(
@@ -514,8 +484,8 @@ def _relation(value: Any) -> dict[str, Any]:
 async def get_relation_issue(
     client: LinearClient, reference: str
 ) -> dict[str, Any]:
-    data = await graphql_request(
-        client, RELATION_ISSUE_QUERY, {"issueId": reference}
+    data = await client.transport.graphql(
+        RELATION_ISSUE_QUERY, {"issueId": reference}
     )
     issue = data.get("issue")
     if issue is None:
@@ -535,8 +505,7 @@ async def list_issue_relations(
     seen: set[str] = set()
     nodes: list[dict[str, Any]] = []
     while True:
-        data = await graphql_request(
-            client,
+        data = await client.transport.graphql(
             query,
             {"issueId": issue_id, "first": 100, "after": after},
         )
@@ -561,7 +530,7 @@ async def _relation_mutation(
     operation: Literal["create", "delete"],
 ) -> dict[str, Any]:
     try:
-        return await graphql_request(client, query, variables)
+        return await client.transport.graphql(query, variables)
     except Exception as exc:
         if is_aborting(exc) or (
             isinstance(exc, LinearAPIError)
@@ -658,7 +627,7 @@ async def issue_details(
         + " ".join(parts)
         + " } }"
     )
-    data = await graphql_request(client, query, {"id": key})
+    data = await client.transport.graphql(query, {"id": key})
     issue: dict[str, Any] | None = data["issue"]
     if issue is None:
         return None
@@ -675,8 +644,8 @@ async def issue_details(
                 "query IssueDetailsPage($id: String!, $after: String!) { "
                 "issue(id: $id) { " + _selection(name, more=True) + " } }"
             )
-            data = await graphql_request(
-                client, query, {"id": key, "after": cursor}
+            data = await client.transport.graphql(
+                query, {"id": key, "after": cursor}
             )
             page = data["issue"][name]
         issue[name] = rows

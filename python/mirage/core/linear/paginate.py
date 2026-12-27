@@ -23,7 +23,6 @@ from typing import Any
 
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
-from mirage.core.linear.graphql import graphql_request
 
 
 def next_cursor(info: Any, seen: set[str], subject: str) -> str | None:
@@ -58,7 +57,7 @@ async def connection_pages(
     remaining = limit
     while remaining is None or remaining > 0:
         merged_vars["first"] = 50 if remaining is None else min(50, remaining)
-        data = await graphql_request(client, query, merged_vars)
+        data = await client.transport.graphql(query, merged_vars)
         cursor: Any = data
         for key in path:
             if not isinstance(cursor, dict):

@@ -4,18 +4,17 @@ from xml.etree import ElementTree
 import mirage.core.nextcloud.search.constants as constants
 from mirage.core.nextcloud.search.target import scope_path
 from mirage.core.nextcloud.search.types import (
+    Namespace,
     Property,
     SearchTarget,
     XmlElement,
 )
-from mirage.core.nextcloud.search.xml import dav, searchdav
+from mirage.core.nextcloud.search.xml import dav, qname
 from mirage.types import PathSpec
 
 
 def property_element(parent: XmlElement, field: Property) -> XmlElement:
-    prop = ElementTree.SubElement(parent, dav("prop"))
-    ElementTree.SubElement(prop, field.tag)
-    return prop
+    return ElementTree.SubElement(parent, qname(field.namespace, field.name))
 
 
 def every_entry() -> XmlElement:
@@ -30,7 +29,7 @@ def every_entry() -> XmlElement:
 
 def order(parent: XmlElement, field: Property) -> None:
     element = ElementTree.SubElement(parent, dav("order"))
-    property_element(element, field)
+    property_element(ElementTree.SubElement(element, dav("prop")), field)
     ElementTree.SubElement(element, dav("ascending"))
 
 
@@ -48,7 +47,7 @@ def request_body(target: SearchTarget, path: PathSpec, offset: int) -> bytes:
     select = ElementTree.SubElement(basic, dav("select"))
     props = ElementTree.SubElement(select, dav("prop"))
     for field in constants.SELECT_PROPERTIES:
-        ElementTree.SubElement(props, field.tag)
+        property_element(props, field)
     from_element = ElementTree.SubElement(basic, dav("from"))
     scope = ElementTree.SubElement(from_element, dav("scope"))
     href = ElementTree.SubElement(scope, dav("href"))
@@ -63,7 +62,9 @@ def request_body(target: SearchTarget, path: PathSpec, offset: int) -> bytes:
     limit = ElementTree.SubElement(basic, dav("limit"))
     count = ElementTree.SubElement(limit, dav("nresults"))
     count.text = str(constants.SEARCH_PAGE_SIZE)
-    first = ElementTree.SubElement(limit, searchdav("firstresult"))
+    first = ElementTree.SubElement(
+        limit, qname(Namespace.SEARCHDAV, "firstresult")
+    )
     first.text = str(offset)
     return cast(
         bytes,

@@ -44,6 +44,39 @@ const mountRecord = common.extend({
 })
 const cursorValue = z.tuple([z.number().int().nonnegative(), z.string().min(1)])
 
+interface LogMount {
+  op: string
+  path: string
+  source: string
+  bytes: number | null
+  started_at: string
+  duration_ms: number
+}
+
+interface CommandLog {
+  id: string
+  command: string
+  cwd: string | null
+  started_at: string
+  duration_ms: number
+  exit_code: number | null
+  stdout: string
+  stderr: string
+  user_id: string | null
+  api_key_id: string | null
+  mounts: LogMount[]
+}
+
+interface LoggedCommand {
+  item: CommandLog
+  records: (
+    | z.infer<typeof commandRecord>
+    | z.infer<typeof mountRecord>
+    | z.infer<typeof resultRecord>
+  )[]
+  timestamp: number
+}
+
 export function sessionFilter(session: string | undefined): string | undefined {
   if (session === '' || session === undefined) return undefined
   checkName('session id', session)
@@ -58,7 +91,7 @@ export function logAttachment(workspaceId: string): string {
   return `attachment; filename="logs.jsonl"; filename*=UTF-8''${filename}`
 }
 
-export function completedLogs(records: JsonObject[]) {
+export function completedLogs(records: JsonObject[]): LoggedCommand[] {
   const commands = records
     .filter((e) => e.type === 'command' && typeof e.id === 'string')
     .map((e) => commandRecord.parse(e))
@@ -117,8 +150,6 @@ export function completedLogs(records: JsonObject[]) {
         b.timestamp - a.timestamp || (a.item.id < b.item.id ? 1 : a.item.id > b.item.id ? -1 : 0),
     )
 }
-
-type LoggedCommand = ReturnType<typeof completedLogs>[number]
 
 export function logPage(logs: LoggedCommand[], limit = '50', after?: string) {
   const count = Number(limit)

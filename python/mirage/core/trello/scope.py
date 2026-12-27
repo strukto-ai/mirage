@@ -14,84 +14,12 @@
 
 from typing import Any
 
-from mirage.core.hierarchy.codec import JSON_NAME
-from mirage.core.hierarchy.scope import Scope, Slot, make_detect_scope
 from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.transport import (
     get_board,
     list_workspace_boards,
     list_workspaces,
 )
-from mirage.types import ContentType
-
-_WS = ("workspaces", Slot("workspace", id_key="workspace_id"))
-_BOARD = _WS + ("boards", Slot("board", id_key="board_id"))
-_LIST = _BOARD + ("lists", Slot("list", id_key="list_id"))
-_CARD = _LIST + ("cards", Slot("card", id_key="card_id"))
-
-# One description of the tree: readdir, stat and read all classify
-# through it, so the file surface cannot disagree with itself about what
-# a path means. Every dynamic level is a `label__id` directory whose id
-# rides in the slots, which is what lets a reader reach the API without
-# resolving the path through the index first.
-SCOPES = (
-    Scope(kind="workspaces", segments=("workspaces",), probed=False),
-    Scope(kind="workspace", segments=_WS),
-    Scope(
-        kind="workspace_json",
-        segments=_WS + ("workspace.json",),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(kind="boards", segments=_WS + ("boards",)),
-    Scope(kind="board", segments=_BOARD),
-    Scope(
-        kind="board_json",
-        segments=_BOARD + ("board.json",),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(kind="members", segments=_BOARD + ("members",)),
-    Scope(
-        kind="member",
-        segments=_BOARD
-        + ("members", Slot("member", JSON_NAME, id_key="member_id")),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(kind="labels", segments=_BOARD + ("labels",)),
-    Scope(
-        kind="label",
-        segments=_BOARD
-        + ("labels", Slot("label", JSON_NAME, id_key="label_id")),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(kind="lists", segments=_BOARD + ("lists",)),
-    Scope(kind="list", segments=_LIST),
-    Scope(
-        kind="list_json",
-        segments=_LIST + ("list.json",),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(kind="cards", segments=_LIST + ("cards",)),
-    Scope(kind="card", segments=_CARD),
-    Scope(
-        kind="card_json",
-        segments=_CARD + ("card.json",),
-        leaf=True,
-        filetype=ContentType.JSON,
-    ),
-    Scope(
-        kind="comments_jsonl",
-        segments=_CARD + ("comments.jsonl",),
-        leaf=True,
-        filetype=ContentType.TEXT,
-    ),
-)
-
-detect_scope = make_detect_scope(SCOPES)
 
 
 async def filtered_workspaces(
@@ -102,7 +30,7 @@ async def filtered_workspaces(
     Args:
         client (TrelloClient): The account's client.
     """
-    workspaces = await list_workspaces(client)
+    workspaces = await list_workspaces(client.transport)
     if client.config.workspace_id:
         workspaces = [
             w for w in workspaces if w.get("id") == client.config.workspace_id
@@ -119,7 +47,7 @@ async def filtered_boards(
         client (TrelloClient): The account's client.
         workspace_id (str): The workspace whose boards to list.
     """
-    boards = await list_workspace_boards(client, workspace_id)
+    boards = await list_workspace_boards(client.transport, workspace_id)
     if client.config.board_ids:
         boards = [b for b in boards if b.get("id") in client.config.board_ids]
     return boards
@@ -153,5 +81,5 @@ async def board_in_scope(client: TrelloClient, board_id: str) -> bool:
         return False
     if not config.workspace_id:
         return True
-    board = await get_board(client, board_id)
+    board = await get_board(client.transport, board_id)
     return board.get("idOrganization") == config.workspace_id

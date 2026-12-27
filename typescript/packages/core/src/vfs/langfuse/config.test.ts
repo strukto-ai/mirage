@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { REDACTED_SECRET, redactedConfigDump } from '../secrets.ts'
+import { LangfuseVFS } from './langfuse.ts'
 import { LangfuseConfig } from './config.ts'
 
 const KEYS = { publicKey: 'pk', secretKey: 'sk' }
@@ -25,6 +26,11 @@ describe('LangfuseConfig', () => {
         `Langfuse ${field} cannot be empty`,
       )
     }
+  })
+
+  it('rejects fractional trace limits for direct mounts', () => {
+    expect(() => new LangfuseVFS({ ...KEYS, defaultTraceLimit: 1.5 })).toThrow()
+    expect(new LangfuseVFS(KEYS).client.config.defaultTraceLimit).toBe(100)
   })
 
   it('keeps secretKey a secret', () => {

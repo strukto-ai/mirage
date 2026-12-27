@@ -113,8 +113,10 @@ export function settled(changedNs: bigint, nowNs: bigint, window = RACY_WINDOW_N
  * @param ns nanoseconds since the epoch, as `stampAfter` gives
  */
 export function stampIso(ns: bigint): string {
-  const seconds = ns / 1_000_000_000n
-  const fraction = (ns % 1_000_000_000n).toString().padStart(9, '0')
+  const remainder = ns % 1_000_000_000n
+  const nanos = remainder < 0n ? remainder + 1_000_000_000n : remainder
+  const seconds = (ns - nanos) / 1_000_000_000n
+  const fraction = nanos.toString().padStart(9, '0')
   const whole = new Date(Number(seconds) * 1000).toISOString().slice(0, 19)
   return `${whole}.${fraction}Z`
 }
@@ -198,27 +200,39 @@ export function epochOfLocal(seconds: number, zone: Zone): number {
   return Math.floor(at.getTime() / 1000)
 }
 
+/** Read an ISO timestamp as integer milliseconds, or NaN. A stamp without an
+ * offset names UTC. A bare date already does, and JavaScriptCore refuses a Z on it. */
+export function parseIso(value: string): number {
+  const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
+  return Date.parse(asIs ? value : `${value}Z`)
+}
+
 // Inverse of epochToIso, floored to whole seconds to mirror it; NaN when the
 // text is no date.
 export function isoToEpoch(iso: string): number {
-  return Math.floor(isoTimestamp(iso) ?? Number.NaN)
+  // Fractional epoch seconds can round the last microsecond of year 9999 into year 10000.
+  return Math.floor(parseIso(iso) / 1000)
 }
 
 /** A stat's modification time in epoch seconds, null where it holds no date. */
 export function statEpoch(modified: string | null): number | null {
-  const seconds = isoTimestamp(modified)
-  return seconds === null ? null : Math.floor(seconds)
+  if (!modified) return null
+  const seconds = isoToEpoch(modified)
+  return Number.isNaN(seconds) ? null : seconds
 }
 
 // A date as an epoch second, or null when it is not a date at all, so a caller
-// can tell "not a date" from "the epoch". Mirrors Python's iso_timestamp: a
-// stamp that names no zone is UTC. JS reads a date-time like that as local, so
-// it gets a Z; a bare date is UTC already, and JavaScriptCore refuses a Z on it.
+// can tell "not a date" from "the epoch". Mirrors Python's iso_timestamp.
 export function isoTimestamp(value: string | null | undefined): number | null {
   if (value === undefined || value === null || value === '') return null
-  const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
-  const ms = Date.parse(asIs ? value : `${value}Z`)
-  return Number.isNaN(ms) ? null : ms / 1000
+  const ms = parseIso(value)
+  if (Number.isNaN(ms)) return null
+  // Date.parse drops digits after milliseconds. Retain the next three
+  // that datetime.fromisoformat reads, including just before the epoch.
+  const dot = value.indexOf('.')
+  if (dot < 0) return ms / 1000
+  const fraction = /^\d{3}(\d{1,3})/.exec(value.slice(dot + 1))?.[1]
+  return fraction === undefined ? ms / 1000 : (ms * 1000 + Number(fraction.padEnd(3, '0'))) / 1e6
 }
 
 // Whether an epoch-seconds timestamp sits inside an inclusive mtime window.

@@ -224,8 +224,9 @@ class JobTable:
                 in memory, private to this table.
             processes (ProcessTable | None): where the jobs run.
             parent (JobTable | None): the table of the shell a ``$( )``
-                is part of, whose jobs ``jobs`` still lists there, as
-                bash's does; its ``wait`` and ``kill`` reach none of them.
+                or a pipeline stage was forked from, whose jobs ``jobs``
+                still lists there, as bash's does; its ``wait`` and
+                ``kill`` reach none of them.
             clock (Clock | None): the workspace clock a job's
                 ``created_at`` is read on; None is the system clock.
             daemon (str | None): the id of the daemon this table runs
@@ -258,9 +259,12 @@ class JobTable:
         self._settled: dict[tuple[str, int], asyncio.Future[None]] = {}
         self._statuses: dict[str, dict[int, dict[str, int]]] = {}
         self._marks: dict[str, tuple[int | None, int | None]] = {}
-        # The caller's jobs a ``$( )`` no longer lists (``forget_ended``),
-        # by console.
+        # The caller's jobs a ``$( )`` no longer lists (``forget_ended``,
+        # ``mark_shown``), by console.
         self._forgotten: set[str] = set()
+        # What ``jobs`` has shown of each session's list, by console. A
+        # child shell starts from what its shell had shown, as a fork does.
+        self._shown: dict[str, frozenset[str]] = {}
         # Jobs `disown` removed from the table while they still run, and
         # ones another job's number displaced. The shell no longer lists,
         # waits for or reports them, but the workspace still owns their
@@ -306,19 +310,27 @@ class JobTable:
 
     def child(self, parent: "JobTable | None" = None) -> "JobTable":
         """A table for a child shell (``bash -c``, a script, ``( )``,
-        ``$( )``): a job list of its own on the same processes, kept in
-        memory, since a child shell's jobs end with it on this workspace
-        and no other one lists them.
+        ``$( )``, a pipeline stage): a job list of its own on the same
+        processes, kept in memory, since a child shell's jobs end with it
+        on this workspace and no other one lists them.
 
         It lists and stops other workspaces' processes through this
         table, on the workspace's store.
 
         Args:
-            parent (JobTable | None): the table a ``$( )`` still lists
-                in ``jobs``.
+            parent (JobTable | None): the table whose jobs ``jobs``
+                still lists there.
         """
         table = JobTable(None, self.processes, parent, self.clock, self.daemon)
         table._plane = self._plane
+        if parent is not None:
+            table._shown = dict(parent._shown)
+            # A shell with no job of its own only hands on its caller's
+            # list, so its child reads that itself: a pipeline stage lets
+            # go of it while a `<( )` in its words may still run.
+            if parent.parent is not None and not any(parent._jobs.values()):
+                table.parent = parent.parent
+                table._forgotten = set(parent._forgotten)
         return table
 
     def forget_ended(self, session_id: str, last_pid: int | None) -> None:
@@ -330,7 +342,7 @@ class JobTable:
             session_id (str): the session whose jobs they are.
             last_pid (int | None): the caller's ``$!``.
         """
-        self._forgotten = {
+        self._forgotten |= {
             job.console_name
             for job in self._inherited(session_id)
             if job.state == JobState.EXITED
@@ -729,6 +741,37 @@ class JobTable:
         """
         return self._inherited(session_id) + self.list_jobs(session_id)
 
+    def shown_jobs(self, session_id: str = "") -> frozenset[str]:
+        """The jobs ``jobs`` has shown here, by console, which its ``-n``
+        leaves out while they go on running.
+
+        Args:
+            session_id (str): the session whose list it is.
+        """
+        return self._shown.get(session_id, frozenset())
+
+    async def mark_shown(
+        self, jobs: list[JobHandle], session_id: str = ""
+    ) -> None:
+        """Note that ``jobs`` has shown these, and stop listing the ones
+        that had ended. A child shell does so for itself alone: its shell
+        still shows them, as bash's does.
+
+        Args:
+            jobs (list[JobHandle]): the jobs shown.
+            session_id (str): the session whose list it is.
+        """
+        names = {job.console_name for job in jobs}
+        self._forgotten |= {
+            job.console_name
+            for job in self._inherited(session_id)
+            if job.console_name in names and job.state != JobState.RUNNING
+        }
+        await self.pop_completed(session_id, only=names)
+        self._shown[session_id] = (self.shown_jobs(session_id) | names) & {
+            job.console_name for job in self.listing(session_id)
+        }
+
     def running_jobs(self, session_id: str = "") -> list[JobHandle]:
         return [
             j
@@ -854,6 +897,7 @@ class JobTable:
             if await self.store.delete(session_id, generation_of(fields)):
                 self._jobs.pop(session_id, None)
                 self._marks.pop(session_id, None)
+                self._shown.pop(session_id, None)
                 self._statuses.pop(session_id, None)
                 for key in list(self._substitutions):
                     if key[0] == session_id:
@@ -1176,7 +1220,7 @@ class JobTable:
         self,
         session_id: str = "",
         keep: int | None = None,
-        only: set[int] | None = None,
+        only: set[str] | None = None,
     ) -> list[JobHandle]:
         """Return a session's completed/killed jobs and remove them from
         its list.
@@ -1187,8 +1231,8 @@ class JobTable:
         Args:
             session_id (str): the session whose list is pruned.
             keep (int | None): a job that stays listed all the same.
-            only (set[int] | None): the jobs that may go, as ``jobs``
-                forgets only what it printed; None for any.
+            only (set[str] | None): the consoles of the jobs that may go,
+                as ``jobs`` forgets only what it printed; None for any.
         """
         jobs = self._jobs.get(session_id, {})
         completed = [
@@ -1196,7 +1240,7 @@ class JobTable:
             for j in jobs.values()
             if j.state != JobState.RUNNING
             and j.id != keep
-            and (only is None or j.id in only)
+            and (only is None or j.console_name in only)
         ]
         self._jobs_leaving(session_id, {j.id for j in completed})
         for j in completed:

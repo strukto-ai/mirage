@@ -14,10 +14,10 @@
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import MISSING, dataclass, field, fields, replace
-from typing import Any, ClassVar, TypeVar
+from typing import Any, ClassVar, NotRequired, TypedDict, TypeVar
 
 from mirage.bridge.sync import soon
 from mirage.cache.versions import VersionHistory
@@ -285,7 +285,13 @@ def vars_from_entries(
     return out
 
 
-def vars_to_fields(table: Mapping[str, ShellVar]) -> dict[str, Any]:
+class VarFields(TypedDict):
+    env: dict[str, str]
+    var_attrs: dict[str, str]
+    managed: NotRequired[dict[str, dict[str, str]]]
+
+
+def vars_to_fields(table: Mapping[str, ShellVar]) -> VarFields:
     """The stored shape of a bare variable table.
 
     The three keys a stored session writes (`to_dict`): ``env`` holds
@@ -298,28 +304,25 @@ def vars_to_fields(table: Mapping[str, ShellVar]) -> dict[str, Any]:
     Args:
         table (Mapping[str, ShellVar]): the variable table.
     """
-    managed = {
-        name: var.managed
-        for name, var in table.items()
-        if var.managed is not None
-    }
-    fields: dict[str, Any] = {
-        "env": {
-            name: var.value
-            for name, var in table.items()
-            if isinstance(var.value, str) and name not in managed
-        },
-        "var_attrs": {
-            name: stored_attrs(var) for name, var in table.items() if var.attrs
-        },
-    }
-    if managed:
-        refs: dict[str, dict[str, str]] = {}
-        for name, ref in managed.items():
+    return _variable_fields(table.items())
+
+
+def _variable_fields(records: Iterable[tuple[str, ShellVar]]) -> VarFields:
+    """Encode scalars and references alike for templates and live sessions."""
+    fields: VarFields = {"env": {}, "var_attrs": {}}
+    refs: dict[str, dict[str, str]] = {}
+    for name, var in records:
+        if var.attrs:
+            fields["var_attrs"][name] = stored_attrs(var)
+        ref = var.managed
+        if ref is not None:
             entry = {"from": ref.source, "ref": ref.ref, "key": ref.key}
             if ref.eager:
                 entry["fetch"] = "eager"
             refs[name] = entry
+        elif isinstance(var.value, str):
+            fields["env"][name] = var.value
+    if refs:
         fields["managed"] = refs
     return fields
 
@@ -335,8 +338,42 @@ def vars_from_fields(data: Mapping[str, Any]) -> dict[str, ShellVar]:
     Args:
         data (Mapping[str, Any]): the stored fields.
     """
-    out = vars_from_dict(data.get("env") or {}, data.get("var_attrs") or {})
-    for name, m in (data.get("managed") or {}).items():
+    return _restored_vars(
+        data.get("env") or {},
+        data.get("var_attrs") or {},
+        data.get("managed"),
+        arrays={},
+        assocs={},
+        unassigned=(),
+    )
+
+
+def _restored_vars(
+    env: Mapping[str, str],
+    attrs: Mapping[str, str] | None,
+    managed: Mapping[str, Mapping[str, str]] | None,
+    *,
+    arrays: Mapping[str, Mapping[str, str]],
+    assocs: Mapping[str, Mapping[str, str]],
+    unassigned: Iterable[str],
+) -> dict[str, ShellVar]:
+    """Restore a bare environment as exported and keep recorded attributes otherwise."""
+    out = vars_from_env(env) if attrs is None else vars_from_dict(env, attrs)
+    for name, elements in arrays.items():
+        out[name] = ShellVar(
+            ShellArray({int(i): v for i, v in elements.items()}),
+            attrs_from_letters((attrs or {}).get(name, "")),
+        )
+    for name, entries in assocs.items():
+        out[name] = ShellVar(
+            dict(entries),
+            attrs_from_letters((attrs or {}).get(name, "")),
+        )
+    for name in unassigned:
+        out.setdefault(name, ShellVar(None, frozenset()))
+    # A managed name always restores unfetched, even if a tampered
+    # record supplied a scalar or array under the same name.
+    for name, m in (managed or {}).items():
         var = out.get(name, ShellVar(None, frozenset({VarAttr.EXPORT})))
         out[name] = replace(
             var,
@@ -1117,39 +1154,22 @@ class SessionState:
         records = [
             (name, var) for name, var in self.vars.records() if name != "_"
         ]
-        managed = {
-            name: var.managed
-            for name, var in records
-            if var.managed is not None
-        }
-        # `env` is every scalar and `var_attrs` the letters set on the
-        # names that carry any, rather than one key holding both: `env`
-        # is the shape an embedder writes and another language reads, so
-        # it stays a plain name/value map, and the attributes ride
-        # beside it. Without the second key a reload could only guess,
-        # and guessing "exported" turned every plain `X=hello` into an
-        # exported one on the first round trip.
-        data: dict[str, Any] = {
-            "env": {
-                name: var.value
-                for name, var in records
-                if isinstance(var.value, str) and name not in managed
-            },
-        }
+        fields = _variable_fields(records)
+        data: dict[str, Any] = {"env": fields["env"]}
         # Arrays ride beside `env`, which stays the plain name/value map
         # an embedder reads: an indexed array by index, an associative
         # one in the order its keys were first assigned.
         arrays = {
             name: {str(i): v for i, v in var.value.elements.items()}
             for name, var in records
-            if isinstance(var.value, ShellArray)
+            if var.managed is None and isinstance(var.value, ShellArray)
         }
         if arrays:
             data["arrays"] = arrays
         assocs = {
             name: dict(var.value)
             for name, var in records
-            if isinstance(var.value, dict)
+            if var.managed is None and isinstance(var.value, dict)
         }
         if assocs:
             data["assocs"] = assocs
@@ -1159,9 +1179,7 @@ class SessionState:
         # it only when non-empty made `export -n X` (or any session whose
         # last attribute was cleared) serialize as a process environment,
         # so the reload re-exported everything it held.
-        data["var_attrs"] = {
-            name: stored_attrs(var) for name, var in records if var.attrs
-        }
+        data["var_attrs"] = fields["var_attrs"]
         # A name declared and never assigned (`declare x`, `declare -a y`)
         # holds no value: with no attribute either it would not be saved
         # at all, and an array would come back assigned and empty.
@@ -1169,19 +1187,13 @@ class SessionState:
         unassigned = sorted(
             name
             for name, var in records
-            if name not in managed
+            if var.managed is None
             and (var.value is None or shell.is_unassigned(name))
         )
         if unassigned:
             data["unassigned"] = unassigned
-        if managed:
-            refs: dict[str, dict[str, str]] = {}
-            for name, ref in managed.items():
-                entry = {"from": ref.source, "ref": ref.ref, "key": ref.key}
-                if ref.eager:
-                    entry["fetch"] = "eager"
-                refs[name] = entry
-            data["managed"] = refs
+        if "managed" in fields:
+            data["managed"] = fields["managed"]
         return data
 
     def sync_hash(self) -> None:
@@ -1319,47 +1331,14 @@ class SessionState:
             arrays = data.pop("arrays", {})
             assocs = data.pop("assocs", {})
             unassigned = data.pop("unassigned", [])
-            # No `var_attrs` at all means the payload is a bare process
-            # environment -- an embedder's dict, or a record another
-            # writer hand-built -- so every name in it is exported,
-            # which is what a process environment means. With the key
-            # present the attributes were recorded and are restored as
-            # they were written.
-            out_vars = (
-                vars_from_env(env)
-                if attrs is None
-                else vars_from_dict(env, attrs)
+            out_vars = _restored_vars(
+                env,
+                attrs,
+                managed,
+                arrays=arrays,
+                assocs=assocs,
+                unassigned=unassigned,
             )
-            for name, elements in arrays.items():
-                out_vars[name] = ShellVar(
-                    ShellArray({int(i): v for i, v in elements.items()}),
-                    attrs_from_letters((attrs or {}).get(name, "")),
-                )
-            for name, entries in assocs.items():
-                out_vars[name] = ShellVar(
-                    dict(entries),
-                    attrs_from_letters((attrs or {}).get(name, "")),
-                )
-            for name in unassigned:
-                out_vars.setdefault(name, ShellVar(None, frozenset()))
-            # A managed name restores declared-but-unfetched. The value
-            # is forced back to None: a stored session must never carry
-            # the plaintext, so one a tampered payload smuggles into
-            # `env` is discarded rather than trusted.
-            for name, m in (managed or {}).items():
-                var = out_vars.get(
-                    name, ShellVar(None, frozenset({VarAttr.EXPORT}))
-                )
-                out_vars[name] = replace(
-                    var,
-                    value=None,
-                    managed=ManagedRef(
-                        m["from"],
-                        m["ref"],
-                        m["key"],
-                        m.get("fetch") == "eager",
-                    ),
-                )
             data["vars"] = out_vars
             if attrs is not None:
                 recorded = out_vars

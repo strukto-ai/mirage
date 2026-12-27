@@ -24,8 +24,10 @@ from mirage.errors.fs import eisdir, enotdir, fs_error, fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import FsCondition
+from mirage.io.async_line_iterator import pipe_reader_of
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import writes_to
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, ClosedPipe, IOResult
@@ -484,7 +486,21 @@ async def _tee_stream(
                     return False
         return True
 
+    piped = pipe_reader_of(source)
+    goes_on = not (
+        parsed.pipe_errors is PipeErrors.SIGNAL
+        or (parsed.pipe_errors is PipeErrors.REPORT and parsed.stop_on_error)
+    )
     cancelled = False
+
+    async def taken(stream: AsyncIterator[bytes]) -> bytes | None:
+        """The input's next chunk, None at its end. A tee that goes on
+        once nobody reads its stdout reads for its files alone."""
+        if not goes_on:
+            return await anext(stream, None)
+        with writes_to(None):
+            return await anext(stream, None)
+
     try:
         async with aclosing(chunks(source)) as stream:
             # GNU's tee opens every output before it reads: a refused one
@@ -499,22 +515,19 @@ async def _tee_stream(
                         await close_quietly(source)
                         return
             try:
-                async for chunk in stream:
-                    if not await feed(chunk):
+                while (chunk := await taken(stream)) is not None:
+                    # tee writes to stdout before its files, so what that
+                    # refuses reaches them only when it goes on without it.
+                    refused = piped is not None and piped.reader_ends()
+                    if (goes_on or not refused) and not await feed(chunk):
                         return
                     yield chunk
             except GeneratorExit:
                 # stdout's reader left: GNU's tee goes on copying its input
                 # to the files unless that ends it (SIGPIPE, or exit).
-                if not (
-                    parsed.pipe_errors is PipeErrors.SIGNAL
-                    or (
-                        parsed.pipe_errors is PipeErrors.REPORT
-                        and parsed.stop_on_error
-                    )
-                ):
+                if goes_on:
                     while writers:
-                        rest = await anext(stream, None)
+                        rest = await taken(stream)
                         if rest is None or not await feed(rest):
                             break
                 raise

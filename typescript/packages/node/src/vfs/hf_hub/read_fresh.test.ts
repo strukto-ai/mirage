@@ -24,7 +24,7 @@ import type { HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
   BRIDGE,
   type HubRepo,
-  RESOLVE,
+  DATASET_RESOLVE,
   blobOid,
   madeRepo,
 } from '../../../../core/tests/fixtures/hub_repo.ts'
@@ -51,10 +51,10 @@ afterEach(async () => {
   repos = []
 })
 
-// A model repository of its own holding `files`, its requests recorded from
+// A dataset repository of its own holding `files`, its requests recorded from
 // then on.
 async function hub(files: Record<string, Uint8Array>): Promise<HubRepo> {
-  const repo = await madeRepo(origin)
+  const repo = await madeRepo(origin, 'datasets')
   repos.push(repo)
   await repo.commit(files)
   await repo.run.recordRequests()
@@ -62,7 +62,7 @@ async function hub(files: Record<string, Uint8Array>): Promise<HubRepo> {
 }
 
 function vfsOf(repo: HubRepo): Promise<VFS> {
-  return buildVfs('hf_models', repo.config())
+  return buildVfs('hf_datasets', repo.config())
 }
 
 // Land a commit of `next` while the next download waits, after the mount
@@ -70,7 +70,7 @@ function vfsOf(repo: HubRepo): Promise<VFS> {
 // download serves `next`. Plain, not Xet: storing one on Xet reloads the run,
 // which would drop the download it holds.
 async function listedBeforeTheBytes(repo: HubRepo, path: string, next: Uint8Array): Promise<void> {
-  await repo.run.beforeNext([['GET', RESOLVE]], () => repo.commit({ [path]: next }, false))
+  await repo.run.beforeNext([['GET', DATASET_RESOLVE]], () => repo.commit({ [path]: next }, false))
 }
 
 function ws(vfs: VFS, policy: ReadPolicy = ReadPolicy.FRESH): Workspace {

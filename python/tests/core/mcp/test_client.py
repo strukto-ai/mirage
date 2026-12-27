@@ -501,7 +501,7 @@ async def test_a_command_a_machine_runs_serves_mcp_over_its_stdio(tmp_path):
             assert result.structured_content == {"result": text.upper()}
     finally:
         await client.close()
-    line = "exec " + shell_join([server["command"], *server["args"]])
+    line = shell_join(["exec", server["command"], *server["args"]])
     assert machine.commands == [line, line]
 
 
@@ -521,6 +521,31 @@ async def test_a_stop_past_the_session_deadline_still_ends_the_server(
         held.set()
         await machine.ended.wait()
     assert [tool.name for tool in listed.tools] == ["shout"]
+
+
+@pytest.mark.asyncio
+async def test_stdio_preserves_the_program_and_each_argument(tmp_path):
+    program = tmp_path / "server's shell"
+    program.symlink_to("/bin/sh")
+    server = stdio_server(tmp_path)
+    args = [
+        *server["args"],
+        "",
+        "--stdio",
+        "two words",
+        'it\'s "quoted"',
+        "one\ntwo",
+        "$HOME; $(printf expanded) *",
+    ]
+    report = 'printf "%s\\0" "$@" >seen; exec "$0" "$@"'
+    config = MCPConfig(
+        command=str(program),
+        args=["-c", report, server["command"], *args],
+        cwd=str(tmp_path),
+        machine="box",
+    )
+    await mcp_source(config, LocalMachine())
+    assert (tmp_path / "seen").read_bytes().decode().split("\0") == [*args, ""]
 
 
 @pytest.mark.asyncio

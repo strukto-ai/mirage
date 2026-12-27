@@ -104,6 +104,14 @@ export function ident(text: string): number {
   return Number(value >> 16n)
 }
 
+/** Epoch milliseconds as the nanoseconds preview1 asks in, to the
+ * microsecond: the product alone is past 2**53, and a millisecond float
+ * this far from the epoch holds no finer digit. */
+export function nanoseconds(ms: number): bigint {
+  const whole = Math.floor(ms)
+  return BigInt(whole) * 1_000_000n + BigInt(Math.round((ms - whole) * 1000)) * 1000n
+}
+
 /**
  * A FileStat's mtime as epoch milliseconds, null when unknown.
  *

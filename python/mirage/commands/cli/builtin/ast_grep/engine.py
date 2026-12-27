@@ -16,7 +16,7 @@ import gzip
 import json
 from functools import cache
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Required, TypedDict, cast
 
 from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
 from mirage.commands.errors import UsageError
@@ -36,7 +36,36 @@ def _module() -> tuple[Any, Any]:
     return engine, wasmtime.Module(engine, image)
 
 
+class Request(TypedDict, total=False):
+    """The verb and the options that verb sends to the guest."""
+
+    verb: Required[str]
+    language: str
+    path: str
+    rule_path: str
+    id: str | None
+    format: str
+    pattern: str | None
+    selector: str | None
+    strictness: str | None
+    kind: str | None
+    rewrite: str | None
+    rules: list[JsonValue] | None
+    stdin: bool
+    directory: bool
+    files_only: bool
+    update: bool
+    style: str | None
+    filter: str | None
+    symbol: str | None
+    view: str
+    items: str | None
+    pub_members: bool
+
+
 class Reply(TypedDict, total=False):
+    """The fields returned by a successful request, depending on its verb."""
+
     values: list[str]
     ids: list[str]
     glob: list[str] | None
@@ -46,7 +75,12 @@ class Reply(TypedDict, total=False):
     errors: int
     applied: int
     error_node: bool
-    error: str
+
+
+class Failure(TypedDict, total=False):
+    """The guest's refusal, with an optional explanation and cause chain."""
+
+    error: Required[str]
     causes: list[str]
     part: str | None
     unsupported: bool
@@ -56,13 +90,13 @@ class EngineError(Exception):
     """A refusal the engine answered with, worded by the caller.
 
     Args:
-        reply (Reply): the engine's reply: the error and the errors it
+        reply (Failure): the engine's reply: the error and the errors it
             was caused by, the part of the request that failed (a run's
             ``pattern`` or ``selector``, or a ``source`` that is not
             UTF-8), and whether it is a capability this build leaves out.
     """
 
-    def __init__(self, reply: Reply) -> None:
+    def __init__(self, reply: Failure) -> None:
         super().__init__(reply.get("error", ""))
         self.causes = list(reply.get("causes", []))
         self.part = reply.get("part")
@@ -75,7 +109,7 @@ class EngineError(Exception):
 
 
 def process(
-    options: dict[str, JsonValue],
+    options: Request,
     data: bytes,
     room: int,
     max_memory: int,
@@ -83,8 +117,7 @@ def process(
     """Run one file with a hard limit on the guest's linear memory.
 
     Args:
-        options (dict[str, JsonValue]): the request, sent as JSON, so a
-            plain dict that ``json.dumps`` writes.
+        options (Request): the request, sent as JSON.
         data (bytes): the file.
         room (int): the bytes the workspace's memory budget leaves.
         max_memory (int): the most the guest may hold.
@@ -113,7 +146,9 @@ def process(
             ) from exc
         if size * 4 > available - memory.data_len(store):
             raise MemoryExhausted()
-        result: Reply = json.loads(memory.read(store, address, address + size))
+        result: Reply | Failure = json.loads(
+            memory.read(store, address, address + size)
+        )
     if "error" in result:
-        raise EngineError(result)
+        raise EngineError(cast(Failure, result))
     return result

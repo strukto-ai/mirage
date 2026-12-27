@@ -61,6 +61,11 @@ describe('writeSnapshotTar / readSnapshotTar', () => {
     expect(resolved.mounts).toEqual([{ index: 0, prefix: '/m' }])
   })
 
+  it('rejects bytes left in the manifest instead of serializing an object', async () => {
+    const manifest = { nested: [ENC.encode('payload')] }
+    await expect(writeSnapshotTar(manifest, {})).rejects.toThrow(/Bytes leftover in manifest/)
+  })
+
   it('writes valid JSON as manifest.json inside the tar', async () => {
     const manifest = { version: 2, mounts: [], cache: { limit: 0, entries: [] } }
     const tarBytes = await writeSnapshotTar(manifest as Record<string, unknown>, {})

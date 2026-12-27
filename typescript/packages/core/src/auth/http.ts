@@ -18,6 +18,18 @@ import { secretStr } from '../secrets/schema.ts'
 import { encodeBase64 } from '../utils/base64.ts'
 import { percentEncoded } from '../utils/encoding.ts'
 
+/** A validated HTTP(S) endpoint without embedded credentials. */
+export function httpEndpoint(url: string): URL | null {
+  // URL parsers silently remove raw control characters. Validate the
+  // original endpoint before comparing the normalized host.
+  if (/[\s\p{C}]/u.test(url)) return null
+  // Reject missing hosts, userinfo and empty ports before URL normalization.
+  const authority = /^https?:\/\/([^/\\?#@\s]+)(?:[/?#]|$)/i.exec(url)?.[1]
+  if (!authority || authority.endsWith(':') || !URL.canParse(url)) return null
+  const parsed = new URL(url)
+  return parsed.port === '0' ? null : parsed
+}
+
 /** Headers a config sends on every request: an issue for a name or a value no header can carry. */
 export function checkHeaders(headers: Record<string, string>, ctx: z.RefinementCtx): void {
   for (const [name, value] of Object.entries(headers)) {

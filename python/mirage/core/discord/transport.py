@@ -25,11 +25,17 @@ from mirage.core.api.client import (
     NO_RETRY,
     ReadMode,
     RetryPolicy,
+    SessionPool,
     api_request,
-    status_error,
 )
-from mirage.core.api.errors import ApiError, error_body
-from mirage.core.discord.client import DiscordClient
+from mirage.core.api.errors import (
+    ApiError,
+    error_body,
+    header_secrets,
+    mask_error,
+)
+from mirage.core.api.responses import CommandAnswers
+from mirage.core.discord.config import DiscordConfig
 from mirage.core.discord.constants import (
     DISCORD_API,
     GONE_STATUS,
@@ -76,88 +82,129 @@ def refusals_denied(path_spec: PathSpec) -> Iterator[None]:
         raise
 
 
+class DiscordApiError(ApiError):
+    """A failed Discord call with its endpoint and sanitized response."""
+
+    def __init__(
+        self, endpoint: str, status: int, message: str, payload: dict[str, Any]
+    ) -> None:
+        super().__init__(f"Discord API error ({endpoint}): {message}", status)
+        self.endpoint = endpoint
+        self.discord_error = "rate_limited" if status == 429 else message
+        self.payload = payload
+
+
 def _discord_error(
-    resp: aiohttp.ClientResponse, body: str, *, retried: bool
-) -> Exception:
-    if resp.status != 429:
-        return status_error(resp, body)
-    if retried:
-        return ApiError(f"Rate limited after {MAX_RETRIES} retries", 429)
-    retry = error_body(body).get("retry_after", 1)
-    return ApiError(f"Rate limited, retry after {retry}s", 429)
+    resp: aiohttp.ClientResponse,
+    body: str,
+    *,
+    endpoint: str,
+    headers: dict[str, str],
+    retried: bool,
+) -> DiscordApiError:
+    payload = mask_error(error_body(body), header_secrets(headers))
+    message = payload.get("message")
+    if resp.status == 429:
+        if retried:
+            message = f"Rate limited after {MAX_RETRIES} attempts"
+        else:
+            retry = payload.get("retry_after")
+            if type(retry) not in (int, float):
+                retry = 1
+            message = f"Rate limited, retry after {retry}s"
+    if not isinstance(message, str) or not message:
+        message = f"http_{resp.status}"
+    return DiscordApiError(endpoint, resp.status, message, payload)
 
 
 DiscordMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+DiscordFile = tuple[str, bytes]
 
 
-async def discord_request(
-    client: DiscordClient,
-    method: DiscordMethod,
-    endpoint: str,
-    params: dict[str, Any] | None = None,
-    body: dict[str, Any] | None = None,
-    form: aiohttp.FormData | None = None,
-) -> Any:
-    sends_json = method in ("POST", "PATCH") and form is None
-
-    async def send(read: ReadMode) -> Any:
-        return await api_request(
-            method,
-            f"{(client.config.base_url or DISCORD_API).rstrip('/')}{endpoint}",
-            error_of=partial(_discord_error, retried=method == "GET"),
-            headers={
-                "Authorization": f"Bot {reveal_secret(client.config.token)}"
-            },
-            params=params,
-            json_body=(body or {}) if sends_json else None,
-            data=form,
-            retry=_RATE_LIMIT_RETRY if method == "GET" else NO_RETRY,
-            read=read,
-            session=client.pool,
-        )
-
-    if method == "GET":
-        return await client.answers.ask([endpoint, params], send)
-    return await client.answers.change(
-        partial(send, "none" if method in ("PUT", "DELETE") else "json")
-    )
-
-
-async def discord_post_files(
-    client: DiscordClient,
-    endpoint: str,
-    body: dict[str, Any],
-    files: list[tuple[str, bytes]],
-) -> dict[str, Any]:
-    """POST a message with attachments, as Discord takes them: a
-    multipart body whose ``payload_json`` part is the JSON body and whose
-    ``files[n]`` parts are the files, each named by an ``attachments``
-    entry of the same id.
+class HttpDiscordTransport:
+    """HTTP calls and per-command responses for one Discord account.
 
     Args:
-        client (DiscordClient): Discord client.
-        endpoint (str): API path, e.g. ``/channels/{id}/messages``.
-        body (dict[str, Any]): the message fields.
-        files (list[tuple[str, bytes]]): each file's name and bytes.
+        config (DiscordConfig): credentials and API endpoint.
+        pool (SessionPool): the client's keep-alive sessions.
     """
-    form = aiohttp.FormData()
-    payload = {
-        **body,
-        "attachments": [
-            {"id": i, "filename": name} for i, (name, _) in enumerate(files)
-        ],
-    }
-    form.add_field(
-        "payload_json", json.dumps(payload), content_type="application/json"
-    )
-    for i, (name, blob) in enumerate(files):
-        form.add_field(
-            f"files[{i}]",
-            blob,
-            filename=name,
-            content_type=mime_type_for(name),
+
+    def __init__(self, config: DiscordConfig, pool: SessionPool) -> None:
+        self.config = config
+        self.pool = pool
+        self.answers = CommandAnswers()
+
+    async def call(
+        self,
+        method: DiscordMethod,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        form: aiohttp.FormData | None = None,
+    ) -> Any:
+        headers = {"Authorization": f"Bot {reveal_secret(self.config.token)}"}
+        sends_json = method in ("POST", "PATCH") and form is None
+
+        async def send(read: ReadMode) -> Any:
+            return await api_request(
+                method,
+                f"{(self.config.base_url or DISCORD_API).rstrip('/')}{endpoint}",
+                error_of=partial(
+                    _discord_error,
+                    endpoint=endpoint,
+                    headers=headers,
+                    retried=method == "GET",
+                ),
+                headers=headers,
+                params=params,
+                json_body=(body or {}) if sends_json else None,
+                data=form,
+                retry=_RATE_LIMIT_RETRY if method == "GET" else NO_RETRY,
+                read=read,
+                session=self.pool,
+            )
+
+        if method == "GET":
+            return await self.answers.ask([endpoint, params], send)
+        return await self.answers.change(
+            partial(send, "none" if method in ("PUT", "DELETE") else "json")
         )
-    data: dict[str, Any] = await discord_request(
-        client, "POST", endpoint, form=form
-    )
-    return data
+
+    async def post_files(
+        self,
+        endpoint: str,
+        body: dict[str, Any],
+        files: list[DiscordFile],
+    ) -> dict[str, Any]:
+        """POST a message with attachments, as Discord takes them: a
+        multipart body whose ``payload_json`` part is the JSON body and whose
+        ``files[n]`` parts are the files, each named by an ``attachments``
+        entry of the same id.
+
+        Args:
+            endpoint (str): API path, e.g. ``/channels/{id}/messages``.
+            body (dict[str, Any]): the message fields.
+            files (list[DiscordFile]): each file's name and bytes.
+        """
+        form = aiohttp.FormData()
+        payload = {
+            **body,
+            "attachments": [
+                {"id": i, "filename": name}
+                for i, (name, _) in enumerate(files)
+            ],
+        }
+        form.add_field(
+            "payload_json",
+            json.dumps(payload),
+            content_type="application/json",
+        )
+        for i, (name, blob) in enumerate(files):
+            form.add_field(
+                f"files[{i}]",
+                blob,
+                filename=name,
+                content_type=mime_type_for(name),
+            )
+        data: dict[str, Any] = await self.call("POST", endpoint, form=form)
+        return data

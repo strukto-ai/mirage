@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type * as z from 'zod'
 import { UsageError } from '../../../../commands/errors.ts'
 import { quoteText } from '../../../../commands/quote.ts'
 import { renderHelp } from '../../../../commands/spec/help.ts'
@@ -44,8 +45,10 @@ import { PipeClosed } from '../../../../io/errors.ts'
 import { OutputStream, SharedStdin, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { DeviceInput, IOResult, OutputState } from '../../../../io/types.ts'
+import { StreamRefusal } from '../../../../rs/errors.ts'
+import { openStream } from '../../../../rs/stream.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { Relay } from '../../../../commands/builtin/general/interpreter.ts'
 import { type BytePipe, CAPACITY } from '../../../../io/pipe.ts'
 import { JobConsole } from '../../../../shell/console/job_console.ts'
@@ -60,7 +63,7 @@ import {
 import { shellJoin } from '../../../../shell/join.ts'
 import { mergeSignals } from '../../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../../utils/async_context.ts'
-import { concat, findBytes } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
 import { FileStat, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
@@ -91,22 +94,6 @@ const POSIX_FLOOR = 4096
 const MOST_JOBS = 2147483647
 
 const INTEGER = /^[ \t\n\v\f\r]*[+-]?[0-9]+$/
-// The bytes that end a run the quoting reader copies as it is: outside
-// quotes, inside a whole -I line once it has begun, and inside each quote.
-const WORD_RUN: ReadonlySet<number> = new Set([0x20, 0x09, 0x0a, 0x27, 0x22, 0x5c, 0x00])
-const LINE_RUN: ReadonlySet<number> = new Set([0x0a, 0x27, 0x22, 0x5c, 0x00])
-const QUOTED_RUN: ReadonlyMap<number, ReadonlySet<number>> = new Map([
-  [0x27, new Set([0x27, 0x0a, 0x00])],
-  [0x22, new Set([0x22, 0x0a, 0x00])],
-])
-const QUOTE_WORDS: ReadonlyMap<number, string> = new Map([
-  [0x27, 'single'],
-  [0x22, 'double'],
-])
-// Vertical tab, form feed and carriage return are skipped before a word but
-// kept inside one (GNU 4.10: `\ra \vb\r` gives `a` and `b\r`), and skipping
-// one leaves a line's last blank as it was for -L.
-const SKIPPED_BEFORE_WORD: ReadonlySet<number> = new Set([0x0b, 0x0c, 0x0d])
 const LETTER_ESCAPES: ReadonlyMap<number, number> = new Map([
   [0x61, 0x07],
   [0x62, 0x08],
@@ -120,13 +107,16 @@ const LETTER_ESCAPES: ReadonlyMap<number, number> = new Map([
 const HEX_DIGITS = /^[0-9a-fA-F]*/
 const OCTAL_DIGITS = /^[0-7]*/
 
-const NUL_IN_INPUT =
-  'xargs: WARNING: a NUL character occurred in the input.  It cannot be passed through in the argument list.  Did you mean to use the --null option?\n'
+const FLAG_MORE = 0x01
+const FLAG_DONE = 0x02
+const TAG_BATCH = 0x01
+const TAG_WARNING = 0x02
+const TAG_FAILURE = 0x03
+const MAX_COUNT = Number.MAX_SAFE_INTEGER
+const EMPTY_CHUNK = new Uint8Array(0)
+const DECODER = new TextDecoder()
+
 const NO_TTY = 'xargs: failed to open /dev/tty for reading: No such device or address\n'
-const LINE_TOO_LONG = 'xargs: argument line too long\n'
-const LIST_TOO_LONG = 'xargs: argument list too long\n'
-const NO_ROOM = 'xargs: cannot fit single argument within argument list size limit\n'
-const TEMPLATE_TOO_LONG = 'xargs: command too long\n'
 const CANNOT_FORK = 'xargs: cannot fork: Resource temporarily unavailable\n'
 const SIGNALED_STATUS = 125
 const CROWDED = 'xargs: environment is too large for exec\n'
@@ -271,17 +261,6 @@ function ttyAbort(name: Uint8Array): string {
   )
 }
 
-function unclosed(mark: number): string {
-  return `xargs: unmatched ${QUOTE_WORDS.get(mark) ?? ''} quote; by default quotes are special to xargs unless you use the -0 option\n`
-}
-
-function beforeNul(word: Uint8Array): Uint8Array {
-  // An argument is a C string: a NUL ends it, though every byte read still
-  // counts against -s (GNU 4.10: `a\0bbbbbbbbbbbb` needs 15).
-  const cut = word.indexOf(0)
-  return cut < 0 ? word : word.subarray(0, cut)
-}
-
 /**
  * What the options asked for, in the order they were given.
  *
@@ -394,540 +373,83 @@ class Plan {
   }
 }
 
-/**
- * Where the reader's words go: commands to run and messages to print, in
- * order, and the error that ended the run. `base` is the command name and
- * its initial arguments, `width` the -s limit in bytes with a NUL counted
- * per word; -p asks first and -o reopens the terminal, and there is no
- * terminal, so the first command fails each way.
- */
-abstract class Collector {
-  out: XargsEvent[] = []
-  failure: [string, number] | null = null
-  protected ended = false
-  private waiting = false
-  protected readonly ask: boolean
-  protected readonly reopen: boolean
-  protected readonly traced: boolean
-
-  constructor(
-    protected readonly base: Uint8Array[],
-    protected readonly width: number,
-    protected readonly flags: ReadonlySet<string>,
-  ) {
-    this.ask = flags.has('p')
-    this.reopen = flags.has('o')
-    this.traced = flags.has('t')
-  }
-
-  halted(): boolean {
-    return this.ended
-  }
-
-  holding(): boolean {
-    // A built command waits to be run: the reader pauses until it has been
-    // handed on, so one is held at a time.
-    return this.waiting
-  }
-
-  drain(): XargsEvent[] {
-    const ready = this.out
-    this.out = []
-    this.waiting = false
-    return ready
-  }
-
-  note(text: string): void {
-    this.out.push(text)
-  }
-
-  stop(text: string, code = 1): void {
-    this.failure ??= [text, code]
-    this.ended = true
-  }
-
-  ship(line: Uint8Array[]): void {
-    if (this.ask) {
-      // GNU shows the line it would prompt for, then cannot read the answer.
-      this.stop(trace(line).slice(0, -1) + NO_TTY)
-    } else if (this.reopen) {
-      const shown = this.traced ? trace(line) : ''
-      this.stop(shown + ttyAbort(line[0] ?? new Uint8Array()), 125)
-    } else {
-      this.out.push(line)
-      this.waiting = true
-    }
-  }
-
-  begin(): void {
-    // Most collectors check nothing before the input.
-  }
-
-  /**
-   * The most bytes one word may hold; a longer one is `argument line too
-   * long`, which GNU 4.10 reports at the first byte past it, reading no
-   * further (with `echo` it stops 131067 bytes into a longer word).
-   */
-  abstract wordRoom(): number
-
-  abstract word(word: Uint8Array): void
-
-  lineDone(): void {
-    // Only -L counts lines.
-  }
-
-  fail(text: string): void {
-    this.stop(text)
-  }
-
-  close(): void {
-    this.ended = true
-  }
-}
-
-/**
- * Packs words after the initial arguments, as many as -s, -n and -L allow.
- *
- * With -x, or -L, a command may not be cut short: a word that does not fit
- * is `argument list too long` (with -x only when -n asks for a count), and
- * an error drops the words gathered so far, which otherwise run before
- * xargs stops. A word too long for any command line is `argument line too
- * long`. Without -r, input with no words still runs the command once.
- */
-class Packer extends Collector {
-  private readonly strict: boolean
-  private readonly whole: boolean
-  private readonly runEmpty: boolean
-  private readonly fixed: number
-  private held: Uint8Array[] = []
-  private heldBytes = 0
-  private linesHeld = 0
-  private shipped = false
-
-  constructor(
-    base: Uint8Array[],
-    width: number,
-    flags: ReadonlySet<string>,
-    private readonly group: number,
-    private readonly lines: number,
-    private readonly mostWords: number,
-  ) {
-    super(base, width, flags)
-    this.strict = flags.has('x')
-    this.whole = this.strict || lines > 0
-    this.runEmpty = !flags.has('r')
-    this.fixed = base.reduce((sum, word) => sum + word.length + 1, 0)
-  }
-
-  override begin(): void {
-    if (this.fixed > this.width) this.stop(NO_ROOM)
-  }
-
-  flush(): void {
-    const line = [...this.base, ...this.held.map(beforeNul)]
-    this.held = []
-    this.heldBytes = 0
-    this.linesHeld = 0
-    this.shipped = true
-    this.ship(line)
-  }
-
-  override wordRoom(): number {
-    return this.width - this.fixed - 1
-  }
-
-  override word(word: Uint8Array): void {
-    const size = word.length + 1
-    if (word.length > this.wordRoom()) {
-      // A word with bytes is stopped while it is read; only an empty one
-      // gets here, when -s leaves no room after the command.
-      this.fail(word.length > 0 ? LINE_TOO_LONG : NO_ROOM)
-      return
-    }
-    if (
-      this.held.length > 0 &&
-      (this.fixed + this.heldBytes + size > this.width ||
-        this.base.length + this.held.length >= this.mostWords)
-    ) {
-      if (this.lines > 0 || (this.strict && this.group > 0)) {
-        this.stop(LIST_TOO_LONG)
-        return
-      }
-      this.flush()
-      if (this.halted()) return
-    }
-    this.held.push(word)
-    this.heldBytes += size
-    if (this.group > 0 && this.held.length === this.group) this.flush()
-  }
-
-  override lineDone(): void {
-    if (this.lines > 0 && this.held.length > 0) {
-      this.linesHeld += 1
-      if (this.linesHeld === this.lines) this.flush()
-    }
-  }
-
-  override fail(text: string): void {
-    if (this.held.length > 0 && !this.whole) this.flush()
-    this.stop(text)
-  }
-
-  override close(): void {
-    if (this.held.length > 0 || (this.runEmpty && !this.shipped)) this.flush()
-    this.ended = true
-  }
-}
-
-/**
- * Runs the command once per -I line, the line put in place of every
- * occurrence of the string in each initial argument (not the name).
- *
- * Measured on GNU 4.10: the first line must fit -s on its own and every
- * later one beside the command name, else `argument line too long`; the
- * name must fit (`cannot fit single argument`); an argument whose filled-in
- * text, with two bytes more, exceeds -s is `command too long`, as is any
- * initial argument when the string is empty; and the whole line must fit,
- * else `argument list too long`.
- */
-class Filler extends Collector {
-  private later = false
-
-  constructor(
-    base: Uint8Array[],
-    width: number,
-    flags: ReadonlySet<string>,
-    private readonly template: Uint8Array,
-  ) {
-    super(base, width, flags)
-  }
-
-  override wordRoom(): number {
-    const taken = this.later ? (this.base[0]?.length ?? 0) + 1 : 0
-    return this.width - taken - 1
-  }
-
-  override word(word: Uint8Array): void {
-    const name = this.base[0] ?? new Uint8Array()
-    // The limit is met while bytes arrive, so an empty line passes (GNU 4.10
-    // runs `-I{} -s 5 echo` on a later empty line).
-    if (word.length > 0 && word.length > this.wordRoom()) {
-      this.stop(LINE_TOO_LONG)
-      return
-    }
-    this.later = true
-    if (name.length + 1 > this.width) {
-      this.stop(NO_ROOM)
-      return
-    }
-    let used = name.length + 1
-    const line = [name]
-    for (const part of this.base.slice(1)) {
-      if (this.template.length === 0) {
-        this.stop(TEMPLATE_TOO_LONG)
-        return
-      }
-      // The filled-in size is counted before the text is built, so a long
-      // line in a long template costs no more than -s.
-      const size = part.length + this.occurrences(part) * (word.length - this.template.length)
-      if (size + 2 > this.width) {
-        this.stop(TEMPLATE_TOO_LONG)
-        return
-      }
-      used += size + 1
-      if (used > this.width) {
-        this.stop(LIST_TOO_LONG)
-        return
-      }
-      line.push(beforeNul(this.fill(part, word)))
-    }
-    this.ship(line)
-  }
-
-  occurrences(part: Uint8Array): number {
-    let found = 0
-    let from = 0
-    for (;;) {
-      const at = findBytes(part, this.template, from)
-      if (at < 0) return found
-      found += 1
-      from = at + this.template.length
-    }
-  }
-
-  fill(part: Uint8Array, word: Uint8Array): Uint8Array {
-    // Each occurrence, left to right, never overlapping: GNU 4.10 turns
-    // `aaa` into `Za` for `-I aa`.
-    const pieces: Uint8Array[] = []
-    let from = 0
-    for (;;) {
-      const at = findBytes(part, this.template, from)
-      if (at < 0) break
-      pieces.push(part.subarray(from, at), word)
-      from = at + this.template.length
-    }
-    if (pieces.length === 0) return part
-    pieces.push(part.subarray(from))
-    return concat(pieces)
-  }
-}
-
-/**
- * Splits input into words the way xargs does without -0 or -d.
- *
- * Blanks and newlines separate words; '...' and "..." keep blanks and take
- * no escapes; a backslash outside them takes the next byte as it is, a
- * newline included. A newline inside quotes is an unmatched quote; so is the
- * end of input inside them, but only once the word holds a byte: GNU 4.10
- * runs nothing and exits 0 on a lone `'`. A word cut off by the end of input
- * is dropped when it holds no byte.
- *
- * A line that ends in a blank goes on into the next one, which -L counts
- * with it, and so does a line with no word on it (GNU 4.10 runs `a b` once
- * for `a <newline><newline>b` with -L1). The -E word ends the input wherever
- * a blank or newline closes it, but cut off by the end of input only as the
- * first word of its line (GNU 4.10 stops at `a<newline>STOP` and passes
- * `a STOP` on). With -I a whole line is one word: blanks inside it stay,
- * leading ones go.
- */
-class QuotedReader {
-  private word: number[] = []
-  private begun = false
-  private quote: number | null = null
-  private escaped = false
-  private previous = -1
-  private lineOpen = false
-  private wordOnLine = false
-  private warned = false
-
-  constructor(
-    private readonly sink: Collector,
-    private readonly endWord: Uint8Array | null,
-    private readonly wholeLines: boolean,
-  ) {}
-
-  keep(byte: number): void {
-    if (byte === 0 && !this.warned) {
-      this.warned = true
-      this.sink.note(NUL_IN_INPUT)
-    }
-    this.word.push(byte)
-    this.begun = true
-    this.checkRoom()
-  }
-
-  checkRoom(): void {
-    if (this.word.length > this.sink.wordRoom()) this.sink.fail(LINE_TOO_LONG)
-  }
-
-  /**
-   * Reads from `at` until the data runs out, xargs stops, or a command is
-   * built; returns where it stopped.
-   */
-  feed(data: Uint8Array, at = 0): number {
-    const sink = this.sink
-    while (at < data.length && !sink.halted() && !sink.holding()) {
-      const next = data[at] ?? 0
-      if (this.escaped) {
-        this.escaped = false
-        this.previous = next
-        this.keep(next)
-        at += 1
-        continue
-      }
-      const closing = this.quote === null ? undefined : QUOTED_RUN.get(this.quote)
-      if (this.quote !== null && closing !== undefined) {
-        const after = this.copyRun(data, at, closing)
-        if (after > at) {
-          at = after
-          continue
-        }
-        const byte = data[at] ?? 0
-        at += 1
-        this.previous = byte
-        if (byte === this.quote) this.quote = null
-        else if (byte === 0x0a) sink.fail(unclosed(this.quote))
-        else this.keep(byte)
-        continue
-      }
-      if (!this.begun && SKIPPED_BEFORE_WORD.has(next)) {
-        at += 1
-        continue
-      }
-      const after = this.copyRun(data, at, this.wholeLines && this.begun ? LINE_RUN : WORD_RUN)
-      if (after > at) {
-        this.begun = true
-        at = after
-        continue
-      }
-      const byte = data[at] ?? 0
-      at += 1
-      if (byte === 0x5c) {
-        this.escaped = true
-      } else if (byte === 0x27 || byte === 0x22) {
-        this.quote = byte
-        this.begun = true
-      } else if (byte === 0x0a) {
-        const carried = !this.wholeLines && (this.previous === 0x20 || this.previous === 0x09)
-        if (this.begun) this.finishWord(false)
-        const ends = !carried && this.wordOnLine
-        this.wordOnLine = false
-        if (ends && !sink.halted()) {
-          this.lineOpen = false
-          sink.lineDone()
-        }
-      } else if (byte === 0x20 || byte === 0x09) {
-        if (this.begun && !this.wholeLines) this.finishWord(false)
-      } else {
-        this.keep(byte)
-      }
-      this.previous = byte
-    }
-    return at
-  }
-
-  copyRun(data: Uint8Array, at: number, run: ReadonlySet<number>): number {
-    // Copies the bytes from `at` that need no decision, but no more than one
-    // past what the word may hold; returns where the next one starts.
-    const last = Math.min(
-      data.length,
-      at + Math.max(1, this.sink.wordRoom() - this.word.length + 1),
-    )
-    let end = at
-    while (end < last && !run.has(data[end] ?? 0)) end += 1
-    if (end === at) return at
-    for (let index = at; index < end; index += 1) this.word.push(data[index] ?? 0)
-    this.previous = data[end - 1] ?? 0
-    this.checkRoom()
-    return end
-  }
-
-  finishWord(cutOff: boolean): void {
-    const word = Uint8Array.from(this.word)
-    this.word = []
-    this.begun = false
-    const endWord = this.endWord
-    if (endWord !== null && !(cutOff && this.lineOpen)) {
-      const text = beforeNul(word)
-      if (text.length === endWord.length && text.every((byte, index) => byte === endWord[index])) {
-        this.sink.close()
-        return
-      }
-    }
-    this.lineOpen = true
-    this.wordOnLine = true
-    this.sink.word(word)
-  }
-
-  /**
-   * Finishes the input; false when it paused with a command built from the
-   * last word, to be called again once that has been run.
-   */
-  end(): boolean {
-    const sink = this.sink
-    if (sink.halted()) return true
-    if (this.word.length > 0) {
-      if (this.quote !== null) {
-        sink.fail(unclosed(this.quote))
-        return true
-      }
-      this.finishWord(true)
-      if (sink.holding() && !sink.halted()) return false
-    }
-    if (!sink.halted()) sink.close()
-    return true
-  }
-}
-
-/**
- * Splits input at one byte (-0, -d): every piece is a word as it stands, an
- * empty one included, and counts as a line for -L; a last piece with no
- * separator after it is a word too when it holds a byte.
- */
-class SplitReader {
-  private piece: Uint8Array[] = []
-  private pieceBytes = 0
-
-  constructor(
-    private readonly sink: Collector,
-    private readonly separator: number,
-  ) {}
-
-  /**
-   * Reads from `at` until the data runs out, xargs stops, or a command is
-   * built; returns where it stopped.
-   */
-  feed(data: Uint8Array, at = 0): number {
-    while (!this.sink.halted() && !this.sink.holding()) {
-      const cut = data.indexOf(this.separator, at)
-      if (!this.take(data, at, cut < 0 ? data.length : cut)) return data.length
-      if (cut < 0) return data.length
-      at = cut + 1
-      this.handOver()
-    }
-    return at
-  }
-
-  take(data: Uint8Array, start: number, stop: number): boolean {
-    // Copies no more than one byte past what the word may hold, so an item
-    // that never ends stops at the limit.
-    const room = this.sink.wordRoom()
-    const part = data.slice(start, Math.min(stop, start + Math.max(1, room - this.pieceBytes + 1)))
-    if (part.length > 0) {
-      this.piece.push(part)
-      this.pieceBytes += part.length
-    }
-    if (this.pieceBytes > 0 && this.pieceBytes > room) {
-      this.sink.fail(LINE_TOO_LONG)
-      return false
-    }
-    return true
-  }
-
-  handOver(): void {
-    const word = concat(this.piece)
-    this.piece = []
-    this.pieceBytes = 0
-    this.sink.word(word)
-    if (!this.sink.halted()) this.sink.lineDone()
-  }
-
-  /**
-   * Finishes the input; false when it paused with a command built from the
-   * last piece, to be called again once that has been run.
-   */
-  end(): boolean {
-    if (this.pieceBytes > 0 && !this.sink.halted()) {
-      this.handOver()
-      if (this.sink.holding() && !this.sink.halted()) return false
-    }
-    if (!this.sink.halted()) this.sink.close()
-    return true
-  }
-}
-
-function assemble(
+/** Normalize host options into the `mirage-rs` `xargs` stream config. Mirrors Python's `_stream_config`. */
+function streamConfig(
   plan: Plan,
-  base: Uint8Array[],
+  base: readonly Uint8Array[],
   room: number,
-): [Collector, QuotedReader | SplitReader] {
-  const sink =
-    plan.template !== null
-      ? new Filler(base, plan.width, plan.flags, encodeText(plan.template))
-      : new Packer(
-          base,
-          plan.width,
-          plan.flags,
-          plan.group,
-          plan.lines,
-          // GNU 4.10 tries at most room / 8 - 2 words in one line (with -s
-          // 2095097 and 300000 empty -0 items it tries 261885, then halves
-          // what exec refuses; that retry is not modelled).
-          Math.floor(room / 8) - 2,
-        )
-  if (plan.separator !== null) return [sink, new SplitReader(sink, plan.separator)]
-  const endWord = plan.endWord !== null ? encodeText(plan.endWord) : null
-  return [sink, new QuotedReader(sink, endWord, plan.template !== null)]
+): Record<string, z.util.JSONType> {
+  return {
+    base: base.map((word) => byteView(word)),
+    width: plan.width,
+    group: Math.min(plan.group, MAX_COUNT),
+    lines: Math.min(plan.lines, MAX_COUNT),
+    strict: plan.flags.has('x'),
+    no_run_if_empty: plan.flags.has('r'),
+    // GNU 4.10 tries at most room / 8 - 2 words in one line (with -s
+    // 2095097 and 300000 empty -0 items it tries 261885, then halves
+    // what exec refuses; that retry is not modelled).
+    most_words: Math.max(0, Math.floor(room / 8) - 2),
+    template: plan.template !== null ? byteView(plan.template) : null,
+    separator: plan.separator,
+    end_word: plan.separator === null && plan.endWord !== null ? byteView(plan.endWord) : null,
+  }
+}
+
+/** Decode one binary frame emitted by the `mirage-rs` `xargs` stream. Mirrors Python's `_decode_frame`. */
+function decodeFrame(
+  raw: Uint8Array,
+  prefix: readonly Uint8Array[],
+): [number, (XargsEvent | [string, number])[]] {
+  if (raw.byteLength === 0) return [0, []]
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const flags = raw[0] ?? 0
+  let at = 1
+  const events: (XargsEvent | [string, number])[] = []
+  while (at < raw.byteLength) {
+    const tag = raw[at] ?? 0
+    at += 1
+    if (tag === TAG_BATCH) {
+      const argc = view.getUint32(at, true)
+      at += 4
+      const words = [...prefix]
+      for (let index = 0; index < argc; index += 1) {
+        const length = view.getUint32(at, true)
+        at += 4
+        words.push(raw.subarray(at, at + length))
+        at += length
+      }
+      events.push(words)
+    } else if (tag === TAG_WARNING) {
+      const length = view.getUint32(at, true)
+      at += 4
+      events.push(DECODER.decode(raw.subarray(at, at + length)))
+      at += length
+    } else if (tag === TAG_FAILURE) {
+      const status = raw[at] ?? 1
+      at += 1
+      const length = view.getUint32(at, true)
+      at += 4
+      events.push([DECODER.decode(raw.subarray(at, at + length)), status])
+      at += length
+    } else {
+      throw new Error(`xargs: unexpected stream tag ${String(tag)}`)
+    }
+  }
+  return [flags, events]
+}
+
+/** Host-side refusal for -p and -o, which need a controlling terminal. Mirrors Python's `_prompt_failure`. */
+function promptFailure(plan: Plan, line: readonly Uint8Array[]): [string, number] | null {
+  if (plan.flags.has('p')) {
+    // GNU shows the line it would prompt for, then cannot read the answer.
+    return [trace(line).slice(0, -1) + NO_TTY, 1]
+  }
+  if (plan.flags.has('o')) {
+    const shown = plan.flags.has('t') ? trace(line) : ''
+    return [shown + ttyAbort(line[0] ?? EMPTY_CHUNK), SIGNALED_STATUS]
+  }
+  return null
 }
 
 function trace(line: readonly Uint8Array[]): string {
@@ -1478,20 +1000,27 @@ export async function handleXargs(
   if (plan.flags.has('show-limits')) plan.notes += limitsReport(environment, room, plan.width)
 
   const command = parse.operands.length > 0 ? parse.operands : ['echo']
-  const [sink, reader] = assemble(
-    plan,
-    command.map((word) => encodeText(word)),
-    room,
-  )
+  const base = command.map((word) => encodeText(word))
+  const prefix = plan.template !== null ? [base[0] ?? EMPTY_CHUNK] : base
+  let streamFailure = null as [string, number] | null
   const unclosed: unknown[] = []
   async function* events(signal: AbortSignal): AsyncGenerator<XargsEvent> {
     // With a statement to write to, its notes are said there first, as xargs
     // says them before it reads.
     if (plan.notes !== '' && statement !== null) yield plan.notes
-    const source = chunks(data, signal)
+    let stream
     try {
-      sink.begin()
-      while (!sink.halted()) {
+      stream = await openStream('xargs', streamConfig(plan, base, room))
+    } catch (error) {
+      if (!(error instanceof StreamRefusal)) throw error
+      streamFailure = [`${error.message}\n`, error.status]
+      yield streamFailure[0]
+      return
+    }
+    const source = chunks(data, signal)
+    let halted = false
+    try {
+      while (!halted) {
         let part: IteratorResult<Uint8Array>
         try {
           part = await source.next()
@@ -1505,27 +1034,51 @@ export async function handleXargs(
         }
         // Each command goes to the runner as soon as it is built, before the
         // rest of the chunk is read.
+        let finishing: boolean
+        let raw: Uint8Array
         if (part.done === true) {
-          let finished = false
-          while (!finished) {
-            finished = reader.end()
-            yield* sink.drain()
-          }
-          break
+          finishing = true
+          raw = stream.finish()
+        } else {
+          if (part.value.byteLength === 0) continue
+          finishing = false
+          raw = stream.feedWindow(part.value)
         }
-        let at = 0
         for (;;) {
-          at = reader.feed(part.value, at)
-          yield* sink.drain()
-          if (at >= part.value.length || sink.halted()) break
+          const [flags, items] = decodeFrame(raw, prefix)
+          for (const item of items) {
+            if (typeof item === 'string') {
+              yield item
+            } else if (typeof item[0] === 'string') {
+              streamFailure ??= item as [string, number]
+              halted = true
+            } else {
+              const batch = item as Uint8Array[]
+              const prompted = promptFailure(plan, batch)
+              if (prompted !== null) {
+                streamFailure = prompted
+                halted = true
+                break
+              }
+              yield batch
+            }
+          }
+          if ((flags & FLAG_DONE) !== 0) halted = true
+          if (halted || (flags & FLAG_MORE) === 0) break
+          raw = finishing ? stream.finish() : stream.feed(EMPTY_CHUNK)
         }
+        if (finishing) break
       }
     } finally {
-      await source.return?.(undefined)
+      try {
+        stream.close()
+      } finally {
+        await source.return?.(undefined)
+      }
     }
     // The error that ended the input is said as the reader meets it, while
     // the commands built before it may still run.
-    if (sink.failure !== null) yield sink.failure[0]
+    if (streamFailure !== null) yield streamFailure[0]
   }
   // xargs itself writes nothing to its stdout: once its reader leaves, the
   // commands it runs are the ones a write kills, and xargs ends with what it
@@ -1609,10 +1162,10 @@ export async function handleXargs(
         } else {
           const [stop, failed] = ran
           if (stop !== null) merged.exitCode = stop
-          else if (sink.failure !== null) {
+          else if (streamFailure !== null) {
             // A command that failed outranks xargs's own error: GNU 4.10 exits
             // 123 on `X1 'c` when X1 fails.
-            merged.exitCode = failed ? 123 : sink.failure[1]
+            merged.exitCode = failed ? 123 : streamFailure[1]
           } else merged.exitCode = failed ? 123 : 0
           // A standard input that failed to read fails its close as GNU
           // exits, after all else, and exits 1; GNU leaves the 123 of a

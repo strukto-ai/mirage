@@ -27,9 +27,7 @@
     "python": {
       "hf_buckets": [
         "hf_buckets",
-        "hf_datasets",
-        "hf_models",
-        "hf_spaces"
+        "hf_datasets"
       ]
     }
   },

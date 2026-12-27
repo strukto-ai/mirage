@@ -40,11 +40,7 @@ def fit_id_name(label: str, resource_id: str, suffix: str = "") -> str:
     name reached 621 bytes against a 255-byte NAME_MAX and the filesystem
     refused the name outright.
 
-    Takes the label already transformed because callers differ on the
-    transform: most pass one name through ``sanitize_name``, while Linear's
-    team directory joins two sanitized parts with the separator itself --
-    re-sanitizing that would collapse ``__`` to ``_`` and change the name's
-    shape.
+    The caller chooses how to sanitize or escape the display name.
 
     Args:
         label (str): the display half, already sanitized or path-escaped.
@@ -99,7 +95,7 @@ def make_id_name(
     """Build a name with embedded ID for VFS paths.
 
     Used by mounts that encode resource IDs in filenames
-    for reverse lookups (Discord, Slack, Linear, Trello).
+    for reverse lookups (Discord and Slack).
 
     By default applies the full ``sanitize_name`` transform: replaces
     unsafe shell chars and spaces with underscores. Set

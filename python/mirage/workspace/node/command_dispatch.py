@@ -164,7 +164,11 @@ from mirage.workspace.executor.command.resolved import (
     WorkerTarget,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps, with_opts
-from mirage.workspace.executor.statement import outside_of
+from mirage.workspace.executor.statement import (
+    drops_jobs,
+    forks,
+    outside_of,
+)
 from mirage.workspace.expand import expand_assignment
 from mirage.workspace.expand.argv import Argv, expand_argv
 from mirage.workspace.expand.globs import (
@@ -951,12 +955,26 @@ async def _run_command_body(
             search,
         ),
     )
+    words = (argv.name, *argv.args)
     if expanded is not None:
-        expanded.words = (argv.name, *argv.args)
+        expanded.words = words
+    stage_jobs = context.frame.stage_jobs
+    if stage_jobs is not None and drops_jobs(node, session, words):
+        stage_jobs.parent = context.frame.stage_jobs = None
     if context.frame.diagnostics:
         await speak(context)
 
-    body = _run_argv(
+    # Capture xtrace before the body runs so `set -x` itself is not
+    # traced (bash enables tracing only for the following commands).
+    # A body that writes as it runs is traced before it starts.
+    xtrace = bool(session.shell_options.get("xtrace")) and bool(argv.name)
+    if xtrace and sink is not None:
+        await sink.emit(Channel.STDERR, trace_command([argv.name, *argv.args]))
+        xtrace = False
+    piped = None if sink is None else sink.pipe_for(Channel.STDOUT)
+    if piped is not None and forks(node, session, words):
+        await piped.readers_first()
+    stdout, io, exec_node = await _run_argv(
         deps,
         recurse,
         argv,
@@ -971,14 +989,6 @@ async def _run_command_body(
         assigned=assigned,
         prefix_path=prefix_path,
     )
-    # Capture xtrace before the body runs so `set -x` itself is not
-    # traced (bash enables tracing only for the following commands).
-    # A body that writes as it runs is traced before it starts.
-    xtrace = bool(session.shell_options.get("xtrace")) and bool(argv.name)
-    if xtrace and sink is not None:
-        await sink.emit(Channel.STDERR, trace_command([argv.name, *argv.args]))
-        xtrace = False
-    stdout, io, exec_node = await body
     bind_last_word(session, (argv.name, *argv.args) if argv.name else ())
     if io.producer is None and argv.name:
         # Builtins and other non-mount routes return no rider; stamp the

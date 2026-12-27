@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isUtf8, lossyText } from '../../shell/bytes.ts'
 import { sleep } from '../../utils/abort.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { asObject, stringOf } from '../../utils/records.ts'
@@ -28,13 +29,19 @@ import type { resolveMsGraphConfig } from './config.ts'
 import { graphApi } from './config.ts'
 import { MAX_BACKOFF, RETRY_STATUSES } from './constants.ts'
 
+// A raw shell byte has no spelling in a Graph id. Match Python's replacement
+// before escaping the segment, while preserving the ! in a drive id.
+export function idSegment(value: string): string {
+  return encodeURIComponent(isUtf8(value) ? value : lossyText(value))
+}
+
 // A drive-relative item path as a Graph URL path: each segment escaped on
 // its own, so a `/` inside the path stays a separator.
 export function encodedPath(path: string): string {
   return path
     .split('/')
     .filter((part) => part !== '')
-    .map(encodeURIComponent)
+    .map(idSegment)
     .join('/')
 }
 

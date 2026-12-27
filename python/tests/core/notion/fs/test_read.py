@@ -9,11 +9,10 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.core.api.errors import PaginationStalledError
-from mirage.core.notion import pages as pages_mod
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.normalize import normalize_row
-from mirage.core.notion.transport import NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
 from mirage.core.render.json import jsonl_bytes
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec
@@ -40,7 +39,7 @@ class Replies:
         self.responses = responses
         self.calls = []
 
-    async def post(self, client, method, path, body):
+    async def post(self, method, path, body):
         assert path == "/data_sources/ds/query"
         self.calls.append(dict(body))
         cursor = body.get("start_cursor")
@@ -84,7 +83,7 @@ async def index_for(path, index):
 @pytest.fixture
 def replies(monkeypatch):
     replies = Replies(STREAM["responses"])
-    monkeypatch.setattr(pages_mod, "notion_request", replies.post)
+    monkeypatch.setattr(HttpNotionTransport, "request", replies.post)
     return replies
 
 
@@ -183,7 +182,7 @@ async def test_stream_does_not_hide_page_errors(
     monkeypatch, path, parent, case
 ):
     replies = Replies(case["responses"])
-    monkeypatch.setattr(pages_mod, "notion_request", replies.post)
+    monkeypatch.setattr(HttpNotionTransport, "request", replies.post)
     with pytest.raises(
         (NotionAPIError, PaginationStalledError),
         match=case["error"]["message"],
@@ -213,7 +212,7 @@ async def test_stream_does_not_hide_page_errors(
 @pytest.mark.asyncio
 async def test_empty_rows_stream_has_no_bytes(monkeypatch, path, parent):
     replies = Replies([{"results": [], "has_more": False}])
-    monkeypatch.setattr(pages_mod, "notion_request", replies.post)
+    monkeypatch.setattr(HttpNotionTransport, "request", replies.post)
     assert (
         await materialize(
             READ.read_stream(
@@ -235,7 +234,7 @@ async def test_metadata_stream_falls_back_to_a_full_read(
         assert endpoint == "/data_sources/ds"
         return {"id": "ds", "title": [], "properties": {}}
 
-    monkeypatch.setattr(pages_mod, "notion_request", get)
+    monkeypatch.setattr(HttpNotionTransport, "request", get)
     metadata = PathSpec(
         virtual=path.virtual.replace("rows.jsonl", "data_source.json"),
         vfs_path=path.vfs_path.replace("rows.jsonl", "data_source.json"),
@@ -279,7 +278,7 @@ async def test_shell_early_reads_do_not_cache_partial_files(
 @pytest.mark.asyncio
 async def test_failed_stream_is_not_cached(monkeypatch, path):
     replies = Replies([STREAM["responses"][0], PAGINATION[-1]["responses"][1]])
-    monkeypatch.setattr(pages_mod, "notion_request", replies.post)
+    monkeypatch.setattr(HttpNotionTransport, "request", replies.post)
     vfs = NotionVFS(NotionConfig(api_key="key"))
     ws = Workspace({"/notion": vfs})
     await index_for(

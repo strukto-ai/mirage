@@ -385,16 +385,10 @@ const S3_FAMILY = [
   'wasabi',
 ]
 
-const HF_FAMILY: Record<string, string> = {
-  hf_models: 'models',
-  hf_datasets: 'datasets',
-  hf_spaces: 'spaces',
-}
-
 type Family =
   | 's3'
   | 'gridfs'
-  | 'hf_models'
+  | 'hf_datasets'
   | 'onedrive'
   | 'sharepoint'
   | 'hf_buckets'
@@ -406,7 +400,7 @@ type Family =
 const HARNESSES: Record<string, Family> = {
   ...Object.fromEntries(S3_FAMILY.map((name) => [name, 's3' as const])),
   gridfs: 'gridfs',
-  ...Object.fromEntries(Object.keys(HF_FAMILY).map((name) => [name, 'hf_models' as const])),
+  hf_datasets: 'hf_datasets',
   onedrive: 'onedrive',
   sharepoint: 'sharepoint',
   hf_buckets: 'hf_buckets',
@@ -872,12 +866,11 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       stat: (p) => ownReads(vfs).stat(p),
     }
   }
-  if (HARNESSES[name] === 'hf_models') {
+  if (HARNESSES[name] === 'hf_datasets') {
     // Files are stored on Xet, so the download's ETag is the xet hash, not
     // the oid stat stamps: a read that trusted only the oid would stamp
-    // nothing. The repo is made under the family's own kind, so a request
-    // built for another repo type gets no answer.
-    const repo = await madeRepo(hfHubOrigin, HF_FAMILY[name])
+    // nothing.
+    const repo = await madeRepo(hfHubOrigin, 'datasets')
     runs.push(repo.run)
     await repo.commit({ [stored]: data, ...(prefix === null ? {} : { [key]: DECOY }) })
     await repo.run.recordRequests()
@@ -1198,7 +1191,7 @@ describe('the read-token contract', () => {
   it('each family runs exactly its rows', () => {
     // The rows are built from a table, so a mistake there drops one silently.
     // Pin the ids outright rather than the count.
-    const aliases = [...S3_FAMILY.filter((n) => n !== 's3'), 'hf_datasets', 'hf_spaces']
+    const aliases = S3_FAMILY.filter((n) => n !== 's3')
     // Literals, not ALL_SHAPES: the expectation must not move with the table
     // it checks.
     const shapes = ['root', 'nested', 'prefixed']
@@ -1211,7 +1204,7 @@ describe('the read-token contract', () => {
     for (const family of [
       's3',
       'gridfs',
-      'hf_models',
+      'hf_datasets',
       'onedrive',
       'sharepoint',
       'hf_buckets',
@@ -1524,7 +1517,7 @@ describe('the read-token contract', () => {
     // hf forced to stamp the download's own ETag (the xet hash) while stat
     // reports the git oid: both tokens exist and differ, the mismatch the
     // verified stamp exists to prevent.
-    const fake = await makeFake('hf_models', 'root', SEED)
+    const fake = await makeFake('hf_datasets', 'root', SEED)
     H.stampOverride = xetHash(SEED)
     const virtual = '/m/a.txt'
     const ws = freshWorkspace(fake.vfs)

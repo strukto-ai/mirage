@@ -18,11 +18,9 @@ import { fileURLToPath } from 'node:url'
 import { inspect } from 'node:util'
 import { ensureStream } from '@struktoai/mirage-core/io/stream'
 import { CapacityState, FileType, PathSpec, type FileStat } from '@struktoai/mirage-core/types'
+import { isRecord, records } from '@struktoai/mirage-core/utils/records'
 import { NextcloudVFS } from '@struktoai/mirage-node'
-import {
-  parseXml,
-  records,
-} from '../typescript/packages/node/src/core/nextcloud/search/response.ts'
+import { parseXml } from '../typescript/packages/node/src/core/nextcloud/search/xml.ts'
 import { start } from '../world/typescript/src/engine/index.ts'
 import { nextcloudSim } from '../world/typescript/src/sims/nextcloud/sim.ts'
 
@@ -99,9 +97,8 @@ async function send(
 }
 
 async function multistatus(body: string): Promise<Record<string, unknown>[]> {
-  const parsed = (await parseXml(body)) as { multistatus?: unknown }
-  assert(parsed.multistatus !== undefined, 'expected DAV multistatus')
-  return records(parsed.multistatus).flatMap((group) => records(group.response))
+  const root = await parseXml(body, { search: true })
+  return records(root.response)
 }
 
 function properties(row: Record<string, unknown>, status = 200): Record<string, unknown> {
@@ -109,7 +106,8 @@ function properties(row: Record<string, unknown>, status = 200): Record<string, 
     {},
     ...records(row.propstat)
       .filter((group) => String(group.status).split(' ')[1] === String(status))
-      .flatMap((group) => records(group.prop)),
+      .map((group) => group.prop)
+      .filter(isRecord),
   )
 }
 
@@ -207,7 +205,7 @@ async function fileMetadata(target: Endpoint): Promise<void> {
   assert.deepEqual(await localHrefs(target, await find(root, '0')), ['/'])
   const emptyResult = await find(`${empty}/`, '1')
   assert.deepEqual(await localHrefs(target, emptyResult), ['/empty'])
-  assert.deepEqual((await onlyProperties(emptyResult)).resourcetype, { collection: '' })
+  assert.deepEqual((await onlyProperties(emptyResult)).resourcetype, [{ collection: '' }])
   const nested = 'nested'
   await send(target, 'PUT', `${empty}/nested`, 201, {}, nested)
   assert.deepEqual((await localHrefs(target, await find(root, '1'))).sort(), [
@@ -218,9 +216,9 @@ async function fileMetadata(target: Endpoint): Promise<void> {
   const fileResult = await find(file, '1')
   assert.deepEqual(await localHrefs(target, fileResult), [`/${name}`])
   const fileProps = await onlyProperties(fileResult)
-  assert.equal(fileProps.resourcetype, '')
+  assert.deepEqual(fileProps.resourcetype, [''])
   assert.equal(fileProps.getcontentlength, String(CONTENT.length))
-  assert.deepEqual(fileProps.checksums, { checksum: CHECKSUM })
+  assert.deepEqual(fileProps.checksums, [{ checksum: CHECKSUM }])
   assert.deepEqual(await onlyProperties(await find(`${root}/${encoded}`, '0')), fileProps)
   await send(target, 'PROPFIND', missing, 404, { Depth: '0' })
 
@@ -275,7 +273,7 @@ async function fileMetadata(target: Endpoint): Promise<void> {
   const changedProperties = await find(file, '0')
   const clearedChecksum = (await onlyProperties(changedProperties)).checksums
   assert.equal(clearedChecksum, undefined)
-  assert.equal((await onlyProperties(changedProperties, 404)).checksums, '')
+  assert.deepEqual((await onlyProperties(changedProperties, 404)).checksums, [''])
 }
 
 async function copyAndMove(target: Endpoint): Promise<void> {

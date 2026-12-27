@@ -53,6 +53,11 @@ def test_a_captured_file_replaced_by_a_link_is_refused(tmp_path):
     assert b"host" not in buffer.getvalue()
 
 
+def test_bytes_left_in_manifest_are_refused():
+    with pytest.raises(TypeError, match="Bytes leftover in manifest"):
+        write_tar(io.BytesIO(), {"nested": [b"payload"]}, {})
+
+
 def test_a_blob_path_tar_spells_otherwise_reads_back(tmp_path):
     buffer = io.BytesIO()
     write_tar(buffer, {"k": {BLOB_REF_KEY: "./b//f"}}, {"./b//f": b"data"})

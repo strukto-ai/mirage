@@ -28,26 +28,21 @@ import { PipeClosed } from '../../../../io/errors.ts'
 import { SIGPIPE } from '../../../../shell/constants.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { ScriptedMachine, ok } from '../../../../../tests/fixtures/machine.ts'
-import type * as BytesModule from '../../../../utils/bytes.ts'
-
-// The largest buffer `concat` builds, the one -I's filled-in text and each
-// -0 item go through, and how many it has built.
-const built = vi.hoisted(() => ({ largest: 0, calls: 0 }))
-
-vi.mock('../../../../utils/bytes.ts', async (importOriginal) => {
-  const real = await importOriginal<typeof BytesModule>()
-  return {
-    ...real,
-    concat: (pieces: readonly Uint8Array[]): Uint8Array => {
-      const out = real.concat(pieces)
-      built.largest = Math.max(built.largest, out.length)
-      built.calls += 1
-      return out
-    },
-  }
-})
+import * as streamModule from '../../../../rs/stream.ts'
+import { OpenStream } from '../../../../rs/stream.ts'
 
 const LINE_TOO_LONG = 'xargs: argument line too long\n'
+
+function streamExports(stream: OpenStream): {
+  readonly memory: WebAssembly.Memory
+  mirage_rs_open_count(): number
+} {
+  return (
+    stream as unknown as {
+      exports: { readonly memory: WebAssembly.Memory; mirage_rs_open_count(): number }
+    }
+  ).exports
+}
 
 function many(byte: number, count: number): Uint8Array {
   return new Uint8Array(count).fill(byte)
@@ -293,31 +288,93 @@ describe('xargs size bounds', () => {
 
   it('counts the filled-in size before building it', async () => {
     // 500 copies of a 100 KB line would be 50 MB before `command too long`.
-    built.largest = 0
-    const result = await run(
-      ['-I{}', 'echo', '{}'.repeat(500)],
-      joinBytes(many(0x61, 100000), text('\n')),
-    )
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toBe('xargs: command too long\n')
-    expect(built.largest).toBeLessThanOrEqual(131072)
+    // Hold the WebAssembly.Memory reference before the stream closes so a
+    // recycled instance (>32 MiB) cannot hide a 50 MB allocation.
+    let mem: WebAssembly.Memory | null = null
+    let before = 0
+    const feedWindow = vi.spyOn(OpenStream.prototype, 'feedWindow')
+    feedWindow.mockImplementation(function (this: OpenStream, chunk: Uint8Array) {
+      if (mem === null) {
+        mem = streamExports(this).memory
+        before = mem.buffer.byteLength
+      }
+      return OpenStream.prototype.feed.call(this, chunk)
+    })
+    try {
+      const result = await run(
+        ['-I{}', 'echo', '{}'.repeat(500)],
+        joinBytes(many(0x61, 100000), text('\n')),
+      )
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toBe('xargs: command too long\n')
+      expect(mem).not.toBeNull()
+      expect((mem as unknown as WebAssembly.Memory).buffer.byteLength - before).toBeLessThan(
+        4 * 1024 * 1024,
+      )
+    } finally {
+      feedWindow.mockRestore()
+    }
   })
 
-  it.each<[string, string[], string, 'concat' | 'words']>([
-    ['replace', ['-I{}', 'echo', 'x{}'], 'a\n'.repeat(1000), 'concat'],
-    ['null', ['-0', '-n1', 'echo'], 'a\0'.repeat(1000), 'concat'],
-    ['args', ['-n1', 'echo'], 'a '.repeat(1000), 'words'],
-    ['lines', ['-L1', 'echo'], 'a\n'.repeat(1000), 'words'],
-  ])('runs each command before the next is built (%s)', async (_, args, input, counter) => {
+  it.each<[string, string[], string, number]>([
+    ['replace', ['-I{}', 'echo', 'x{}'], 'a\n'.repeat(1000), 1000],
+    ['null', ['-0', '-n1', 'echo'], 'a\0'.repeat(1000), 1000],
+    ['args', ['-n1', 'echo'], 'a '.repeat(1000), 1000],
+    ['lines', ['-L1', 'echo'], 'a\n'.repeat(1000), 1000],
+    ['end-of-input', ['-s', '10', 'echo'], 'aaaa bbbb', 2],
+  ])('runs each command before the next is built (%s)', async (_, args, input, runs) => {
     // The reader pauses once a command is built, so one built command is
-    // held at a time however many one chunk of input makes.
-    built.calls = 0
-    const words = vi.spyOn(Uint8Array, 'from')
+    // held ahead of the running one however many one chunk of input makes.
+    let builtCount = 0
+    const countBatch = (raw: Uint8Array): Uint8Array => {
+      if (raw.byteLength > 1) {
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+        let at = 1
+        while (at < raw.byteLength) {
+          const tag = raw[at] ?? 0
+          at += 1
+          if (tag === 1) {
+            builtCount += 1
+            const argc = view.getUint32(at, true)
+            at += 4
+            for (let i = 0; i < argc; i += 1) {
+              const len = view.getUint32(at, true)
+              at += 4 + len
+            }
+          } else if (tag === 2) {
+            const len = view.getUint32(at, true)
+            at += 4 + len
+          } else if (tag === 3) {
+            const len = view.getUint32(at + 1, true)
+            at += 5 + len
+          }
+        }
+      }
+      return raw
+    }
+    const origFeed = Object.getOwnPropertyDescriptor(OpenStream.prototype, 'feed')?.value as (
+      this: OpenStream,
+      chunk: Uint8Array,
+    ) => Uint8Array
+    const origFinish = Object.getOwnPropertyDescriptor(OpenStream.prototype, 'finish')?.value as (
+      this: OpenStream,
+    ) => Uint8Array
+    const feedSpy = vi.spyOn(OpenStream.prototype, 'feed').mockImplementation(function (
+      this: OpenStream,
+      chunk: Uint8Array,
+    ) {
+      return countBatch(origFeed.call(this, chunk))
+    })
+    const finishSpy = vi.spyOn(OpenStream.prototype, 'finish').mockImplementation(function (
+      this: OpenStream,
+    ) {
+      return countBatch(origFinish.call(this))
+    })
     const seen: number[] = []
     try {
       const [out, io] = await handleXargs(
         (): Promise<IOResult> => {
-          seen.push(counter === 'concat' ? built.calls : words.mock.calls.length)
+          seen.push(builtCount)
           return Promise.resolve(new IOResult())
         },
         args,
@@ -327,11 +384,10 @@ describe('xargs size bounds', () => {
       await materialize(out)
       expect(io.exitCode).toBe(0)
     } finally {
-      words.mockRestore()
+      feedSpy.mockRestore()
+      finishSpy.mockRestore()
     }
-    expect(seen).toHaveLength(1000)
-    expect(seen[0]).toBeLessThanOrEqual(2)
-    expect(seen[999]).toBeGreaterThanOrEqual(1000)
+    expect(seen).toEqual(Array.from({ length: runs }, (_, idx) => idx + 1))
   })
 
   const noRoom = 'xargs: cannot fit single argument within argument list size limit\n'
@@ -889,5 +945,183 @@ describe('xargs says each command that stops it', () => {
       'xargs: /m: exited with status 255; aborting\n',
     )
     expect(io.exitCode).toBe(124)
+  })
+})
+
+async function* chunked(data: Uint8Array, sizes: readonly number[]): AsyncGenerator<Uint8Array> {
+  let at = 0
+  for (const size of sizes) {
+    if (at >= data.length) break
+    yield await Promise.resolve(data.subarray(at, at + size))
+    at += size
+  }
+  if (at < data.length) yield await Promise.resolve(data.subarray(at))
+}
+
+describe('xargs shared rust parity and lifecycle', () => {
+  const unmatchedSingle =
+    'xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option\n'
+
+  it('produces identical -n 2 groups across whole, one-byte, and tricky splits', async () => {
+    const sample = text("'a b' c d")
+    const expected = ["echo 'a b' c", 'echo d']
+    for (const sizes of [
+      [sample.length],
+      new Array<number>(sample.length).fill(1),
+      [2, 3, 2, 2],
+      [4, 5],
+    ]) {
+      const result = await run(['-n', '2', 'echo'], chunked(sample, sizes))
+      expect(result.lines).toEqual(expected)
+      expect(result.exitCode).toBe(0)
+    }
+
+    const rich = joinBytes(text(`"a\\b" '' "" e\\ f é 😀 `), bytes(0xff, 0x85))
+    const expectedRich = [
+      shellJoin(['echo', 'a\\b', '']),
+      shellJoin(['echo', '', 'e f']),
+      shellJoin(['echo', 'é', '😀']),
+      shellJoin(['echo', '\udcff\udc85']),
+    ]
+    for (const sizes of [
+      [rich.length],
+      new Array<number>(rich.length).fill(1),
+      [3, 1, 5, 2, 4, 2, 3, 2],
+    ]) {
+      const result = await run(['-n', '2', 'echo'], chunked(rich, sizes))
+      expect(result.lines).toEqual(expectedRich)
+      expect(result.exitCode).toBe(0)
+    }
+
+    const broken = text("'a b' c 'unterminated\n")
+    for (const sizes of [[broken.length], new Array<number>(broken.length).fill(1), [8, 4, 10]]) {
+      const result = await run(['-n', '2', 'echo'], chunked(broken, sizes))
+      expect(result.lines).toEqual(["echo 'a b' c"])
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toBe(unmatchedSingle)
+    }
+  })
+
+  it.each<[string[], string, string[], string, number]>([
+    [['-n1', '-E', 'STOP', 'echo'], 'a\nSTOP', ['echo a'], '', 0],
+    [['-I{}', '-E', 'STOP', 'echo', '{}'], 'a\nSTOP', ['echo a'], '', 0],
+    [['-I', '', 'echo'], 'a\n', ['echo'], '', 0],
+    [
+      ['-I{}', '-s', '10', 'e', 'aaaa', 'bbbb', '{}{}{}'],
+      'ccc\n',
+      [],
+      'xargs: argument list too long\n',
+      1,
+    ],
+    [['-n', '99999999999999999999', 'echo'], 'a b\n', ['echo a b'], '', 0],
+  ])(
+    'matches mid-chunk -E, -I order, and huge counts (%j)',
+    async (args, data, lines, stderr, code) => {
+      const result = await run(args, text(data))
+      expect(result.lines).toEqual(lines)
+      expect(result.stderr).toBe(stderr)
+      expect(result.exitCode).toBe(code)
+    },
+  )
+
+  it('refuses NO_ROOM before reading stdin', async () => {
+    let pulls = 0
+    async function* source(): AsyncGenerator<Uint8Array> {
+      pulls += 1
+      yield await Promise.resolve(text('a\n'))
+    }
+    const result = await run(['-s', '3', 'echo'], source())
+    expect(pulls).toBe(0)
+    expect(result.lines).toEqual([])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toBe(
+      'xargs: cannot fit single argument within argument list size limit\n',
+    )
+  })
+
+  it.each<[number, number]>([
+    [1, 2],
+    [2, 3],
+  ])('bounds read-ahead with gated slow children (-P%d)', async (procs, maxPulled) => {
+    let pulled = 0
+    let markStarted = (): void => undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    let release = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const seenPulled: number[] = []
+    async function* source(): AsyncGenerator<Uint8Array> {
+      for (let i = 0; i < 10; i += 1) {
+        pulled += 1
+        yield await Promise.resolve(text(`item${String(i)}\n`))
+      }
+    }
+    const execute = async (line: string): Promise<IOResult> => {
+      seenPulled.push(pulled)
+      if (seenPulled.length <= procs) {
+        if (seenPulled.length === procs) markStarted()
+        await gate
+      }
+      return new IOResult({ stdout: text(`${line}\n`) })
+    }
+    const [out, io] = await handleXargs(
+      execute,
+      [`-P${String(procs)}`, '-n1', 'echo'],
+      new EvaluationContext(new SessionState({ sessionId: `slow-${String(procs)}` })),
+      source(),
+    )
+    const reading = materialize(out)
+    await started
+    for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve))
+    expect(pulled).toBeLessThanOrEqual(maxPulled)
+    release()
+    const output = new TextDecoder().decode(await reading)
+    expect(io.exitCode).toBe(0)
+    expect(output.trim().split('\n')).toHaveLength(10)
+  })
+
+  it('closes the Rust WASM stream before a rejecting source.return() and leaves open count idle', async () => {
+    const probe = await streamModule.openStream('xargs', {
+      base: ['echo'],
+      width: 1024,
+    })
+    const exports = streamExports(probe)
+    probe.close()
+    const idleCount = exports.mirage_rs_open_count()
+
+    let pulled = 0
+    const source: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => ({
+        next: (): Promise<IteratorResult<Uint8Array>> => {
+          pulled += 1
+          if (pulled === 1) return Promise.resolve({ done: false, value: text('a\nb\nc\n') })
+          if (pulled === 2) return Promise.resolve({ done: false, value: text('d\n') })
+          return Promise.resolve({ done: true, value: undefined })
+        },
+        return: (): Promise<IteratorResult<Uint8Array>> =>
+          Promise.reject(new Error('source close failed')),
+      }),
+    }
+    const lines: string[] = []
+    const execute = (line: string): Promise<IOResult> => {
+      lines.push(line)
+      return Promise.resolve(new IOResult({ exitCode: 255 }))
+    }
+    const [out] = await handleXargs(
+      execute,
+      ['-n1', 'sh'],
+      new EvaluationContext(new SessionState({ sessionId: 'close-reject' })),
+      source,
+    )
+    await expect(materialize(out)).rejects.toThrow('source close failed')
+    expect(lines).toEqual(['sh a'])
+    expect(exports.mirage_rs_open_count()).toBe(idleCount)
+
+    const next = await run(['-n1', 'echo'], text('ok\n'))
+    expect(next.lines).toEqual(['echo ok'])
+    expect(next.exitCode).toBe(0)
   })
 })

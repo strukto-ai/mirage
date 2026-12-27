@@ -12,10 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { resolvedVfsInput } from '../../auth/input.ts'
+import type { Auth } from '../../auth/types.ts'
 import { SlackClient } from '../../core/slack/client.ts'
 import { NodeSlackTransport } from '../../core/slack/transport.ts'
 import { VFSName } from '../../types.ts'
-import type { RedactedSchema } from '../secrets.ts'
+import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import { SlackConfig } from '../slack/config.ts'
 import { SlackVFS as CoreSlackVFS, VFS_MD } from '../slack/slack.ts'
 import type { ConfigState } from '../types.ts'
@@ -32,8 +34,9 @@ export class SlackVFS extends CoreSlackVFS {
   readonly config: SlackConfig
   override readonly client: SlackClient
 
-  constructor(config: SlackConfig) {
+  constructor(input: SlackConfig | (Omit<SlackConfig, 'token'> & { auth: Auth })) {
     super()
+    const config = parseConfigWithSchema(SlackConfig, resolvedVfsInput('slack', input))
     this.config = config
     this.client = new SlackClient(
       new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, config.timeout),

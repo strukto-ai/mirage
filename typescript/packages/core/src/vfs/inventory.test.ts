@@ -22,13 +22,11 @@ import { GitHubVFS } from './github/github.ts'
 import { GmailVFS } from './gmail/gmail.ts'
 import { HistoryViewVFS } from './history/history.ts'
 import { LangfuseVFS } from './langfuse/langfuse.ts'
-import { LinearVFS } from './linear/linear.ts'
 import { OneDriveVFS } from './onedrive/onedrive.ts'
 import { QdrantVFS } from './qdrant/qdrant.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RedisVFS } from './redis/redis.ts'
 import { SharePointVFS } from './sharepoint/sharepoint.ts'
-import { TrelloVFS } from './trello/trello.ts'
 
 // Every backend's op surface as the dispatcher sees it, pinned when the op tables
 // became VFS methods. A diff here is a lost or gained op unless the change is
@@ -116,7 +114,6 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
   ['gmail', GmailVFS, ['read', 'readdir', 'stat']],
   ['history', HistoryViewVFS, ['read', 'readdir', 'stat']],
   ['langfuse', LangfuseVFS, ['read', 'readdir', 'stat']],
-  ['linear', LinearVFS, ['read', 'readdir', 'stat']],
   [
     'onedrive',
     OneDriveVFS,
@@ -192,7 +189,6 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
       'write',
     ],
   ],
-  ['trello', TrelloVFS, ['read', 'readdir', 'stat']],
 ]
 
 describe('the dispatcher serves each backend its functions', () => {

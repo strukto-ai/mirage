@@ -671,6 +671,26 @@
         "stdout": "regular empty file 0\nregular empty file\nregular file\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "stat_printf_option_order_escapes_and_merged_order",
+      "seq": 15700101,
+      "targets": [
+        "ram",
+        "disk",
+        "statvfs"
+      ],
+      "command": "head -c 42 /dev/zero > {mount}/sp_a && printf hi > {mount}/sp_b && (cd {mount} && stat --printf='%n %s\\n' sp_a; stat -c '%n %s\\n' sp_a; stat -t -c '%n' --printf='%s' sp_a sp_a; echo; stat --printf='%s' -c '%n' -t sp_a sp_a; stat --printf='\\x41\\101\\45n%\\n\\n' sp_a; stat --printf='é%n\\q' sp_a sp_missing sp_b 2>&1; echo rc=$?); rm -f {mount}/sp_a {mount}/sp_b",
+      "expect": {
+        "exit": 0,
+        "stdout": "sp_a 42\nsp_a 42\\n\n4242\nsp_a\nsp_a\nAA%n?n\nésp_astat: warning: unrecognized escape '\\q'\nqstat: cannot statx 'sp_missing': No such file or directory\nésp_bstat: warning: unrecognized escape '\\q'\nqrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "printf",
+        "t"
+      ]
     }
   ]
 }

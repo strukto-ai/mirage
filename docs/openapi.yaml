@@ -6884,7 +6884,7 @@ components:
             type: string
           title: Jobs
           type: array
-          description: IDs of the jobs the line started, each `job_` and 32 hex digits.
+          description: IDs of the jobs the line started that its session still lists, each `job_` and 32 hex digits. A job started in a child shell (`( )`, `$( )`, `bash -c` or a forked pipeline stage) is not listed; its process is under `processes`.
         processes:
           items:
             $ref: '#/components/schemas/ProcessTreeResponse'
@@ -7847,7 +7847,7 @@ components:
           pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
           description: Name of a saved connection. Omit `vfs` to infer the provider's
             default VFS. An explicit VFS must match the provider.
-            In `config`, Airtable accepts `base_ids`, Linear accepts `team_ids`,
+            In `config`, Airtable accepts `base_ids`,
             Discord and Slack accept `start_time` and `end_time`, and GitHub
             accepts `owner`, `repo` and `ref`. Omit `config` for Notion.
             An MCP mount uses the saved URL and accepts only `view` in `config`.

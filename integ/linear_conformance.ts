@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 
 import { type CommandSpec, Workspace } from '@struktoai/mirage-core'
 import { LINEAR } from '@struktoai/mirage-core/clis/linear'
-import { LinearVFS } from '@struktoai/mirage-core/vfs/linear/linear'
 import { start } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/types.ts'
 import { linearSim } from '../world/typescript/src/sims/linear/sim.ts'
@@ -209,9 +208,7 @@ async function main(): Promise<void> {
     await checkGrammar(binary, home, endpoint, LINEAR.spec, [])
     for (const host of ['reference', 'mirage']) {
       await fake.runtime.reset({})
-      // The cached issue.json reads check that a CLI write drops what the
-      // cache kept, so the workspace keeps one.
-      const ws = new Workspace({ '/issues': new LinearVFS(config) }, { cache: {} })
+      const ws = new Workspace({})
       ws.registerCli('linear', LINEAR, config)
       const invoke = async (args: string[]): Promise<Run> => {
         calls.length = 0
@@ -226,6 +223,12 @@ async function main(): Promise<void> {
         }
       }
       const run = (args: string[]): Promise<Run> => invoke(['issue', 'relation', ...args])
+      const checkIssueState = async (expected: string): Promise<void> => {
+        const result = await invoke(['issue', 'view', 'PLAT-1', '--json', '--no-comments'])
+        assert.equal(result.exit, 0, result.stderr)
+        const issue = record(JSON.parse(result.stdout))
+        assert.equal(record(issue.state).name, expected)
+      }
       const compare = (key: string, result: Run) => {
         if (host === 'reference') referenceResults.set(key, result)
         else assert.deepEqual(result, referenceResults.get(key), key)
@@ -317,13 +320,7 @@ async function main(): Promise<void> {
           compare(args.join(' '), result)
         }
         for (const kind of ['BLOCKS', 'blocked-by', 'related', 'duplicate']) {
-          const cachedPath =
-            '/issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json'
-          if (host === 'mirage' && kind === 'duplicate') {
-            const before = await ws.shell(`cat ${cachedPath}`)
-            assert.equal(before.exitCode, 0, DEC.decode(before.stderr))
-            assert.equal(JSON.parse(DEC.decode(before.stdout)).state_name, 'In Progress')
-          }
+          if (kind === 'duplicate') await checkIssueState('In Progress')
           compare(
             'create ' + kind,
             await success(['add', 'plat-1', kind, 'https://linear.app/example/issue/PLAT-2/title']),
@@ -346,11 +343,7 @@ async function main(): Promise<void> {
           if (kind === 'duplicate') {
             assert.equal(await issueState('iss_plat_1'), 'Duplicate')
             assert.equal(await issueState('iss_plat_2'), 'Todo')
-            if (host === 'mirage') {
-              const after = await ws.shell(`cat ${cachedPath}`)
-              assert.equal(after.exitCode, 0, DEC.decode(after.stderr))
-              assert.equal(JSON.parse(DEC.decode(after.stdout)).state_name, 'Duplicate')
-            }
+            await checkIssueState('Duplicate')
           }
           const unconfirmed = await run(['delete', 'PLAT-1', kind, 'PLAT-2'])
           assert.equal(unconfirmed.exit, 2)
@@ -360,11 +353,7 @@ async function main(): Promise<void> {
           assert.equal(calls.filter((call) => call.query.includes('issueRelationDelete')).length, 1)
           const left = kind === 'duplicate' ? 'Todo' : 'In Progress'
           assert.equal(await issueState('iss_plat_1'), left)
-          if (host === 'mirage' && kind === 'duplicate') {
-            const restored = await ws.shell(`cat ${cachedPath}`)
-            assert.equal(restored.exitCode, 0, DEC.decode(restored.stderr))
-            assert.equal(JSON.parse(DEC.decode(restored.stdout)).state_name, left)
-          }
+          if (kind === 'duplicate') await checkIssueState(left)
         }
         for (const args of [
           ['add', 'PLAT-1', 'blocks', 'PLAT-0'],
@@ -566,7 +555,7 @@ async function main(): Promise<void> {
       await denied.close()
     }
     console.log(
-      `Linear ${REFERENCE_VERSION} conformance passed against ${REFERENCE_SHA}. Verified command syntax, issue views, issue and comment writes, command rejection, relations, pagination, policy and cache rereads locally.`,
+      `Linear ${REFERENCE_VERSION} conformance passed against ${REFERENCE_SHA}. Verified command syntax, issue views, issue and comment writes, command rejection, relations, pagination, policy and issue states locally.`,
     )
   } finally {
     await fake.close()

@@ -38,7 +38,7 @@ import {
   resolvePath,
 } from '../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
-import { flagOccurrences } from '../../spec/flag_view.ts'
+import { flagBag } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -143,8 +143,7 @@ export function virtualKey(path: PathSpec): PathSpec {
  * Everything else passes through unchanged. Mirrors Python's virtual_flags.
  */
 export function virtualFlags(bag: Record<string, FlagValue>): Record<string, FlagValue> {
-  const keyed: Record<string, FlagValue> = { ...bag }
-  flagOccurrences(keyed).push(...flagOccurrences(bag))
+  const keyed = flagBag(bag)
   for (const [key, value] of Object.entries(bag)) {
     if (value instanceof PathSpec) keyed[key] = virtualKey(value)
     else if (Array.isArray(value))

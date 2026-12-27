@@ -16,7 +16,6 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_request
 
 T = TypeVar("T")
 
@@ -60,7 +59,7 @@ async def after_id_pages(
         params = dict(base_params)
         params["after"] = last
         params["limit"] = page_size
-        data = await discord_request(client, "GET", endpoint, params=params)
+        data = await client.transport.call("GET", endpoint, params=params)
         if not isinstance(data, list) or not data:
             return
         yield data
@@ -112,7 +111,7 @@ async def offset_pages(
     while True:
         params = dict(base_params)
         params["offset"] = offset
-        data = await discord_request(client, "GET", endpoint, params=params)
+        data = await client.transport.call("GET", endpoint, params=params)
         if not isinstance(data, dict):
             return
         items = _get_nested(data, items_path) or []

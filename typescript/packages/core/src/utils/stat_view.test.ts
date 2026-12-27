@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ContentType, FileStat, FileType } from '../types.ts'
 import {
+  atimeMs,
   blockCount,
   CHAR_MODE,
   contentSize,
@@ -43,6 +44,17 @@ const NAIVE = '2026-01-02T03:04:05'
 const UTC_MS = Date.UTC(2026, 0, 2, 3, 4, 5)
 
 describe('mtimeMs', () => {
+  it('keeps milliseconds and microseconds at the guest boundary', () => {
+    const st = new FileStat({
+      name: 'f',
+      type: FileType.FILE,
+      modified: '2023-11-14T22:13:20.123000000Z',
+      atime: '2023-11-14T22:13:20.123456000Z',
+    })
+    expect(mtimeMs(st)).toBe(1_700_000_000_123)
+    expect(atimeMs(st)).toBe(1_700_000_000_123.456)
+  })
+
   it('reads an offset-less stamp as UTC', () => {
     const st = new FileStat({
       name: 'f',

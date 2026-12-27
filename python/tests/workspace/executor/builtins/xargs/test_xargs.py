@@ -11,6 +11,7 @@ from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.types import materialize
+from mirage.rs.stream import OpenStream
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import SIGPIPE
@@ -1802,14 +1803,15 @@ async def test_one_command_is_built_ahead_of_the_one_running(
     # with it, so one built command is held ahead of the one running,
     # however many one chunk of input makes.
     built = 0
-    real_ship = xargs_module._Collector.ship
+    real_decode = xargs_module._decode_frame
 
-    def counting_ship(self, line):
+    def counting_decode(raw, prefix):
         nonlocal built
-        built += 1
-        real_ship(self, line)
+        flags, items = real_decode(raw, prefix)
+        built += sum(1 for item in items if isinstance(item, list))
+        return flags, items
 
-    monkeypatch.setattr(xargs_module._Collector, "ship", counting_ship)
+    monkeypatch.setattr(xargs_module, "_decode_frame", counting_decode)
     seen: list[int] = []
 
     async def execute(line, session_id, stdin=None, sink=None):
@@ -2197,3 +2199,262 @@ async def test_a_command_tried_before_another_ended_still_runs():
         b"xargs: /m: exited with status 255; aborting\n"
     )
     assert io.exit_code == 124
+
+
+async def _chunked(data: bytes, sizes: list[int]):
+    at = 0
+    for size in sizes:
+        if at >= len(data):
+            break
+        yield data[at : at + size]
+        at += size
+    if at < len(data):
+        yield data[at:]
+
+
+@pytest.mark.asyncio
+async def test_n2_chunk_splits_quotes_escapes_multibyte_invalid_and_unterminated():
+    sample = b"'a b' c d"
+    expected = ["echo 'a b' c", "echo d"]
+    for sizes in (
+        [len(sample)],
+        [1] * len(sample),
+        [2, 3, 2, 2],
+        [4, 5],
+    ):
+        shell = FakeShell()
+        _, io, _ = await handle_xargs(
+            shell,
+            ["-n", "2", "echo"],
+            EvaluationContext(make_session()),
+            _chunked(sample, sizes),
+        )
+        assert shell.lines == expected
+        assert io.exit_code == 0
+
+    rich = b'"a\\b" \'\' "" e\\ f \xc3\xa9 \xf0\x9f\x98\x80 \xff\x85'
+    expected_rich = [
+        shell_join(["echo", "a\\b", ""]),
+        shell_join(["echo", "", "e f"]),
+        shell_join(["echo", "é", "😀"]),
+        shell_join(["echo", "\udcff\udc85"]),
+    ]
+    for sizes in ([len(rich)], [1] * len(rich), [3, 1, 5, 2, 4, 2, 3, 2]):
+        shell = FakeShell()
+        _, io, _ = await handle_xargs(
+            shell,
+            ["-n", "2", "echo"],
+            EvaluationContext(make_session()),
+            _chunked(rich, sizes),
+        )
+        assert shell.lines == expected_rich
+        assert io.exit_code == 0
+
+    broken = b"'a b' c 'unterminated\n"
+    for sizes in ([len(broken)], [1] * len(broken), [8, 4, 10]):
+        shell = FakeShell()
+        _, io, _ = await handle_xargs(
+            shell,
+            ["-n", "2", "echo"],
+            EvaluationContext(make_session()),
+            _chunked(broken, sizes),
+        )
+        assert shell.lines == ["echo 'a b' c"]
+        assert io.exit_code == 1
+        assert await materialize(io.stderr) == UNMATCHED_SINGLE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args, data, lines, stderr, code",
+    [
+        (["-n1", "-E", "STOP", "echo"], b"a\nSTOP", ["echo a"], b"", 0),
+        (
+            ["-I{}", "-E", "STOP", "echo", "{}"],
+            b"a\nSTOP",
+            ["echo a"],
+            b"",
+            0,
+        ),
+        (["-I", "", "echo"], b"a\n", ["echo"], b"", 0),
+        (
+            ["-I{}", "-s", "10", "e", "aaaa", "bbbb", "{}{}{}"],
+            b"ccc\n",
+            [],
+            b"xargs: argument list too long\n",
+            1,
+        ),
+        (
+            ["-n", "99999999999999999999", "echo"],
+            b"a b\n",
+            ["echo a b"],
+            b"",
+            0,
+        ),
+    ],
+)
+async def test_mid_chunk_end_word_filler_order_and_huge_count(
+    args, data, lines, stderr, code
+):
+    shell = FakeShell()
+    _, io, _ = await handle_xargs(
+        shell, args, EvaluationContext(make_session()), data
+    )
+    assert shell.lines == lines
+    assert (await materialize(io.stderr) or b"") == stderr
+    assert io.exit_code == code
+
+
+@pytest.mark.asyncio
+async def test_no_room_refuses_before_reading_input():
+    pulls = 0
+
+    async def source():
+        nonlocal pulls
+        pulls += 1
+        yield b"a\n"
+
+    shell = FakeShell()
+    _, io, _ = await handle_xargs(
+        shell, ["-s", "3", "echo"], EvaluationContext(make_session()), source()
+    )
+    assert pulls == 0
+    assert shell.lines == []
+    assert io.exit_code == 1
+    assert await materialize(io.stderr) == NO_ROOM
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("procs, max_pulled", [(1, 2), (2, 3)])
+async def test_gated_slow_child_bounds_read_ahead(procs, max_pulled):
+    pulled = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+    seen_pulled: list[int] = []
+
+    async def source():
+        nonlocal pulled
+        for index in range(10):
+            pulled += 1
+            yield f"item{index}\n".encode()
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        seen_pulled.append(pulled)
+        if len(seen_pulled) <= procs:
+            if len(seen_pulled) == procs:
+                started.set()
+            await release.wait()
+        return IOResult(stdout=f"{line}\n".encode())
+
+    out, io, _ = await stream_xargs(
+        execute,
+        [f"-P{procs}", "-n1", "echo"],
+        EvaluationContext(make_session()),
+        source(),
+    )
+    reader = asyncio.ensure_future(materialize(out))
+    await asyncio.wait_for(started.wait(), 5)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert pulled <= max_pulled
+    release.set()
+    result = await asyncio.wait_for(reader, 5)
+    assert io.exit_code == 0
+    assert len(result.splitlines()) == 10
+
+
+async def _failing_close_source():
+    try:
+        yield b"a\nb\nc\n"
+        yield b"d\n"
+    finally:
+        raise RuntimeError("source close failed")
+
+
+async def _failing_read():
+    yield b"a\n"
+    raise IsADirectoryError(21, "Is a directory")
+
+
+@pytest.mark.asyncio
+async def test_stream_closes_before_rejecting_source_and_next_run_succeeds(
+    monkeypatch,
+):
+    opened: list[OpenStream] = []
+    real_open = xargs_module.open_stream
+
+    def tracking_open(kind, config):
+        stream = real_open(kind, config)
+        opened.append(stream)
+        return stream
+
+    monkeypatch.setattr(xargs_module, "open_stream", tracking_open)
+
+    shell = FakeShell(exit_codes=[255, 0])
+    with pytest.raises(RuntimeError, match="source close failed"):
+        await handle_xargs(
+            shell,
+            ["-n1", "sh"],
+            EvaluationContext(make_session()),
+            _failing_close_source(),
+        )
+    assert shell.lines == ["sh a"]
+    assert len(opened) == 1
+    assert not opened[0].live
+
+    next_shell = FakeShell()
+    _, io, _ = await handle_xargs(
+        next_shell, ["-n1", "echo"], EvaluationContext(make_session()), b"ok\n"
+    )
+    assert next_shell.lines == ["echo ok"]
+    assert io.exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_failure_modes_preserve_effects_and_subsequent_runs():
+    # Read failure (IsADirectoryError) ends input, runs earlier batches,
+    # exits 1 with `error closing file`, and leaves the next invocation clean.
+    effects: list[str] = []
+
+    async def record(line, session_id, stdin=None, sink=None):
+        effects.append(line)
+        return IOResult()
+
+    _, io, _ = await handle_xargs(
+        record,
+        ["-n1", "touch"],
+        EvaluationContext(make_session()),
+        _failing_read(),
+    )
+    assert effects == ["touch a"]
+    assert io.exit_code == 1
+    assert await materialize(io.stderr) == b"xargs: error closing file\n"
+
+    # Cancellation during slow child cleans up and leaves the next invocation clean.
+    started = asyncio.Event()
+
+    async def slow(line, session_id, stdin=None, sink=None):
+        effects.append(f"start:{line}")
+        started.set()
+        await asyncio.Event().wait()
+        return IOResult()
+
+    out, _, _ = await stream_xargs(
+        slow, ["-n1", "sleep"], EvaluationContext(make_session()), b"1 2\n"
+    )
+    task = asyncio.ensure_future(materialize(out))
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    await asyncio.wait({task})
+    assert task.cancelled()
+    assert effects == ["touch a", "start:sleep 1"]
+
+    next_shell = FakeShell()
+    _, io, _ = await handle_xargs(
+        next_shell,
+        ["-n2", "echo"],
+        EvaluationContext(make_session()),
+        b"'a b' c d",
+    )
+    assert next_shell.lines == ["echo 'a b' c", "echo d"]
+    assert io.exit_code == 0

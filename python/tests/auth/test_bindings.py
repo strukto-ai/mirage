@@ -42,13 +42,13 @@ CONNECTIONS = {
 
 @pytest.mark.parametrize(
     "kind",
-    ["airtable", "discord", "github", "linear", "mcp", "notion", "slack"],
+    ["airtable", "discord", "github", "mcp", "notion", "slack"],
 )
 def test_infer_mountable_provider(kind):
     assert infer_vfs(kind) == kind
 
 
-@pytest.mark.parametrize("kind", ["graphql", "openapi", "unknown"])
+@pytest.mark.parametrize("kind", ["graphql", "linear", "openapi", "unknown"])
 def test_no_default_for_tool_only_or_unknown_provider(kind):
     with pytest.raises(ValueError, match="no default VFS"):
         infer_vfs(kind)
@@ -342,7 +342,19 @@ def test_bound_mount_config_must_be_a_mapping(config):
 
 
 @pytest.mark.parametrize(
-    "spec", ["HTTPS://example.org/spec", "https://bad^host/spec"]
+    "spec",
+    [
+        "HTTPS://example.org/spec",
+        "http://localhost/spec",
+        "https://@example.org/spec",
+        "https://%65xample.org/spec",
+        "https://example.org/spec?",
+        "https://example.org/spec#",
+        r"https://example.org/a\b",
+        "https://bad^host/spec",
+        "https://example.org:/spec",
+        "https://[::1]:",
+    ],
 )
 def test_openapi_requires_a_fetchable_spec_url(spec):
     fields = {"spec": spec, "base_url": BASE, "token": TOKEN}
@@ -350,6 +362,12 @@ def test_openapi_requires_a_fetchable_spec_url(spec):
     with pytest.raises(ValueError, match="spec must be an HTTPS URL") as error:
         bind_tool("orders", host, {"openapi": spec}, {})
     assert TOKEN not in str(error.value)
+
+
+def test_provider_allows_escapes_and_at_signs_in_the_path():
+    url = "https://example.org:8443/team%20docs/@me"
+    host = {"wiki": Connection("mcp", {"url": url, "token": TOKEN})}
+    assert bind_mount("wiki", host, None, {})["config"]["url"] == url
 
 
 def test_host_values_are_validated_before_use():

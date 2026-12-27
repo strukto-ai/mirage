@@ -21,7 +21,7 @@ import { Writable } from 'node:stream'
 import { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../tests/fixtures/run_cli.ts'
-import { formatExplanation, hasInput, registerShellCommand } from './shell.ts'
+import { formatExplanation, hasInput, app as registerShellCommand } from './shell.ts'
 
 const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 const exitCode = process.exitCode

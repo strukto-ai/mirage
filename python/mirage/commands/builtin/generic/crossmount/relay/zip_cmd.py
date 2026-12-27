@@ -17,8 +17,9 @@ from collections.abc import Callable, Iterable
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
+    file_stream_op,
     flat_scopes,
-    transfer_primitives,
+    stat_op,
 )
 from mirage.commands.builtin.generic.zip_cmd import parse_flags, zip_generic
 from mirage.commands.builtin.generic_bind.archive_io import relay_walk_of
@@ -72,7 +73,6 @@ async def run_zip(
         reads (Callable[[Iterable[PathSpec]], None] | None): told the
             files the command is about to read, in order.
     """
-    prim = transfer_primitives(dispatch)
     links = link_view(vfs)
     tree = (
         None
@@ -86,10 +86,10 @@ async def run_zip(
     )
     return await zip_generic(
         flat_scopes(scopes),
-        stream=prim["read_stream"],
+        stream=file_stream_op(dispatch),
         dispatch=dispatch,
         cwd=PathSpec.from_str_path(cwd),
-        stat=prim["stat"],
+        stat=stat_op(dispatch),
         walk=relay_walk_of(
             dispatch,
             functools.partial(owed_names, vfs),

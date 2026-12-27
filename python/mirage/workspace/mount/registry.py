@@ -119,6 +119,9 @@ class ReadReconciler(Protocol):
     ) -> bool: ...
 
 
+WriteOut = Callable[[Stage, Caller, list[StagedFile] | None], Awaitable[None]]
+
+
 class MountCommandUnsupported(Exception):
     """Raised when a path-bound command is unsupported by its backend.
 
@@ -288,10 +291,7 @@ class MountRegistry:
         self.staged_room = StagedRoom(
             parse_limit(STAGED_LIMIT, "staged_limit")
         )
-        self._write_out: (
-            Callable[[Stage, Caller, list[StagedFile] | None], Awaitable[None]]
-            | None
-        ) = None
+        self._write_out: WriteOut | None = None
         # Explicit at the construction site: /dev does not cache reads,
         # so its policy can only ever be bounded, and it keeps no index,
         # since a path-only index would expose one session's descriptors
@@ -435,16 +435,11 @@ class MountRegistry:
         """
         self._dispatch = dispatch
 
-    def set_write_out(
-        self,
-        write_out: Callable[
-            [Stage, Caller, list[StagedFile] | None], Awaitable[None]
-        ],
-    ) -> None:
+    def set_write_out(self, write_out: WriteOut) -> None:
         """Wire in the dispatcher's landing of a unit's stage.
 
         Args:
-            write_out (Callable): the dispatcher's ``write_out``.
+            write_out (WriteOut): the dispatcher's ``write_out``.
         """
         self._write_out = write_out
 

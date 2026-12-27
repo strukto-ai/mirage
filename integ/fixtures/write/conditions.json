@@ -68,10 +68,7 @@
     "gridfs": [],
     "hf_buckets": [],
     "hf_datasets": [],
-    "hf_models": [],
-    "hf_spaces": [],
     "langfuse": [],
-    "linear": [],
     "machine": [],
     "mcp": [],
     "minio": [
@@ -132,7 +129,6 @@
       "delete"
     ],
     "tidb_filesystem": [],
-    "trello": [],
     "wandb": [],
     "wasabi": [
       "put",
@@ -249,10 +245,7 @@
       "gridfs": {},
       "hf_buckets": {},
       "hf_datasets": {},
-      "hf_models": {},
-      "hf_spaces": {},
       "langfuse": {},
-      "linear": {},
       "machine": {},
       "mcp": {},
       "minio": {
@@ -380,7 +373,6 @@
         ]
       },
       "tidb_filesystem": {},
-      "trello": {},
       "wandb": {},
       "wasabi": {
         "put": [

@@ -127,14 +127,14 @@ export async function handleJobs(
   }
   if (flags.has('r')) jobs = jobs.filter((j) => j.state === 'running')
   if (flags.has('s')) jobs = []
-  if (flags.has('n')) jobs = jobs.filter((j) => !j.listed || j.state !== 'running')
-  const lines = flags.has('p')
-    ? jobs.map((j) => String(j.shownPid))
-    : jobs.map((j) => {
-        j.listed = true
-        return jobRow(j, flags.has('l'), marks.get(j.id) ?? ' ')
-      })
-  await jobTable.popCompleted(sid, null, new Set(flags.has('p') ? [] : jobs.map((j) => j.id)))
+  if (flags.has('n')) {
+    const shown = jobTable.shownJobs(sid)
+    jobs = jobs.filter((j) => !shown.has(j.consoleName) || j.state !== 'running')
+  }
+  const lines = jobs.map((j) =>
+    flags.has('p') ? String(j.shownPid) : jobRow(j, flags.has('l'), marks.get(j.id) ?? ' '),
+  )
+  if (!flags.has('p')) await jobTable.markShown(jobs, sid)
   const out = lines.length > 0 ? encodeText(`${lines.join('\n')}\n`) : new Uint8Array()
   return [out, new IOResult(), new ExecutionNode({ command: cmdStr, exitCode: 0 })]
 }

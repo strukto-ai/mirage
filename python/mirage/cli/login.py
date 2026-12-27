@@ -24,7 +24,7 @@ import webbrowser
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -41,6 +41,7 @@ from mirage.cli.credentials import (
     context_names,
     current_name,
     ends_at,
+    issued_tokens,
     json_body,
     login_path,
     read_context,
@@ -161,16 +162,28 @@ def listen(state: str) -> Callback:
     """
     answer: dict[str, str] = {}
     done = threading.Event()
+    lock = threading.Lock()
 
     class Handler(QuietHandler):
         def do_GET(self) -> None:
             parts = urlsplit(self.path)
-            query = {k: v[0] for k, v in parse_qs(parts.query).items()}
-            if parts.path != CALLBACK_PATH or query.get("state") != state:
+            params = parse_qs(parts.query, keep_blank_values=True)
+            if (
+                parts.path != CALLBACK_PATH
+                or params.get("state") != [state]
+                or len(params.get("code", [])) > 1
+                or len(params.get("error", [])) > 1
+                or ("code" in params and "error" in params)
+            ):
                 self.send_error(404)
                 return
-            answer.update(query)
-            done.set()
+            query = {k: v[0] for k, v in params.items() if v[0]}
+            with lock:
+                if done.is_set():
+                    self.send_error(404)
+                    return
+                answer.update(query)
+                done.set()
             text = (
                 "Logged in to Mirage. You can close this tab."
                 if "code" in query
@@ -287,17 +300,17 @@ def browser_login(url: str) -> Login | None:
     except httpx.RequestError as e:
         raise LoginError(f"could not reach the issuer: {e}") from e
     body = json_body(reply)
-    if reply.status_code != 200 or "access_token" not in body:
+    if reply.status_code != 200:
         raise LoginError(
             f"the issuer refused the code: "
             f"{body.get('error', reply.status_code)}"
         )
-    refresh = body.get("refresh_token")
+    access, refresh = issued_tokens(body)
     return Login(
         url=url,
-        access_token=str(body["access_token"]),
+        access_token=access,
         logged_in_at=signed_in,
-        refresh_token=str(refresh) if refresh else None,
+        refresh_token=refresh,
         expires_at=ends_at(body, signed_in),
         client_id=str(client_id),
         token_endpoint=token_endpoint,
@@ -484,12 +497,19 @@ def whoami_cmd() -> None:
     )
 
 
+class ContextRow(TypedDict):
+    name: str
+    url: str
+    team: str | None
+    current: bool
+
+
 @context_app.command("list")
 def list_cmd() -> None:
     """List the contexts; the current one is marked."""
     current = chosen_name()
     table = read_daemon_table(mirage_home())
-    rows = []
+    rows: list[ContextRow] = []
     for name in context_names():
         entry = read_context(name) or Context()
         rows.append(

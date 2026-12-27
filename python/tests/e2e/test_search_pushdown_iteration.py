@@ -52,10 +52,12 @@ async def test_slack_grep_glob_expanded_to_60_paths_reads_those_60_days():
         f"/slack/channels/general__C1/{day}/chat.jsonl" for day in DAYS
     )
     try:
-        fake_search = AsyncMock()
-        with patch("mirage.core.slack.search.slack_get", new=fake_search):
+        api = AsyncMock(return_value={"ok": True, "channels": []})
+        with patch.object(slack.client.transport, "call", new=api):
             result = await ws.shell(f"grep -iw hello {expanded}")
-        fake_search.assert_not_awaited()
+        assert not any(
+            call.args[0].startswith("search.") for call in api.await_args_list
+        )
         assert len(reads) == len(DAYS)
         assert result.exit_code == 0
         out = (result.stdout or b"").decode()

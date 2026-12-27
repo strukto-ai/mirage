@@ -15,7 +15,6 @@
 from typing import Any
 
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get, slack_post
 
 
 async def pin_message(
@@ -31,10 +30,8 @@ async def pin_message(
     Returns:
         dict: API response.
     """
-    return await slack_post(
-        client,
-        "pins.add",
-        {"channel": channel_id, "timestamp": timestamp},
+    return await client.transport.call(
+        "pins.add", body={"channel": channel_id, "timestamp": timestamp}
     )
 
 
@@ -51,10 +48,8 @@ async def unpin_message(
     Returns:
         dict: API response.
     """
-    return await slack_post(
-        client,
-        "pins.remove",
-        {"channel": channel_id, "timestamp": timestamp},
+    return await client.transport.call(
+        "pins.remove", body={"channel": channel_id, "timestamp": timestamp}
     )
 
 
@@ -70,6 +65,6 @@ async def list_pins(
     Returns:
         list[dict]: pinned items as the API reports them.
     """
-    data = await slack_get(client, "pins.list", {"channel": channel_id})
+    data = await client.transport.call("pins.list", {"channel": channel_id})
     items = data.get("items")
     return items if isinstance(items, list) else []

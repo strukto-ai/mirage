@@ -311,7 +311,8 @@ async def discard_io(io: IOResult) -> None:
 
 
 def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
-    """The streams one after another, ``paced`` if any of them is.
+    """The streams one after another, ``paced`` if any of them is and
+    ``steady`` if all are.
 
     Args:
         streams (Iterable[ByteSource | None]): the parts; None is skipped.
@@ -334,6 +335,12 @@ def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
         close,
         paced=any(
             isinstance(source, OutputStream) and source.paced
+            for source in sources
+        ),
+        steady=all(
+            source is None
+            or isinstance(source, bytes)
+            or (isinstance(source, OutputStream) and source.steady)
             for source in sources
         ),
     )

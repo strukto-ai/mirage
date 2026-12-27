@@ -95,16 +95,10 @@ S3_FAMILY = (
     "wasabi",
 )
 
-HF_FAMILY = {
-    "hf_models": "models",
-    "hf_datasets": "datasets",
-    "hf_spaces": "spaces",
-}
-
 HARNESSES = {
     **{name: "s3" for name in S3_FAMILY},
     "gridfs": "gridfs",
-    **{name: "hf_models" for name in HF_FAMILY},
+    "hf_datasets": "hf_datasets",
     "onedrive": "onedrive",
     "sharepoint": "sharepoint",
     "hf_buckets": "hf_buckets",
@@ -417,10 +411,10 @@ def _watch_walks(vfs: VFS, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return reach
 
 
-async def _hub_seeded(kind: str, origin: str, files: dict[str, bytes]):
-    """A repository of ``kind`` holding ``files``, made on the running loop,
+async def _hub_seeded(origin: str, files: dict[str, bytes]):
+    """A dataset holding ``files``, made on the running loop,
     its requests recorded from then on."""
-    repo = await made_repo(origin, kind)
+    repo = await made_repo(origin, "datasets")
     await repo.commit(files)
     await repo.run.record_requests()
     return repo
@@ -428,7 +422,6 @@ async def _hub_seeded(kind: str, origin: str, files: dict[str, bytes]):
 
 @contextmanager
 def _hf_fake(
-    name: str,
     shape: str,
     data: bytes,
     monkeypatch: pytest.MonkeyPatch,
@@ -442,17 +435,15 @@ def _hf_fake(
         files[key] = DECOY
     # Files are stored on Xet, so the download's ETag is the xet hash, not
     # the oid stat stamps: a read that trusted only the oid would stamp
-    # nothing. The repo is made under the family's own kind, so a request
-    # built for another repo type gets no answer. The repo runs on a loop
-    # of its own, as Dropbox's does.
+    # nothing. The dataset runs on a loop of its own, as Dropbox's does.
     thread = LoopThread()
     try:
-        repo = thread.run(_hub_seeded(HF_FAMILY[name], origin, files))
+        repo = thread.run(_hub_seeded(origin, files))
         try:
             config = repo.config()
             if prefix is not None:
                 config["key_prefix"] = prefix
-            vfs = build_vfs(name, config)
+            vfs = build_vfs("hf_datasets", config)
             assert vfs.client.key_prefix == (prefix or "")
             reach = _watch_walks(vfs, monkeypatch)
             yield Fake(
@@ -816,10 +807,10 @@ def _fake(
         with _gdrive_fake(shape, data, origin) as fake:
             yield fake
         return
-    if HARNESSES[name] == "hf_models":
+    if HARNESSES[name] == "hf_datasets":
         assert request is not None, name
         origin = request.getfixturevalue("hub_origin")
-        with _hf_fake(name, shape, data, monkeypatch, origin) as fake:
+        with _hf_fake(shape, data, monkeypatch, origin) as fake:
             yield fake
         return
     if HARNESSES[name] == "gridfs":
@@ -930,10 +921,7 @@ def _declared() -> set[str]:
 def test_each_family_runs_exactly_its_rows():
     # The rows are built at collection, so a mistake there drops one
     # silently. Pin the ids outright rather than the count.
-    aliases = [n for n in S3_FAMILY if n != "s3"] + [
-        "hf_datasets",
-        "hf_spaces",
-    ]
+    aliases = [n for n in S3_FAMILY if n != "s3"]
     # Literals, not ALL_SHAPES: the expectation must not move with the
     # table it checks.
     shapes = ("root", "nested", "prefixed")
@@ -944,7 +932,7 @@ def test_each_family_runs_exactly_its_rows():
             for family in (
                 "s3",
                 "gridfs",
-                "hf_models",
+                "hf_datasets",
                 "onedrive",
                 "sharepoint",
                 "hf_buckets",
@@ -1543,7 +1531,7 @@ def test_the_contract_goes_red_on_hf_stamping_another_kind(
     def raw_etag(_entry, etag: str) -> str:
         return etag_value(etag)
 
-    with _fake("hf_models", "root", SEED, monkeypatch, request) as fake:
+    with _fake("hf_datasets", "root", SEED, monkeypatch, request) as fake:
         monkeypatch.setitem(vars(hf_read), "row_token", raw_etag)
         monkeypatch.setitem(vars(hf_stream), "row_token", raw_etag)
         virtual = "/m/" + fake.key

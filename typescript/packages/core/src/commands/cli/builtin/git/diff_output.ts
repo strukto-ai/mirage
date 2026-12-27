@@ -16,14 +16,20 @@ import {
 import { blobData, DEV_NULL, entryId, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
 import { quotePath } from './render.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
-import { configValues } from './fs.ts'
 import { abbrevWidth } from './format.ts'
 import { maybeBool } from './util.ts'
-import { Abbreviator, commitFacts, storedItems, type Repo } from './repo.ts'
+import {
+  configValues,
+  Abbreviator,
+  commitFacts,
+  readConfig,
+  storedItems,
+  type Repo,
+} from './repo.ts'
 import { decoded, readable, shownEntries } from './seen.ts'
 import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './summary.ts'
 import { matches, type Pickaxe } from './pickaxe.ts'
-import { treeEntries, type TreeEntry } from './tree.ts'
+import { treeEntries, type Tree, type TreeEntry } from './tree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 
@@ -100,9 +106,10 @@ export function filtered(rows: Change[], flags: DiffFlags): Change[] {
 
 /** The `diff` variables that choose a patch's prefixes. */
 export async function prefixConfig(repo: Repo): Promise<Record<string, string | undefined>> {
+  const config = await readConfig(repo.vfs, repo.location)
   const out: Record<string, string | undefined> = {}
   for (const name of ['noprefix', 'srcprefix', 'dstprefix'])
-    out[name] = (await configValues(repo.vfs, repo.location, `diff.${name}`)).at(-1)
+    out[name] = config.get(`diff.${name}`)?.at(-1)
   return out
 }
 
@@ -444,7 +451,7 @@ export async function renderChanges(
       const old = known || !flags.reversedSides ? row.old : null
       const fresh = row.status !== UNMERGED && (known || flags.reversedSides) ? row.new : null
       output.push(
-        `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(old, width, ids.cut)} ${shortOid(fresh, width, ids.cut)} ${status}${field}${paths}`,
+        `:${mode(row.old)} ${mode(row.new)} ${shortOid(old, width, ids.cut)} ${shortOid(fresh, width, ids.cut)} ${status}${field}${paths}`,
       )
     }
     const display = row.status === 'R' ? renameName(row.oldPath, row.path, fully) : shown
@@ -520,6 +527,11 @@ export async function renderChanges(
   return head + (head && body ? flags.terminator : '') + body
 }
 
+/** The mode in a raw diff, zero for an absent side. */
+function mode(entry: TreeEntry | null): string {
+  return entry?.mode ?? '000000'
+}
+
 function unchanged(row: Change, stat: FileStat): boolean {
   return (
     row.status === 'M' &&
@@ -588,7 +600,7 @@ export async function entries(
   tree: string | null,
   recursive: boolean,
   pathspecs: readonly string[] = [],
-): Promise<Map<string, TreeEntry>> {
+): Promise<Tree> {
   if (tree === null) return new Map()
   const found = recursive
     ? await treeEntries(repo, tree)
@@ -653,10 +665,7 @@ export async function changedEntries(
  * @param found path to entry
  * @param pathspecs repository-relative patterns
  */
-export function limited(
-  found: Map<string, TreeEntry>,
-  pathspecs: readonly string[],
-): Map<string, TreeEntry> {
+export function limited(found: Tree, pathspecs: readonly string[]): Tree {
   if (!pathspecs.length) return found
   return new Map(
     [...found].filter(([path, entry]) =>
@@ -938,7 +947,7 @@ export async function commitResult(
       const ends = [...rows.map((r) => r.old), rows[0]?.new ?? null]
       return (
         ':'.repeat(maps.length) +
-        ends.map((e) => e?.mode ?? '000000').join(' ') +
+        ends.map(mode).join(' ') +
         ' ' +
         ends.map((e) => shortOid(e, width, ids.cut)).join(' ') +
         ` ${status}${field}${shown}${flags.terminator}`
@@ -1009,8 +1018,8 @@ async function combinedPatch(
     const body = binary
       ? []
       : combinedLines(parents.map(textLines), textLines(data), dense, context, ignore)
-    const mode = fresh?.mode ?? '000000'
-    const moved = old.some((e) => (e?.mode ?? '000000') !== mode)
+    const freshMode = mode(fresh)
+    const moved = old.some((e) => mode(e) !== freshMode)
     if (!binary && !body.length && !moved && !workTree) continue
     const deleted = fresh === null,
       created = !deleted && rows.every((r) => r.status === 'A')
@@ -1025,12 +1034,12 @@ async function combinedPatch(
         shortOid(shown, width, ids.cut) +
         '\n',
     )
-    if (moved && created) output.push(`new file mode ${mode}\n`)
+    if (moved && created) output.push(`new file mode ${freshMode}\n`)
     else if (moved)
       output.push(
         (deleted ? 'deleted file mode ' : COMBINED_MODE) +
-          old.map((e) => e?.mode ?? '000000').join(',') +
-          (deleted ? '' : `..${mode}`) +
+          old.map(mode).join(',') +
+          (deleted ? '' : `..${freshMode}`) +
           '\n',
       )
     if (binary) {

@@ -42,9 +42,9 @@ trello card show crd_001
 trello card comments crd_001
 ```
 
-Reads take a board, list or card ID as a positional operand. The
-[Trello VFS](/home/setup/trello) embeds each ID after the last `__` of a
-directory or file name.
+Reads take a board, list or card ID as a positional operand. To find the next
+ID, read the `board_id`, `list_id` or `card_id` field in the JSON output.
+For example, `trello board list | jq -r '.[].board_id'` prints the board IDs.
 
 ### Update cards
 
@@ -69,17 +69,14 @@ or comment it changed.
 
 ## Behavior
 
-The CLI uses its own account config and needs no Trello mount.
-
-- `workspace_id` and `board_ids` (`workspaceId` and `boardIds` in TypeScript) narrow the CLI as they narrow the mount:
+- `workspace_id` and `board_ids` (`workspaceId` and `boardIds` in TypeScript) limit which boards the CLI can access.
   `trello board list` shows only the boards in scope, and a board, list or
   card ID on a board outside them is refused before any read or write
   (`trello card show: card crd_009 is outside the configured scope`, exit 1).
 - `--desc_file` and `--text_file` read a workspace file through the session,
   from any mount the session can read.
-- A read-only Trello mount does not make the CLI read-only: the CLI consults
-  no mount. Use command policy, such as a profile rule denying
-  `trello card create`, to restrict writes.
+- To restrict writes, use a token with read access only or a command policy
+  such as a profile rule denying `trello card create`.
 - API failures exit 1 with Trello's error.
 
 Mirage's commands call the REST API directly. No compatibility with a

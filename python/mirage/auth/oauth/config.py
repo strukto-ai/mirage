@@ -12,17 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
-
 from pydantic import (
-    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     SecretStr,
-    ValidationError,
     model_validator,
 )
 
+from mirage.auth.http import http_endpoint
 from mirage.core.api.constants import LOOPBACK_HOSTS
 
 
@@ -33,18 +30,11 @@ def carries_credentials(url: str) -> bool:
     Args:
         url (str): the endpoint.
     """
-    # Reject missing hosts, userinfo and empty ports before URL normalization.
-    authority = re.match(r"https?://([^/\\?#@\s]+)(?:[/?#]|$)", url, re.I)
-    if not authority or authority[1].endswith(":"):
-        return False
-    try:
-        endpoint = AnyHttpUrl(url)
-    except ValidationError:
+    endpoint = http_endpoint(url)
+    if endpoint is None:
         return False
     host = (endpoint.host or "").strip("[]")
-    return endpoint.port != 0 and (
-        endpoint.scheme == "https" or host in LOOPBACK_HOSTS
-    )
+    return endpoint.scheme == "https" or host in LOOPBACK_HOSTS
 
 
 class OAuthConfig(BaseModel):
@@ -77,6 +67,8 @@ class OAuthConfig(BaseModel):
 
     @model_validator(mode="after")
     def _v_grant(self) -> "OAuthConfig":
+        if not self.client_id.strip():
+            raise ValueError("oauth client_id must not be blank")
         for value in (self.client_secret, self.refresh_token):
             if value is not None and not value.get_secret_value().strip():
                 raise ValueError("oauth credentials must not be blank")

@@ -16,7 +16,8 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from mirage.commands.builtin.generic.crossmount.utils import (
-    transfer_primitives,
+    file_stream_op,
+    stat_op,
 )
 from mirage.commands.builtin.generic.tar import (
     facts,
@@ -121,14 +122,13 @@ async def tar(
         # each path routes to the mount that owns it. Only -c, -r and -u
         # stay on this mount's own walk: their planner walks this mount's
         # tree.
-        prim = transfer_primitives(dispatch)
         return await tar_generic(
             parsed,
             resolved,
             texts,
             ctx,
-            _windowed(prim["read_stream"], files),
-            prim["stat"],
+            _windowed(file_stream_op(dispatch), files),
+            stat_op(dispatch),
             walk,
             relay_is_dir_of(dispatch),
             relay=True,

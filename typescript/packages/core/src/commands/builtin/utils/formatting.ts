@@ -21,7 +21,7 @@ import {
   type JsonValue,
 } from '../../../types.ts'
 import { systemNow } from '../../../utils/clock.ts'
-import { isoTimestamp } from '../../../utils/dates.ts'
+import { parseIso } from '../../../utils/dates.ts'
 import {
   ALL_MODE_BITS,
   BLOCK_UNIT,
@@ -196,8 +196,9 @@ export function lsModeString(s: FileStat): string {
 // A stat timestamp as a Date, null when unknown or unreadable; one with no
 // offset is UTC.
 function parseWhen(modified: string | null | undefined): Date | null {
-  const seconds = isoTimestamp(modified)
-  return seconds === null ? null : new Date(Math.round(seconds * 1000))
+  if (!modified) return null
+  const ms = parseIso(modified)
+  return Number.isNaN(ms) ? null : new Date(ms)
 }
 
 // GNU's "recent" test: within the last half year and not in the future
@@ -249,17 +250,15 @@ export function nanosecondsOf(modified: string | null | undefined): number {
  * a missing file's. Mirrors Python's `full_iso_time`.
  */
 export function fullIsoTime(modified: string | null | undefined, zone: Zone = UTC_ZONE): string {
-  const seconds = isoTimestamp(modified)
-  const whole = new Date(Math.floor(seconds ?? 0) * 1000)
-  const fraction = String(seconds === null ? 0 : nanosecondsOf(modified)).padStart(9, '0')
-  return gnuStrftime(whole, `%Y-%m-%d %H:%M:%S.${fraction} %z`, zone)
+  const when = parseWhen(modified)
+  const fraction = String(when === null ? 0 : nanosecondsOf(modified)).padStart(9, '0')
+  return gnuStrftime(when ?? EPOCH, `%Y-%m-%d %H:%M:%S.${fraction} %z`, zone)
 }
 
 /** A timestamp as a context diff's header gives it, `%a %b %e %T %Y`, read
  * in `zone`; an unknown time is the epoch. Mirrors Python's `context_time`. */
 export function contextTime(modified: string | null | undefined, zone: Zone = UTC_ZONE): string {
-  const seconds = isoTimestamp(modified)
-  return gnuStrftime(new Date(Math.floor(seconds ?? 0) * 1000), '%a %b %e %H:%M:%S %Y', zone)
+  return gnuStrftime(parseWhen(modified) ?? EPOCH, '%a %b %e %H:%M:%S %Y', zone)
 }
 
 /**

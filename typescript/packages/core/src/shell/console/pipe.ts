@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SharedInput } from '../../io/async_line_iterator.ts'
+import { SharedInput, pipeReaderOf } from '../../io/async_line_iterator.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { BytePipe, CAPACITY } from '../../io/pipe.ts'
+import { BytePipe, CAPACITY, readsPipe } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { JobConsole, type Outside } from './job_console.ts'
 import { Channel, type OwnedStream } from './types.ts'
@@ -22,17 +22,10 @@ import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.shell.console.pipe')
 
-const READERS = new WeakMap<object, BytePipe>()
-
-function pipeReaderOf(stdin: ByteSource | null): BytePipe | null {
-  const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
-  return given === null || given instanceof Uint8Array ? null : (READERS.get(given) ?? null)
-}
-
 /** Carry the input pipe through a transparent rechunking reader. */
 export function inheritPipeReader(stdin: ByteSource, reader: AsyncIterable<Uint8Array>): void {
   const pipe = pipeReaderOf(stdin)
-  if (pipe !== null) READERS.set(reader, pipe)
+  if (pipe !== null) readsPipe(reader, pipe)
 }
 
 /** Mark a live EOF consumer until it exits, even on shared stdin. */
@@ -74,7 +67,11 @@ export class PipeConsole extends JobConsole {
     super()
     this.outside = outside
     this.pipe = new BytePipe(bufferBytes, false, gate, true)
-    if (ordered && errors !== undefined) this.pipe.unread = () => errors.unread(Channel.STDOUT)
+    this.pipe.passedOn = ordered
+    if (ordered && errors !== undefined) {
+      this.pipe.unread = () => errors.unread(Channel.STDOUT)
+      this.pipe.onward = errors.pipeFor(Channel.STDOUT)
+    }
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
@@ -128,6 +125,10 @@ export class PipeConsole extends JobConsole {
     return this.pipe.closedReader
   }
 
+  settled(): Promise<void> {
+    return this.pipe.settled
+  }
+
   readerGone(): Promise<void> {
     return this.pipe.readerGone()
   }
@@ -156,24 +157,29 @@ export class PipeConsole extends JobConsole {
 
   stream(): AsyncGenerator<Uint8Array> {
     const reader = this.pipe.stream(true)
-    READERS.set(reader, this.pipe)
+    readsPipe(reader, this.pipe)
     return reader
   }
 
   /**
    * Name the inputs this pipe's writer reads, so the writer goes on past a
-   * reader that left only while they are steadily fed too (`BytePipe.runsOn`):
-   * its stdin, which may wait on anything unless it is none, bytes or another
-   * shell pipe, and the `<( )` open where it runs, which it may read by path
-   * (`substitutions`, from `EvaluationContext.substitutionPipes`). Mirrors
-   * Python's `reads`.
+   * reader that left unless they may wait (`BytePipe.runsOn`), up to what
+   * comes into them after that (`BytePipe.runOn`): its stdin, which may wait
+   * on anything unless it is none, bytes or another shell pipe, and the
+   * `<( )` open where it runs, which it may read by path (`substitutions`,
+   * from `EvaluationContext.substitutionPipes`). Mirrors Python's `reads`.
    */
   reads(stdin: ByteSource | null, substitutions: readonly BytePipe[]): void {
     this.pipe.feeders.push(...substitutions)
     const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
     if (given === null || given instanceof Uint8Array) return
     const feeder = pipeReaderOf(stdin)
-    if (feeder === null) this.pipe.fedUnsteadily = true
-    else this.pipe.feeders.push(feeder)
+    if (feeder === null) {
+      this.pipe.fedUnsteadily = true
+      return
+    }
+    this.pipe.feeders.push(feeder)
+    feeder.feeds = this.pipe
+    feeder.readLast = this.ordered
   }
 }

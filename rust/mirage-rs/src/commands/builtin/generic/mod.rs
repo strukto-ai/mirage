@@ -35,6 +35,7 @@ pub(crate) mod shuf;
 pub(crate) mod shuf_options;
 pub(crate) mod sort;
 pub(crate) mod split;
+pub(crate) mod stat;
 pub(crate) mod strings;
 pub(crate) mod tac;
 pub(crate) mod tail;

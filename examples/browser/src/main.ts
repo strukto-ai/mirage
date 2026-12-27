@@ -17,7 +17,6 @@ import {
   GoogleDriveVFS,
   GitHubVFS,
   LangfuseVFS,
-  LinearVFS,
   MountMode,
   OCIVFS,
   OPFSVFS,
@@ -26,7 +25,6 @@ import {
   S3VFS,
   type S3BrowserOperation,
   type S3BrowserSignOptions,
-  TrelloVFS,
   Workspace,
 } from '@struktoai/mirage-browser'
 
@@ -117,54 +115,6 @@ async function demoOpfs(ws: Workspace): Promise<void> {
   await run(ws, 'grep revenue /notes/q1.csv')
 }
 
-/**
- * Trello demo. Unlike S3/GCS/OCI which need a server-side presigner, Trello's
- * REST API supports CORS and uses URL-param auth, so the browser can call
- * api.trello.com directly. The TrelloVFS holds apiKey/apiToken just like
- * S3VFS holds accessKeyId/secretAccessKey, and ships a full set of shell
- * commands (ls/cat/tree/grep/find/jq/...) registered against `vfs: trello`.
- */
-async function demoTrello(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ Trello (/trello/) — direct browser → api.trello.com ━━━', 'prompt')
-  await run(ws, 'ls /trello/')
-  const wsRes = await ws.shell('ls /trello/workspaces/ | head -n 1')
-  const ws0 = wsRes.stdoutText.trim()
-  if (ws0 === '') return
-  const wsBase = `/trello/workspaces/${ws0}`
-  await run(ws, `cat ${shellQuote(`${wsBase}/workspace.json`)}`)
-  await run(ws, `tree -L 3 ${shellQuote(wsBase)}`)
-  const bRes = await ws.shell(`ls ${shellQuote(`${wsBase}/boards/`)} | head -n 1`)
-  const b0 = bRes.stdoutText.trim()
-  if (b0 === '') return
-  const boardBase = `${wsBase}/boards/${b0}`
-  await run(ws, `cat ${shellQuote(`${boardBase}/board.json`)}`)
-  await run(ws, `jq -r ".board_name" ${shellQuote(`${boardBase}/board.json`)}`)
-  await run(ws, `find ${shellQuote(boardBase)} -name "card.json" | head -n 3`)
-}
-
-/**
- * Linear demo. Like Trello, Linear's GraphQL API supports CORS so the browser
- * can call api.linear.app/graphql directly — no proxy needed.
- */
-async function demoLinear(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ Linear (/linear/) — direct browser → api.linear.app/graphql ━━━', 'prompt')
-  await run(ws, 'ls /linear/')
-  const tRes = await ws.shell('ls /linear/teams/ | head -n 1')
-  const t0 = tRes.stdoutText.trim()
-  if (t0 === '') return
-  const teamBase = `/linear/teams/${t0}`
-  await run(ws, `cat ${shellQuote(`${teamBase}/team.json`)}`)
-  await run(ws, `tree -L 2 ${shellQuote(teamBase)}`)
-  const iRes = await ws.shell(`ls ${shellQuote(`${teamBase}/issues/`)} | head -n 1`)
-  const i0 = iRes.stdoutText.trim()
-  if (i0 === '') return
-  await run(ws, `cat ${shellQuote(`${teamBase}/issues/${i0}/issue.json`)}`)
-  await run(ws, `jq -r ".title" ${shellQuote(`${teamBase}/issues/${i0}/issue.json`)}`)
-  await run(ws, `find ${shellQuote(teamBase)} -name "issue.json" | head -n 3`)
-}
-
 async function demoLangfuse(ws: Workspace): Promise<void> {
   line('')
   line('━━━ Langfuse (/langfuse/) — direct browser → cloud.langfuse.com ━━━', 'prompt')
@@ -185,7 +135,7 @@ async function demoLangfuse(ws: Workspace): Promise<void> {
 
 /**
  * GitHub demo. GitHub's REST API supports CORS and uses an Authorization
- * header — same model as Linear. The repo's tree is fetched once at VFS
+ * header. The repo's tree is fetched once at VFS
  * creation and cached, so subsequent `ls`/`cat` calls hit it without round
  * trips except for blob fetches when reading file contents.
  */
@@ -207,7 +157,7 @@ async function demoGitHub(ws: Workspace): Promise<void> {
 /**
  * Google Drive demo. The OAuth2 token endpoint and the Drive, Docs, Sheets and
  * Slides APIs are CORS-enabled, so the browser can call them directly with a
- * refresh_token grant, the same model as Linear/GitHub. Note: this exposes
+ * refresh_token grant. Note: this exposes
  * client_secret in the bundle, which is fine for trusted environments /
  * personal demos but should be proxied through a backend in production.
  */
@@ -248,22 +198,6 @@ async function main(): Promise<void> {
     '/': new OPFSVFS({ root: 'mirage-browser-demo' }),
   }
   for (const b of configured) mounts[`/${b}/`] = buildVfs(b)
-
-  const trelloKey = __TRELLO_API_KEY__
-  const trelloToken = __TRELLO_API_TOKEN__
-  const trelloEnabled = trelloKey !== '' && trelloToken !== ''
-  if (trelloEnabled) {
-    mounts['/trello/'] = new TrelloVFS({
-      apiKey: trelloKey,
-      apiToken: trelloToken,
-    })
-  }
-
-  const linearKey = __LINEAR_API_KEY__
-  const linearEnabled = linearKey !== ''
-  if (linearEnabled) {
-    mounts['/linear/'] = new LinearVFS({ apiKey: linearKey })
-  }
 
   const lfPublic = __LANGFUSE_PUBLIC_KEY__
   const lfSecret = __LANGFUSE_SECRET_KEY__
@@ -313,22 +247,6 @@ async function main(): Promise<void> {
   const ws = new Workspace(mounts, { mode: MountMode.WRITE })
 
   await demoOpfs(ws)
-  if (trelloEnabled) {
-    try {
-      await demoTrello(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`trello: ${msg}`, 'err')
-    }
-  }
-  if (linearEnabled) {
-    try {
-      await demoLinear(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`linear: ${msg}`, 'err')
-    }
-  }
   if (langfuseEnabled) {
     try {
       await demoLangfuse(ws)

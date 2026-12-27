@@ -13,78 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { TrelloClient } from './client.ts'
-import { ContentType } from '../../types.ts'
 import { stringOf as pickString } from '../../utils/records.ts'
-import { JSON_NAME, RAW } from '../hierarchy/codec.ts'
-import { Scope, Slot, makeDetectScope } from '../hierarchy/scope.ts'
 import { getBoard, listWorkspaceBoards, listWorkspaces } from './transport.ts'
-
-const WS: readonly (string | Slot)[] = ['workspaces', new Slot('workspace', RAW, 'workspace_id')]
-const BOARD: readonly (string | Slot)[] = [...WS, 'boards', new Slot('board', RAW, 'board_id')]
-const LIST: readonly (string | Slot)[] = [...BOARD, 'lists', new Slot('list', RAW, 'list_id')]
-const CARD: readonly (string | Slot)[] = [...LIST, 'cards', new Slot('card', RAW, 'card_id')]
-
-// One description of the tree: readdir, stat and read all classify through
-// it, so the file surface cannot disagree with itself about what a path
-// means. Every dynamic level is a `label__id` directory whose id rides in
-// the slots, which is what lets a reader reach the API without resolving the
-// path through the index first.
-export const SCOPES: readonly Scope[] = [
-  new Scope({ kind: 'workspaces', segments: ['workspaces'], probed: false }),
-  new Scope({ kind: 'workspace', segments: WS }),
-  new Scope({
-    kind: 'workspace_json',
-    segments: [...WS, 'workspace.json'],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({ kind: 'boards', segments: [...WS, 'boards'] }),
-  new Scope({ kind: 'board', segments: BOARD }),
-  new Scope({
-    kind: 'board_json',
-    segments: [...BOARD, 'board.json'],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({ kind: 'members', segments: [...BOARD, 'members'] }),
-  new Scope({
-    kind: 'member',
-    segments: [...BOARD, 'members', new Slot('member', JSON_NAME, 'member_id')],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({ kind: 'labels', segments: [...BOARD, 'labels'] }),
-  new Scope({
-    kind: 'label',
-    segments: [...BOARD, 'labels', new Slot('label', JSON_NAME, 'label_id')],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({ kind: 'lists', segments: [...BOARD, 'lists'] }),
-  new Scope({ kind: 'list', segments: LIST }),
-  new Scope({
-    kind: 'list_json',
-    segments: [...LIST, 'list.json'],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({ kind: 'cards', segments: [...LIST, 'cards'] }),
-  new Scope({ kind: 'card', segments: CARD }),
-  new Scope({
-    kind: 'card_json',
-    segments: [...CARD, 'card.json'],
-    leaf: true,
-    filetype: ContentType.JSON,
-  }),
-  new Scope({
-    kind: 'comments_jsonl',
-    segments: [...CARD, 'comments.jsonl'],
-    leaf: true,
-    filetype: ContentType.TEXT,
-  }),
-]
-
-export const detectScope = makeDetectScope(SCOPES)
 
 /** List the member's workspaces allowed by `workspaceId`. */
 export async function filteredWorkspaces(client: TrelloClient): Promise<Record<string, unknown>[]> {

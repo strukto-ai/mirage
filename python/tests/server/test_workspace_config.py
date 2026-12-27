@@ -132,9 +132,10 @@ tools:
     connection: work
     interfaces: {cli: true, mcp: true, code_mode: true}
 """)
+    config = load_config(path)
     for token in ("first-host", "second-host"):
         accounts = {"work": Connection("github", {"token": token})}
-        ws = await build_workspace_from_config(path, connections=accounts)
+        ws = await build_workspace_from_config(config, connections=accounts)
         try:
             mount = ws.mount("/repo").vfs.config
             tool = ws.clis()["gh"].config
@@ -144,7 +145,7 @@ tools:
         finally:
             await ws.close()
     with pytest.raises(ValueError, match="unknown connection"):
-        await build_workspace_from_config(path)
+        await build_workspace_from_config(config)
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,14 @@ import { YieldBudget } from './yield_budget.ts'
 export const CHUNK_SIZE = 16 * 1024
 
 /**
+ * Buffers their producer never writes again, such as mirage-rs output copied
+ * out of linear memory. A pipe keeps a chunk of one up to twice its capacity
+ * as written, so a reader holding a few bytes never pins a much larger
+ * buffer; it copies a chunk of any other buffer, in case the writer reuses it.
+ */
+export const SEALED = new WeakSet<ArrayBufferLike>()
+
+/**
  * Split even a single RAM/cache blob; an abort closes the producer and wins
  * over a stalled pull. Unless `split`, each pull passes through whole, as its
  * producer wrote it. `check` runs with the budget (a deadline).

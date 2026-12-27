@@ -37,7 +37,7 @@ def leaf(*path: str) -> CommandSpec:
     return node
 
 
-def test_tree_keeps_the_verbs_the_mount_spoke():
+def test_registered_trello_command_tree():
     assert TRELLO.spec.name == "trello"
     assert TRELLO.config_model is TrelloConfig
     assert cli_spec_for("trello") is TRELLO

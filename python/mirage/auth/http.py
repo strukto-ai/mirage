@@ -13,13 +13,42 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import base64
+import re
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, SecretStr, model_validator
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    ConfigDict,
+    SecretStr,
+    ValidationError,
+    model_validator,
+)
 
 from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 from mirage.utils.encoding import percent_encoded
+
+
+def http_endpoint(url: str) -> AnyHttpUrl | None:
+    """A validated HTTP(S) endpoint without embedded credentials.
+
+    Args:
+        url (str): the unmodified endpoint from the caller.
+    """
+    # URL parsers silently remove raw control characters. Validate the
+    # original endpoint before comparing the normalized host.
+    if not url.isprintable() or " " in url:
+        return None
+    # Reject missing hosts, userinfo and empty ports before URL normalization.
+    authority = re.match(r"https?://([^/\\?#@\s]+)(?:[/?#]|$)", url, re.I)
+    if not authority or authority[1].endswith(":"):
+        return None
+    try:
+        endpoint = AnyHttpUrl(url)
+    except ValidationError:
+        return None
+    return endpoint if endpoint.port != 0 else None
 
 
 def check_headers(

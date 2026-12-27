@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { asyncChain, OutputStream } from '../../../io/stream.ts'
-import { IOResult, type CommandOutput, materialize } from '../../../io/types.ts'
+import { IOResult, type ByteSource, type CommandOutput, materialize } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
   FileStat,
@@ -1365,6 +1365,32 @@ async function* rendered(
   }
 }
 
+/** Start the walk and tie the lifetime of its read-ahead to the drawn stream. */
+async function tree(
+  targets: readonly PathSpec[],
+  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  stat: StatFn,
+  treeOpts: TreeOpts,
+  statPath: ReturnType<typeof vfsStatPath>,
+  reads: SiblingReads | null,
+): Promise<[ByteSource, IOResult]> {
+  const io = new IOResult()
+  const pieces = rendered(targets, readdir, stat, treeOpts, statPath, reads, io)
+  // The first piece is drawn here, so what refuses the walk outright still
+  // rejects before there is any output.
+  let first: IteratorResult<Uint8Array>
+  try {
+    first = await pieces.next()
+  } catch (error) {
+    await reads?.close()
+    throw error
+  }
+  const drawn = asyncChain([first.done === true ? null : first.value, pieces])
+  const body =
+    reads === null ? drawn : new OutputStream(drawn[Symbol.asyncIterator](), () => reads.close())
+  return [body, io]
+}
+
 /**
  * Run tree over resolved operands, tree's drawing or its -J JSON, under one
  * summary. `read` is the mount's reader, for --gitignore; `reads` holds the
@@ -1461,20 +1487,7 @@ export async function treeGeneric(
     resolve: links === undefined ? null : (path: string) => links.resolve(path),
     seen: new Set(),
   }
-  const io = new IOResult()
-  const pieces = rendered(targets, readdir, stat, treeOpts, statPath, reads, io)
-  // The first piece is drawn here, so what refuses the walk outright still
-  // rejects before there is any output.
-  let first: IteratorResult<Uint8Array>
-  try {
-    first = await pieces.next()
-  } catch (error) {
-    await reads?.close()
-    throw error
-  }
-  const drawn = asyncChain([first.done === true ? null : first.value, pieces])
-  const body =
-    reads === null ? drawn : new OutputStream(drawn[Symbol.asyncIterator](), () => reads.close())
+  const [body, io] = await tree(targets, readdir, stat, treeOpts, statPath, reads)
   if (output === null || ctx.vfs === undefined) return [body, io]
   await ctx.vfs.write(output, body)
   return [null, io]

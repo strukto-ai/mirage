@@ -80,6 +80,25 @@
         "f",
         "c"
       ]
+    },
+    {
+      "id": "stat_f_printf_escapes_and_field_max",
+      "seq": 15700102,
+      "targets": [
+        "ram",
+        "disk",
+        "statvfs"
+      ],
+      "command": "printf 'x\\n' > {mount}/sfp.txt; stat -f --printf='%n|%2147483648n|%.2147483648b|%%\\n' {mount}/sfp.txt; rm {mount}/sfp.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "{mount}/sfp.txt|||%\n",
+        "stderr": ""
+      },
+      "flags": [
+        "f",
+        "printf"
+      ]
     }
   ]
 }

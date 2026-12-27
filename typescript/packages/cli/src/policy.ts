@@ -28,13 +28,12 @@ import {
 } from './output.ts'
 import { rstripNewlines } from '@struktoai/mirage-core/utils/text'
 
-interface PolicyBody {
-  name: string
-  source: string
-}
-
 interface PolicyName {
   name: string
+}
+
+interface PolicyBody extends PolicyName {
+  source: string
 }
 
 /**
@@ -94,7 +93,7 @@ function ref(name: string): string {
   return `/${encodeURIComponent(name)}`
 }
 
-export function registerPolicyCommands(program: Command): void {
+export function app(program: Command): void {
   const policy = program
     .command('policy')
     .description('Manage saved policies: Python programs a workspace config names.')

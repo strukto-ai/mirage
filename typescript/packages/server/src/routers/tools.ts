@@ -104,6 +104,15 @@ async function callTool(mcp: McpEndpoint, req: RouteRequest<RouterOptions>): Pro
   return invokeTool(mcp, req, parsed.data.name, parsed.data.arguments)
 }
 
+/** The per-tool endpoint reads the arguments directly from the JSON body. */
+async function toolRoute(
+  mcp: McpEndpoint,
+  name: string,
+  req: RouteRequest<RouterOptions>,
+): Promise<ToolResponse> {
+  return invokeTool(mcp, req, name, jsonBody(req.body))
+}
+
 /** Tool discovery and calls share the session the MCP endpoint serves. */
 export function router(
   app: RouteApp,
@@ -117,8 +126,6 @@ export function router(
   app.post<RouterOptions>(`${root}/search`, config, searchTools.bind(undefined, deps.mcp))
   app.post<RouterOptions>(`${root}/call`, config, callTool.bind(undefined, deps.mcp))
   for (const { name } of TOOLS) {
-    app.post<RouterOptions>(`${root}/${name}`, config, async (req) =>
-      invokeTool(deps.mcp, req, name, jsonBody(req.body)),
-    )
+    app.post<RouterOptions>(`${root}/${name}`, config, toolRoute.bind(undefined, deps.mcp, name))
   }
 }

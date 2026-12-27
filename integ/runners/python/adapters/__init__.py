@@ -63,7 +63,7 @@ from mirage.core.databricks_volume.path import configured_root
 from mirage.core.databricks_volume.transport import create_directory
 from mirage.core.email.config import EmailConfig
 from mirage.core.github.client import GitHubRepository
-from mirage.core.github.transport import GitHubApiError, github_request
+from mirage.core.github.transport import GitHubApiError
 from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.commit import Addition, commit
 from mirage.core.onedrive.client import OneDriveConfig
@@ -97,10 +97,7 @@ from mirage.vfs.gmail.gmail import GmailVFS
 from mirage.vfs.gridfs import GridFSConfig, GridFSVFS
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
 from mirage.vfs.hf_datasets import HfDatasetsConfig, HfDatasetsVFS
-from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
-from mirage.vfs.hf_spaces import HfSpacesConfig, HfSpacesVFS
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
-from mirage.vfs.linear import LinearConfig, LinearVFS
 from mirage.vfs.mcp import MCPVFS
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
@@ -128,7 +125,6 @@ from mirage.vfs.tidb_filesystem import (
     TiDBFilesystemConfig,
     TiDBFilesystemVFS,
 )
-from mirage.vfs.trello import TrelloConfig, TrelloVFS
 from mirage.vfs.wasabi import WasabiConfig, WasabiVFS
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.store import RAMWorkspaceStateStore, WorkspaceStateStore
@@ -1237,35 +1233,20 @@ class HfService:
 
 
 class HfHubService:
-    """Points hf_models / hf_datasets / hf_spaces mounts at the fake Hub.
+    """Points dataset mounts and the hf CLI at the fake Hub.
 
     The server (the ``hf-hub`` fake) is external and shared
     across both hosts, and the token IS the tenant: the client sends it
     verbatim on every Hub call and the fake reads it off `Authorization`, so
     a per-run token isolates two runs against one server.
 
-    Unlike every object-store fake here, the fixture is not optional. A Hub
-    mount NAMES a repository, and mounting one never creates it, so the
-    repositories a target mounts must exist before the mount is built;
-    `/reset` seeds them from integ/fixtures/hf-hub/v1/. The file CONTENT
-    then arrives the ordinary way, through each mount's own `fixture:` seed,
-    which writes over the VFS's commit path rather than behind it.
+    `/reset` seeds the repositories and their files from
+    integ/fixtures/hf-hub/v1/ before either workspace opens.
 
     Args:
         run_id (str): this run's id, which names its account.
         endpoint (str): HF_HUB_URL origin.
     """
-
-    KINDS = {
-        "hf_models": HfModelsVFS,
-        "hf_datasets": HfDatasetsVFS,
-        "hf_spaces": HfSpacesVFS,
-    }
-    CONFIGS = {
-        "hf_models": HfModelsConfig,
-        "hf_datasets": HfDatasetsConfig,
-        "hf_spaces": HfSpacesConfig,
-    }
 
     def __init__(self, run_id: str, endpoint: str) -> None:
         self.run_id = run_id
@@ -1283,15 +1264,15 @@ class HfHubService:
                 resp.raise_for_status()
         return cls(run_id, endpoint)
 
-    def vfs(self, mount: dict) -> VFS:
-        kind = mount["vfs"]
-        config = self.CONFIGS[kind](
-            repo_id=mount["repo"],
-            token=self.token,
-            endpoint=self.endpoint,
-            key_prefix=mount.get("prefix"),
+    def vfs(self, mount: dict) -> HfDatasetsVFS:
+        return HfDatasetsVFS(
+            HfDatasetsConfig(
+                repo_id=mount["repo"],
+                token=self.token,
+                endpoint=self.endpoint,
+                key_prefix=mount.get("prefix"),
+            )
         )
-        return self.KINDS[kind](config)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
@@ -1659,24 +1640,16 @@ class HubSpotService:
 
 
 class TrelloService:
-    """Points trello mounts and the trello install at the shared fake
-    Trello REST API server.
-
-    The server (the ``trello`` fake) is external and
-    shared across both hosts; /reset re-seeds it to the fixture, so the
-    write cases see the same state on every run and on either host.
+    """Points the Trello CLI at the shared fake.
 
     Args:
         base (str): TRELLO_URL origin.
-        cli_scope (dict[str, JsonValue]): the scope knobs of the mount the
-            target names as ``cli_scope``, given to the CLI's install so
-            the CLI and that mount cover the same boards; empty for an
-            unscoped install.
+        scope (dict[str, JsonValue]): workspace and board filters for this account.
     """
 
-    def __init__(self, base: str, cli_scope: dict[str, JsonValue]) -> None:
+    def __init__(self, base: str, scope: dict[str, JsonValue]) -> None:
         self.base = base
-        self.cli_scope = cli_scope
+        self.scope = scope
 
     @classmethod
     async def create(cls, target: dict) -> "TrelloService":
@@ -1684,27 +1657,7 @@ class TrelloService:
         async with aiohttp.ClientSession() as session:
             async with session.post(f"{base}/reset") as resp:
                 resp.raise_for_status()
-        scope = next(
-            (
-                mount.get("config", {})
-                for mount in target["mounts"]
-                if mount["path"] == target.get("cli_scope")
-            ),
-            {},
-        )
-        return cls(base, scope)
-
-    def vfs(self, mount: dict) -> TrelloVFS:
-        return TrelloVFS(
-            TrelloConfig.model_validate(
-                {
-                    "api_key": "integ-key",
-                    "api_token": "integ-token",
-                    "base_url": self.base,
-                    **mount.get("config", {}),
-                }
-            )
-        )
+        return cls(base, target.get("trello_scope", {}))
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
@@ -1714,7 +1667,7 @@ class TrelloService:
                     "api_key": "integ-key",
                     "api_token": "integ-token",
                     "base_url": self.base,
-                    **self.cli_scope,
+                    **self.scope,
                 },
             ),
         }
@@ -1917,7 +1870,7 @@ class DiscordService:
 
 
 class LinearService:
-    """Points linear mounts at the shared fake Linear GraphQL server.
+    """Points the Linear CLI and GraphQL tool at the shared fake.
 
     LINEAR_URL is an origin like every other service's variable, so the
     graphql path is appended here rather than carried in the env var. The
@@ -1938,14 +1891,6 @@ class LinearService:
             async with session.post(f"{base}/reset") as resp:
                 resp.raise_for_status()
         return cls(base)
-
-    def vfs(self, mount: dict) -> LinearVFS:
-        return LinearVFS(
-            LinearConfig(
-                api_key="integ-key",
-                base_url=self.graphql,
-            )
-        )
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
@@ -2967,11 +2912,9 @@ ARG_ERROR_VFS: dict[str, tuple[type, type, dict[str, object]]] = {
         LangfuseConfig,
         {"public_key": "p", "secret_key": "s"},
     ),
-    "linear": (LinearVFS, LinearConfig, {"api_key": "k"}),
     "onedrive": (OneDriveVFS, OneDriveConfig, {"access_token": "t"}),
     "sharepoint": (SharePointVFS, SharePointConfig, {"access_token": "t"}),
     "slack": (SlackVFS, SlackConfig, {"token": "x"}),
-    "trello": (TrelloVFS, TrelloConfig, {"api_key": "k", "api_token": "t"}),
 }
 
 
@@ -3019,16 +2962,12 @@ BUILDERS = {
     "gmail": build_gmail,
     "email": mount_from(EmailService),
     "hf": mount_from(HfService),
-    "hf_models": mount_from(HfHubService),
     "hf_datasets": mount_from(HfHubService),
-    "hf_spaces": mount_from(HfHubService),
     "box": mount_from(BoxService),
     "dropbox": mount_from(DropboxService),
     "github": mount_from(GitHubService),
     "slack": mount_from(SlackService),
-    "trello": mount_from(TrelloService),
     "discord": mount_from(DiscordService),
-    "linear": mount_from(LinearService),
     "langfuse": mount_from(LangfuseService),
     "mcp": mount_from(MCPService),
     "arg_error": build_arg_error,
@@ -3313,7 +3252,7 @@ async def mutate_github(
         "content": base64.b64encode(content).decode(),
     }
     try:
-        current = await github_request(client.account, "GET", endpoint)
+        current = await client.account.transport.request("GET", endpoint)
     except GitHubApiError as exc:
         # Absent: create it. GitHub refuses a sha for a new file.
         if exc.status != 404:
@@ -3321,7 +3260,7 @@ async def mutate_github(
         logging.getLogger(__name__).debug("creating %s: %s", rel, exc)
     else:
         body["sha"] = str(current["sha"])
-    await github_request(client.account, "PUT", endpoint, body)
+    await client.account.transport.request("PUT", endpoint, body)
 
 
 async def delete_commit(shadow_ws: Workspace, path: str) -> None:
@@ -3356,9 +3295,8 @@ async def delete_github(shadow_ws: Workspace, path: str) -> None:
         raise ValueError(f"github cannot delete {path}")
     rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
     endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
-    current = await github_request(client.account, "GET", endpoint)
-    await github_request(
-        client.account,
+    current = await client.account.transport.request("GET", endpoint)
+    await client.account.transport.request(
         "DELETE",
         endpoint,
         {"message": f"integ: delete {rel}", "sha": str(current["sha"])},

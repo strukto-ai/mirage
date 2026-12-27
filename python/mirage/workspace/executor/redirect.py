@@ -742,7 +742,7 @@ async def handle_redirect(
     """
     owned: list[SharedInput] = []
     try:
-        return await _handle_redirect(
+        return await _run_redirects(
             owned,
             execute_node,
             dispatch,
@@ -1600,7 +1600,7 @@ async def _capture_file(
     return IOResult()
 
 
-async def _handle_redirect(
+async def _run_redirects(
     owned: list[SharedInput],
     execute_node: Callable[..., Awaitable[RedirectResult]],
     dispatch: DispatchFn,

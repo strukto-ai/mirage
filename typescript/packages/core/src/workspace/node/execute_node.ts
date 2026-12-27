@@ -249,7 +249,7 @@ async function recurseLifted(
  * redirects off runs under them, with the `2>&1` of a `|&` after it
  * applied last, as bash applies it after the command's own redirections;
  * a stage holding its own redirects gets that `2>&1` from
- * `recursePipeStderr`.
+ * `recursePipeStderr`. A job table in `opts` is the stage's own.
  */
 async function recurseStage(
   deps: ExecuteNodeDeps,
@@ -263,6 +263,12 @@ async function recurseStage(
   callStack: CallStack | null,
   opts?: ExecuteNodeOpts,
 ): Promise<RedirectResult> {
+  const { jobTable } = opts ?? {}
+  if (jobTable !== undefined) {
+    deps = withOpts(deps, { jobTable })
+    const walk = recurse
+    recurse = (n, s, i, cs, o) => walk(n, s, i, cs, { jobTable, ...o })
+  }
   const index = stages.commands.indexOf(node)
   const hoisted = index < 0 ? [] : (stages.redirects[index] ?? [])
   if (hoisted.length === 0) {
@@ -340,7 +346,7 @@ async function runPipeline(
       stdin,
       callStack,
       deps.signal,
-      processes,
+      deps.jobTable,
       deps.executeFn,
       deps.registry.io.bufferBytes,
       deps.sink,

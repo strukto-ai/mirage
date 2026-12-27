@@ -94,3 +94,19 @@ it.each([
     fetch.mockRestore()
   }
 })
+
+it.each([200, 400])('masks an echoed key in the message and details at HTTP %i', async (status) => {
+  const errors = [{ message: 'rejected lin-secret', extensions: { context: ['lin-secret'] } }]
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ errors }, { status }))
+  try {
+    const transport = new HttpLinearTransport({ apiKey: 'lin-secret' })
+    await expect(transport.graphql('query { viewer { id } }')).rejects.toMatchObject({
+      message: 'rejected ***',
+      errors: [{ message: 'rejected ***', extensions: { context: ['***'] } }],
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})

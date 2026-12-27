@@ -45,6 +45,44 @@ const fruit = {
   ],
 }
 
+async function savedRoot(): Promise<WorkspaceStateDict> {
+  const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+  try {
+    return await toStateDict(ws)
+  } finally {
+    await ws.close()
+  }
+}
+
+it.each([
+  { level: 'mount', value: [] },
+  { level: 'workspace', value: ['unconditional'] },
+])('rejects a saved $level write policy supplied as an array', async ({ level, value }) => {
+  const state = await savedRoot()
+  const holder = level === 'mount' ? state.mounts[0] : state
+  if (holder === undefined) throw new Error('snapshot has no root')
+  Object.assign(holder, { write: value })
+  await expect(Workspace.fromState(state)).rejects.toThrow(/unknown write policy/)
+})
+
+it('restoring a RAM capacity uses the mount size parser', async () => {
+  const state = await savedRoot()
+  const [mount] = state.mounts
+  if (mount === undefined) throw new Error('snapshot has no root')
+  mount.vfs_state.config = { capacity: '1K' }
+  const restored = await Workspace.fromState(state)
+  try {
+    await restored.vfs.write('/full', new Uint8Array(1024))
+    await expect(restored.vfs.write('/extra', new Uint8Array(1))).rejects.toMatchObject({
+      code: 'EDQUOT',
+    })
+  } finally {
+    await restored.close()
+  }
+  mount.vfs_state.config = { capacity: 'bad' }
+  await expect(Workspace.fromState(state)).rejects.toThrow(/capacity must be a size/)
+})
+
 describe('toStateDict', () => {
   it.each([false, true])(
     'keeps the resolved OpenAPI output schema with shell=%s',
@@ -362,12 +400,34 @@ describe('resolveToolOverrides', () => {
     ).rejects.toThrow(/public/)
   })
 
-  it('refuses a secret endpoint on a replacement CLI', async () => {
+  it('reads only the credential in an HTTP auth override', async () => {
+    register()
+    const state = {
+      tools: [{ name: 'api', graphql: 'query Viewer { viewer { id } }' }],
+    } as unknown as WorkspaceStateDict
+    for (const config of [
+      { auth: { type: 'basic', username: pointer, token: 't' } },
+      { oauth: { client_id: pointer, refresh_token: 't' } },
+    ]) {
+      await expect(resolveToolOverrides(state, { api: config }, undefined)).rejects.toThrow(
+        /must be public/,
+      )
+    }
+
+    const auth = { type: 'basic', username: 'user', token: pointer }
+    const tools = await resolveToolOverrides(state, { api: { auth } }, undefined)
+    expect(tools).toEqual({ api: { auth: { ...auth, token: 't0' } } })
+  })
+
+  it.each([
+    [{ url: pointer }, /public/],
+    [{ auth: { type: 'header', name: 'Host', token: 't' } }, /safe/],
+  ] as const)('checks HTTP settings on a replacement CLI %j', async (config, message) => {
     const state = { tools: [{ name: 'fruit', spec: 'git' }] } as unknown as WorkspaceStateDict
     const replacement = buildCli(fruit)
     await expect(
-      resolveToolOverrides(state, { fruit: [replacement, { url: pointer }] }, undefined),
-    ).rejects.toThrow(/public/)
+      resolveToolOverrides(state, { fruit: [replacement, config] }, undefined),
+    ).rejects.toThrow(message)
   })
 
   it('reads a pointer in a CLI override config', async () => {

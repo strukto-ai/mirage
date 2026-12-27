@@ -34,5 +34,7 @@ async def assign(
     card_id = required_flag(fl, "card_id")
     member_id = required_flag(fl, "member_id")
     await require_card(client, card_id)
-    card = await card_assign(client, card_id=card_id, member_id=member_id)
+    card = await card_assign(
+        client.transport, card_id=card_id, member_id=member_id
+    )
     return compact_json_bytes(normalize_card(card)), IOResult()

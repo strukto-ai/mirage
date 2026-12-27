@@ -25,6 +25,7 @@ from mirage.utils.stat_view import (
     FIFO_MODE,
     FILE_MODE,
     LINK_MODE,
+    atime_ns,
     block_count,
     content_size,
     id_number,
@@ -42,6 +43,17 @@ UTC_NS = int(
     datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
     * 1_000_000_000
 )
+
+
+def test_epoch_milliseconds_do_not_lose_a_tick_at_the_guest_boundary():
+    st = FileStat(
+        name="f",
+        type=FileType.FILE,
+        modified="2023-11-14T22:13:20.123000000Z",
+        atime="2023-11-14T22:13:20.123456000Z",
+    )
+    assert mtime_ns(st) == 1_700_000_000_123_000_000
+    assert atime_ns(st) == 1_700_000_000_123_456_000
 
 
 def test_offsetless_stamp_reads_as_utc(new_york_clock):

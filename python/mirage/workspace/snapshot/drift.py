@@ -15,7 +15,7 @@
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
@@ -29,12 +29,19 @@ from mirage.observe.record import (
 from mirage.types import DriftPolicy
 from mirage.utils.key_prefix import mount_key
 from mirage.workspace.mount.mount import MountEntry
-from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.snapshot.keys import FingerprintKey
 
 MountLookup = Callable[[str], MountEntry | None]
 
 logger = logging.getLogger(__name__)
+
+
+class RegistryLike(Protocol):
+    """The mount lookups needed to record and check a snapshot."""
+
+    def try_mount_for(self, path: str) -> MountEntry | None: ...
+
+    def mounts(self) -> Sequence[MountEntry]: ...
 
 
 class ContentDriftError(Exception):
@@ -184,7 +191,7 @@ def _drop_pin(
 
 def capture_fingerprints(
     records: Sequence[OpRecord],
-    registry: MountRegistry,
+    registry: RegistryLike,
 ) -> list[dict[str, Any]]:
     """Walk session ops and emit one pin per path still worth checking.
 
@@ -207,13 +214,13 @@ def capture_fingerprints(
     avoids the race where the upstream changes in between.
 
     Paths on a mount that opts out of snapshot replay (``Gmail``,
-    ``Slack``, ``Linear``) are never pinned; a retraction still applies
+    ``Slack``) are never pinned; a retraction still applies
     to them, because dropping a pin is the safe direction and the mount
     a retraction names may no longer be the one that set the pin.
 
     Args:
         records (Sequence[OpRecord]): the workspace's op log.
-        registry (MountRegistry): resolves a path to its mount.
+        registry (RegistryLike): resolves a path to its mount.
 
     Returns:
         list[dict]: one entry per surviving path, with ``PATH``,
@@ -273,7 +280,7 @@ def capture_fingerprints(
 
 
 async def install_fingerprints(
-    registry: MountRegistry,
+    registry: RegistryLike,
     cache: FileCacheMixin,
     drift: DriftQueue,
     fingerprint_entries: list[dict[str, Any]],
@@ -286,7 +293,7 @@ async def install_fingerprints(
     cache entries for fingerprinted paths so reads serve current state.
 
     Args:
-        registry (MountRegistry): the reconstructed workspace's mounts.
+        registry (RegistryLike): the reconstructed workspace's mounts.
         cache (FileCacheMixin): its file cache.
         drift (DriftQueue): its drift queue.
         fingerprint_entries: entries from a snapshot's FINGERPRINTS.
@@ -317,7 +324,7 @@ async def install_fingerprints(
 
 
 def live_only_mount_prefixes(
-    registry: MountRegistry,
+    registry: RegistryLike,
     implicit_root: bool,
 ) -> list[str]:
     """Return mount prefixes whose VFS opts out of snapshot replay.
@@ -331,7 +338,7 @@ def live_only_mount_prefixes(
     keeps that anchor out of its mount table altogether, never lists it.
 
     Args:
-        registry (MountRegistry): the workspace's mounts.
+        registry (RegistryLike): the workspace's mounts.
         implicit_root (bool): the scratch root is the implicit one.
     """
     out: list[str] = []

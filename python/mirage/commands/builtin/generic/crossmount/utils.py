@@ -67,7 +67,7 @@ from mirage.io.stream import (
 from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
-from mirage.types import PathSpec, PrimitiveCopy
+from mirage.types import PathSpec, PrimitiveCopy, ReaddirFn, StatFn
 from mirage.utils.path import CycleError
 from mirage.view.types import LinkView
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -178,7 +178,7 @@ def file_stream_op(
     return stream
 
 
-async def _relay_write(
+async def relay_write(
     dispatch: DispatchFn, path: PathSpec, data: ByteSource
 ) -> None:
     """Write one whole file on the mount that owns it.
@@ -327,20 +327,50 @@ def flat_scopes(scopes: list[PathSpec]) -> list[PathSpec]:
     return [virtual_key(s) for s in scopes]
 
 
-def transfer_primitives(dispatch: DispatchFn) -> dict[str, Any]:
-    """Dispatch-relayed primitives shared by the transfer generics (cp/mv).
+def stat_op(dispatch: DispatchFn) -> StatFn:
+    """Bind stat to the dispatcher for a path on any mount.
 
     Args:
         dispatch (DispatchFn): Workspace operation dispatcher.
     """
-    p = functools.partial
-    return dict(
-        stat=p(dispatched_call, dispatch, "stat"),
-        read_stream=file_stream_op(dispatch),
-        write=p(_relay_write, dispatch),
-        copy=p(_relay_copy, dispatch),
-        mkdir=p(dispatched_call, dispatch, "mkdir"),
-        readdir=p(dispatched_call, dispatch, "readdir"),
+    return functools.partial(dispatched_call, dispatch, "stat")
+
+
+def readdir_op(dispatch: DispatchFn) -> ReaddirFn:
+    """Bind a walk's directory reader to the mount serving each path.
+
+    Args:
+        dispatch (DispatchFn): Workspace operation dispatcher.
+    """
+
+    async def readdir(
+        path: PathSpec, nofollow: bool = False, limit: int | None = None
+    ) -> list[str]:
+        options: dict[str, int | bool] = {}
+        if nofollow:
+            options["nofollow"] = True
+        if limit is not None:
+            options["limit"] = limit
+        names: list[str] = await dispatched_call(
+            dispatch, "readdir", path, **options
+        )
+        return names
+
+    return readdir
+
+
+def transfer_primitives(dispatch: DispatchFn) -> PrimitiveCopy:
+    """Dispatch-relayed primitives shared by cp, mv and link targets.
+
+    Args:
+        dispatch (DispatchFn): Workspace operation dispatcher.
+    """
+    return PrimitiveCopy(
+        read=file_stream_op(dispatch),
+        write=functools.partial(relay_write, dispatch),
+        copy=functools.partial(_relay_copy, dispatch),
+        mkdir=functools.partial(dispatched_call, dispatch, "mkdir"),
+        readdir=readdir_op(dispatch),
     )
 
 
@@ -359,19 +389,12 @@ def transfer_links_of(
         owns (Callable[[str], bool] | None): whether the command's mount
             serves a path; None where every path is its own.
     """
-    prim = transfer_primitives(dispatch)
     return TransferLinks(
         links=links,
         dispatch=dispatch,
         cwd=cwd,
-        relay=PrimitiveCopy(
-            read=prim["read_stream"],
-            write=prim["write"],
-            mkdir=prim["mkdir"],
-            readdir=prim["readdir"],
-            copy=prim["copy"],
-        ),
-        relay_stat=prim["stat"],
+        relay=transfer_primitives(dispatch),
+        relay_stat=stat_op(dispatch),
         owns=owns,
     )
 

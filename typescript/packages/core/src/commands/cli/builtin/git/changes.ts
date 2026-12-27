@@ -30,7 +30,7 @@ import { openRepo, readBlobBytes, type Repo } from './repo.ts'
 import { resolveCommit } from './revparse.ts'
 import { shownEntries } from './seen.ts'
 import { similarityScore } from './similarity.ts'
-import { commitEntries, type TreeEntry } from './tree.ts'
+import { commitEntries, type Tree, type TreeEntry } from './tree.ts'
 import type {
   ConflictedEntry,
   IndexEntry,
@@ -105,7 +105,7 @@ export function kindOf(mode: string): string {
  * Resolved through the revision parser so a HEAD detached onto a tag peels to
  * the commit it names, rather than being read as a tree it does not have.
  */
-export async function headEntries(repo: Repo): Promise<Map<string, TreeEntry> | null> {
+export async function headEntries(repo: Repo): Promise<Tree | null> {
   let head: string
   try {
     head = await resolveCommit(repo, 'HEAD')
@@ -522,7 +522,7 @@ export async function workChanges(
 }
 
 /** The index as entries, path to mode and id, conflict stages left out. */
-export function stagedEntries(state: IndexState): Map<string, TreeEntry> {
+export function stagedEntries(state: IndexState): Tree {
   return new Map(
     [...state.entries].map(([path, entry]) => [
       path,
@@ -550,7 +550,7 @@ export async function workEntries(
   vfs: Files,
   state: IndexState,
   roots: readonly string[] | null = null,
-): Promise<Map<string, TreeEntry>> {
+): Promise<Tree> {
   const tracked = new Set([...state.entries.keys(), ...state.conflicts.keys()])
   const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, roots)
   const embedded = new Map<string, EmbeddedChange>()

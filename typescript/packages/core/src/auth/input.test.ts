@@ -19,7 +19,9 @@ import { MCPConfig } from '../core/mcp/config.ts'
 import { registerSecrets } from '../secrets/registry.ts'
 import { CLITool, GraphQLTool, MCPTool } from '../tools/sources.ts'
 import { VFS } from '../vfs/base.ts'
+import { DiscordVFS } from '../vfs/direct/discord.ts'
 import { MCPVFS } from '../vfs/direct/mcp.ts'
+import { SlackVFS } from '../vfs/direct/slack.ts'
 import { GitHubVFS } from '../vfs/github/github.ts'
 import { buildVfs, buildVfsFrom, DIRECT_REGISTRY } from '../vfs/registry.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
@@ -75,6 +77,18 @@ it('refuses ambiguous or unresolved auth in the GitHub constructor', () => {
   ).toThrow('invalid GitHub App')
 })
 
+it.each([SlackVFS, DiscordVFS])('%s requires one resolved token', async (Backend) => {
+  const mount = new Backend({ auth })
+  expect(mount.config.token).toBe(token)
+  expect(JSON.stringify(await mount.getState())).not.toContain(token)
+  expect(() => new Backend({ ...mount.config, auth })).toThrow('cannot be combined')
+  expect(() => new Backend({ auth: { type: 'api_key', api_key: token } })).toThrow('auth type')
+  const ref = { from: 'env', key: 'TOKEN' }
+  expect(() => new Backend({ auth: { type: 'token', token: ref } })).toThrow(
+    'invalid connection token',
+  )
+})
+
 it('accepts mount auth and preserves raw inputs', async () => {
   const settings = { ...repo, auth }
   for (const config of [settings, { ...repo, token }]) {
@@ -84,7 +98,7 @@ it('accepts mount auth and preserves raw inputs', async () => {
   }
   expect(settings).toEqual({ ...repo, auth })
   const key = { type: 'api_key', api_key: token } as const
-  expect(vfsInput('linear', { auth: key })).toEqual({ api_key: token })
+  expect(vfsInput('notion', { auth: key })).toEqual({ api_key: token })
   expect(toolInput({ source: { cli: 'ntn' }, auth: key })).toHaveProperty('config', {
     api_key: token,
   })
@@ -95,7 +109,7 @@ it('leaves credential requirements to the source schema for null auth', async ()
   const github = await buildVfs('github', settings)
   expect(github).not.toHaveProperty('config.token')
   expect(settings).toEqual({ ...repo, auth: null })
-  await expect(buildVfs('linear', { auth: null })).rejects.toThrow(/api_?key/i)
+  await expect(buildVfs('airtable', { auth: null })).rejects.toThrow(/token/i)
   const block = {
     source: { graphql: 'query Orders { orders { total } }' },
     auth: null,
@@ -285,6 +299,10 @@ it.each([
   { ...gh, source: { mcp: { command: 'run' } }, machine: 'box' },
   { ...gh, source: { mcp: url } },
   { source: { mcp: url }, auth: { type: 'header', name: 'Host', token } },
+  {
+    source: { graphql: 'query List { items }' },
+    config: { base_url: url, auth: { type: 'header', name: 'Host', token } },
+  },
   { source: { openapi: url }, auth: { type: 'oauth2', client_id: 'a', client_secret: token } },
   { source: { mcp: url }, auth: { type: 'oauth2', client_id: 'a', other: token } },
   { source: { mcp: url }, auth: { type: 'oauth2', client_id: 'a', refresh_token: ' ' } },
@@ -308,6 +326,42 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+it('keeps secret references out of public HTTP settings', async () => {
+  const ref = { from: 'auth-input-unread', key: 'KEY' }
+  const settings = [
+    { auth: { type: 'basic', username: ref, token } },
+    { auth: { type: 'header', name: ref, token } },
+    { auth: { type: ref, token } },
+    { oauth: { client_id: ref, refresh_token: token } },
+    { oauth: { client_id: 'id', token_url: ref, client_secret: token } },
+    { oauth: { client_id: 'id', scope: ref, client_secret: token } },
+  ]
+  for (const fields of [...settings, { url: ref }]) {
+    await expect(buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', { url, ...fields })).rejects.toThrow(
+      'must be public',
+    )
+  }
+  const ws = new Workspace({})
+  try {
+    for (const source of [{ mcp: url }, { openapi: url }, { graphql: 'query Q { items }' }]) {
+      for (const config of settings) {
+        await expect(ws.addTools({ api: { source, config } })).rejects.toThrow('must be public')
+      }
+    }
+    expect(ws.clis().size).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('requires an OAuth client ID in native and SDK settings', () => {
+  const oauth = { client_id: '  ', refresh_token: token }
+  expect(() => MCPConfig.parse({ url, oauth })).toThrow('client_id must not be blank')
+  expect(() => vfsInput('mcp', { url, auth: { type: 'oauth2', ...oauth } })).toThrow(
+    'invalid OAuth 2 credentials',
+  )
 })
 
 it('refuses a second credential on a mount', async () => {

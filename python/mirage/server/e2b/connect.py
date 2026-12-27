@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+from typing import TypeGuard
 
 from mirage.server.e2b.errors import (
     InvalidConnectRequest,
@@ -14,6 +15,12 @@ class StartCommand:
     cwd: str | None
     envs: dict[str, str]
     stdin: bool
+
+
+def _is_string_map(value: JsonValue) -> TypeGuard[dict[str, str]]:
+    return isinstance(value, dict) and all(
+        isinstance(item, str) for item in value.values()
+    )
 
 
 def decode_start(body: bytes) -> StartCommand:
@@ -62,9 +69,7 @@ def decode_start(body: bytes) -> StartCommand:
         raise InvalidConnectRequest("cwd must be a string")
     if envs is None:
         envs = {}
-    if not isinstance(envs, dict) or not all(
-        isinstance(value, str) for value in envs.values()
-    ):
+    if not _is_string_map(envs):
         raise InvalidConnectRequest("environment values must be strings")
     return StartCommand(args[2], cwd, envs, stdin is True)
 

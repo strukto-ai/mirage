@@ -59,7 +59,7 @@ class JWTConfig:
         audiences (tuple[str, ...]): a token with ``aud`` must name one.
         authorized_parties (tuple[str, ...]): a token without ``aud``
             must carry one as its ``azp``.
-        clock_skew_seconds (int): leeway on ``exp`` and ``nbf``.
+        clock_skew_seconds (int): leeway on ``exp``, ``nbf`` and ``iat``.
         login_client_id (str | None): the issuer's OAuth client that
             ``mirage login`` signs in through, published at
             ``/.well-known/oauth-protected-resource``; None publishes

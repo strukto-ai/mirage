@@ -35,6 +35,7 @@ import {
   currentName,
   emptyContext,
   endsAt,
+  issuedTokens,
   jsonBody,
   loginPath,
   readContext,
@@ -120,13 +121,24 @@ async function listen(state: string): Promise<Callback> {
   const answer = new Promise<Record<string, string>>((resolve) => {
     settle = resolve
   })
+  let done = false
   const server = createServer((req, res) => {
-    const parts = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const query = Object.fromEntries(parts.searchParams)
-    if (parts.pathname !== CALLBACK_PATH || query.state !== state) {
+    const { pathname, searchParams: params } = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (
+      done ||
+      req.method !== 'GET' ||
+      pathname !== CALLBACK_PATH ||
+      params.getAll('state').length !== 1 ||
+      params.get('state') !== state ||
+      params.getAll('code').length > 1 ||
+      params.getAll('error').length > 1 ||
+      (params.has('code') && params.has('error'))
+    ) {
       res.writeHead(404).end()
       return
     }
+    done = true
+    const query = Object.fromEntries([...params].filter(([, value]) => value !== ''))
     const text =
       query.code !== undefined
         ? 'Logged in to Mirage. You can close this tab.'
@@ -232,16 +244,16 @@ export async function browserLogin(url: string): Promise<Login | null> {
     throw new LoginError(`could not reach the issuer: ${String(error)}`)
   }
   const body = await jsonBody(reply)
-  if (reply.status !== 200 || typeof body.access_token !== 'string') {
+  if (reply.status !== 200) {
     const reason = typeof body.error === 'string' ? body.error : String(reply.status)
     throw new LoginError(`the issuer refused the code: ${reason}`)
   }
-  const refresh = body.refresh_token
+  const { access, refresh } = issuedTokens(body)
   return {
     url,
-    access_token: body.access_token,
+    access_token: access,
     logged_in_at: signedIn,
-    refresh_token: typeof refresh === 'string' && refresh !== '' ? refresh : null,
+    refresh_token: refresh,
     expires_at: endsAt(body, signedIn),
     client_id: clientId,
     token_endpoint: tokenEndpoint,
@@ -339,7 +351,7 @@ interface ContextRow {
   current: boolean
 }
 
-export function registerContextCommands(program: Command): void {
+export function contextApp(program: Command): void {
   const context = program
     .command('context')
     .description('The servers the CLI talks to: list, switch, forget.')

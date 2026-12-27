@@ -48,7 +48,7 @@ from mirage.commands.cli.builtin.git.pathspec import decoded, visible_entries
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.rows import entry_path
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.tree import tree_entries
+from mirage.commands.cli.builtin.git.tree import Tree, tree_entries
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     RepoLocation,
@@ -105,7 +105,7 @@ CONFLICT_CODES = {
 StagedRow = tuple[str, str | None, int]
 
 
-def head_entries(repo: BaseRepo) -> dict[bytes, tuple[int, bytes]] | None:
+def head_entries(repo: BaseRepo) -> Tree | None:
     """Every path HEAD's tree holds, with its mode and blob id.
 
     None rather than an empty mapping when HEAD resolves to nothing: a
@@ -278,7 +278,7 @@ def pair_renames(
 
 
 def staged_letters(
-    head: dict[bytes, tuple[int, bytes]] | None,
+    head: Tree | None,
     entries: dict[bytes, IndexEntry],
     conflicts: set[bytes],
 ) -> tuple[dict[str, str], dict[str, bytes], dict[str, int]]:
@@ -604,7 +604,7 @@ async def work_changes(
     return changes
 
 
-def staged_entries(state: IndexState) -> dict[bytes, tuple[int, bytes]]:
+def staged_entries(state: IndexState) -> Tree:
     """The index as entries, path to (mode, id), conflict stages left out.
 
     Args:
@@ -621,7 +621,7 @@ async def work_entries(
     location: RepoLocation,
     state: IndexState,
     roots: tuple[str, ...] | None = None,
-) -> dict[bytes, tuple[int, bytes]]:
+) -> Tree:
     """The working tree as entries, for the side ``git diff`` compares.
 
     The index stands for every file the walk found unchanged; a modified

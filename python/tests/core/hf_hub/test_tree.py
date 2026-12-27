@@ -33,7 +33,7 @@ from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import FileType, PathSpec
 from mirage.vfs.hf_buckets.config import HfRepoConfig
 from mirage.workspace.mount.listing import keep_listing
-from tests.core.hf_hub.conftest import FakeClient, dir_row, file_row, page
+from tests.core.hf_hub.conftest import dir_row, file_row, handle, page
 
 
 def test_tree_url_appends_the_key_prefix(client, prefixed):
@@ -284,9 +284,7 @@ def test_tree_url_encodes_a_revision_holding_a_slash():
     """A git ref may hold a slash, and the Hub reads the segment after
     /tree as the whole revision: unencoded, `feature/foo` names revision
     `feature` and subtree `foo`, so the mount reads the wrong place."""
-    acc = FakeClient(
-        HfRepoConfig(repo_id="acme/widget", revision="feature/foo")
-    )
+    acc = handle(HfRepoConfig(repo_id="acme/widget", revision="feature/foo"))
     assert tree_url(acc).endswith("/tree/feature%2Ffoo")
 
 
@@ -305,33 +303,23 @@ async def test_fetch_repo_tree_refuses_a_listing_it_could_not_finish(
         await fetch_repo_tree(client)
 
 
-class _DatasetClient(FakeClient):
-    REPO_TYPE = "dataset"
-    VFS_NAME = "hf_datasets"
-
-
-class _SpaceClient(FakeClient):
-    REPO_TYPE = "space"
-    VFS_NAME = "hf_spaces"
-
-
 @pytest.mark.parametrize(
-    "cls,segment",
+    "kind,segment",
     [
-        (FakeClient, "models"),
-        (_DatasetClient, "datasets"),
-        (_SpaceClient, "spaces"),
+        ("model", "models"),
+        ("dataset", "datasets"),
+        ("space", "spaces"),
     ],
 )
-def test_paths_info_url_names_the_repo_type(cls, segment):
-    client = cls(HfRepoConfig(repo_id="acme/widget"))
+def test_paths_info_url_names_the_repo_type(kind, segment):
+    client = handle(HfRepoConfig(repo_id="acme/widget"), kind)
     assert paths_info_url(client) == (
         f"https://huggingface.co/api/{segment}/acme/widget/paths-info/main"
     )
 
 
 def test_paths_info_url_encodes_a_revision_and_carries_no_prefix():
-    client = FakeClient(
+    client = handle(
         HfRepoConfig(
             repo_id="acme/widget", revision="refs/pr/1", key_prefix="sub/dir"
         )

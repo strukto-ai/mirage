@@ -23,7 +23,6 @@ from mirage.core.github.repo import ensure_ref
 from mirage.core.github.transport import (
     GitHubApiError,
     GitHubTreeItem,
-    github_get,
 )
 from mirage.core.github.tree_entry import TreeEntry
 
@@ -78,13 +77,9 @@ async def fetch_repo_tree(
         repo-relative path, GitHub's ``truncated`` flag, and the head
         commit sha, or None when the response names none.
     """
-    data = await github_get(
-        account,
-        "/repos/{owner}/{repo}/git/trees/{ref}",
+    data = await account.transport.get(
+        f"/repos/{owner}/{repo}/git/trees/{quote(ref, safe='')}",
         params={"recursive": "1"},
-        owner=owner,
-        repo=repo,
-        ref=quote(ref, safe=""),
     )
     truncated = bool(data.get("truncated"))
     if truncated:
@@ -118,12 +113,8 @@ async def fetch_head(
         str | None: the head commit sha, or None when the response names
         none.
     """
-    data = await github_get(
-        account,
-        "/repos/{owner}/{repo}/git/trees/{ref}",
-        owner=owner,
-        repo=repo,
-        ref=quote(ref, safe=""),
+    data = await account.transport.get(
+        f"/repos/{owner}/{repo}/git/trees/{quote(ref, safe='')}",
     )
     return _head_of(data)
 
@@ -150,12 +141,8 @@ async def fetch_dir_page(
         GitHubApiError: the response carries no tree, which must not read
             as an empty directory.
     """
-    data = await github_get(
-        account,
-        "/repos/{owner}/{repo}/git/trees/{tree_sha}",
-        owner=owner,
-        repo=repo,
-        tree_sha=quote(tree_sha, safe=""),
+    data = await account.transport.get(
+        f"/repos/{owner}/{repo}/git/trees/{quote(tree_sha, safe='')}",
     )
     result = _tree_entries(data, owner, repo, tree_sha)
     return result, bool(data.get("truncated"))

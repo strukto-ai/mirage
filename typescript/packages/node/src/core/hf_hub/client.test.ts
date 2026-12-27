@@ -17,30 +17,35 @@ import type { HfRepoConfig } from '@struktoai/mirage-core/vfs/hf_buckets/config'
 import {
   accountOf,
   HfAccountClient,
-  HfHubClient,
-  HfModelsClient,
+  HfDatasetsClient,
+  hubFor,
 } from '@struktoai/mirage-core/core/hf_hub/client'
 
-function models(config: HfRepoConfig): HfModelsClient {
-  return new HfModelsClient(accountOf(config), config)
+function datasets(config: HfRepoConfig): HfDatasetsClient {
+  return new HfDatasetsClient(accountOf(config), config)
 }
 
 describe('HfHubClient', () => {
   it("waits python's 30 seconds without progress unless configured", () => {
-    expect(models({ repoId: 'a/b' }).account.config.timeout).toBeUndefined()
-    expect(models({ repoId: 'a/b', timeout: 5 }).account.config.timeout).toBe(5)
+    expect(datasets({ repoId: 'a/b' }).account.config.timeout).toBeUndefined()
+    expect(datasets({ repoId: 'a/b', timeout: 5 }).account.config.timeout).toBe(5)
   })
 
   it("rides the mount's own account for its credential and origin", () => {
-    const acc = models({ repoId: 'a/b', token: 't', endpoint: 'https://hub.example' })
+    const acc = datasets({ repoId: 'a/b', token: 't', endpoint: 'https://hub.example' })
     expect(acc.account.token).toBe('t')
     expect(acc.endpoint).toBe('https://hub.example')
   })
 
-  it('borrows the account a CLI install hands it', () => {
+  it.each([
+    ['model', 'hf://models/a/b'],
+    ['dataset', 'hf://datasets/a/b'],
+    ['space', 'hf://spaces/a/b'],
+  ])('borrows the CLI account for a %s repository', (kind, uri) => {
     const account = new HfAccountClient({ token: 't', endpoint: 'https://hub.example' })
-    const hub = new HfHubClient(account, { repoId: 'a/b' }, 'dataset')
+    const hub = hubFor(account, 'a/b', kind)
     expect(hub.account).toBe(account)
-    expect(hub.repoType).toBe('dataset')
+    expect(hub.repoType).toBe(kind)
+    expect(hub.bucketUri).toBe(uri)
   })
 })
