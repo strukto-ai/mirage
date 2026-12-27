@@ -34,8 +34,7 @@ from mirage.commands.cli.builtin.git.diff_output import (
     commit_shown,
     commit_sides,
     entries,
-    parse_diff_flags,
-    renames_enabled,
+    read_diff_flags,
 )
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
@@ -63,7 +62,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     wildcard,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
-from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
+from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.revparse import (
     parent_rows,
     range_ends,
@@ -311,13 +310,8 @@ async def show(
     check_operands(ctx, texts)
     parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
-    diff = parse_diff_flags(
-        fl,
-        default_merge="dense-combined",
-        default_renames=await renames_enabled(vfs, location),
-        quote_path_fully=await config_bool(
-            vfs, location, b"core", b"quotepath", True
-        ),
+    diff = await read_diff_flags(
+        vfs, location, fl, default_merge="dense-combined"
     )
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
     mailmap, mapped, decorate = await displayed(
@@ -433,13 +427,8 @@ async def diff_tree(
     ):
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl)
-    fully = await config_bool(vfs, location, b"core", b"quotepath", True)
-    parsed = parse_diff_flags(
-        fl,
-        default_patch=False,
-        porcelain=False,
-        default_renames=False,
-        quote_path_fully=fully,
+    parsed = await read_diff_flags(
+        vfs, location, fl, default_patch=False, porcelain=False
     )
     first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, location, revisions[1:])

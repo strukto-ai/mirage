@@ -22,6 +22,7 @@ import {
 } from './errors.ts'
 import {
   covers,
+  folderPattern,
   leftWhole,
   matched,
   mayHold,
@@ -91,6 +92,10 @@ it('leaves exclusions alone out of a folder', () => {
   expect(paths([':!a.txt'])).toEqual(['docs/a.txt', ''])
   expect(paths([':!a.txt'], 'docs')).toEqual(['docs/a.txt', 'docs'])
   expect(paths([':!a.txt', '.'], 'x')).toEqual(['docs/a.txt', 'docs'])
+})
+
+it('takes a folder named like a pattern for only itself', () => {
+  expect(matched(['[id]/a', 'i/a', 'd'], folderPattern('[id]'))).toEqual(new Set(['[id]/a']))
 })
 
 it('selects both a file and the directory of its name', () => {

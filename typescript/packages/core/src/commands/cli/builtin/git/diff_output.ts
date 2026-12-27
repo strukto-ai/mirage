@@ -1,10 +1,12 @@
-import type { PathPattern } from './types.ts'
+import type { PathPattern, RepoLocation } from './types.ts'
 import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
-import { pairRenames, kindOf } from './changes.ts'
+import { ignoredSubmodules, kindOf, pairRenames, submodulePaths } from './changes.ts'
 import { combinedLines } from './combined.ts'
 import {
   GITLINK_MODE,
+  IGNORE_ALL,
+  IGNORE_UNTRACKED,
   RIGHT_MARK,
   TEMPLATE_KINDS,
   TERMINATED_KINDS,
@@ -24,15 +26,17 @@ import {
   commitHeader,
   type Cut,
   type Decorations,
+  type ReflogEntry,
 } from './format.ts'
 import { maybeBool } from './util.ts'
 import {
-  configValues,
   Abbreviator,
   commitFacts,
+  configBool,
+  configValues,
   readConfig,
-  storedItems,
   type Repo,
+  storedItems,
 } from './repo.ts'
 import { decoded, readable, shownEntries } from './seen.ts'
 import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './summary.ts'
@@ -80,6 +84,9 @@ export interface DiffFlags {
   rawWidth?: number | null
   workTree?: boolean
   reversedSides?: boolean
+  relative?: string
+  binary?: boolean
+  submodules?: string
   sameAsIndex?: ReadonlySet<string>
   unmerged?: ReadonlyMap<string, readonly [TreeEntry | null, TreeEntry | null, TreeEntry | null]>
 }
@@ -153,6 +160,55 @@ function prefixesOf(
   return fl.asBool('R') ? [target, source] : [source, target]
 }
 
+/**
+ * What a path starts with to be shown, and is printed without. A bare
+ * `--relative` is the folder the line runs in. A value is taken as typed, so
+ * `--relative=d` shows `d/a` and `dx/a` alike (git 2.50.1).
+ *
+ * @param fl parsed flags
+ * @param location the discovered repository
+ * @param configured what `diff.relative` says
+ */
+function relativeTo(fl: FlagView, location: RepoLocation, configured: boolean): string {
+  const folder = location.prefix ?? ''
+  let relative = configured ? folder : ''
+  for (const [name, value] of fl.occurrences('relative', 'no_relative')) {
+    if (name === 'no_relative') relative = ''
+    else relative = typeof value === 'string' ? value : folder
+  }
+  return relative
+}
+
+/**
+ * A line's diff options, on top of what the config says. Only the porcelain
+ * verbs read `diff.renames`, `diff.relative` and the patch prefixes there (git
+ * 2.50.1).
+ *
+ * @param repo the opened repository
+ * @param fl parsed flags
+ * @param defaultPatch whether no format option means a patch
+ * @param defaultMerge how a merge's diff is made
+ * @param porcelain whether the verb is one for people
+ */
+export async function readDiffFlags(
+  repo: Repo,
+  fl: FlagView,
+  defaultPatch = true,
+  defaultMerge = 'off',
+  porcelain = true,
+): Promise<DiffFlags> {
+  return parseDiffFlags(
+    fl,
+    defaultPatch,
+    defaultMerge,
+    porcelain,
+    porcelain && (await renamesEnabled(repo)),
+    await configBool(repo, 'core.quotepath', true),
+    porcelain ? await prefixConfig(repo) : {},
+    relativeTo(fl, repo.location, porcelain && (await configBool(repo, 'diff.relative', false))),
+  )
+}
+
 /** A similarity option's value as a percentage: `50%`, or a fraction's digits as in `-M5`. */
 export function similarity(spelled: string): number {
   const value = spelled.endsWith('%')
@@ -170,6 +226,7 @@ export function parseDiffFlags(
   defaultRenames = true,
   quotePathFully = true,
   prefixSettings: Record<string, string | undefined> = {},
+  relative = '',
 ): DiffFlags {
   const modes = new Set<string>()
   let threshold: number | null = porcelain && defaultRenames ? RENAME_SCORE : null
@@ -190,6 +247,7 @@ export function parseDiffFlags(
     'patch_with_stat',
     'patch_with_raw',
     'stat_width',
+    'binary',
   )) {
     if (value === false) continue
     if (option === 'no_renames') threshold = null
@@ -204,7 +262,7 @@ export function parseDiffFlags(
       modes.delete('no_patch')
       if (option === 'stat_width') modes.add('stat')
       else if (option.startsWith('patch_with_')) modes.add('patch').add(option.slice(11))
-      else modes.add(option === 'unified' ? 'patch' : option)
+      else modes.add(option === 'unified' || option === 'binary' ? 'patch' : option)
     }
   }
   const nameOnly = modes.has('name_only'),
@@ -215,11 +273,12 @@ export function parseDiffFlags(
     throw new GitError(
       "options '--name-only', '--name-status', '--check', and '-s' cannot be used together",
     )
-  let merge = fl.asStr('diff_merges', defaultMerge)
-  if (fl.asBool('m')) merge = 'separate'
-  if (fl.asBool('c')) merge = 'combined'
-  if (fl.asBool('cc')) merge = 'dense-combined'
-  if (porcelain && fl.asBool('first_parent')) merge = 'first-parent'
+  // The last option to name a format wins. Under --first-parent a merge is
+  // compared with the one parent, whether or not -m asks for its diff.
+  if (porcelain && fl.asBool('first_parent')) defaultMerge = 'first-parent'
+  let merge = defaultMerge
+  for (const [option, value] of fl.occurrences('diff_merges', 'm', 'c', 'cc'))
+    merge = typeof value === 'string' ? value : option
   const aliases: Record<string, string> = {
     none: 'off',
     '1': 'first-parent',
@@ -229,6 +288,7 @@ export function parseDiffFlags(
     cc: 'dense-combined',
   }
   merge = aliases[merge] ?? merge
+  if (merge === 'separate' && defaultMerge === 'first-parent') merge = defaultMerge
   if (!['off', 'separate', 'combined', 'dense-combined', 'first-parent'].includes(merge))
     throw new GitError(`invalid value for '--diff-merges': '${merge}'`)
   // A bare -U requests a patch and keeps any earlier explicit count.
@@ -285,6 +345,9 @@ export function parseDiffFlags(
     rawWidth: option === 'no_abbrev' ? OID_HEX : named,
     context,
     reversedSides: fl.asBool('R'),
+    relative,
+    binary: fl.asBool('binary'),
+    submodules: ignoredSubmodules(fl, IGNORE_UNTRACKED),
     functionContext: fl.asBool('function_context'),
     forceText: fl.asBool('text'),
     nameOnly,
@@ -306,13 +369,21 @@ export function parseDiffFlags(
   }
 }
 
+/** A paired tree delta; every output format consumes these same rows. */
 export interface Change {
+  /** The path the change is listed by. */
   path: string
+  /** The path it had, a rename's source. */
   oldPath: string
   old: TreeEntry | null
   new: TreeEntry | null
   status: string
   score: number
+  /**
+   * The two files `--no-index` compares, `/dev/null` for a side with none;
+   * absent for a change to one path.
+   */
+  names?: readonly [string, string]
 }
 
 export async function compare(
@@ -381,26 +452,37 @@ function textLines(data: Uint8Array): string[] {
   return text === '' ? [] : text.split(/(?<=\n)/)
 }
 
+/** A path as a diff names it, without what `--relative` takes off. */
+export function shownPath(path: string, relative = ''): string {
+  if (relative === '' || !path.startsWith(relative)) return path
+  return path.slice(relative.length).replace(/^\//, '')
+}
+
 /**
- * Every requested format for one two-tree comparison, in git's order:
- * `--name-only` and `--name-status` stand alone; otherwise raw rows come first,
- * then numstat, stat and summary, then a blank line and the patch.
+ * The sides whose ids a raw row prints. A file read where it stands has none git
+ * knows of.
  */
-function showsNewId(row: Change, flags: DiffFlags): boolean {
-  return flags.workTree !== true || flags.sameAsIndex?.has(row.path) === true
+function rawSides(row: Change, flags: DiffFlags): readonly [TreeEntry | null, TreeEntry | null] {
+  if (row.names !== undefined && row.status !== 'R') return [null, null]
+  const known = flags.workTree !== true || flags.sameAsIndex?.has(row.path) === true
+  const old = known || flags.reversedSides !== true ? row.old : null
+  const fresh = known || flags.reversedSides === true ? row.new : null
+  return [old, row.status === UNMERGED ? null : fresh]
 }
 
 /** The rows with a `U` row before each conflicted path's own. */
 export function withUnmerged(rows: Change[], flags: DiffFlags): Change[] {
   if (flags.unmerged === undefined || flags.unmerged.size === 0) return rows
-  const marks = [...flags.unmerged].map(([path, ends]): Change => ({
-    path,
-    oldPath: path,
-    old: null,
-    new: ends[2],
-    status: UNMERGED,
-    score: 0,
-  }))
+  const marks = [...flags.unmerged]
+    .filter(([path]) => path.startsWith(flags.relative ?? ''))
+    .map(([path, ends]): Change => ({
+      path,
+      oldPath: path,
+      old: null,
+      new: ends[2],
+      status: UNMERGED,
+      score: 0,
+    }))
   return [...marks, ...rows].sort(
     (a, b) =>
       compareCodePoints(a.path, b.path) ||
@@ -433,6 +515,13 @@ async function unmergedPatch(
   )
 }
 
+/**
+ * Every requested format for one two-tree comparison, in git's order:
+ * `--name-only` and `--name-status` stand alone; otherwise raw rows come first,
+ * then numstat, stat and summary, then a blank line and the patch. `--relative`
+ * shortens every name but those of the summary, of a conflicted path's diffstat
+ * row and of its combined diff (git 2.50.1).
+ */
 export async function renderChanges(
   repo: Repo,
   ids: Abbreviator,
@@ -455,15 +544,17 @@ export async function renderChanges(
       : [],
   )
   for (const row of rows) {
-    const shown = quotePath(row.path, false, fully)
+    const name = shownPath(row.path, flags.relative)
+    const origin = shownPath(row.oldPath, flags.relative)
+    const shown = quotePath(name, false, fully)
     const status = row.status === 'R' ? `R${String(row.score).padStart(3, '0')}` : row.status
     const nul = flags.terminator === '\0',
       field = nul ? '\0' : '\t'
-    let paths = nul ? row.path : shown
-    if (row.status === 'R')
-      paths = (nul ? row.oldPath : quotePath(row.oldPath, false, fully)) + field + paths
+    let paths = nul ? name : shown
+    if (row.status === 'R') paths = (nul ? origin : quotePath(origin, false, fully)) + field + paths
+    const [first, second] = row.names ?? [origin, name]
     if (flags.nameOnly) {
-      output.push(nul ? row.path : shown)
+      output.push(nul ? second : quotePath(second, false, fully))
       continue
     }
     if (flags.nameStatus) {
@@ -471,19 +562,18 @@ export async function renderChanges(
       continue
     }
     if (flags.raw) {
-      const known = showsNewId(row, flags)
-      const old = known || !flags.reversedSides ? row.old : null
-      const fresh = row.status !== UNMERGED && (known || flags.reversedSides) ? row.new : null
+      const [old, fresh] = rawSides(row, flags)
       output.push(
         `:${mode(row.old)} ${mode(row.new)} ${shortOid(old, width, ids.cut)} ${shortOid(fresh, width, ids.cut)} ${status}${field}${paths}`,
       )
     }
-    const display = row.status === 'R' ? renameName(row.oldPath, row.path, fully) : shown
+    const paired = row.names !== undefined || row.status === 'R'
+    const display = paired ? renameName(first, second, fully) : shown
     if (flags.stat || flags.numstat || flags.shortstat)
       stats.push(
         row.status === UNMERGED
           ? {
-              path: display,
+              path: quotePath(row.path, false, fully),
               insertions: 0,
               deletions: 0,
               binary: false,
@@ -504,12 +594,12 @@ export async function renderChanges(
       continue
     }
     if (flags.numstat && stat) {
-      const name = nul ? (row.status === 'R' ? '\0' + paths : row.path) : display
+      const path = nul ? (paired ? `\0${first}\0${second}` : name) : display
       numbers.push(
-        `${stat.binary ? '-\t-' : `${String(stat.insertions)}\t${String(stat.deletions)}`}\t${name}`,
+        `${stat.binary ? '-\t-' : `${String(stat.insertions)}\t${String(stat.deletions)}`}\t${path}`,
       )
     }
-    if (flags.summary) for (const item of summaryLines(row, display, shown)) summaries.push(item)
+    if (flags.summary) summaries.push(...summaryLines(row, fully))
     if (!flags.patch) continue
     const stages = flags.unmerged?.get(row.path)
     if (stages?.[0] && stages[1]) {
@@ -517,14 +607,14 @@ export async function renderChanges(
         combined.add(row.path)
         patches.push(await unmergedPatch(repo, ids, row.path, flags))
       }
-    } else if (row.status === UNMERGED) patches.push(`* Unmerged path ${row.path}\n`)
+    } else if (row.status === UNMERGED) patches.push(`* Unmerged path ${name}\n`)
     else
       patches.push(
         await filePatch(
           repo,
           ids,
-          row.path,
-          row.oldPath,
+          row.new === null ? first : second,
+          row.old === null ? second : first,
           row.old,
           row.new,
           row.status === 'R' ? row.score : null,
@@ -535,6 +625,7 @@ export async function renderChanges(
           flags.forceText,
           flags.prefixes,
           flags.ignore,
+          flags.binary,
         ),
       )
   }
@@ -591,14 +682,16 @@ async function rowStat(repo: Repo, row: Change, display: string, ignore = ''): P
   if (counted) return { ...counted, path: display }
   const fresh = (await diffstat(repo, new Map(), after))[0]
   if (!fresh) throw new Error('Missing renamed entry')
-  return { ...fresh, path: display, insertions: 0, deletions: 0, oldSize: fresh.newSize }
+  return { ...fresh, path: display, insertions: 0, deletions: 0, newSize: 0 }
 }
 
 /** The `--summary` lines for one change, as git prints them. */
-function summaryLines(row: Change, display: string, shown: string): string[] {
+function summaryLines(row: Change, fully: boolean): string[] {
   const old = row.old,
     fresh = row.new
+  const shown = quotePath(row.path, false, fully)
   if (row.status === 'R') {
+    const display = renameName(row.oldPath, row.path, fully)
     const lines = [` rename ${display} (${String(row.score)}%)`]
     if (old && fresh && old.mode !== fresh.mode)
       lines.push(` mode change ${old.mode} => ${fresh.mode}`)
@@ -696,6 +789,21 @@ export function limited(found: Tree, pathspecs: readonly PathPattern[]): Tree {
       pathspecSelects(path, pathspecs, entry.mode === TREE_MODE),
     ),
   )
+}
+
+/**
+ * Two sides without what `--relative` and `--ignore-submodules` leave out.
+ *
+ * Applied before pairing, so a file moved across the `--relative` folder's edge
+ * is added or deleted, not renamed (git 2.50.1).
+ */
+export function narrowed([before, after]: Side, flags: DiffFlags): Side {
+  const relative = flags.relative ?? ''
+  const gone = flags.submodules === IGNORE_ALL ? submodulePaths(before, after) : new Set<string>()
+  if (relative === '' && gone.size === 0) return [before, after]
+  const kept = (side: Tree): Tree =>
+    new Map([...side].filter(([path]) => path.startsWith(relative) && !gone.has(path)))
+  return [kept(before), kept(after)]
 }
 
 /**
@@ -802,18 +910,15 @@ export async function commitSides(
   if (!trees.length && !root) return []
   if (trees.length === 1 || flags.merge === 'first-parent') trees = trees.slice(0, 1)
   else if (trees.length > 1 && flags.merge === 'off') return []
-  if (recursive) {
-    if (!trees.length) return [await changedEntries(repo, null, commit.tree, flags.pathspecs)]
-    const sides: Side[] = []
-    for (const tree of trees)
-      sides.push(await changedEntries(repo, tree, commit.tree, flags.pathspecs))
-    return sides
-  }
-  const after = await entries(repo, commit.tree, recursive, flags.pathspecs)
-  if (!trees.length) return [[new Map(), after]]
   const sides: Side[] = []
-  for (const tree of trees)
-    sides.push([await entries(repo, tree, recursive, flags.pathspecs), after])
+  const after = recursive ? null : await entries(repo, commit.tree, false, flags.pathspecs)
+  for (const tree of trees.length ? trees : [null]) {
+    const side: Side =
+      after === null
+        ? await changedEntries(repo, tree, commit.tree, flags.pathspecs)
+        : [await entries(repo, tree, false, flags.pathspecs), after]
+    sides.push(narrowed(side, flags))
+  }
   return sides
 }
 
@@ -1164,6 +1269,8 @@ export function joinOutput(
  * @param emptySummary put a blank line under a header whose diff is empty, as
  *   `show` does for a summary or a combined diff
  * @param parents the parents the header prints, the commit's own when null
+ * @param mark what the header's %m prints
+ * @param entry the ref's move that named the commit
  */
 export async function commitEntry(
   repo: Repo,
@@ -1176,6 +1283,7 @@ export async function commitEntry(
   emptySummary = false,
   parents: readonly string[] | null = null,
   mark = RIGHT_MARK,
+  entry: ReflogEntry | null = null,
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
   const merged = display.abbrevCommit && commit.parents.length > 1
@@ -1187,7 +1295,17 @@ export async function commitEntry(
         ]
       : [],
   )
-  const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator, mark)
+  const head = commitHeader(
+    commit,
+    display,
+    width,
+    ids.cut,
+    decor,
+    parents,
+    diff.terminator,
+    mark,
+    entry,
+  )
   const bodies = await commitOutput(repo, ids, commit, diff, sides)
   const length = display.abbrevCommit ? width : OID_HEX
   return joinOutput(commit, head, bodies, display.pretty.kind, length, ids.cut, diff, emptySummary)

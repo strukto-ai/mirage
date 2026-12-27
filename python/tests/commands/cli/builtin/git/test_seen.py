@@ -687,3 +687,51 @@ async def test_the_history_walk_sights_each_place_once(history: Path):
             assert repo.seen[ok] == ["ok.txt"]
         finally:
             reset_caller(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "diff --no-index secret.txt ok.txt",
+        "diff --no-index ok.txt secret.txt",
+        "diff --no-index --name-status box/secret.txt box/pub.txt",
+        "diff --relative=secret.txt HEAD~4 HEAD",
+        "reflog -- secret.txt",
+    ],
+)
+async def test_a_hidden_name_reads_as_an_absent_one(history: Path, line: str):
+    code, out, err = await shell(history, line, "veiled")
+    absent = line.replace("secret.txt", "nosuch.t")
+    other = await shell(history, absent, "veiled")
+    named = out.replace("secret.txt", "nosuch.t")
+    assert (code, named, err.replace("secret.txt", "nosuch.t")) == other
+
+
+@pytest.mark.asyncio
+async def test_a_denied_file_in_a_compared_folder_is_a_fatal(history: Path):
+    line = "mkdir none; git diff --no-index none ."
+    assert await shell(history, line, "sealed") == (
+        128,
+        "",
+        'error: open("./secret.txt"): Permission denied\n'
+        "fatal: cannot hash ./secret.txt\n",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git log --name-only --format=%s --output=saved && cat saved",
+        "git diff --binary HEAD~5 HEAD --output=saved && cat saved",
+        "git diff --relative=box HEAD~5 HEAD",
+        "mkdir none; git diff --no-index --name-status none box",
+        "git branch a HEAD~2; git branch b HEAD~1; git reflog a b --stat",
+        "git branch a HEAD~2; git branch b HEAD~1; git reflog a b -p",
+    ],
+)
+async def test_no_option_brings_a_hidden_file_back(history: Path, line: str):
+    code, out, err = await shell(history, line, "veiled")
+    assert err == ""
+    assert "pub" in out and "secret.txt" not in out and "boxed" not in out

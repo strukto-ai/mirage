@@ -61,6 +61,15 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             ["stash", "show", "--name-only", "stash@{0}"],
             ["stash", "show", "--name-only", "0"],
             ["stash", "show", "--name-only", "--", "0"],
+            ["stash", "show", "-U0"],
+            ["stash", "show", "-s"],
+            ["stash", "show", "--binary", "--no-renames"],
+            ["stash", "list", "--stat"],
+            ["stash", "list", "-p", "-1"],
+            ["stash", "list", "--cc", "--name-only"],
+            ["stash", "list", "--date=iso"],
+            ["stash", "list", "--format=%gd%x09%H%x09%gs%x09%gn"],
+            ["stash", "list", "--oneline", "main"],
         ):
             native = subprocess.check_output(
                 ["git", "-C", str(repo_path), *arguments]

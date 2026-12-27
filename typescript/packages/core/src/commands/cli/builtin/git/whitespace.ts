@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { UNMERGED } from './constants.ts'
-import type { Change } from './diff_output.ts'
+import { type Change, shownPath } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { blobData, byteLines } from './patch.ts'
@@ -131,12 +131,14 @@ export function whitespaceErrors(
 /**
  * What `git diff --check` prints of a comparison; empty when clean. A file
  * now binary is passed over, as git does. The rules a `.gitattributes` sets for
- * a path are not read. Mirrors Python's `check_changes`.
+ * a path are not read. `relative` is what `--relative` takes off the front of a
+ * name. Mirrors Python's `check_changes`.
  */
 export async function checkChanges(
   repo: Repo,
   rows: readonly Change[],
   rules: WhitespaceRules,
+  relative = '',
 ): Promise<string> {
   const out: string[] = []
   for (const row of rows) {
@@ -144,7 +146,14 @@ export async function checkChanges(
     const old = await blobData(repo, row.old),
       fresh = await blobData(repo, row.new)
     if (!fresh.subarray(0, BINARY_SNIFF).includes(0))
-      out.push(whitespaceErrors(row.path, byteLines(old), byteLines(fresh), rules))
+      out.push(
+        whitespaceErrors(
+          shownPath(row.names?.[1] ?? row.path, relative),
+          byteLines(old),
+          byteLines(fresh),
+          rules,
+        ),
+      )
   }
   return out.join('')
 }

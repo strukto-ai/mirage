@@ -1838,6 +1838,17 @@
     "REWRITES": "The last step rewriting queued on each path.",
     "rewriting": "Queues one read and rewrite of a file behind the last, for .git/index and .git/shallow; Python's _shallow_held sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts."
    }
+  },
+  "commands/cli/builtin/git/patch": {
+   "typescript_only": {
+    "BASE85": "The digits git's base85 counts with; Python's base64.b85encode holds them.",
+    "base85": "Python has base64.b85encode; the runtime-neutral core has no base85."
+   }
+  },
+  "commands/cli/builtin/git/reflog": {
+   "typescript_only": {
+    "merged": "Merges several logs newest first; Python has heapq.merge."
+   }
   }
  }
 }

@@ -50,7 +50,7 @@ export interface FileStat {
   readonly binary: boolean
   /** Whether the row only says the path is in conflict. */
   readonly unmerged?: boolean
-  /** Byte length of the old blob, 0 when created. */
+  /** Byte length of the old blob, 0 when created or when both sides hold the same one. */
   readonly oldSize: number
   /** Byte length of the new blob, 0 when deleted. */
   readonly newSize: number
@@ -109,11 +109,12 @@ export async function diffstat(
     if (old?.oid === now?.oid && old?.mode === now?.mode) continue
     const oldData = await blobData(repo, old)
     const newData = await blobData(repo, now)
+    const same = old?.oid === now?.oid
     const binary =
       oldData.subarray(0, BINARY_SNIFF).includes(0) || newData.subarray(0, BINARY_SNIFF).includes(0)
     let insertions = 0
     let deletions = 0
-    if (!binary && old?.oid !== now?.oid) {
+    if (!binary && !same) {
       ;[insertions, deletions] = countLines(oldData, newData, ignore)
     }
     stats.push({
@@ -121,8 +122,8 @@ export async function diffstat(
       insertions,
       deletions,
       binary,
-      oldSize: oldData.byteLength,
-      newSize: newData.byteLength,
+      oldSize: same ? 0 : oldData.byteLength,
+      newSize: same ? 0 : newData.byteLength,
     })
   }
   return stats
@@ -213,8 +214,11 @@ export function statTable(
     const name = fittedName(stat.path, column)
     const cell = ` ${name}${' '.repeat(Math.max(0, column - columns(name)))} | `
     if (stat.unmerged === true) return `${cell}${UNMERGED_COUNT}`
-    if (stat.binary)
-      return `${cell}${BINARY_COUNT.padStart(countColumn)} ${String(stat.oldSize)} -> ${String(stat.newSize)} bytes`
+    if (stat.binary) {
+      const size = ` ${String(stat.oldSize)} -> ${String(stat.newSize)} bytes`
+      const same = stat.oldSize === 0 && stat.newSize === 0
+      return `${cell}${BINARY_COUNT.padStart(countColumn)}${same ? '' : size}`
+    }
     let plus = stat.insertions
     let minus = stat.deletions
     if (largest > graph) {

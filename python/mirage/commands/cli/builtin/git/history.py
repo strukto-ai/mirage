@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, TypeAlias
 
-from dulwich.objects import Commit, ObjectID, Tag
+from dulwich.objects import Commit, ObjectID, ShaFile, Tag
 from dulwich.refs import (
     HEADREF,
     LOCAL_BRANCH_PREFIX,
@@ -59,6 +59,7 @@ from mirage.commands.cli.builtin.git.errors import (
     NoSuchPathError,
     NoWalkOrderError,
     PatternCompileError,
+    PatternLimitError,
     RevisionAndFilenameError,
     UnbornBranchError,
     UnrecognizedArgumentError,
@@ -69,6 +70,7 @@ from mirage.commands.cli.builtin.git.format import (
     DEFAULT_DATE,
     MEDIUM,
     LogFormat,
+    ReflogEntry,
     needs_decorations,
     parse_pretty,
 )
@@ -220,10 +222,11 @@ class LogFlags:
             ``--right-only`` shows, None for both.
         pathspecs (tuple[PathPattern, ...]): the pathspecs the history
             is limited to, none for the whole tree.
-        merge_diffs (bool): whether ``-m`` or ``--diff-merges`` asks
-            for merges' diffs against their parents. Only then does a
-            path walk keep merges' whole history; the first-parent diff
-            ``--first-parent`` implies leaves it simplified (git 2.47.3).
+        merge_diffs (bool): whether ``-m`` or a ``--diff-merges`` asks
+            for merges' diffs against their parents, though a later option
+            takes the format back. Only then does a path walk keep merges'
+            whole history; the first-parent diff ``--first-parent``
+            implies leaves it simplified (git 2.47.3 and 2.50.1).
     """
 
     max_count: int | None
@@ -560,7 +563,9 @@ def parse_flags(
         left_right=fl.as_bool("left_right"),
         side=LEFT_MARK if left_only else RIGHT_MARK if right_only else None,
         merge_diffs=fl.as_bool("m")
-        or fl.as_str("diff_merges", "off") in PARENT_DIFFS,
+        or any(
+            value in PARENT_DIFFS for _, value in fl.occurrences("diff_merges")
+        ),
     )
 
 
@@ -1510,8 +1515,7 @@ def _hits(pattern: LinePattern, text: str) -> bool:
         text (str): the line or identity.
 
     Raises:
-        GitError: a -P search gave up at PCRE2's match limit, which git
-            dies on in its own words.
+        PatternLimitError: a -P search gave up at PCRE2's match limit.
     """
     if isinstance(pattern, PosixRegex):
         return (
@@ -1520,9 +1524,7 @@ def _hits(pattern: LinePattern, text: str) -> bool:
     try:
         return pattern.matches_blocking(byte_view(text, pattern.utf8))
     except SearchLimit as exc:
-        raise GitError(
-            "pcre2_jit_match failed with error code -47: match limit exceeded"
-        ) from exc
+        raise PatternLimitError from exc
 
 
 def _message_matches(
@@ -1705,7 +1707,7 @@ def walked(
         _Simplifier(
             repo,
             flags.pathspecs,
-            flags.merge_diffs and diff.merge in ("separate", "first-parent"),
+            flags.merge_diffs,
             flags.graph,
             ends.hidden,
         )
@@ -1814,6 +1816,76 @@ def walked(
         marks | dict.fromkeys(ids, BOUNDARY_MARK),
         on_left | (lefts & ids),
     )
+
+
+def _reads(flags: LogFlags) -> bool:
+    """Whether a log leaves commits out for what they hold.
+
+    Args:
+        flags (LogFlags): the parsed invocation.
+    """
+    window = flags.since, flags.until, flags.min_parents, flags.max_parents
+    return (
+        any((flags.authors, flags.committers, flags.greps, flags.pathspecs))
+        or flags.pickaxe is not None
+        or any(end is not None for end in window)
+    )
+
+
+def reflog_steps(
+    repo: BaseRepo,
+    entries: Iterable[ReflogEntry],
+    flags: LogFlags,
+    diff: DiffFlags,
+    whole: bool,
+) -> list[tuple[Commit, ReflogEntry]]:
+    """The moves of a ref a log prints, each with the commit it was to.
+
+    The filters, ``--skip`` and ``-n`` read as they do in ``walked``; a
+    path keeps the moves to a commit that changed it.
+
+    Args:
+        repo (BaseRepo): repository holding the commits.
+        entries (Iterable[ReflogEntry]): the moves, newest first.
+        flags (LogFlags): the parsed invocation.
+        diff (DiffFlags): the diff the pickaxe searches.
+        whole (bool): whether the output prints more of a commit than its
+            id. Without it, and with nothing to filter by, none is read.
+    """
+    whole = whole or _reads(flags) or diff.diff_filter is not None
+    simplify = (
+        _Simplifier(repo, flags.pathspecs, flags.merge_diffs)
+        if flags.pathspecs
+        else None
+    )
+    steps: list[tuple[Commit, ReflogEntry]] = []
+    skipped = 0
+    for entry in entries:
+        if flags.max_count is not None and len(steps) >= flags.max_count:
+            break
+        if whole:
+            commit = read_commit(repo, entry.oid)
+            if not _in_window(commit, flags):
+                continue
+            if not _filters_pass(commit, flags):
+                continue
+            if simplify is not None:
+                simplify.follow(commit, commit.parents, frozenset())
+                if not simplify.shown[commit.id]:
+                    continue
+            if skipped >= flags.skip and not shows(repo, commit, diff):
+                continue
+        else:
+            named = ShaFile.from_raw_string(
+                Commit.type_num, b"", ObjectID(entry.oid)
+            )
+            assert isinstance(named, Commit)
+            commit = named
+        if skipped < flags.skip:
+            skipped += 1
+            continue
+        steps.append((commit, entry))
+    return steps
 
 
 def select(

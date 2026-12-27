@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from stat import S_IFMT, S_IFREG, S_IXUSR
 
@@ -30,13 +30,20 @@ from mirage.commands.cli.builtin.git.add import entry_mode
 from mirage.commands.cli.builtin.git.constants import (
     GITLINK,
     HEAD_REF,
+    IGNORE_ALL,
+    IGNORE_DIRTY,
+    IGNORE_NONE,
+    IGNORE_UNTRACKED,
     SYMLINK,
 )
 from mirage.commands.cli.builtin.git.embedded import (
     embedded_head,
     embedded_location,
 )
-from mirage.commands.cli.builtin.git.errors import UnhashableFileError
+from mirage.commands.cli.builtin.git.errors import (
+    GitError,
+    UnhashableFileError,
+)
 from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     still_stats,
@@ -49,7 +56,7 @@ from mirage.commands.cli.builtin.git.pathspec import decoded, visible_entries
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.rows import entry_path
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.tree import Tree, tree_entries
+from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry, tree_entries
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     PathPattern,
@@ -62,6 +69,7 @@ from mirage.commands.cli.builtin.git.worktree import (
     UNTRACKED_NORMAL,
     scan,
 )
+from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.shell.bytes import decode_text, encode_text
@@ -477,8 +485,53 @@ class EmbeddedChange:
     head: str | None
 
 
+def ignored_submodules(fl: FlagView, default: str) -> str:
+    """What ``--ignore-submodules`` leaves out, all of it for a bare one.
+
+    Args:
+        fl (FlagView): parsed flags.
+        default (str): the answer without the option.
+
+    Raises:
+        GitError: a value git gives no meaning.
+    """
+    spelled = fl.occurrences("ignore_submodules")
+    if not spelled:
+        return default
+    _, value = spelled[-1]
+    when = value if isinstance(value, str) else IGNORE_ALL
+    if when not in (IGNORE_NONE, IGNORE_UNTRACKED, IGNORE_DIRTY, IGNORE_ALL):
+        raise GitError(f"bad --ignore-submodules argument: {when}")
+    return when
+
+
+def submodule_paths(
+    before: Mapping[bytes, TreeEntry],
+    after: Mapping[bytes, TreeEntry],
+) -> set[bytes]:
+    """The paths that are a submodule wherever two sides hold them.
+
+    One that is a file on the other side changed its type, which is no
+    change of the submodule's own: ``--ignore-submodules`` keeps it
+    (git 2.50.1).
+
+    Args:
+        before (Mapping[bytes, TreeEntry]): path to (mode, id).
+        after (Mapping[bytes, TreeEntry]): path to (mode, id).
+    """
+    return {
+        path
+        for path in {*before, *after}
+        if all(
+            side[path][0] == GITLINK
+            for side in (before, after)
+            if path in side
+        )
+    }
+
+
 async def _embedded_change(
-    vfs: Files, worktree: PathSpec, name: str, recorded: bytes, mode: str
+    vfs: Files, worktree: PathSpec, name: str, recorded: bytes, ignored: str
 ) -> EmbeddedChange | None:
     """What changed in the repository a gitlink records, as git's long
     format names it: commits past the recorded one, then modified and
@@ -489,26 +542,28 @@ async def _embedded_change(
         worktree (PathSpec): the outer working tree's root.
         name (str): the gitlink's repository-relative path.
         recorded (bytes): the commit the index records.
-        mode (str): the outer status's untracked mode, which the nested
-            one takes for ``no``.
+        ignored (str): what ``--ignore-submodules`` leaves out.
     """
     location = await embedded_location(vfs, worktree.join(name))
     if location is None:
         return None
     head = await embedded_head(vfs, location)
+    moved = [] if head == recorded.decode() else ["new commits"]
+    if ignored == IGNORE_DIRTY:
+        return EmbeddedChange(", ".join(moved), head) if moved else None
     # Only what the session sees counts, and a repository nested in this
     # one reports its content as git's recursive status does.
     every, _, _ = await collect(
         vfs,
         await open_repo(vfs, location),
         location,
-        UNTRACKED_NO if mode == UNTRACKED_NO else UNTRACKED_NORMAL,
+        UNTRACKED_NO if ignored == IGNORE_UNTRACKED else UNTRACKED_NORMAL,
         embedded={},
     )
     rows = [r for r in every if reader_of(vfs).visible(r.path)]
 
     notes = [
-        *([] if head == recorded.decode() else ["new commits"]),
+        *moved,
         *(
             ["modified content"]
             if any(
@@ -534,7 +589,7 @@ async def work_changes(
     entries: dict[bytes, IndexEntry],
     found: WorkTree,
     embedded: dict[str, EmbeddedChange] | None = None,
-    mode: str = UNTRACKED_NORMAL,
+    ignored: str = IGNORE_NONE,
     refreshed: dict[bytes, IndexEntry] | None = None,
 ) -> dict[str, str]:
     """Compare the index with the working tree: what is not staged yet.
@@ -561,8 +616,8 @@ async def work_changes(
         embedded (dict[str, EmbeddedChange] | None): where to keep what
             changed in each gitlink's repository; None reads gitlinks
             unchanged.
-        mode (str): the untracked mode, which a gitlink's own status takes
-            for ``no``.
+        ignored (str): what ``--ignore-submodules`` leaves out; for all
+            of it no gitlink's repository is read.
         refreshed (dict[bytes, IndexEntry] | None): where to keep the
             entries of files read and found unchanged; None keeps none.
     """
@@ -571,10 +626,14 @@ async def work_changes(
     for path, entry in entries.items():
         name = decode_text(path)
         if entry.mode == GITLINK:
-            if embedded is None or name not in found.repos:
+            if embedded is None or ignored == IGNORE_ALL:
+                continue
+            if name in found.files:
+                changes[name] = TYPE_CHANGED
+            if name not in found.repos:
                 continue
             change = await _embedded_change(
-                vfs, worktree, name, entry.sha, mode
+                vfs, worktree, name, entry.sha, ignored
             )
             if change is not None:
                 changes[name] = MODIFIED
@@ -623,6 +682,7 @@ async def work_entries(
     location: RepoLocation,
     state: IndexState,
     patterns: Sequence[PathPattern] = (),
+    ignored: str = IGNORE_UNTRACKED,
 ) -> Tree:
     """The working tree as entries, for the side ``git diff`` compares.
 
@@ -646,6 +706,8 @@ async def work_entries(
         patterns (Sequence[PathPattern]): the pathspecs the walk is
             narrowed to; an entry it did not go to reads as gone, for the
             caller to drop. None of them walks the whole tree.
+        ignored (str): what ``--ignore-submodules`` leaves out, untracked
+            files in one by default (git 2.50.1).
     """
     tracked = {
         decode_text(path)
@@ -654,7 +716,7 @@ async def work_entries(
     found = await scan(vfs, location, tracked, UNTRACKED_NO, patterns=patterns)
     embedded: dict[str, EmbeddedChange] = {}
     changes = await work_changes(
-        vfs, location.worktree, state.entries, found, embedded
+        vfs, location.worktree, state.entries, found, embedded, ignored
     )
     entries = staged_entries(state)
     store = repo.object_store
@@ -835,6 +897,7 @@ async def collect(
     show_ignored: bool = False,
     patterns: Sequence[PathPattern] = (),
     embedded: dict[str, EmbeddedChange] | None = None,
+    ignored: str = IGNORE_NONE,
 ) -> tuple[list[StatusRow], IndexState, bool]:
     """Everything ``status`` reports, in one pass over the three sources.
 
@@ -850,6 +913,9 @@ async def collect(
         embedded (dict[str, EmbeddedChange] | None): where to keep what
             changed in each gitlink's repository, which the rows name;
             None reads gitlinks unchanged.
+        ignored (str): what ``--ignore-submodules`` leaves out. With
+            untracked files not reported, untracked ones in a gitlink's
+            repository are not either (git 2.47.3).
     """
     state = await read_index(vfs, location.gitdir)
     # HEAD's tree is read on a worker thread: it fetches objects through a
@@ -874,22 +940,18 @@ async def collect(
         vfs, location, tracked, mode, show_ignored, patterns, gitlinks=gitlinks
     )
     unstaged = await work_changes(
-        vfs, location.worktree, state.entries, found, embedded, mode
+        vfs,
+        location.worktree,
+        state.entries,
+        found,
+        embedded,
+        IGNORE_UNTRACKED
+        if mode == UNTRACKED_NO and ignored == IGNORE_NONE
+        else ignored,
     )
-    # With untracked files not reported, git says nothing of a gitlink
-    # whose repository only has untracked content (git 2.47.3).
-    if embedded is not None and mode == UNTRACKED_NO:
-        for name, change in list(embedded.items()):
-            note = ", ".join(
-                part
-                for part in change.note.split(", ")
-                if part != "untracked content"
-            )
-            if note:
-                embedded[name] = replace(change, note=note)
-            else:
-                del embedded[name]
-                unstaged.pop(name, None)
+    if ignored == IGNORE_ALL:
+        for raw in submodule_paths(head or {}, staged_entries(state)):
+            staged.pop(decode_text(raw), None)
     conflicts = conflict_codes(state.conflicts)
 
     # The verdicts name a path as text with its undecodable bytes

@@ -104,7 +104,33 @@ const DIFF_RESULT_OPTIONS = [
   ...ABBREV_OPTIONS,
 ]
 
+const IGNORE_SUBMODULES_OPTION = new Argument('--ignore-submodules', {
+  nargs: '?',
+  attachedOnly: true,
+  metavar: 'when',
+  help: 'Leave out submodule changes: all (the default), dirty, untracked or none',
+})
+
 const DIFF_OPTIONS = [
+  new Argument('--relative', {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'path',
+    help: "Show only this folder's paths, named from it",
+  }),
+  new Argument('--no-relative', {
+    action: 'store_true',
+    help: 'Show every path, named from the top',
+  }),
+  new Argument('--binary', {
+    action: 'store_true',
+    help: 'Show a patch that holds binary files too',
+  }),
+  new Argument('--output', {
+    metavar: 'file',
+    help: 'Write to this file instead of standard output',
+  }),
+  IGNORE_SUBMODULES_OPTION,
   new Argument(['-w', '--ignore-all-space'], {
     action: 'store_true',
     help: 'Ignore all whitespace within lines',
@@ -368,6 +394,29 @@ const LOG_OPTIONS = [
   new Argument('--until', { help: 'Commits older than a date (ISO-8601 or epoch)' }),
 ]
 
+// What picks a history to walk, which a reflog has no part of.
+const WALK_OPTIONS = new Set([
+  '--reverse',
+  '--graph',
+  '--topo-order',
+  '--date-order',
+  '--branches',
+  '--tags',
+  '--remotes',
+  '--glob',
+  '--exclude',
+  '--not',
+  '--no-walk',
+  '--do-walk',
+  '--boundary',
+  '--left-right',
+  '--left-only',
+  '--right-only',
+])
+const REFLOG_OPTIONS = LOG_OPTIONS.filter(
+  (option) => !option.names.some((name) => WALK_OPTIONS.has(name)),
+)
+
 const MAILMAP_OPTIONS = [
   new Argument('--mailmap', { action: 'store_true', help: 'Apply mailmap to identities' }),
   new Argument('--use-mailmap', { action: 'store_true', help: 'Apply mailmap to identities' }),
@@ -387,6 +436,7 @@ const SHOW_OPTIONS = [
 
 const STATUS_OPTIONS = [
   NO_COLUMN_OPTION,
+  IGNORE_SUBMODULES_OPTION,
   new Argument(['-z', '--null'], {
     action: 'store_true',
     help: 'End each entry with NUL; implies --porcelain',
@@ -766,11 +816,10 @@ export const GIT = new CLI({
         name: 'reflog',
         description: 'Show reference history',
         arguments: [
-          new Argument(['-n', '--max-count'], {
-            type: 'int',
-            numericShorthand: true,
-            help: 'Limit the number of entries',
-          }),
+          ...REFLOG_OPTIONS,
+          ...ABBREV_OPTIONS,
+          ...ABBREV_COMMIT_OPTIONS,
+          ...DIFF_OPTIONS,
           REVISION,
         ],
       }),
@@ -853,6 +902,10 @@ export const GIT = new CLI({
           new Argument(['-G', '--basic-regexp'], {
             action: 'store_true',
             help: 'Use basic regular expressions',
+          }),
+          new Argument(['-P', '--perl-regexp'], {
+            action: 'store_true',
+            help: 'Use Perl-compatible regular expressions',
           }),
           new Argument(['-w', '--word-regexp'], {
             action: 'store_true',
@@ -1131,6 +1184,13 @@ export const GIT = new CLI({
             name: 'list',
             description: 'List stashed changes',
             allowDashedOperands: true,
+            arguments: [
+              ...REFLOG_OPTIONS,
+              ...ABBREV_OPTIONS,
+              ...ABBREV_COMMIT_OPTIONS,
+              ...DIFF_OPTIONS,
+              new Argument('texts', { metavar: '', nargs: '*' }),
+            ],
           }),
           new CommandSpec({
             name: 'show',
@@ -1726,6 +1786,10 @@ export const GIT = new CLI({
         arguments: [
           ...DIFF_OPTIONS,
           ...DIFF_RESULT_OPTIONS,
+          new Argument('--no-index', {
+            action: 'store_true',
+            help: 'Compare two paths as they stand',
+          }),
           new Argument('--check', {
             action: 'store_true',
             help: 'Warn of whitespace errors and conflict markers',
@@ -1796,12 +1860,13 @@ export const GIT = new CLI({
   handlers: {
     reflog: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { reflog }] = await Promise.all([
+        const [{ diverting, verb }, { reflog }] = await Promise.all([
           import('./session.ts'),
           import('./reflog.ts'),
         ])
-        return verb(reflog)
+        return verb(diverting(reflog))
       }),
+      writeWhen: ['--output'],
     }),
     'for-each-ref': new CLIHandler({
       fn: lazyVerb(async () => {
@@ -1905,21 +1970,23 @@ export const GIT = new CLI({
     }),
     'stash list': new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { stashList }] = await Promise.all([
+        const [{ diverting, verb }, { stashList }] = await Promise.all([
           import('./session.ts'),
           import('./stash.ts'),
         ])
-        return verb(stashList)
+        return verb(diverting(stashList))
       }),
+      writeWhen: ['--output'],
     }),
     'stash show': new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { stashShow }] = await Promise.all([
+        const [{ diverting, verb }, { stashShow }] = await Promise.all([
           import('./session.ts'),
           import('./stash.ts'),
         ])
-        return verb(stashShow)
+        return verb(diverting(stashShow))
       }),
+      writeWhen: ['--output'],
     }),
     version: new CLIHandler({
       fn: lazyVerb(async () => {
@@ -2006,30 +2073,33 @@ export const GIT = new CLI({
     }),
     'diff-tree': new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { diffTree }] = await Promise.all([
+        const [{ diverting, verb }, { diffTree }] = await Promise.all([
           import('./session.ts'),
           import('./show.ts'),
         ])
-        return verb(diffTree)
+        return verb(diverting(diffTree))
       }),
+      writeWhen: ['--output'],
     }),
     'diff-files': new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { diffFiles }] = await Promise.all([
+        const [{ diverting, verb }, { diffFiles }] = await Promise.all([
           import('./session.ts'),
           import('./diff.ts'),
         ])
-        return verb(diffFiles)
+        return verb(diverting(diffFiles))
       }),
+      writeWhen: ['--output'],
     }),
     'diff-index': new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { diffIndex }] = await Promise.all([
+        const [{ diverting, verb }, { diffIndex }] = await Promise.all([
           import('./session.ts'),
           import('./diff.ts'),
         ])
-        return verb(diffIndex)
+        return verb(diverting(diffIndex))
       }),
+      writeWhen: ['--output'],
     }),
     'ls-remote': new CLIHandler({
       fn: lazyVerb(async () => {
@@ -2078,27 +2148,33 @@ export const GIT = new CLI({
     }),
     log: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { log }] = await Promise.all([import('./session.ts'), import('./log.ts')])
-        return verb(log)
+        const [{ diverting, verb }, { log }] = await Promise.all([
+          import('./session.ts'),
+          import('./log.ts'),
+        ])
+        return verb(diverting(log))
       }),
+      writeWhen: ['--output'],
     }),
     show: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { show }] = await Promise.all([
+        const [{ diverting, verb }, { show }] = await Promise.all([
           import('./session.ts'),
           import('./show.ts'),
         ])
-        return verb(show)
+        return verb(diverting(show))
       }),
+      writeWhen: ['--output'],
     }),
     diff: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { diff }] = await Promise.all([
+        const [{ diverting, verb }, { diff }] = await Promise.all([
           import('./session.ts'),
           import('./diff.ts'),
         ])
-        return verb(diff)
+        return verb(diverting(diff))
       }),
+      writeWhen: ['--output'],
     }),
     branch: new CLIHandler({
       fn: lazyVerb(async () => {

@@ -31,6 +31,12 @@ SYMLINK = 0o120000
 # the working tree; git only makes sure a directory stands at the name.
 GITLINK = 0o160000
 UNMERGED = "U"
+# What ``--ignore-submodules`` leaves out of a submodule's changes: nothing,
+# untracked files in it, every uncommitted change in it, or all of them.
+IGNORE_NONE = "none"
+IGNORE_UNTRACKED = "untracked"
+IGNORE_DIRTY = "dirty"
+IGNORE_ALL = "all"
 # A subtree, which git spells 40000 in a tree object and 040000 when it
 # prints one.
 TREE = 0o040000

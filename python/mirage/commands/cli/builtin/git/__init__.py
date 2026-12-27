@@ -51,7 +51,11 @@ from mirage.commands.cli.builtin.git.reflog import reflog
 from mirage.commands.cli.builtin.git.reset import reset
 from mirage.commands.cli.builtin.git.restore import restore
 from mirage.commands.cli.builtin.git.rm import rm
-from mirage.commands.cli.builtin.git.session import index_locked, verb
+from mirage.commands.cli.builtin.git.session import (
+    diverting,
+    index_locked,
+    verb,
+)
 from mirage.commands.cli.builtin.git.shortlog import shortlog
 from mirage.commands.cli.builtin.git.show import diff_tree, show
 from mirage.commands.cli.builtin.git.stash import stash_list, stash_show
@@ -128,7 +132,39 @@ COLOR_OPTIONS = (
     ),
 )
 
+IGNORE_SUBMODULES_OPTION = Argument(
+    "--ignore-submodules",
+    nargs="?",
+    attached_only=True,
+    metavar="when",
+    help="Leave out submodule changes: all (the default), dirty, "
+    "untracked or none",
+)
+
 DIFF_OPTIONS = (
+    Argument(
+        "--relative",
+        nargs="?",
+        attached_only=True,
+        metavar="path",
+        help="Show only this folder's paths, named from it",
+    ),
+    Argument(
+        "--no-relative",
+        action="store_true",
+        help="Show every path, named from the top",
+    ),
+    Argument(
+        "--binary",
+        action="store_true",
+        help="Show a patch that holds binary files too",
+    ),
+    Argument(
+        "--output",
+        metavar="file",
+        help="Write to this file instead of standard output",
+    ),
+    IGNORE_SUBMODULES_OPTION,
     Argument(
         "-w",
         "--ignore-all-space",
@@ -565,6 +601,31 @@ LOG_OPTIONS = (
     ),
 )
 
+# What picks a history to walk, which a reflog has no part of.
+WALK_OPTIONS = frozenset(
+    (
+        "--reverse",
+        "--graph",
+        "--topo-order",
+        "--date-order",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--glob",
+        "--exclude",
+        "--not",
+        "--no-walk",
+        "--do-walk",
+        "--boundary",
+        "--left-right",
+        "--left-only",
+        "--right-only",
+    )
+)
+REFLOG_OPTIONS = tuple(
+    option for option in LOG_OPTIONS if not WALK_OPTIONS & {*option.names}
+)
+
 MAILMAP_OPTIONS = (
     Argument(
         "--mailmap", action="store_true", help="Apply mailmap to identities"
@@ -957,6 +1018,7 @@ TAG_OPTIONS = (
 
 STATUS_OPTIONS = (
     NO_COLUMN_OPTION,
+    IGNORE_SUBMODULES_OPTION,
     Argument(
         "-z",
         "--null",
@@ -1064,13 +1126,10 @@ GIT = CLI(
                 name="reflog",
                 description="Show reference history",
                 arguments=(
-                    Argument(
-                        "-n",
-                        "--max-count",
-                        type="int",
-                        numeric_shorthand=True,
-                        help="Limit the number of entries",
-                    ),
+                    *REFLOG_OPTIONS,
+                    *ABBREV_OPTIONS,
+                    *ABBREV_COMMIT_OPTIONS,
+                    *DIFF_OPTIONS,
                     REVISION,
                 ),
             ),
@@ -1197,6 +1256,12 @@ GIT = CLI(
                         "--basic-regexp",
                         action="store_true",
                         help="Use basic regular expressions",
+                    ),
+                    Argument(
+                        "-P",
+                        "--perl-regexp",
+                        action="store_true",
+                        help="Use Perl-compatible regular expressions",
                     ),
                     Argument(
                         "-w",
@@ -1644,6 +1709,13 @@ GIT = CLI(
                         name="list",
                         description="List stashed changes",
                         allow_dashed_operands=True,
+                        arguments=(
+                            *REFLOG_OPTIONS,
+                            *ABBREV_OPTIONS,
+                            *ABBREV_COMMIT_OPTIONS,
+                            *DIFF_OPTIONS,
+                            Argument("texts", nargs="*", metavar=""),
+                        ),
                     ),
                     CommandSpec(
                         name="show",
@@ -2490,6 +2562,11 @@ GIT = CLI(
                     *DIFF_OPTIONS,
                     *DIFF_RESULT_OPTIONS,
                     Argument(
+                        "--no-index",
+                        action="store_true",
+                        help="Compare two paths as they stand",
+                    ),
+                    Argument(
                         "--check",
                         action="store_true",
                         help="Warn of whitespace errors and conflict markers",
@@ -2646,7 +2723,9 @@ GIT = CLI(
         ),
     ),
     handlers={
-        "reflog": CLIHandler(fn=verb(reflog)),
+        "reflog": CLIHandler(
+            fn=verb(diverting(reflog)), write_when=("--output",)
+        ),
         "for-each-ref": CLIHandler(fn=verb(for_each_ref)),
         "cat-file": CLIHandler(fn=verb(cat_file)),
         "hash-object": CLIHandler(
@@ -2660,8 +2739,12 @@ GIT = CLI(
         "help": CLIHandler(fn=verb(help_cmd)),
         "init": CLIHandler(fn=verb(init), write=True),
         "fsck": CLIHandler(fn=verb(fsck)),
-        "stash list": CLIHandler(fn=verb(stash_list)),
-        "stash show": CLIHandler(fn=verb(stash_show)),
+        "stash list": CLIHandler(
+            fn=verb(diverting(stash_list)), write_when=("--output",)
+        ),
+        "stash show": CLIHandler(
+            fn=verb(diverting(stash_show)), write_when=("--output",)
+        ),
         "version": CLIHandler(fn=verb(version)),
         "remote": CLIHandler(fn=verb(remote)),
         "config": CLIHandler(fn=verb(config), write=True),
@@ -2673,17 +2756,23 @@ GIT = CLI(
         "shortlog": CLIHandler(fn=verb(shortlog)),
         "rev-parse": CLIHandler(fn=verb(rev_parse)),
         "rev-list": CLIHandler(fn=verb(rev_list)),
-        "diff-tree": CLIHandler(fn=verb(diff_tree)),
-        "diff-files": CLIHandler(fn=verb(diff_files)),
-        "diff-index": CLIHandler(fn=verb(diff_index)),
+        "diff-tree": CLIHandler(
+            fn=verb(diverting(diff_tree)), write_when=("--output",)
+        ),
+        "diff-files": CLIHandler(
+            fn=verb(diverting(diff_files)), write_when=("--output",)
+        ),
+        "diff-index": CLIHandler(
+            fn=verb(diverting(diff_index)), write_when=("--output",)
+        ),
         "check-ref-format": CLIHandler(fn=verb(check_ref_format)),
         "ls-remote": CLIHandler(fn=verb(ls_remote)),
         "check-ignore": CLIHandler(fn=verb(check_ignore)),
         "describe": CLIHandler(fn=verb(describe)),
         "status": CLIHandler(fn=verb(status)),
-        "log": CLIHandler(fn=verb(log)),
-        "show": CLIHandler(fn=verb(show)),
-        "diff": CLIHandler(fn=verb(diff)),
+        "log": CLIHandler(fn=verb(diverting(log)), write_when=("--output",)),
+        "show": CLIHandler(fn=verb(diverting(show)), write_when=("--output",)),
+        "diff": CLIHandler(fn=verb(diverting(diff)), write_when=("--output",)),
         "branch": CLIHandler(fn=verb(branch, branch_read_only), write=True),
         "add": CLIHandler(fn=verb(add, index_locked), write=True),
         "reset": CLIHandler(fn=verb(reset, index_locked), write=True),

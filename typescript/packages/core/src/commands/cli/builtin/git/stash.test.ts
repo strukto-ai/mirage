@@ -68,6 +68,15 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
       ['stash', 'show', '--name-only', 'stash@{0}'],
       ['stash', 'show', '--name-only', '0'],
       ['stash', 'show', '--name-only', '--', '0'],
+      ['stash', 'show', '-U0'],
+      ['stash', 'show', '-s'],
+      ['stash', 'show', '--binary', '--no-renames'],
+      ['stash', 'list', '--stat'],
+      ['stash', 'list', '-p', '-1'],
+      ['stash', 'list', '--cc', '--name-only'],
+      ['stash', 'list', '--date=iso'],
+      ['stash', 'list', '--format=%gd%x09%H%x09%gs%x09%gn'],
+      ['stash', 'list', '--oneline', 'main'],
     ]) {
       const result = await ws.shell('git -C /repo ' + args.join(' '))
       expect(new TextDecoder().decode(result.stderr)).toBe('')

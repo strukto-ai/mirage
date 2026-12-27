@@ -32,6 +32,7 @@ import {
   NoSuchPathError,
   NoWalkOrderError,
   PatternCompileError,
+  PatternLimitError,
   RevisionAndFilenameError,
   UnbornBranchError,
   UnrecognizedArgumentError,
@@ -39,11 +40,12 @@ import {
   UsageError,
 } from './errors.ts'
 import {
+  type CommitFacts,
+  type LogFormat,
   MEDIUM,
   needsDecorations,
   parsePretty,
-  type CommitFacts,
-  type LogFormat,
+  type ReflogEntry,
 } from './format.ts'
 import { entries, shows, type DiffFlags } from './diff_output.ts'
 import { HUNK_CONTEXT } from './patch.ts'
@@ -206,9 +208,10 @@ export interface LogFlags {
   /** The line's abort, which a long `--grep`, `--author` or `--committer` search stops at. */
   readonly signal?: AbortSignal
   /**
-   * Whether `-m` or `--diff-merges` asks for merges' diffs against their
-   * parents. Only then does a path walk keep merges' whole history; the
-   * first-parent diff `--first-parent` implies leaves it simplified (git 2.47.3).
+   * Whether `-m` or a `--diff-merges` asks for merges' diffs against their
+   * parents, though a later option takes the format back. Only then does a path
+   * walk keep merges' whole history; the first-parent diff `--first-parent`
+   * implies leaves it simplified (git 2.47.3 and 2.50.1).
    */
   readonly mergeDiffs: boolean
 }
@@ -363,8 +366,7 @@ async function hits(pattern: LinePattern, text: string, signal?: AbortSignal): P
   try {
     return await pattern.matches(view, signal)
   } catch (err) {
-    if (err instanceof SearchLimit)
-      throw new GitError('pcre2_jit_match failed with error code -47: match limit exceeded')
+    if (err instanceof SearchLimit) throw new PatternLimitError()
     throw err
   }
 }
@@ -480,7 +482,9 @@ export function parseFlags(
     boundary: fl.asBool('boundary'),
     leftRight: fl.asBool('left_right'),
     side: leftOnly ? LEFT_MARK : rightOnly ? RIGHT_MARK : null,
-    mergeDiffs: fl.asBool('m') || PARENT_DIFFS.has(fl.asStr('diff_merges', 'off')),
+    mergeDiffs:
+      fl.asBool('m') ||
+      fl.occurrences('diff_merges').some(([, value]) => PARENT_DIFFS.has(String(value))),
     pathspecs: [],
     ...(signal === undefined ? {} : { signal }),
   }
@@ -1517,13 +1521,7 @@ export async function walked(
     return { steps, interesting, boundary: [], parents, marks, left: new Set() }
   const searched: DiffFlags = { ...diff, pickaxe: flags.pickaxe }
   const simplify = flags.pathspecs.length
-    ? new Simplifier(
-        repo,
-        flags.pathspecs,
-        flags.mergeDiffs && (diff.merge === 'separate' || diff.merge === 'first-parent'),
-        flags.graph,
-        ends.hidden,
-      )
+    ? new Simplifier(repo, flags.pathspecs, flags.mergeDiffs, flags.graph, ends.hidden)
     : null
   const kept = (commit: CommitFacts): boolean =>
     simplify === null || simplify.shown.get(commit.oid) === true
@@ -1588,6 +1586,74 @@ export async function walked(
       parents.set(commit.oid, followed)
   }
   return { steps, interesting, boundary, parents, marks, left: onLeft }
+}
+
+/** Whether a log leaves commits out for what they hold. */
+function reads(flags: LogFlags): boolean {
+  return (
+    [flags.authors, flags.committers, flags.greps, flags.pathspecs].some((held) => held.length) ||
+    flags.pickaxe !== null ||
+    [flags.since, flags.until, flags.minParents, flags.maxParents].some((end) => end !== null)
+  )
+}
+
+/**
+ * The moves of a ref a log prints, each with the commit it was to.
+ *
+ * The filters, `--skip` and `-n` read as they do in `walked`; a path keeps the
+ * moves to a commit that changed it. Mirrors Python's `reflog_steps`.
+ *
+ * @param repo repository holding the commits
+ * @param moves the moves, newest first
+ * @param flags the parsed invocation
+ * @param diff the diff the pickaxe searches
+ * @param whole whether the output prints more of a commit than its id. Without
+ *   it, and with nothing to filter by, none is read
+ */
+export async function reflogSteps(
+  repo: Repo,
+  moves: readonly ReflogEntry[],
+  flags: LogFlags,
+  diff: DiffFlags,
+  whole: boolean,
+): Promise<[CommitFacts, ReflogEntry][]> {
+  const read = whole || reads(flags) || (diff.diffFilter ?? null) !== null
+  const simplify = flags.pathspecs.length
+    ? new Simplifier(repo, flags.pathspecs, flags.mergeDiffs)
+    : null
+  // What stands for a commit when only its id is printed.
+  const unread: CommitFacts = {
+    oid: '',
+    tree: '',
+    message: '',
+    authorName: '',
+    authorEmail: '',
+    authorTime: 0,
+    authorTimezoneMinutes: 0,
+    committerName: '',
+    committerEmail: '',
+    committerTime: 0,
+    committerTimezoneMinutes: 0,
+    parents: [],
+  }
+  const steps: [CommitFacts, ReflogEntry][] = []
+  let skipped = 0
+  for (const move of moves) {
+    if (flags.maxCount !== null && steps.length >= flags.maxCount) break
+    let commit = { ...unread, oid: move.oid }
+    if (read) {
+      commit = await commitFacts(repo, move.oid)
+      if (!inWindow(commit, flags) || !(await filtersPass(commit, flags))) continue
+      if (simplify !== null) {
+        await simplify.follow(commit, commit.parents, new Set())
+        if (simplify.shown.get(commit.oid) !== true) continue
+      }
+      if (skipped >= flags.skip && !(await shows(repo, commit, diff))) continue
+    }
+    if (skipped < flags.skip) skipped++
+    else steps.push([commit, move])
+  }
+  return steps
 }
 
 /**

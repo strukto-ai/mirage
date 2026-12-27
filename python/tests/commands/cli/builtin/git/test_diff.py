@@ -13,14 +13,20 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import os
 import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from mirage.commands.cli.builtin.git import GIT
 from mirage.workspace import Workspace
-from tests.commands.cli.builtin.git.conftest import commit_file, commit_gitlink
+from tests.commands.cli.builtin.git.conftest import (
+    commit_file,
+    commit_gitlink,
+    mounted,
+)
 
 
 @pytest.mark.asyncio
@@ -317,3 +323,57 @@ async def test_a_file_swapped_for_a_directory_matches_git(
     await native(repo_path, "add -A")
     await native(repo_path, "commit -q -m swap-second")
     await assert_matches_git(git_ws, repo_path, command)
+
+
+SUBMODULE = r"""
+git init -q -b main sub && echo 1 > sub/f && git -C sub add f &&
+git -C sub commit -qm one && git init -q -b main . &&
+git -c advice.addEmbeddedRepo=false add sub 2> /dev/null &&
+git commit -qm base
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        "echo new > sub/new",
+        "echo 2 > sub/f",
+        "echo 2 > sub/f && git -C sub commit -qam two",
+        "rm -r sub && echo file > sub",
+    ],
+)
+async def test_submodules_are_left_out_as_git_leaves_them(
+    tmp_path: Path, change: str
+):
+    who = {f"GIT_{who}_NAME": "a" for who in ("AUTHOR", "COMMITTER")}
+    who |= {f"GIT_{who}_EMAIL": "a@b" for who in ("AUTHOR", "COMMITTER")}
+    env = {**os.environ, **who, "GIT_CONFIG_GLOBAL": "/dev/null"}
+    script = f"{SUBMODULE.strip()} && {change}"
+    subprocess.run(["bash", "-c", script], check=True, cwd=tmp_path, env=env)
+    with mounted(tmp_path) as ws:
+        ws.register_cli("git", GIT)
+        for line in (
+            "diff",
+            "diff --name-only --ignore-submodules",
+            "diff --name-only --ignore-submodules=dirty",
+            "diff --name-only --ignore-submodules=untracked",
+            "diff --name-only --ignore-submodules=none",
+            "diff --ignore-submodules=all --ignore-submodules=none --stat",
+            "diff-files --name-only",
+            "status --short",
+            "status --short --ignore-submodules",
+            "status --short --ignore-submodules=dirty",
+            "status --short --ignore-submodules=untracked",
+        ):
+            native = subprocess.run(
+                ["git", "-C", str(tmp_path), *line.split()],
+                capture_output=True,
+                env=env,
+            )
+            got = await ws.shell(f"git -C /repo {line}")
+            assert (line, got.exit_code, got.stdout) == (
+                line,
+                native.returncode,
+                native.stdout,
+            )

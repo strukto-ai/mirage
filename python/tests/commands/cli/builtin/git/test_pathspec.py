@@ -25,6 +25,7 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.pathspec import (
     absolute_operand,
     covers,
+    folder_pattern,
     left_whole,
     matched,
     may_hold,
@@ -687,3 +688,8 @@ async def test_the_writing_verbs_take_pathspec_magic(
     left: str,
 ):
     assert await written(setup, line) == (answer, staged, left)
+
+
+def test_a_folder_named_like_a_pattern_is_only_itself():
+    paths = {"[id]/a", "i/a", "d"}
+    assert matched(paths, folder_pattern("[id]")) == {"[id]/a"}

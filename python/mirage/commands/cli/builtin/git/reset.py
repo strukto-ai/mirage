@@ -41,6 +41,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import (
+    Tree,
     resolve_tree,
     tree_entries,
     valid_path,
@@ -124,9 +125,7 @@ async def _operands(
     return None, ()
 
 
-def _recorded(
-    repo: BaseRepo, source: str | None
-) -> dict[bytes, tuple[int, bytes]]:
+def _recorded(repo: BaseRepo, source: str | None) -> Tree:
     """The files a revision's tree holds, nothing on an unborn branch.
 
     Args:

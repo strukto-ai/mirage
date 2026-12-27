@@ -120,6 +120,7 @@ class NotARepositoryError(GitError):
     """
 
     def __init__(self, gitdir: str | None = None, quoted: bool = True) -> None:
+        self.gitdir = gitdir
         if gitdir is None:
             super().__init__(
                 "not a git repository (or any of the parent directories): .git"
@@ -662,6 +663,41 @@ class RefusedMagicError(GitError):
             f"{pathspec}: pathspec magic not supported by this command: "
             f"{listed}"
         )
+
+
+class PatternLimitError(GitError):
+    """A Perl pattern's search gave up at PCRE2's match limit."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "pcre2_jit_match failed with error code -47: match limit exceeded"
+        )
+
+
+class UnwritableOutputError(GitError):
+    """The file ``--output`` names cannot be written.
+
+    Args:
+        path (str): the file, as typed.
+        reason (str): the system's words for why.
+    """
+
+    def __init__(self, path: str, reason: str) -> None:
+        super().__init__(f"could not open '{path}' for writing: {reason}")
+
+
+class InaccessiblePathError(GitError):
+    """A path ``diff --no-index`` was given that nothing stands at.
+
+    Args:
+        path (str): the path, as named on the line.
+    """
+
+    prefix = "error"
+    exit_code = 1
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"Could not access '{path}'")
 
 
 class IgnoredPathsError(GitError):

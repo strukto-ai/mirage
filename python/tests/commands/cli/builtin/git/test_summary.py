@@ -421,3 +421,14 @@ def test_stat_table_lays_out_as_git_measures(probe, width):
 
 def test_stat_table_of_nothing_is_empty():
     assert stat_table([]) == []
+
+
+def test_stat_table_gives_an_unchanged_binary_no_sizes():
+    store, ids = store_with(b"\0one", b"\0two!")
+    before = {b"kept": (MODE, ids[0]), b"new": (MODE, ids[0])}
+    after = {b"kept": (EXECUTABLE, ids[0]), b"new": (MODE, ids[1])}
+    assert stat_table(diffstat(store, before, after)) == [
+        " kept | Bin",
+        " new  | Bin 4 -> 5 bytes",
+        " 2 files changed, 0 insertions(+), 0 deletions(-)",
+    ]

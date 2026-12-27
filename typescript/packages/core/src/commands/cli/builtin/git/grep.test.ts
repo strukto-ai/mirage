@@ -96,3 +96,19 @@ it('checks the words that follow the pattern', async () => {
     'grep 2 main:nosuch -- d': refused('unable to resolve revision: main:nosuch'),
   })
 })
+
+it('stops a Perl search past its limit with a fatal', async () => {
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  try {
+    await ws.shell(`cd /repo && git init -q && echo ${'a'.repeat(40)}b > a.txt && git add a.txt`)
+    const got = await ws.shell(String.raw`git -C /repo grep -P '(a+)+\1$'`)
+    expect([got.exitCode, got.stdoutText, got.stderrText]).toEqual([
+      128,
+      '',
+      'fatal: pcre2_jit_match failed with error code -47: match limit exceeded\n',
+    ])
+  } finally {
+    await ws.close()
+  }
+})

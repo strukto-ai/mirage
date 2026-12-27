@@ -12,13 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { IGNORE_NONE } from './constants.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult, type ByteSource, type Rows } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { branchUpstream } from './branch.ts'
-import { assembled, collect, RENAME_THRESHOLD, type StatusRow, UNTRACKED } from './changes.ts'
+import {
+  assembled,
+  collect,
+  ignoredSubmodules,
+  RENAME_THRESHOLD,
+  type StatusRow,
+  UNTRACKED,
+} from './changes.ts'
 import { similarity } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { readOptional } from './io.ts'
@@ -229,6 +237,7 @@ export async function status(
     parsed.ignored,
     patterns,
     new Map(),
+    ignoredSubmodules(fl, IGNORE_NONE),
   )
   const rows = patterns.length
     ? await selectedRows(repo, vfs, collected, parsed.ignored, patterns)

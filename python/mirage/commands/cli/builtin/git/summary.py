@@ -51,7 +51,8 @@ class FileStat:
         insertions (int): lines added, 0 for a binary file.
         deletions (int): lines removed, 0 for a binary file.
         binary (bool): whether either side sniffs as binary.
-        old_size (int): byte length of the old blob, 0 when created.
+        old_size (int): byte length of the old blob, 0 when created or when
+            both sides hold the same one.
         unmerged (bool): whether the row only says the path is in conflict.
         new_size (int): byte length of the new blob, 0 when deleted.
     """
@@ -134,11 +135,12 @@ def diffstat(
             continue
         old_data = _blob_data(store, old)
         new_data = _blob_data(store, new)
+        same = old is not None and new is not None and old[1] == new[1]
         binary = (
             b"\0" in old_data[:BINARY_SNIFF]
             or b"\0" in new_data[:BINARY_SNIFF]
         )
-        if binary or (old and new and old[1] == new[1]):
+        if binary or same:
             insertions, deletions = 0, 0
         else:
             insertions, deletions = _count_lines(old_data, new_data, ignore)
@@ -148,8 +150,8 @@ def diffstat(
                 insertions=insertions,
                 deletions=deletions,
                 binary=binary,
-                old_size=len(old_data),
-                new_size=len(new_data),
+                old_size=0 if same else len(old_data),
+                new_size=0 if same else len(new_data),
             )
         )
     return stats
@@ -253,10 +255,10 @@ def stat_table(
             rows.append(f"{cell}{UNMERGED_COUNT}")
             continue
         if stat.binary:
-            rows.append(
-                f"{cell}{BINARY_COUNT:>{count_column}} "
-                f"{stat.old_size} -> {stat.new_size} bytes"
-            )
+            size = f" {stat.old_size} -> {stat.new_size} bytes"
+            if not stat.old_size and not stat.new_size:
+                size = ""
+            rows.append(f"{cell}{BINARY_COUNT:>{count_column}}{size}")
             continue
         plus, minus = stat.insertions, stat.deletions
         if largest > graph:

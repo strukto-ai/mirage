@@ -27,7 +27,7 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 export const HEAD_FILE = 'HEAD'
 const PACKED_REFS = 'packed-refs'
-const REFS_DIR = 'refs'
+export const REFS_DIR = 'refs'
 export const MAX_SYMREF_DEPTH = 5
 const SAFE_ONE_LEVEL = /^[A-Z_]+$/
 const HEX_ID = /^[0-9a-f]{40}$/

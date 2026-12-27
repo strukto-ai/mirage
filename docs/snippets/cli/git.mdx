@@ -125,8 +125,8 @@ git -C /repo branch --contains HEAD
 git -C /repo tag v1.0
 git -C /repo tag -a v1.1 -m 'Release'
 git -C /repo for-each-ref --format='%(refname:short)' refs/heads
-git -C /repo reflog
-git -C /repo stash list
+git -C /repo reflog --date=iso
+git -C /repo stash list --stat
 ```
 
 Annotated tags need `-m`; lightweight tags can point to any object. Revision
@@ -181,12 +181,15 @@ repositories. No repository operation opens a host path behind the VFS.
   are checked before writes begin. Renames preserve namespace metadata and
   cannot cross mount boundaries at either end.
 - Gitlinks create or retain directory placeholders. Mirage does not check out
-  submodule content or compare a submodule's HEAD; files inside a submodule
-  directory can still appear as untracked. Removing a nonempty gitlink directory
+  submodule content. Where a submodule's repository is there, `status` and `diff`
+  compare its HEAD and files, and `--ignore-submodules` says how far; one whose
+  directory is missing reads as unchanged. Removing a nonempty gitlink directory
   warns and leaves it in place.
 - Diff hunk bodies and diffstat counts can differ from native Git because
   the line-diff algorithm differs from xdiff. Headers, ordering and supported
-  formatting match Git. Pretty formats `email`, `mboxrd` and `reference` are refused.
+  formatting match Git. Pretty formats `email` and `mboxrd` are refused.
+- `diff --binary` writes each side of a binary file whole, where Git may write a
+  shorter delta. `git apply` takes both.
 - History searches use ASCII case folding. `--since` and `--until` accept
   ISO-8601 or epoch seconds; relative date phrases are refused.
 - `tag -l`/`-d` conflict wording uses a fixed option order. Tag deletion uses a

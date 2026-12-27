@@ -12,44 +12,55 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { pathChanges } from './no_index.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { headEntries, stagedEntries, workEntries } from './changes.ts'
 import { readIndex, refuseUnresolved } from './index_file.ts'
 import { commitEntries, treeEntries, type TreeEntry } from './tree.ts'
 import {
+  type Change,
   changedEntries,
   compare,
-  limited,
-  renderChanges,
   differs,
-  parseDiffFlags,
-  renamesEnabled,
-  filtered,
-  withUnmerged,
-  prefixConfig,
   type DiffFlags,
+  filtered,
+  limited,
+  narrowed,
+  readDiffFlags,
+  renderChanges,
+  withUnmerged,
 } from './diff_output.ts'
 import { HEAD } from './constants.ts'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
+import type { Files } from '../../../../workspace/files.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { GitError, InvalidOptionError, NoMergeBaseError, UsageError } from './errors.ts'
+import {
+  GitError,
+  InvalidOptionError,
+  NoMergeBaseError,
+  NotARepositoryError,
+  OutsideRepositoryError,
+  UsageError,
+} from './errors.ts'
 import { walkOperands } from './history.ts'
 import { exists } from './io.ts'
 import {
+  folderPattern,
   namedFile,
   pathBase,
   pathspecPatterns,
   pathspecSelects,
+  repoRelative,
   visiblePath,
   wildcard,
 } from './pathspec.ts'
-import { configValues, Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
-import { deltas, shownSides, type Delta } from './rows.ts'
+import { Abbreviator, configValues, readCommit, type Repo } from './repo.ts'
+import { type Delta, deltas, shownSides, type Side } from './rows.ts'
 import { shownEntries } from './seen.ts'
-import { opened, requireWorkTree } from './session.ts'
+import { opened, requireWorkTree, withoutRepository } from './session.ts'
 import { mergeBases, rangeCommits, resolveCommit, resolveObject, treeId } from './revparse.ts'
 import {
   loneHelp,
@@ -61,13 +72,17 @@ import {
   requireVfs,
 } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { PathPattern, IndexEntry, IndexState } from './types.ts'
+import type { IndexEntry, IndexState, PathPattern, RepoLocation } from './types.ts'
 import { checkChanges, parseRules, type WhitespaceRules } from './whitespace.ts'
 
 type Tree = Map<string, TreeEntry>
 
 // What --check adds to the exit status when it finds an error.
 const CHECK_FAILED = 2
+
+const NO_INDEX_USAGE = 'usage: git diff --no-index [<options>] <path> <path>\n'
+const NO_REPOSITORY =
+  'warning: Not a git repository. Use --no-index to compare two paths outside a working tree\n'
 
 /**
  * The two sides a diff compares, and any warning.
@@ -133,20 +148,25 @@ export async function diff(
     if (usage) throw new UsageError('', verbUsage(ctx))
     throw new InvalidOptionError(word, verbUsage(ctx))
   }
-  const repo = await opened(ctx, fl)
-  const parsed = parseDiffFlags(
-    fl,
-    true,
-    'off',
-    true,
-    await renamesEnabled(repo),
-    await configBool(repo, 'core.quotepath', true),
-    await prefixConfig(repo),
-  )
+  let standing = fl.asBool('no_index')
+  let note = ''
+  let repo: Repo
+  try {
+    repo = await opened(ctx, fl)
+  } catch (err) {
+    if (!(err instanceof NotARepositoryError) || err.gitdir !== null) throw err
+    repo = await withoutRepository(ctx, fl)
+    note = standing ? '' : NO_REPOSITORY
+    standing = true
+  }
+  const parsed = await readDiffFlags(repo, fl)
   let rules: WhitespaceRules | null = null
   if (parsed.check) {
     rules = parseRules((await configValues(repo.vfs, repo.location, 'core.whitespace')).at(-1))
   }
+  const start = startPoint(fl).virtual
+  if (standing || leaves(repo.location, start, splitMarked(texts, ctx.argv ?? [])))
+    return pathDiff(vfs, repo, start, texts, parsed, rules, fl, note)
   let before: Tree, after: Tree
   let indexSide: Tree = new Map()
   let workTree = false
@@ -169,7 +189,7 @@ export async function diff(
     if (fresh === null) {
       await requireWorkTree(vfs, repo.location)
       const state = await readIndex(repo, repo.vfs)
-      after = await workEntries(repo, vfs, state, pathspecs)
+      after = await workSide(repo, vfs, state, { ...parsed, pathspecs })
       indexSide = shownEntries(repo, stagedEntries(state))
       before = old ?? indexSide
       if (old === null && state.conflicts.size > 0) {
@@ -191,6 +211,56 @@ export async function diff(
   )
 }
 
+/**
+ * Whether a line names two paths of which one is outside the repository, which
+ * git compares as they stand (git 2.50.1).
+ *
+ * @param location the discovered repository
+ * @param start absolute virtual path git is running in
+ * @param operands the words before any `--` and the ones after it
+ */
+function leaves(
+  location: RepoLocation,
+  start: string,
+  [before, after]: readonly [readonly string[], readonly string[]],
+): boolean {
+  if (before.length + after.length !== 2 || before.length === 1) return false
+  try {
+    for (const word of [...before, ...after]) repoRelative(location, start, word)
+  } catch (err) {
+    if (err instanceof OutsideRepositoryError) return true
+    throw err
+  }
+  return false
+}
+
+/**
+ * `git diff --no-index`: two paths compared as they stand, exit 1 when they
+ * differ. `note` is what a refusal of the operands says first.
+ */
+async function pathDiff(
+  vfs: Files,
+  repo: Repo,
+  start: string,
+  texts: readonly string[],
+  parsed: DiffFlags,
+  rules: WhitespaceRules | null,
+  fl: FlagView,
+  note: string,
+): Promise<CommandFnResult> {
+  for (const name of ['cached', 'staged'])
+    if (fl.asBool(name))
+      throw new UsageError('', `error: unknown option \`${name}'\n${NO_INDEX_USAGE}`)
+  const [old, fresh] = parsed.reversedSides === true ? [...texts].reverse() : texts
+  if (old === undefined || fresh === undefined || texts.length !== 2)
+    throw new UsageError('', note + NO_INDEX_USAGE)
+  const prefix = repo.location.prefix ?? ''
+  const rows = await pathChanges(vfs, repo, start, [old, fresh], prefix, parsed.renames)
+  const flags = { ...parsed, relative: '' }
+  const [body, status] = await answered(repo, rows, flags, fl.asBool('quiet'), true, rules)
+  return [body === '' ? null : encodeText(body), new IOResult({ exitCode: status })]
+}
+
 function sameAsIndex(index: Tree, work: Tree): ReadonlySet<string> {
   const same = new Set<string>()
   for (const [path, side] of work) {
@@ -198,6 +268,27 @@ function sameAsIndex(index: Tree, work: Tree): ReadonlySet<string> {
     if (held?.oid === side.oid && held.mode === side.mode) same.add(path)
   }
   return same
+}
+
+/**
+ * What a comparison prints, and its exit status: `report` answers 1 when anything
+ * differs, and `quiet` prints nothing.
+ */
+async function answered(
+  repo: Repo,
+  rows: Change[],
+  flags: DiffFlags,
+  quiet: boolean,
+  report: boolean,
+  rules: WhitespaceRules | null,
+): Promise<[string, number]> {
+  const kept = filtered(withUnmerged(rows, flags), flags)
+  const changed = report && (await differs(repo, kept, flags, quiet)) ? 1 : 0
+  if (quiet) return ['', changed]
+  if (rules === null || flags.noPatch)
+    return [await renderChanges(repo, new Abbreviator(repo), rows, flags), changed]
+  const body = await checkChanges(repo, kept, rules, flags.relative)
+  return [body, changed | (body === '' ? 0 : CHECK_FAILED)]
 }
 
 /** Answer one comparison: its rows, and exit 1 when asked whether anything differs. */
@@ -212,21 +303,13 @@ export function compared(
   const quiet = fl.asBool('quiet')
   const report = quiet || fl.asBool('exit_code')
   if (flags.reversedSides) sides = [sides[1], sides[0]]
-  const rows = deltas(repo.location, [
-    [limited(sides[0], flags.pathspecs), limited(sides[1], flags.pathspecs)],
-  ])
+  const limits: Side = [limited(sides[0], flags.pathspecs), limited(sides[1], flags.pathspecs)]
+  const rows = deltas(repo.location, [narrowed(limits, flags)])
   const render = async (shown: Delta[]): Promise<ByteSource | null> => {
     const [oldSide, newSide] = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
     const changes = await compare(repo, oldSide, newSide, flags.renames)
-    const kept = filtered(withUnmerged(changes, flags), flags)
-    if (report && (await differs(repo, kept, flags, quiet))) io.exitCode = 1
-    if (quiet) return null
-    if (rules !== null && !flags.noPatch) {
-      const errors = await checkChanges(repo, kept, rules)
-      if (errors !== '') io.exitCode |= CHECK_FAILED
-      return errors === '' ? null : encodeText(errors)
-    }
-    const body = await renderChanges(repo, new Abbreviator(repo), changes, flags)
+    const [body, status] = await answered(repo, changes, flags, quiet, report, rules)
+    io.exitCode = status
     return body === '' ? null : encodeText(body)
   }
   const io = new IOResult({
@@ -256,16 +339,22 @@ async function pathOperands(
   }
 }
 
-async function plumbingFlags(fl: FlagView, repo: Repo): Promise<DiffFlags> {
-  return parseDiffFlags(
-    fl,
-    false,
-    'off',
-    false,
-    false,
-    await configBool(repo, 'core.quotepath', true),
-    await prefixConfig(repo),
-  )
+/**
+ * The working tree as a diff's side, reading only what the pathspecs name or,
+ * with none, the folder `--relative` shows.
+ */
+async function workSide(
+  repo: Repo,
+  vfs: Files,
+  state: IndexState,
+  flags: DiffFlags,
+): Promise<Tree> {
+  const relative = flags.relative ?? ''
+  const patterns =
+    relative !== '' && flags.pathspecs.length === 0
+      ? [folderPattern(relative.slice(0, Math.max(relative.lastIndexOf('/'), 0)))]
+      : flags.pathspecs
+  return workEntries(repo, vfs, state, patterns, flags.submodules)
 }
 
 /** One conflict stage as a side, its blob guarded by the path's rules. */
@@ -319,13 +408,13 @@ export async function diffFiles(
   const [words, marked] = splitMarked(texts, ctx.argv ?? [])
   const repo = await opened(ctx, fl, true)
   await pathOperands(ctx, fl, repo, words)
-  const parsed = await plumbingFlags(fl, repo)
   const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [...words, ...marked])
+  const parsed = { ...(await readDiffFlags(repo, fl, false, 'off', false)), pathspecs }
   const state = await readIndex(repo, repo.vfs)
-  const after = await workEntries(repo, vfs, state, pathspecs)
+  const after = await workSide(repo, vfs, state, parsed)
   const before = new Map(shownEntries(repo, stagedEntries(state)))
   const unmerged = unmergedSides(repo, state, pathspecs, before, after)
-  return compared(repo, { ...parsed, pathspecs, workTree: true, unmerged }, [before, after], fl)
+  return compared(repo, { ...parsed, workTree: true, unmerged }, [before, after], fl)
 }
 
 /**
@@ -351,18 +440,18 @@ export async function diffIndex(
   const repo = await opened(ctx, fl, !cached)
   const tree = await treeId(repo, first)
   await pathOperands(ctx, fl, repo, words.slice(1))
-  const parsed = await plumbingFlags(fl, repo)
   const base = pathBase(repo.location)
   const pathspecs = pathspecPatterns(repo.location, base, [...words.slice(1), ...marked])
+  const parsed = { ...(await readDiffFlags(repo, fl, false, 'off', false)), pathspecs }
   const before = shownEntries(repo, await treeEntries(repo, tree))
   const state = await readIndex(repo, repo.vfs)
   const staged = shownEntries(repo, stagedEntries(state))
-  if (cached) return compared(repo, { ...parsed, pathspecs }, [before, staged], fl)
-  const worked = await workEntries(repo, vfs, state, pathspecs)
+  if (cached) return compared(repo, parsed, [before, staged], fl)
+  const worked = await workSide(repo, vfs, state, parsed)
   const after = fl.asBool('m') ? new Map([...staged, ...worked]) : worked
   return compared(
     repo,
-    { ...parsed, pathspecs, workTree: true, sameAsIndex: sameAsIndex(staged, after) },
+    { ...parsed, workTree: true, sameAsIndex: sameAsIndex(staged, after) },
     [before, after],
     fl,
   )
