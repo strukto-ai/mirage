@@ -6884,7 +6884,7 @@ components:
             type: string
           title: Jobs
           type: array
-          description: IDs of the line's jobs its session lists, each `job_` and 32 hex digits. A job started in a child shell (`( )`, `$( )`, `bash -c` or a forked pipeline stage) is only under `processes`.
+          description: IDs of the jobs the line started that its session still lists, each `job_` and 32 hex digits. A job started in a child shell (`( )`, `$( )`, `bash -c` or a forked pipeline stage) is not listed; its process is under `processes`.
         processes:
           items:
             $ref: '#/components/schemas/ProcessTreeResponse'
