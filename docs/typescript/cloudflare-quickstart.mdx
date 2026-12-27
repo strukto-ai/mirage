@@ -138,14 +138,9 @@ them in SQL: [`SqlVFS`](/typescript/vfs/sql) over a Durable Object's storage
 or a D1 database, and `SqlWorkspaceStateStore` over the same driver for each
 session's directory, variables, functions, jobs and history.
 
-For a stateless Worker, create a RAM workspace per request as in
-[Run a workspace](#run-a-workspace) and close it before returning.
-Collect any yielded cells inside that request. For an agent that calls
-`code_execute` and `code_wait` in separate requests, route the authenticated
-workspace to one Durable Object. Keep the workspace on the object instance
-and reuse it across calls.
-
-Inside your Durable Object, initialize the workspace once per instance.
+For a stateless Worker, create and close a RAM workspace per request.
+To use `code_execute` and `code_wait` across requests, keep one workspace
+on the Durable Object instance.
 
 ```ts
 import { DurableObjectSqlDriver, MountMode, SqlVFS, SqlWorkspaceStateStore, Workspace } from '@struktoai/mirage-cloudflare'
@@ -172,26 +167,12 @@ Set both options in a Durable Object:
 - **`daemonId`** tells Mirage it is the same object when it wakes up. Without
   it, the object can't take its workspace back.
 
-With this configuration, Monty's `store()` writes JSON values to the
-object's SQLite storage. Use the same workspace ID, store scope and
-session ID when the object wakes up.
+Monty's `store()` writes to the object's SQLite database. After a restart,
+reopen the same workspace, store scope and session to `load()` saved values.
+Closing the session or restoring a snapshot clears them. RAM and D1
+workspaces keep Code Mode values in memory only.
 
-```ts
-const session = await ws.session('research')
-await session.tools.codeExecute('monty', "store('page', 4)")
-// In a later request, even after the object restarts.
-const result = await session.tools.codeExecute('monty', "print(load('page'))")
-// result.content[0].text is "4\n"
-```
-
-- Files, shell session state and stored JSON survive eviction. The
-  `max_env` byte limit still applies to the restored values. Closing a
-  session deletes its values. Restoring a snapshot clears them.
-- A running program, its cell ID, pending notifications and unread output
-  live only in the current instance. After a restart, use `load()` in a
-  new program to resume from a saved value.
-- The RAM-only server and D1 do not persist Code Mode values. Use SQL
-  files for data you need to share between sessions.
+Running programs, cell IDs and unread output expire with the instance.
 
 Use one Durable Object per workspace, so each has its own database. They can
 still share memory: Cloudflare may run several in one isolate, with 128 MB
@@ -268,13 +249,10 @@ minify = true
   to another isolate does not see them, and eviction drops them. `store.type`
   must be `ram`; a workspace built in code keeps its state in SQL, as
   [above](#keep-files-and-sessions).
-- [Code Mode](/home/tools/code-mode) runs on Monty here. Send `code_wait`
-  to the same isolate, workspace and session that returned the cell ID.
-  Mirage keeps a yielded program's I/O alive with
-  [`waitUntil()`](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil).
-  On HTTP Workers, Cloudflare allows up to 30 seconds of background work
-  after the response or disconnect. Polling does not extend that deadline.
-  A cell disappears when its isolate is evicted.
+- [Code Mode](/home/tools/code-mode) supports Monty only. On HTTP Workers,
+  [`waitUntil()`](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
+  allows up to 30 seconds of background work after the response or
+  disconnect. Polling does not extend that deadline.
 - Network rules match host names only. A `denied_domains` entry that is an IP
   address or range is refused. The cloud-metadata block in jwt mode catches
   only requests made to the IP itself.

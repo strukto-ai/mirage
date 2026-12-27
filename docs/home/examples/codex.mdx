@@ -2,82 +2,11 @@
 title: "OpenAI Codex with Your Services"
 sidebarTitle: "OpenAI Codex"
 icon: /images/openai-logo.svg
-description: Let Codex query DeepWiki through a Mirage CLI and Code Mode, read a folder over FUSE or run commands in a workspace over SSH.
+description: Give Codex your services, first as a folder on disk over FUSE, then with every command it runs in a workspace of its own over SSH.
 ---
 
-## Compare the DeepWiki CLI and Code Mode
-
-Give Codex two ways to read the same public repository. Mirage exposes
-DeepWiki as a shell command and as functions inside [Code Mode](/home/tools/code-mode).
-Setting `mcp: false` keeps the individual DeepWiki tools out of Codex's
-tool list. The example needs internet access and no DeepWiki key.
-
-```yaml workspace.yaml
-mounts: {}
-mode: exec
-code_mode: codex
-machines:
-  py: {provider: in_process, runtime: monty}
-tools:
-  deepwiki:
-    source: {mcp: https://mcp.deepwiki.com/mcp}
-    interfaces: {cli: true, mcp: false}
-```
-
-Install [Codex](https://github.com/openai/codex) and run these commands
-in the folder containing `workspace.yaml`. The `-c` setting connects
-Mirage for this Codex session only.
-
-```bash
-uv tool install 'mirage-ai[monty]'
-mirage workspace create workspace.yaml -w wiki
-mirage shell -w wiki -c 'deepwiki --help'
-codex -c 'mcp_servers.mirage={command="mirage",args=["mcp","-w","wiki"]}'
-```
-
-Give Codex this prompt.
-
-```text
-Use only the Mirage MCP server. Run this with its shell tool:
-deepwiki read-wiki-structure --repo-name openai/codex | head -5
-
-Then call code_execute with a Python program. Use tool_search to find
-DeepWiki's structure tool, print its name, and call yield_control() without
-await. Fetch the same outline and print only its first five lines.
-Use code_wait with the returned cell_id until the program finishes.
-Report the first three headings and whether the two results match.
-```
-
-The first batch should show a cell ID and
-`mcp__deepwiki__read_wiki_structure`. The next batch contains the five
-lines to compare with the shell output. Count the blank line after the
-repository name and ignore the `Script completed` header. The headings can
-change as DeepWiki updates its index.
-
-To try both languages, install `mirage-ai[monty,quickjs]` and
-[set up the QuickJS engine](/home/setup/runtime/quickjs#installation)
-before creating the workspace. Add
-`js: {provider: in_process, runtime: quickjs}` alongside `py` under
-`machines`. Ask Codex to select `runtime: quickjs` and use
-`tools.tool_search` and `text()` for the JavaScript run.
-
-### Check the tool budget
-
-To try the example with a one-call budget, add this top-level field to
-`workspace.yaml` before creating the workspace.
-
-```yaml
-code_mode_limits:
-  max_calls: 1
-```
-
-The shell command still works. Inside Code Mode, `tool_search` uses the one
-call. The attempt to read the outline returns
-`TOTAL_CALLS_EXCEEDED (2 > 1). Call never started.`
-
-## Connect a folder or a remote workspace
-
-The [Codex page](/home/agents/codex) has every setting.
+Connect Codex to your services, first as a folder, then over SSH. The
+[Codex page](/home/agents/codex) has every setting.
 
 <CodeGroup>
 ```bash uv
@@ -88,7 +17,7 @@ npm install -g @struktoai/mirage-cli
 ```
 </CodeGroup>
 
-### Your services as a folder
+## Basic: your services as a folder
 
 When a service holds data, such as a drive, a wiki or a mailbox, mount it as a
 [VFS](/home/setup/vfs). With `backend: fuse` and a
@@ -124,7 +53,7 @@ cat pages/Engineering_Wiki__*/page.json
 Google Drive, Gmail and the rest of the [VFS list](/home/setup/vfs)
 mount the same way.
 
-### Run commands in a workspace over SSH
+## Deeper: Codex runs in the workspace over SSH
 
 Over SSH, every command and patch Codex runs goes to a workspace of its own,
 and [command logs](/home/infrastructure/command-logs) record every command.

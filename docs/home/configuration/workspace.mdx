@@ -51,12 +51,10 @@ saved on the server takes the same document.
 
 ## Code Mode limits
 
-Each Monty or QuickJS program gets a fresh budget for its tool calls.
-Set any subset of these fields. Values are positive integers, with sizes
-given in bytes. The defaults are shown here.
+These limits apply to each Monty or QuickJS program. Set any field to a
+positive integer. Omitted fields use the defaults below.
 
 ```yaml
-code_mode: codex
 code_mode_limits:
   max_concurrent_calls: 32
   max_calls: 256
@@ -66,30 +64,17 @@ code_mode_limits:
   max_total_response_bytes: 8388608
 ```
 
-`max_concurrent_calls` bounds calls in progress. `max_calls` bounds all
-calls in one program, including sequential calls. Each request and
-response must fit its own limit and the remaining total for its direction.
-If a request exceeds a limit, the tool never starts. If a response exceeds
-a limit, the tool has already run. Check the outcome before retrying a write.
+`max_concurrent_calls` counts calls in progress. `max_calls` counts all
+calls, including `tool_search`. Byte limits apply to each JSON request
+and response and to the totals in each direction.
 
-Pass the same workspace document to `mirage workspace create workspace.yaml -w demo`
-or as the `config` field of `POST /v1/workspaces`. In the SDKs, pass
-`code_mode_limits={"max_calls": 64}` to the Python `Workspace` constructor
-or `codeModeLimits: { maxCalls: 64 }` in the TypeScript workspace options.
-Omit a limit to use its default.
+Use the same config with `mirage workspace create` or `POST /v1/workspaces`.
+The SDK equivalents are `code_mode_limits={"max_calls": 64}` in Python
+and `codeModeLimits: { maxCalls: 64 }` in TypeScript.
 
-To change the limits for an existing workspace, edit the full config,
-stop the workspace and run `create` again with the same ID. The API
-equivalent is `POST /v1/workspaces/demo/stop` followed by
-`POST /v1/workspaces` with `id` and the updated `config`.
-`start` reuses the saved config. Stopping clears RAM mounts, sessions
-held in RAM and unfinished Code Mode cells.
-
-Before downgrading to a daemon that predates `code_mode_limits`, keep
-a copy of the full workspace config that the older daemon accepts.
-It rejects the new field on `start`. To roll back, stop the workspace
-and run `create` with the same ID and the older config. If you need
-the tool budgets, keep the newer daemon.
+To change limits, stop the workspace and create it again with the same ID
+and updated config. Stopping clears RAM mounts, in-memory sessions and
+unfinished programs. `start` reuses the saved config.
 
 ## Mount settings
 

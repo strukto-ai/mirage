@@ -232,28 +232,18 @@ echo '{"repoName":"openai/openai-agents-python"}' | \
 - Pipe `list` or `search` to get a JSON array. Pipe `call` to get the
   full JSON result, including the MCP response when available.
 
-With a [Code Mode runtime](/home/tools/code-mode), `code_execute` runs a
-program. Pass `--code` or pipe the program to stdin. By default, the CLI
-waits for the program to finish and exits 1 on failure. The daemon request
-still has a 60-second timeout. To return early, pass `--yield-time-ms` or
-call `yield_control()` in the program. Use `--yield-time-ms 0` to get a
-cell ID immediately. The default wait for `code_wait` is 10 seconds.
+[Code Mode](/home/tools/code-mode) reads a program from `--code` or stdin.
+The CLI waits for completion by default and exits 1 on failure. For longer
+runs, return a cell ID before the daemon request times out at 60 seconds.
 
 ```bash
 mirage workspace tools code_execute monty -w demo --code 'print(42)' --yield-time-ms 0
-mirage workspace tools code_wait CELL_ID -w demo --yield-time-ms 1000
+mirage workspace tools code_wait CELL_ID -w demo
 ```
 
-Replace `CELL_ID` with the ID from the first response. When piping output,
-read the JSON field `cell_id`. Use the same workspace and session (`-s`)
-on both calls. Each wait returns only new output. A final response has no
-cell ID. Use `code_wait CELL_ID --terminate` to stop a running program.
-Limit each response with `--max-output-tokens` on `code_execute` or
-`--max-tokens` on `code_wait`. The budget estimates four UTF-8 bytes per
-token and discards excess output with a notice.
-
-Set [tool call limits](/home/configuration/workspace#code-mode-limits)
-in the YAML or JSON file you pass to `mirage workspace create`.
+Pass the returned ID (`cell_id` in JSON) in the same workspace and session.
+Repeat until the ID disappears, or use `--terminate` to stop. Limit output
+with `--max-output-tokens` on `code_execute` or `--max-tokens` on `code_wait`.
 
 ### Relays
 

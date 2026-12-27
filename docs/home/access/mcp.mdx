@@ -139,10 +139,9 @@ Mirage's built-in tools return text and set `isError` on failure.
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
 those commands, and `write` and `edit` need a mount the session may write.
-`code_execute` and `code_wait` require execute permission and an available
-[sandbox](/home/tools/code-mode#the-code_execute-tool). The session must
-be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
-list answers `not found`.
+`code_execute` needs permission to run `python3` on Monty or `node` on
+QuickJS. `code_wait` stays available while the session has outstanding
+cells. A tool outside the list answers `not found`.
 
 ### Manage workspace tools
 
@@ -351,10 +350,9 @@ C3
 
 ### code_wait
 
-When `code_execute` returns `Script running with cell ID …`, pass that ID
-in the same session. Each wait returns new output. A final result closes
-the cell. See [incremental output](/home/tools/code-mode#collect-incremental-output)
-for examples in both languages.
+Use the ID from `code_execute` in the same session to
+[collect new output](/home/tools/code-mode#collect-incremental-output)
+or stop the program.
 
 <ParamField body="cell_id" type="string" required>The ID returned by `code_execute`.</ParamField>
 <ParamField body="yield_time_ms" type="integer">Time to wait for completion. Defaults to 10000. Zero polls once.</ParamField>
@@ -383,17 +381,10 @@ Mirage then sends `notifications/progress` messages that start with `[stdout]`
 or `[stderr]`, over HTTP and `mirage mcp` alike. Previews are trimmed and
 batched, so take the full output from the final result.
 
-For Code Mode, pass a separate progress token on each `code_execute` or
-`code_wait` request that should receive live previews. When the program
-calls `notify(value)`, Mirage sends a `notifications/progress` message
-starting with `[Notification]` to the active request. Previews can be
-batched or trimmed. A delivery failure leaves the program running.
-
-The tool result includes the same notification in output order, subject
-to the usual output budget. Notifications between calls appear in the
-next batch without replaying a preview. Clients that ignore progress
-can read the result as usual. To return a batch early, have the program
-call `yield_control()`.
+For Code Mode, send a progress token with each `code_execute` or `code_wait`
+request to receive `[Notification]` previews from `notify(value)`. The same
+messages appear in the output, subject to its size limit. Notifications
+between requests appear in the next batch.
 
 ## VFS calls
 
