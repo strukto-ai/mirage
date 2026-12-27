@@ -1132,7 +1132,6 @@ class VFSName(StrEnum):
     DISK = "disk"
     S3 = "s3"
     RAM = "ram"
-    GITHUB = "github"
     WANDB = "wandb"
     GDRIVE = "gdrive"
     SLACK = "slack"

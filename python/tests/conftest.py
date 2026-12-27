@@ -368,11 +368,6 @@ def hf_origin(simworld_origins: dict[str, str]) -> str:
 
 
 @pytest.fixture(scope="session")
-def github_origin(simworld_origins: dict[str, str]) -> str:
-    return simworld_origins["github"]
-
-
-@pytest.fixture(scope="session")
 def gws_origin(simworld_origins: dict[str, str]) -> str:
     return simworld_origins["gws"]
 

@@ -14,64 +14,32 @@
 
 import { HttpGitHubTransport, type GitHubTransport } from './transport.ts'
 import type { GhConfig } from './config.ts'
-import { API_BASE, RAW_BASE } from './constants.ts'
-import type { TreeEntry } from './tree_entry.ts'
+import { API_BASE } from './constants.ts'
 import { BackendClient } from '../api/base.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
-/**
- * One GitHub account: credential, API base and the transport its calls ride. A gh
- * install's client, and the account a github mount holds. A mount's may name
- * neither credential, to read a public repository anonymously.
- */
+/** The GitHub account for a gh install. */
 export class GitHubClient extends BackendClient {
   readonly config: GhConfig
   readonly apiBase: string
-  readonly anonymous: boolean
   transport: GitHubTransport
 
   constructor(config: GhConfig, transport?: GitHubTransport) {
     super()
     this.config = structuredClone(config)
     this.transport = transport ?? new HttpGitHubTransport(config)
-    if (this.transport instanceof HttpGitHubTransport) {
-      this.apiBase = this.transport.baseUrl
-      this.anonymous = this.transport.anonymous
-    } else {
-      this.apiBase = rstripSlash(config.baseUrl ?? API_BASE)
-      this.anonymous = config.token === undefined && config.app === undefined
-    }
+    this.apiBase =
+      this.transport instanceof HttpGitHubTransport
+        ? this.transport.baseUrl
+        : rstripSlash(config.baseUrl ?? API_BASE)
   }
 
-  /**
-   * Where a file's bytes are downloaded instead of asked by blob:
-   * raw.githubusercontent.com for an anonymous account on github.com, whose
-   * blob requests would each spend the REST limit; null for an account with a
-   * credential, or on a GitHub Enterprise host. Mirrors Python's `raw_base`.
-   */
-  get rawBase(): string | null {
-    return this.anonymous && this.apiBase === API_BASE ? RAW_BASE : null
-  }
-
-  /**
-   * The account behind a peer (a gh install's, or a github mount's) on this
-   * API base; null for any other.
-   */
-  private peer(peer: BackendClient): GitHubClient | null {
-    const account = peer instanceof GitHubRepository ? peer.account : peer
-    return account instanceof GitHubClient && account.apiBase === this.apiBase ? account : null
-  }
-
-  /**
-   * Ride the transport (its write limiter, and an App's tokens) of a peer
-   * account, a gh install's or a github mount's, on the same credential and
-   * API base.
-   */
+  /** Share a transport and App tokens only across matching accounts. */
   override join(peers: readonly BackendClient[]): void {
-    for (const peer of peers) {
-      const account = this.peer(peer)
+    for (const account of peers) {
       if (
-        account !== null &&
+        account instanceof GitHubClient &&
+        account.apiBase === this.apiBase &&
         account !== this &&
         this.transport instanceof HttpGitHubTransport &&
         account.transport instanceof HttpGitHubTransport &&
@@ -83,73 +51,8 @@ export class GitHubClient extends BackendClient {
     }
   }
 
-  /**
-   * Whether a write through this account may change what `peer` reads: only a
-   * GitHub account or repository on the same API base, whatever token it reads
-   * with, since two tokens can reach one repository. Mirrors Python's
-   * `GitHubClient.reaches`.
-   */
+  /** Two accounts on the same API base may reach the same repository. */
   override reaches(peer: BackendClient): boolean {
-    return this.peer(peer) !== null
-  }
-}
-
-/** A github mount's repository, reached through the account it holds. */
-export class GitHubRepository extends BackendClient {
-  readonly account: GitHubClient
-  readonly owner: string
-  readonly repo: string
-  ref: string | null
-  defaultBranch: string | null
-  branchPending: Promise<string> | null = null
-  treePending: Promise<void> | null = null
-  treeLoaded: boolean
-  // The recursive git tree, which is this mount's whole listing. grep's
-  // scope counter and code search read it straight. Reseated by every
-  // listing, so it is as fresh as the last one.
-  truncated: boolean
-  tree: Record<string, TreeEntry>
-  // The commit that tree was listed at, null until a listing names one.
-  head: string | null
-  // Bumped by forget, so a tree GitHub answered before the drop is handed
-  // back to its caller but not reseated.
-  generation = 0
-
-  constructor(opts: {
-    account: GitHubClient
-    owner: string
-    repo: string
-    ref?: string
-    defaultBranch?: string
-    truncated?: boolean
-    tree?: Record<string, TreeEntry>
-    head?: string
-  }) {
-    super()
-    this.account = opts.account
-    this.owner = opts.owner
-    this.repo = opts.repo
-    this.ref = opts.ref ?? null
-    this.defaultBranch = opts.defaultBranch ?? null
-    this.treeLoaded = opts.tree !== undefined
-    this.truncated = opts.truncated ?? false
-    this.tree = opts.tree ?? {}
-    this.head = opts.head ?? null
-  }
-
-  /** Use the connection's shared transport and App token for this repository. */
-  override join(peers: readonly BackendClient[]): void {
-    this.account.join(peers)
-  }
-
-  /** Drop the tree with the mount's caches, so the next listing fetches it again. */
-  override forget(): void {
-    super.forget?.()
-    this.generation += 1
-    this.tree = {}
-    this.treeLoaded = false
-    this.treePending = null
-    this.truncated = false
-    this.head = null
+    return peer instanceof GitHubClient && peer.apiBase === this.apiBase
   }
 }

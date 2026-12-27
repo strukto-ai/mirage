@@ -50,7 +50,6 @@ import {
   GCSVFS,
   GH,
   GIT,
-  GitHubVFS,
   GmailVFS,
   GoogleDriveVFS,
   GraphQLTool,
@@ -283,7 +282,7 @@ export function runId(): string {
 function installLocalClis(ws: Workspace, target: Target): void {
   if (target.clis?.includes('ast-grep') === true) ws.registerCli('ast-grep', AST_GREP)
   if (target.clis?.includes('git') === true) ws.registerCli('git', GIT)
-  if (target.clis?.includes('gh') === true)
+  if (target.clis?.includes('gh') === true && target.service !== 'github')
     ws.registerCli('gh', GH, { token: 'ghp-integ', base_url: 'https://github.invalid' })
   if (target.clis?.includes('officecli') === true) ws.registerCli('officecli', OFFICECLI)
   if (target.clis?.includes('pdftotext') === true) ws.registerCli('pdftotext', PDFTOTEXT)
@@ -514,11 +513,12 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
       })
     }
   }
+  const github = target.service === 'github' ? await installGitHub(ws, target) : undefined
   const linear = target.service === 'linear' ? await installLinear(ws, target) : undefined
   const trello = target.service === 'trello' ? await installTrello(ws, target) : undefined
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
   const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
-  const faults = linear ?? trello ?? hubspot?.endpoint
+  const faults = github ?? linear ?? trello ?? hubspot?.endpoint
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await tavily?.close()
@@ -1712,7 +1712,7 @@ async function openSlack(target: Target): Promise<Open> {
 }
 
 // The repository the `gh` install defaults to, standing in for the current
-// git remote real gh reads. Seeded by the fake alongside the mounted one.
+// git remote real gh reads.
 const GH_CLI_REPO = 'integ/repo-cli'
 
 // The credential a `gh` install rides: the fixed token, or, for a target
@@ -1729,110 +1729,24 @@ function ghCredential(target: Target): Auth {
   return { type: 'github_app', app_id: 1, private_key: privateKey, installation_id: 1 }
 }
 
-// Mounts, CLI requests and consistency mutations share one run's URL.
-// Each target seeds its own fixture without resetting another host.
-async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> {
+async function installGitHub(ws: Workspace, target: Target): Promise<string> {
   let base = process.env.GITHUB_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)
   if (base === '') throw new Error('github target requires GITHUB_URL')
   base = `${base}/_run/${runId()}`
-  const fixture = target.clis?.includes('gh') === true ? 'cli' : 'v1'
   const reset = await fetch(`${base}/reset`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fixture }),
+    body: JSON.stringify({ fixture: 'cli' }),
   })
   if (!reset.ok) throw new Error(`github /reset failed: ${String(reset.status)}`)
-  const githubMount = (m: Mount): GitHubVFS => {
-    const [owner, repo] = String(m.repo).split('/')
-    return new GitHubVFS({
-      auth: { type: 'token', token: 'ghp-integ' },
-      owner: owner ?? '',
-      repo: repo ?? '',
-      baseUrl: base,
-    })
-  }
-  const buildMounts = (): MountMap => {
-    const mounts: MountMap = {}
-    for (const m of target.mounts) {
-      if (m.vfs === 'ram') {
-        mounts[m.path] = new RAMVFS()
-        continue
-      }
-      const vfs = githubMount(m)
-      mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs
-    }
-    return mounts
-  }
-  const register = async (ws: Workspace): Promise<void> => {
-    if (target.clis?.includes('gh') !== true) return
-    await ws.addTools({
-      gh: new CLITool('gh', {
-        auth: ghCredential(target),
-        config: { base_url: base, repo: GH_CLI_REPO, branch: 'dev' },
-      }),
-    })
-  }
-  if (options === undefined) {
-    const ws = new Workspace(buildMounts(), WORKSPACE_OPTIONS)
-    await register(ws)
-    return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: base }
-  }
-  const opened = openWorkspaces(buildMounts, options)
-  await register(opened.ws as unknown as Workspace)
-  // A github mount is read-only, so a scenario's out-of-band change is a
-  // contents PUT, create or update, against the repository the read side
-  // mounts; a scenario then runs the same on a fresh fake and a reused one.
-  const mutate = async (path: string, content: Uint8Array): Promise<void> => {
-    const m = target.mounts
-      .filter((x) => path === x.path || path.startsWith(`${x.path.replace(/\/+$/, '')}/`))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (m === undefined || m.vfs === 'ram') throw new Error(`github cannot change ${path}`)
-    const rel = path.slice(m.path.replace(/\/+$/, '').length).replace(/^\/+/, '')
-    // Each segment encoded as python's quote encodes it, so a `?` or `#` in a
-    // name cannot end the path on one host only.
-    const encoded = rel.split('/').map(encodeURIComponent).join('/')
-    const body: Record<string, string> = {
-      message: `integ: change ${rel}`,
-      content: Buffer.from(content).toString('base64'),
-    }
-    const vfs = githubMount(m)
-    const endpoint = `/repos/${vfs.client.owner}/${vfs.client.repo}/contents/${encoded}`
-    try {
-      try {
-        const current = (await vfs.client.account.transport.get(endpoint)) as { sha?: string }
-        if (current.sha !== undefined) body.sha = current.sha
-      } catch (err) {
-        // Absent: create it. GitHub refuses a sha for a new file.
-        if ((err as { status?: number }).status !== 404) throw err
-      }
-      await vfs.client.account.transport.request('PUT', endpoint, body)
-    } finally {
-      await vfs.close()
-    }
-  }
-  // A contents DELETE, which wants the current blob sha as a replace does; an
-  // absent file fails the case rather than passing for a delete never made.
-  const remove = async (path: string): Promise<void> => {
-    const m = target.mounts
-      .filter((x) => path === x.path || path.startsWith(`${x.path.replace(/\/+$/, '')}/`))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (m === undefined || m.vfs === 'ram') throw new Error(`github cannot delete ${path}`)
-    const rel = path.slice(m.path.replace(/\/+$/, '').length).replace(/^\/+/, '')
-    const encoded = rel.split('/').map(encodeURIComponent).join('/')
-    const vfs = githubMount(m)
-    const endpoint = `/repos/${vfs.client.owner}/${vfs.client.repo}/contents/${encoded}`
-    try {
-      const current = (await vfs.client.account.transport.get(endpoint)) as { sha: string }
-      await vfs.client.account.transport.request('DELETE', endpoint, {
-        message: `integ: delete ${rel}`,
-        sha: current.sha,
-      })
-    } finally {
-      await vfs.close()
-    }
-  }
-  return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
+  await ws.addTools({
+    gh: new CLITool('gh', {
+      auth: ghCredential(target),
+      config: { base_url: base, repo: GH_CLI_REPO, branch: 'dev' },
+    }),
+  })
+  return base
 }
 
 async function installTrello(ws: Workspace, target: Target): Promise<string> {
@@ -1965,7 +1879,7 @@ async function openLangfuse(target: Target): Promise<Open> {
 // Backends reachable with dummy credentials and no server, for the arg-error
 // battery: an invalid -maxdepth/-mindepth/-size/-mtime must be rejected while
 // flags are parsed, before any network call, so construction is all these
-// targets ever need. The battery omits github, notion and hf_buckets.
+// targets ever need. The battery omits notion and hf_buckets.
 const ARG_ERROR_VFS: Record<string, () => VFS | Promise<VFS>> = {
   airtable: () => new AirtableVFS({ token: 't' }),
   // Through `create`, as any host builds one: its constructor is private,
@@ -2055,7 +1969,6 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   sharepoint: openSharePoint,
   airtable: openAirtable,
   notion: openNotion,
-  github: openGitHub,
   slack: openSlack,
   discord: openDiscord,
   langfuse: openLangfuse,

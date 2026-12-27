@@ -64,7 +64,6 @@ export const InfraDiagram = () => {
   const services = [
     ["S3", "/images/s3-logo.svg"],
     ["Gmail", "/images/gmail-logo.svg"],
-    ["GitHub", "/images/github-logo.svg"],
     ["Notion", "/images/notion-logo.svg"],
     ["Slack", "/images/slack-logo.svg"],
     ["Google Drive", "/images/gdrive-logo.svg"],
@@ -287,7 +286,6 @@ export const InfraDiagram = () => {
         html.dark .infra-diagram .ia-flag { color: #79c0ff; }
         html.dark .infra-diagram .ia-string { color: #a5d6ff; }
         html.dark .infra-diagram .ia-variable { color: #d2a8ff; }
-        html.dark .infra-diagram .ia-invert { filter: invert(1); }
         .infra-diagram .ia-marquee { width: 100%; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
         .infra-diagram .ia-track { display: flex; width: max-content; animation: ia-marquee 70s linear infinite; }
         @keyframes ia-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
@@ -364,7 +362,6 @@ export const InfraDiagram = () => {
                   title={name}
                   width={wide ? 20 : 16}
                   height={wide ? 20 : 16}
-                  className={name === "GitHub" ? "ia-invert" : undefined}
                   style={{ marginRight: wide ? 14 : 11, flex: "none" }}
                 />
               ))}

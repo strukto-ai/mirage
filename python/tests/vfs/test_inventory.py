@@ -84,7 +84,6 @@ SERVED = {
         "unlink",
         "write",
     },
-    "github": {"read", "readdir", "stat"},
     "gmail": {"read", "readdir", "stat"},
     "hf_buckets": {
         "append",

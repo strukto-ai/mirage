@@ -15,7 +15,6 @@
         "sharepoint",
         "sharepoint-prefix",
         "hf-hub",
-        "github",
         "gdrive"
       ],
       "read": "bounded",
@@ -58,7 +57,6 @@
         "hf",
         "hf-prefix",
         "hf-hub",
-        "github",
         "gdrive",
         "dropbox",
         "dropbox-root",
@@ -90,7 +88,7 @@
         "stdout": "v1\nv2\n",
         "stderr": ""
       },
-      "note": "Narrowed to the backends that may declare `read: fresh` (the S3 family, OneDrive and SharePoint, the Hugging Face buckets, flat and key-prefixed, the Hub repos, whose hf-hub target changes the file by commit, GitHub, whose target changes it by a contents PUT, Google Drive, whose token is the file's md5, and Dropbox, flat and under a root_path, whose token is the content_hash a listing row, get_metadata and every download's Dropbox-API-Result carry, and Box, whose token is the sha1 a listing row and GET /files/{id} carry; a read checks its bytes against it). The bounded control keeps the same list, hf-prefix included so the pair measures the same buckets. The github fake is one shared world, and needs no reset: every scenario starts by writing v1, create or update."
+      "note": "Narrowed to the backends that may declare `read: fresh` (the S3 family, OneDrive and SharePoint, the Hugging Face buckets, flat and key-prefixed, the Hub repos, whose hf-hub target changes the file by commit, Google Drive, whose token is the file's md5, and Dropbox, flat and under a root_path, whose token is the content_hash a listing row, get_metadata and every download's Dropbox-API-Result carry, and Box, whose token is the sha1 a listing row and GET /files/{id} carry; a read checks its bytes against it). The bounded control keeps the same list, hf-prefix included so the pair measures the same buckets."
     },
     {
       "id": "read_bounded_drops_bytes_a_later_writer_replaced",

@@ -353,7 +353,6 @@ REVALIDATABLE = {
     "onedrive",
     "sharepoint",
     "hf_buckets",
-    "github",
     "dropbox",
     "box",
 }

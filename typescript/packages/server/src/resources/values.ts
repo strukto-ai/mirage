@@ -145,18 +145,12 @@ function checkRules(
     }
     if (parsed?.protocol !== 'https:') throw invalid("url must be the MCP server's https URL")
   }
-  // GitHub accepts a token or an App. Only a mount may read anonymously.
-  if (
-    ((kind === 'vfs' || kind === 'connection') && type === 'github') ||
-    (kind === 'tool' && type === 'gh')
-  ) {
+  if ((kind === 'connection' && type === 'github') || (kind === 'tool' && type === 'gh')) {
     const token = given.has('token')
     const app = [...given].some((name) => name.startsWith('app.'))
-    const required = kind !== 'vfs'
-    const quantity = required ? 'exactly' : 'at most'
-    if (token && app) throw invalid(`${type} takes ${quantity} one of token or app; got both`)
-    if (required && !token && !app) {
-      throw invalid(`${type} takes ${quantity} one of token or app; got neither`)
+    if (token === app) {
+      const got = token ? 'both' : 'neither'
+      throw invalid(`${type} takes exactly one of token or app; got ${got}`)
     }
   }
 }

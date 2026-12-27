@@ -187,23 +187,13 @@ def check_rules(
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.netloc:
             raise invalid("url must be the MCP server's https URL")
-    # GitHub accepts a token or an App. Only a mount may read anonymously.
-    if (kind, type) in (
-        ("vfs", "github"),
-        ("tool", "gh"),
-        ("connection", "github"),
-    ):
+    if (kind, type) in (("tool", "gh"), ("connection", "github")):
         token = "token" in named
         app = any(name.startswith("app.") for name in named)
-        required = kind != "vfs"
-        quantity = "exactly" if required else "at most"
-        if token and app:
+        if token == app:
+            got = "both" if token else "neither"
             raise invalid(
-                f"{type} takes {quantity} one of token or app; got both"
-            )
-        if required and not token and not app:
-            raise invalid(
-                f"{type} takes {quantity} one of token or app; got neither"
+                f"{type} takes exactly one of token or app; got {got}"
             )
 
 

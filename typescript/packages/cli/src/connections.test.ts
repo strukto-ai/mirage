@@ -72,7 +72,7 @@ async function tty(args: string[]): Promise<string> {
   return result.stdout
 }
 
-const GH = ['--type', 'github', '--set', 'owner=o', '--set', 'repo=r']
+const HF = ['--type', 'hf_datasets', '--set', 'repo_id=o/r', '--set', 'revision=r']
 
 describe('input rules', () => {
   it('parses --set and --secret words', () => {
@@ -154,17 +154,17 @@ describe('mirage connection against a daemon', () => {
     const listing = ['connection', 'list', '-q', 'team']
     expect(await tty(listing)).toBe('NAME  TYPE  USED BY\n')
     const made = await run(
-      ['connection', 'create', 'team', '--type', 'github', '--secret', 'token'],
+      ['connection', 'create', 'team', '--type', 'slack', '--secret', 'token'],
       'private-value\n',
     )
     expect(made.code).toBe(0)
-    expect(await tty(listing)).toBe('NAME  TYPE    USED BY\nteam  github  0\n')
+    expect(await tty(listing)).toBe('NAME  TYPE   USED BY\nteam  slack  0\n')
     expect(await tty(['connection', 'get', 'team'])).toContain('workspaces: (none)')
     const config = {
       mounts: {
-        '/repo': { vfs: 'github', connection: 'team', config: { owner: 'acme', repo: 'tools' } },
+        '/chat': { vfs: 'slack', connection: 'team' },
       },
-      tools: { gh: { source: { cli: 'gh' }, connection: 'team' } },
+      tools: { slack: { source: { cli: 'slack' }, connection: 'team' } },
     }
     const headers = { authorization: 'Bearer tk', 'content-type': 'application/json' }
     for (const id of ['beta', 'alpha']) {
@@ -175,9 +175,9 @@ describe('mirage connection against a daemon', () => {
       })
       expect(created.status).toBe(201)
     }
-    expect(await tty(listing)).toBe('NAME  TYPE    USED BY\nteam  github  2\n')
+    expect(await tty(listing)).toBe('NAME  TYPE   USED BY\nteam  slack  2\n')
     expect(await tty(['connection', 'get', 'team'])).toBe(
-      'name: team\ntype: github\nworkspaces: alpha, beta\ntoken: (sealed)\n',
+      'name: team\ntype: slack\nworkspaces: alpha, beta\ntoken: (sealed)\n',
     )
     for (const id of ['beta', 'alpha']) {
       const removed = await fetch(`${url}/v1/workspaces/${id}`, {
@@ -288,14 +288,14 @@ describe('mirage connection against a daemon', () => {
 
 describe('mirage vfs against a daemon', () => {
   it('reads a secret from stdin and never from argv', async () => {
-    const made = await run(['vfs', 'create', 'github', ...GH, '--secret', 'token'], 'ghp_x\n')
+    const made = await run(['vfs', 'create', 'hf_datasets', ...HF, '--secret', 'token'], 'hf_x\n')
     expect(made.err).toBe('')
     expect(made.code).toBe(0)
-    expect((await store.revealEntry('vfs', 'github')).sealed).toEqual({ token: 'ghp_x' })
-    const argv = await run(['vfs', 'create', 'x', ...GH, '--secret', 'token=v'])
+    expect((await store.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 'hf_x' })
+    const argv = await run(['vfs', 'create', 'x', ...HF, '--secret', 'token=v'])
     expect(argv.code).toBe(2)
     expect(argv.err).toContain('never comes from the command line')
-    const set = await run(['vfs', 'create', 'x', ...GH, '--set', 'token=v'])
+    const set = await run(['vfs', 'create', 'x', ...HF, '--set', 'token=v'])
     expect(set.code).toBe(2)
     expect(set.err).toContain('never comes from the command line')
   })
@@ -312,31 +312,30 @@ describe('mirage vfs against a daemon', () => {
     expect(gh.err).toContain('missing required fields: token or app')
   })
 
-  it('creates a github mount with no credential', async () => {
-    const made = await run(['vfs', 'create', 'g', ...GH])
-    expect(made.err).toBe('')
-    expect(made.code).toBe(0)
-    expect((await store.revealEntry('vfs', 'g')).sealed).toEqual({})
+  it('rejects github as a VFS type', async () => {
+    const result = await run(['vfs', 'create', 'g', '--type', 'github'])
+    expect(result.code).toBe(2)
+    expect(result.err).toContain('type must be a vfs')
   })
 
   it('reads a secret file, keeps fields on update and removes one with --unset', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-secret-'))
     const key = join(dir, 'token')
     writeFileSync(key, 't1\n')
-    expect((await run(['vfs', 'create', 'gh', ...GH, '--secret', `token=@${key}`])).code).toBe(0)
-    expect((await store.revealEntry('vfs', 'gh')).sealed).toEqual({ token: 't1' })
-    expect((await run(['vfs', 'update', 'gh', '--secret', 'token'], 't2\n')).code).toBe(0)
-    const got = JSON.parse((await run(['vfs', 'get', 'gh'])).out) as {
+    expect((await run(['vfs', 'create', 'hf', ...HF, '--secret', `token=@${key}`])).code).toBe(0)
+    expect((await store.revealEntry('vfs', 'hf')).sealed).toEqual({ token: 't1' })
+    expect((await run(['vfs', 'update', 'hf', '--secret', 'token'], 't2\n')).code).toBe(0)
+    const got = JSON.parse((await run(['vfs', 'get', 'hf'])).out) as {
       config: unknown
       sealed: string[]
     }
-    expect(got.config).toEqual({ owner: 'o', repo: 'r' })
+    expect(got.config).toEqual({ repo_id: 'o/r', revision: 'r' })
     expect(got.sealed).toEqual(['token'])
-    expect((await store.revealEntry('vfs', 'gh')).sealed).toEqual({ token: 't2' })
-    expect((await run(['vfs', 'get', 'gh', '-o', 'json'])).code).toBe(2)
-    const unset = await run(['vfs', 'update', 'gh', '--unset', 'token'])
+    expect((await store.revealEntry('vfs', 'hf')).sealed).toEqual({ token: 't2' })
+    expect((await run(['vfs', 'get', 'hf', '-o', 'json'])).code).toBe(2)
+    const unset = await run(['vfs', 'update', 'hf', '--unset', 'token'])
     expect(unset.code).toBe(0)
-    expect((await store.revealEntry('vfs', 'gh')).sealed).toEqual({})
+    expect((await store.revealEntry('vfs', 'hf')).sealed).toEqual({})
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -345,12 +344,12 @@ describe('mirage vfs against a daemon', () => {
     const file = join(dir, 'e.yaml')
     writeFileSync(
       file,
-      'name: fromfile\ntype: github\nfields:\n  owner: o\n  repo: r\nsecrets: [token]\n',
+      'name: fromfile\ntype: hf_datasets\nfields:\n  repo_id: o/r\n  revision: r\nsecrets: [token]\n',
     )
     expect((await run(['vfs', 'create', '-f', file], 't\n')).code).toBe(0)
     expect((await store.revealEntry('vfs', 'fromfile')).sealed).toEqual({ token: 't' })
     const yaml = (await run(['vfs', 'get', 'fromfile', '-o', 'yaml'])).out
-    expect(yaml).toContain('owner: o')
+    expect(yaml).toContain('repo_id: o/r')
     expect(yaml).not.toContain('token: t')
     rmSync(dir, { recursive: true, force: true })
   })
@@ -358,9 +357,9 @@ describe('mirage vfs against a daemon', () => {
   it('reads an export back, and a file update keeps the fields it leaves out', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-export-'))
     expect(
-      (await run(['vfs', 'create', 'exported', ...GH, '--secret', 'token'], 't1\n')).code,
+      (await run(['vfs', 'create', 'exported', ...HF, '--secret', 'token'], 't1\n')).code,
     ).toBe(0)
-    const exported = join(dir, 'gh.yaml')
+    const exported = join(dir, 'hf.yaml')
     writeFileSync(exported, (await run(['vfs', 'get', 'exported', '-o', 'yaml'])).out)
     const copied = await run(['vfs', 'create', 'exported-copy', '-f', exported], 't2\n')
     expect(copied.code).toBe(0)
@@ -379,24 +378,24 @@ describe('mirage vfs against a daemon', () => {
     expect(fromFile.code).toBe(0)
     expect((await store.revealEntry('vfs', 'exported-key')).sealed).toEqual({ token: 't3' })
     const change = join(dir, 'change.yaml')
-    writeFileSync(change, 'fields:\n  repo: r2\n')
+    writeFileSync(change, 'fields:\n  revision: r2\n')
     expect((await run(['vfs', 'update', 'exported', '-f', change])).code).toBe(0)
     const got = JSON.parse((await run(['vfs', 'get', 'exported'])).out) as {
       config: unknown
     }
-    expect(got.config).toEqual({ owner: 'o', repo: 'r2' })
+    expect(got.config).toEqual({ repo_id: 'o/r', revision: 'r2' })
     expect((await store.revealEntry('vfs', 'exported')).sealed).toEqual({ token: 't1' })
     rmSync(dir, { recursive: true, force: true })
   })
 
   it('lists types and deletes', async () => {
-    const types = await run(['vfs', 'types', 'github'])
+    const types = await run(['vfs', 'types', 'hf_datasets'])
     const token = (JSON.parse(types.out) as { name: string; secret: boolean }[]).find(
       (f) => f.name === 'token',
     )
     expect(token?.secret).toBe(true)
     expect((await run(['vfs', 'types', 'nope'])).code).toBe(2)
-    expect((await run(['vfs', 'create', 'gone', ...GH, '--secret', 'token'], 't\n')).code).toBe(0)
+    expect((await run(['vfs', 'create', 'gone', ...HF, '--secret', 'token'], 't\n')).code).toBe(0)
     const listed = JSON.parse((await run(['vfs', 'list'])).out) as {
       items: { name: string }[]
     }
@@ -470,13 +469,6 @@ describe('mirage connection, tool and vfs at a terminal', () => {
     expect((await store.revealEntry('tool', 'g-term')).sealed).toEqual({ token: 'ghp_t' })
   })
 
-  it('leaves a github mount public, or gives it a token', async () => {
-    expect(await typed(['vfs', 'create', 'g-public', ...GH], '\n')).toBe(0)
-    expect((await store.revealEntry('vfs', 'g-public')).sealed).toEqual({})
-    expect(await typed(['vfs', 'create', 'g-token', ...GH], 'nope\ntoken\nghp_t\n')).toBe(0)
-    expect((await store.revealEntry('vfs', 'g-token')).sealed).toEqual({ token: 'ghp_t' })
-  })
-
   it('chooses a github app and reads its key file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-app-'))
     const key = join(dir, 'app.pem')
@@ -496,10 +488,8 @@ describe('mirage connection, tool and vfs at a terminal', () => {
   })
 
   it('reads a sealed value from a hidden prompt', async () => {
-    expect(await typed(['vfs', 'create', 'g-hidden', ...GH, '--secret', 'token'], 'ghp_h\n')).toBe(
-      0,
-    )
-    expect((await store.revealEntry('vfs', 'g-hidden')).sealed).toEqual({ token: 'ghp_h' })
+    expect(await typed(['vfs', 'create', 'g-hidden', ...HF, '--secret', 'token'], 'hf_h\n')).toBe(0)
+    expect((await store.revealEntry('vfs', 'g-hidden')).sealed).toEqual({ token: 'hf_h' })
   })
 })
 
@@ -523,7 +513,7 @@ describe('mirage vfs create refusals', () => {
     if (file !== undefined) writeFileSync(entry, file)
     try {
       const given = args.map((a) => (a === '@FILE' ? entry : a))
-      const r = await run(['vfs', 'create', 'refused', '--type', 'github', ...given], stdin)
+      const r = await run(['vfs', 'create', 'refused', '--type', 'hf_datasets', ...given], stdin)
       expect(r.code).toBe(2)
       expect(r.err).toContain(message)
       expect((await store.listEntries('vfs')).map((e) => e.name)).not.toContain('refused')
@@ -533,7 +523,7 @@ describe('mirage vfs create refusals', () => {
   })
 
   it('needs a name and a type', async () => {
-    const nameless = await run(['vfs', 'create', '--type', 'github'])
+    const nameless = await run(['vfs', 'create', '--type', 'hf_datasets'])
     expect(nameless.code).toBe(2)
     expect(nameless.err).toContain('name the entry: mirage vfs create NAME')
     const typeless = await run(['vfs', 'create', 'x'])
@@ -550,11 +540,11 @@ describe('mirage vfs listings', () => {
   it('lists every type, and filters the list by type and name', async () => {
     const types = await run(['vfs', 'types'])
     expect(types.code).toBe(0)
-    expect(Object.keys(JSON.parse(types.out) as object)).toContain('github')
+    expect(Object.keys(JSON.parse(types.out) as object)).toContain('hf_datasets')
     for (const name of ['filter-a', 'filter-b']) {
-      expect((await run(['vfs', 'create', name, ...GH])).code).toBe(0)
+      expect((await run(['vfs', 'create', name, ...HF])).code).toBe(0)
     }
-    const listed = await run(['vfs', 'list', '--type', 'github', '-q', 'filter-b'])
+    const listed = await run(['vfs', 'list', '--type', 'hf_datasets', '-q', 'filter-b'])
     expect(listed.code).toBe(0)
     const items = (JSON.parse(listed.out) as { items: { name: string }[] }).items
     expect(items.map((i) => i.name)).toEqual(['filter-b'])
@@ -566,14 +556,16 @@ describe('mirage vfs listings', () => {
     expect(await tty(['connection', 'types', 'github'])).toMatch(
       /app.installation_id +number +if app/,
     )
-    expect(await tty(['vfs', 'types', 'github'])).toMatch(
+    expect(await tty(['vfs', 'types', 'hf_datasets'])).toMatch(
       /^FIELD +TYPE +REQUIRED +SECRET +DEFAULT\n(.*\n)*token +string +yes/,
     )
-    expect(await tty(['vfs', 'create', 'seen', ...GH])).toBe('Saved VFS seen.\n')
-    expect(await tty(['vfs', 'update', 'seen', '--set', 'ref=main'])).toBe('Updated VFS seen.\n')
-    expect(await tty(['vfs', 'get', 'seen'])).toBe(
-      'name: seen\ntype: github\nowner: o\nrepo: r\nref: main\n',
+    expect(await tty(['vfs', 'create', 'seen', ...HF])).toBe('Saved VFS seen.\n')
+    expect(await tty(['vfs', 'update', 'seen', '--set', 'revision=main'])).toBe(
+      'Updated VFS seen.\n',
     )
-    expect(await tty(['vfs', 'list', '-q', 'seen'])).toBe('NAME  TYPE\nseen  github\n')
+    expect(await tty(['vfs', 'get', 'seen'])).toBe(
+      'name: seen\ntype: hf_datasets\nrepo_id: o/r\nrevision: main\n',
+    )
+    expect(await tty(['vfs', 'list', '-q', 'seen'])).toBe('NAME  TYPE\nseen  hf_datasets\n')
   })
 })

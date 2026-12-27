@@ -117,7 +117,6 @@ if TYPE_CHECKING:
     from mirage.vfs.base import VFS
     from mirage.vfs.discord import DiscordVFS
     from mirage.vfs.disk import DiskVFS
-    from mirage.vfs.github import GitHubVFS
     from mirage.vfs.mcp import MCPVFS
     from mirage.vfs.ram import RAMVFS
     from mirage.vfs.registry import build_vfs, known_vfs_names, register_vfs
@@ -154,7 +153,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.workspace.shell_execution": ("ShellExecution",),
     "mirage.vfs.discord": ("DiscordVFS",),
     "mirage.vfs.disk": ("DiskVFS",),
-    "mirage.vfs.github": ("GitHubVFS",),
     "mirage.vfs.mcp": ("MCPVFS",),
     "mirage.vfs.ram": ("RAMVFS",),
     "mirage.vfs.slack": ("SlackVFS",),
@@ -285,7 +283,6 @@ __all__ = [
     "SlackVFS",
     "DiscordVFS",
     "DiskVFS",
-    "GitHubVFS",
     "MCPVFS",
     "Action",
     "CommandContext",

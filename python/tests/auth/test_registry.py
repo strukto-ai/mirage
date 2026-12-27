@@ -20,7 +20,6 @@ import pytest
 
 from mirage import Connection, Workspace
 from mirage.auth.registry import ConnectionRegistry
-from mirage.config import WorkspaceConfig, resolve_secrets
 from mirage.core.github.transport import HttpGitHubTransport
 from mirage.workspace.snapshot.state import to_state_dict
 
@@ -122,7 +121,7 @@ async def test_workspace_copy_cannot_open_parent_accounts():
 
 
 @pytest.mark.asyncio
-async def test_shared_app_renews_once_across_repositories_and_live_tools(
+async def test_shared_app_renews_once_across_live_tools(
     monkeypatch,
 ):
     mint = AsyncMock(
@@ -134,28 +133,12 @@ async def test_shared_app_renews_once_across_repositories_and_live_tools(
         "app.installation_id": 42,
         "app.private_key": TOKEN,
     }
-    config = WorkspaceConfig.model_validate(
-        {
-            "mounts": {
-                f"/{repo}": {
-                    "vfs": "github",
-                    "connection": "work",
-                    "config": {"owner": "acme", "repo": repo},
-                }
-                for repo in ("one", "two")
-            }
-        }
-    )
-    resolved = await resolve_secrets(
-        config, connections={"work": Connection("github", fields)}
-    )
-    kwargs = resolved.to_workspace_kwargs()
-    ws = Workspace(**kwargs)
+    ws = Workspace({}, connections={"work": Connection("github", fields)})
     try:
+        await ws.add_tools({"one": GH, "two": GH})
         await ws.add_tools({"gh": GH})
-        first, second = (
-            mount.vfs.client.account for mount in kwargs["mounts"].values()
-        )
+        first = ws.clis()["one"].client
+        second = ws.clis()["two"].client
         cli = ws.clis()["gh"].client
         assert first.pool is second.pool is cli.pool
         assert await first.transport.token() == "expired"

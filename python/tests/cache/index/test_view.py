@@ -796,9 +796,6 @@ async def test_a_served_listing_passes_through():
 
 @pytest.mark.asyncio
 async def test_the_gate_is_asked_only_about_a_listing_the_store_has():
-    # A missing or expired listing is re-listed anyway; and an unowned or
-    # absent key must stay NOT_FOUND, never become EXPIRED, since github
-    # answers an EXPIRED re-read from its refill snapshot.
     asked, may_serve = _gate(False)
     store = RAMIndexCacheStore()
     owned = {"/data", "/data/old"}

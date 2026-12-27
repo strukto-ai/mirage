@@ -931,9 +931,6 @@ describe('the listing gate', () => {
     expect((await view.listDir('/data')).entries).toEqual(['/data/a'])
   })
 
-  // A missing or expired listing is re-listed anyway; and an unowned or
-  // absent key must stay NOT_FOUND, never become EXPIRED, since github
-  // answers an EXPIRED re-read from its refill snapshot.
   it('asks only about a listing the store has', async () => {
     const [asked, mayServeListing] = gate(false)
     const store = new RAMIndexCacheStore()

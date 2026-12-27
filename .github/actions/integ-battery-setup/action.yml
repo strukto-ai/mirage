@@ -107,14 +107,9 @@ runs:
         S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader
         EOF
 
-    # ONE process hosting every fake, each still on its OWN port and on the
-    # SAME port number the eleven separate steps used. Only the process count
-    # changes; ci/fakes.json says why every port stays pinned rather than
-    # becoming ephemeral, which is a trap this suite falls into hard.
-    #
-    # The trade: a crash in any one fake now takes the whole process down,
-    # where eleven processes lost only one. The launcher has its own
-    # selftest for that reason.
+    # One process hosts the core battery's fakes. ci/fakes.json explains why
+    # each port stays pinned. A crash in one fake takes the process down,
+    # so the launcher has its own selftest.
     #
     # Each fake keeps its SQLite files under the OS tmpdir in rollback-journal
     # mode, so every write commit fsyncs twice; one box run commits about
@@ -132,16 +127,16 @@ runs:
         # `|| echo 0` fallback appends a second line and the test sees "0\n0".
         for i in $(seq 1 60); do
           seen=$(grep -c '_URL=' /tmp/fakes.log || true)
-          [ "${seen:-0}" -ge 14 ] && break
+          [ "${seen:-0}" -ge 13 ] && break
           sleep 1
         done
         cat /tmp/fakes.log
         # Fail HERE, not twenty minutes later as a connection refused inside a
-        # battery. 14 lines is 11 fakes plus mail's IMAP and SMTP and hf_hub's
+        # battery. 13 lines is 10 fakes plus mail's IMAP and SMTP and hf_hub's
         # MCP arm.
         seen=$(grep -c '_URL=' /tmp/fakes.log || true)
-        if [ "${seen:-0}" -lt 14 ]; then
-          echo "only ${seen:-0} of 14 endpoints came up"
+        if [ "${seen:-0}" -lt 13 ]; then
+          echo "only ${seen:-0} of 13 endpoints came up"
           exit 1
         fi
         grep -E '^[A-Z0-9_]+_URL=' /tmp/fakes.log >> "$GITHUB_ENV"

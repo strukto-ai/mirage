@@ -645,8 +645,7 @@ async def _seed(ws: Workspace, op: ExternalWriter, spec: dict) -> None:
 
     Both halves of the reset are load-bearing. The external writer
     empties the directory, because a mount that is a read view of its
-    backend cannot ``rm -rf`` its own root (github's is one: a ref
-    changes by being committed to), and a battery whose reset silently
+    backend cannot ``rm -rf`` its own root, and a battery whose reset silently
     did nothing carries one scope's files into the next, where their
     CREATEs arrive as UPDATEs. The subscribed workspace then runs its own
     ``rm -rf``, which is what drops the listing it had cached.

@@ -21,7 +21,7 @@ import { dirname, resolve } from 'node:path'
 import { run } from '@openai/agents'
 import { SandboxAgent } from '@openai/agents/sandbox'
 import {
-  GitHubVFS,
+  DiskVFS,
   LINEAR,
   MountMode,
   RAMVFS,
@@ -33,9 +33,8 @@ import {
 } from '@struktoai/mirage-node'
 import { MirageSandboxClient } from '@struktoai/mirage-openai-agents'
 
-loadEnv({
-  path: resolve(dirname(fileURLToPath(import.meta.url)), '../../../../.env.development'),
-})
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
+loadEnv({ path: resolve(root, '.env.development') })
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -45,10 +44,6 @@ function requireEnv(name: string): string {
   return value
 }
 
-const GITHUB_OWNER = process.env.MIRAGE_GITHUB_OWNER ?? 'strukto-ai'
-const GITHUB_REPO = process.env.MIRAGE_GITHUB_REPO ?? 'mirage'
-const GITHUB_REF = process.env.MIRAGE_GITHUB_REF ?? 'main'
-
 const searchToken = process.env.SLACK_USER_TOKEN
 const slackConfig: SlackConfig = {
   token: requireEnv('SLACK_BOT_TOKEN'),
@@ -56,17 +51,14 @@ const slackConfig: SlackConfig = {
 }
 
 const slack = new SlackVFS(slackConfig)
-const github = new GitHubVFS({
-  token: requireEnv('GITHUB_TOKEN'),
-  owner: GITHUB_OWNER,
-  repo: GITHUB_REPO,
-  ref: GITHUB_REF,
-})
-
 const ws = new Workspace({
   '/': [new RAMVFS(), MountMode.WRITE],
   '/slack': [slack, MountMode.READ],
-  '/github': [github, MountMode.READ],
+  '/python/mirage': [new DiskVFS({ root: resolve(root, 'python/mirage') }), MountMode.READ],
+  '/typescript/packages/core/src': [
+    new DiskVFS({ root: resolve(root, 'typescript/packages/core/src') }),
+    MountMode.READ,
+  ],
 })
 ws.registerCli('linear', LINEAR, { apiKey: requireEnv('LINEAR_API_KEY') })
 
@@ -95,7 +87,7 @@ const agent = new SandboxAgent({
 const task =
   'Triage the latest user feedback about Mirage from the Slack ' +
   'incident channel: read the message and any attached screenshot, ' +
-  'find the relevant code in the Mirage GitHub repo, then file a ' +
+  'find the relevant Mirage code under /python or /typescript, then file a ' +
   'design issue in the Strukto-ai team on Linear using ' +
   '`linear issue create` with the feedback and code references.'
 

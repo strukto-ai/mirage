@@ -143,7 +143,7 @@ def test_connection_usage_counts_unique_workspaces(daemon, monkeypatch):
         "create",
         "team",
         "--type",
-        "github",
+        "slack",
         "--secret",
         "token",
         stdin="private-value\n",
@@ -151,18 +151,17 @@ def test_connection_usage_counts_unique_workspaces(daemon, monkeypatch):
     assert made.exit_code == 0, made.output
     assert (
         run("connection", "list").output
-        == "NAME  TYPE    USED BY\nteam  github  0\n"
+        == "NAME  TYPE   USED BY\nteam  slack  0\n"
     )
     assert "workspaces: (none)" in run("connection", "get", "team").output
     config = {
         "mounts": {
-            "/repo": {
-                "vfs": "github",
+            "/chat": {
+                "vfs": "slack",
                 "connection": "team",
-                "config": {"owner": "acme", "repo": "tools"},
             }
         },
-        "tools": {"gh": {"source": {"cli": "gh"}, "connection": "team"}},
+        "tools": {"slack": {"source": {"cli": "slack"}, "connection": "team"}},
     }
     for wid in ("beta", "alpha"):
         created = daemon.client.post(
@@ -171,10 +170,10 @@ def test_connection_usage_counts_unique_workspaces(daemon, monkeypatch):
         assert created.status_code == 201, created.text
     assert (
         run("connection", "list").output
-        == "NAME  TYPE    USED BY\nteam  github  2\n"
+        == "NAME  TYPE   USED BY\nteam  slack  2\n"
     )
     assert run("connection", "get", "team").output == (
-        "name: team\ntype: github\nworkspaces: alpha, beta\ntoken: (sealed)\n"
+        "name: team\ntype: slack\nworkspaces: alpha, beta\ntoken: (sealed)\n"
     )
     for wid in ("beta", "alpha"):
         assert daemon.client.delete(f"/v1/workspaces/{wid}").status_code == 204
@@ -337,39 +336,49 @@ def test_create_reads_a_secret_from_stdin_never_argv(daemon, store):
     r = run(
         "vfs",
         "create",
-        "github",
+        "hf_datasets",
         "--type",
-        "github",
+        "hf_datasets",
         "--set",
-        "owner=strukto-ai",
+        "repo_id=strukto-ai/data",
         "--secret",
         "token",
-        stdin="ghp_x\n",
+        stdin="hf_x\n",
     )
     assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "github") == {"token": "ghp_x"}
+    assert sealed(store, "vfs", "hf_datasets") == {"token": "hf_x"}
     body = daemon.calls[-1][2]
     assert body == {
-        "name": "github",
-        "type": "github",
-        "fields": {"owner": "strukto-ai", "token": "ghp_x"},
+        "name": "hf_datasets",
+        "type": "hf_datasets",
+        "fields": {"repo_id": "strukto-ai/data", "token": "hf_x"},
     }
-    r = run("vfs", "create", "x", "--type", "github", "--secret", "token=v")
+    r = run(
+        "vfs", "create", "x", "--type", "hf_datasets", "--secret", "token=v"
+    )
     assert r.exit_code == 2
     assert "never comes from the command line" in r.output
-    r = run("vfs", "create", "x", "--type", "github", "--set", "token=v")
+    r = run("vfs", "create", "x", "--type", "hf_datasets", "--set", "token=v")
     assert r.exit_code == 2
     assert "never comes from the command line" in r.output
 
 
 def test_a_secret_file_loses_one_trailing_newline(daemon, store, tmp_path):
     key = tmp_path / "token"
-    key.write_text("ghp_file\n")
+    key.write_text("hf_file\n")
     r = run(
-        "vfs", "create", "gh", "--type", "github", "--secret", f"token=@{key}"
+        "vfs",
+        "create",
+        "hf",
+        "--type",
+        "hf_datasets",
+        "--set",
+        "repo_id=o/r",
+        "--secret",
+        f"token=@{key}",
     )
     assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "gh") == {"token": "ghp_file"}
+    assert sealed(store, "vfs", "hf") == {"token": "hf_file"}
 
 
 def test_missing_required_fields_are_named_without_a_terminal(daemon):
@@ -384,20 +393,10 @@ def test_missing_required_fields_are_named_without_a_terminal(daemon):
     assert "missing required fields: token or app" in r.output
 
 
-def test_a_github_mount_needs_no_credential(daemon, store):
-    r = run(
-        "vfs",
-        "create",
-        "g",
-        "--type",
-        "github",
-        "--set",
-        "owner=o",
-        "--set",
-        "repo=r",
-    )
-    assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "g") == {}
+def test_github_is_not_a_vfs_type(daemon):
+    result = run("vfs", "create", "g", "--type", "github")
+    assert result.exit_code == 2
+    assert "type must be a vfs" in result.output
 
 
 @pytest.fixture
@@ -415,21 +414,6 @@ def test_a_terminal_chooses_the_gh_token(daemon, store, terminal):
     )
     assert r.exit_code == 0, r.output
     assert sealed(store, "tool", "g") == {"token": "ghp_t"}
-
-
-def test_a_terminal_leaves_a_github_mount_public(daemon, store, terminal):
-    args = ("--set", "owner=o", "--set", "repo=r")
-    r = run("vfs", "create", "g", "--type", "github", *args, stdin="\n")
-    assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "g") == {}
-
-
-def test_a_terminal_gives_a_github_mount_a_token(daemon, store, terminal):
-    args = ("--set", "owner=o", "--set", "repo=r")
-    answers = "nope\ntoken\nghp_t\n"
-    r = run("vfs", "create", "g", "--type", "github", *args, stdin=answers)
-    assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "g") == {"token": "ghp_t"}
 
 
 def test_a_terminal_chooses_a_github_app_and_reads_its_key_file(
@@ -453,9 +437,11 @@ def test_set_parses_json_values(daemon, store):
     r = run(
         "vfs",
         "create",
-        "gh",
+        "hf",
         "--type",
-        "github",
+        "hf_datasets",
+        "--set",
+        "repo_id=o/r",
         "--set",
         "timeout=1",
         "--secret",
@@ -464,13 +450,15 @@ def test_set_parses_json_values(daemon, store):
     )
     assert r.exit_code == 2
     assert "timeout must be a number" in r.output
-    pointer = {"from": "aws", "ref": "gh", "key": "token"}
+    pointer = {"from": "aws", "ref": "hf", "key": "token"}
     r = run(
         "vfs",
         "create",
-        "gh",
+        "hf",
         "--type",
-        "github",
+        "hf_datasets",
+        "--set",
+        "repo_id=o/r",
         "--set",
         f"token={json.dumps(pointer)}",
     )
@@ -484,52 +472,52 @@ def test_update_keeps_fields_and_unset_removes_them(daemon, store):
     run(
         "vfs",
         "create",
-        "gh",
+        "hf",
         "--type",
-        "github",
+        "hf_datasets",
         "--set",
-        "owner=o",
+        "repo_id=o/r",
         "--set",
-        "repo=r",
+        "revision=r",
         "--secret",
         "token",
         stdin="t1\n",
     )
-    r = run("vfs", "update", "gh", "--secret", "token", stdin="t2\n")
+    r = run("vfs", "update", "hf", "--secret", "token", stdin="t2\n")
     assert r.exit_code == 0, r.output
-    got = json.loads(run("vfs", "get", "gh").output)
-    assert got["config"] == {"owner": "o", "repo": "r"}
+    got = json.loads(run("vfs", "get", "hf").output)
+    assert got["config"] == {"repo_id": "o/r", "revision": "r"}
     assert got["sealed"] == ["token"]
-    assert sealed(store, "vfs", "gh") == {"token": "t2"}
-    assert run("vfs", "get", "gh", "-o", "json").exit_code == 2
-    r = run("vfs", "update", "gh", "--unset", "repo")
+    assert sealed(store, "vfs", "hf") == {"token": "t2"}
+    assert run("vfs", "get", "hf", "-o", "json").exit_code == 2
+    r = run("vfs", "update", "hf", "--unset", "revision")
     assert r.exit_code == 0, r.output
-    got = json.loads(run("vfs", "get", "gh").output)
-    assert got["config"] == {"owner": "o"}
-    r = run("vfs", "update", "gh", "--unset", "token")
+    got = json.loads(run("vfs", "get", "hf").output)
+    assert got["config"] == {"repo_id": "o/r"}
+    r = run("vfs", "update", "hf", "--unset", "token")
     assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "gh") == {}
+    assert sealed(store, "vfs", "hf") == {}
 
 
 def test_a_file_names_the_secrets_to_read(daemon, store, tmp_path: Path):
-    entry = tmp_path / "gh.yaml"
+    entry = tmp_path / "hf.yaml"
     entry.write_text(
         yaml.safe_dump(
             {
-                "name": "gh",
-                "type": "github",
-                "fields": {"owner": "o"},
+                "name": "hf",
+                "type": "hf_datasets",
+                "fields": {"repo_id": "o/r"},
                 "secrets": ["token"],
             }
         )
     )
     r = run("vfs", "create", "-f", str(entry), stdin="t\n")
     assert r.exit_code == 0, r.output
-    assert sealed(store, "vfs", "gh") == {"token": "t"}
-    out = yaml.safe_load(run("vfs", "get", "gh", "-o", "yaml").output)
-    assert out["config"] == {"owner": "o"}
+    assert sealed(store, "vfs", "hf") == {"token": "t"}
+    out = yaml.safe_load(run("vfs", "get", "hf", "-o", "yaml").output)
+    assert out["config"] == {"repo_id": "o/r"}
     listed = json.loads(run("vfs", "list").output)
-    assert [i["name"] for i in listed["items"]] == ["gh"]
+    assert [i["name"] for i in listed["items"]] == ["hf"]
 
 
 def test_an_export_reads_back_and_a_file_update_keeps_the_rest(
@@ -538,19 +526,19 @@ def test_an_export_reads_back_and_a_file_update_keeps_the_rest(
     run(
         "vfs",
         "create",
-        "gh",
+        "hf",
         "--type",
-        "github",
+        "hf_datasets",
         "--set",
-        "owner=o",
+        "repo_id=o/r",
         "--set",
-        "repo=r",
+        "revision=r",
         "--secret",
         "token",
         stdin="t1\n",
     )
-    exported = tmp_path / "gh.yaml"
-    exported.write_text(run("vfs", "get", "gh", "-o", "yaml").output)
+    exported = tmp_path / "hf.yaml"
+    exported.write_text(run("vfs", "get", "hf", "-o", "yaml").output)
     r = run("vfs", "create", "copy", "-f", str(exported), stdin="t2\n")
     assert r.exit_code == 0, r.output
     assert sealed(store, "vfs", "copy") == {"token": "t2"}
@@ -568,16 +556,16 @@ def test_an_export_reads_back_and_a_file_update_keeps_the_rest(
     assert r.exit_code == 0, r.output
     assert sealed(store, "vfs", "copy2") == {"token": "t3"}
     change = tmp_path / "change.yaml"
-    change.write_text(yaml.safe_dump({"fields": {"repo": "r2"}}))
-    r = run("vfs", "update", "gh", "-f", str(change))
+    change.write_text(yaml.safe_dump({"fields": {"revision": "r2"}}))
+    r = run("vfs", "update", "hf", "-f", str(change))
     assert r.exit_code == 0, r.output
-    got = json.loads(run("vfs", "get", "gh").output)
-    assert got["config"] == {"owner": "o", "repo": "r2"}
-    assert sealed(store, "vfs", "gh") == {"token": "t1"}
+    got = json.loads(run("vfs", "get", "hf").output)
+    assert got["config"] == {"repo_id": "o/r", "revision": "r2"}
+    assert sealed(store, "vfs", "hf") == {"token": "t1"}
 
 
 def test_types_and_delete(daemon, store):
-    r = run("vfs", "types", "github")
+    r = run("vfs", "types", "hf_datasets")
     assert r.exit_code == 0, r.output
     token = {f["name"]: f for f in json.loads(r.output)}["token"]
     assert token["secret"] is True
@@ -585,17 +573,19 @@ def test_types_and_delete(daemon, store):
     run(
         "vfs",
         "create",
-        "gh",
+        "hf",
         "--type",
-        "github",
+        "hf_datasets",
+        "--set",
+        "repo_id=o/r",
         "--secret",
         "token",
         stdin="t\n",
     )
-    r = run("vfs", "delete", "gh")
+    r = run("vfs", "delete", "hf")
     assert r.exit_code == 0, r.output
-    assert "Deleted VFS gh." in r.output
-    r = run("vfs", "get", "gh")
+    assert "Deleted VFS hf." in r.output
+    r = run("vfs", "get", "hf")
     assert r.exit_code == 2
     assert "VFS not found" in r.output
 
@@ -663,14 +653,14 @@ def test_a_create_refuses_what_it_cannot_read(
     if file is not None:
         (tmp_path / "entry.yaml").write_text(file)
     given = [str(tmp_path / "entry.yaml") if a == "@FILE" else a for a in args]
-    r = run("vfs", "create", "x", "--type", "github", *given, stdin=stdin)
+    r = run("vfs", "create", "x", "--type", "hf_datasets", *given, stdin=stdin)
     assert r.exit_code == 2
     assert message in r.output
     assert asyncio.run(store.list_entries("vfs")) == []
 
 
 def test_a_create_needs_a_name_and_a_type(daemon):
-    nameless = run("vfs", "create", "--type", "github")
+    nameless = run("vfs", "create", "--type", "hf_datasets")
     assert nameless.exit_code == 2
     assert "name the entry: mirage vfs create NAME" in nameless.output
     typeless = run("vfs", "create", "x")
@@ -693,9 +683,9 @@ def test_the_terminal_forms_of_types_fields_entries_and_an_entry():
         {"name": "token", "type": "string", "secret": True},
         {"name": "depth", "type": "number", "default": {"max": 2}},
     ]
-    assert connections.format_types({"github": spec}, "vfs").splitlines() == [
+    assert connections.format_types({"sample": spec}, "vfs").splitlines() == [
         "TYPE    REQUIRED  SECRET",
-        "github  owner     token",
+        "sample  owner     token",
     ]
     assert connections.format_fields(spec).splitlines() == [
         "FIELD  TYPE    REQUIRED  SECRET  DEFAULT",
@@ -703,19 +693,19 @@ def test_the_terminal_forms_of_types_fields_entries_and_an_entry():
         "token  string            yes",
         'depth  number                    {"max": 2}',
     ]
-    listing = {"items": [{"name": "gh", "type": "github"}]}
+    listing = {"items": [{"name": "fs", "type": "sample"}]}
     assert connections.format_entries(listing, "vfs").splitlines() == [
         "NAME  TYPE",
-        "gh    github",
+        "fs    sample",
     ]
     entry = {
-        "name": "gh",
-        "type": "github",
+        "name": "fs",
+        "type": "sample",
         "config": {"owner": "o", "depth": 2},
         "sealed": ["token"],
     }
     assert connections.format_entry(entry) == (
-        "name: gh\ntype: github\nowner: o\ndepth: 2\ntoken: (sealed)"
+        "name: fs\ntype: sample\nowner: o\ndepth: 2\ntoken: (sealed)"
     )
 
 
@@ -724,21 +714,21 @@ def test_types_lists_every_type_and_list_filters_by_type_and_name(
 ):
     r = run("vfs", "types")
     assert r.exit_code == 0, r.output
-    assert "github" in json.loads(r.output)
-    for name in ("gh-a", "gh-b"):
+    assert "hf_datasets" in json.loads(r.output)
+    for name in ("hf-a", "hf-b"):
         made = run(
             "vfs",
             "create",
             name,
             "--type",
-            "github",
+            "hf_datasets",
             "--set",
-            "owner=o",
+            "repo_id=o/r",
             "--set",
-            "repo=r",
+            "revision=r",
         )
         assert made.exit_code == 0, made.output
-    listed = run("vfs", "list", "--type", "github", "-q", "b")
+    listed = run("vfs", "list", "--type", "hf_datasets", "-q", "b")
     assert listed.exit_code == 0, listed.output
-    assert [i["name"] for i in json.loads(listed.output)["items"]] == ["gh-b"]
+    assert [i["name"] for i in json.loads(listed.output)["items"]] == ["hf-b"]
     assert daemon.calls[-1][:2] == ("GET", "/v1/vfs")

@@ -53,7 +53,7 @@
       ]
     },
     "metatags": {
-      "keywords": "Mirage, virtual terminal for AI agents, virtual filesystem for AI agents, MCP to CLI, OpenAPI to CLI, virtual CLI, virtual machine, AI agent tools, agent infrastructure, bash for AI agents, S3 filesystem, Google Drive filesystem, Slack filesystem, GitHub filesystem, agent sandbox, Strukto",
+      "keywords": "Mirage, virtual terminal for AI agents, virtual filesystem for AI agents, MCP to CLI, OpenAPI to CLI, virtual CLI, virtual machine, AI agent tools, agent infrastructure, bash for AI agents, S3 filesystem, Google Drive filesystem, Slack filesystem, agent sandbox, Strukto",
       "author": "Strukto",
       "robots": "index, follow",
       "googlebot": "index, follow",
@@ -201,7 +201,6 @@
                     "group": "Developer",
                     "icon": "code",
                     "pages": [
-                      "home/setup/github",
                       "home/setup/wandb",
                       "home/setup/langfuse"
                     ]
@@ -610,7 +609,6 @@
                 "group": "Developer",
                 "icon": "code",
                 "pages": [
-                  "python/vfs/github",
                   "python/vfs/wandb",
                   "python/vfs/langfuse",
                   "python/vfs/mcp"
@@ -874,7 +872,6 @@
                 "group": "Developer",
                 "icon": "code",
                 "pages": [
-                  "typescript/vfs/github",
                   "typescript/vfs/wandb",
                   "typescript/vfs/langfuse",
                   "typescript/vfs/mcp"
@@ -1242,6 +1239,10 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/home/setup/github",
+      "destination": "/home/setup/cli/gh"
+    },
+    {
       "source": "/home/setup/hf_models",
       "destination": "/home/setup/cli/hf"
     },
@@ -1294,6 +1295,10 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/python/vfs/github",
+      "destination": "/python/cli/gh"
+    },
+    {
       "source": "/python/vfs/hf_models",
       "destination": "/python/cli/hf"
     },
@@ -1344,6 +1349,10 @@
     {
       "source": "/typescript/vfs/dify",
       "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/github",
+      "destination": "/typescript/cli/gh"
     },
     {
       "source": "/typescript/vfs/hf_models",
@@ -1591,7 +1600,7 @@
     },
     {
       "source": "/typescript/setup/github",
-      "destination": "/typescript/vfs/github"
+      "destination": "/typescript/cli/gh"
     },
     {
       "source": "/typescript/setup/gmail",
@@ -1991,7 +2000,7 @@
     },
     {
       "source": "/home/setup/github_ci",
-      "destination": "/home/setup/github"
+      "destination": "/home/setup/cli/gh"
     },
     {
       "source": "/home/setup/local-fuse",
@@ -2191,11 +2200,11 @@
     },
     {
       "source": "/python/resource/github",
-      "destination": "/python/vfs/github"
+      "destination": "/python/cli/gh"
     },
     {
       "source": "/python/resource/github_ci",
-      "destination": "/python/vfs/github"
+      "destination": "/python/cli/gh"
     },
     {
       "source": "/python/resource/gmail",
@@ -2411,11 +2420,11 @@
     },
     {
       "source": "/python/setup/github",
-      "destination": "/python/vfs/github"
+      "destination": "/python/cli/gh"
     },
     {
       "source": "/python/setup/github_ci",
-      "destination": "/python/vfs/github"
+      "destination": "/python/cli/gh"
     },
     {
       "source": "/python/setup/google",
@@ -2571,7 +2580,7 @@
     },
     {
       "source": "/typescript/setup/github_ci",
-      "destination": "/typescript/vfs/github"
+      "destination": "/typescript/cli/gh"
     },
     {
       "source": "/typescript/setup/posthog",

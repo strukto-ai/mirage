@@ -1,5 +1,5 @@
 {
- "baseline": 517,
+ "baseline": 516,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -193,7 +193,7 @@
     "_wire_text": "yarl drops a lone surrogate from a query value of any shape; TypeScript's values are strings, made text in buildUrl."
    },
    "typescript_only": {
-    "bodyChunks": "Reads a fetch ReadableStream, shared by apiStream and the GitHub transport's stream; Python's api_stream reads aiohttp's iter_chunked."
+    "bodyChunks": "Reads a fetch ReadableStream, shared by apiStream and the streaming backends; Python's api_stream reads aiohttp's iter_chunked."
    }
   },
   "core/api/replace": {

@@ -19,6 +19,7 @@ import pytest
 
 from mirage.vfs import registry
 from mirage.vfs.base import VFS
+from mirage.vfs.errors import UnknownVFSError
 from mirage.vfs.hf_buckets import HfBucketsVFS
 from mirage.vfs.registry import (
     REGISTRY,
@@ -289,7 +290,7 @@ def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
 
 
 def test_unknown_vfs_lists_known(clean_registry):
-    with pytest.raises(KeyError, match="unknown VFS"):
+    with pytest.raises(UnknownVFSError, match="unknown VFS .*known: "):
         build_vfs("nope_not_real")
 
 

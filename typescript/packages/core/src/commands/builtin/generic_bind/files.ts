@@ -1252,8 +1252,8 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * A version-bound seek can use this command's live probe instead, since
  * the range read checks its fingerprint. A batch stat from the
  * backend (`batchStat`) already supplies that check. If the size changed,
- * count the bytes the read serves, whether from the listed version (such as
- * a GitHub blob) or the current one. Otherwise keep the fingerprint in
+ * count the bytes the read serves, whether from the listed version
+ * or the current one. Otherwise keep the fingerprint in
  * `files.versions` to pin subsequent range reads. Mirrors Python's `file_size`.
  *
  * @param seeking A positive size leads to a pinned range. A zero-size probe

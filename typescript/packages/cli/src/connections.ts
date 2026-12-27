@@ -314,15 +314,6 @@ const ONE_OF: Readonly<Record<string, readonly string[]>> = {
   'connection/github': ['token', 'app'],
 }
 
-/**
- * The credentials an entry takes at most one of: asked at a terminal, where
- * an empty answer is none, and never required. A github mount with neither
- * reads a public repository.
- */
-const AT_MOST_ONE_CREDENTIAL: Readonly<Record<string, readonly string[]>> = {
-  'vfs/github': ['token', 'app'],
-}
-
 // A PEM key spans lines, which a prompt cannot take, so its prompt also
 // reads `@PATH`.
 const FILE_PROMPTS = new Set(['app.private_key'])
@@ -350,7 +341,6 @@ async function fill(
   spec: Spec,
   interactive: boolean,
   credentials: readonly string[] = [],
-  optional = false,
 ): Promise<void> {
   const stdin = new StdinLines()
   for (const [key, source] of draft.secrets)
@@ -360,26 +350,21 @@ async function fill(
       .filter(([, v]) => v !== null && v !== undefined && v !== '')
       .map(([k]) => k),
   )
-  const unchosen = credentials.length > 0 && !credentials.some((c) => credentialGiven(c, given))
+  const ask = credentials.length > 0 && !credentials.some((c) => credentialGiven(c, given))
   const missing = missingRequired(spec, given)
   const canPrompt = interactive && process.stdin.isTTY
-  const ask = unchosen && (!optional || canPrompt)
   if (!ask && missing.length === 0) return
   if (!canPrompt) {
     const named = ask ? [credentials.join(' or '), ...missing] : missing
     fail(`missing required fields: ${named.join(', ')}`, 2)
   }
   if (ask) {
-    const choices = optional ? [...credentials, ''] : credentials
-    const none = optional ? ' (empty for none)' : ''
     let choice: string
     do {
-      choice = (await prompt(`Choose ${credentials.join(' or ')} for ${name}${none}`, false)).trim()
-    } while (!choices.includes(choice))
+      choice = (await prompt(`Choose ${credentials.join(' or ')} for ${name}`, false)).trim()
+    } while (!credentials.includes(choice))
     const block = spec.filter((f) => f.group === choice && f.required === true)
-    if (choice !== '') {
-      missing.unshift(...(block.length > 0 ? block.map((f) => f.name) : [choice]))
-    }
+    missing.unshift(...(block.length > 0 ? block.map((f) => f.name) : [choice]))
   }
   for (const key of missing) {
     const field = spec.find((f) => f.name === key)
@@ -563,15 +548,7 @@ export function kindApp(program: Command, kind: Kind): Command {
     const spec = await typeFields(c, kind, type)
     prepareFields(kind, draft, spec)
     const key = `${kind.name}/${type}`
-    const optional = AT_MOST_ONE_CREDENTIAL[key]
-    await fill(
-      draft,
-      entry,
-      spec,
-      opts.interactive === true || !connection,
-      ONE_OF[key] ?? optional,
-      optional !== undefined,
-    )
+    await fill(draft, entry, spec, opts.interactive === true || !connection, ONE_OF[key])
     const r = await c.request('POST', kind.route, {
       body: JSON.stringify({ name: entry, type, fields: draft.fields }),
     })

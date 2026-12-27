@@ -92,7 +92,7 @@ it('opens only the requested saved tool credentials', async () => {
   })
   await store.createEntry('vfs', {
     name: 'repo',
-    type: 'github',
+    type: 'hf_datasets',
     fields: {},
     sealed: { token: 'repo-secret' },
   })
@@ -150,7 +150,7 @@ it('refuses missing or invalid saved credentials without exposing them', async (
 it('only lets the requested record block a field lookup', async () => {
   const records = new MemoryRecords()
   const store = new RecordResourceStore('t', records, new MemorySealer())
-  await records.write('vfs', 'bad', { type: 'github' })
+  await records.write('vfs', 'bad', { type: 'hf_datasets' })
   await store.createEntry('tool', { name: 'valid', type: 'gh', fields: {} })
   await openEntries(store, {}, ['valid'])
   await expect(openEntries(store, {}, ['bad'])).rejects.toThrow('has no fields')

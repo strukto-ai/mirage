@@ -1659,51 +1659,6 @@
       }
     },
     {
-      "id": "github",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "github",
-      "mounts": [
-        {
-          "path": "/repo",
-          "vfs": "github",
-          "backend": "github",
-          "repo": "integ/repo-v1",
-          "mode": "read"
-        },
-        {
-          "path": "/trunc",
-          "vfs": "github",
-          "backend": "github",
-          "repo": "integ/repo-trunc",
-          "mode": "read"
-        },
-        {
-          "path": "/data",
-          "vfs": "github",
-          "backend": "github",
-          "repo": "integ/data-v1",
-          "mode": "read"
-        }
-      ],
-      "sessions": {
-        "sealed": {
-          "commands": {
-            "*": {
-              "decision": "deny",
-              "reason": "unreadable cache subtree",
-              "paths": [
-                "/repo/src/cache",
-                "/trunc/src/cache"
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "id": "cli-gh",
       "hosts": [
         "python",
@@ -1715,13 +1670,6 @@
         "gh"
       ],
       "mounts": [
-        {
-          "path": "/repo",
-          "vfs": "github",
-          "backend": "github",
-          "repo": "integ/repo-cli",
-          "mode": "read"
-        },
         {
           "path": "/scratch",
           "vfs": "ram",
@@ -1742,13 +1690,6 @@
         "gh"
       ],
       "mounts": [
-        {
-          "path": "/repo",
-          "vfs": "github",
-          "backend": "github",
-          "repo": "integ/repo-cli",
-          "mode": "read"
-        },
         {
           "path": "/scratch",
           "vfs": "ram",

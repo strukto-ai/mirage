@@ -60,7 +60,7 @@
         "stdout": "a.txt\na.txt\na.txt\nb.txt\na\n3\n",
         "stderr": ""
       },
-      "note": "Listings stay cached before ttl and include remote additions after expiry. GitHub and HF Hub use overwrite cases in integ/vfs/github/listing_ttl.json and integ/vfs/hf_hub/listing_ttl.json because their fakes retain state. Mail/gapps have no shadow /data mount."
+      "note": "Listings stay cached before ttl and include remote additions after expiry. HF Hub uses overwrite cases in integ/vfs/hf_hub/listing_ttl.json because its fake retains state. Mail/gapps have no shadow /data mount."
     },
     {
       "id": "listing_ttl_glob_first",

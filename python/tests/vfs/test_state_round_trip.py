@@ -348,24 +348,6 @@ def test_vfs_get_state_redacts(mod, cls, cfg_cls, kwargs, leaks):
     assert "<REDACTED>" in blob
 
 
-def test_github_vfs_get_state_redacts():
-    from mirage.vfs.github import GitHubConfig, GitHubVFS
-
-    # No fetch to stub: the constructor takes the tree, so building one
-    # for a state check costs nothing.
-    cfg = GitHubConfig(token="GH-TOKEN-LEAK")
-    p = GitHubVFS(cfg, "o", "r", "main", "main", {})
-    state = p.get_state()
-    assert state["config"]["token"] == "<REDACTED>"
-    assert "redacted_fields" not in state
-    blob = repr(state)
-    assert "GH-TOKEN-LEAK" not in blob
-    assert "<REDACTED>" in blob
-    assert state["owner"] == "o"
-    assert state["repo"] == "r"
-    assert state["ref"] == "main"
-
-
 # Build through the registry to check snapshot redaction with a secret in
 # a connection URI and with optional credentials left unset.
 REGISTRY_STATE_CASES = [

@@ -227,14 +227,12 @@ export class VFS<A extends BackendClient = BackendClient> {
    * What a `read: fresh` mount checks a cached listing against before it
    * lists again: nothing (NONE, the default), one version for the whole mount
    * answered by a stat of its root (MOUNT), or each folder's own version
-   * answered by a stat of that folder (FOLDER). A declarer stores with each
-   * listing it writes a version no newer than its rows: taken from the same
-   * response (github's tree names its head), or read first and the rows then
-   * read at it or after it (hf walks the tree at the commit its revision
-   * request answered; disk stats a folder before it scans), so a change in
-   * between leaves the stored version behind and the next check re-lists.
-   * Its `stat` must answer the same kind of token: node's
-   * listing_version.test.ts holds each one to that.
+   * answered by a stat of that folder (FOLDER). The version stored with
+   * a listing must be no newer than its rows. For example, hf walks the
+   * tree at the commit its revision request returned and disk stats a folder
+   * before scanning it. A change in between leaves the stored version behind,
+   * so the next check re-lists. The stat must return the same kind of token
+   * (node's listing_version.test.ts).
    *
    * Mirrors Python's `VFS.listing_version`.
    */
@@ -249,11 +247,8 @@ export class VFS<A extends BackendClient = BackendClient> {
   readonly handed: Readonly<Partial<Record<string, readonly (keyof Handed)[]>>> = {}
 
   /**
-   * The version every listing of this mount is pinned at, when its ref names
-   * a commit outright (github's full-sha ref; see `pinOf` in
-   * vfs/github/github.ts for why that cannot move). A stored listing whose
-   * version equals it is served without a check. It depends on the mount's config, so
-   * an instance sets it; null pins nothing.
+   * A mount pinned to an immutable version can serve matching listings
+   * without revalidation. Null means the mount has no pin.
    */
   readonly listingsPin: string | null = null
   /**

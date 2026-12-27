@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { GitHubRepository, GitHubClient } from '../core/github/client.ts'
-import { read as githubRead } from '../core/github/fs/read.ts'
-import { stat as githubStat } from '../core/github/fs/stat.ts'
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { ListingCheckStore } from '../cache/index/ram.ts'
@@ -228,8 +225,8 @@ describe('Reconciler', () => {
 
   it('mayServeCached serves a fingerprinted live-only backend', async () => {
     // supportsSnapshot is about whether a mount can be snapshotted, not
-    // about whether its stat carries a content token; box, dropbox and
-    // github stamp one without setting the flag. Reading the flag here
+    // about whether its stat carries a content token; box and dropbox
+    // stamp one without setting the flag. Reading the flag here
     // threw their verified entries away.
     const ram = new RAMVFS()
     await ops(ram).write(PathSpec.fromStrPath('/f.txt'), new TextEncoder().encode('v1'))
@@ -393,53 +390,6 @@ describe('unverified freshness probes', () => {
       }
     },
   )
-})
-
-it.each(['gate', 'shell'])('reconciles GitHub IDs before the %s reread', async (surface) => {
-  let sha = 'v1'
-  const client = new GitHubRepository({
-    owner: 'o',
-    repo: 'r',
-    ref: 'main',
-    defaultBranch: 'main',
-    account: new GitHubClient(
-      { token: 't' },
-      {
-        get: (path) =>
-          Promise.resolve(
-            path.includes('/blobs/')
-              ? { encoding: 'base64', content: btoa(path.split('/').pop() ?? '') }
-              : { tree: [{ path: 'f.txt', type: 'blob', sha, size: 2 }], truncated: false },
-          ),
-        request: () => Promise.reject(new Error('unexpected request')),
-      },
-    ),
-  })
-  const vfs = new RAMVFS()
-  Object.defineProperty(vfs, 'supportsSnapshot', { value: true })
-  // Model GitHub's snapshot lifetime; RAM's zero TTL expires each listing immediately.
-  const ws = new Workspace({ '/gh': vfs }, { cache: {}, index: { ttl: 86_400 } })
-  try {
-    const path = '/gh/f.txt'
-    const scope = new PathSpec({ virtual: path, vfsPath: 'f.txt', directory: '/gh/' })
-    const mount = withFresh(mountOf(ws, path))
-    const check = (): Promise<FileStat> => githubStat(client, scope, null, new ListingCheckStore())
-    expect((await check()).fingerprint).toBe('v1')
-    await ws.cache.set(path, new TextEncoder().encode('v1'), { fingerprint: 'v1' })
-    vi.spyOn(mount, 'callKeyed').mockImplementation((_op, p, _args, kwargs) =>
-      githubStat(client, p, null, kwargs?.index),
-    )
-    const rec = new Reconciler(ws.cache, ws.namespace)
-    // An unchanged live object must not be mistaken for a missing path.
-    expect(await rec.mayServeCached(mount, path)).toBe(true)
-    sha = 'v2'
-    if (surface === 'gate') expect(await rec.mayServeCached(mount, path)).toBe(false)
-    else await rec.reconcileRead(mount, path)
-    expect(new TextDecoder().decode(await githubRead(client, scope, await check()))).toBe('v2')
-  } finally {
-    vi.restoreAllMocks()
-    await ws.close()
-  }
 })
 
 it.each([false, true])(
@@ -805,6 +755,19 @@ describe('the listing version gate', () => {
         expect(await rec.mayServeListing(mount, '/m/a', 'v1')).toBe(true)
       })
       expect(vfs.stats).toEqual([])
+    })
+  })
+
+  it('skips the check only for the pinned version', async () => {
+    const vfs = new VersionedVFS('mount', 'v2')
+    Object.defineProperty(vfs, 'listingsPin', { value: 'v2' })
+    await withVersioned(vfs, async ({ mount, rec }) => {
+      await store(mount, '/m/a', 'v2')
+      await store(mount, '/m/b', 'v1')
+      expect(await inCommand(rec, mount, '/m/a', 'v2')).toBe(true)
+      expect(vfs.stats).toEqual([])
+      expect(await inCommand(rec, mount, '/m/b', 'v1')).toBe(false)
+      expect(vfs.stats).toEqual(['/m'])
     })
   })
 

@@ -15,19 +15,10 @@
 import asyncio
 from datetime import datetime, timezone
 
-from pydantic import SecretStr
-
 import mirage.core.discord.fs.read as discord_read
-from mirage import Mount, MountMode
-from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.discord.history import snowflake_at
-from mirage.core.github.config import GitHubConfig
-from mirage.core.github.tree_entry import TreeEntry
-from mirage.types import ReadPolicy, ReadSpec
-from mirage.vfs.github.github import GitHubVFS
 from tests.sim.discord import DAY, FakeDiscordApi
 from tests.sim.gdrive import FakeGDrive
-from tests.sim.github import FakeGitHubApi
 from tests.sim.seam import Exponential, Leg, Match
 from tests.sim.slack import FakeSlack
 from tests.sim.trace import StepRef
@@ -140,32 +131,6 @@ def test_sim_multi_backend_cross_mount():
     assert "conversations.history" in ops
     # GDrive ops
     assert any("file" in op or "drive" in op for op in ops)
-
-
-async def github_scenario(sim: Sim):
-    actor = await sim.workspace().actor("a")
-    res_ls = await actor.sh("ls /github")
-    assert res_ls.exit_code == 0
-    assert b"README.md" in res_ls.stdout
-
-    res_cat = await actor.sh("cat /github/README.md")
-    assert res_cat.exit_code == 0
-    assert b"# Mock Repo" in res_cat.stdout
-
-
-def test_sim_github():
-    """Verify GitHub tree exploration and blob reads under virtual time."""
-
-    _, trace = simulate(
-        github_scenario,
-        github=FakeGitHubApi(),
-        latency=Exponential(seed=101, mean=0.01),
-    )
-
-    ops = [e.op for e in trace.served()]
-    assert "fetch_default_branch" in ops
-    assert "fetch_repo_tree" in ops
-    assert "fetch_blob" in ops
 
 
 async def dropbox_scenario(sim: Sim):
@@ -485,65 +450,6 @@ def test_sim_dropbox_download_window():
     assert "dropbox:download" in ops
 
 
-async def github_batched_graphql_read_scenario(sim: Sim):
-    actor = await sim.workspace().actor("a")
-    # List to prime directory index
-    await actor.sh("ls /github/src")
-    # Read multiple files: first file streams, subsequent files batched
-    # via batch_read
-    res = await actor.sh(
-        "cat /github/src/__init__.py /github/src/main.py /github/src/utils.py"
-    )
-    assert res.exit_code == 0
-    assert b"from src.utils import helper" in res.stdout
-    assert b"def helper():" in res.stdout
-
-
-def test_sim_github_batched_graphql_read():
-    """Verify multi-file reads on GitHub stay batched in graphql_data with
-    valid git blob shas."""
-
-    _, trace = simulate(
-        github_batched_graphql_read_scenario, github=FakeGitHubApi()
-    )
-
-    ops = [e.op for e in trace.served()]
-    assert "graphql_data" in ops
-    fetch_blob_ops = [e for e in trace.served() if e.op == "fetch_blob"]
-    assert len(fetch_blob_ops) == 1
-
-
-def test_sim_github_cold_stat_no_real_io():
-    """Verify cold stat, head check, and point lookup on GitHub route through
-    seam without real network I/O."""
-
-    fake_github = FakeGitHubApi()
-
-    async def scenario(sim: Sim):
-        ws = sim.workspace()
-        actor = await ws.actor("a")
-
-        # Head version check via ListingCheckStore calls fetch_head through seam
-        mount = next(
-            m for m in ws.workspace.mounts() if m.prefix == "/github/"
-        )
-        root_stat = await mount.call("stat", "/", index=ListingCheckStore())
-        assert root_stat.fingerprint == fake_github.head()
-
-        # A cold line fetches the tree itself; a later one checks the size it
-        # listed, which calls fetch_dir_page through the seam.
-        for _ in range(2):
-            res = await actor.sh("wc -c /github/README.md")
-            assert res.exit_code == 0
-            assert b"README.md" in res.stdout
-
-    _, trace = simulate(scenario, github=fake_github)
-
-    ops = [e.op for e in trace.served()]
-    assert "fetch_head" in ops
-    assert "fetch_dir_page" in ops
-
-
 def slow_stream_back(
     step: StepRef | None, op: str, key: str, nth: int, leg: Leg
 ) -> float:
@@ -733,32 +639,3 @@ def test_sim_ram_timestamps_follow_virtual_time():
     assert first == second
     stamps = [int(line.split()[1]) for line in first.splitlines()]
     assert stamps[1] - stamps[0] == 5
-
-
-def test_sim_github_edit_changes_head():
-    """Verify an edit to the repository moves its head, so a mount that
-    revalidates lists the new file."""
-    fake_github = FakeGitHubApi()
-    before = fake_github.head()
-    readme = fake_github.tree["README.md"]
-    config = GitHubConfig(
-        token=SecretStr("fake-token"), owner="test-owner", repo="test-repo"
-    )
-
-    async def scenario(sim: Sim):
-        mount = Mount(
-            GitHubVFS(config),
-            mode=MountMode.READ,
-            read=ReadSpec(policy=ReadPolicy.FRESH),
-        )
-        actor = await sim.workspace(mounts={"/github": mount}).actor("a")
-        first = await actor.sh("ls /github")
-        assert b"NEW.md" not in first.stdout
-        fake_github.tree["NEW.md"] = TreeEntry(
-            path="NEW.md", type="blob", sha=readme.sha, size=readme.size
-        )
-        second = await actor.sh("ls /github")
-        assert b"NEW.md" in second.stdout
-
-    simulate(scenario, github=fake_github)
-    assert fake_github.head() != before

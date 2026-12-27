@@ -1174,7 +1174,7 @@ SELFTEST_PY = [
         "auth/planted.py",
         "from mirage.core.api.base import BackendClient\n"
         "from mirage.core.api.http import HTTPClient\n"
-        "from mirage.core.github.config import GitHubConfig\n"
+        "from mirage.core.github.config import GhConfig\n"
         "from mirage.core.slack.client import SlackClient\n"
         "from mirage.workspace import files\n"
         "from mirage.vfs.base import VFS\n"

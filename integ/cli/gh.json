@@ -79,12 +79,12 @@
       }
     },
     {
-      "id": "gh_api_put_lands_in_the_mount",
+      "id": "gh_api_put_creates_a_file",
       "seq": 569005,
       "targets": [
         "cli-gh"
       ],
-      "command": "gh api repos/integ/repo-cli/contents/NOTES.md -X PUT -f message=add -f content=bmV3IGZpbGUK > /dev/null && cat /repo/NOTES.md",
+      "command": "gh api repos/integ/repo-cli/contents/NOTES.md -X PUT -f message=add -f content=bmV3IGZpbGUK > /dev/null && gh api repos/integ/repo-cli/contents/NOTES.md --jq .content | base64 -d",
       "expect": {
         "exit": 0,
         "stdout": "new file\n",
@@ -92,15 +92,15 @@
       }
     },
     {
-      "id": "gh_api_put_shows_up_in_ls",
+      "id": "gh_api_put_shows_up_in_the_contents_listing",
       "seq": 569006,
       "targets": [
         "cli-gh"
       ],
-      "command": "ls /repo | head -4",
+      "command": "gh api repos/integ/repo-cli/contents --jq '.[].name'",
       "expect": {
         "exit": 0,
-        "stdout": "NOTES.md\nREADME.md\ndocs\npyproject.toml\n",
+        "stdout": ".github\nNOTES.md\nREADME.md\ndocs\npyproject.toml\nsrc\ntests\n",
         "stderr": ""
       }
     },
@@ -131,15 +131,15 @@
       }
     },
     {
-      "id": "gh_api_delete_drops_the_file_from_the_mount",
+      "id": "gh_api_delete_drops_the_file_from_the_contents_listing",
       "seq": 569009,
       "targets": [
         "cli-gh"
       ],
-      "command": "gh api repos/integ/repo-cli/contents/NOTES.md -X DELETE -f message=rm -f sha=fa49b077972391ad58037050f2a75f74e3671e92 > /dev/null && ls /repo | head -3",
+      "command": "gh api repos/integ/repo-cli/contents/NOTES.md -X DELETE -f message=rm -f sha=fa49b077972391ad58037050f2a75f74e3671e92 > /dev/null && gh api repos/integ/repo-cli/contents --jq '.[].name'",
       "expect": {
         "exit": 0,
-        "stdout": "README.md\ndocs\npyproject.toml\n",
+        "stdout": ".github\nREADME.md\ndocs\npyproject.toml\nsrc\ntests\n",
         "stderr": ""
       }
     },
@@ -196,12 +196,12 @@
       }
     },
     {
-      "id": "gh_api_update_then_cat_serves_the_new_bytes",
+      "id": "gh_api_update_then_get_serves_the_new_bytes",
       "seq": 569015,
       "targets": [
         "cli-gh"
       ],
-      "command": "gh api repos/integ/repo-cli/contents/PROBE.md -X PUT -f message=a -f content=b25lCg== > /dev/null && cat /repo/PROBE.md && gh api repos/integ/repo-cli/contents/PROBE.md -X PUT -f message=b -f content=dHdvCg== -f sha=$(gh api repos/integ/repo-cli/contents/PROBE.md | jq -r .sha) > /dev/null && cat /repo/PROBE.md",
+      "command": "gh api repos/integ/repo-cli/contents/PROBE.md -X PUT -f message=a -f content=b25lCg== > /dev/null && gh api repos/integ/repo-cli/contents/PROBE.md --jq .content | base64 -d && gh api repos/integ/repo-cli/contents/PROBE.md -X PUT -f message=b -f content=dHdvCg== -f sha=$(gh api repos/integ/repo-cli/contents/PROBE.md | jq -r .sha) > /dev/null && gh api repos/integ/repo-cli/contents/PROBE.md --jq .content | base64 -d",
       "expect": {
         "exit": 0,
         "stdout": "one\ntwo\n",
@@ -365,12 +365,12 @@
       }
     },
     {
-      "id": "gh_api_jq_failure_still_expires_the_mount",
+      "id": "gh_api_jq_failure_does_not_undo_the_put",
       "seq": 569030,
       "targets": [
         "cli-gh"
       ],
-      "command": "gh api repos/integ/repo-cli/contents/JQFAIL.md -X PUT -f message=x -f content=anEgZmFpbAo= --jq '.content |' 2>/dev/null; cat /repo/JQFAIL.md",
+      "command": "gh api repos/integ/repo-cli/contents/JQFAIL.md -X PUT -f message=x -f content=anEgZmFpbAo= --jq '.content |' 2>/dev/null; gh api repos/integ/repo-cli/contents/JQFAIL.md --jq .content | base64 -d",
       "expect": {
         "exit": 0,
         "stdout": "jq fail\n",
@@ -2320,7 +2320,7 @@
       "targets": [
         "cli-gh"
       ],
-      "command": "blob=$(gh api -X POST repos/integ/repo-cli/git/blobs -f encoding=base64 -f content=aGVsbG8gYmxvYgo= --jq .sha); echo $blob; gh api repos/integ/repo-cli/git/blobs/$blob --jq .size; head=$(gh api repos/integ/repo-cli/commits/main --jq .sha); base=$(gh api repos/integ/repo-cli/commits/main --jq .commit.tree.sha); tree=$(gh api repos/integ/repo-cli/git/trees -f base_tree=$base -f 'tree[][path]=BLOB.md' -f 'tree[][mode]=100644' -f 'tree[][type]=blob' -f \"tree[][sha]=$blob\" --jq .sha); commit=$(gh api repos/integ/repo-cli/git/commits -f message='Add BLOB.md' -f tree=$tree -f \"parents[]=$head\" --jq .sha); gh api -X PATCH repos/integ/repo-cli/git/refs/heads/main -f sha=$commit --silent && cat /repo/BLOB.md",
+      "command": "blob=$(gh api -X POST repos/integ/repo-cli/git/blobs -f encoding=base64 -f content=aGVsbG8gYmxvYgo= --jq .sha); echo $blob; gh api repos/integ/repo-cli/git/blobs/$blob --jq .size; head=$(gh api repos/integ/repo-cli/commits/main --jq .sha); base=$(gh api repos/integ/repo-cli/commits/main --jq .commit.tree.sha); tree=$(gh api repos/integ/repo-cli/git/trees -f base_tree=$base -f 'tree[][path]=BLOB.md' -f 'tree[][mode]=100644' -f 'tree[][type]=blob' -f \"tree[][sha]=$blob\" --jq .sha); commit=$(gh api repos/integ/repo-cli/git/commits -f message='Add BLOB.md' -f tree=$tree -f \"parents[]=$head\" --jq .sha); gh api -X PATCH repos/integ/repo-cli/git/refs/heads/main -f sha=$commit --silent && gh api repos/integ/repo-cli/contents/BLOB.md --jq .content | base64 -d",
       "expect": {
         "exit": 0,
         "stdout": "038f48ad0beaffbea71d186a05084b79e3870cbf\n11\nhello blob\n",

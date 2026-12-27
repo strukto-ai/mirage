@@ -13,11 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
-import { GitHubRepository, GitHubClient } from '../core/github/client.ts'
+import { GitHubClient } from '../core/github/client.ts'
 import '../clis/gh.ts'
-import { configToWorkspaceArgs, loadWorkspaceConfig } from '../config.ts'
 import * as app from './github_app.ts'
-import { buildVfs } from '../vfs/registry.ts'
 import { toStateDict } from '../workspace/snapshot/state.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { ConnectionRegistry } from './registry.ts'
@@ -108,50 +106,34 @@ it('keeps workspace accounts private from copies', async () => {
   }
 })
 
-it('renews one App token across repositories and live tools', async () => {
+it('renews one App token across live tools', async () => {
   const mint = vi
     .fn<() => Promise<app.MintedToken>>()
     .mockResolvedValueOnce(['expired', 0])
     .mockResolvedValueOnce(['renewed', Date.now() / 1000 + 3600])
   const minter = vi.spyOn(app, 'appMinter').mockReturnValue(mint)
   const fields = { 'app.app_id': 7, 'app.installation_id': 42, 'app.private_key': token }
-  const mount = (repo: string) => ({
-    vfs: 'github',
-    connection: 'work',
-    config: { owner: 'acme', repo },
-  })
-  const config = loadWorkspaceConfig({ mounts: { '/one': mount('one'), '/two': mount('two') } })
-  const args = await configToWorkspaceArgs(
-    config,
-    {
-      buildVfs,
-      buildStateStore: () => undefined,
-      readScript: () => '',
-      loadRef: () => Promise.resolve(undefined),
-      watchNetwork: () => undefined,
-      releaseNetwork: () => Promise.resolve(),
-    },
-    { work: { type: 'github', fields } },
-  )
-  const ws = new Workspace(args.mounts, args.options)
+  const ws = new Workspace({}, { connections: { work: { type: 'github', fields } } })
   try {
+    await ws.addTools({ one: gh, two: gh })
     await ws.addTools({ gh })
-    const first = args.mounts['/one']?.vfs.client
-    const second = args.mounts['/two']?.vfs.client
+    const first = ws.clis().get('one')?.client
+    const second = ws.clis().get('two')?.client
     const cli = ws.clis().get('gh')?.client
     if (
       !(
-        first instanceof GitHubRepository &&
-        second instanceof GitHubRepository &&
+        first instanceof GitHubClient &&
+        second instanceof GitHubClient &&
         cli instanceof GitHubClient
       )
     )
-      throw new Error('expected two repositories and one GitHub CLI')
-    expect(await first.account.transport.token?.()).toBe('expired')
-    expect(
-      await Promise.all([second.account.transport.token?.(), cli.transport.token?.()]),
-    ).toEqual(['renewed', 'renewed'])
-    expect(await first.account.transport.token?.()).toBe('renewed')
+      throw new Error('expected three GitHub CLI installs')
+    expect(await first.transport.token?.()).toBe('expired')
+    expect(await Promise.all([second.transport.token?.(), cli.transport.token?.()])).toEqual([
+      'renewed',
+      'renewed',
+    ])
+    expect(await first.transport.token?.()).toBe('renewed')
     expect(mint).toHaveBeenCalledTimes(2)
     const state = JSON.stringify(await toStateDict(ws))
     expect(state).not.toContain(token)

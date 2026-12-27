@@ -123,26 +123,24 @@ For public endpoints, omit `auth`. It defaults to `None`.
 
 ### Share a credential
 
-Reuse one token for the [GitHub mount](/python/vfs/github) and
-[`gh`](/python/cli/gh). The mount selects the files under `/repo`.
-The tool can act on any repository the token and workspace policies allow.
+Reuse one token for the [Slack mount](/python/vfs/slack) and the
+[`slack` CLI](/python/cli/slack). The mount exposes messages as files.
+The CLI can also post messages if the token and workspace policies allow it.
 
 ```python
 import os
-from mirage import Auth, GitHubVFS, CLITool, Workspace
+from mirage import Auth, CLITool, SlackVFS, Workspace
 
-auth: Auth = {"type": "token", "token": os.environ["GITHUB_TOKEN"]}
-repo = GitHubVFS(owner="strukto-ai", repo="mirage", auth=auth)
-ws = Workspace({"/repo": repo})
+auth: Auth = {"type": "token", "token": os.environ["SLACK_BOT_TOKEN"]}
+ws = Workspace({"/slack": SlackVFS(auth=auth)})
 try:
-    gh = CLITool("gh", auth=auth, config={"repo": "strukto-ai/mirage"})
-    await ws.add_tools({"gh": gh})
-    print(ws.mount("/repo").prefix, await ws.tools.list())
+    await ws.add_tools({"slack": CLITool("slack", auth=auth)})
+    print(ws.mount("/slack").prefix, await ws.tools.list())
 finally:
     await ws.close()
 ```
 
-`GitHubVFS` takes a resolved secret. The asynchronous
+`SlackVFS` takes a resolved secret. The asynchronous
 workspace loader and `add_tools` can resolve [secret pointers](/home/service-credentials).
 
 ### Choose a different credential
@@ -156,7 +154,7 @@ await ws.add_tools({"notes": CLITool("ntn", auth=notion)})
 ```
 
 The [offline example](https://github.com/strukto-ai/mirage/blob/main/examples/python/tools/auth.py)
-uses a token for files and a GitHub App for `gh`.
+uses a Slack token for files and a GitHub App for `gh`.
 
 ### Use a named connection
 

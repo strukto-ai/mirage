@@ -13,6 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+class UnknownVFSError(KeyError):
+    """No built-in or installed VFS matches the requested registry name."""
+
+
 class VFSConfigError(ValueError):
     """A mount config the caller got wrong.
 

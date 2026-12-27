@@ -50,7 +50,6 @@ def read(extra: str) -> tuple[WorkspaceConfig, HermesSecrets]:
 
 def test_connection_credentials_are_routed_through_hermes():
     config, _ = read("""
-  /repo: {connection: work, config: {owner: acme, repo: tools}}
 connections:
   work: {type: github, token: {from: env, key: TOKEN}}
 tools:
@@ -267,7 +266,6 @@ UNCHECKED_VFS = {
     "discord",
     "disk",
     "email",
-    "github",
     "hf_buckets",
     "hf_datasets",
     "langfuse",
