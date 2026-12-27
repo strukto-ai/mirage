@@ -257,7 +257,10 @@ export class NotAWorkTreeError extends GitError {
  * of the tree would read as one over all of it, so the verb fails instead.
  */
 export class WorkTreeLimitError extends GitError {
-  constructor(limit: number, place = 'the work tree') {
+  constructor(
+    readonly limit: number,
+    place = 'the work tree',
+  ) {
     super(`more than ${String(limit)} files in ${place} (walk_limit)`)
   }
 }

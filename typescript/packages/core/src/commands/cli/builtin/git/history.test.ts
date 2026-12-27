@@ -403,6 +403,10 @@ it('shows only the commits a line names under --no-walk', async () => {
     'log --format=%s --no-walk --max-count=-1 topic --': 't1 c1',
     'log --format=%s --max-count=-1 --no-walk topic --': 't1',
     'shortlog -s --no-walk --max-count=2 main': '1 A',
+    'rev-list --count --no-walk main ^blob': '5',
+    // A boundary is not in the order of a walk here, but for its paths.
+    'log --format=%m%s --boundary --no-walk main main~1^2': '>c3 >t1 -c1 -mg',
+    'log --format=%m%s --boundary --no-walk main topic~0 -- d m': '>c3 >t1 -c1 -mg',
     'rev-list --count --no-walk main topic main --': '2',
     'log --graph --no-walk main': [
       128,

@@ -73,7 +73,7 @@ import { dateClock, parseDateMode } from './dates.ts'
 import { MARKER, maybeBool, splitMarked, startPoint } from './util.ts'
 import { namedFile, opensMagic, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { exists } from './io.ts'
-import { headBranch, resolveCommit, splitRevision } from './revparse.ts'
+import { headBranch, NEGATION, resolveCommit, splitRevision } from './revparse.ts'
 import type { Context } from '../../../config.ts'
 import { type PathPattern, Decoration, type DateMode, type MailmapEntry } from './types.ts'
 import { getLogger } from '../../../../utils/log.ts'
@@ -641,7 +641,8 @@ export async function walkEnds(
     if (listing) excludes = []
     for (const commit of [...kept, ...shown]) tips.push(commit)
     const excluded = negated ? shown : kept
-    if (excluded.length) noWalk = null
+    // Hiding a tree or a blob hides no commit, and still walks.
+    if (excluded.length || (!listing && word.startsWith(NEGATION) !== negated)) noWalk = null
     for (const commit of excluded) hidden.add(commit.oid)
     for (const commit of lefts) left.add(commit.oid)
   }
@@ -1473,7 +1474,8 @@ async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolea
  * @param repo repository holding the commits
  * @param steps the walked commits
  * @param dropped the commits of the side the line leaves out, which bound nothing
- * @param order `date` under `--date-order`
+ * @param order `date` under `--date-order`. Null where git has not read whose child
+ *   each is: under `--no-walk` without paths
  * @param parents the parents the walk prints its commits with, each commit's own
  *   when absent
  * @param followed the parents paths cut a commit down to, each commit's own when
@@ -1483,7 +1485,7 @@ async function boundaryOf(
   repo: Repo,
   steps: readonly WalkStep[],
   dropped: ReadonlySet<string>,
-  order: 'topo' | 'date',
+  order: 'topo' | 'date' | null,
   parents: ReadonlyMap<string, readonly string[]>,
   followed: ReadonlyMap<string, readonly string[]>,
 ): Promise<CommitFacts[]> {
@@ -1494,6 +1496,7 @@ async function boundaryOf(
       if (!taken.has(parent)) named.add(parent)
   const found: CommitFacts[] = []
   for (const oid of [...named].reverse()) found.push(await commitFacts(repo, oid))
+  if (order === null) return found
   const below = new Map(found.map(({ oid, parents }) => [oid, followed.get(oid) ?? parents]))
   return sortCommits(found, order, below)
 }
@@ -1611,7 +1614,8 @@ export async function walked(
   const onLeft = new Set(marks.keys())
   if (!flags.boundary) return { steps, interesting, boundary: [], parents, marks, left: onLeft }
   const boundary: CommitFacts[] = []
-  const order = flags.order === 'date' ? 'date' : 'topo'
+  const read = ends.noWalk === null || flags.pathspecs.length > 0
+  const order = !read ? null : flags.order === 'date' ? 'date' : 'topo'
   const cut = simplify?.followed ?? new Map<string, readonly string[]>()
   for (const commit of await boundaryOf(repo, steps, dropped, order, parents, cut)) {
     if (await shows(repo, commit, searched)) boundary.push(commit)

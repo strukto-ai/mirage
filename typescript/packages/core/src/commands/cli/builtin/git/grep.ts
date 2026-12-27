@@ -19,7 +19,6 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
-import { mountsOf } from '../../../builtin/utils/links.ts'
 import {
   AmbiguousArgumentError,
   FATAL_EXIT,
@@ -31,6 +30,7 @@ import {
   RevisionAndFilenameError,
   UnresolvedRevisionError,
   UsageError,
+  WorkTreeLimitError,
 } from './errors.ts'
 import { readIndex } from './index_file.ts'
 import { exists, isDirectory, isLink, readOptional } from './io.ts'
@@ -47,7 +47,7 @@ import {
   visibleEntries,
   wildcard,
 } from './pathspec.ts'
-import { UNTRACKED_ALL, scan } from './worktree.ts'
+import { FileCount, UNTRACKED_ALL, scan } from './worktree.ts'
 import { quotePath, relativePath } from './render.ts'
 import { EXECUTABLE, EXECUTABLE_MODE, REGULAR, REGULAR_MODE } from './constants.ts'
 import { blobData } from './patch.ts'
@@ -477,7 +477,6 @@ export async function grep(
     }
     sources.push(['', shown])
   }
-  const mounts = mountsOf(ctx)
   // The work tree's files no line can match in, as its mount's search rules
   // them out for grep: one that lists the files without a match, or selects
   // the lines that do not, reads every file. As grep's operands are, a
@@ -507,7 +506,7 @@ export async function grep(
   let found = false
   let printedAny = false
   const fullName = fl.asBool('full_name')
-  const read = new Map<string, number>()
+  const count = new FileCount(repo.vfs)
   for (const [revision, entries] of sources) {
     for (const [path, entry] of [...entries].sort(([a], [b]) =>
       compareCodePoints(byteView(a), byteView(b)),
@@ -522,27 +521,23 @@ export async function grep(
       const target = repo.location.worktree.join(path)
       // A file the search rules out is never read, so it counts for nothing.
       if (misses !== null && !revision && (await misses(target))) continue
-      if (mounts?.walkLimit !== undefined) {
+      try {
         // A blob is read from the repository, a working-tree file from the
         // mount serving it, and each mount counts its own.
-        const source = (revision || cached ? repo.location.gitdir : target).virtual
-        const limit = mounts.walkLimit(source)
-        const root = mounts.rootOf(source)
-        const used = read.get(root) ?? 0
-        if (limit >= 0 && used >= limit) {
-          // Past the limit the search stops, and what it found so far
-          // stands, as git keeps what it printed before a fatal.
-          return [
-            concat(out),
-            new IOResult({
-              exitCode: FATAL_EXIT,
-              stderr: encodeText(
-                `fatal: stopped after ${String(limit)} files (walk_limit); narrow the pathspec\n`,
-              ),
-            }),
-          ]
-        }
-        read.set(root, used + 1)
+        count.add(revision || cached ? repo.location.gitdir : target)
+      } catch (err) {
+        if (!(err instanceof WorkTreeLimitError)) throw err
+        // Past the limit the search stops, and what it found so far
+        // stands, as git keeps what it printed before a fatal.
+        return [
+          concat(out),
+          new IOResult({
+            exitCode: FATAL_EXIT,
+            stderr: encodeText(
+              `fatal: stopped after ${String(err.limit)} files (walk_limit); narrow the pathspec\n`,
+            ),
+          }),
+        ]
       }
       let data: Uint8Array | null
       if (revision || cached) data = await blobData(repo, entry)

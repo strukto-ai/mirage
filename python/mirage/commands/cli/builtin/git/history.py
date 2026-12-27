@@ -103,6 +103,7 @@ from mirage.commands.cli.builtin.git.repo import (
     read_config,
 )
 from mirage.commands.cli.builtin.git.revparse import (
+    NEGATION,
     head_branch,
     resolve_commit,
     split_revision,
@@ -733,7 +734,10 @@ def walk_ends(
         tips.extend((*excluded, *shown))
         if negated:
             excluded = shown
-        if excluded:
+        # Hiding a tree or a blob hides no commit, and still walks.
+        if excluded or (
+            not word.startswith("--") and word.startswith(NEGATION) != negated
+        ):
             no_walk = None
         hidden.update(commit.id for commit in excluded)
     return WalkEnds(tuple(tips), frozenset(hidden), frozenset(left), no_walk)
@@ -1643,7 +1647,7 @@ def _boundary_of(
     repo: BaseRepo,
     steps: list[WalkStep],
     dropped: Set[bytes],
-    order: Literal["topo", "date"],
+    order: Literal["topo", "date"] | None,
     parents: Mapping[bytes, tuple[bytes, ...]],
     followed: Mapping[bytes, tuple[bytes, ...]],
 ) -> list[Commit]:
@@ -1662,7 +1666,9 @@ def _boundary_of(
         steps (list[WalkStep]): the walked commits.
         dropped (Set[bytes]): the commits of the side the line leaves
             out, which bound nothing.
-        order (Literal["topo", "date"]): ``date`` under ``--date-order``.
+        order (Literal["topo", "date"] | None): ``date`` under
+            ``--date-order``. None where git has not read whose child
+            each is: under ``--no-walk`` without paths.
         parents (Mapping[bytes, tuple[bytes, ...]]): the parents the
             walk prints its commits with, each commit's own when absent.
         followed (Mapping[bytes, tuple[bytes, ...]]): the parents paths
@@ -1676,6 +1682,8 @@ def _boundary_of(
         if parent not in walked
     )
     found = [read_commit(repo, sha) for sha in reversed(named)]
+    if order is None:
+        return found
     return _sort_commits(
         found,
         order,
@@ -1830,13 +1838,16 @@ def walked(
             marks=marks,
             left=on_left,
         )
+    order: Literal["topo", "date"] = (
+        "date" if flags.order == "date" else "topo"
+    )
     boundary = [
         commit
         for commit in _boundary_of(
             repo,
             steps,
             dropped,
-            "date" if flags.order == "date" else "topo",
+            order if ends.no_walk is None or flags.pathspecs else None,
             parents,
             simplify.followed if simplify is not None else {},
         )

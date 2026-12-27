@@ -444,7 +444,7 @@ def split_revision(
     """
     if revision.startswith(NEGATION):
         name = revision[len(NEGATION) :]
-        if not name or RANGE in name:
+        if not name or name.startswith(NEGATION) or RANGE in name:
             raise BadRevisionError(revision)
         try:
             shown, hidden, _ = split_revision(repo, name)
