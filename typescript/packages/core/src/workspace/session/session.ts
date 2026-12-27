@@ -907,6 +907,24 @@ export class SessionState {
     return this.forkWith(overrides, null)
   }
 
+  /**
+   * The session as it stands, for a reader that waits: a shallow copy with its
+   * own variables, functions, definition sites, aliases and options, which
+   * change in place. Every other container is this session's own, so the copy
+   * is only to be read. A fork gives a child shell its own of each, twice the
+   * work. The copy's shell is the caller's to close.
+   */
+  shallowCopy(): SessionState {
+    const copy = Object.create(SessionState.prototype) as SessionState
+    Object.assign(copy, this)
+    copy.records = this.records.fork()
+    copy.functions = { ...this.functions }
+    copy.functionSites = new Map(this.functionSites)
+    copy.aliases = { ...this.aliases }
+    copy.shopts = { ...this.shopts }
+    return copy
+  }
+
   private forkWith(overrides: Partial<SessionInit>, given: ShellVars | null): SessionState {
     const movedTo = 'logicalCwd' in overrides ? undefined : overrides.cwd
     const records = given ?? (overrides.vars === undefined ? this.vars.fork() : null)

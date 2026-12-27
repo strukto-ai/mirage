@@ -176,24 +176,34 @@ def _definition_origin(
 
 
 def gate_frame(
-    node: Any, line: Any, session: SessionState, handed: HandOff
+    node: Any,
+    line: Any,
+    session: SessionState,
+    handed: HandOff,
+    frames: dict[int, Frame],
 ) -> Frame:
     """The frame a node's gate will read it in, for a pass that reads it
     ahead of the gate: its own tree's, and for a node in a function body
-    under the place the call runs the body under.
+    under the place the call runs the body under. The children of one
+    parent share its text. The place is looked up for each: the host may
+    define the function again while an approval is asked.
 
     Args:
-        node (Any): a node of the line's tree or of a stored body.
+        node (Any): a node of the line's tree or of a stored body, no
+            function definition itself.
         line (Any): the root of the line's own tree.
         session (SessionState): the session running the line.
         handed (HandOff): the line's hand-off.
+        frames (dict[int, Frame]): the trees' frames this pass has read,
+            by the parent whose children share each, extended in place.
     """
-    frame = root_frame(node, handed.origin)
-    definition = (
-        node
-        if node.type == "function_definition"
-        else _enclosing_definition(node)
-    )
+    parent = node.parent
+    frame = None if parent is None else frames.get(parent.id)
+    if frame is None:
+        frame = root_frame(node, handed.origin)
+        if parent is not None:
+            frames[parent.id] = frame
+    definition = _enclosing_definition(node)
     if definition is None:
         return frame
     origin = _definition_origin(definition, line, session, handed)

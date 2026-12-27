@@ -222,6 +222,22 @@ describe('lookup', () => {
     })
   })
 
+  it('a reader may say how the name is invoked', async () => {
+    // What it says answers for the whole search, the runtime a route refused
+    // included, whoever the caller is.
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: [new Sandbox()] })
+    const session = new SessionState({ sessionId: 't' })
+    session.functions.gcc = 'gcc() { :; }'
+    for (const routing of [undefined, { bindings: { gcc: null }, fallback: null }]) {
+      expect(lookup('gcc', session, ws.registry, routing, true)).toBe(Consumer.EXTERNAL)
+      expect(lookup('gcc', session, ws.registry, routing, false)).toBe(Consumer.FUNCTION)
+    }
+    await setProgramInvocation(session, () => {
+      expect(lookup('gcc', session, ws.registry, undefined, false)).toBe(Consumer.FUNCTION)
+      return Promise.resolve()
+    })
+  })
+
   it('an unregistered CLI routes UNKNOWN', async () => {
     const { session, ws } = fixture()
     ws.registerCli('prog', cliTree())

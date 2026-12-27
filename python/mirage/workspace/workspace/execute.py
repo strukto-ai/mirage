@@ -18,7 +18,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.context import (
@@ -26,6 +26,7 @@ from mirage.context import (
     current_caller,
     expire_caller,
     get_current_evaluation,
+    is_program_invocation,
     reset_caller,
     set_current_evaluation,
     syntax_head,
@@ -45,6 +46,7 @@ from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.network import run_with_network
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import YieldBudget
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import RecordingScope, active_records
 from mirage.observe.observer import Observer
@@ -152,11 +154,15 @@ from mirage.workspace.workspace.failure import (
     placement_refused,
 )
 from mirage.workspace.workspace.fill import (
-    cli_env_names,
+    AtOnce,
+    cli_reads,
     fill_env,
     fill_names,
     guest_bound,
+    is_current,
     line_nodes,
+    planning_session,
+    still_run,
 )
 from mirage.workspace.workspace.line import run_whole_line
 from mirage.workspace.workspace.meta import WorkspaceMeta
@@ -993,6 +999,20 @@ async def _unreadable_line(
     return unreadable
 
 
+class _Plan(NamedTuple):
+    """What one plan of a line found.
+
+    Attributes:
+        nodes: the nodes it read.
+        installs: the installed CLIs they run, by name.
+        names: the managed names to fetch.
+    """
+
+    nodes: Sequence[TSNodeLike]
+    installs: Mapping[str, CLIInstall]
+    names: frozenset[str]
+
+
 async def _fill_managed(
     ws: ExecuteEnv,
     ast: TSNodeLike,
@@ -1024,39 +1044,59 @@ async def _fill_managed(
         handed (HandOff): the line's hand-off.
         cancel (asyncio.Event | None): the caller's event.
     """
-    nodes = line_nodes(ast, effective_session)
+    budget = YieldBudget()
+    as_program = is_program_invocation(effective_session)
 
-    def plan_names(subset: Sequence[TSNodeLike]) -> frozenset[str]:
-        return fill_names(
-            effective_session,
-            subset,
-            whole=guest_bound(subset, decision),
-            cli_env_names=cli_env_names(
-                subset, effective_session, ws.registry
-            ),
+    async def plan(
+        given: Sequence[TSNodeLike] | None = None, turns: YieldBudget = budget
+    ) -> _Plan:
+        # For ``given``, or for all that the line walks to.
+        session = planning_session(effective_session)
+        tools = ws.registry.tools.revision
+        nodes = given or await line_nodes(ast, session, turns)
+        guest = await guest_bound(nodes, decision, turns)
+        clis = await cli_reads(nodes, session, ws.registry, as_program, turns)
+        names = await fill_names(
+            session, nodes, turns, whole=guest, cli_env_names=clis.names
         )
+        current = tools is ws.registry.tools.revision and is_current(
+            session, effective_session
+        )
+        # The host changed what the plan read, at one of its turns.
+        if not current:
+            return await plan(given, AtOnce())
+        return _Plan(nodes, clis.installs, names)
 
-    names = plan_names(nodes)
-    if names:
+    planned = await plan()
+    # A fetch starts only right after a policy pass that refused no node of
+    # the plan. A new plan follows either way, of the whole line: the host
+    # can replace a CLI or a function while the pass or the fetch waits, and
+    # a fetched value can name another managed variable (the arithmetic
+    # chase recurses through values). After a refusal it is of the nodes
+    # left: a question that nobody answered would be asked again.
+    # A replaced CLI is judged again, but not twice in a row: a host that
+    # replaces one in every pass would hold the line forever. So each second
+    # pass drops a node or fetches a pending name, and the loop ends.
+    refused = replaced = False
+    while planned.names:
         served = await unrefused_nodes(
-            nodes,
+            planned.nodes,
             effective_session,
             ws.registry,
             ws.namespace,
             handed,
+            budget,
+            as_program,
             cancel,
         )
-        if len(served) != len(nodes):
-            nodes = served
-            names = plan_names(served) if served else frozenset()
-        # A fetched value can name another managed variable
-        # (the arithmetic chase recurses through values), and
-        # what a value spells is unknowable before its fetch,
-        # so the plan reruns over the same admitted nodes until
-        # it reaches nothing new. fill_names returns pending
-        # names only, so every pass fetches names the last one
-        # could not see and the loop settles.
-        while names:
+        if not served:
+            return
+        held = still_run(
+            planned.installs, effective_session, ws.registry, as_program
+        )
+        if len(served) < len(planned.nodes):
+            refused = True
+        elif held or replaced:
             # Built here, not above the plan: the declarations
             # are read only once an admitted node actually
             # wants a value, so a line the per-command gate
@@ -1070,9 +1110,10 @@ async def _fill_managed(
             sources = await ws.secret_sources()
             await run_with_network(
                 ws.registry.network,
-                fill_env(effective_session, names, sources),
+                fill_env(effective_session, planned.names, sources),
             )
-            names = plan_names(nodes)
+        replaced = not held
+        planned = await plan(served if refused else None)
 
 
 async def _run_on_line_runtime(
@@ -1141,9 +1182,10 @@ async def _run_on_line_runtime(
         # read any name, so the walk is not consulted. A
         # SecretsError raises through to the generic fold
         # below: the line exits 1 and never runs.
-        whole_names = fill_names(
+        whole_names = await fill_names(
             effective_session,
             [ast],
+            YieldBudget(),
             whole=True,
             cli_env_names=frozenset(),
         )

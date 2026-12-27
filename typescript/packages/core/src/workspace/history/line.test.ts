@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { IOResult } from '../../io/types.ts'
 import type { Policy } from '../../policy/base.ts'
 import type { Deny, ExecuteResultContext } from '../../policy/types.ts'
 import { Terminal } from '../../shell/console/index.ts'
@@ -153,6 +154,36 @@ describe('a line of several commands', () => {
       expect(history.reads(job)).toBe(false)
       expect(again.reads(parse('\necho a\n'))).toBe(true)
       expect(again.reads(job)).toBe(false)
+    } finally {
+      scope.release()
+      await ws.close()
+    }
+  })
+
+  it('ends a line once, however often it is told to', async () => {
+    const ws = build()
+    const scope = new ParseScope()
+    try {
+      const line = 'echo a\n# last\n'
+      const root = scope.parse(line) as unknown as TSNodeLike
+      const session = new SessionState({ sessionId: 'default' })
+      const history = LineHistory.open(
+        ws.observer,
+        line,
+        root,
+        'default',
+        session,
+        undefined,
+        new Terminal(),
+      )
+      if (history === null) throw new Error('a line of two entries has a history')
+      const [first] = root.children
+      if (first === undefined) throw new Error('the line runs a command')
+      await history.reach(first, session, [])
+      history.read()
+      await Promise.all([history.end(new IOResult(), []), history.end(new IOResult(), [])])
+      const types = (await ws.history()).map(({ type }) => type)
+      expect(types).toEqual(['command', 'result', 'command', 'result'])
     } finally {
       scope.release()
       await ws.close()

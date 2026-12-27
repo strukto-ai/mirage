@@ -125,9 +125,14 @@ export function shellProgram(
  * shell's own words (cd, export), and its body's lines each pass the
  * gate themselves.
  */
-export function isTool(name: string, session: SessionState, registry: MountRegistry): boolean {
+export function isTool(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram?: boolean,
+): boolean {
   if (name.includes('/')) return false
-  return lookup(name, session, registry) !== Consumer.FUNCTION
+  return lookup(name, session, registry, undefined, asProgram) !== Consumer.FUNCTION
 }
 
 /**
@@ -272,13 +277,14 @@ export function runtimeRefused(
   session: SessionState,
   registry: MountRegistry,
   routing?: RouteDecision<Runtime>,
+  asProgram?: boolean,
 ): boolean {
   if (routing === undefined) return false
   const key = Object.hasOwn(routing.bindings, name) ? name : EXTERNAL_COMMANDS
   return (
     Object.hasOwn(routing.bindings, key) &&
     routing.bindings[key] === null &&
-    lookup(name, session, registry) === Consumer.EXTERNAL
+    lookup(name, session, registry, undefined, asProgram) === Consumer.EXTERNAL
   )
 }
 
@@ -408,13 +414,14 @@ function* layers(
   session: SessionState,
   registry: MountRegistry,
   routing?: RouteDecision<Runtime>,
+  asProgram?: boolean,
 ): Generator<CommandTarget> {
   let found = false
   const bindings: Readonly<Record<string, Runtime | null | undefined>> =
     routing?.bindings ?? registry.runtimeBindings
   const bound = Object.hasOwn(bindings, name) ? bindings[name] : undefined
   const native = isNative(bound, name)
-  const refused = runtimeRefused(name, session, registry, routing)
+  const refused = runtimeRefused(name, session, registry, routing, asProgram)
   const install = registry.tools.get(name)
   if (registry.tools.invokedName === name) {
     if (install !== null) yield { kind: Consumer.CLI, install }
@@ -425,7 +432,7 @@ function* layers(
       ? session.functions[name]
       : undefined
   // A program invocation considers a function only after all program layers.
-  const asProgram = body !== undefined && isProgramInvocation(session)
+  asProgram ??= body !== undefined && isProgramInvocation(session)
   if (body !== undefined && !asProgram && !SHELL_ONLY_BUILTINS.has(name)) {
     found = true
     yield { kind: Consumer.FUNCTION, body, site: session.functionSite(name, body) }
@@ -477,8 +484,9 @@ function firstTarget(
   session: SessionState,
   registry: MountRegistry,
   routing?: RouteDecision<Runtime>,
+  asProgram?: boolean,
 ): CommandTarget {
-  for (const target of layers(name, session, registry, routing)) return target
+  for (const target of layers(name, session, registry, routing, asProgram)) return target
   return { kind: Consumer.UNKNOWN }
 }
 
@@ -513,15 +521,17 @@ function firstTarget(
  * which is what `type -a` prints. Reading one item off the generator is
  * what makes that sharing free: the lookups after the winner never run,
  * so dispatch pays exactly what it did when this was a chain of `if`
- * arms.
+ * arms. `asProgram` says whether the name is invoked as a program, for a
+ * reader that settled it before it waited; the caller answers otherwise.
  */
 export function lookup(
   name: string,
   session: SessionState,
   registry: MountRegistry,
   routing?: RouteDecision<Runtime>,
+  asProgram?: boolean,
 ): Consumer {
-  return firstTarget(name, session, registry, routing).kind
+  return firstTarget(name, session, registry, routing, asProgram).kind
 }
 
 /**

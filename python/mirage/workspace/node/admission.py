@@ -552,6 +552,7 @@ async def gate(
     line: str = "",
     unwatched: bool = False,
     search_spec: CommandSpec | None = None,
+    as_program: bool | None = None,
 ) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
     """Everything the gate decides about one command before anything is
     spent on it: the classified context, and the policy chain's answer
@@ -593,17 +594,22 @@ async def gate(
             the context holds what its run reads, the paths and words its
             line names, and no policy is asked.
         search_spec (CommandSpec | None): the expanded flat search grammar.
+        as_program (bool | None): how the session's line runs
+            (``is_program_invocation``), from a pass that settled it before
+            it waited; None asks. What a rule reads follows it.
+            ``CommandContext.write`` does not.
 
     Returns:
         The context, the chain's answer (the first Deny, else the first
         Ask) and every answer it came from.
     """
-    tool = intrinsic or is_tool(name, session, registry)
+    tool = intrinsic or is_tool(name, session, registry, as_program)
     env = env_snapshot(session)
     if (
         search_spec is None
         and is_search_command(name)
-        and lookup(name, session, registry) is Consumer.MOUNT
+        and lookup(name, session, registry, as_program=as_program)
+        is Consumer.MOUNT
         and command_tree(registry, name, session.cwd, args) is None
     ):
         spelled = [glob_walk.mark_globs(arg) for arg in args]
@@ -731,6 +737,7 @@ async def gate(
                 not (isinstance(word, PathSpec) and bool(word.pattern))
                 for word in operands
             ],
+            as_program=as_program,
         )
         own = read_line(
             registry, named, args, classified[1:], session.cwd, env
@@ -1342,6 +1349,7 @@ async def _word_hints(
     session: SessionState,
     registry: MountRegistry,
     namespace: Namespace | None,
+    as_program: bool | None = None,
 ) -> tuple[list[ValueType | None] | None, list[str | None] | None]:
     """The spec's per-position classification hints for a literal line,
     the way ``expand_argv`` computes them for an expanded one.
@@ -1366,12 +1374,13 @@ async def _word_hints(
         session (SessionState): the session running the line.
         registry (MountRegistry): registry holding the specs.
         namespace (Namespace | None): the session's visible mounts and links.
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     consumed = registry.match_command_prefix(line)
     joined = " ".join(line[:consumed])
     if joined in TEST_NAMES:
         return file_operands(joined, line[1:]), None
-    consumer = lookup(joined, session, registry)
+    consumer = lookup(joined, session, registry, as_program=as_program)
     if consumer is Consumer.FUNCTION or not (
         word_policy(consumer) is WordPolicy.MOUNT
         or consumer is Consumer.EXTERNAL
@@ -1426,6 +1435,7 @@ async def classified_words(
     registry: MountRegistry,
     literal: Sequence[bool] = (),
     namespace: Namespace | None = None,
+    as_program: bool | None = None,
 ) -> list[str | PathSpec]:
     """One command's literal words, classified the way the runtime would
     classify them, so the gate and the run name the same paths.
@@ -1445,6 +1455,7 @@ async def classified_words(
             character (a quoted word, an assignment, a word expansion
             already resolved); a word past its end may hold one.
         namespace (Namespace | None): the session's visible mounts and links.
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     spelled = [
         name,
@@ -1456,7 +1467,7 @@ async def classified_words(
         ),
     ]
     word_kinds, word_bases = await _word_hints(
-        spelled, session, registry, namespace
+        spelled, session, registry, namespace, as_program
     )
     classified = await classify_parts(
         spelled,

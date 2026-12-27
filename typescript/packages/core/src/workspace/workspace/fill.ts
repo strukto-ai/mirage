@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { invokedEnvNames, suppliedEnvNames } from '../../commands/cli/walk.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import { WHOLE_LINE } from '../../runtime/constants.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
@@ -32,7 +33,6 @@ import {
   implicitReads,
   opaqueReads,
   referencedNames,
-  sameNode,
 } from '../../shell/parse/index.ts'
 import { walkNamedOutsideDefs } from '../../shell/parse/names.ts'
 import { type ManagedRef, type ShellVar, VarAttr, withValue } from '../../shell/variable.ts'
@@ -46,6 +46,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { parseFunction } from '../../shell/helpers.ts'
 import { type SessionState, sessionEntry } from '../session/session.ts'
 import { deref } from '../session/state.ts'
+import type { CLIInstall } from '../tools/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 
 // Appended to an alias value before parsing it for the read walk: the
@@ -107,7 +108,11 @@ function definedBodies(node: TSNodeLike): Map<string, TSNodeLike[]> {
  * recursion terminates; over-selection only ever over-fetches,
  * under-selection is the bug.
  */
-export function lineNodes(node: TSNodeLike, session: SessionState): TSNodeLike[] {
+export async function lineNodes(
+  node: TSNodeLike,
+  session: SessionState,
+  budget: YieldBudget,
+): Promise<TSNodeLike[]> {
   const defined = definedBodies(node)
   const live: Readonly<Record<string, string>> =
     (session.shopts.expand_aliases ?? SHOPT_DEFAULTS.get('expand_aliases') ?? false)
@@ -120,6 +125,7 @@ export function lineNodes(node: TSNodeLike, session: SessionState): TSNodeLike[]
   for (;;) {
     const next = frontier.pop()
     if (next === undefined) break
+    await budget.run()
     const [current, aliases] = next
     let done = seen.get(aliases)
     if (done === undefined) seen.set(aliases, (done = new Set()))
@@ -132,6 +138,7 @@ export function lineNodes(node: TSNodeLike, session: SessionState): TSNodeLike[]
     }
     const plain = commandWords(current, nested, true)
     for (const word of commandWords(current, nested)) {
+      await budget.run()
       const found: [TSNodeLike, Readonly<Record<string, string>>][] = []
       if (!done.has(word)) {
         done.add(word)
@@ -179,10 +186,16 @@ export function lineNodes(node: TSNodeLike, session: SessionState): TSNodeLike[]
  * static table binds every captured command in the workspace, not this
  * line's.
  */
-export function guestBound(nodes: TSNodeLike[], decision: RouteDecision<Runtime>): boolean {
+export async function guestBound(
+  nodes: TSNodeLike[],
+  decision: RouteDecision<Runtime>,
+  budget: YieldBudget,
+): Promise<boolean> {
   const bindings = decision.bindings
+  if (Object.keys(bindings).length === 0) return false
   const words = new Set<string>([WHOLE_LINE])
   for (const node of nodes) {
+    await budget.run()
     for (const word of commandWords(node)) words.add(word)
   }
   for (const word of words) {
@@ -193,13 +206,58 @@ export function guestBound(nodes: TSNodeLike[], decision: RouteDecision<Runtime>
 }
 
 /**
- * Env names the line's installed CLIs are about to read.
+ * The installed CLIs a line runs, and what they read: each one's installation, by
+ * the name it runs under, and the env names they read.
+ */
+export interface CliReads {
+  readonly installs: ReadonlyMap<string, CLIInstall>
+  readonly names: ReadonlySet<string>
+}
+
+/**
+ * The installed CLI a command's name runs; null when it runs another thing, such
+ * as a function of the name.
+ */
+function cliRun(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram: boolean,
+): CLIInstall | null {
+  const install = registry.tools.get(name)
+  if (install === null) return null
+  const consumer = lookup(name, session, registry, undefined, asProgram)
+  return consumer === Consumer.CLI ? install : null
+}
+
+/**
+ * Whether each name still runs the installation found for it.
+ *
+ * While the policy pass waits, the host can uninstall a CLI or a function can take
+ * its name, and the pass then judges what the name runs instead.
+ * Installing a CLI again makes a new installation, so one found again here was
+ * there for the pass.
+ */
+export function stillRun(
+  installs: ReadonlyMap<string, CLIInstall>,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram: boolean,
+): boolean {
+  return [...installs].every(
+    ([name, install]) => cliRun(name, session, registry, asProgram) === install,
+  )
+}
+
+/**
+ * What the line's installed CLIs are about to read from the env.
  *
  * An installed CLI reads a managed name through `Argument.env` with no
  * `$NAME` in the line's text, so the fill set has to be told. A head
  * word counts only when dispatch would actually run the CLI (`lookup`):
- * a function, builtin or namespace command shadowing the name wins
- * routing, and a head the session's profile hides never runs at all.
+ * a function (unless the line's commands run `asProgram`), builtin or
+ * namespace command shadowing the name wins routing, and a head the
+ * session's profile hides never runs at all.
  * The invocation's literal words then prune the tree
  * (`invokedEnvNames`), so `ntn api get` contributes the api and get
  * chain rather than every sibling verb's options, minus the options
@@ -209,31 +267,32 @@ export function guestBound(nodes: TSNodeLike[], decision: RouteDecision<Runtime>
  * a head word reaches is known only then, after any `cd` before it on the
  * line.
  */
-export function cliEnvNames(
+export async function cliReads(
   nodes: TSNodeLike[],
   session: SessionState,
   registry: MountRegistry,
-): ReadonlySet<string> {
+  asProgram: boolean,
+  budget: YieldBudget,
+): Promise<CliReads> {
+  const installs = new Map<string, CLIInstall>()
   const out = new Set<string>()
   for (const node of nodes) {
+    await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
-      const install = registry.tools.get(head)
+      const install = cliRun(head, session, registry, asProgram)
       if (install === null) continue
-      if (lookup(head, session, registry) !== Consumer.CLI) continue
-      if (args.includes(null)) {
-        for (const name of invokedEnvNames(install.cli.spec, null)) out.add(name)
-        continue
-      }
+      installs.set(head, install)
       const literal = args.filter((arg): arg is string => arg !== null)
-      const words = new Set(literal.filter((arg) => !arg.startsWith('-')))
-      const supplied = suppliedEnvNames(install.cli.spec, literal)
+      const whole = literal.length === args.length
+      const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null
+      const supplied = whole ? suppliedEnvNames(install.cli.spec, literal) : new Set<string>()
       for (const name of invokedEnvNames(install.cli.spec, words)) {
         if (!supplied.has(name)) out.add(name)
       }
     }
   }
-  return out
+  return { installs, names: out }
 }
 
 /**
@@ -345,7 +404,8 @@ function unsetMasks(stmt: TSNodeLike): ReadonlySet<string> | null {
 }
 
 /**
- * Names one unit definitely replaces before anything can read them.
+ * Names one unit definitely replaces before anything can read them, each
+ * with the offset its replacing statement ends at.
  *
  * The unit's leading run of plain statements that only assign,
  * declare-with-value or unset masks its names for everything after:
@@ -356,28 +416,28 @@ function unsetMasks(stmt: TSNodeLike): ReadonlySet<string> | null {
  * to a subshell, so nothing persists), or that touches a readonly name
  * (the write fails and the standing value stays observable). A name
  * read while still unmasked (`TOKEN=$TOKEN`) stays fetched: within a
- * statement the read precedes the write.
+ * statement the read precedes the write. A replaced name stays replaced,
+ * so its one offset tells every later statement of the unit whether the
+ * replacement ran before it.
  *
  * The unit is the typed line for the top-level prefix, and a defined
  * body for that body's own reads (`ownMasks`); `inBody` says which,
  * because `local` writes only inside a function and refuses at top
  * level with the standing value still readable.
  */
-export function maskedNames(
+export async function maskedNames(
   node: TSNodeLike,
   session: SessionState,
+  budget: YieldBudget,
   inBody = false,
-  before: TSNodeLike | null = null,
-): ReadonlySet<string> {
-  const masked = new Set<string>()
+): Promise<ReadonlyMap<string, number>> {
+  const masked = new Map<string, number>()
   const needed = new Set<string>()
   const children = node.children
   for (let idx = 0; idx < children.length; idx += 1) {
     const stmt = children[idx]
     if (stmt === undefined) break
-    // A stored statement is discounted by exactly the prefix that runs
-    // before it, never by its own writes.
-    if (before !== null && sameNode(stmt, before)) break
+    await budget.run()
     if (stmt.isNamed === false || stmt.type === 'comment') continue
     let masks: ReadonlySet<string> | null
     if (stmt.type === 'variable_assignment' || stmt.type === 'variable_assignments') {
@@ -402,14 +462,50 @@ export function maskedNames(
         if (!masked.has(target)) needed.add(target)
       }
     }
-    for (const name of masks) masked.add(name)
+    const end = stmt.endIndex ?? Infinity
+    for (const name of masks) {
+      if (!needed.has(name) && !masked.has(name)) masked.set(name, end)
+    }
   }
-  return new Set([...masked].filter((name) => !needed.has(name)))
+  return masked
 }
 
 // A defined body joins the walk as one of these containers; an alias
 // parses to a program, the shape the typed line has.
 const BODY_CONTAINERS: ReadonlySet<string> = new Set(['compound_statement', 'subshell'])
+
+/** The stored body a walked unit stands in, for as long as the walk stays in it. */
+interface Body {
+  /** Its node; null for a unit in no stored body. */
+  readonly key: number | TSNodeLike | null
+  /** The names its leading statements replace, with the offset each is replaced by (`maskedNames`). */
+  readonly replaced: ReadonlyMap<string, number>
+  /** The names arithmetic need not follow again for its later units, which come in order (`followArithmetic`), added to. */
+  readonly followed: Set<string>
+}
+
+/** The names replaced before a walked unit can read them. */
+class Masks {
+  constructor(
+    /** Those its own leading statements replace. */
+    private readonly own: ReadonlyMap<string, number>,
+    /** The stored body it stands in. */
+    readonly body: Body,
+    /** The offset it starts at in that body. */
+    private readonly start: number,
+  ) {}
+
+  /** Whether the body replaced the name, for its later units too. */
+  lasts(name: string): boolean {
+    const replaced = this.body.replaced.get(name)
+    return replaced !== undefined && replaced <= this.start
+  }
+
+  /** Whether the name was replaced before the unit reads it. */
+  hides(name: string): boolean {
+    return this.own.has(name) || this.lasts(name)
+  }
+}
 
 /**
  * A walked unit's own leading masks, discounting its own reads.
@@ -423,91 +519,126 @@ const BODY_CONTAINERS: ReadonlySet<string> = new Set(['compound_statement', 'sub
  * statements, one node each (the granularity the per-statement policy
  * pass judges at), but the stored list keeps the original container
  * alive, so each statement recovers its body scope through its parent:
- * the prefix that runs before it (`before`) discounts its reads
- * exactly as a same-line body's prefix would.
+ * the prefix that runs before it discounts its reads exactly as a
+ * same-line body's prefix would. A body's statements follow one another
+ * in the walked set, so its prefix is read once: `last` is the body of
+ * the unit before, which this one stands in too when it is the next
+ * statement of it.
  */
-function ownMasks(node: TSNodeLike, session: SessionState): ReadonlySet<string> {
-  let own: ReadonlySet<string> = new Set()
-  if (BODY_CONTAINERS.has(node.type)) own = maskedNames(node, session, true)
-  else if (node.type === 'program') own = maskedNames(node, session)
+async function ownMasks(
+  node: TSNodeLike,
+  session: SessionState,
+  last: Body,
+  budget: YieldBudget,
+): Promise<Masks> {
+  let own: ReadonlyMap<string, number> = new Map()
+  if (BODY_CONTAINERS.has(node.type)) own = await maskedNames(node, session, budget, true)
+  else if (node.type === 'program') own = await maskedNames(node, session, budget)
+  const start = node.startIndex ?? 0
   const parent = node.parent ?? null
-  if (parent !== null && BODY_CONTAINERS.has(parent.type)) {
-    const scoped = maskedNames(parent, session, true, node)
-    if (scoped.size > 0) own = new Set([...own, ...scoped])
+  if (parent === null || !BODY_CONTAINERS.has(parent.type)) {
+    return new Masks(own, { key: null, replaced: new Map(), followed: new Set() }, start)
   }
-  return own
+  const key = parent.id ?? parent
+  if (key === last.key) return new Masks(own, last, start)
+  const replaced = await maskedNames(parent, session, budget, true)
+  return new Masks(own, { key, replaced, followed: new Set() }, start)
 }
 
 /**
- * What the line's own assignments may leave in each target.
- *
- * Per target name, the literal values assigned anywhere in the walked
- * set and, for dynamic values, the names those values read. Both feed
- * the arithmetic chase: an arithmetic read of the target recurses into
- * whichever value lands, and ordering is not modelled -- every
- * candidate counts, which only over-fetches.
+ * The names an arithmetic read of one name reads next: its nameref
+ * target, and the names spelled in its session value and in what the
+ * line's own assignments may leave in it (`assigned`). Any element of an
+ * array or map value may be the one the recursion lands on
+ * (`arr=(TOKEN); $((arr))` reads arr[0]), so every string in the
+ * structure counts.
  */
-function assignedReach(nodes: TSNodeLike[]): Map<string, [Set<string>, Set<string>]> {
-  const out = new Map<string, [Set<string>, Set<string>]>()
-  for (const node of nodes) {
-    for (const [name, literal, reads] of assignmentValues(node)) {
-      let entry = out.get(name)
-      if (entry === undefined) {
-        entry = [new Set<string>(), new Set<string>()]
-        out.set(name, entry)
-      }
-      if (literal !== null) entry[0].add(literal)
-      for (const read of reads) entry[1].add(read)
-    }
-  }
+function spelledNames(
+  session: SessionState,
+  name: string,
+  assigned: ReadonlyMap<string, ReadonlySet<string>>,
+): Set<string> {
+  const out = new Set<string>([deref(session, name), ...(assigned.get(name) ?? [])])
+  const value = session.vars.get(name)?.value ?? null
+  let texts: Iterable<string> = []
+  if (typeof value === 'string') texts = [value]
+  else if (value instanceof ShellArray) texts = value.elements.values()
+  else if (value !== null) texts = Object.values(value)
+  for (const text of texts) for (const spelled of identifierNames(text)) out.add(spelled)
+  out.delete(name)
   return out
 }
 
+/** The names the line's own assignments may lead each name to. */
+async function assignedReads(
+  nodes: TSNodeLike[],
+  budget: YieldBudget,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  const assigned = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    await budget.run()
+    for (const [name, literal, reads] of assignmentValues(node)) {
+      const names = assigned.get(name) ?? new Set<string>()
+      assigned.set(name, names)
+      for (const read of reads) names.add(read)
+      if (literal !== null) for (const spelled of identifierNames(literal)) names.add(spelled)
+    }
+  }
+  return assigned
+}
+
 /**
- * Every name an arithmetic read may reach through stored values.
+ * Add the pending names one unit's arithmetic may read to `referenced`.
  *
  * Arithmetic resolution recurses: a name's value is evaluated as an
  * expression of its own, so `name=TOKEN; echo $((name))` reads TOKEN.
- * The chase follows each read name through its session value, its
- * nameref target, and the line's own assignments (`assignedReach`),
- * tokenizing values with `identifierNames`. A pending managed name has
- * no value yet, so the chase adds it and stops there: what its fetched
- * value may spell is unknowable before the fetch. The executor closes
- * that hole by planning again once the values land, so a fetched value
- * naming another managed variable is reached on the next pass.
+ * The chase follows every name the unit reads so (`reads`) through its
+ * session value, its nameref target and the line's own assignments
+ * (`assigned`), tokenizing values with `identifierNames`. Which value lands
+ * is not modelled: every candidate counts, which only over-fetches. A
+ * pending managed name has no value yet, so the chase stops there: what
+ * its fetched value may spell is unknowable before the fetch. The executor
+ * closes that hole by planning again once the values land, so a fetched
+ * value naming another managed variable is reached on the next pass.
+ *
+ * A name is not followed again once nothing it leads to can be added: for
+ * the rest of the line (`followed`) when every pending name it reached is
+ * read, for the rest of the body when the others are ones the body replaced
+ * (`Masks.lasts`). Where only the unit's own statements replaced one, the
+ * next unit follows it again.
  */
-function arithTargets(
+async function followArithmetic(
   session: SessionState,
-  names: ReadonlySet<string>,
-  assigned: Map<string, [Set<string>, Set<string>]>,
-): Set<string> {
-  const out = new Set<string>()
-  const frontier = [...names]
-  for (;;) {
-    const name = frontier.pop()
-    if (name === undefined) break
-    if (out.has(name)) continue
-    out.add(name)
-    const target = deref(session, name)
-    if (!out.has(target)) frontier.push(target)
-    const value = session.vars.get(name)?.value ?? null
-    // Any element of an array or map value may be the one the
-    // recursion lands on (`arr=(TOKEN); $((arr))` reads arr[0]), so
-    // every string in the structure is chased.
-    if (typeof value === 'string') {
-      for (const item of identifierNames(value)) frontier.push(item)
-    } else if (value instanceof ShellArray) {
-      for (const item of value.elements.values()) frontier.push(...identifierNames(item))
-    } else if (value !== null) {
-      for (const item of Object.values(value)) frontier.push(...identifierNames(item))
+  reads: Iterable<string>,
+  masks: Masks,
+  pending: ReadonlyMap<string, ManagedRef>,
+  assigned: ReadonlyMap<string, ReadonlySet<string>>,
+  followed: Set<string>,
+  referenced: Set<string>,
+  budget: YieldBudget,
+): Promise<void> {
+  const seen = new Set<string>()
+  const hidden = new Set<string>()
+  let inBody = false
+  const frontier = [...reads]
+  for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
+    await budget.run()
+    if (seen.has(name) || followed.has(name)) continue
+    if (masks.body.followed.has(name)) {
+      inBody = true
+      continue
     }
-    const entry = assigned.get(name)
-    if (entry !== undefined) {
-      for (const literal of entry[0]) frontier.push(...identifierNames(literal))
-      for (const item of entry[1]) frontier.push(item)
+    seen.add(name)
+    if (pending.has(name) || pending.has(deref(session, name))) {
+      ;(masks.hides(name) ? hidden : referenced).add(name)
     }
+    for (const next of spelledNames(session, name, assigned)) frontier.push(next)
   }
-  return out
+  const left = [...hidden].filter((name) => !referenced.has(name))
+  if (left.length === 0 && !inBody) for (const name of seen) followed.add(name)
+  else if (left.every((name) => masks.lasts(name))) {
+    for (const name of seen) masks.body.followed.add(name)
+  }
 }
 
 /**
@@ -520,7 +651,7 @@ function arithTargets(
  * resolved through the session), the printing forms' explicit targets,
  * the implicit reads (`implicitReads`: a tilde reads `$HOME`, a bare
  * `cd` does too), the names an arithmetic read reaches through stored
- * values (`arithTargets`: `name=TOKEN; echo $((name))` reads TOKEN),
+ * values (`followArithmetic`: `name=TOKEN; echo $((name))` reads TOKEN),
  * the routed CLIs' env names, the eager-marked entries, and, when some
  * command renders the whole environment,
  * everything pending except what every such render provably skips
@@ -532,13 +663,14 @@ function arithTargets(
  * anything at all runs, so whatever the line turns out to read
  * observes the replacement, eagerness notwithstanding.
  */
-function wanted(
+async function wanted(
   session: SessionState,
   nodes: TSNodeLike[],
   pending: Map<string, ManagedRef>,
   lineCliEnvNames: ReadonlySet<string>,
-  masked: ReadonlySet<string>,
-): Set<string> {
+  masked: ReadonlyMap<string, number>,
+  budget: YieldBudget,
+): Promise<Set<string>> {
   const unmaskedPending = (): Set<string> =>
     new Set([...pending.keys()].filter((name) => !masked.has(name)))
   const referenced = new Set<string>()
@@ -546,14 +678,22 @@ function wanted(
   const implicit = new Set<string>()
   let renderedAny = false
   let renderedExcluded: ReadonlySet<string> | null = null
-  const assigned = assignedReach(nodes)
+  const evaluated = new Map<number, ReadonlySet<string>>()
   for (const [position, node] of nodes.entries()) {
-    const reads = envReads(node)
-    if (opaqueReads(node)) return unmaskedPending()
-    if (commandInvocations(node).some(([head]) => head === null)) {
+    await budget.run()
+    if (opaqueReads(node) || commandInvocations(node).some(([head]) => head === null)) {
       return unmaskedPending()
     }
-    const own = position === 0 ? new Set<string>() : ownMasks(node, session)
+    const reads = arithReads(node)
+    if (reads.size > 0) evaluated.set(position, reads)
+  }
+  const assigned = evaluated.size === 0 ? new Map() : await assignedReads(nodes, budget)
+  const followed = new Set<string>()
+  let masks = new Masks(new Map(), { key: null, replaced: new Map(), followed: new Set() }, 0)
+  for (const [position, node] of nodes.entries()) {
+    await budget.run()
+    if (position > 0) masks = await ownMasks(node, session, masks.body, budget)
+    const reads = envReads(node)
     if (reads.whole) {
       renderedAny = true
       const prior: ReadonlySet<string> | null = renderedExcluded
@@ -565,21 +705,29 @@ function wanted(
           ? reads.excluded
           : new Set([...prior].filter((name: string) => reads.excluded.has(name)))
     }
-    const arith = arithReads(node)
-    if (arith.size > 0) {
-      for (const name of arithTargets(session, arith, assigned)) {
-        if (!own.has(name)) referenced.add(name)
-      }
+    for (const name of reads.names) if (!masks.hides(name)) printed.add(name)
+    for (const name of implicitReads(node)) if (!masks.hides(name)) implicit.add(name)
+    for (const name of referencedNames(node)) if (!masks.hides(name)) referenced.add(name)
+    const evaluates = evaluated.get(position)
+    if (evaluates !== undefined) {
+      await followArithmetic(
+        session,
+        evaluates,
+        masks,
+        pending,
+        assigned,
+        followed,
+        referenced,
+        budget,
+      )
     }
-    for (const name of reads.names) if (!own.has(name)) printed.add(name)
-    for (const name of implicitReads(node)) if (!own.has(name)) implicit.add(name)
-    for (const name of referencedNames(node)) if (!own.has(name)) referenced.add(name)
   }
   const out = new Set<string>([...printed, ...implicit, ...lineCliEnvNames])
   for (const [name, ref] of pending) {
     if (ref.eager) out.add(name)
   }
   for (const name of referenced) {
+    await budget.run()
     out.add(name)
     out.add(deref(session, name))
   }
@@ -593,6 +741,42 @@ function wanted(
 }
 
 /**
+ * The session as it stands, for one plan to read.
+ *
+ * A plan takes turns, and what runs at one may write to the session. Read
+ * from a copy, a plan never mixes two states. Its shell is the caller's to
+ * close.
+ */
+export function planningSession(session: SessionState): SessionState {
+  return session.shallowCopy()
+}
+
+/** Whether the session still is as a plan's copy (`planningSession`) has it. */
+export function isCurrent(held: SessionState, session: SessionState): boolean {
+  const tables: [[string, unknown][], [string, unknown][]][] = [
+    [Object.entries(held.functions), Object.entries(session.functions)],
+    [[...held.functionSites], [...session.functionSites]],
+    [Object.entries(held.aliases), Object.entries(session.aliases)],
+    [Object.entries(held.shopts), Object.entries(session.shopts)],
+  ]
+  return (
+    held.vars.shell.sameVars(session.vars.shell) &&
+    tables.every(
+      ([was, now]) =>
+        was.length === now.length &&
+        was.every(([name, value], i) => now[i]?.[0] === name && now[i][1] === value),
+    )
+  )
+}
+
+/** A budget that takes no turn, for a plan nothing may change under. */
+export class AtOnce extends YieldBudget {
+  override run(): undefined {
+    return undefined
+  }
+}
+
+/**
  * The managed names one line is about to read, without fetching.
  *
  * Pure planning, split from `fillEnv` so the executor can consult the
@@ -603,18 +787,20 @@ function wanted(
  * invocation point, after the masking prefix), and a defined body's
  * masks only that body's reads (`ownMasks`).
  */
-export function fillNames(
+export async function fillNames(
   session: SessionState,
   nodes: TSNodeLike[],
   whole: boolean,
   lineCliEnvNames: ReadonlySet<string>,
-): ReadonlySet<string> {
+  budget: YieldBudget,
+): Promise<ReadonlySet<string>> {
   const pending = pendingOf(session)
   if (pending.size === 0) return new Set()
   if (whole) return new Set(pending.keys())
   const first = nodes[0]
-  const masked = first === undefined ? new Set<string>() : maskedNames(first, session)
-  return wanted(session, nodes, pending, lineCliEnvNames, masked)
+  const masked =
+    first === undefined ? new Map<string, number>() : await maskedNames(first, session, budget)
+  return wanted(session, nodes, pending, lineCliEnvNames, masked, budget)
 }
 
 /**

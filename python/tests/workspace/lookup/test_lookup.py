@@ -243,6 +243,28 @@ def test_resolved_runtime_keeps_named_fallback_and_refused_bindings_distinct():
     ) == ExternalTarget(None)
 
 
+def test_a_reader_may_say_how_the_name_is_invoked():
+    # What it says answers for the whole search, the runtime a route
+    # refused included, whoever the caller is.
+    ws = Workspace({"/": RAMVFS()}, machines=[_Sandbox()])
+    session = SessionState(session_id="t")
+    session.functions["gcc"] = "gcc() { :; }"
+    refused = RouteDecision(bindings={"gcc": None})
+    for routing in (None, refused):
+        for as_program, expected in (
+            (True, Consumer.EXTERNAL),
+            (False, Consumer.FUNCTION),
+        ):
+            found = lookup("gcc", session, ws.registry, routing, as_program)
+            assert found is expected
+    token = set_program_invocation(session)
+    try:
+        said = lookup("gcc", session, ws.registry, None, False)
+        assert said is Consumer.FUNCTION
+    finally:
+        reset_caller(token)
+
+
 def test_shell_consumers_resolve_globs():
     assert Consumer.SESSION in SHELL_CONSUMERS
     assert Consumer.NAMESPACE in SHELL_CONSUMERS

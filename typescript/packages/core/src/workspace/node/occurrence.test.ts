@@ -7,6 +7,7 @@ import {
   bodyFrame,
   claimantFor,
   evaluatedFrom,
+  gateFrame,
   type Frame,
   lineFrame,
   occurrenceIn,
@@ -16,6 +17,7 @@ import {
   wholeOccurrence,
 } from './occurrence.ts'
 import { parse } from '../../shell/parse/parse.ts'
+import { SessionState } from '../session/session.ts'
 
 /** Every command node of a parse, in source order, nested ones included. */
 function commands(root: TSNodeLike): TSNodeLike[] {
@@ -239,5 +241,41 @@ describe('occurrence', () => {
     const cat = command(parse('cat /data/secret.txt'), 0)
     expect(occurrenceOf(cat, underFirst).parent).toEqual(underFirst.origin)
     expect(occurrenceOf(cat, underFirst)).not.toEqual(occurrenceOf(cat, underSecond))
+  })
+
+  it('shares one frame between the statements of a body', () => {
+    const session = new SessionState({ sessionId: 's' })
+    const source = 'f() {\ncat /a\ncat /b\n}'
+    session.functions.f = source
+    const line = parse('f')
+    const handed: HandOff = { claimed: [], parent: null, origin: null }
+    const statements = first(parse(source), 'compound_statement').namedChildren
+    const frames = new Map<number | TSNodeLike, Frame>()
+    const read = statements.map((node) => gateFrame(node, line, session, handed, frames))
+    expect(read).toEqual(
+      statements.map((node) => gateFrame(node, line, session, handed, new Map())),
+    )
+    expect(read[1]).toBe(read[0])
+  })
+
+  it('tells two bodies apart when their nodes carry no id', () => {
+    const session = new SessionState({ sessionId: 's' })
+    const line = parse('f; g')
+    const handed: HandOff = { claimed: [], parent: null, origin: null }
+    const frames = new Map<number | TSNodeLike, Frame>()
+    const without = (node: TSNodeLike): TSNodeLike =>
+      new Proxy(node, {
+        get: (target, field) => {
+          if (field === 'id') return undefined
+          if (field === 'parent') return target.parent == null ? null : without(target.parent)
+          return Reflect.get(target, field) as unknown
+        },
+      })
+    const texts = ['f() { cat /a; }', 'g() { cat /b; }'].map((source) => {
+      const [statement] = first(parse(source), 'compound_statement').namedChildren
+      if (statement === undefined) throw new Error('no statement')
+      return gateFrame(without(statement), line, session, handed, frames).text
+    })
+    expect(texts).toEqual(['f() { cat /a; }', 'g() { cat /b; }'])
   })
 })

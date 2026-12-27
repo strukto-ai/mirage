@@ -270,7 +270,8 @@ export interface Judgment {
  * (`TestRead.stated`). `elsewhere` holds the other places the command may
  * stand, where a `cd` before it was skipped or failed. `deferred` says the
  * command stands in a function body, which runs where the function is
- * called, not where the walk reads the definition.
+ * called, not where the walk reads the definition. `asProgram` says how the
+ * line of `session` runs, as a caller settled it; absent, the search asks.
  */
 export interface Walked {
   readonly words: readonly Word[]
@@ -285,6 +286,7 @@ export interface Walked {
   readonly open?: boolean
   readonly pipeline?: PipelineWalk | undefined
   readonly deferred?: boolean
+  readonly asProgram?: boolean | undefined
 }
 
 /**
@@ -574,6 +576,7 @@ async function* judgeWords(
     lost = false,
     stdin = null,
     open = false,
+    asProgram,
   } = item
   const placed = !lost && (item.elsewhere ?? []).length === 0 && item.deferred !== true
   const wholeLine = takesWholeLine(mode)
@@ -604,6 +607,7 @@ async function* judgeWords(
     registry,
     words.slice(1).map(wordLiteral),
     namespace,
+    asProgram,
   )
   const readWords = [...words.slice(1), ...redirectWords]
   const kinds = [
@@ -626,11 +630,14 @@ async function* judgeWords(
     mode === JudgmentMode.EXPLAIN || mode === JudgmentMode.EXPLAIN_WHOLE_LINE,
     mode === JudgmentMode.PREPASS,
     occurrence.source,
+    false,
+    undefined,
+    asProgram,
   )
   // After a lost cd, a relative path names no file the pass can place.
   // Mirage's shell judges a trap's action when it fires.
   const inners =
-    runsFunction(name, session, registry) || (name === 'trap' && !wholeLine)
+    runsFunction(name, session, registry, asProgram) || (name === 'trap' && !wholeLine)
       ? []
       : lost && !name.startsWith('/')
         ? innerLines(name, words.slice(1))
@@ -640,6 +647,7 @@ async function* judgeWords(
             registry,
             namespace === null ? null : namespace.sessionLinks(session),
             open,
+            asProgram,
           )
   const coded =
     wholeLine && (await registry.policies.wantsFor('preCommand', session.sessionId, true))
@@ -714,7 +722,13 @@ async function* judgeWords(
         reparse,
         lineFrame(inner.line, occurrence),
         mode,
-        { stated: literal && !inner.open, lost, open: inner.open, pipeline },
+        {
+          stated: literal && !inner.open,
+          lost,
+          open: inner.open,
+          pipeline,
+          asProgram: innerSession === session ? asProgram : undefined,
+        },
       )) {
         yield placed ? one : { ...one, placed: false }
       }
@@ -735,6 +749,7 @@ async function* judgeWords(
           lost: moved,
           open: inner.open,
           pipeline,
+          asProgram: place === session ? asProgram : undefined,
         },
         mode,
         registry,
@@ -1869,15 +1884,18 @@ function definesFunction(node: TSNodeLike): boolean {
  */
 function soleLiteralCommand(
   node: TSNodeLike,
+  line: TSNodeLike,
   session: SessionState,
-  frame: Frame,
+  handed: HandOff,
+  frames: Map<number | TSNodeLike, Frame>,
   reparse: (line: string) => TSNodeLike,
 ): Walked | null {
+  if (definesFunction(node)) return null
+  const frame = gateFrame(node, line, session, handed, frames)
   const items = [...walkedLine(node, session, reparse, frame)]
   const item = items[0]
   if (items.length !== 1 || item === undefined) return null
   if ([...item.words, ...item.redirects].some((word) => word.text === null)) return null
-  if (definesFunction(node)) return null
   if (referencedNames(node).size > 0 || opaqueReads(node)) return null
   return item
 }
@@ -1958,27 +1976,31 @@ export async function unrefusedNodes(
   // for the gate.
   handed: HandOff,
   reparse: (line: string) => TSNodeLike,
+  budget: YieldBudget,
+  // How the line runs, as its plan read it. Asked again here, a browser could
+  // answer for another session's line.
+  asProgram: boolean,
   signal?: AbortSignal,
 ): Promise<TSNodeLike[]> {
   const out: TSNodeLike[] = []
+  const frames = new Map<number | TSNodeLike, Frame>()
   for (const [position, node] of nodes.entries()) {
+    await budget.run()
     // Each node is read in the frame of its own tree: the line's, or
     // the one a stored body was parsed from, which is the frame its gate
     // will read it in. An alias expansion is parsed here with a rest
     // word no reader can spell (`lineNodes`), so it is never one literal
     // command and its frame goes unread; its gate reads it under the
     // word that invoked it.
-    const item = soleLiteralCommand(
-      node,
-      session,
-      gateFrame(node, nodes[0] ?? node, session, handed),
-      reparse,
-    )
+    const item = soleLiteralCommand(node, nodes[0] ?? node, session, handed, frames, reparse)
     if (item === null) {
       out.push(node)
       continue
     }
-    if (await commandRefused(item, registry, namespace, handed, reparse, signal, position === 0)) {
+    const judged = { ...item, asProgram: item.session === session ? asProgram : undefined }
+    if (
+      await commandRefused(judged, registry, namespace, handed, reparse, signal, position === 0)
+    ) {
       if (position === 0) return []
       continue
     }
@@ -2909,16 +2931,24 @@ async function* judgeLine(
     lost = false,
     open = false,
     pipeline = pipelineWalk(takesWholeLine(mode)),
+    asProgram,
   }: {
     stated?: boolean
     lost?: boolean
     open?: boolean
     pipeline?: PipelineWalk | undefined
+    asProgram?: boolean | undefined
   } = {},
 ): AsyncGenerator<Judged> {
   const judged = (item: Walked, place: SessionState): AsyncGenerator<Judged> =>
     judgeWords(
-      { ...item, session: place, stated: stated && item.stated !== false, open },
+      {
+        ...item,
+        session: place,
+        stated: stated && item.stated !== false,
+        open,
+        asProgram: place === session ? asProgram : undefined,
+      },
       mode,
       registry,
       namespace,

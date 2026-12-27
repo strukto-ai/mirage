@@ -41,6 +41,7 @@ import {
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { concat } from '../../utils/bytes.ts'
 import { activeLost, activeRecords, freshRecorder } from '../../observe/context.ts'
 import type { Observer } from '../../observe/observer.ts'
@@ -57,6 +58,7 @@ import {
   setDecisionSink,
   setCurrentSession,
   getCurrentEvaluation,
+  isProgramInvocation,
   setCurrentEvaluation,
   syntaxHead,
   voiceName,
@@ -130,8 +132,20 @@ import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
-import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes } from './fill.ts'
+import {
+  AtOnce,
+  type CliReads,
+  cliReads,
+  fillEnv,
+  fillNames,
+  guestBound,
+  isCurrent,
+  lineNodes,
+  planningSession,
+  stillRun,
+} from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
+import { getLogger } from '../../utils/log.ts'
 import { claimantFor, evaluatedFrom } from '../node/occurrence.ts'
 import { runWholeLine } from './line.ts'
 import type { WorkspaceMeta } from './meta.ts'
@@ -143,6 +157,8 @@ import { encodeText, utf8Locale } from '../../shell/bytes.ts'
 import { runWithSystemClock } from '../../utils/clock.ts'
 import { envExhausted, runWithEnvLimit } from '../session/budget.ts'
 import { deciding, envIsReadonly, seedParent, seedShell, visibleEnv } from '../session/state.ts'
+
+const logger = getLogger('mirage.workspace.workspace.execute')
 
 /**
  * Everything `executeLine` needs from the workspace, passed explicitly
@@ -1268,28 +1284,44 @@ async function runPreparedLine(
               topLevel,
               history,
             )
-          // The root program reaches each command of a line recorded a
-          // command at a time through the caller.
-          const answered = await setCurrentEvaluation(
-            context,
-            () =>
-              history === null ? parsed() : bindCaller({ ...currentCaller(), history }, parsed),
-            env.sessions,
-          )
           // A path that answered before recording how the line ended (a
-          // refused or failed preflight) ends it here, as Python's finally
-          // ends every line; one already ended is left as it is.
-          if (recorded) {
-            const io = new IOResult({
-              stdout: answered.stdout,
-              stderr: answered.stderr,
-              exitCode: answered.exitCode,
-            })
+          // refused or failed preflight), or was stopped there, ends it here,
+          // as Python's finally ends every line; one already ended is left as
+          // it is.
+          const end = async (io: IOResult): Promise<void> => {
+            if (!recorded) return
             await runCancellable(
               endRecord(env, io, history, effectiveSession, targetSession.sessionId, options),
               lineSignal,
             )
           }
+          let answered: ExecuteResult
+          try {
+            // The root program reaches each command of a line recorded a
+            // command at a time through the caller.
+            answered = await setCurrentEvaluation(
+              context,
+              () =>
+                history === null ? parsed() : bindCaller({ ...currentCaller(), history }, parsed),
+              env.sessions,
+            )
+          } catch (err) {
+            if (recorded && hasAborted(lineSignal)) {
+              const stopped = new IOResult(failureResult(makeAbortError(lineSignal), command))
+              // The store's own error is left out: it can quote a signed address.
+              await end(stopped).catch(() => {
+                logger.debug?.('the end of a stopped line was not recorded')
+              })
+            }
+            throw err
+          }
+          await end(
+            new IOResult({
+              stdout: answered.stdout,
+              stderr: answered.stderr,
+              exitCode: answered.exitCode,
+            }),
+          )
           return answered
         } finally {
           effectiveSession.aliasExpansion = previousAliasExpansion
@@ -1333,18 +1365,28 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
+ * What one plan of a line found: the nodes it read, the installed CLIs they run,
+ * by name, and the managed names to fetch. Mirrors Python's `_Plan`.
+ */
+interface Plan {
+  readonly nodes: TSNodeLike[]
+  readonly installs: CliReads['installs']
+  readonly names: ReadonlySet<string>
+}
+
+/**
  * Filled only after the applicable line-tier admission (a refused
  * line must never reach a secret store) and before expansion or the
  * runtime's env snapshot reads the vars. The prejudge pass leaves
  * single-command lines to the per-command gate, so the tree branch
- * asks the same text-tier question itself (`probeText`), over the
- * same walked set the names came from: a node already denied on its
- * literal words never reaches a source, and a rule that asks is
- * answered before the fetch, with the approval left for the gate to
- * spend. A deny only the value gate can see still follows the fetch,
- * because expansion is what consumes the values. A SecretsError
- * folds like any failed line: the line exits 1 and never runs.
- * Mirrors Python's `_fill_managed`.
+ * asks the same text-tier question itself, over the same walked set
+ * the names came from: a node already denied on its literal words
+ * never reaches a source, and a rule that asks is answered before the
+ * fetch, with the approval left for the gate to spend. A deny only
+ * the value gate can see still follows the fetch, because expansion
+ * is what consumes the values. A SecretsError folds like any failed
+ * line: the line exits 1 and never runs. Mirrors Python's
+ * `_fill_managed`.
  */
 async function fillManaged(
   env: ExecuteEnv,
@@ -1354,57 +1396,91 @@ async function fillManaged(
   handed: HandOff,
   reparse: (line: string) => TSNodeLike,
   killed: AbortSignal | undefined,
-  nodes: TSNodeLike[],
-  whole: boolean,
-  lineCliEnvNames: ReadonlySet<string>,
-  probeText: boolean,
+  rootNode: TSNodeLike,
+  wholeLine: boolean,
 ): Promise<ExecuteResult | null> {
-  try {
-    let planNodes = nodes
-    let planWhole = whole
-    let planCli = lineCliEnvNames
-    let names = fillNames(effectiveSession, planNodes, planWhole, planCli)
-    if (names.size > 0 && probeText) {
-      const served = await unrefusedNodes(
-        nodes,
-        effectiveSession,
-        env.registry,
-        env.namespace,
-        handed,
-        reparse,
-        killed,
-      )
-      if (served.length !== nodes.length) {
-        planNodes = served
-        planWhole = guestBound(served, decision)
-        planCli = cliEnvNames(served, effectiveSession, env.registry)
-        names =
-          served.length === 0
-            ? new Set<string>()
-            : fillNames(effectiveSession, planNodes, planWhole, planCli)
+  const budget = new YieldBudget(killed)
+  const asProgram = isProgramInvocation(effectiveSession)
+  // Plan for `given`, or for all that the line walks to. The walk carries stored
+  // function bodies and alias expansions too, so a body invoked by bare name
+  // still fills what it reads. A whole-line program may read any name, so it is
+  // not walked.
+  const plan = async (given?: TSNodeLike[], turns = budget): Promise<Plan> => {
+    const session = planningSession(effectiveSession)
+    const tools = env.registry.tools.revision
+    try {
+      if (wholeLine) {
+        const names = await fillNames(session, [rootNode], true, new Set(), turns)
+        return { nodes: [rootNode], installs: new Map(), names }
       }
+      const nodes = given ?? (await lineNodes(rootNode, session, turns))
+      const guest = await guestBound(nodes, decision, turns)
+      const clis = await cliReads(nodes, session, env.registry, asProgram, turns)
+      const names = await fillNames(session, nodes, guest, clis.names, turns)
+      const current = tools === env.registry.tools.revision && isCurrent(session, effectiveSession)
+      // The host changed what the plan read, at one of its turns. The new plan takes
+      // none, but its awaits let the host's microtasks run, so it is checked too.
+      if (!current) return await plan(given, new AtOnce())
+      return { nodes, installs: clis.installs, names }
+    } finally {
+      session.vars.shell.close()
     }
-    // A fetched value can name another managed variable (the
-    // arithmetic chase recurses through values), and what a value
-    // spells is unknowable before its fetch, so the plan reruns
-    // over the same admitted nodes until it reaches nothing new.
-    // fillNames returns pending names only, so every pass fetches
-    // names the last one could not see and the loop settles.
-    while (names.size > 0) {
-      // Built here, not above the plan: the declarations are read
-      // only once an admitted node actually wants a value, so a line
-      // the per-command gate refuses never reaches a bootstrap
-      // source either. An unknown source name already fails at
-      // construction; what is left for this to discover is an
-      // unreadable dotenv or a config the source refuses, which is
-      // the same treatment an unreachable store gets. Memoized, so
-      // the loop's later passes cost one await.
-      const sources = await abortable(env.secretSources(), killed)
-      await fillEnv(effectiveSession, names, sources, killed)
-      names = fillNames(effectiveSession, planNodes, planWhole, planCli)
+  }
+  try {
+    let planned = await plan()
+    // A fetch starts only right after a policy pass that refused no node of the
+    // plan. A new plan follows either way, of the whole line: the host can replace
+    // a CLI or a function while the pass or the fetch waits, and a fetched value can
+    // name another managed variable (the arithmetic chase recurses through values).
+    // After a refusal it is of the nodes left: a question that nobody answered would
+    // be asked again. A replaced CLI is judged again, but not twice in a row: a host
+    // that replaces one in every pass would hold the line forever. So each second
+    // pass drops a node or fetches a pending name, and the loop ends.
+    let refused = false
+    let replaced = false
+    while (planned.names.size > 0) {
+      const { nodes, installs, names } = planned
+      const served = wholeLine
+        ? nodes
+        : await unrefusedNodes(
+            nodes,
+            effectiveSession,
+            env.registry,
+            env.namespace,
+            handed,
+            reparse,
+            budget,
+            asProgram,
+            killed,
+          )
+      if (served.length === 0) return null
+      const held = stillRun(installs, effectiveSession, env.registry, asProgram)
+      if (served.length < nodes.length) {
+        refused = true
+      } else if (held || replaced) {
+        // Built here, not above the plan: the declarations are read
+        // only once an admitted node actually wants a value, so a line
+        // the per-command gate refuses never reaches a bootstrap
+        // source either. An unknown source name already fails at
+        // construction; what is left for this to discover is an
+        // unreadable dotenv or a config the source refuses, which is
+        // the same treatment an unreachable store gets. Memoized, so
+        // the loop's later passes cost one await.
+        // Both run under the workspace's network, as the line does. The
+        // plan's own turns do not: in a browser a rule in force there
+        // would hold for every other workspace's requests too.
+        await runWithNetwork(env.registry.network, async () => {
+          const sources = await abortable(env.secretSources(), killed)
+          await fillEnv(effectiveSession, names, sources, killed)
+        })
+      }
+      replaced = !held
+      planned = await plan(refused ? served : undefined)
     }
     return null
   } catch (err) {
+    // What stopped a killed line's plan is its caller's reason, no failure.
+    if (hasAborted(killed)) throw makeAbortError(killed)
     if (isControlFlowError(err)) throw err
     const failed = failureResult(err)
     recordStatus(targetSession, failed.exitCode)
@@ -1431,12 +1507,7 @@ async function runOnLineRuntime(
   deadline: { seconds: number; start: number } | null,
   reparse: (line: string) => TSNodeLike,
   inLine: <T>(fn: () => Promise<T>) => Promise<T>,
-  fill: (
-    nodes: TSNodeLike[],
-    whole: boolean,
-    lineCliEnvNames: ReadonlySet<string>,
-    probeText: boolean,
-  ) => Promise<ExecuteResult | null>,
+  fill: (wholeLine: boolean) => Promise<ExecuteResult | null>,
   hold: (decision: PolicyDecision | null) => void,
 ): Promise<ExecuteResult> {
   const effectiveSession = context.session
@@ -1481,12 +1552,8 @@ async function runOnLineRuntime(
     return new ExecuteResult(new Uint8Array(), refused.stderr, refused.exitCode, refused.decision)
   }
   if (env.sessions.hasManagedEnv) {
-    // A whole-line program may read any name, so the walk is not
-    // consulted, and admitLine above already ran the real gate. A
-    // store answers under the workspace's network, as the line does.
-    const filled = await runWithNetwork(env.registry.network, () =>
-      fill([rootNode], true, new Set(), false),
-    )
+    // admitLine above already ran the real gate.
+    const filled = await fill(true)
     if (filled !== null) return filled
   }
   const route = (await env.registry.policies.wantsFor('postExecute', effectiveSession.sessionId))
@@ -1645,12 +1712,7 @@ async function runParsedLine(
   // both admission passes below can put one.
   const killed = mergeSignals(deps.signal, context.frame.abortSignal)
   const lineRuntime = wholeLineRuntime(decision.bindings)
-  const fill = (
-    nodes: TSNodeLike[],
-    whole: boolean,
-    lineCliEnvNames: ReadonlySet<string>,
-    probeText: boolean,
-  ): Promise<ExecuteResult | null> =>
+  const fill = (wholeLine: boolean): Promise<ExecuteResult | null> =>
     fillManaged(
       env,
       targetSession,
@@ -1659,10 +1721,8 @@ async function runParsedLine(
       handed,
       reparse,
       killed,
-      nodes,
-      whole,
-      lineCliEnvNames,
-      probeText,
+      rootNode,
+      wholeLine,
     )
   const statusBefore = snapshotStatus(targetSession)
   let held = false
@@ -1733,18 +1793,7 @@ async function runParsedLine(
       )
     }
     if (env.sessions.hasManagedEnv) {
-      // The walked set carries stored function bodies and alias
-      // expansions too, so a body invoked by bare name still fills what
-      // it reads.
-      const nodes = lineNodes(rootNode, effectiveSession)
-      const filled = await runWithNetwork(env.registry.network, () =>
-        fill(
-          nodes,
-          guestBound(nodes, decision),
-          cliEnvNames(nodes, effectiveSession, env.registry),
-          true,
-        ),
-      )
+      const filled = await fill(false)
       if (filled !== null) return filled
     }
     // bash warns of a heredoc as it reads it, before the line's commands

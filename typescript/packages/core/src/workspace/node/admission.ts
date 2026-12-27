@@ -282,12 +282,13 @@ export async function classifiedWords(
   registry: MountRegistry,
   literal: readonly boolean[] = [],
   namespace: Namespace | null = null,
+  asProgram?: boolean,
 ): Promise<(string | PathSpec)[]> {
   const spelled = [
     name,
     ...args.map((arg, at) => (literal[at] === true ? globWalk.markGlobs(arg) : arg)),
   ]
-  const [wordKinds, wordBases] = wordHints(spelled, session, registry, namespace)
+  const [wordKinds, wordBases] = wordHints(spelled, session, registry, namespace, asProgram)
   const classified = await classifyParts(spelled, registry, session.cwd, wordKinds, wordBases)
   return classified.map((item) => globWalk.literalWord(item))
 }
@@ -532,14 +533,18 @@ export async function gate(
   // run reads, the paths and words its line names, and no policy is asked.
   unwatched = false,
   flatSpec?: CommandSpec | null,
+  // How the session's line runs (`isProgramInvocation`), from a pass that
+  // settled it before it waited; the search asks when absent. What a rule
+  // reads follows it. `CommandContext.write` does not.
+  asProgram?: boolean,
 ): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]> {
-  const tool = intrinsic || isTool(name, session, registry)
+  const tool = intrinsic || isTool(name, session, registry, asProgram)
   const env = envSnapshot(session)
   const access = sessionAccess(session)
   const selected =
     flatSpec === undefined &&
     isSearchCommand(name) &&
-    lookup(name, session, registry) === Consumer.MOUNT
+    lookup(name, session, registry, undefined, asProgram) === Consumer.MOUNT
       ? specForCommand(
           name,
           registry,
@@ -623,7 +628,7 @@ export async function gate(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )
     const classified = (
-      await classifiedWords(named, args, session, registry, literal, namespace)
+      await classifiedWords(named, args, session, registry, literal, namespace, asProgram)
     ).slice(1)
     const own = readLine(
       registry,
@@ -1005,11 +1010,12 @@ function wordHints(
   session: SessionState,
   registry: MountRegistry,
   namespace: Namespace | null,
+  asProgram?: boolean,
 ): [(ValueType | null)[] | null, (string | null)[] | null] {
   const consumed = registry.matchCommandPrefix([...line])
   const joined = line.slice(0, consumed).join(' ')
   if (TEST_NAMES.has(joined)) return [fileOperands(joined, line.slice(1)), null]
-  const consumer = lookup(joined, session, registry)
+  const consumer = lookup(joined, session, registry, undefined, asProgram)
   // A mount command's spec is read, and so is a native capture's and an
   // interpreter's: `python3 steal.py` runs on the runtime's own disk or
   // a host process, where no dispatcher follows the read, so the script

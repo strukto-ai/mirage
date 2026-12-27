@@ -133,7 +133,10 @@ def shell_program(
 
 
 def is_tool(
-    name: str, session: SessionState, registry: "MountRegistry"
+    name: str,
+    session: SessionState,
+    registry: "MountRegistry",
+    as_program: bool | None = None,
 ) -> bool:
     """Whether a command word is a tool a tree's root decision governs.
 
@@ -149,10 +152,14 @@ def is_tool(
         name (str): expanded command name.
         session (SessionState): the shell session running the line.
         registry (MountRegistry): mount registry (command registration).
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     if "/" in name:
         return False
-    return lookup(name, session, registry) is not Consumer.FUNCTION
+    return (
+        lookup(name, session, registry, as_program=as_program)
+        is not Consumer.FUNCTION
+    )
 
 
 def runs_programs(
@@ -232,6 +239,7 @@ def runtime_refused(
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None = None,
+    as_program: bool | None = None,
 ) -> bool:
     """Whether routing explicitly refused the external runtime for ``name``."""
     if routing is None:
@@ -241,7 +249,8 @@ def runtime_refused(
     return (
         key in bindings
         and bindings[key] is None
-        and lookup(name, session, registry) is Consumer.EXTERNAL
+        and lookup(name, session, registry, as_program=as_program)
+        is Consumer.EXTERNAL
     )
 
 
@@ -482,6 +491,7 @@ def _layers(
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None = None,
+    as_program: bool | None = None,
 ) -> Iterator[CommandTarget]:
     """Yield every layer holding the name, most-preferred first.
 
@@ -498,6 +508,8 @@ def _layers(
         registry (MountRegistry): mount registry (command registration).
         routing (RouteDecision | None): the line's placement; None
             outside a line, where the static bindings answer.
+        as_program (bool | None): whether the name is invoked as a
+            program; None reads the caller.
     """
     found = False
     bindings: Mapping[str, RuntimeIdentity | None] = (
@@ -505,7 +517,7 @@ def _layers(
     )
     bound = bindings.get(name)
     native = _is_native(bound, name)
-    refused = runtime_refused(name, session, registry, routing)
+    refused = runtime_refused(name, session, registry, routing, as_program)
     install = registry.tools.get(name)
     if registry.tools.invoked_name == name:
         if install is not None:
@@ -517,7 +529,8 @@ def _layers(
         else None
     )
     # A program invocation considers a function only after all program layers.
-    as_program = body is not None and is_program_invocation(session)
+    if as_program is None:
+        as_program = body is not None and is_program_invocation(session)
     if body is not None and not as_program and name not in SHELL_ONLY_BUILTINS:
         found = True
         yield FunctionTarget(body, session.function_site(name, body))
@@ -564,8 +577,12 @@ def _first_target(
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None,
+    as_program: bool | None = None,
 ) -> CommandTarget:
-    return next(_layers(name, session, registry, routing), Consumer.UNKNOWN)
+    return next(
+        _layers(name, session, registry, routing, as_program),
+        Consumer.UNKNOWN,
+    )
 
 
 def lookup(
@@ -573,6 +590,7 @@ def lookup(
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None = None,
+    as_program: bool | None = None,
 ) -> Consumer:
     """Route a command name to the layer that consumes it.
 
@@ -610,8 +628,14 @@ def lookup(
         name (str): expanded command name.
         session (SessionState): shell session (function table).
         registry (MountRegistry): mount registry (command registration).
+        routing (RouteDecision | None): the line's placement; None
+            outside a line, where the static bindings answer.
+        as_program (bool | None): whether the name is invoked as a
+            program; None reads the caller.
     """
-    return target_consumer(_first_target(name, session, registry, routing))
+    return target_consumer(
+        _first_target(name, session, registry, routing, as_program)
+    )
 
 
 def lookup_all(

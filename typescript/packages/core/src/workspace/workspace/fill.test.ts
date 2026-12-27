@@ -11,14 +11,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
 import type { Context } from '../../commands/config.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../commands/spec/types.ts'
+import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
 import { networkBound, type NetworkRule } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
+import { EVENT_COMMAND, EVENT_RESULT } from '../../observe/log_entry.ts'
 import type { AskHandler } from '../../policy/decisions.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -34,12 +37,24 @@ import { registerSecrets } from '../../secrets/registry.ts'
 import type { ResolvedSecret } from '../../secrets/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { VarAttr } from '../../shell/variable.ts'
+import { makeVar, VarAttr } from '../../shell/variable.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { toStateDict } from '../snapshot/state.ts'
-import { guestBound } from './fill.ts'
+import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
+import { unrefusedNodes } from '../node/explain.ts'
+import { SessionState } from '../session/session.ts'
+import { captureLogs } from '../../test-utils.ts'
+import {
+  AtOnce,
+  fillNames,
+  guestBound,
+  lineNodes,
+  planningSession as sessionToPlan,
+} from './fill.ts'
 import { Workspace } from './workspace.ts'
+
+vi.setConfig({ testTimeout: 30_000 })
 
 const FakeConfig = z.strictObject({})
 type FakeConfig = z.infer<typeof FakeConfig>
@@ -152,7 +167,7 @@ const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }
 
-function probeCli(): CLI {
+function probeCli(configModel?: typeof FakeConfig): CLI {
   return new CLI({
     spec: new CommandSpec({
       name: 'probe',
@@ -162,6 +177,7 @@ function probeCli(): CLI {
       ],
     }),
     handlers: { '': new CLIHandler({ fn: printToken }) },
+    ...(configModel === undefined ? {} : { configModel }),
   })
 }
 
@@ -215,6 +231,45 @@ describe('fillEnv through execute', () => {
       expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
       expect(bound).toEqual([ws.registry.network])
       expect(bound[0]).not.toBeNull()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The session store is the host's own, which the workspace's lines may have
+  // no way to reach.
+  it("saves the question a managed line asks outside the workspace's network", async () => {
+    registerSecrets('fake-saved', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+    const store = new RAMNamespaceStore()
+    const casSet = store.casSet.bind(store)
+    const bound: (NetworkRule | null)[] = []
+    vi.spyOn(store, 'casSet').mockImplementation((...args) => {
+      bound.push(networkBound())
+      return casSet(...args)
+    })
+    const asked: (NetworkRule | null)[][] = []
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        env: { TOKEN: { from: 'fake-saved', ref: 'r' } },
+        network: false,
+        sessionStore: store,
+        profiles: {
+          p: SessionProfile({ commands: { printenv: { decision: 'ask', reason: 'why' } } }),
+        },
+        profile: 'p',
+        onAsk: (record) => {
+          asked.push([...bound])
+          return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+        },
+      },
+    )
+    try {
+      await ws.shell('true')
+      bound.length = 0
+      expect(stdoutStr(await ws.shell('printenv TOKEN'))).toBe('t0\n')
+      expect(asked).toEqual([[null]])
     } finally {
       await ws.close()
     }
@@ -1272,15 +1327,18 @@ describe('fillEnv through execute', () => {
     // sees the value. Seeded directly: the prejudge pass refuses
     // defining such a body under the same policy, while a stored
     // function can predate it (per-session profiles).
-    const { calls, fetch } = countingSource({ TOKEN: 't0' })
+    const { calls, fetch } = countingSource({ TOKEN: 't0', OTHER: 'o0' })
     registerSecrets('fake-body-mixed', FakeConfig, fetch)
     const ws = makeWs(
-      { TOKEN: { from: 'fake-body-mixed', ref: 'r' } },
+      {
+        TOKEN: { from: 'fake-body-mixed', ref: 'r' },
+        OTHER: { from: 'fake-body-mixed', ref: 'other' },
+      },
       ruled('deny', 'printenv', 'printenv is off'),
     )
     try {
       const session = ws.getSession(ws.defaultSessionId)
-      session.functions.f = 'f() { printenv TOKEN; echo "e:$TOKEN"; }'
+      session.functions.f = 'f() { printenv OTHER; echo "e:$TOKEN"; }'
       const io = await ws.shell('f')
       expect(stdoutStr(io)).toBe('e:t0\n')
       expect(io.decision?.reason).toContain('printenv is off')
@@ -1348,6 +1406,32 @@ describe('fillEnv through execute', () => {
       const io = await ws.shell('f')
       expect(stdoutStr(io)).toBe('t0\n')
       expect(calls).toEqual(['ask', 'r'])
+      expect(ws.decisions.pending()).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The statements of a body share the frame they are read in, and the
+  // definition ahead of them, a place of its own, has no part in it.
+  it('a body asks once for each command past a definition', async () => {
+    const { calls, fetch } = countingSource({ TOKEN: 't0' })
+    registerSecrets('fake-past-definition', FakeConfig, fetch)
+    const approve: AskHandler = (record: Decision) => {
+      calls.push('ask')
+      return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+    }
+    const ws = makeWs(
+      { TOKEN: { from: 'fake-past-definition', ref: 'r' } },
+      ruled('ask', 'printenv', 'printenv needs sign-off'),
+      approve,
+    )
+    try {
+      await ws.shell('f() { g() { printenv TOKEN; } > /o; printenv TOKEN; printenv TOKEN; }')
+      calls.length = 0
+      const io = await ws.shell('f')
+      expect(stdoutStr(io)).toBe('t0\nt0\n')
+      expect(calls).toEqual(['ask', 'ask', 'r'])
       expect(ws.decisions.pending()).toEqual([])
     } finally {
       await ws.close()
@@ -1733,6 +1817,22 @@ describe('fillEnv through execute', () => {
     }
   })
 
+  it('fetches for the CLI a program line runs, not a function of its name', async () => {
+    const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
+    registerSecrets('fake-program', FakeConfig, fetch)
+    const ws = makeWs({ CLI_ROOT: { from: 'fake-program', ref: 'root' } })
+    try {
+      ws.registerCli('probe', probeCli())
+      await ws.shell('probe() { echo function; }')
+      expect(stdoutStr(await ws.shell('probe'))).toBe('function\n')
+      expect(calls).toEqual([])
+      expect(stdoutStr(await ws.shell('nice probe'))).toBe('r0\n')
+      expect(calls).toEqual(['root'])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a runtime line keeps its fetch past an inner refusal', async () => {
     // The pass leaves `env` to the gate where `nice` runs it, which refuses it
     // there, so the line's own command keeps its fetch.
@@ -1941,18 +2041,20 @@ describe('fillEnv through execute', () => {
 })
 
 describe('guestBound', () => {
-  it('a non-workspace binding on a line word counts; the workspace does not', () => {
+  it('a non-workspace binding on a line word counts; the workspace does not', async () => {
     const node = parse('python3 -c "print()"') as unknown as TSNodeLike
     const guest = { name: 'monty' } as unknown as Runtime
     const decided = (bindings: Record<string, Runtime | null>): RouteDecision<Runtime> => ({
       bindings,
       fallback: null,
     })
-    expect(guestBound([node], decided({ python3: guest }))).toBe(true)
-    expect(guestBound([node], decided({ python3: new WorkspaceRuntime() }))).toBe(false)
-    expect(guestBound([node], decided({ other: guest }))).toBe(false)
-    expect(guestBound([node], decided({ '@line': guest }))).toBe(true)
-    expect(guestBound([node], decided({ python3: null }))).toBe(false)
+    expect(await guestBound([node], decided({ python3: guest }), new YieldBudget())).toBe(true)
+    expect(
+      await guestBound([node], decided({ python3: new WorkspaceRuntime() }), new YieldBudget()),
+    ).toBe(false)
+    expect(await guestBound([node], decided({ other: guest }), new YieldBudget())).toBe(false)
+    expect(await guestBound([node], decided({ '@line': guest }), new YieldBudget())).toBe(true)
+    expect(await guestBound([node], decided({ python3: null }), new YieldBudget())).toBe(false)
   })
 })
 
@@ -2264,3 +2366,1118 @@ describe('a managed fetch under the invocation signal', () => {
     }
   })
 })
+
+/** A budget that counts the turns planning asks it for. */
+class CountingBudget extends YieldBudget {
+  asked = 0
+
+  override run(): Promise<void> | undefined {
+    this.asked += 1
+    return super.run()
+  }
+}
+
+/** A session with one unfetched managed name and stored functions. */
+function planningSession(bodies: Record<string, string>, size = 0): SessionState {
+  const session = new SessionState({ sessionId: 's' })
+  for (const key of ['TOKEN', ...Array.from({ length: size }, (_, at) => `P${String(at)}`)]) {
+    session.vars.set(key, {
+      ...makeVar(),
+      managed: { source: 'fake', ref: 'r', key, eager: false },
+    })
+  }
+  for (const [name, body] of Object.entries(bodies)) {
+    session.functions[name] = `${name}() {\n${body}}`
+  }
+  return session
+}
+
+async function plan(
+  session: SessionState,
+  line: string,
+  budget = new YieldBudget(),
+  read = (nodes: TSNodeLike[]): TSNodeLike[] => nodes,
+): Promise<ReadonlySet<string>> {
+  const nodes = await lineNodes(parse(line), session, budget)
+  return fillNames(session, read(nodes), false, new Set(), budget)
+}
+
+const repeat = (count: number, line: (at: number) => string): string =>
+  Array.from({ length: count }, (_, at) => line(at)).join('')
+
+/** Assignments that lead `x{length}` back to `x0`. */
+const chain = (length: number): string =>
+  `x0=1\n${repeat(length, (at) => `x${String(at + 1)}=x${String(at)}\n`)}`
+
+/** Assignments that lead each `x` to its own managed name and the next. */
+const managedChain = (length: number): string =>
+  repeat(length, (at) => `x${String(at)}=P${String(at)}+x${String(at + 1)}\n`)
+
+const LONG_BODIES: Record<string, (size: number) => Record<string, string>> = {
+  assignments: (n) => ({ big: 'x=1\n'.repeat(n) }),
+  'assignments after a command': (n) => ({ big: `cat /dev/null\n${'x=1\n'.repeat(n)}` }),
+  'values and reads of one name': (n) => ({
+    big: repeat(n, (at) => `x=${String(at)}\n`) + ': $((x))\n'.repeat(n),
+  }),
+  'reads of a chain': (n) => ({ big: chain(n) + `: $((x${String(n)}))\n`.repeat(n) }),
+  'masked reads of a chain': (n) => ({
+    big: chain(n) + `{ y=1; : $((x${String(n)})); }\n`.repeat(n),
+  }),
+  'one read of a chain through many managed names': (n) => ({
+    big: managedChain(n) + ': $((x0))\n',
+  }),
+  'many reads of a chain to one managed name': (n) => ({
+    big:
+      'x0=TOKEN\n' +
+      repeat(n, (at) => `x${String(at + 1)}=x${String(at)}\n`) +
+      repeat(n, (at) => `: $((x${String(at)}))\n`),
+  }),
+  'one read of every name that leads to a managed one': (n) => ({
+    big:
+      managedChain(n) +
+      `: $((${Array.from({ length: n }, (_, at) => `x${String(at)}`).join(' + ')}))\n`,
+  }),
+  'a read of each name that leads to a managed one': (n) => ({
+    big: managedChain(n) + repeat(n, (at) => `: $((x${String(n - 1 - at)}))\n`),
+  }),
+  'values that each read the last, after their mask': (n) => ({
+    big: 'TOKEN=1\nx0=$((TOKEN))\n' + repeat(n, (at) => `x${String(at + 1)}=$((x${String(at)}))\n`),
+  }),
+  'functions reading a chain': (n) => ({
+    big: chain(n) + repeat(n, (at) => `f${String(at)}\n`),
+    ...Object.fromEntries(
+      Array.from({ length: n }, (_, at) => [`f${String(at)}`, `: $((x${String(n)}))\n`]),
+    ),
+  }),
+}
+
+/**
+ * A stored statement seen through `fields`, which answers what a test
+ * changes of it and, as `parent`, of the nodes it stands in.
+ */
+function seen(
+  node: TSNodeLike,
+  fields: (node: TSNodeLike, field: string | symbol) => unknown,
+): TSNodeLike {
+  return new Proxy(node, {
+    get: (target, field) => {
+      if (field === 'parent') {
+        return target.parent == null ? null : seen(target.parent, fields)
+      }
+      const value = fields(target, field)
+      return typeof value === 'function' ? (value.bind(target) as unknown) : value
+    },
+  })
+}
+
+describe('planning a long stored body', () => {
+  it.each(Object.keys(LONG_BODIES))('grows with it, not its square: %s', async (shape) => {
+    const asked: number[] = []
+    for (const size of [100, 200]) {
+      const budget = new CountingBudget()
+      await plan(planningSession(LONG_BODIES[shape]?.(size) ?? {}, size), 'big', budget)
+      asked.push(budget.asked)
+    }
+    const [small = 0, large = 0] = asked
+    expect(small).toBeGreaterThan(100)
+    expect(large).toBeLessThanOrEqual(2.1 * small)
+  })
+
+  // One as the name is followed, one as what it stands for is looked up.
+  it('takes a turn for each name arithmetic follows', async () => {
+    const asked: number[] = []
+    for (const size of [100, 200]) {
+      const budget = new CountingBudget()
+      const names = Array.from({ length: size }, (_, at) => `x${String(at)}`)
+      await plan(planningSession({ f: `: $((${names.join(' + ')}))\n` }), 'f', budget)
+      asked.push(budget.asked)
+    }
+    const [small = 0, large = 0] = asked
+    expect(large - small).toBe(2 * 100)
+  })
+
+  it('takes a turn for each function a statement names', async () => {
+    const budget = new CountingBudget()
+    const asked: number[] = []
+    const names = Array.from({ length: 20 }, (_, at) => `f${String(at)}`)
+    const session = planningSession(Object.fromEntries(names.map((name) => [name, 'x=1\n'])))
+    session.functions = new Proxy(session.functions, {
+      get: (stored, name) => {
+        asked.push(budget.asked)
+        return Reflect.get(stored, name) as unknown
+      },
+    })
+    await lineNodes(parse(`{ ${names.join('; ')}; }`), session, budget)
+    expect(asked).toHaveLength(20)
+    expect(new Set(asked).size).toBe(20)
+  })
+
+  // The first read follows x to every managed name. Each later one asks for one
+  // turn, beside one for its command word and one for its statement in each of
+  // the plan's passes.
+  it('does not follow a name arithmetic followed again', async () => {
+    const asked: number[] = []
+    for (const reads of [1, 101]) {
+      const body = repeat(50, (at) => `x=P${String(at)}\n`) + ': $((x))\n'.repeat(reads)
+      const budget = new CountingBudget()
+      expect((await plan(planningSession({ f: body }, 50), 'f', budget)).size).toBe(50)
+      asked.push(budget.asked)
+    }
+    const [once = 0, often = 0] = asked
+    const passes = 4
+    expect(often - once).toBe(100 * (passes + 2))
+  })
+
+  it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
+    let reads = 0
+    const counted = (node: TSNodeLike, field: string | symbol): unknown => {
+      if (field === 'children' && node.type === 'compound_statement') reads += 1
+      return Reflect.get(node, field)
+    }
+    const session = planningSession({ big: first + 'x=1\n'.repeat(20) })
+    await plan(session, 'big', new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, counted))),
+    )
+    expect(reads).toBe(1)
+  })
+
+  it.each([
+    ['none', []],
+    ['startIndex', ['TOKEN']],
+    ['endIndex', ['TOKEN']],
+  ])('fetches a name whose mask it cannot place, a node missing %s', async (missing, names) => {
+    const without = (node: TSNodeLike, field: string | symbol): unknown => {
+      if (field === missing) return undefined
+      if (field === 'children') return node.children.map((child) => seen(child, without))
+      return Reflect.get(node, field)
+    }
+    const session = planningSession({ f: 'TOKEN=1\n: $TOKEN\n' })
+    const planned = await plan(session, 'f', new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, without))),
+    )
+    expect([...planned]).toEqual(names)
+  })
+
+  it.each([
+    ['f', []],
+    ['f; g', ['TOKEN']],
+  ])('keeps the masks of bodies that carry no id apart: %s', async (line, names) => {
+    const without = (node: TSNodeLike, field: string | symbol): unknown =>
+      field === 'id' && node.type === 'compound_statement' ? undefined : Reflect.get(node, field)
+    const session = planningSession({ f: 'TOKEN=1\n: $TOKEN\n', g: ': a word\n: $TOKEN\n' })
+    const planned = await plan(session, line, new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, without))),
+    )
+    expect([...planned]).toEqual(names)
+  })
+
+  it('fetches an arithmetic read through a nameref', async () => {
+    const session = planningSession({ f: 'TOKEN=1\n: $((x))\n' })
+    session.vars.set('ref', makeVar('TOKEN', new Set([VarAttr.Nameref])))
+    session.vars.set('x', makeVar('ref'))
+    expect(await plan(session, 'f')).toEqual(new Set(['TOKEN']))
+  })
+
+  // The clock stands still while planning computes, so the call bound is
+  // what gives the peer its turn.
+  it('lets a ready peer run', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      const session = planningSession({ big: 'x=1\n'.repeat(2400) })
+      const budget = new YieldBudget()
+      const nodes = await lineNodes(parse('big'), session, budget)
+      const order: string[] = []
+      setImmediate(() => order.push('peer'))
+      await fillNames(session, nodes, false, new Set(), budget)
+      order.push('planned')
+      expect(order).toEqual(['peer', 'planned'])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  // The turns planning asks for are its own: short of its bound it takes
+  // none, and the write after it still counts as the job's first work.
+  it('keeps a job that plans ahead of what its line runs next', async () => {
+    const { fetch } = countingSource({ TOKEN: 't0' })
+    registerSecrets('fake-job', FakeConfig, fetch)
+    const ws = makeWs({ TOKEN: { from: 'fake-job', ref: 'r' } })
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      await ws.shell(`f() {\n${'x=1\n'.repeat(500)}}`)
+      await ws.shell("eval 'echo hi > /a; f' &")
+      expect(stdoutStr(await ws.shell('cat /a; wait'))).toBe('hi\n')
+    } finally {
+      clock.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('is placed once by the policy pass', async () => {
+    const ws = makeWs(undefined, ruled('deny', 'printenv', 'printenv is off'))
+    try {
+      const counts: number[] = []
+      for (const size of [5, 50]) {
+        let reads = 0
+        const counted = (node: TSNodeLike, field: string | symbol): unknown => {
+          if (field === 'text' && node.type === 'function_definition') reads += 1
+          return Reflect.get(node, field)
+        }
+        const session = planningSession({ f: 'echo $TOKEN\ng() { :; }\n'.repeat(size) })
+        const budget = new YieldBudget()
+        const nodes = (await lineNodes(parse('f'), session, budget)).map((node, at) =>
+          at === 0 ? node : seen(node, counted),
+        )
+        const served = await unrefusedNodes(
+          nodes,
+          session,
+          ws.registry,
+          ws.namespace,
+          { claimed: [], parent: null, origin: null },
+          (text) => parse(text),
+          budget,
+          false,
+        )
+        expect(served).toHaveLength(2 * size + 1)
+        counts.push(reads)
+      }
+      expect(counts[0]).toBeGreaterThan(0)
+      expect(counts[1]).toBe(counts[0])
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// What a statement reads before a mask, or past one that is not its own, is
+// the standing value; what it reads after its own mask is not.
+describe('a stored statement reads past the masks before it', () => {
+  it.each<[string[], string, string[]]>([
+    [['f() { y=~; HOME=/b; : $y; }'], 'f', ['home']],
+    [['f() { HOME=/b; y=~; : $y; }'], 'f', []],
+    [['f() { y=$((x)); TOKEN=1; : $y; }'], 'f', ['token']],
+    [['f() { TOKEN=1; y=$((x)); : $y; }'], 'f', []],
+    [['f() { { TOKEN=1; : $((x)); }; }'], 'f', []],
+    [['f() { { TOKEN=1; : $((x)); }; : $((x)); }'], 'f', ['token']],
+    [['f() { TOKEN=1; : $((x)); }'], 'f', []],
+    [['f() { TOKEN=1; : $((x)); }', 'g() { : $((x)); }'], 'f; g', ['token']],
+    [['a=x; b=x', 'f() { { TOKEN=1; : $((a)); }; : $((b)); }'], 'f', ['token']],
+    [['a=x', 'f() { TOKEN=1; : $((x)); : $((a)); g; }', 'g() { : $((a)); }'], 'f', ['token']],
+  ])('%j then %s fetches %j', async (setup, line, fetched) => {
+    const { calls, fetch } = countingSource({ TOKEN: '5', HOME: '/h' })
+    registerSecrets('fake-stored', FakeConfig, fetch)
+    const ws = makeWs({
+      TOKEN: { from: 'fake-stored', ref: 'token', key: 'TOKEN' },
+      HOME: { from: 'fake-stored', ref: 'home', key: 'HOME' },
+    })
+    try {
+      for (const text of ['x=TOKEN', ...setup]) await ws.shell(text)
+      expect(calls).toEqual([])
+      expect((await ws.shell(line)).exitCode).toBe(0)
+      expect(calls).toEqual(fetched)
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// The line reads TOKEN in either state, so TOKEN is fetched whichever turn of
+// planning the host first writes on, and however often it writes one state and
+// puts the other back.
+it.each<['variables' | 'functions' | 'saved aliases', string, Record<string, string>[]]>([
+  [
+    'variables',
+    'echo $((a))',
+    [
+      { a: 'b', b: 'TOKEN' },
+      { a: 'TOKEN', b: '1' },
+    ],
+  ],
+  [
+    'functions',
+    'g; h',
+    [
+      { f: 'echo $TOKEN', g: ':' },
+      { f: ':', g: 'echo $TOKEN' },
+    ],
+  ],
+  [
+    'saved aliases',
+    'g; h',
+    [
+      { f: 'echo $TOKEN', g: ':' },
+      { f: ':', g: 'echo $TOKEN' },
+    ],
+  ],
+])('a host write never mixes two states into one plan: %s', async (kind, line, states) => {
+  const { calls, fetch } = countingSource({ TOKEN: '7' })
+  let asked = 0
+  let planned = 0
+  let writeFrom = 0
+  let session: SessionState | null = null
+  registerSecrets('fake-written', FakeConfig, (config, ref) => {
+    planned = Math.max(planned, asked)
+    writeFrom = 0
+    return fetch(config, ref)
+  })
+  const write = (state: number): void => {
+    if (session === null) return
+    for (const [name, value] of Object.entries(states[state] ?? {})) {
+      const site = session.functionSites.get(name)
+      if (kind === 'variables') {
+        session.vars.set(name, makeVar(value))
+      } else if (kind === 'functions') {
+        session.functions[name] = `${name}() { ${value}; }`
+      } else if (site !== undefined) {
+        session.functionSites.set(name, { ...site, aliases: { al: value } })
+      }
+    }
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (writeFrom > 0 && asked >= writeFrom) write((asked - writeFrom + 1) % 2)
+    return run.call(this)
+  })
+  try {
+    for (let at = 0; at <= planned; at++) {
+      const ws = makeWs({ TOKEN: { from: 'fake-written', ref: 'r' } })
+      try {
+        await ws.shell('f() { al; }; g() { al; }; h() { f; }')
+        session = ws.getSession(ws.defaultSessionId)
+        write(0)
+        calls.length = 0
+        asked = 0
+        writeFrom = at
+        expect(stdoutStr(await ws.shell(line))).toBe('7\n')
+        expect(calls).toEqual(['r'])
+      } finally {
+        await ws.close()
+      }
+    }
+    expect(planned).toBeGreaterThan(10)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it("a plan's session keeps what the line's session held", () => {
+  const session = planningSession({ f: ':\n' })
+  session.aliases.a = 'then'
+  session.shopts.expand_aliases = true
+  const held = sessionToPlan(session)
+  try {
+    session.vars.set('TOKEN', makeVar('now'))
+    session.functions.f = 'f() { now; }'
+    session.aliases.a = 'now'
+    session.shopts.expand_aliases = false
+    expect(held.vars.get('TOKEN')?.value).toBeNull()
+    expect(held.functions.f).toBe('f() {\n:\n}')
+    expect(held.aliases.a).toBe('then')
+    expect(held.shopts.expand_aliases).toBe(true)
+  } finally {
+    held.vars.shell.close()
+  }
+})
+
+// Planning checks the signal at every turn it asks for, so an abort at any of
+// them ends the line there, a line `eval` runs included: nothing is fetched,
+// nothing runs, and the caller finds its reason.
+it.each([
+  ['big', 'its caller'],
+  ['eval big', 'its caller'],
+  ['big', 'its session'],
+])('an abort at any turn of planning ends the line: %s, by %s', async (line, by) => {
+  const { calls, fetch } = countingSource({ TOKEN: 't0' })
+  const reason = new Error('the caller left')
+  let asked = 0
+  let asksBeforeFetch = 0
+  let abortAt = 0
+  let controller = new AbortController()
+  let stop = (): void => undefined
+  registerSecrets('fake-aborted', FakeConfig, (config, ref) => {
+    asksBeforeFetch = asked
+    return fetch(config, ref)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (asked === abortAt) stop()
+    return run.call(this)
+  })
+  const body = `big() {\necho effect > /made\n${'x=1\n'.repeat(4)}echo $TOKEN\n}`
+  const logs = captureLogs()
+  const fresh = async (): Promise<Workspace> => {
+    const ws = makeWs({ TOKEN: { from: 'fake-aborted', ref: 'r' } })
+    await ws.shell(body)
+    await ws.shell('(exit 7)')
+    asked = 0
+    calls.length = 0
+    controller = new AbortController()
+    stop = () => {
+      if (by === 'its caller') controller.abort(reason)
+      else void ws.cancel()
+    }
+    return ws
+  }
+  try {
+    const whole = await fresh()
+    await whole.shell(line, { signal: controller.signal })
+    await whole.close()
+    const total = asksBeforeFetch
+    expect(total).toBeGreaterThan(20)
+    for (let at = 1; at <= total; at++) {
+      const ws = await fresh()
+      try {
+        abortAt = at
+        await expect(ws.shell(line, { signal: controller.signal })).rejects.toMatchObject({
+          name: 'AbortError',
+          ...(by === 'its caller' && { cause: reason }),
+        })
+        abortAt = 0
+        expect(calls).toEqual([])
+        expect(stdoutStr(await ws.shell('echo $?'))).toBe('7\n')
+        expect((await ws.shell('test -e /made')).exitCode).toBe(1)
+        expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
+        // Every line the observer saw start, it saw end, the aborted one with
+        // its status. The first turn comes before the line is recorded.
+        const events = await ws.observer.events()
+        const ended = events.filter(({ type }) => type === EVENT_RESULT)
+        expect(events.filter(({ type }) => type === EVENT_COMMAND)).toHaveLength(ended.length)
+        expect(ended.map((event) => event.exit_code)).toEqual([
+          0,
+          7,
+          ...(at === 1 ? [] : [130]),
+          0,
+          1,
+          0,
+        ])
+      } finally {
+        await ws.close()
+      }
+    }
+    // A caller's reason is the caller's: it never reaches the host's log.
+    expect(logs.records.filter(({ message }) => message.includes(reason.message))).toEqual([])
+  } finally {
+    logs.restore()
+    spy.mockRestore()
+  }
+})
+
+// The store refuses the end of the line's history entry. The line is still
+// recorded as stopped, not as one the store's error failed.
+it.each(['its caller', 'its session', 'a signal'])(
+  'a line stopped by %s says so when its end is not recorded',
+  async (by) => {
+    registerSecrets('fake-unrecorded', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+    const ws = makeWs({ TOKEN: { from: 'fake-unrecorded', ref: 'r' } })
+    await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
+    const controller = new AbortController()
+    const reason = new Error('the caller left')
+    const stop = (): void => {
+      if (by === 'its caller') controller.abort(reason)
+      else if (by === 'its session') void ws.cancel()
+      else for (const process of ws.processTable.live()) process.terminate(9)
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const run = YieldBudget.prototype.run
+    let asked = 0
+    const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+      this: YieldBudget,
+    ) {
+      asked += 1
+      if (asked === 10) stop()
+      return run.call(this)
+    })
+    const failed = vi.spyOn(ws.observer, 'logResult').mockRejectedValueOnce(new Error('no room'))
+    const logs = captureLogs()
+    try {
+      const line = ws.shell('big', { signal: controller.signal })
+      if (by === 'a signal') expect((await line).exitCode).toBe(137)
+      else {
+        const cause = by === 'its caller' ? { cause: reason } : {}
+        await expect(line).rejects.toMatchObject({ name: 'AbortError', ...cause })
+      }
+      expect(failed).toHaveBeenCalledOnce()
+      expect(ws.processTable.records().at(-1)).toMatchObject({ exit: 137, signal: 9, error: null })
+      const exit = by === 'a signal' ? 137 : 128 + LINE_STOP_SIGNAL
+      expect(ws.lineTable.lines().at(-1)).toMatchObject({ exit, error: null })
+      // The store's error can quote a signed address.
+      expect(logs.records).toEqual([
+        {
+          name: 'mirage.workspace.workspace.execute',
+          level: 'debug',
+          message: 'the end of a stopped line was not recorded',
+        },
+      ])
+    } finally {
+      logs.restore()
+      failed.mockRestore()
+      spy.mockRestore()
+      await ws.close()
+    }
+  },
+)
+
+// The line is judged first, then planned, each asking about both commands. The
+// host drops the function and puts the same text back during the plan's first
+// question, so the definition the body was planned under is gone. The plan asks
+// about `printenv` where its gate will look, and the gate spends that answer.
+it('an approval names the definition as it is once the question before it was answered', async () => {
+  const { calls, fetch } = countingSource({ TOKEN: 't0' })
+  registerSecrets('fake-replaced', FakeConfig, fetch)
+  const held: { session?: SessionState } = {}
+  const ws = makeWs(
+    { TOKEN: { from: 'fake-replaced', ref: 'r' } },
+    SessionProfile({
+      commands: {
+        true: { decision: 'ask', reason: 'asked' },
+        printenv: { decision: 'ask', reason: 'asked' },
+      },
+    }),
+    (record) => {
+      calls.push(record.command)
+      const source = held.session?.functions.f
+      if (calls.length === 3 && source !== undefined) {
+        held.session?.removeFunction('f')
+        if (held.session !== undefined) held.session.functions.f = source
+      }
+      return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+    },
+  )
+  try {
+    await ws.shell('f() { true; printenv TOKEN; }')
+    held.session = ws.getSession(ws.defaultSessionId)
+    expect(stdoutStr(await ws.shell('f'))).toBe('t0\n')
+    expect(calls).toEqual(['true', 'printenv', 'true', 'printenv', 'r', 'true'])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('a CLI that a fetch uncovers gets its value', async () => {
+  const { calls, fetch } = countingSource({ A: '1', CLI_ROOT: 'r0' })
+  const held: { session?: SessionState } = {}
+  registerSecrets('fake-uncovered', FakeConfig, (config, ref) => {
+    held.session?.removeFunction('probe')
+    return fetch(config, ref)
+  })
+  const ws = makeWs({
+    A: { from: 'fake-uncovered', ref: 'a', key: 'A' },
+    CLI_ROOT: { from: 'fake-uncovered', ref: 'root' },
+  })
+  try {
+    await installProbe(ws)
+    await ws.shell('probe() { :; }')
+    held.session = ws.getSession(ws.defaultSessionId)
+    const io = await ws.shell('echo "$A"; probe')
+    expect(stdoutStr(io)).toBe('1\nr0\n')
+    expect(calls).toEqual(['a', 'root'])
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  ["f() { eval 'return 3'; }; f", 3],
+  ["(eval 'exit 4')", 4],
+])('a line that leaves through eval logs no failure: %s', async (line, exitCode) => {
+  const ws = makeWs({})
+  const logs = captureLogs()
+  try {
+    expect((await ws.shell(line)).exitCode).toBe(exitCode)
+    expect(logs.records).toEqual([])
+  } finally {
+    logs.restore()
+    await ws.close()
+  }
+})
+
+it('a line aborted while its stored body is read is stopped, not failed', async () => {
+  registerSecrets('fake-stopped', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+  const ws = makeWs({ TOKEN: { from: 'fake-stopped', ref: 'r' } })
+  await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
+  const controller = new AbortController()
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  let asked = 0
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (asked === 10) controller.abort(new Error('the caller left'))
+    return run.call(this)
+  })
+  try {
+    await expect(ws.shell('big', { signal: controller.signal })).rejects.toThrow()
+    expect(asked).toBe(10)
+    expect(ws.lineTable.lines().at(-1)).toMatchObject({ signal: LINE_STOP_SIGNAL, error: null })
+    expect(ws.processTable.records().filter(({ error }) => error !== null)).toEqual([])
+  } finally {
+    spy.mockRestore()
+    await ws.close()
+  }
+})
+
+it('a CLI refused in a stored body drops only its own reads', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', TOKEN: 't0' })
+  registerSecrets('fake-body-cli', FakeConfig, fetch)
+  const ws = makeWs(
+    {
+      CLI_ROOT: { from: 'fake-body-cli', ref: 'root' },
+      TOKEN: { from: 'fake-body-cli', ref: 'token' },
+    },
+    SessionProfile({ commands: { probe: 'deny' } }),
+  )
+  try {
+    ws.registerCli('probe', probeCli())
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; echo "$TOKEN"; }'
+    expect(stdoutStr(await ws.shell('f'))).toBe('t0\n')
+    expect(calls).toEqual(['token'])
+  } finally {
+    await ws.close()
+  }
+})
+
+const CAT_REFUSED = { mounts: { '/secret': { commands: { cat: 'deny' } } } }
+
+// A function shadows the command, so only a program run is refused.
+it.each([
+  ['probe', 'probe', { paths: { hide: ['/secret'] }, commands: { '*': 'allow' } }],
+  ['probe', 'probe', { commands: { '*': 'deny' } }],
+  ['timeout 5 printenv TOKEN', 'timeout', { commands: { printenv: 'deny' } }],
+  ['cat secret', 'cat', CAT_REFUSED],
+  ['timeout 5 cat secret', 'cat', CAT_REFUSED],
+  ["eval 'cat secret'", 'cat', CAT_REFUSED],
+  ['/tmp/cat secret', 'cat', CAT_REFUSED],
+])('the policy pass takes how the line runs: %s', async (line, shadowed, profile) => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.WRITE, profiles: { p: SessionProfile(profile) } },
+  )
+  try {
+    ws.registerCli('probe', probeCli(FakeConfig), {})
+    const session = ws.createSession('s', { profile: 'p' })
+    await ws.shell(`${shadowed}() { :; }`, { sessionId: 's' })
+    expect(session.functions).toHaveProperty(shadowed)
+    const root = parse(line)
+    const served = (asProgram: boolean): Promise<TSNodeLike[]> =>
+      unrefusedNodes(
+        [root],
+        session,
+        ws.registry,
+        ws.namespace,
+        { claimed: [], parent: null, origin: null },
+        (text) => parse(text),
+        new YieldBudget(),
+        asProgram,
+      )
+    expect(await served(false)).toEqual([root])
+    expect(await served(true)).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+type Act = (ws: Workspace) => Promise<void> | void
+
+// Runs a line, calling `acts.get(n)` at its nth turn. Returns its turns.
+async function runActing(
+  ws: Workspace,
+  line: string,
+  acts: ReadonlyMap<number, Act>,
+  owners: YieldBudget[] = [],
+): Promise<number> {
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  let turns = 0
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(async function (
+    this: YieldBudget,
+  ) {
+    turns += 1
+    owners.push(this)
+    await acts.get(turns)?.(ws)
+    await run.call(this)
+  })
+  try {
+    await ws.shell(line)
+  } finally {
+    spy.mockRestore()
+  }
+  return turns
+}
+
+const installProbe: Act = (ws) => {
+  ws.registerCli('probe', probeCli(FakeConfig), {})
+}
+const uninstallProbe: Act = (ws) => ws.unregisterCli('probe')
+const cliReading = (env?: string): CLI => {
+  const token = new Argument('--token', env === undefined ? {} : { env })
+  const spec = new CommandSpec({ name: 'probe', arguments: [token] })
+  return new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } })
+}
+const installOther: Act = (ws) => {
+  ws.registerCli('probe', cliReading('OTHER_ROOT'))
+}
+const replaceProbe: Act = async (ws) => {
+  await uninstallProbe(ws)
+  await installOther(ws)
+}
+const rewriteBody: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $OTHER_ROOT; }'
+}
+const pointX: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).vars.set('x', makeVar('OTHER_ROOT'))
+}
+const shadowProbe: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
+}
+const uncoverProbe: Act = (ws) => {
+  delete ws.getSession(ws.defaultSessionId).functions.probe
+}
+
+// The profile leaves the CLI out, and refuses printenv. While a function runs in
+// the CLI's place, the policy pass judges that and lets it through. `again`
+// installs the CLI anew two turns later, once the pass is over.
+it.each<[string, string | null, string, Act, boolean]>([
+  ['uninstalled', 'x=1', 'nice probe', uninstallProbe, false],
+  ['installed anew', 'x=1', 'nice probe', uninstallProbe, true],
+  ['installed anew past a refusal', 'printenv CLI_ROOT', 'nice probe', uninstallProbe, true],
+  ['shadowed', null, 'probe', shadowProbe, false],
+  ['uncovered', 'printenv CLI_ROOT', 'probe', uncoverProbe, false],
+])('a CLI %s during the plan is never fetched for', async (_how, body, line, replace, again) => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
+  registerSecrets('fake-gone', FakeConfig, fetch)
+  const turnsReplacedAt = async (at: number): Promise<number> => {
+    const ws = makeWs(
+      { CLI_ROOT: { from: 'fake-gone', ref: 'root' } },
+      SessionProfile({
+        paths: { hide: ['/secret'] },
+        commands: { '*': 'allow', printenv: 'deny' },
+      }),
+    )
+    try {
+      await installProbe(ws)
+      if (body !== null) {
+        ws.getSession(ws.defaultSessionId).functions.probe = `probe() { ${body}; }`
+      }
+      const acts = new Map([[at, replace]])
+      if (again && at > 0) acts.set(at + 2, installProbe)
+      return await runActing(ws, line, acts)
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsReplacedAt(0)
+  expect(alone).toBeGreaterThan(1)
+  for (let at = 1; at <= alone; at++) {
+    await turnsReplacedAt(at)
+    expect(calls, String(at)).toEqual([])
+  }
+})
+
+// The host puts another CLI in the first one's place before it answers the
+// question, or while the first one's value is fetched. The policies judge that
+// one too, on the same approval.
+it.each<[string, string[]]>([
+  ['ask', ['ask', 'other']],
+  ['root', ['ask', 'root', 'other']],
+])('a CLI replaced while its line waits gets its value: %s', async (wait, waits) => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-asked', FakeConfig, async (config, ref) => {
+    if (ref === wait) await replaceProbe(ws)
+    return fetch(config, ref)
+  })
+  const ws = makeWs(
+    {
+      CLI_ROOT: { from: 'fake-asked', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-asked', ref: 'other' },
+    },
+    SessionProfile({ commands: { probe: { decision: 'ask', reason: 'probe needs sign-off' } } }),
+    async (record) => {
+      calls.push('ask')
+      if (wait === 'ask') await replaceProbe(ws)
+      return { ...record, outcome: Outcome.ALLOW }
+    },
+  )
+  try {
+    ws.registerCli('probe', probeCli())
+    const io = await ws.shell('probe')
+    expect(stdoutStr(io)).toBe('o0\n')
+    expect(calls).toEqual(waits)
+    expect(ws.decisions.pending()).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+// The first plan has a name to fetch, so a second one follows. The plans and the
+// policy pass take their turns from one budget, the one with the most. After them,
+// nothing is fetched for.
+it('a body rewritten around a fetch is fetched for', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-around', FakeConfig, fetch)
+  const turnsRewrittenAt = async (at: number, owners?: YieldBudget[]): Promise<void> => {
+    calls.length = 0
+    const ws = makeWs({
+      CLI_ROOT: { from: 'fake-around', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-around', ref: 'other' },
+    })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $CLI_ROOT; }'
+      await runActing(ws, "[ -n '' ] && f", new Map([[at, rewriteBody]]), owners)
+    } finally {
+      await ws.close()
+    }
+  }
+  const owners: YieldBudget[] = []
+  await turnsRewrittenAt(0, owners)
+  expect(calls).toEqual(['root'])
+  const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+  const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+  for (const [i, owner] of owners.entries()) {
+    await turnsRewrittenAt(i + 1)
+    if (owner === plan) expect(calls, String(i + 1)).toContain('other')
+  }
+})
+
+// At a turn of the plan the body becomes one that reads nothing, so the line is
+// planned again without turns. A microtask of the host can still run at an await
+// there, and rewrites the body once more.
+it('a body rewritten while the line is planned again is fetched for', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-again', FakeConfig, fetch)
+  const readNothing: Act = (ws) => {
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { :; }'
+  }
+  const awaitsRewrittenAt = async (
+    turn: number,
+    at: number,
+    owners?: YieldBudget[],
+  ): Promise<number> => {
+    calls.length = 0
+    let awaits = 0
+    const ws = makeWs({
+      CLI_ROOT: { from: 'fake-again', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-again', ref: 'other' },
+    })
+    const again = vi.spyOn(AtOnce.prototype, 'run').mockImplementation(() => {
+      awaits += 1
+      if (awaits === at) void rewriteBody(ws)
+      return undefined
+    })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $CLI_ROOT; }'
+      await runActing(ws, "[ -n '' ] && f", new Map([[turn, readNothing]]), owners)
+    } finally {
+      again.mockRestore()
+      await ws.close()
+    }
+    return awaits
+  }
+  const owners: YieldBudget[] = []
+  await awaitsRewrittenAt(0, 0, owners)
+  const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+  const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+  const turn = owners.indexOf(plan) + 1
+  const alone = await awaitsRewrittenAt(turn, 0)
+  expect(alone).toBeGreaterThan(0)
+  expect(calls).toEqual([])
+  for (let at = 1; at <= alone; at++) {
+    await awaitsRewrittenAt(turn, at)
+    expect(calls, String(at)).toContain('other')
+  }
+})
+
+// At each of the first 300 turns, the plan's and the pass's, another probe takes the
+// place of the last. The line is planned, never run.
+it('a CLI replaced in every policy pass does not hold the line', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-every', FakeConfig, fetch)
+  let replaced = 0
+  const replace: Act = async (ws) => {
+    replaced += 1
+    await ws.unregisterCli('probe')
+    ws.registerCli('probe', cliReading(replaced % 2 === 1 ? 'OTHER_ROOT' : 'CLI_ROOT'))
+  }
+  const ws = makeWs({
+    CLI_ROOT: { from: 'fake-every', ref: 'root' },
+    OTHER_ROOT: { from: 'fake-every', ref: 'other' },
+  })
+  try {
+    ws.registerCli('probe', cliReading('CLI_ROOT'))
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; }'
+    const acts = new Map(Array.from({ length: 300 }, (_, i): [number, Act] => [i + 1, replace]))
+    expect(await runActing(ws, "[ -n '' ] && f", acts)).toBeLessThan(300)
+  } finally {
+    await ws.close()
+  }
+  expect(calls).not.toEqual([])
+})
+
+// The refusal of printenv has the line planned again. The host uninstalls the CLI
+// at each turn, those of the second plan too.
+it('a source is never asked for a CLI that is gone', async () => {
+  let gone = false
+  const asked: boolean[] = []
+  registerSecrets('fake-left', FakeConfig, () => {
+    asked.push(gone)
+    return Promise.resolve({ fields: { CLI_ROOT: 'r0' } })
+  })
+  const uninstall: Act = async (ws) => {
+    gone = true
+    await ws.unregisterCli('probe')
+  }
+  const turnsUninstalledAt = async (at: number): Promise<number> => {
+    gone = false
+    const ws = makeWs(
+      {
+        CLI_ROOT: { from: 'fake-left', ref: 'root' },
+        TOKEN: { from: 'fake-left', ref: 'token' },
+      },
+      SessionProfile({ commands: { '*': 'allow', printenv: 'deny' } }),
+    )
+    try {
+      ws.registerCli('probe', probeCli())
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { printenv TOKEN; probe; }'
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, uninstall]]))
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsUninstalledAt(0)
+  expect(asked).toEqual([false])
+  for (let at = 1; at <= alone; at++) {
+    await turnsUninstalledAt(at)
+    expect(asked, String(at)).not.toContain(true)
+  }
+})
+
+// The body is planned and never run: a CLI that runs cannot be uninstalled before
+// it ends. The plan takes its turns from one budget, the one with the most. After
+// the plan, nothing is fetched for.
+it.each<[string, CLI | null, Act]>([
+  ['CLI replaced', cliReading('CLI_ROOT'), replaceProbe],
+  ['CLI replaced, read nothing', cliReading(), replaceProbe],
+  ['CLI installed', null, installOther],
+  ['body rewritten', null, rewriteBody],
+  ['variable written', null, pointX],
+])(
+  'what the host changes at any turn of the plan is fetched for: %s',
+  async (_name, first, act) => {
+    let seen: string[] = []
+    let replaced = false
+    registerSecrets('fake-two', FakeConfig, (_config, ref) => {
+      seen.push(`${ref} ${replaced ? 'after' : 'before'}`)
+      return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
+    })
+    const replace: Act = async (ws) => {
+      await act(ws)
+      replaced = true
+    }
+    const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
+      replaced = false
+      seen = []
+      const ws = makeWs({
+        CLI_ROOT: { from: 'fake-two', ref: 'root' },
+        OTHER_ROOT: { from: 'fake-two', ref: 'other' },
+      })
+      try {
+        if (first !== null) ws.registerCli('probe', first)
+        ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; : $((x)); }'
+        return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]), owners)
+      } finally {
+        await ws.close()
+      }
+    }
+    const owners: YieldBudget[] = []
+    await turnsReplacedAt(0, owners)
+    const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+    const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+    for (const [i, owner] of owners.entries()) {
+      await turnsReplacedAt(i + 1)
+      expect(['root before', 'other after'], String(i + 1)).toEqual(expect.arrayContaining(seen))
+      if (owner === plan) expect(seen, String(i + 1)).toContain('other after')
+    }
+  },
+)
+
+// Only a fetch needs the answer before the command runs.
+it('no one is asked about a replaced CLI that reads nothing', async () => {
+  registerSecrets('fake-unasked', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+  const asked: Decision[] = []
+  const replace: Act = async (ws) => {
+    await ws.unregisterCli('probe')
+    ws.registerCli('probe', cliReading())
+  }
+  const turnsReplacedAt = async (at: number): Promise<number> => {
+    const ws = makeWs(
+      { TOKEN: { from: 'fake-unasked', ref: 'r' } },
+      SessionProfile({ commands: { probe: { decision: 'ask', reason: 'why' } } }),
+      (record) => {
+        asked.push(record)
+        return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+      },
+    )
+    try {
+      ws.registerCli('probe', cliReading())
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; }'
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]))
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsReplacedAt(0)
+  for (let at = 1; at <= alone; at++) {
+    await turnsReplacedAt(at)
+    expect(asked, String(at)).toEqual([])
+  }
+})
+
+it('a CLI that comes and goes during the plan is not fetched for', async () => {
+  const source = countingSource({ OTHER_ROOT: 'o0' })
+  registerSecrets('fake-gone', FakeConfig, source.fetch)
+  const turnsInstalledAt = async (at: number): Promise<number> => {
+    const ws = makeWs({ OTHER_ROOT: { from: 'fake-gone', ref: 'other' } })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
+      const acts = new Map<number, Act>([
+        [at, installOther],
+        [at + 1, uninstallProbe],
+      ])
+      return await runActing(ws, "[ -n '' ] && f", acts)
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsInstalledAt(-1)
+  for (let at = 1; at < alone; at++) {
+    await turnsInstalledAt(at)
+    expect(source.calls, String(at)).toEqual([])
+  }
+})
+
+// A second plan takes no turn, so it would hold up every other session.
+it.each(['f', 'x=3; f', 'echo $((x)) $TOKEN', "[ -n '' ] && f", 'al'])(
+  'a line nobody changes is planned once: %s',
+  async (line) => {
+    registerSecrets('fake-once', FakeConfig, countingSource({ TOKEN: '7' }).fetch)
+    const again = vi.spyOn(AtOnce.prototype, 'run')
+    const ws = makeWs({ TOKEN: { from: 'fake-once', ref: 'r' } })
+    try {
+      await ws.shell('shopt -s expand_aliases; alias al=f; x=TOKEN')
+      await ws.shell('f() { y=1; echo $((x)); }')
+      await ws.shell(line)
+      expect(again).not.toHaveBeenCalled()
+    } finally {
+      again.mockRestore()
+      await ws.close()
+    }
+  },
+)
