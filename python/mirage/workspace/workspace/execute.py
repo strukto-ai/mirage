@@ -154,10 +154,12 @@ from mirage.workspace.workspace.failure import (
     placement_refused,
 )
 from mirage.workspace.workspace.fill import (
+    AtOnce,
     cli_reads,
     fill_env,
     fill_names,
     guest_bound,
+    is_current,
     line_nodes,
     planning_session,
     still_run,
@@ -1002,12 +1004,12 @@ class _Plan(NamedTuple):
 
     Attributes:
         nodes: the nodes it read.
-        installs: the installed CLI each command's name runs, or None.
+        installs: the installed CLIs they run, by name.
         names: the managed names to fetch.
     """
 
     nodes: Sequence[TSNodeLike]
-    installs: Mapping[str, CLIInstall | None]
+    installs: Mapping[str, CLIInstall]
     names: frozenset[str]
 
 
@@ -1045,36 +1047,33 @@ async def _fill_managed(
     budget = YieldBudget()
     as_program = is_program_invocation(effective_session)
 
-    async def plan(given: Sequence[TSNodeLike] | None = None) -> _Plan:
-        # For ``given``, or for all that the line walks to, in one state
-        # of the session.
+    async def plan(
+        given: Sequence[TSNodeLike] | None = None, turns: YieldBudget = budget
+    ) -> _Plan:
+        # For ``given``, or for all that the line walks to.
         session = planning_session(effective_session)
-        nodes = given or await line_nodes(ast, session, budget)
-        guest = await guest_bound(nodes, decision, budget)
-        clis = await cli_reads(nodes, session, ws.registry, as_program, budget)
+        tools = ws.registry.tools.revision
+        nodes = given or await line_nodes(ast, session, turns)
+        guest = await guest_bound(nodes, decision, turns)
+        clis = await cli_reads(nodes, session, ws.registry, as_program, turns)
         names = await fill_names(
-            session, nodes, budget, whole=guest, cli_env_names=clis.names
+            session, nodes, turns, whole=guest, cli_env_names=clis.names
         )
+        if turns is budget and not (
+            tools is ws.registry.tools.revision
+            and is_current(session, effective_session)
+        ):
+            # The host changed what the plan read, at one of its turns.
+            return await plan(given, AtOnce())
         return _Plan(nodes, clis.installs, names)
 
-    def holds(planned: _Plan) -> bool:
-        return still_run(
-            planned.installs, effective_session, ws.registry, as_program
-        )
-
-    # A plan holds while each name runs the CLI it found, or none. The host
-    # can replace one at any turn or wait, and the line is then planned
-    # again. A fetch starts only right after a policy pass that refused no
-    # node, and a new plan follows it: a fetched value can name another
-    # managed variable (the arithmetic chase recurses through values). Names
-    # are pending ones only, so the loop settles.
-    nodes: Sequence[TSNodeLike] | None = None
-    while True:
-        planned = await plan(nodes)
-        if not holds(planned):
-            continue
-        if not planned.names:
-            return
+    planned = await plan()
+    # A fetch starts only right after a policy pass that refused no node of
+    # the plan. A new plan follows either way: the pass can drop a node or
+    # wait while the host replaces a CLI, and a fetched value can name
+    # another managed variable (the arithmetic chase recurses through
+    # values). Names are pending ones only, so the loop settles.
+    while planned.names:
         served = await unrefused_nodes(
             planned.nodes,
             effective_session,
@@ -1087,7 +1086,9 @@ async def _fill_managed(
         )
         if not served:
             return
-        if len(served) == len(planned.nodes) and holds(planned):
+        if len(served) == len(planned.nodes) and still_run(
+            planned.installs, effective_session, ws.registry, as_program
+        ):
             # Built here, not above the plan: the declarations
             # are read only once an admitted node actually
             # wants a value, so a line the per-command gate
@@ -1103,7 +1104,7 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, planned.names, sources),
             )
-        nodes = served
+        planned = await plan(served)
 
 
 async def _run_on_line_runtime(

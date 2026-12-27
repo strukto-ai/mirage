@@ -228,12 +228,11 @@ class CliReads(NamedTuple):
     """The installed CLIs a line runs, and what they read from the env.
 
     Attributes:
-        installs: the installation each command's name runs, None for a name
-            that runs no CLI. Each is looked up once.
+        installs: each one's installation, by the name it runs under.
         names: the env names they read.
     """
 
-    installs: Mapping[str, CLIInstall | None]
+    installs: Mapping[str, CLIInstall]
     names: frozenset[str]
 
 
@@ -260,21 +259,20 @@ def _cli_run(
 
 
 def still_run(
-    installs: Mapping[str, CLIInstall | None],
+    installs: Mapping[str, CLIInstall],
     session: SessionState,
     registry: MountRegistry,
     as_program: bool,
 ) -> bool:
-    """Whether each name still runs the installation found for it, or none.
+    """Whether each name still runs the installation found for it.
 
-    While a plan takes a turn, the host can uninstall a CLI or a function
-    can take its name, and the policy pass then judges what the name runs
-    instead. Installing a CLI again makes a new installation, so one found
-    again here was there for the pass.
+    While the policy pass waits, the host can uninstall a CLI or a function
+    can take its name, and the pass then judges what the name runs instead.
+    Installing a CLI again makes a new installation, so one found again here
+    was there for the pass.
 
     Args:
-        installs (Mapping[str, CLIInstall | None]): the installations, by
-            name.
+        installs (Mapping[str, CLIInstall]): the installations, by name.
         session (SessionState): the session the line runs in.
         registry (MountRegistry): the registry holding the installs.
         as_program (bool): whether the names are invoked as programs.
@@ -317,18 +315,17 @@ async def cli_reads(
             programs, past a function of the name.
         budget (YieldBudget): the plan's turns.
     """
-    installs: dict[str, CLIInstall | None] = {}
+    installs: dict[str, CLIInstall] = {}
     out: set[str] = set()
     for node in nodes:
         await budget.run()
         for head, args in command_invocations(node):
             if head is None:
                 continue
-            if head not in installs:
-                installs[head] = _cli_run(head, session, registry, as_program)
-            install = installs[head]
+            install = _cli_run(head, session, registry, as_program)
             if install is None:
                 continue
+            installs[head] = install
             literal = [arg for arg in args if arg is not None]
             if len(literal) != len(args):
                 names = invoked_env_names(install.cli.spec, None)
@@ -887,6 +884,29 @@ def planning_session(session: SessionState) -> SessionState:
     held.aliases = dict(session.aliases)
     held.shopts = dict(session.shopts)
     return held
+
+
+def is_current(held: SessionState, session: SessionState) -> bool:
+    """Whether the session still is as a plan's copy has it.
+
+    Args:
+        held (SessionState): the copy (``planning_session``).
+        session (SessionState): the session the line runs in.
+    """
+    return (
+        held.vars.shell.same_vars(session.vars.shell)
+        and held.functions == session.functions
+        and held._function_sites == session._function_sites
+        and held.aliases == session.aliases
+        and held.shopts == session.shopts
+    )
+
+
+class AtOnce(YieldBudget):
+    """A budget that takes no turn, for a plan nothing may change under."""
+
+    async def run(self) -> None:
+        return
 
 
 async def fill_names(

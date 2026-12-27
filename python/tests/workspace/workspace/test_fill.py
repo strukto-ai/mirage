@@ -61,6 +61,7 @@ from mirage.workspace.session import SessionState
 from mirage.workspace.snapshot.state import to_state_dict
 from mirage.workspace.workspace import execute
 from mirage.workspace.workspace.fill import (
+    AtOnce,
     fill_names,
     line_nodes,
     planning_session,
@@ -3354,6 +3355,16 @@ async def _replace_probe(ws: Workspace) -> None:
     await _install_other(ws)
 
 
+async def _rewrite_body(ws: Workspace) -> None:
+    session = ws.get_session(ws.default_session_id)
+    session.functions["f"] = "f() { : $OTHER_ROOT; }"
+
+
+async def _point_x(ws: Workspace) -> None:
+    session = ws.get_session(ws.default_session_id)
+    session.vars["x"] = ShellVar("OTHER_ROOT")
+
+
 async def _shadow_probe(ws: Workspace) -> None:
     session = ws.get_session(ws.default_session_id)
     session.functions["probe"] = "probe() { x=1; }"
@@ -3535,17 +3546,23 @@ async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
         (_cli_reading("CLI_ROOT"), _replace_probe),
         (_cli_reading(None), _replace_probe),
         (None, _install_other),
+        (None, _rewrite_body),
+        (None, _point_x),
     ],
-    ids=["replaced", "replaced, read nothing", "installed"],
+    ids=[
+        "CLI replaced",
+        "CLI replaced, read nothing",
+        "CLI installed",
+        "body rewritten",
+        "variable written",
+    ],
 )
-async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
+async def test_what_the_host_changes_at_any_turn_of_the_plan_is_fetched_for(
     monkeypatch, first, act
 ):
-    # Between the body's two statements, the search meets both CLIs. The
-    # body is planned and never run: a CLI that runs cannot be uninstalled
-    # before it ends. The plan takes its turns from one budget, so those must
-    # all fare alike; what runs after the plan has budgets of its own, and
-    # nothing is fetched for there.
+    # The body is planned and never run: a CLI that runs cannot be uninstalled
+    # before it ends. The plan takes its turns from one budget, the one with
+    # the most. After the plan, nothing is fetched for.
     seen: list[tuple[str, bool]] = []
     replaced = False
 
@@ -3576,7 +3593,7 @@ async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
             if first is not None:
                 ws.register_cli("probe", first)
             session = ws.get_session(ws.default_session_id)
-            session.functions["f"] = "f() { probe; probe; }"
+            session.functions["f"] = "f() { probe; probe; : $((x)); }"
             return await _run_acting(
                 monkeypatch, ws, "[ -n '' ] && f", {at: replace}, owners
             )
@@ -3585,13 +3602,11 @@ async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
 
     owners: list[YieldBudget] = []
     await turns_replaced_at(0, owners)
-    fetched: dict[YieldBudget, bool] = {}
+    plan = max(owners, key=owners.count)
     for at, owner in enumerate(owners, 1):
         await turns_replaced_at(at)
         assert set(seen) <= {("root", False), ("other", True)}, at
-        found = ("other", True) in seen
-        assert fetched.setdefault(owner, found) == found, at
-    assert True in fetched.values()
+        assert owner is not plan or ("other", True) in seen, at
 
 
 @pytest.mark.asyncio
@@ -3658,3 +3673,28 @@ async def test_a_cli_that_comes_and_goes_during_the_plan_is_not_fetched_for(
     for at in range(1, await turns_installed_at(-1)):
         await turns_installed_at(at)
         assert calls == [], at
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["f", "x=3; f", "echo $((x)) $TOKEN", "[ -n '' ] && f", "al"]
+)
+async def test_a_line_nobody_changes_is_planned_once(line, monkeypatch):
+    # A second plan takes no turn, so it would hold up every other session.
+    again = 0
+
+    async def run(self: AtOnce) -> None:
+        nonlocal again
+        again += 1
+
+    _, fetch = counting_source({"TOKEN": "7"})
+    register_secrets("fake", FakeConfig, fetch)
+    monkeypatch.setattr(AtOnce, "run", run)
+    ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+    try:
+        await ws.shell("shopt -s expand_aliases; alias al=f; x=TOKEN")
+        await ws.shell("f() { y=1; echo $((x)); }")
+        await ws.shell(line)
+    finally:
+        await ws.close()
+    assert again == 0

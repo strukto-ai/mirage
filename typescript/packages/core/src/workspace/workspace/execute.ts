@@ -133,11 +133,13 @@ import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
 import {
+  AtOnce,
   type CliReads,
   cliReads,
   fillEnv,
   fillNames,
   guestBound,
+  isCurrent,
   lineNodes,
   planningSession,
   stillRun,
@@ -1363,9 +1365,8 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
- * What one plan of a line found: the nodes it read, the installed CLI each
- * command's name runs, or null, and the managed names to fetch. Mirrors Python's
- * `_Plan`.
+ * What one plan of a line found: the nodes it read, the installed CLIs they run,
+ * by name, and the managed names to fetch. Mirrors Python's `_Plan`.
  */
 interface Plan {
   readonly nodes: TSNodeLike[]
@@ -1400,41 +1401,39 @@ async function fillManaged(
 ): Promise<ExecuteResult | null> {
   const budget = new YieldBudget(killed)
   const asProgram = isProgramInvocation(effectiveSession)
-  // Plan for `given`, or for all that the line walks to, in one state of the
-  // session. The walk carries stored function bodies and alias expansions too,
-  // so a body invoked by bare name still fills what it reads. A whole-line
-  // program may read any name, so it is not walked.
-  const plan = async (given?: TSNodeLike[]): Promise<Plan> => {
+  // Plan for `given`, or for all that the line walks to. The walk carries stored
+  // function bodies and alias expansions too, so a body invoked by bare name
+  // still fills what it reads. A whole-line program may read any name, so it is
+  // not walked.
+  const plan = async (given?: TSNodeLike[], turns = budget): Promise<Plan> => {
     const session = planningSession(effectiveSession)
+    const tools = env.registry.tools.revision
     try {
       if (wholeLine) {
-        const names = await fillNames(session, [rootNode], true, new Set(), budget)
+        const names = await fillNames(session, [rootNode], true, new Set(), turns)
         return { nodes: [rootNode], installs: new Map(), names }
       }
-      const nodes = given ?? (await lineNodes(rootNode, session, budget))
-      const guest = await guestBound(nodes, decision, budget)
-      const clis = await cliReads(nodes, session, env.registry, asProgram, budget)
-      const names = await fillNames(session, nodes, guest, clis.names, budget)
+      const nodes = given ?? (await lineNodes(rootNode, session, turns))
+      const guest = await guestBound(nodes, decision, turns)
+      const clis = await cliReads(nodes, session, env.registry, asProgram, turns)
+      const names = await fillNames(session, nodes, guest, clis.names, turns)
+      const current = tools === env.registry.tools.revision && isCurrent(session, effectiveSession)
+      // The host changed what the plan read, at one of its turns.
+      if (!current && turns === budget) return await plan(given, new AtOnce())
       return { nodes, installs: clis.installs, names }
     } finally {
       session.vars.shell.close()
     }
   }
-  const holds = ({ installs }: Plan): boolean =>
-    stillRun(installs, effectiveSession, env.registry, asProgram)
   try {
-    // A plan holds while each name runs the CLI it found, or none. The host can
-    // replace one at any turn or wait, and the line is then planned again. A
-    // fetch starts only right after a policy pass that refused no node, and a new
-    // plan follows it: a fetched value can name another managed variable (the
-    // arithmetic chase recurses through values). Names are pending ones only, so
-    // the loop settles.
-    let given: TSNodeLike[] | undefined
-    for (;;) {
-      const planned = await plan(given)
-      if (!holds(planned)) continue
-      const { nodes, names } = planned
-      if (names.size === 0) return null
+    let planned = await plan()
+    // A fetch starts only right after a policy pass that refused no node of the
+    // plan. A new plan follows either way: the pass can drop a node or wait while
+    // the host replaces a CLI, and a fetched value can name another managed
+    // variable (the arithmetic chase recurses through values). Names are pending
+    // ones only, so the loop settles.
+    while (planned.names.size > 0) {
+      const { nodes, installs, names } = planned
       const served = wholeLine
         ? nodes
         : await unrefusedNodes(
@@ -1449,7 +1448,10 @@ async function fillManaged(
             killed,
           )
       if (served.length === 0) return null
-      if (served.length === nodes.length && holds(planned)) {
+      if (
+        served.length === nodes.length &&
+        stillRun(installs, effectiveSession, env.registry, asProgram)
+      ) {
         // Built here, not above the plan: the declarations are read
         // only once an admitted node actually wants a value, so a line
         // the per-command gate refuses never reaches a bootstrap
@@ -1466,8 +1468,9 @@ async function fillManaged(
           await fillEnv(effectiveSession, names, sources, killed)
         })
       }
-      given = served
+      planned = await plan(served)
     }
+    return null
   } catch (err) {
     // What stopped a killed line's plan is its caller's reason, no failure.
     if (hasAborted(killed)) throw makeAbortError(killed)

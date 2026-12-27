@@ -45,7 +45,13 @@ import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import { unrefusedNodes } from '../node/explain.ts'
 import { SessionState } from '../session/session.ts'
 import { captureLogs } from '../../test-utils.ts'
-import { fillNames, guestBound, lineNodes, planningSession as sessionToPlan } from './fill.ts'
+import {
+  AtOnce,
+  fillNames,
+  guestBound,
+  lineNodes,
+  planningSession as sessionToPlan,
+} from './fill.ts'
 import { Workspace } from './workspace.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -3123,6 +3129,12 @@ const replaceProbe: Act = async (ws) => {
   await uninstallProbe(ws)
   await installOther(ws)
 }
+const rewriteBody: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $OTHER_ROOT; }'
+}
+const pointX: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).vars.set('x', makeVar('OTHER_ROOT'))
+}
 const shadowProbe: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
 }
@@ -3243,52 +3255,54 @@ it('a source is never asked for a CLI that is gone', async () => {
   }
 })
 
-// Between the body's two statements, the search meets both states. The body is
-// planned and never run: a CLI that runs cannot be uninstalled before it ends. The
-// plan takes its turns from one budget, so those must all fare alike; what runs
-// after the plan has budgets of its own, and nothing is fetched for there.
+// The body is planned and never run: a CLI that runs cannot be uninstalled before
+// it ends. The plan takes its turns from one budget, the one with the most. After
+// the plan, nothing is fetched for.
 it.each<[string, CLI | null, Act]>([
-  ['replaced', cliReading('CLI_ROOT'), replaceProbe],
-  ['replaced, read nothing', cliReading(), replaceProbe],
-  ['installed', null, installOther],
-])('a CLI put in place at any turn of the plan is fetched for: %s', async (_name, first, act) => {
-  let seen: string[] = []
-  let replaced = false
-  registerSecrets('fake-two', FakeConfig, (_config, ref) => {
-    seen.push(`${ref} ${replaced ? 'after' : 'before'}`)
-    return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
-  })
-  const replace: Act = async (ws) => {
-    await act(ws)
-    replaced = true
-  }
-  const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
-    replaced = false
-    seen = []
-    const ws = makeWs({
-      CLI_ROOT: { from: 'fake-two', ref: 'root' },
-      OTHER_ROOT: { from: 'fake-two', ref: 'other' },
+  ['CLI replaced', cliReading('CLI_ROOT'), replaceProbe],
+  ['CLI replaced, read nothing', cliReading(), replaceProbe],
+  ['CLI installed', null, installOther],
+  ['body rewritten', null, rewriteBody],
+  ['variable written', null, pointX],
+])(
+  'what the host changes at any turn of the plan is fetched for: %s',
+  async (_name, first, act) => {
+    let seen: string[] = []
+    let replaced = false
+    registerSecrets('fake-two', FakeConfig, (_config, ref) => {
+      seen.push(`${ref} ${replaced ? 'after' : 'before'}`)
+      return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
     })
-    try {
-      if (first !== null) ws.registerCli('probe', first)
-      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
-      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]), owners)
-    } finally {
-      await ws.close()
+    const replace: Act = async (ws) => {
+      await act(ws)
+      replaced = true
     }
-  }
-  const owners: YieldBudget[] = []
-  await turnsReplacedAt(0, owners)
-  const fetched = new Map<YieldBudget, boolean>()
-  for (const [i, owner] of owners.entries()) {
-    await turnsReplacedAt(i + 1)
-    expect(['root before', 'other after'], String(i + 1)).toEqual(expect.arrayContaining(seen))
-    const found = seen.includes('other after')
-    expect(fetched.get(owner) ?? found, String(i + 1)).toBe(found)
-    fetched.set(owner, found)
-  }
-  expect([...fetched.values()]).toContain(true)
-})
+    const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
+      replaced = false
+      seen = []
+      const ws = makeWs({
+        CLI_ROOT: { from: 'fake-two', ref: 'root' },
+        OTHER_ROOT: { from: 'fake-two', ref: 'other' },
+      })
+      try {
+        if (first !== null) ws.registerCli('probe', first)
+        ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; : $((x)); }'
+        return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]), owners)
+      } finally {
+        await ws.close()
+      }
+    }
+    const owners: YieldBudget[] = []
+    await turnsReplacedAt(0, owners)
+    const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+    const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+    for (const [i, owner] of owners.entries()) {
+      await turnsReplacedAt(i + 1)
+      expect(['root before', 'other after'], String(i + 1)).toEqual(expect.arrayContaining(seen))
+      if (owner === plan) expect(seen, String(i + 1)).toContain('other after')
+    }
+  },
+)
 
 // Only a fetch needs the answer before the command runs.
 it('no one is asked about a replaced CLI that reads nothing', async () => {
@@ -3344,3 +3358,22 @@ it('a CLI that comes and goes during the plan is not fetched for', async () => {
     expect(source.calls, String(at)).toEqual([])
   }
 })
+
+// A second plan takes no turn, so it would hold up every other session.
+it.each(['f', 'x=3; f', 'echo $((x)) $TOKEN', "[ -n '' ] && f", 'al'])(
+  'a line nobody changes is planned once: %s',
+  async (line) => {
+    registerSecrets('fake-once', FakeConfig, countingSource({ TOKEN: '7' }).fetch)
+    const again = vi.spyOn(AtOnce.prototype, 'run')
+    const ws = makeWs({ TOKEN: { from: 'fake-once', ref: 'r' } })
+    try {
+      await ws.shell('shopt -s expand_aliases; alias al=f; x=TOKEN')
+      await ws.shell('f() { y=1; echo $((x)); }')
+      await ws.shell(line)
+      expect(again).not.toHaveBeenCalled()
+    } finally {
+      again.mockRestore()
+      await ws.close()
+    }
+  },
+)

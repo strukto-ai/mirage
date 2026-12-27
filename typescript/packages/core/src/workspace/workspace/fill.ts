@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { invokedEnvNames, suppliedEnvNames } from '../../commands/cli/walk.ts'
-import type { YieldBudget } from '../../io/yield_budget.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import { WHOLE_LINE } from '../../runtime/constants.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
@@ -206,12 +206,11 @@ export async function guestBound(
 }
 
 /**
- * The installed CLIs a line runs, and what they read: the installation each
- * command's name runs, null for a name that runs no CLI (each looked up once),
- * and the env names they read.
+ * The installed CLIs a line runs, and what they read: each one's installation, by
+ * the name it runs under, and the env names they read.
  */
 export interface CliReads {
-  readonly installs: ReadonlyMap<string, CLIInstall | null>
+  readonly installs: ReadonlyMap<string, CLIInstall>
   readonly names: ReadonlySet<string>
 }
 
@@ -232,15 +231,15 @@ function cliRun(
 }
 
 /**
- * Whether each name still runs the installation found for it, or none.
+ * Whether each name still runs the installation found for it.
  *
- * While a plan takes a turn, the host can uninstall a CLI or a function can take
- * its name, and the policy pass then judges what the name runs instead.
+ * While the policy pass waits, the host can uninstall a CLI or a function can take
+ * its name, and the pass then judges what the name runs instead.
  * Installing a CLI again makes a new installation, so one found again here was
  * there for the pass.
  */
 export function stillRun(
-  installs: ReadonlyMap<string, CLIInstall | null>,
+  installs: ReadonlyMap<string, CLIInstall>,
   session: SessionState,
   registry: MountRegistry,
   asProgram: boolean,
@@ -275,18 +274,15 @@ export async function cliReads(
   asProgram: boolean,
   budget: YieldBudget,
 ): Promise<CliReads> {
-  const installs = new Map<string, CLIInstall | null>()
+  const installs = new Map<string, CLIInstall>()
   const out = new Set<string>()
   for (const node of nodes) {
     await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
-      let install = installs.get(head)
-      if (install === undefined) {
-        install = cliRun(head, session, registry, asProgram)
-        installs.set(head, install)
-      }
+      const install = cliRun(head, session, registry, asProgram)
       if (install === null) continue
+      installs.set(head, install)
       const literal = args.filter((arg): arg is string => arg !== null)
       const whole = literal.length === args.length
       const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null
@@ -753,6 +749,31 @@ async function wanted(
  */
 export function planningSession(session: SessionState): SessionState {
   return session.shallowCopy()
+}
+
+/** Whether the session still is as a plan's copy (`planningSession`) has it. */
+export function isCurrent(held: SessionState, session: SessionState): boolean {
+  const tables: [[string, unknown][], [string, unknown][]][] = [
+    [Object.entries(held.functions), Object.entries(session.functions)],
+    [[...held.functionSites], [...session.functionSites]],
+    [Object.entries(held.aliases), Object.entries(session.aliases)],
+    [Object.entries(held.shopts), Object.entries(session.shopts)],
+  ]
+  return (
+    held.vars.shell.sameVars(session.vars.shell) &&
+    tables.every(
+      ([was, now]) =>
+        was.length === now.length &&
+        was.every(([name, value], i) => now[i]?.[0] === name && now[i][1] === value),
+    )
+  )
+}
+
+/** A budget that takes no turn, for a plan nothing may change under. */
+export class AtOnce extends YieldBudget {
+  override run(): undefined {
+    return undefined
+  }
 }
 
 /**
