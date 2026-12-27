@@ -31,7 +31,7 @@ export function envCmd(
   _texts: string[],
   _ctx: Context,
 ): CommandFnResult {
-  const token = client.token !== undefined && client.token !== '' ? 'set' : 'not set'
+  const token = client.token === undefined ? 'not set' : 'set'
   return textOut(
     [
       '- huggingface_hub version: mirage',

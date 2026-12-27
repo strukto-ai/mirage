@@ -35,7 +35,10 @@ async def test_env_names_the_endpoint_and_whether_a_token_is_set():
     text = (await materialize(out)).decode()
     assert "- endpoint: https://huggingface.co\n- token: set\n" in text
     out, _ = await env_cmd(*leaf_args(config=ANON))
-    assert (await materialize(out)).decode().endswith("- token: not set\n")
+    anonymous = await materialize(out)
+    assert anonymous.endswith(b"- token: not set\n")
+    out, _ = await env_cmd(*leaf_args(config=HfConfig(token="", endpoint="")))
+    assert await materialize(out) == anonymous
 
 
 @pytest.mark.asyncio

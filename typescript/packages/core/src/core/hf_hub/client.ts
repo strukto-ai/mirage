@@ -35,7 +35,7 @@ export class HfAccountClient extends BackendClient {
   }
 
   get token(): string | undefined {
-    return this.config.token
+    return this.config.token === '' ? undefined : this.config.token
   }
 
   get endpoint(): string {
