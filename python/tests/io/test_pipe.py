@@ -4,7 +4,8 @@ import pytest
 
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY, BytePipe
+from mirage.io.pipe import CAPACITY, BytePipe, writes_to
+from mirage.io.yield_budget import run_first
 
 
 @pytest.mark.asyncio
@@ -122,3 +123,36 @@ def test_a_command_goes_on_past_its_reader_unless_its_input_waits():
     assert out.runs_on()
     feed.fed_unsteadily = True
     assert not out.runs_on()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_writes_for_nobody_frees_a_job_up_the_line():
+    # The stage between them waits already, so nothing else wakes the job's
+    # shell when a command that lost its reader takes over at its pipe.
+    job, passed_on, out = (BytePipe(shell=True) for _ in range(3))
+    passed_on.feeders.append(job)
+    passed_on.shared = True
+    for _ in range(2):
+        job.begin_writer(True)
+        job.end_writer(True)
+
+    async def stage() -> None:
+        with writes_to(passed_on):
+            async for _ in job.stream():
+                pass
+
+    reading = asyncio.create_task(stage())
+    waiting = asyncio.create_task(job.reader_gone())
+    try:
+        out.close_reader()
+        await run_first()
+        await run_first()
+        assert not waiting.done()
+        with writes_to(out):
+            passed_on.note_reader()
+            async with asyncio.timeout(5):
+                await waiting
+    finally:
+        waiting.cancel()
+        job.end()
+        await reading

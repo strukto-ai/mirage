@@ -264,11 +264,16 @@ class BytePipe:
 
     def note_reader(self) -> None:
         """Note the command that takes what comes here next (``writes_to``),
-        which may have to wait for it."""
+        which may have to wait for it. One that writes for nobody
+        (``_unheard``) tells whoever waits for a job on a pipe up the
+        line, too."""
         reader = _WRITER.get()
-        if reader is not self._reader:
-            self._reader = reader
-            self._changed.set()
+        if reader is self._reader:
+            return
+        self._reader = reader
+        if self._unheard():
+            for pipe in (self, *self._upstream()):
+                pipe._changed.set()
 
     def _idle(self) -> bool:
         """Whether whoever reads here waits for more to come."""

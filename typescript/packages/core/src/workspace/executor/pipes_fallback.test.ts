@@ -34,6 +34,7 @@ const GONE = 'until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0
 const LAST = 'echo $BASHPID > last'
 const LATE = `{ ${LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }`
 const FEED = `echo a; echo b; : > go; ${GONE}; echo c`
+const JOB = `{ echo a; echo b; : > go; (${GONE}; echo c) & }`
 
 it.each([
   [
@@ -43,6 +44,13 @@ it.each([
       `f <(echo a; ${GONE}; echo b; echo c)`,
     'a\nb\nc\n',
   ],
+  ['tee -p gets what a job writes', `${JOB} | tee -p all | ${LATE}; cat all`, 'a\nb\nc\n'],
+  [
+    'so does a group that reads on',
+    `${JOB} | { echo hi; cat > all; } | ${LATE}; cat all`,
+    'a\nb\nc\n',
+  ],
+  ['a silent job holds no line', '{ sleep 60 & echo a; echo b; } | cat | head -n 1', 'a\n'],
   [
     "a stage's one command goes on past its reader",
     `{ ${FEED}; } | cat | ${LATE}; echo "\${PIPESTATUS[*]}"`,
