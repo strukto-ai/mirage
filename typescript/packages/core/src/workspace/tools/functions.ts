@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonSchemaType } from '@modelcontextprotocol/client'
+import type { Span } from '@opentelemetry/api'
 import { GraphQLClient } from '../../core/graphql/client.ts'
 import { OpenAPIClient } from '../../core/openapi/client.ts'
 import { GraphQLRequestError } from '../../core/graphql/errors.ts'
@@ -28,6 +29,7 @@ import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithEgress } from '../../io/gateway.ts'
+import { failOperation, operationSpan } from '../../observe/trace.ts'
 import { opQuestion } from '../../policy/decisions.ts'
 import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
 import { type CommandContext, type CommandRead, CommandWord } from '../../policy/types.ts'
@@ -56,6 +58,7 @@ import { atDeadline, hasAborted, makeAbortError, runCancellable } from '../../ut
 import { getLogger } from '../../utils/log.ts'
 import { commandWord } from '../../utils/naming.ts'
 import { isRecord } from '../../utils/records.ts'
+import { byteLength } from '../../utils/sanitize.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { entryNode, leaves } from '../documentation/entry.ts'
 import { allowed } from '../documentation/render.ts'
@@ -135,6 +138,7 @@ export class ToolFunction {
   readonly kind: string
   readonly outputSchema: Readonly<Record<string, JsonValue>> | null
   readonly readOnly: boolean
+  readonly hostTool: boolean
 
   get mcpTool(): MCPTool | undefined {
     return this.operation && 'annotations' in this.operation ? this.operation : undefined
@@ -172,6 +176,7 @@ export class ToolFunction {
         | 'kind'
         | 'outputSchema'
         | 'readOnly'
+        | 'hostTool'
       >
     > = {},
   ) {
@@ -183,6 +188,7 @@ export class ToolFunction {
     this.kind = options.kind ?? 'cli'
     this.outputSchema = options.outputSchema ?? null
     this.readOnly = options.readOnly ?? false
+    this.hostTool = options.hostTool ?? false
   }
 
   /** Detach schema data while keeping the registration and handlers. */
@@ -207,6 +213,7 @@ export class ToolFunction {
         | 'kind'
         | 'outputSchema'
         | 'readOnly'
+        | 'hostTool'
         | 'inputSchema'
         | 'operation'
       >
@@ -229,6 +236,7 @@ export class ToolFunction {
         kind: this.kind,
         outputSchema: this.outputSchema,
         readOnly: this.readOnly,
+        hostTool: this.hostTool,
         ...changes,
       },
     )
@@ -310,6 +318,46 @@ export class ToolFunction {
     const opening = this.opening === null ? this.words : this.opening(given)
     return [...opening, ...this.lower(given)]
   }
+}
+
+/** Trace only a resolved registration or a fixed builtin name. */
+export function toolAttributes(tool: ToolFunction | string, sessionId: string) {
+  if (typeof tool === 'string') {
+    return {
+      'mirage.session.id': sessionId,
+      'mirage.tool.name': tool,
+      'mirage.tool.kind': 'builtin',
+    }
+  }
+  const kind = ['mcp', 'graphql', 'openapi'].includes(tool.kind) ? tool.kind : 'cli'
+  return {
+    'mirage.session.id': sessionId,
+    'mirage.tool.name': tool.name,
+    'mirage.tool.kind': tool.hostTool ? 'host' : kind,
+    'mirage.tool.source': tool.sourceName,
+    'mirage.tool.read_only': tool.readOnly,
+  }
+}
+
+/** Count only the named arguments supplied by the caller. */
+export function toolInput(span: Span, given: Readonly<Record<string, unknown>>): void {
+  if (!span.isRecording() || !isRecord(given)) return
+  let count = 0
+  for (const key in given) if (Object.hasOwn(given, key)) count++
+  span.setAttribute('mirage.tool.input_count', count)
+}
+
+/** Classify the returned value without serializing structured results. */
+export function toolOutput(span: Span, value: JsonValue): void {
+  if (!span.isRecording()) return
+  let kind: string
+  if (typeof value === 'string') {
+    kind = 'text'
+    span.setAttribute('mirage.tool.output_bytes', byteLength(value))
+  } else if (Array.isArray(value)) kind = 'array'
+  else if (value === null) kind = 'null'
+  else kind = typeof value
+  span.setAttribute('mirage.tool.output_kind', kind)
 }
 
 /**
@@ -736,6 +784,7 @@ export function functionsOf(install: ToolInstall): ToolFunction[] {
     }
     return fn.withRegistration({
       owner: install.activity,
+      hostTool: 'cli' in install && install.cli.hostTool,
       sourceName,
       sourceDescription: description,
       shellEnabled: 'cli' in install && install.shellEnabled !== false,
@@ -1480,7 +1529,18 @@ export function boundFunctions(
   for (const [name, one] of functions) calls[name] = bound(one, shell, registry, session)
   const visible = () => visibleFunctions(registry, session, functions)
   const found = python || !codex ? definitions : search
-  calls.tool_search = (given) => Promise.resolve(found(visible(), given))
+  calls.tool_search = (given) =>
+    operationSpan(
+      'tool.call',
+      toolAttributes('tool_search', session.sessionId),
+      (span) => {
+        toolInput(span, given)
+        const answer = found(visible(), given)
+        toolOutput(span, answer)
+        return Promise.resolve(answer)
+      },
+      registry.observer,
+    )
   if (!codex) return { functions: calls }
   return { functions: calls, catalog: () => (python ? listing : catalog)(visible()) }
 }
@@ -1491,13 +1551,33 @@ function bound(
   registry: MountRegistry,
   session: SessionState,
 ): FunctionCall {
-  return async (given, signal) => {
-    if (!one.operation) return callFunction(one, given, shell, registry.codeMode, signal)
-    const result = await callStructured(registry, session, one, given, signal)
-    if (registry.codeMode === 'codex') return { isError: false, ...result }
-    if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
-    return one.mcpTool && result.structuredContent !== undefined
-      ? result.structuredContent
-      : parsed(mcpText(result))
-  }
+  return (given, signal) =>
+    operationSpan(
+      'tool.call',
+      toolAttributes(one, session.sessionId),
+      async (span) => {
+        toolInput(span, given)
+        let answer: JsonValue
+        if (!one.operation) {
+          answer = await callFunction(one, given, shell, registry.codeMode, signal)
+        } else {
+          const result = await callStructured(registry, session, one, given, signal)
+          if (registry.codeMode === 'codex') {
+            answer = { isError: false, ...result }
+          } else {
+            if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
+            answer =
+              one.mcpTool && result.structuredContent !== undefined
+                ? result.structuredContent
+                : parsed(mcpText(result))
+          }
+        }
+        if (registry.codeMode === 'codex' && isRecord(answer) && answer.isError === true) {
+          failOperation(span)
+        }
+        toolOutput(span, answer)
+        return answer
+      },
+      registry.observer,
+    )
 }

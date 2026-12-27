@@ -26,6 +26,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from mirage import MountMode, Workspace
+from mirage.execution.constants import HISTORY_MAX_RECORDS
 from mirage.execution.process.types import Process, ProcessState
 from mirage.execution.types import LineId, MachineName, ProcessId
 from mirage.io import IOResult
@@ -43,10 +44,17 @@ from mirage.observe.log_entry import EVENT_COMMAND, LogEntry
 from mirage.observe.observer import Observer
 from mirage.observe.store import RAMObserverStore
 from mirage.policy import ExecuteResultContext, Policy
+from mirage.runtime.base import Runtime
+from mirage.runtime.mixin import LineExecutorMixin
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
+from mirage.tools.base import Tool
 from mirage.types import PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.tools.functions import tool_input, tool_output
+from tests.fixtures.mcp_server import served_mcp
 
 NEW_YEAR = 1_609_459_200.0
 
@@ -152,9 +160,48 @@ async def test_a_line_appends_its_ops_and_result_together():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_output_stream_keeps_the_ops():
+@pytest.mark.parametrize("during", ["command", "ops", "result", "final"])
+async def test_failed_history_append_ends_the_shell_once(during, monkeypatch):
+    exporter = _exported(monkeypatch)
     store = RecordingObserverStore()
-    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    clock = ManualClock(start=NEW_YEAR - 1)
+    obs = Observer(store=store, clock=clock)
+    failure = OSError("private store failure")
+
+    async def fail(_path, _data):
+        raise failure
+
+    if during != "command":
+        await obs.log_command("cat /a", "s", line="L")
+    monkeypatch.setattr(store, "append", fail)
+    with pytest.raises(OSError) as caught:
+        if during == "command":
+            await obs.log_command("cat /a", "s", line="L")
+        else:
+            midnight = int(NEW_YEAR * 1000)
+            records = [OpRecord("read", "/a", "ram", 1, midnight - 1, 1)]
+            if during == "ops":
+                records.append(OpRecord("read", "/b", "ram", 1, midnight, 1))
+            if during != "final":
+                clock.advance(1)
+            await obs.log_result(IOResult(), records, "s", line="L")
+    assert caught.value is failure
+    await obs.log_result(IOResult(), [], "s", line="L")
+    assert obs.line_span("L") is None
+    (shell,) = exporter.get_finished_spans()
+    assert shell.name == "shell"
+    assert shell.status.status_code == trace.StatusCode.ERROR
+    assert str(failure) not in shell.to_json()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_output_stream_keeps_the_ops_and_ends_the_span(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    store = RecordingObserverStore()
+    clock = ManualClock(start=NEW_YEAR)
+    obs = Observer(store=store, clock=clock)
     await obs.log_command("cat /a /b", "s", line="L")
     store.appends.clear()
     stamp = int(NEW_YEAR * 1000)
@@ -166,12 +213,25 @@ async def test_a_failed_output_stream_keeps_the_ops():
 
     async def stdout():
         yield b"a"
+        clock.advance(0.25)
         raise failure
 
     with pytest.raises(OSError) as error:
         await obs.log_result(IOResult(stdout=stdout()), records, "s", line="L")
 
     assert error.value is failure
+    (shell,) = exporter.get_finished_spans()
+    assert shell.name == "shell"
+    assert shell.end_time == (stamp + 250) * 1_000_000
+    assert shell.status.status_code == trace.StatusCode.ERROR
+    attributes = shell.attributes or {}
+    assert attributes["mirage.operation.failed"] is True
+    assert attributes["mirage.duration_ms"] == 250
+    assert (
+        not {"mirage.exit_code", "mirage.stdout", "mirage.stderr"}
+        & attributes.keys()
+    )
+    assert str(failure) not in shell.to_json()
     assert len(store.appends) == 1
     events = await obs.events("s")
     assert [event["type"] for event in events] == ["command", "vfs", "vfs"]
@@ -181,6 +241,7 @@ async def test_a_failed_output_stream_keeps_the_ops():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("during", ["staging", "stdout", "stderr"])
 async def test_cancellation_keeps_completed_ops(during, monkeypatch):
+    exporter = _exported(monkeypatch)
     store = RecordingObserverStore()
     obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
     await obs.log_command("cat /a /b", "s", line="L")
@@ -217,6 +278,8 @@ async def test_cancellation_keeps_completed_ops(during, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await task
 
+    (shell,) = exporter.get_finished_spans()
+    assert shell.status.status_code == trace.StatusCode.ERROR
     assert len(store.appends) == 1
     events = await obs.events("s")
     paths = ["/a"] if during == "staging" else ["/a", "/b"]
@@ -784,10 +847,461 @@ def _exported(monkeypatch) -> InMemorySpanExporter:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    monkeypatch.setattr(
-        observer_module, "_tracer", lambda: provider.get_tracer("t")
-    )
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
     return exporter
+
+
+def test_tool_metadata_counts_only_top_level_fields_and_text_bytes(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    tracer = trace.get_tracer("test")
+    for value, kind in (
+        ([{"private-key": "private-value"}], "array"),
+        (False, "boolean"),
+        (3, "number"),
+        (None, "null"),
+        ("", "text"),
+        ("é" * 8193, "text"),
+    ):
+        with tracer.start_as_current_span("tool.call") as span:
+            tool_input(span, {"private-input": value})
+            tool_output(span, value)
+        recorded = exporter.get_finished_spans()[-1]
+        assert dict(recorded.attributes or {}) == {
+            "mirage.tool.input_count": 1,
+            "mirage.tool.output_kind": kind,
+            **(
+                {"mirage.tool.output_bytes": len(value.encode())}
+                if isinstance(value, str)
+                else {}
+            ),
+        }
+
+
+@pytest.mark.asyncio
+async def test_builtin_spans_wrap_direct_and_named_tools_once(monkeypatch):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        with trace.get_tracer("t").start_as_current_span("agent") as parent:
+            await ws.tools.list()
+            assert not await ws.tools.search("private-query")
+            assert not (
+                await ws.tools.write("/private-path", "private-text")
+            ).is_error
+            assert (
+                await ws.tools.call("read", {"path": "/private-missing"})
+            ).is_error
+            assert not (await ws.tools.shell("echo hello")).is_error
+            with pytest.raises(KeyError):
+                await ws.tools.call("private-unknown", {})
+            assert trace.get_current_span() is parent
+    finally:
+        await ws.close()
+    spans = exporter.get_finished_spans()
+    calls = [s for s in spans if s.name == "tool.call"]
+    [listing] = [s for s in spans if s.name == "tool.list"]
+    [search] = [s for s in spans if s.name == "tool.search"]
+    assert listing.parent == search.parent == parent.get_span_context()
+    assert search.attributes["mirage.search.candidate_count"] == 0
+    assert [s.attributes["mirage.tool.name"] for s in calls] == [
+        "write",
+        "read",
+        "shell",
+    ]
+    assert all(s.parent == parent.get_span_context() for s in calls)
+    assert all(s.attributes["mirage.tool.kind"] == "builtin" for s in calls)
+    assert calls[1].status.status_code == trace.StatusCode.ERROR
+    assert calls[1].attributes["mirage.operation.failed"]
+    assert calls[2].attributes["mirage.tool.output_kind"] == "text"
+    assert calls[2].attributes["mirage.tool.output_bytes"] == 6
+    assert "mirage.tool.input_count" not in calls[2].attributes
+    [write] = [s for s in spans if s.name == "vfs.write"]
+    assert write.parent == calls[0].context
+    [shell] = [s for s in spans if s.name == "shell"]
+    assert shell.parent == calls[2].context
+    assert shell.attributes["mirage.command"] == "echo hello"
+    assert all("private-" not in s.to_json() for s in spans)
+
+
+@pytest.mark.asyncio
+async def test_monty_parents_host_work_without_exporting_payloads(monkeypatch):
+    exporter = _exported(monkeypatch)
+    tracer = trace.get_tracer("t")
+
+    class Echo(Tool):
+        write = False
+
+        async def execute(self, *args: str) -> str:
+            tracer.start_span("downstream").end()
+            return " ".join(args)
+
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        await ws.add_tools({"repeat": Echo(interfaces={"mcp": True})})
+        session = await ws.session("agent")
+        [hit] = await session.tools.search("repeat", mcp=True)
+        with tracer.start_as_current_span("caller") as caller:
+            direct = await session.tools.call(
+                hit["mcp"], {"args": ["private-é", "🦊"]}
+            )
+            assert direct.text == "private-é 🦊"
+            code = session.tools.code_tool()
+            assert code is not None
+            result = await code.execute(
+                {
+                    "code": (
+                        'await tool_search(query="private-search", limit=1)\n'
+                        'answer = await mcp__repeat__repeat(args=["private-code"])\n'
+                        'print(answer["content"][0]["text"])'
+                    )
+                }
+            )
+            assert result.text == "private-code\n"
+            assert trace.get_current_span() is caller
+        spans = exporter.get_finished_spans()
+        [first, search, nested] = [s for s in spans if s.name == "tool.call"]
+        [program] = [s for s in spans if s.name == "code.execute"]
+        [direct_line, code_line] = [s for s in spans if s.name == "shell"]
+        [one, two] = [s for s in spans if s.name == "downstream"]
+        assert first.parent == program.parent == caller.get_span_context()
+        assert direct_line.parent == first.context
+        assert one.parent == direct_line.context
+        assert code_line.parent == program.context
+        assert search.parent == nested.parent == code_line.context
+        assert two.parent == nested.context
+        assert first.attributes["mirage.tool.input_count"] == 1
+        assert first.attributes["mirage.tool.output_kind"] == "text"
+        assert first.attributes["mirage.tool.output_bytes"] == 15
+        assert search.attributes["mirage.tool.name"] == "tool_search"
+        assert search.attributes["mirage.tool.input_count"] == 2
+        assert search.attributes["mirage.tool.output_kind"] == "object"
+        assert "mirage.tool.output_bytes" not in search.attributes
+        assert program.attributes["mirage.runtime"] == "monty"
+        assert program.attributes["mirage.tool.input_count"] == 1
+        assert program.attributes["mirage.tool.output_bytes"] == 13
+        assert nested.attributes["mirage.tool.kind"] == "host"
+        assert nested.attributes["mirage.tool.input_count"] == 1
+        assert nested.attributes["mirage.tool.output_kind"] == "object"
+        assert "mirage.tool.output_bytes" not in nested.attributes
+        assert nested.attributes["mirage.tool.source"] == "repeat"
+        assert nested.attributes["mirage.tool.read_only"] is True
+        assert nested.attributes["mirage.session.id"] == "agent"
+        assert all("private-" not in s.to_json() for s in spans)
+        assert all("process.command_line" not in s.attributes for s in spans)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_named_code_calls_keep_overrides_and_scope_the_input_count(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    original = ws.tools.code_execute
+    invoked = []
+
+    async def execute(runtime, code):
+        invoked.append((runtime, code))
+        return await original(runtime, code)
+
+    run = ws.tools._run_code
+
+    async def nested(runtime, code, sandboxes):
+        if code == "print(1)":
+            return await original("monty", "print(2)")
+        return await run(runtime, code, sandboxes)
+
+    monkeypatch.setattr(ws.tools, "code_execute", execute)
+    monkeypatch.setattr(ws.tools, "_run_code", nested)
+    try:
+        result = await ws.tools.call(
+            "code_execute", {"runtime": "monty", "code": "print(1)"}
+        )
+        assert result.text == "2\n"
+        assert invoked == [("monty", "print(1)")]
+        assert (await original("monty", "print(3)")).text == "3\n"
+    finally:
+        await ws.close()
+    inner, outer, direct = (
+        s for s in exporter.get_finished_spans() if s.name == "code.execute"
+    )
+    assert inner.parent == outer.context
+    assert outer.attributes["mirage.tool.input_count"] == 2
+    assert "mirage.tool.input_count" not in inner.attributes
+    assert "mirage.tool.input_count" not in direct.attributes
+
+
+@pytest.mark.asyncio
+async def test_direct_and_guest_mcp_failures_mark_only_the_failed_call(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    async with served_mcp() as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            assert (await ws.tools.mcp["fail_always"].execute({})).is_error
+            result = await ws.tools.code_execute(
+                "monty", "await mcp__fruit__fail_always()"
+            )
+            assert not result.is_error
+            assert (await ws.tools.code_execute("monty", "1 / 0")).is_error
+            spans = exporter.get_finished_spans()
+            calls = [s for s in spans if s.name == "tool.call"]
+            assert len(calls) == 2
+            remote = [s for s in spans if s.name == "mcp.call"]
+            assert [s.parent for s in remote] == [s.context for s in calls]
+            for call in calls:
+                assert call.attributes["mirage.tool.kind"] == "mcp"
+                assert call.attributes["mirage.tool.source"] == "fruit"
+                assert call.attributes["mirage.tool.input_count"] == 0
+                assert call.status.status_code == trace.StatusCode.ERROR
+                assert call.attributes["mirage.operation.failed"]
+            [ok, failed] = [s for s in spans if s.name == "code.execute"]
+            assert ok.status.status_code != trace.StatusCode.ERROR
+            assert failed.status.status_code == trace.StatusCode.ERROR
+            assert all("boom" not in s.to_json() for s in spans)
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_aborted_policy_ends_the_shell_span(monkeypatch):
+    exporter = _exported(monkeypatch)
+    stop = asyncio.Event()
+
+    class Abort(Policy):
+        async def pre_execute(self, ctx):
+            stop.set()
+
+    ws = Workspace({}, policies=[Abort()])
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell("echo ok", cancel=stop)
+    finally:
+        await ws.close()
+    (shell,) = (s for s in exporter.get_finished_spans() if s.name == "shell")
+    assert shell.end_time is not None
+    assert ws.observer.line_span(shell.attributes["mirage.line.id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_failed_session_flush_ends_the_last_entry(monkeypatch):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({})
+    failure = OSError("session flush failed")
+
+    async def fail(_session):
+        raise failure
+
+    try:
+        monkeypatch.setattr(ws._session_mgr, "flush", fail)
+        with pytest.raises(OSError) as caught:
+            await ws.shell("echo a\necho b")
+        assert caught.value is failure
+    finally:
+        await ws.close()
+    first, last = (
+        s for s in exporter.get_finished_spans() if s.name == "shell"
+    )
+    assert first.attributes["mirage.exit_code"] == 0
+    assert last.status.status_code == trace.StatusCode.ERROR
+    assert str(failure) not in last.to_json()
+
+
+@pytest.mark.asyncio
+async def test_close_joins_a_streamed_shell_and_its_job(monkeypatch):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({})
+    try:
+        assert (await ws.shell("echo >")).exit_code == 2
+        execution = await ws.shell(
+            "sleep 60 & echo ready; sleep 60", stream=True
+        )
+        assert (
+            await asyncio.wait_for(anext(execution.events), 5)
+        ).data == b"ready\n"
+    finally:
+        await ws.close()
+    spans = exporter.get_finished_spans()
+    refused, streamed = (s for s in spans if s.name == "shell")
+    assert refused.attributes["mirage.exit_code"] == 2
+    assert streamed.end_time is not None
+    (job,) = (s for s in spans if s.name == "job")
+    assert job.end_time is not None
+
+
+@pytest.mark.asyncio
+async def test_pipeline_and_job_spans_follow_the_entry_that_launched_them(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    source = "echo first\necho two | cat\nsleep 30 &"
+    ws = Workspace({"/": RAMVFS()})
+    try:
+        result = await ws.shell(source)
+        assert result.exit_code == 0
+        assert (await ws.shell("kill %1; wait")).exit_code == 0
+    finally:
+        await ws.close()
+    spans = exporter.get_finished_spans()
+    first, pipe, launch, _ = (s for s in spans if s.name == "shell")
+    [job] = [s for s in spans if s.name == "job"]
+    processes = {
+        s.attributes["process.command_line"]: s
+        for s in spans
+        if s.name == "process"
+    }
+    assert result.span_context == first.context
+    assert processes[source].parent == first.context
+    for child in (processes["echo two"], processes["cat"]):
+        assert child.parent == pipe.context
+        assert (
+            child.attributes["mirage.line.id"]
+            == pipe.attributes["mirage.line.id"]
+        )
+        assert (
+            child.attributes["process.parent_pid"]
+            == processes[source].attributes["process.pid"]
+        )
+    assert job.parent == launch.context
+    assert processes["sleep 30"].parent == job.context
+    for child in (job, processes["sleep 30"]):
+        assert (
+            child.attributes["mirage.line.id"]
+            == launch.attributes["mirage.line.id"]
+        )
+    assert not trace.get_current_span().get_span_context().is_valid
+
+
+@pytest.mark.asyncio
+async def test_each_entry_parents_its_work_under_its_caller(monkeypatch):
+    exporter = _exported(monkeypatch)
+    tracer = observer_module._tracer()
+    both = asyncio.Barrier(2)
+
+    class Watch(Policy):
+        async def pre_vfs(self, ctx):
+            if ctx.call.name == "mkdir":
+                if ctx.path.virtual in ("/one", "/other"):
+                    await both.wait()
+                tracer.start_span(ctx.path.virtual).end()
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE, policies=[Watch()])
+    ws.create_session("other")
+
+    async def run(session, line):
+        with tracer.start_as_current_span(session) as parent:
+            if session == "other":
+                execution = await ws.shell(
+                    line, session_id=session, stream=True
+                )
+                async for _ in execution.events:
+                    pass
+                result = await execution.wait()
+            else:
+                result = await ws.shell(line, session_id=session)
+            assert trace.get_current_span() is parent
+            assert result.exit_code == 0
+            return result.span_context
+
+    try:
+        first, other = await asyncio.wait_for(
+            asyncio.gather(
+                run(
+                    ws.default_session_id,
+                    "mkdir /one\ntrap 'mkdir /two' ERR; false; true",
+                ),
+                run("other", "mkdir /other"),
+            ),
+            timeout=5,
+        )
+        assert not trace.get_current_span().get_span_context().is_valid
+        spans = exporter.get_finished_spans()
+        shells = [s for s in spans if s.name == "shell"]
+        assert len(shells) == 3
+        by_name = {s.name: s for s in spans}
+        for shell in shells:
+            attrs = shell.attributes or {}
+            session = attrs["mirage.session.id"]
+            path = attrs["mirage.command"].removeprefix("mkdir ")
+            if path.startswith("trap "):
+                path = "/two"
+            assert shell.parent == by_name[session].context
+            assert by_name[path].parent == shell.context
+            assert ws.observer.line_span(attrs["mirage.line.id"]) is None
+            if path != "/two":
+                assert shell.context == (
+                    other if session == "other" else first
+                )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_whole_line_runtime_runs_under_the_typed_span(monkeypatch):
+    exporter = _exported(monkeypatch)
+    tracer = observer_module._tracer()
+
+    class Box(Runtime, LineExecutorMixin):
+        name = "box"
+        captures = ("@line",)
+
+        async def run_line(self, engine, paths, texts, ctx, output, errors):
+            tracer.start_span("inside").end()
+            return RunResult(exit_code=0)
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[Box()])
+    try:
+        result = await ws.shell("echo one\necho two")
+        spans = exporter.get_finished_spans()
+        [shell] = [s for s in spans if s.name == "shell"]
+        [inside] = [s for s in spans if s.name == "inside"]
+        assert inside.parent == result.span_context == shell.context
+        with tracer.start_as_current_span("caller") as caller:
+            unrecorded = await ws.shell("echo three", record=False)
+            assert unrecorded.span_context is None
+            latest = [
+                s for s in exporter.get_finished_spans() if s.name == "inside"
+            ]
+            assert len(latest) == 2
+            assert latest[-1].parent == caller.get_span_context()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_noop_tracer_leaves_shell_context_empty(monkeypatch):
+    monkeypatch.setattr(observer_module, "_tracer", trace.NoOpTracer)
+    host = TracerProvider().get_tracer("host")
+    ws = Workspace({"/": RAMVFS()})
+    try:
+        with host.start_as_current_span("parent"):
+            assert (await ws.shell("echo hi")).span_context is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_long_line_keeps_the_first_context_after_eviction(monkeypatch):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({"/": RAMVFS()})
+    try:
+        result = await ws.shell(" \n" * HISTORY_MAX_RECORDS + "true")
+        shells = [
+            s for s in exporter.get_finished_spans() if s.name == "shell"
+        ]
+        assert len(shells) == HISTORY_MAX_RECORDS + 1
+        assert result.span_context == shells[0].context
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -842,6 +1356,8 @@ def test_a_finished_line_is_one_span_its_vfs_calls_stay_out_of(monkeypatch):
             "mirage.workspace.id": "w",
             "mirage.session.id": "s1",
             "mirage.command": "cat /d/a",
+            "mirage.vfs.calls": 1,
+            "mirage.vfs.bytes": 6,
             "mirage.exit_code": 1,
             "mirage.timestamp": start,
             "mirage.duration_ms": 1000,
@@ -964,6 +1480,8 @@ def test_spans_leave_out_output_when_told_to(monkeypatch):
                 "mirage.workspace.id": "w",
                 "mirage.session.id": "s1",
                 "mirage.command": "cat /d/a",
+                "mirage.vfs.calls": 1,
+                "mirage.vfs.bytes": 6,
                 "mirage.exit_code": 0,
                 "mirage.timestamp": int(NEW_YEAR * 1000),
                 "mirage.duration_ms": 0,
@@ -1189,17 +1707,22 @@ async def test_a_child_of_a_stopping_parent_goes_under_it(monkeypatch):
         ended_at=3.0,
         exit=143,
     )
-    obs = Observer(processes=lambda: [shell, child])
+    stale = replace(child, id=ProcessId("w", 12), command="old writer")
+    child = replace(child, stdin=stale.pid)
+    obs = Observer(processes=lambda: [shell, child, stale])
     await obs.log_command("(train) &", "s", line="line_1")
+    obs.trace_process(child)
     obs.trace_process(child)
     obs.trace_process(
         replace(shell, state=ProcessState.EXITED, ended_at=4.0, exit=143)
     )
     await obs.log_result(IOResult(exit_code=143), [], "s", line="line_1")
+    assert len(exporter.get_finished_spans()) == 3
     spans = {
         (s.attributes or {}).get("process.command_line", s.name): s
         for s in exporter.get_finished_spans()
     }
+    assert not spans["train"].links
     for name, above in (("train", "(train) &"), ("(train) &", "shell")):
         context = spans[above].get_span_context()
         assert context is not None
@@ -1290,6 +1813,38 @@ async def test_a_process_links_to_each_it_read_from(monkeypatch):
     ]
 
 
+@pytest.mark.asyncio
+async def test_failed_observer_append_preserves_vfs_results_and_spans(
+    monkeypatch, caplog, tmp_path
+):
+    exporter = _exported(monkeypatch)
+    root = tmp_path / "secret-store-path"
+    root.touch()
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        observe=DiskObserverStore(str(root)),
+    )
+    try:
+        with caplog.at_level(logging.DEBUG, logger="mirage.workspace.files"):
+            await ws.vfs.write("/data/a.txt", b"hello")
+            assert await ws.vfs.exists("/data/a.txt")
+            assert await ws.vfs.is_file("/data/a.txt")
+            assert await ws.vfs.is_dir("/data")
+            stream = await ws.vfs.read("/data/a.txt", stream=True)
+            assert b"".join([chunk async for chunk in stream]) == b"hello"
+    finally:
+        await ws.close()
+    names = [s.name for s in exporter.get_finished_spans()]
+    assert names.count("vfs.write") == names.count("vfs.read") == 1
+    assert any(
+        r.levelno == logging.DEBUG
+        and r.message == "failed to record VFS operation"
+        for r in caplog.records
+    )
+    assert root.name not in caplog.text
+
+
 # A call the caller makes to a mount itself is a `vfs.<call>` span of its
 # own; a typed line is a `shell` span whose calls to mounts send none.
 @pytest.mark.asyncio
@@ -1300,9 +1855,14 @@ async def test_a_call_made_through_vfs_is_a_span_a_lines_calls_are_not(
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         await ws.vfs.write("/data/a.txt", b"hello")
-        await ws.vfs.read("/data/a.txt")
+        assert [s.name for s in exporter.get_finished_spans()] == ["vfs.write"]
+        stream = await ws.vfs.read("/data/a.txt", stream=True)
+        assert b"".join([chunk async for chunk in stream]) == b"hello"
+        assert [s.name for s in exporter.get_finished_spans()] == [
+            "vfs.write",
+            "vfs.read",
+        ]
         await ws.shell("wc -l /data/a.txt")
-        await asyncio.sleep(0.05)
     finally:
         await ws.close()
     spans = exporter.get_finished_spans()

@@ -256,6 +256,7 @@ from mirage.workspace.dispatcher.search_batch import (
     PageOrder,
     SearchCursor,
     SearchPage,
+    trace_search,
     walk_place,
 )
 from mirage.workspace.dispatcher.stream import (
@@ -2395,22 +2396,34 @@ class Dispatcher:
             return _seen_held(
                 stage, call, _unfollowed(call, served)
             ), IOResult()
-        if search_policy_generation is not None:
-            return (
-                await self._file_batch(
-                    call,
-                    mount,
-                    search_prune,
-                    search_policy_generation,
-                    lambda: self._perform(
-                        name, kwargs, caller, call, mount, boundary, mark
-                    ),
-                ),
-                IOResult(),
+        if search_policy_generation is not None or name == "files_containing":
+            collect = functools.partial(
+                self._perform,
+                name,
+                kwargs,
+                caller,
+                call,
+                mount,
+                boundary,
+                mark,
             )
-        result = await self._perform(
-            name, kwargs, caller, call, mount, boundary, mark
-        )
+            if search_policy_generation is not None:
+                candidates = await trace_search(
+                    name,
+                    lambda: self._file_batch(
+                        call,
+                        mount,
+                        search_prune,
+                        search_policy_generation,
+                        collect,
+                    ),
+                )
+                return candidates, IOResult()
+            result = await trace_search(name, collect)
+        else:
+            result = await self._perform(
+                name, kwargs, caller, call, mount, boundary, mark
+            )
         if level_state is not None and result is not None:
             # Recheck the listed directory before each use. A link above
             # it can redirect the walk without touching the old target.

@@ -18,6 +18,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from threading import RLock
 
+from opentelemetry.trace import SpanContext
+
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.types import LineId
 from mirage.io.yield_budget import YieldBudget
@@ -55,6 +57,9 @@ class LineHandle:
         self._budget = YieldBudget()
         self._on_start = on_start
         self._stop_signal: int | None = None
+        # The first history entry's context stays with this invocation,
+        # even if a long run outlives the observer's recent span cache.
+        self.span_context: SpanContext | None = None
         # The server can cancel while the workspace registers or ends the
         # line. Publish each change before the next one starts.
         self.lock = RLock()

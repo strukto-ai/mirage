@@ -77,9 +77,15 @@ program's output streams into the mount.
 
 This S3 bucket has an Elasticsearch index keyed by object path.
 Implement `filesContaining` to query one word at a time for `grep -rw` and `rg -w`.
+Install the Elasticsearch client and OpenTelemetry API alongside the Mirage packages.
+
+```sh
+npm install @elastic/elasticsearch @opentelemetry/api
+```
 
 ```ts
 import { Client } from '@elastic/elasticsearch'
+import { trace } from '@opentelemetry/api'
 import { MountMode, S3VFS, Workspace, type PathSpec, type S3Config } from '@struktoai/mirage-node'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 
@@ -99,6 +105,7 @@ class IndexedS3VFS extends S3VFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord) return null
+    trace.getActiveSpan()?.setAttribute('mirage.search.provider', 'elasticsearch')
     const found = await this.es.search({
       index: this.config.bucket,
       query: { match_phrase: { body: text } },

@@ -22,6 +22,8 @@ from dataclasses import dataclass, fields, replace
 from typing import Literal, TypeGuard
 from weakref import WeakKeyDictionary
 
+from opentelemetry.trace import Span
+
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.annotations import tool_read_only
@@ -43,6 +45,7 @@ from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.gateway import run_with_egress
+from mirage.observe.trace import fail_operation, operation_span
 from mirage.policy.builtin.output_cap import (
     LINE_NAME,
     line_timeout,
@@ -67,6 +70,7 @@ from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
 from mirage.utils.ids import IdSource
 from mirage.utils.naming import command_word
+from mirage.utils.sanitize import byte_length
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
 from mirage.workspace.executor.command.reading import context_words, read_line
@@ -187,6 +191,7 @@ class ToolFunction:
         kind (str): the installed source's kind, shared by discovery surfaces.
         output_schema (Mapping[str, JsonValue] | None): declared JSON result.
         read_only (bool): the operation is read-only for all arguments.
+        host_tool (bool): a host callback exposed through a CLI.
     """
 
     name: str
@@ -205,6 +210,7 @@ class ToolFunction:
     kind: str = "cli"
     output_schema: Mapping[str, JsonValue] | None = None
     read_only: bool = False
+    host_tool: bool = False
 
     def snapshot(self) -> "ToolFunction":
         """Detach schema data while keeping the registration and handlers."""
@@ -343,6 +349,76 @@ class ToolFunction:
             self.words if self.opening is None else self.opening(arguments)
         )
         return (*opening, *self.lower(arguments))
+
+
+def tool_attributes(
+    tool: ToolFunction | str, session_id: str
+) -> dict[str, str | bool]:
+    """Trace only a resolved registration or a fixed builtin name.
+
+    Args:
+        tool (ToolFunction | str): the installed operation or builtin.
+        session_id (str): the calling session.
+    """
+    if isinstance(tool, str):
+        return {
+            "mirage.session.id": session_id,
+            "mirage.tool.name": tool,
+            "mirage.tool.kind": "builtin",
+        }
+    kind = tool.kind if tool.kind in ("mcp", "graphql", "openapi") else "cli"
+    return {
+        "mirage.session.id": session_id,
+        "mirage.tool.name": tool.name,
+        "mirage.tool.kind": "host" if tool.host_tool else kind,
+        "mirage.tool.source": tool.source_name,
+        "mirage.tool.read_only": tool.read_only,
+    }
+
+
+def tool_input(span: Span, arguments: Mapping[str, JsonValue]) -> None:
+    """Count only the named arguments supplied by the caller.
+
+    Args:
+        span (Span): the existing tool span.
+        arguments (Mapping[str, JsonValue]): the input before lowering or defaults.
+    """
+    if span.is_recording() and isinstance(arguments, dict):
+        span.set_attribute("mirage.tool.input_count", len(arguments))
+
+
+def tool_output(span: Span, value: JsonValue) -> None:
+    """Classify the returned value without serializing structured results.
+
+    Args:
+        span (Span): the existing tool span.
+        value (JsonValue): the result as returned to the caller.
+    """
+    if not span.is_recording():
+        return
+    if isinstance(value, str):
+        kind = "text"
+        # Bound the temporary UTF-8 encoding even for long non-ASCII replies.
+        size = (
+            len(value)
+            if value.isascii()
+            else sum(
+                byte_length(value[i : i + 8192])
+                for i in range(0, len(value), 8192)
+            )
+        )
+        span.set_attribute("mirage.tool.output_bytes", size)
+    elif isinstance(value, dict):
+        kind = "object"
+    elif isinstance(value, list):
+        kind = "array"
+    elif isinstance(value, bool):
+        kind = "boolean"
+    elif value is None:
+        kind = "null"
+    else:
+        kind = "number"
+    span.set_attribute("mirage.tool.output_kind", kind)
 
 
 def identifier(*parts: str) -> str:
@@ -868,6 +944,8 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
             replace(
                 fn,
                 owner=install.activity,
+                host_tool=isinstance(install, CLIInstall)
+                and install.cli.host_tool,
                 source_name=key,
                 source_description=description,
                 shell_enabled=shell,
@@ -1740,7 +1818,13 @@ def bound_functions(
 
     async def find(arguments: Mapping[str, JsonValue]) -> JsonValue:
         found = definitions if python or not codex else search
-        return found(visible(), arguments)
+        with operation_span(
+            "tool.call", tool_attributes("tool_search", session.session_id)
+        ) as span:
+            tool_input(span, arguments)
+            answer = found(visible(), arguments)
+            tool_output(span, answer)
+            return answer
 
     calls["tool_search"] = find
     if not codex:
@@ -1755,15 +1839,33 @@ async def _bound(
     registry: MountRegistry,
     session: SessionState,
 ) -> JsonValue:
-    if function.operation is None:
-        return await call_function(
-            function, arguments, shell, registry.code_mode
-        )
-    result = await call_structured(registry, session, function, arguments)
-    if registry.code_mode == "codex":
-        return {"isError": False, **result}
-    if result.get("isError") is True:
-        raise FunctionError(function.name, mcp_text(result))
-    if function.mcp_tool is not None and "structuredContent" in result:
-        return result["structuredContent"]
-    return _parsed(mcp_text(result))
+    with operation_span(
+        "tool.call", tool_attributes(function, session.session_id)
+    ) as span:
+        tool_input(span, arguments)
+        if function.operation is None:
+            answer = await call_function(
+                function, arguments, shell, registry.code_mode
+            )
+        else:
+            result = await call_structured(
+                registry, session, function, arguments
+            )
+            if registry.code_mode == "codex":
+                answer = {"isError": False, **result}
+            elif result.get("isError") is True:
+                raise FunctionError(function.name, mcp_text(result))
+            elif (
+                function.mcp_tool is not None and "structuredContent" in result
+            ):
+                answer = result["structuredContent"]
+            else:
+                answer = _parsed(mcp_text(result))
+        if (
+            registry.code_mode == "codex"
+            and isinstance(answer, dict)
+            and answer.get("isError") is True
+        ):
+            fail_operation(span)
+        tool_output(span, answer)
+        return answer

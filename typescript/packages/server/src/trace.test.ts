@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
 import {
   context,
   propagation,
   trace,
+  type Attributes,
   type Context,
   type Span,
   type SpanContext,
@@ -26,6 +27,7 @@ import {
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
 import { W3CTraceContextPropagator } from '@opentelemetry/core'
 import { buildApp } from './app.ts'
+import { McpToolOperations, OutputProgress } from './mcp/progress.ts'
 import { requestContext } from './trace.ts'
 
 const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
@@ -34,6 +36,8 @@ const TRACEPARENT = `00-${TRACE_ID}-${PARENT_ID}-01`
 
 interface Started {
   name: string
+  attributes: Attributes
+  ends: number
   parent: SpanContext | undefined
   context: SpanContext
 }
@@ -42,10 +46,12 @@ interface Started {
 function exported(): Started[] {
   const spans: Started[] = []
   const fake = {
-    startSpan(name: string, _options: SpanOptions = {}, ctx: Context = context.active()) {
+    startSpan(name: string, options: SpanOptions = {}, ctx: Context = context.active()) {
       const parent = trace.getSpanContext(ctx)
       const started: Started = {
         name,
+        attributes: { ...options.attributes },
+        ends: 0,
         parent,
         context: {
           traceId: parent?.traceId ?? String(spans.length + 1).padStart(32, '0'),
@@ -56,8 +62,14 @@ function exported(): Started[] {
       spans.push(started)
       const span = {
         isRecording: () => true,
-        setAttribute: () => span,
-        end: () => undefined,
+        setAttribute(key: string, value: Attributes[string]) {
+          started.attributes[key] = value
+          return span
+        },
+        setStatus: () => span,
+        end() {
+          started.ends++
+        },
         spanContext: () => started.context,
       }
       return span as unknown as Span
@@ -114,7 +126,55 @@ describe('requestContext', () => {
 // A shell request that carries a traceparent and no instrumentation puts
 // its line's command span in the caller's trace, under the caller's span.
 describe('a shell request', () => {
-  it('puts its line in the caller trace', async () => {
+  it.each([false, true])(
+    'traces one MCP shell tool around streamed output (daemon=%s)',
+    async (daemon) => {
+      const spans = exported()
+      const app = buildApp()
+      try {
+        await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { id: 'traced', config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
+        })
+        const ops = daemon
+          ? await app.mcp.tools('traced', null, null)
+          : new McpToolOperations(app.registry.get('traced').runner.ws)
+        if (typeof ops === 'string') throw new Error(ops)
+        const previews: [number, string][] = []
+        const progress = new OutputProgress((value, message) => {
+          previews.push([value, message])
+          return Promise.resolve()
+        })
+        const result = await context.with(requestContext({ traceparent: TRACEPARENT }), () =>
+          ops.shell('echo café; false', undefined, progress),
+        )
+        expect(result.isError).toBe(true)
+        expect(result.content[0]?.text).toBe('café\n')
+        expect(previews).toEqual([[1, '[stdout] café\n']])
+      } finally {
+        trace.disable()
+        await app.close()
+      }
+      const tools = spans.filter((s) => s.name === 'tool.call')
+      const shells = spans.filter((s) => s.name === 'shell')
+      expect(tools).toHaveLength(1)
+      expect(shells).toHaveLength(1)
+      expect(tools[0]?.ends).toBe(1)
+      expect(tools[0]?.parent?.spanId).toBe(PARENT_ID)
+      expect(shells[0]?.parent).toEqual(tools[0]?.context)
+      expect(tools[0]?.attributes).toEqual({
+        'mirage.tool.name': 'shell',
+        'mirage.tool.kind': 'builtin',
+        'mirage.session.id': shells[0]?.attributes['mirage.session.id'],
+        'mirage.tool.output_kind': 'text',
+        'mirage.tool.output_bytes': Buffer.byteLength('café\n'),
+        'mirage.operation.failed': true,
+      })
+    },
+  )
+
+  it.each([false, true])('puts its line in the caller trace (stream=%s)', async (stream) => {
     const spans = exported()
     const app = buildApp()
     try {
@@ -125,11 +185,18 @@ describe('a shell request', () => {
       })
       const traced = await app.inject({
         method: 'POST',
-        url: '/v1/workspaces/traced/shell',
-        headers: { traceparent: TRACEPARENT },
+        url: `/v1/workspaces/traced/shell?stream=${String(stream)}`,
+        headers: { traceparent: TRACEPARENT, tracestate: 'vendor=1' },
         payload: { command: 'echo hi' },
       })
       expect(traced.statusCode, traced.body).toBe(200)
+      const result = stream
+        ? (JSON.parse(traced.body.trim().split('\n').at(-1) ?? '') as { result: unknown }).result
+        : traced.json<unknown>()
+      const shell = spans.find((s) => s.name === 'shell')
+      assert.isDefined(shell)
+      expect(result).toHaveProperty('traceparent', `00-${TRACE_ID}-${shell.context.spanId}-01`)
+      expect(result).not.toHaveProperty('tracestate')
       const untraced = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/traced/shell',
@@ -137,6 +204,7 @@ describe('a shell request', () => {
       })
       expect(untraced.statusCode, untraced.body).toBe(200)
     } finally {
+      trace.disable()
       await app.close()
     }
     const [joined, alone] = spans.filter((s) => s.name === 'shell')

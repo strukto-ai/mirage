@@ -21,6 +21,7 @@ import {
   METHOD_NOT_FOUND,
   ProtocolError,
 } from '@modelcontextprotocol/client'
+import { trace, SpanStatusCode, type Tracer } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   bearerConfig,
@@ -143,6 +144,27 @@ describe('MCPClient', () => {
       fake.down = false
       expect((await ws.shell('fx list-items')).exitCode).toBe(0)
     })
+  })
+
+  it('traces MCP call failures without payloads', async () => {
+    const span = { setStatus: vi.fn(), setAttribute: vi.fn(), end: vi.fn() }
+    const startSpan = vi.fn(() => span)
+    const stub = vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan } as unknown as Tracer)
+    try {
+      await kept(async (ws) => {
+        const client = ws.clis().get('fx')?.client as MCPClient
+        expect((await client.callTool('echo_args', { text: 'private' })).isError).not.toBe(true)
+        expect(span.setAttribute).not.toHaveBeenCalled()
+        expect((await client.callTool('fail_always', {})).isError).toBe(true)
+        await expect(client.callTool('no_tool', {})).rejects.toThrow(/no tool/)
+      })
+      expect(startSpan.mock.calls).toEqual(Array(3).fill(['mcp.call', { attributes: {} }]))
+      expect(span.setAttribute.mock.calls).toEqual(Array(2).fill(['mirage.operation.failed', true]))
+      expect(span.setStatus.mock.calls).toEqual(Array(2).fill([{ code: SpanStatusCode.ERROR }]))
+      expect(span.end).toHaveBeenCalledTimes(3)
+    } finally {
+      stub.mockRestore()
+    }
   })
 
   it('keeps the client on an error the server answered', async () => {

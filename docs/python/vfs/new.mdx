@@ -84,6 +84,7 @@ Implement `files_containing` to query one word at a time for `grep -rw` and `rg 
 
 ```python
 from elasticsearch import AsyncElasticsearch
+from opentelemetry import trace
 
 from mirage import MountMode, PathSpec, Workspace
 from mirage.utils.key_prefix import mounted_path
@@ -102,6 +103,7 @@ class IndexedS3VFS(S3VFS):
     ) -> list[PathSpec] | None:
         if not whole_word:
             return None
+        trace.get_current_span().set_attribute("mirage.search.provider", "elasticsearch")
         found = await self.es.search(
             index=self.config.bucket,
             query={"match_phrase": {"body": text}},

@@ -78,7 +78,7 @@ export class DaemonToolOperations extends McpToolOperations {
     return new Session(this.entry.runner.ws, this.sessionId).tools.search(query, options)
   }
 
-  override async shell(
+  protected override async runShell(
     command: string,
     signal?: AbortSignal,
     progress?: OutputProgress,

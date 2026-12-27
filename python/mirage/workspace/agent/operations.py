@@ -18,6 +18,7 @@ import logging
 import posixpath
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -32,6 +33,7 @@ from typing import (
 from mirage.context import strongest_under_session
 from mirage.errors.types import StaleWriteError
 from mirage.io.types import IOResult, materialize
+from mirage.observe.trace import fail_operation, operation_span
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
 from mirage.runtime.types import CodeMode, CodeRuntime
@@ -67,6 +69,9 @@ from mirage.workspace.tools.functions import (
     ToolFunction,
     invoke_function,
     mcp_text,
+    tool_attributes,
+    tool_input,
+    tool_output,
 )
 from mirage.workspace.tools.types import (
     CLIInvocation,
@@ -77,6 +82,10 @@ from mirage.workspace.tools.types import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_READ_LIMIT = 2000
+
+_code_input_count = ContextVar[int | None](
+    "mirage_code_input_count", default=None
+)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -311,6 +320,53 @@ def writes(session: SessionState, mounts: list[MountEntry]) -> bool:
     )
 
 
+async def operation_result(
+    name: Literal["tool.call", "code.execute"],
+    attributes: Mapping[str, str | int | bool],
+    run: Callable[[], Awaitable[ToolResult]],
+    arguments: Mapping[str, Any] | None = None,
+) -> ToolResult:
+    """Count a tool's returned error as a failure even without an exception.
+
+    Args:
+        name (str): fixed trace operation.
+        attributes (Mapping[str, str | int | bool]): metadata for the span.
+        run (Callable): the session's tool invocation.
+        arguments (Mapping[str, Any] | None): original named input, when available.
+    """
+    with operation_span(name, attributes) as span:
+        if arguments is not None:
+            tool_input(span, arguments)
+        result = await run()
+        if result.is_error:
+            fail_operation(span)
+        tool_output(span, result.text)
+        return result
+
+
+def builtin(
+    method: Callable[
+        Concatenate["MirageToolOperations", P], Awaitable[ToolResult]
+    ],
+) -> Callable[Concatenate["MirageToolOperations", P], Awaitable[ToolResult]]:
+    """Trace the method shared by direct and named calls to a builtin.
+
+    Args:
+        method (Callable): the tool method, including its batch form.
+    """
+    name = method.__name__.removeprefix("batch_")
+
+    @functools.wraps(method)
+    async def call(
+        self: "MirageToolOperations", *args: P.args, **kwargs: P.kwargs
+    ) -> ToolResult:
+        return await self._trace_builtin(
+            name, lambda: method(self, *args, **kwargs)
+        )
+
+    return call
+
+
 def one_call(
     method: Callable[Concatenate["MirageToolOperations", P], Awaitable[R]],
 ) -> Callable[Concatenate["MirageToolOperations", P], Awaitable[R]]:
@@ -435,6 +491,20 @@ class MirageToolOperations:
             return self._own
         return await self._session._reads()
 
+    async def _trace_builtin(
+        self, name: str, run: Callable[[], Awaitable[ToolResult]]
+    ) -> ToolResult:
+        """Trace a builtin, including its streaming MCP implementation.
+
+        Args:
+            name (str): The builtin's fixed name.
+            run (Callable): The session's implementation.
+        """
+        return await operation_result(
+            "tool.call", tool_attributes(name, self._session.session_id), run
+        )
+
+    @builtin
     async def shell(self, command: str) -> ToolResult:
         """Run a command line in the session's shell.
 
@@ -446,6 +516,7 @@ class MirageToolOperations:
         """
         return _io_result(await self._session.shell(command))
 
+    @builtin
     @one_call
     async def read(
         self, path: str, offset: int = 0, limit: int = DEFAULT_READ_LIMIT
@@ -505,6 +576,7 @@ class MirageToolOperations:
         """
         return await self.batch_write([(path, content)])
 
+    @builtin
     @one_call
     async def batch_write(self, files: list[tuple[str, str]]) -> ToolResult:
         """Write files, one or several, in one call.
@@ -553,6 +625,7 @@ class MirageToolOperations:
             ]
         )
 
+    @builtin
     @one_call
     async def batch_edit(
         self, edits: list[tuple[str, str, str, bool]]
@@ -650,6 +723,7 @@ class MirageToolOperations:
             [(path, old_string, new_string, replace_all)]
         )
 
+    @builtin
     async def ls(self, path: str) -> ToolResult:
         """List a directory.
 
@@ -661,6 +735,7 @@ class MirageToolOperations:
         """
         return _io_result(await self._session.shell(f"ls {shlex.quote(path)}"))
 
+    @builtin
     async def grep(
         self,
         pattern: str,
@@ -751,6 +826,16 @@ class MirageToolOperations:
     async def _execute_mcp(
         self, fn: ToolFunction, arguments: Mapping[str, Any]
     ) -> ToolResult:
+        return await operation_result(
+            "tool.call",
+            tool_attributes(fn, self._session.session_id),
+            lambda: self._mcp_result(fn, arguments),
+            arguments,
+        )
+
+    async def _mcp_result(
+        self, fn: ToolFunction, arguments: Mapping[str, Any]
+    ) -> ToolResult:
         if not isinstance(arguments, Mapping):
             return _error_result(f"{fn.name}: expected an object")
         if fn.operation is not None:
@@ -800,7 +885,9 @@ class MirageToolOperations:
             selected = pinned or arguments.get("runtime")
             if selected not in runtimes:
                 return _error_result("code_execute: choose monty or quickjs\n")
-            return await self.code_execute(selected, arguments["code"])
+            return await self._execute_code(
+                selected, arguments["code"], arguments
+            )
 
         return CodeTool(
             code_execute_description(
@@ -814,6 +901,20 @@ class MirageToolOperations:
             execute,
             raw_js=pinned == "quickjs" and self._session.code_mode == "codex",
         )
+
+    async def _execute_code(
+        self,
+        runtime: CodeRuntime | None,
+        code: str,
+        arguments: Mapping[str, Any],
+    ) -> ToolResult:
+        # Keep adapter overrides on the public dispatch path. Only the
+        # field count crosses that boundary, never a copy of the arguments.
+        token = _code_input_count.set(len(arguments))
+        try:
+            return await self.code_execute(runtime, code)
+        finally:
+            _code_input_count.reset(token)
 
     async def code_execute(
         self, runtime: CodeRuntime | None, code: str
@@ -841,10 +942,32 @@ class MirageToolOperations:
             ToolResult: what the program printed, its failure, or that
             the workspace runs no such sandbox.
         """
+        count = _code_input_count.get()
+        if count is not None:
+            _code_input_count.set(None)
         await self._session._loaded()
         sandboxes = self._session.code_runtimes()
         if runtime is None and len(sandboxes) == 1:
             runtime = sandboxes[0]
+        attributes: dict[str, str | int | bool] = {
+            "mirage.session.id": self._session.session_id
+        }
+        if count is not None:
+            attributes["mirage.tool.input_count"] = count
+        if runtime is not None and runtime in sandboxes:
+            attributes["mirage.runtime"] = runtime
+        return await operation_result(
+            "code.execute",
+            attributes,
+            lambda: self._run_code(runtime, code, sandboxes),
+        )
+
+    async def _run_code(
+        self,
+        runtime: CodeRuntime | None,
+        code: str,
+        sandboxes: tuple[CodeRuntime, ...],
+    ) -> ToolResult:
         if runtime is None:
             return _error_result("code_execute: choose monty or quickjs\n")
         if runtime not in sandboxes:
@@ -865,6 +988,7 @@ class MirageToolOperations:
             await self._session.shell(shell_join(words), machine=machine)
         )
 
+    @builtin
     @one_call
     async def glob(self, pattern: str, path: str = "/") -> ToolResult:
         """Find files, not directories, whose path matches a pattern.
@@ -994,8 +1118,8 @@ class MirageToolOperations:
                 arguments["pattern"], arguments.get("path", "/")
             )
         if name == "code_execute":
-            return await self.code_execute(
-                arguments.get("runtime"), arguments["code"]
+            return await self._execute_code(
+                arguments.get("runtime"), arguments["code"], arguments
             )
         await self._session._loaded()
         fn = self._session._bound_mcp(name)
@@ -1021,20 +1145,28 @@ class MirageToolOperations:
             code_mode (bool): include callable names by available interpreter.
             limit (int): maximum matches, from 1 to 100.
         """
-        await self._session._loaded()
-        return search_tools(
-            self._session._tool_catalog(),
-            query,
-            cli=cli,
-            mcp=mcp,
-            code_mode=code_mode,
-            limit=limit,
-        )
+        with operation_span(
+            "tool.search", {"mirage.session.id": self._session.session_id}
+        ) as span:
+            await self._session._loaded()
+            matches = search_tools(
+                self._session._tool_catalog(),
+                query,
+                cli=cli,
+                mcp=mcp,
+                code_mode=code_mode,
+                limit=limit,
+            )
+            span.set_attribute("mirage.search.candidate_count", len(matches))
+            return matches
 
     async def list(self) -> list[ToolSourceSummary]:
         """List installed sources visible to this session, one per source."""
-        await self._session._loaded()
-        return sources(self._session._tool_catalog())
+        with operation_span(
+            "tool.list", {"mirage.session.id": self._session.session_id}
+        ):
+            await self._session._loaded()
+            return sources(self._session._tool_catalog())
 
 
 class ToolHost(Protocol):

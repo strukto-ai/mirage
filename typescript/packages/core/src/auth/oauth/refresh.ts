@@ -18,6 +18,7 @@ import type {
   OAuthClientProvider,
   OAuthTokens,
 } from '@modelcontextprotocol/client'
+import { operationSpan } from '../../observe/trace.ts'
 import { abortable } from '../../utils/abort.ts'
 import { isSystemClock, SystemClock, type Clock } from '../../utils/clock.ts'
 
@@ -137,7 +138,7 @@ export abstract class TokenManager {
   }
 
   private async refresh(): Promise<string> {
-    const [token, expiresIn] = await this.refreshPair()
+    const [token, expiresIn] = await operationSpan('oauth.refresh', {}, () => this.refreshPair())
     this.seed(token, this.clock.now() + expiresIn - this.bufferSeconds)
     return token
   }

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { SpanContext } from '@opentelemetry/api'
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
 import type { ToolRegistration, CLIInvocation } from '../tools/types.ts'
@@ -267,17 +268,21 @@ export class ExecuteResult {
    * carries the reason.
    */
   readonly decision: PolicyDecision | null
+  /** The first recorded shell span's context for parenting work after the line ends. */
+  readonly spanContext?: SpanContext
 
   constructor(
     stdout: Uint8Array,
     stderr: Uint8Array,
     exitCode: number,
     decision: PolicyDecision | null = null,
+    spanContext?: SpanContext,
   ) {
     this.stdout = stdout
     this.stderr = stderr
     this.exitCode = exitCode
     this.decision = decision
+    if (spanContext !== undefined) this.spanContext = spanContext
   }
 
   get stdoutText(): string {

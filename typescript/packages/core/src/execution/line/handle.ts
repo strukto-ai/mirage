@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { SpanContext } from '@opentelemetry/api'
 import type { LineId } from '../types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { makeAbortError } from '../../utils/abort.ts'
@@ -28,6 +29,8 @@ import type { Line } from './types.ts'
 export class LineHandle {
   /** Told the record each time it changes, as its table keeps it. */
   noted: ((record: Line) => void) | null = null
+  /** The first entry's context, even if the line outlives the observer's recent span cache. */
+  spanContext: SpanContext | undefined
   private readonly budget = new YieldBudget()
   private current: Line
   private stopSignal: number | null = null

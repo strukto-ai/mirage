@@ -17,6 +17,12 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 from mirage.core.api.errors import ApiError
 from mirage.core.openapi.client import OpenAPIClient
@@ -357,6 +363,53 @@ async def test_execute_preserves_explicit_null_and_nested_json_values():
             text = await client.execute(source.operations[0], inputs)
     assert len(fake.requests) == 1
     assert json.loads(json.loads(text)["body"]) == inputs
+
+
+@pytest.mark.asyncio
+async def test_traces_calls_and_pages_without_spec_or_payload(monkeypatch):
+    provider = TracerProvider()
+    exported = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
+    operations = {op.name: op for op in build_source(SPEC).operations}
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            auth={"type": "bearer", "token": "private-token"},
+        )
+        async with OpenAPIClient(config) as client:
+            with provider.get_tracer("test").start_as_current_span(
+                "tool"
+            ) as parent:
+                await client.fetch_spec()
+                with pytest.raises(OpenAPIRequestError):
+                    await client.execute(
+                        operations["list-items"], {"invalid": 1}
+                    )
+                await client.follow(f"{fake.url}/items?private-query=1")
+                with pytest.raises(OpenAPIRequestError):
+                    await client.execute(
+                        operations["replace-item"], {"id__path": "missing"}
+                    )
+                assert trace.get_current_span() is parent
+    page, failed, tool = exported.get_finished_spans()
+    assert page.name == failed.name == "api.request"
+    assert page.parent == failed.parent == tool.context
+    assert dict(page.attributes or {}) == {
+        "mirage.api.kind": "openapi",
+        "http.request.method": "GET",
+        "http.response.status_code": 200,
+    }
+    assert dict(failed.attributes or {}) == {
+        "mirage.api.kind": "openapi",
+        "http.request.method": "PUT",
+        "http.response.status_code": 404,
+        "mirage.operation.failed": True,
+    }
+    assert failed.status.status_code == trace.StatusCode.ERROR
+    assert failed.status.description is None
+    assert not failed.events
 
 
 @pytest.mark.asyncio

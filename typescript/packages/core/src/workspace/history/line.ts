@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { LineHandle } from '../../execution/line/handle.ts'
 import { IOResult } from '../../io/types.ts'
-import type { Observer } from '../../observe/observer.ts'
+import type { EntrySpan, Observer } from '../../observe/observer.ts'
 import type { OpRecord } from '../../observe/record.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
 import { Terminal } from '../../shell/console/index.ts'
@@ -33,6 +34,7 @@ declare module '../../context/session_context.ts' {
 
 /** What a line's history has recorded so far, whichever root reads the line. */
 class Recording {
+  readonly shellPid: number | null
   current = -1
   opened = 0
   line: string | undefined
@@ -42,20 +44,24 @@ class Recording {
   done = false
 
   constructor(
-    private readonly observer: Observer,
+    readonly observer: Observer,
     readonly command: string,
     readonly entries: readonly HistoryEntry[],
     private readonly sessionId: string,
     private readonly session: SessionState,
-    private readonly id: string | undefined,
+    private readonly handle: LineHandle | undefined,
     private readonly terminal: Terminal,
-  ) {}
+  ) {
+    this.shellPid = session.shellPid
+  }
 
   async begin(text: string): Promise<void> {
-    this.line =
-      this.opened === 0 || this.id === undefined ? this.id : `${this.id}.${String(this.opened)}`
+    const id = this.handle?.id.value
+    this.line = this.opened === 0 || id === undefined ? id : `${id}.${String(this.opened)}`
     this.opened += 1
     await this.observer.logCommand(text, this.sessionId, this.session.cwd, this.line)
+    if (this.opened === 1 && this.handle !== undefined)
+      this.handle.spanContext = this.observer.lineSpan(this.handle.id.value)?.spanContext()
   }
 
   async close(io: IOResult, records: readonly OpRecord[]): Promise<void> {
@@ -105,7 +111,7 @@ export class LineHistory {
    * @param root the parsed line.
    * @param sessionId the session the line is recorded under.
    * @param session the session the line runs on, whose cwd its entries name.
-   * @param id the line's execution id, its first entry's.
+   * @param handle the invocation whose id the first entry uses.
    * @param sink where the line writes.
    */
   static open(
@@ -114,7 +120,7 @@ export class LineHistory {
     root: TSNodeLike,
     sessionId: string,
     session: SessionState,
-    id: string | undefined,
+    handle: LineHandle | undefined,
     sink: JobConsole | undefined,
   ): LineHistory | null {
     if (!(sink instanceof Terminal)) return null
@@ -125,10 +131,18 @@ export class LineHistory {
     const entries = historyEntries(root)
     if (entries.length < 2) return null
     return new LineHistory(
-      new Recording(observer, command, entries, sessionId, session, id, sink),
+      new Recording(observer, command, entries, sessionId, session, handle, sink),
       root,
       0,
     )
+  }
+
+  /** The shell span of the entry the reader has reached. */
+  get span(): EntrySpan | undefined {
+    const entry = this.recording
+    if (entry.line === undefined) return undefined
+    const span = entry.observer.lineSpan(entry.line)
+    return span === undefined ? undefined : { span, line: entry.line, shellPid: entry.shellPid }
   }
 
   /**

@@ -20,6 +20,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { operationSpan } from '../../observe/trace.ts'
 import { PolicyError } from '../../policy/errors.ts'
 import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { hasAborted } from '../../utils/abort.ts'
@@ -36,6 +37,29 @@ export const SEARCH_PAGE_BYTES = 1024 * 1024
 // The pages a search can hold at once: the walk's, the one before it while its
 // files are still read, and the next folder's first.
 const PAGES_HELD = 3
+
+/** Trace one admitted search through handoff of its answer or first page. */
+export function traceSearch<T>(method: string, ask: () => Promise<T>): Promise<T> {
+  return operationSpan('search.index', { 'mirage.search.method': method }, async (span) => {
+    let answer: T
+    try {
+      answer = await ask()
+    } catch (error) {
+      span.setAttribute('mirage.search.outcome', 'failed')
+      throw error
+    }
+    if (answer == null) span.setAttribute('mirage.search.outcome', 'declined')
+    else if (answer instanceof SearchCursor) span.setAttribute('mirage.search.outcome', 'paged')
+    else {
+      span.setAttribute('mirage.search.outcome', 'candidates')
+      if (answer instanceof FileBatch)
+        span.setAttribute('mirage.search.candidate_count', answer.paths.size)
+      else if (Array.isArray(answer))
+        span.setAttribute('mirage.search.candidate_count', answer.length)
+    }
+    return answer
+  })
+}
 
 /**
  * Whether a failure ends the whole command, not only the folder or the store it

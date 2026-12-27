@@ -19,6 +19,12 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from graphql import build_schema, graphql_sync
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.config import GraphQLConfig
@@ -54,6 +60,49 @@ async def served(*responses):
     app.router.add_post("/{tail:.*}", handle)
     async with TestServer(app) as server:
         yield str(server.make_url("/api/graphql")), seen
+
+
+@pytest.mark.asyncio
+async def test_traces_http_and_graphql_failures_without_query_data(
+    monkeypatch,
+):
+    provider = TracerProvider()
+    exported = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
+    async with served(
+        (200, RESULT),
+        (200, '{"errors":[{"message":"private-error"}]}'),
+        (403, "private-denial"),
+    ) as (endpoint, seen):
+        async with GraphQLClient(GraphQLConfig(base_url=endpoint)) as client:
+            with provider.get_tracer("test").start_as_current_span(
+                "tool"
+            ) as parent:
+                await client.execute(DOCUMENT, "Find", {"id": "private-id"})
+                for _ in range(2):
+                    with pytest.raises(GraphQLRequestError):
+                        await client.execute(
+                            DOCUMENT, "Find", {"id": "private-id"}
+                        )
+                assert trace.get_current_span() is parent
+        for _, headers, _ in seen:
+            assert "traceparent" not in headers and "tracestate" not in headers
+    ok, partial, denied, tool = exported.get_finished_spans()
+    for span, status in ((ok, 200), (partial, 200), (denied, 403)):
+        assert span.name == "api.request"
+        assert span.parent == tool.context
+        assert not span.events
+        assert span.status.description is None
+        assert dict(span.attributes or {}) == {
+            "mirage.api.kind": "graphql",
+            "http.request.method": "POST",
+            "http.response.status_code": status,
+            **({"mirage.operation.failed": True} if span is not ok else {}),
+        }
+        assert (span.status.status_code == trace.StatusCode.ERROR) == (
+            span is not ok
+        )
 
 
 @pytest.mark.asyncio

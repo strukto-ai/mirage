@@ -15,7 +15,7 @@
 import { type ApiResponse, apiRequest } from '../api/client.ts'
 import { ApiError, ResponseTooLargeError } from '../api/errors.ts'
 import type { OpenAPIConfig } from './config.ts'
-import { MULTIPART_MEDIA } from './constants.ts'
+import { METHODS, MULTIPART_MEDIA } from './constants.ts'
 import { MAX_REPLY } from '../api/constants.ts'
 import { OpenAPIHTTPError, OpenAPIRequestError } from './errors.ts'
 import { bodyKind, multipartBody, sentType } from './media.ts'
@@ -23,6 +23,7 @@ import { requestOf, requiresCli } from './request.ts'
 import type { OpenAPIAnswer, OpenAPIOperation, OpenAPIRequest } from './types.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
+import { operationSpan } from '../../observe/trace.ts'
 import type { JsonValue } from '../../types.ts'
 import { type IdSource, SYSTEM_IDS } from '../../utils/ids.ts'
 import { authHeaders, merged } from '../../auth/http.ts'
@@ -151,8 +152,24 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     data: Uint8Array | null,
     signal?: AbortSignal,
   ): Promise<OpenAPIAnswer> {
-    const answer = await this.request(method, raw, query, headers, data, signal)
-    return { body: answer.data as Uint8Array, headers: answer.headers }
+    const known = METHODS.find((name) => name === method.toLowerCase())
+    const attributes = {
+      'mirage.api.kind': 'openapi',
+      ...(known ? { 'http.request.method': known.toUpperCase() } : {}),
+    }
+    return operationSpan('api.request', attributes, async (span) => {
+      let answer
+      try {
+        answer = await this.request(method, raw, query, headers, data, signal)
+      } catch (error) {
+        if ((error instanceof OpenAPIHTTPError || error instanceof ApiError) && error.status) {
+          span.setAttribute('http.response.status_code', error.status)
+        }
+        throw error
+      }
+      span.setAttribute('http.response.status_code', answer.status)
+      return { body: answer.data as Uint8Array, headers: answer.headers }
+    })
   }
 }
 

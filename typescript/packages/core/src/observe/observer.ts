@@ -14,6 +14,8 @@
 
 import {
   context,
+  createContextKey,
+  INVALID_SPAN_CONTEXT,
   isSpanContextValid,
   trace,
   type Attributes,
@@ -56,6 +58,7 @@ import {
 } from './constants.ts'
 import type { OpRecord } from './record.ts'
 import { RAMObserverStore, type ObserverStore } from './store.ts'
+import { failOperation, privateOperation } from './trace.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.observe.observer')
@@ -138,40 +141,76 @@ function startLine(
   command: string,
   cwd: string | undefined,
   start: number,
+  redact: boolean,
 ): Span {
   const attributes: Attributes = {
     'mirage.line.id': line,
     'mirage.session.id': session,
-    'mirage.command': command,
+    'mirage.command': redact ? '<redacted>' : command,
     'mirage.timestamp': start,
   }
   if (workspaceId !== undefined) attributes['mirage.workspace.id'] = workspaceId
   if (machine !== undefined) attributes['host.name'] = machine
-  if (cwd !== undefined) attributes['mirage.cwd'] = cwd
-  return tracer().startSpan('shell', { startTime: start, attributes })
+  if (cwd !== undefined && !redact) attributes['mirage.cwd'] = cwd
+  const span = tracer().startSpan('shell', { startTime: start, attributes })
+  // A no-op tracer echoes its parent's context without opening a span.
+  const parent = trace.getSpanContext(context.active())
+  const started = span.spanContext()
+  return parent?.traceId === started.traceId && parent.spanId === started.spanId
+    ? trace.wrapSpanContext(INVALID_SPAN_CONTEXT)
+    : span
+}
+
+/** The history entry that launched work, even after the reader advances. */
+export interface EntrySpan {
+  readonly span: Span
+  readonly line: string
+  readonly shellPid: number | null
+}
+
+const entryKey = createContextKey('mirage.history.entry')
+
+function entryFor(line: string | null): EntrySpan | undefined {
+  const entry = context.active().getValue(entryKey) as EntrySpan | undefined
+  return line !== null && entry?.line.startsWith(`${line}.`) ? entry : undefined
+}
+
+/** Make a shell span current for fn, leaving its lifetime to the observer. */
+export function underLineSpan<T>(span: Span | EntrySpan | undefined, fn: () => T): T {
+  if (span === undefined) return fn()
+  const active =
+    'spanContext' in span
+      ? trace.setSpan(context.active(), span)
+      : trace.setSpan(context.active(), span.span).setValue(entryKey, span)
+  return context.with(active, fn)
 }
 
 /**
  * Close a typed line's `shell` span (`span`, its start and end in epoch
  * milliseconds): how it ended and the start of its stdout and stderr
- * (`output`, as it wrote them). It also carries its length in milliseconds,
+ * (`result` is omitted when collecting it failed). It also carries its length in milliseconds,
  * as the history's entries have it, for a tracer that can't be given a
  * span's times. TRACE_CONTENT_ENV leaves out the output. The calls the line
  * made to mounts are its commands' own work, so they stay in the history and
  * send no spans. Mirrors Python's `_end_line`.
  */
 function endLine(
-  line: Span,
+  entry: LineSpan,
   span: [number, number],
-  exitCode: number,
-  output: [Uint8Array, Uint8Array],
+  result?: [number, Uint8Array, Uint8Array],
 ): void {
-  line.setAttribute('mirage.exit_code', exitCode)
+  const line = entry.span
   line.setAttribute('mirage.duration_ms', span[1] - span[0])
-  if (traceContent()) {
-    const limit = traceContentMaxBytes()
-    line.setAttribute('mirage.stdout', tracedOutput(output[0], limit))
-    line.setAttribute('mirage.stderr', tracedOutput(output[1], limit))
+  if (result === undefined) {
+    failOperation(line)
+  } else {
+    const [exitCode, stdout, stderr] = result
+    line.setAttribute('mirage.exit_code', exitCode)
+    if (traceContent() && !entry.redact) {
+      const limit = traceContentMaxBytes()
+      line.setAttribute('mirage.stdout', tracedOutput(stdout, limit))
+      line.setAttribute('mirage.stderr', tracedOutput(stderr, limit))
+    }
   }
   line.end(span[1])
 }
@@ -189,15 +228,16 @@ function callSpan(
   machine: string | undefined,
   rec: OpRecord,
   session: string,
+  redact: boolean,
 ): void {
   if (!traceContent()) return
   const attributes: Attributes = {
-    'mirage.vfs.path': rec.path,
     'mirage.vfs.source': rec.source,
     'mirage.vfs.bytes': rec.bytes,
     'mirage.vfs.timestamp': rec.timestamp,
     'mirage.vfs.duration_ms': rec.durationMs,
   }
+  if (!redact) attributes['mirage.vfs.path'] = rec.path
   if (session !== '') attributes['mirage.session.id'] = session
   if (workspaceId !== undefined) attributes['mirage.workspace.id'] = workspaceId
   if (machine !== undefined) attributes['host.name'] = machine
@@ -258,6 +298,15 @@ function later(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : Math.max(a, b)
 }
 
+/** An entry stays owned until its result or its invocation ends it. */
+interface LineSpan {
+  timestamp: number
+  began: number
+  span: Span
+  redact: boolean
+  ending: boolean
+}
+
 /**
  * Persists LogEntry records to an ObserverStore as JSONL files.
  *
@@ -295,7 +344,7 @@ export class Observer {
   private readonly pendingAppends = new Set<Promise<void>>()
   private readonly newest = new Map<string, number | null>()
   // Each open line's start (epoch ms, then monotonic) and span.
-  private readonly started = new Map<string, [number, number, Span]>()
+  private readonly started = new Map<string, LineSpan>()
   // The span of each recent line, which its jobs and processes go under,
   // oldest first.
   private readonly lineSpans = new Map<string, SpanContext>()
@@ -366,8 +415,12 @@ export class Observer {
    * commands' own work and send none.
    */
   async logOp(rec: OpRecord, session: string, cwd?: string, parent?: string): Promise<void> {
-    await this.log(LogEntry.fromOpRecord(rec, session, cwd, parent))
-    if (parent === undefined) callSpan(this.workspaceId, this.machine, rec, session)
+    try {
+      await this.log(LogEntry.fromOpRecord(rec, session, cwd, parent))
+    } finally {
+      if (parent === undefined)
+        callSpan(this.workspaceId, this.machine, rec, session, privateOperation(this))
+    }
   }
 
   /**
@@ -377,26 +430,50 @@ export class Observer {
   async logCommand(command: string, session: string, cwd?: string, line?: string): Promise<void> {
     const init: LogEntryInit = { type: EVENT_COMMAND, session, timestamp: this.nowMs(), command }
     if (cwd !== undefined) init.cwd = cwd
-    if (line !== undefined) init.id = line
+    if (line === undefined) return this.log(new LogEntry(init))
+    if (this.started.has(line)) return
+    init.id = line
     const began = this.clock.monotonic()
-    await this.log(new LogEntry(init))
-    if (line !== undefined) {
-      const span = startLine(
-        this.workspaceId,
-        this.machine,
-        line,
-        session,
-        command,
-        cwd,
-        init.timestamp,
-      )
-      this.started.set(line, [init.timestamp, began, span])
-      this.lineSpans.set(line, span.spanContext())
-      for (const oldest of this.lineSpans.keys()) {
-        if (this.lineSpans.size <= HISTORY_MAX_RECORDS) break
-        this.lineSpans.delete(oldest)
-      }
+    const redact = privateOperation(this)
+    const span = startLine(
+      this.workspaceId,
+      this.machine,
+      line,
+      session,
+      command,
+      cwd,
+      init.timestamp,
+      redact,
+    )
+    this.started.set(line, { timestamp: init.timestamp, began, span, redact, ending: false })
+    this.lineSpans.set(line, span.spanContext())
+    for (const oldest of this.lineSpans.keys()) {
+      if (this.lineSpans.size <= HISTORY_MAX_RECORDS) break
+      this.lineSpans.delete(oldest)
     }
+    try {
+      await this.log(new LogEntry(init))
+    } catch (error) {
+      this.abortLine(line)
+      throw error
+    }
+  }
+
+  /** @internal End any entry left open when a shell invocation failed. */
+  abortLine(line: string): void {
+    for (const [key, entry] of this.started) {
+      if (key !== line && !key.startsWith(`${line}.`)) continue
+      this.started.delete(key)
+      const elapsed = Math.round((this.clock.monotonic() - entry.began) * 1000)
+      endLine(entry, [entry.timestamp, entry.timestamp + elapsed])
+    }
+  }
+
+  /** The live shell span, if this history entry is open and traced. */
+  lineSpan(line: string): Span | undefined {
+    const entry = this.started.get(line)
+    const span = entry?.ending === true ? undefined : entry?.span
+    return span !== undefined && isSpanContextValid(span.spanContext()) ? span : undefined
   }
 
   /**
@@ -406,11 +483,13 @@ export class Observer {
    */
   traceProcess(record: Process): void {
     const line = record.line?.value ?? null
-    if (!this.traced(line)) return
+    const key = this.spanKey('process', line, record.id.pid)
+    if (!this.traced(line) || this.closedSpans.has(key)) return
     const span = this.processSpan(record)
     if (record.exit !== null) span.setAttribute('process.exit.code', record.exit)
     if (record.signal !== null) span.setAttribute('mirage.signal', record.signal)
-    if (record.error !== null) span.setAttribute('mirage.error', record.error)
+    if (record.error !== null && !privateOperation(this))
+      span.setAttribute('mirage.error', record.error)
     const inputs: [string, number][] = record.stdin == null ? [] : [['stdin', record.stdin]]
     for (const [fd, pid] of Object.entries(record.fd ?? {})) inputs.push([`/dev/fd/${fd}`, pid])
     for (const pid of record.argv ?? []) inputs.push(['argv', pid])
@@ -426,8 +505,8 @@ export class Observer {
     )) {
       if (value !== undefined) span.setAttribute(key, value)
     }
-    this.shownPids.set(this.spanKey('process', line, record.id.pid), shown)
-    this.endSpan(this.spanKey('process', line, record.id.pid), record.endedAt)
+    this.shownPids.set(key, shown)
+    this.endSpan(key, record.endedAt)
   }
 
   /**
@@ -438,7 +517,8 @@ export class Observer {
    */
   traceJob(record: Job, process: Process | null): void {
     const line = record.line?.value ?? null
-    if (!this.traced(line)) return
+    const key = this.spanKey('job', line, record.pid ?? 0)
+    if (!this.traced(line) || this.closedSpans.has(key)) return
     const span = this.jobSpan(record, process)
     if (record.endedAt === null) return
     if (process !== null) {
@@ -451,7 +531,7 @@ export class Observer {
     }
     if (record.exit !== null) span.setAttribute('mirage.exit_code', record.exit)
     if (record.signal !== null) span.setAttribute('mirage.signal', record.signal)
-    this.endSpan(this.spanKey('job', line, record.pid ?? 0), record.endedAt)
+    this.endSpan(key, record.endedAt)
   }
 
   /**
@@ -500,6 +580,10 @@ export class Observer {
   private under(record: Process): Context | undefined {
     const line = record.line?.value ?? null
     if (record.parent !== null) {
+      // One $$ serves all entries. Its direct children belong to
+      // the entry that launched them, even when they finish later.
+      const entry = entryFor(line)
+      if (record.parent === entry?.shellPid) return trace.setSpan(context.active(), entry.span)
       const found = this.contextOf(this.spanKey('process', line, record.parent))
       if (found !== undefined) return found
       const parent = (this.processes?.() ?? []).find(
@@ -524,7 +608,7 @@ export class Observer {
     const closed = this.closedSpans.get(key)
     if (closed !== undefined) return closed
     const other = (this.processes?.() ?? []).find(
-      (p) => p.id.pid === pid && (p.line?.value ?? null) === line,
+      (p) => p.id.pid === pid && (p.line?.value ?? null) === line && p.state !== 'exited',
     )
     return other === undefined ? undefined : this.processSpan(other).spanContext()
   }
@@ -546,13 +630,15 @@ export class Observer {
     const attributes: Attributes = {
       'process.pid': shown,
       'mirage.process.pid': record.id.pid,
-      'process.command_line': record.command,
       'process.group_leader.pid':
         this.shownPids.get(this.spanKey('process', line, record.group)) ?? record.group,
       ...this.machineAttributes(record.machine, record.machineInstance ?? null),
       'mirage.workspace.id': record.id.workspaceId,
       'mirage.session.id': record.sessionId,
-      'mirage.cwd': record.cwd.virtual,
+    }
+    if (!privateOperation(this)) {
+      attributes['process.command_line'] = record.command
+      attributes['mirage.cwd'] = record.cwd.virtual
     }
     if (record.parent !== null) {
       attributes['process.parent_pid'] =
@@ -579,10 +665,12 @@ export class Observer {
     const attributes: Attributes = {
       'mirage.job.id': record.id.console,
       'mirage.job.number': record.number,
-      'mirage.command': record.command,
       'mirage.workspace.id': record.id.workspaceId,
       'mirage.session.id': record.sessionId,
-      'mirage.cwd': record.cwd,
+    }
+    if (!privateOperation(this)) {
+      attributes['mirage.command'] = record.command
+      attributes['mirage.cwd'] = record.cwd
     }
     if (process !== null) {
       Object.assign(
@@ -612,7 +700,13 @@ export class Observer {
     startedAt: number,
   ): Span {
     if (this.machine !== undefined) attributes['host.name'] = this.machine
-    if (line !== null) attributes['mirage.line.id'] = line
+    if (line !== null) {
+      const entry = entryFor(line)
+      attributes['mirage.line.id'] =
+        entry !== undefined && attributes['mirage.process.pid'] !== entry.shellPid
+          ? entry.line
+          : line
+    }
     const span = tracer().startSpan(
       name,
       { startTime: startedAt * 1000, attributes },
@@ -655,9 +749,25 @@ export class Observer {
   ): Promise<void> {
     const started = line === undefined ? undefined : this.started.get(line)
     if (line !== undefined) {
-      if (started === undefined) return
-      this.started.delete(line)
+      if (started === undefined || started.ending) return
+      started.ending = true
     }
+    try {
+      await this.writeResult(io, opRecords, session, cwd, line, started)
+    } catch (error) {
+      if (line !== undefined && this.started.get(line) === started) this.abortLine(line)
+      throw error
+    }
+  }
+
+  private async writeResult(
+    io: IOResult,
+    opRecords: OpRecord[],
+    session: string,
+    cwd: string | undefined,
+    line: string | undefined,
+    started: LineSpan | undefined,
+  ): Promise<void> {
     const file = await sessionFile(session)
     await this.loadFloor(session, file)
     const encoder = new TextEncoder()
@@ -670,7 +780,8 @@ export class Observer {
       const [first] = lines
       const chunk = lines.length === 1 && first !== undefined ? first : concat(lines)
       await this._store.append(`/${day}/${file}`, chunk)
-      for (const rec of standalone) callSpan(this.workspaceId, this.machine, rec, session)
+      for (const rec of standalone)
+        callSpan(this.workspaceId, this.machine, rec, session, privateOperation(this))
       lines.length = 0
       standalone.length = 0
       size = 0
@@ -691,8 +802,10 @@ export class Observer {
       return undefined
     }
 
+    let transferred = 0
     const budget = new YieldBudget()
     for (const rec of opRecords) {
+      transferred += rec.bytes
       const pending = budget.run()
       if (pending !== undefined) await pending
       const write = stage(
@@ -727,7 +840,9 @@ export class Observer {
     const stderr = decoder.decode(err).slice(0, STDOUT_TRUNCATE)
     const now = this.nowMs()
     const took =
-      started === undefined ? undefined : Math.round((this.clock.monotonic() - started[1]) * 1000)
+      started === undefined
+        ? undefined
+        : Math.round((this.clock.monotonic() - started.began) * 1000)
     const init: LogEntryInit = {
       type: EVENT_RESULT,
       session,
@@ -741,10 +856,20 @@ export class Observer {
     if (took !== undefined) init.durationMs = took
     const write = stage(new LogEntry(init))
     if (write !== undefined) await write
-    if (started !== undefined && took !== undefined) {
-      endLine(started[2], [started[0], started[0] + took], io.exitCode, [out, err])
-    }
     await flush()
+    if (
+      line !== undefined &&
+      started !== undefined &&
+      took !== undefined &&
+      this.started.get(line) === started
+    ) {
+      this.started.delete(line)
+      if (opRecords.length > 0) {
+        started.span.setAttribute('mirage.vfs.calls', opRecords.length)
+        started.span.setAttribute('mirage.vfs.bytes', transferred)
+      }
+      endLine(started, [started.timestamp, started.timestamp + took], [io.exitCode, out, err])
+    }
   }
 
   /** Append a command entry without an execution (history -s). */

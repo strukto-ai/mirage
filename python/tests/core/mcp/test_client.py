@@ -22,6 +22,12 @@ import httpx2
 import pytest
 from mcp import types
 from mcp.shared.exceptions import MCPError
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 from mirage import Workspace
 from mirage.commands.cli.mcp import build_cli, mcp_cli, mcp_source
@@ -200,6 +206,37 @@ async def test_a_failed_open_is_followed_by_a_successful_call():
         assert (await ws.shell("fx list-items")).exit_code == 1
         fake.down = False
         assert (await ws.shell("fx list-items")).exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_spans_report_failures_without_payloads(monkeypatch):
+    provider = TracerProvider()
+    exported = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
+    async with kept() as (ws, _):
+        client = ws.clis()["fx"].client
+        with provider.get_tracer("test").start_as_current_span(
+            "tool.call"
+        ) as tool:
+            ok = await client.call_tool("echo_args", {"text": "private"})
+            assert not ok.is_error
+            assert (await client.call_tool("fail_always", {})).is_error
+            with pytest.raises(MCPError, match="no tool"):
+                await client.call_tool("no_tool", {})
+            assert trace.get_current_span() is tool
+    spans = [s for s in exported.get_finished_spans() if s.name == "mcp.call"]
+    assert [s.attributes for s in spans] == [
+        {},
+        {"mirage.operation.failed": True},
+        {"mirage.operation.failed": True},
+    ]
+    for span in spans:
+        assert span.parent == tool.get_span_context()
+        assert not span.events and span.status.description is None
+        assert (span.status.status_code == trace.StatusCode.ERROR) == bool(
+            span.attributes
+        )
 
 
 @pytest.mark.asyncio
