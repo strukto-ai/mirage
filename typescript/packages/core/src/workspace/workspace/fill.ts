@@ -207,8 +207,8 @@ export async function guestBound(
 
 /**
  * The installed CLIs a line runs, and what they read: the installation each
- * command's name runs, null for a name that runs no CLI (the first answer found,
- * should the host replace the CLI during the search), and the env names they read.
+ * command's name runs, null for a name that runs no CLI (each looked up once),
+ * and the env names they read.
  */
 export interface CliReads {
   readonly installs: ReadonlyMap<string, CLIInstall | null>
@@ -281,8 +281,11 @@ export async function cliReads(
     await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
-      const install = cliRun(head, session, registry, asProgram)
-      if (!installs.has(head)) installs.set(head, install)
+      let install = installs.get(head)
+      if (install === undefined) {
+        install = cliRun(head, session, registry, asProgram)
+        installs.set(head, install)
+      }
       if (install === null) continue
       const literal = args.filter((arg): arg is string => arg !== null)
       const whole = literal.length === args.length

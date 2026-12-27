@@ -3116,9 +3116,12 @@ const cliReading = (env?: string): CLI => {
   const spec = new CommandSpec({ name: 'probe', arguments: [token] })
   return new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } })
 }
-const replaceProbe: Act = async (ws) => {
-  await ws.unregisterCli('probe')
+const installOther: Act = (ws) => {
   ws.registerCli('probe', cliReading('OTHER_ROOT'))
+}
+const replaceProbe: Act = async (ws) => {
+  await uninstallProbe(ws)
+  await installOther(ws)
 }
 const shadowProbe: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
@@ -3240,15 +3243,15 @@ it('a source is never asked for a CLI that is gone', async () => {
   }
 })
 
-// Between the body's two statements, the search meets both CLIs. The body is
+// Between the body's two statements, the search meets both states. The body is
 // planned and never run: a CLI that runs cannot be uninstalled before it ends. The
 // plan takes its turns from one budget, so those must all fare alike; what runs
 // after the plan has budgets of its own, and nothing is fetched for there.
-it.each<[string, CLI | null]>([
-  ['the first reads', cliReading('CLI_ROOT')],
-  ['the first reads nothing', cliReading()],
-  ['none was installed', null],
-])('a CLI put in place at any turn of the plan is fetched for: %s', async (_name, first) => {
+it.each<[string, CLI | null, Act]>([
+  ['replaced', cliReading('CLI_ROOT'), replaceProbe],
+  ['replaced, read nothing', cliReading(), replaceProbe],
+  ['installed', null, installOther],
+])('a CLI put in place at any turn of the plan is fetched for: %s', async (_name, first, act) => {
   let seen: string[] = []
   let replaced = false
   registerSecrets('fake-two', FakeConfig, (_config, ref) => {
@@ -3256,8 +3259,7 @@ it.each<[string, CLI | null]>([
     return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
   })
   const replace: Act = async (ws) => {
-    if (first !== null) await ws.unregisterCli('probe')
-    ws.registerCli('probe', cliReading('OTHER_ROOT'))
+    await act(ws)
     replaced = true
   }
   const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
@@ -3317,5 +3319,28 @@ it('no one is asked about a replaced CLI that reads nothing', async () => {
   for (let at = 1; at <= alone; at++) {
     await turnsReplacedAt(at)
     expect(asked, String(at)).toEqual([])
+  }
+})
+
+it('a CLI that comes and goes during the plan is not fetched for', async () => {
+  const source = countingSource({ OTHER_ROOT: 'o0' })
+  registerSecrets('fake-gone', FakeConfig, source.fetch)
+  const turnsInstalledAt = async (at: number): Promise<number> => {
+    const ws = makeWs({ OTHER_ROOT: { from: 'fake-gone', ref: 'other' } })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
+      const acts = new Map<number, Act>([
+        [at, installOther],
+        [at + 1, uninstallProbe],
+      ])
+      return await runActing(ws, "[ -n '' ] && f", acts)
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsInstalledAt(-1)
+  for (let at = 1; at < alone; at++) {
+    await turnsInstalledAt(at)
+    expect(source.calls, String(at)).toEqual([])
   }
 })

@@ -229,8 +229,7 @@ class CliReads(NamedTuple):
 
     Attributes:
         installs: the installation each command's name runs, None for a name
-            that runs no CLI: the first answer found, should the host
-            replace the CLI during the search.
+            that runs no CLI. Each is looked up once.
         names: the env names they read.
     """
 
@@ -325,8 +324,9 @@ async def cli_reads(
         for head, args in command_invocations(node):
             if head is None:
                 continue
-            install = _cli_run(head, session, registry, as_program)
-            installs.setdefault(head, install)
+            if head not in installs:
+                installs[head] = _cli_run(head, session, registry, as_program)
+            install = installs[head]
             if install is None:
                 continue
             literal = [arg for arg in args if arg is not None]

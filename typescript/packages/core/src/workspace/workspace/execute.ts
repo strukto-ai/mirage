@@ -1423,19 +1423,17 @@ async function fillManaged(
   const holds = ({ installs }: Plan): boolean =>
     stillRun(installs, effectiveSession, env.registry, asProgram)
   try {
-    let planned = await plan()
     // A plan holds while each name runs the CLI it found, or none. The host can
     // replace one at any turn or wait, and the line is then planned again. A
     // fetch starts only right after a policy pass that refused no node, and a new
     // plan follows it: a fetched value can name another managed variable (the
     // arithmetic chase recurses through values). Names are pending ones only, so
     // the loop settles.
+    let given: TSNodeLike[] | undefined
     for (;;) {
+      const planned = await plan(given)
+      if (!holds(planned)) continue
       const { nodes, names } = planned
-      if (!holds(planned)) {
-        planned = await plan(nodes)
-        continue
-      }
       if (names.size === 0) return null
       const served = wholeLine
         ? nodes
@@ -1468,7 +1466,7 @@ async function fillManaged(
           await fillEnv(effectiveSession, names, sources, killed)
         })
       }
-      planned = await plan(served)
+      given = served
     }
   } catch (err) {
     // What stopped a killed line's plan is its caller's reason, no failure.

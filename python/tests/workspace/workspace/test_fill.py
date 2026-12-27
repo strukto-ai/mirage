@@ -3341,13 +3341,17 @@ def _cli_reading(env: str | None) -> CLI:
     return CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)})
 
 
-async def _replace_probe(ws: Workspace) -> None:
+async def _uninstall_probe(ws: Workspace) -> None:
     await ws.unregister_cli("probe")
+
+
+async def _install_other(ws: Workspace) -> None:
     ws.register_cli("probe", _cli_reading("OTHER_ROOT"))
 
 
-async def _uninstall_probe(ws: Workspace) -> None:
-    await ws.unregister_cli("probe")
+async def _replace_probe(ws: Workspace) -> None:
+    await _uninstall_probe(ws)
+    await _install_other(ws)
 
 
 async def _shadow_probe(ws: Workspace) -> None:
@@ -3526,18 +3530,22 @@ async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "first",
-    [_cli_reading("CLI_ROOT"), _cli_reading(None), None],
-    ids=["reads", "reads nothing", "not installed"],
+    ("first", "act"),
+    [
+        (_cli_reading("CLI_ROOT"), _replace_probe),
+        (_cli_reading(None), _replace_probe),
+        (None, _install_other),
+    ],
+    ids=["replaced", "replaced, read nothing", "installed"],
 )
 async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
-    monkeypatch, first
+    monkeypatch, first, act
 ):
-    # Between the body's two statements, the search meets both CLIs. The body
-    # is planned and never run: a CLI that runs cannot be uninstalled before it
-    # ends. The plan takes its turns from one budget, so those must all fare
-    # alike; what runs after the plan has budgets of its own, and nothing is
-    # fetched for there.
+    # Between the body's two statements, the search meets both CLIs. The
+    # body is planned and never run: a CLI that runs cannot be uninstalled
+    # before it ends. The plan takes its turns from one budget, so those must
+    # all fare alike; what runs after the plan has budgets of its own, and
+    # nothing is fetched for there.
     seen: list[tuple[str, bool]] = []
     replaced = False
 
@@ -3547,9 +3555,7 @@ async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
 
     async def replace(ws: Workspace) -> None:
         nonlocal replaced
-        if first is not None:
-            await ws.unregister_cli("probe")
-        ws.register_cli("probe", _cli_reading("OTHER_ROOT"))
+        await act(ws)
         replaced = True
 
     register_secrets("fake", FakeConfig, fetch)
@@ -3630,3 +3636,25 @@ async def test_no_one_is_asked_about_a_replaced_cli_that_reads_nothing(
     for at in range(1, await turns_replaced_at(0) + 1):
         await turns_replaced_at(at)
         assert asked == [], at
+
+
+@pytest.mark.asyncio
+async def test_a_cli_that_comes_and_goes_during_the_plan_is_not_fetched_for(
+    monkeypatch,
+):
+    calls, fetch = counting_source({"OTHER_ROOT": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def turns_installed_at(at: int) -> int:
+        ws = _ws({"OTHER_ROOT": {"from": "fake", "ref": "other"}})
+        try:
+            session = ws.get_session(ws.default_session_id)
+            session.functions["f"] = "f() { probe; probe; }"
+            acts = {at: _install_other, at + 1: _uninstall_probe}
+            return await _run_acting(monkeypatch, ws, "[ -n '' ] && f", acts)
+        finally:
+            await ws.close()
+
+    for at in range(1, await turns_installed_at(-1)):
+        await turns_installed_at(at)
+        assert calls == [], at

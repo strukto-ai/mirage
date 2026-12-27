@@ -1062,16 +1062,16 @@ async def _fill_managed(
             planned.installs, effective_session, ws.registry, as_program
         )
 
-    planned = await plan()
     # A plan holds while each name runs the CLI it found, or none. The host
     # can replace one at any turn or wait, and the line is then planned
     # again. A fetch starts only right after a policy pass that refused no
     # node, and a new plan follows it: a fetched value can name another
     # managed variable (the arithmetic chase recurses through values). Names
     # are pending ones only, so the loop settles.
+    nodes: Sequence[TSNodeLike] | None = None
     while True:
+        planned = await plan(nodes)
         if not holds(planned):
-            planned = await plan(planned.nodes)
             continue
         if not planned.names:
             return
@@ -1103,7 +1103,7 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, planned.names, sources),
             )
-        planned = await plan(served)
+        nodes = served
 
 
 async def _run_on_line_runtime(
