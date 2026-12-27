@@ -66,6 +66,29 @@ function swap(folder: string): void {
   symlinkSync(join(root, 'outside'), join(root, 'mount', folder))
 }
 
+/** Brings the swap of `folder` about just before or after the walk's `call` on an entry. */
+async function stage(when: string, call: string, at: string, folder: string): Promise<void> {
+  const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+  const staged = async <T>(host: unknown, run: () => Promise<T>): Promise<T> => {
+    // The walk alone names an entry by its bytes, not the path check.
+    const due = Buffer.isBuffer(host) && basename(String(host)) === at
+    if (due && when === 'before') swap(folder)
+    const answer = await run()
+    if (due && when === 'after') swap(folder)
+    return answer
+  }
+  if (call === 'unlink') {
+    vi.mocked(unlink).mockImplementation((host) => staged(host, () => real.unlink(host)))
+  } else if (call === 'rmdir') {
+    vi.mocked(rmdir).mockImplementation((host) => staged(host, () => real.rmdir(host)))
+  } else {
+    vi.mocked(open).mockImplementation((host, flags) => staged(host, () => real.open(host, flags)))
+    vi.mocked(lstat).mockImplementation((host, options) =>
+      staged(host, () => real.lstat(host, options)),
+    )
+  }
+}
+
 describe('core/disk/fs/rm.rmR', () => {
   it('removes a directory recursively', async () => {
     await mkdir(join(root, 'd'))
@@ -114,27 +137,7 @@ describe('core/disk/fs/rm.rmR', () => {
   ])('$swapped swapped $when the $call of $at leads nowhere', async (row) => {
     const kept = row.swapped === 'a' ? ['d', 'd/e', 'd/e/f'] : ['f']
     await grow(['mount/a/d/e/f', join('outside', kept.at(-1) ?? '')])
-    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
-    const staged = async <T>(host: unknown, run: () => Promise<T>): Promise<T> => {
-      // The walk alone names an entry by its bytes, not the path check.
-      const due = Buffer.isBuffer(host) && basename(String(host)) === row.at
-      if (due && row.when === 'before') swap(row.swapped)
-      const answer = await run()
-      if (due && row.when === 'after') swap(row.swapped)
-      return answer
-    }
-    if (row.call === 'unlink') {
-      vi.mocked(unlink).mockImplementation((host) => staged(host, () => real.unlink(host)))
-    } else if (row.call === 'rmdir') {
-      vi.mocked(rmdir).mockImplementation((host) => staged(host, () => real.rmdir(host)))
-    } else {
-      vi.mocked(open).mockImplementation((host, flags) =>
-        staged(host, () => real.open(host, flags)),
-      )
-      vi.mocked(lstat).mockImplementation((host, options) =>
-        staged(host, () => real.lstat(host, options)),
-      )
-    }
+    await stage(row.when, row.call, row.at, row.swapped)
     const removal = rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
     if (row.named === null) await removal
     else await expect(removal).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: row.named })
@@ -171,24 +174,43 @@ describe('core/disk/fs/rm.rmR', () => {
     expect(names('real')).toEqual(['a', 'a/g'])
   })
 
-  it('goes by the names where no path of its own leads to a folder', async () => {
-    // An older macOS, a volume without ids, or a system without /proc.
-    await grow(['d/a', 'd/e/f', 'd/n/', 'x'])
-    vi.mocked(access).mockRejectedValue(Object.assign(new Error('none'), { code: 'ENOENT' }))
-    await rmR(client, spec('/d'))
-    expect(names()).toEqual(['x'])
-  })
-
-  it('goes by the names on Windows', async () => {
-    await grow(['d/a', 'd/e/f', 'd/n/', 'x'])
-    const platform = process.platform
-    Object.defineProperty(process, 'platform', { value: 'win32' })
-    try {
-      await rmR(client, spec('/d'))
-    } finally {
+  // Where no path of its own leads to a folder (an older macOS, a volume
+  // without ids, a system without /proc) and on Windows. A swap past the look
+  // at a folder can lead astray there, as it can Node's own rm; a link found
+  // in its place is still never entered.
+  describe.each(['by name', 'on Windows'])('going %s', (how) => {
+    const { platform } = process
+    beforeEach(() => {
+      if (how === 'on Windows') Object.defineProperty(process, 'platform', { value: 'win32' })
+      else vi.mocked(access).mockRejectedValue(Object.assign(new Error('none'), { code: 'ENOENT' }))
+    })
+    afterEach(() => {
       Object.defineProperty(process, 'platform', { value: platform })
-    }
-    expect(names()).toEqual(['x'])
+    })
+
+    it('removes a tree', async () => {
+      await grow(['d/a', 'd/e/f', 'd/n/', 'x'])
+      await rmR(client, spec('/d'))
+      expect(names()).toEqual(['x'])
+    })
+
+    it('enters no link in the place of a listed folder', async () => {
+      await grow(['mount/a/d/e/f', 'outside/f'])
+      await stage('before', 'look', 'e', 'a/d/e')
+      await rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
+      expect(names()).toEqual(['mount', 'mount/a', 'moved', 'moved/f', 'outside', 'outside/f'])
+    })
+
+    it('enters no link on the way to the operand', async () => {
+      await grow(['mount/a/d/f', 'outside/d/f'])
+      await stage('before', 'look', 'a', 'a')
+      const removal = rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
+      await expect(removal).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: '/a/d' })
+      expect([names('moved'), names('outside')]).toEqual([
+        ['d', 'd/f'],
+        ['d', 'd/f'],
+      ])
+    })
   })
 })
 

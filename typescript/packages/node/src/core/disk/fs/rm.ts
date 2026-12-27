@@ -35,8 +35,9 @@ const logger = getLogger('mirage.core.disk.fs.rm')
  * last and never through a link. node:fs takes paths alone, but Linux has such
  * a path for a folder held open, and macOS for a folder's ids; macOS looks
  * those up by name, so a prefix (since 15.4) has it refuse a link that comes in
- * between. Windows, and a system or volume without them, go by the name.
- * Mirrors Python's `_opened`.
+ * between. Windows, and a system or volume without them, go by the name, where
+ * a link put in a folder's place once it was entered can still lead astray, as
+ * it can Node's own `rm`. Mirrors Python's `_opened`.
  *
  * @param top - the path that reaches the folder it starts from.
  * @param names - the names on the way, none for `top` itself.
