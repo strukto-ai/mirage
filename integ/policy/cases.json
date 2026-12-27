@@ -160,6 +160,20 @@
    ]
   },
   {
+   "id": "a_folder_git_moves_takes_no_file_out_from_under_its_rule",
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
+   "steps": [
+    {"op": "session", "id": "agent", "profile": {"cwd": "/data", "commands": {"*": {"decision": "deny", "reason": "kept", "paths": ["/data/box/secret.txt", "/data/new/config", "*.key"]}}}},
+    {"op": "exec", "command": "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com; cd /data && git init -q . && mkdir box keys plain && echo s > box/secret.txt && echo p > box/pub.txt && echo k > keys/a.key && echo c > plain/config && echo o > ok.txt && git add . && git commit -qm one", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "git mv box moved; git mv -k ok.txt box keys; git mv plain new; ls", "expect": {"value": {"exit_code": 0, "stdout": "box\nkeys\nok.txt\nplain\n", "stderr": "git mv: /data/box/secret.txt: Permission denied\ngit mv: /data/box/secret.txt: Permission denied\ngit mv: /data/new/config: Permission denied\n", "decision": "kept"}}},
+    {"op": "exec", "command": "git rm -q --cached box/secret.txt && git status --short", "expect": {"value": {"exit_code": 0, "stdout": "D  box/secret.txt\n?? box/secret.txt\n", "stderr": "", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "git mv box moved", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "git mv: /data/box/secret.txt: Permission denied\n", "decision": "kept"}}},
+    {"op": "exec", "session": "agent", "command": "git mv keys safe && git mv ok.txt safe && ls safe", "expect": {"value": {"exit_code": 0, "stdout": "a.key\nok.txt\n", "stderr": "", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "cat safe/a.key", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "cat: safe/a.key: Permission denied\n", "decision": "kept"}}},
+    {"op": "exec", "command": "git status --short", "expect": {"value": {"exit_code": 0, "stdout": "D  box/secret.txt\nR  keys/a.key -> safe/a.key\nR  ok.txt -> safe/ok.txt\n?? box/secret.txt\n", "stderr": "", "decision": null}}}
+   ]
+  },
+  {
    "id": "a_hidden_mount_root_is_absent_to_the_shell",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}, "/data/vault": {"vfs": "ram", "config": {}}}},
    "steps": [

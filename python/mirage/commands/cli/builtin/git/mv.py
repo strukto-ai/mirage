@@ -43,7 +43,11 @@ from mirage.commands.cli.builtin.git.pathspec import (
     under,
     visible_path,
 )
-from mirage.commands.cli.builtin.git.seen import check_rules
+from mirage.commands.cli.builtin.git.seen import (
+    check_rules,
+    permitted,
+    ruled_under,
+)
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.submodules import (
     check_modules,
@@ -69,6 +73,7 @@ from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
+from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 
 # git's own wording for each way a source can be refused, in the shape
@@ -477,28 +482,69 @@ async def plan(
     return moves
 
 
-def admit(
-    location: RepoLocation, state: IndexState, moves: Sequence[Move]
+async def refuse_escapes(
+    vfs: Files, location: RepoLocation, source: str, destination: str
 ) -> None:
-    """Refuse moves that change an entry kept from the session.
+    """Refuse a folder's move where a rule covers a name in it at one end
+    only, untracked files included.
 
-    Asked before the first file moves, so a refusal leaves nothing half
-    moved. An entry moved alone touches no file, so the rules are asked
-    about both its names here, as the rename of a file asks them. A new
-    name takes the place of no hidden entry (``displaced``).
+    A file whose rule holds at both ends (``*.env``) is as well kept where
+    it lands, so the folder goes, as it does for ``mv``.
 
     Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        source (str): repository-relative path of the folder.
+        destination (str): repository-relative path it moves to.
+
+    Raises:
+        PolicyDenied: a rule refuses one of the names.
+    """
+    if not ruled_under(location, source) and not ruled_under(
+        location, destination
+    ):
+        return
+    for entry in await read_names(vfs, location.worktree.join(source)):
+        name = entry_name(entry)
+        if not name:
+            continue
+        child = posixpath.join(source, name)
+        landing = posixpath.join(destination, name)
+        if permitted(location, child) != permitted(location, landing):
+            check_rules(location, child)
+            check_rules(location, landing)
+        info = await lstat(vfs, location.worktree.join(child))
+        if info is not None and info.type is FileType.DIRECTORY:
+            await refuse_escapes(vfs, location, child, landing)
+
+
+async def admit(
+    vfs: Files,
+    location: RepoLocation,
+    state: IndexState,
+    moves: Sequence[Move],
+) -> None:
+    """Refuse moves of a path kept from the session, or to one.
+
+    Asked before the first file moves, so a refusal leaves nothing half
+    moved and no file taken away for ``-f``. A new name takes the place of
+    no hidden entry (``displaced``).
+
+    Args:
+        vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
         state (IndexState): the index as read.
         moves (Sequence[Move]): the moves planned.
     """
     for move in moves:
-        if not move.absent:
+        if move.parent is not None and not move.absent:
             continue
         for name in (move.source, move.destination):
             check_rules(location, name)
             if not visible_path(location, name):
                 raise eacces(location.worktree.join(name))
+        if move.folder or move.submodule:
+            await refuse_escapes(vfs, location, move.source, move.destination)
     displaced(
         location,
         state.entries,
@@ -644,7 +690,7 @@ async def mv(
             warned,
         )
         if not flags.dry_run:
-            admit(location, state, moves)
+            await admit(vfs, location, state, moves)
         await apply(vfs, location, state, moves, flags, lines, warned)
     except GitError as exc:
         exc.report, exc.warned = "".join(lines), "".join(warned)

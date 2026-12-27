@@ -34,7 +34,7 @@ import {
 import { displaced, readIndex, skipWorktree, writeIndex } from './index_file.ts'
 import { isDirectory, lstat, readNames, removeFile, renamePath } from './io.ts'
 import type { Repo } from './repo.ts'
-import { checkRules } from './seen.ts'
+import { checkRules, permitted, ruledUnder } from './seen.ts'
 import { opened } from './session.ts'
 import { checkModules, editSection, pointers, stageModules, tie } from './submodules.ts'
 import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
@@ -42,6 +42,7 @@ import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
 // git's own wording for each way a source can be refused, in the shape
@@ -367,19 +368,55 @@ async function plan(
 }
 
 /**
- * Refuse moves that change an entry kept from the session.
+ * Refuse a folder's move where a rule covers a name in it at one end only,
+ * untracked files included.
  *
- * Asked before the first file moves, so a refusal leaves nothing half moved. An
- * entry moved alone touches no file, so the rules are asked about both its names
- * here, as the rename of a file asks them. A new name takes the place of no
- * hidden entry (`displaced`).
+ * A file whose rule holds at both ends (`*.env`) is as well kept where it lands,
+ * so the folder goes, as it does for `mv`.
  */
-function admit(location: RepoLocation, state: IndexState, moves: readonly Move[]): void {
-  for (const move of moves.filter((move) => move.absent))
+async function refuseEscapes(
+  vfs: Files,
+  location: RepoLocation,
+  source: string,
+  destination: string,
+): Promise<void> {
+  if (!ruledUnder(location, source) && !ruledUnder(location, destination)) return
+  for (const entry of await readNames(vfs, location.worktree.join(source))) {
+    const name = entryName(entry)
+    if (name === '') continue
+    const child = `${source}/${name}`
+    const landing = `${destination}/${name}`
+    if (permitted(location, child) !== permitted(location, landing)) {
+      checkRules(location, child)
+      checkRules(location, landing)
+    }
+    const info = await lstat(vfs, location.worktree.join(child))
+    if (info?.type === FileType.DIRECTORY) await refuseEscapes(vfs, location, child, landing)
+  }
+}
+
+/**
+ * Refuse moves of a path kept from the session, or to one.
+ *
+ * Asked before the first file moves, so a refusal leaves nothing half moved and
+ * no file taken away for `-f`. A new name takes the place of no hidden entry
+ * (`displaced`).
+ */
+async function admit(
+  vfs: Files,
+  location: RepoLocation,
+  state: IndexState,
+  moves: readonly Move[],
+): Promise<void> {
+  for (const move of moves) {
+    if (move.parent !== null && !move.absent) continue
     for (const name of [move.source, move.destination]) {
       checkRules(location, name)
       if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
     }
+    if (move.folder || move.submodule)
+      await refuseEscapes(vfs, location, move.source, move.destination)
+  }
   displaced(
     location,
     new Set(state.entries.keys()),
@@ -493,7 +530,7 @@ export async function mv(
   try {
     const start = startPoint(fl).virtual
     const moves = await plan(vfs, repo, state, start, texts, flags, lines, warned)
-    if (!flags.dryRun) admit(repo.location, state, moves)
+    if (!flags.dryRun) await admit(vfs, repo.location, state, moves)
     const [staged, removed] = await apply(vfs, repo, state, moves, flags, lines, warned)
     await writeIndex(repo, staged, removed)
   } catch (err) {
