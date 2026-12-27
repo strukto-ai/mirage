@@ -26,10 +26,7 @@ export {
   type SqlWorkspaceStateStoreOptions,
 } from '@struktoai/mirage-core/workspace/store/sql'
 export { codeMode } from '@struktoai/mirage-core/workspace/agent/operations'
-export {
-  CodeModeLimits,
-  WorkspaceSettings,
-} from '@struktoai/mirage-core/workspace/code_mode/config'
+export { CodeModeLimits } from '@struktoai/mirage-core/workspace/code_mode/config'
 export { RedisVFS, type RedisVFSOptions } from './vfs/redis/redis.ts'
 export { RedisStore, type RedisStoreOptions } from './vfs/redis/store.ts'
 export type { Connect, SocketLike } from './vfs/redis/resp.ts'

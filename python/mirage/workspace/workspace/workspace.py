@@ -36,7 +36,7 @@ from functools import partial
 from pathlib import Path
 from shlex import join as shell_join
 from types import TracebackType
-from typing import Any, BinaryIO, Literal, TypeVar, Unpack, overload
+from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
@@ -243,12 +243,7 @@ from mirage.view.types import SessionView
 from mirage.workspace.agent.constants import INTERPRETERS
 from mirage.workspace.agent.file_version import FileVersionTracker
 from mirage.workspace.agent.operations import MirageToolOperations
-from mirage.workspace.code_mode.config import (
-    CodeModeLimits,
-    SettingsUpdate,
-    WorkspaceSettings,
-    WorkspaceSettingsPatch,
-)
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.code_mode.execution import CodeCells
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
@@ -700,16 +695,13 @@ class Workspace:
             ),
         )
         self._policy_functions = dict(policy_functions or {})
-        settings = WorkspaceSettings.model_validate(
-            {
-                "code_mode": code_mode,
-                "code_mode_limits": {}
-                if code_mode_limits is None
-                else code_mode_limits,
-            }
-        )
-        self._registry.code_mode = settings.code_mode
-        self._registry.code_mode_limits = settings.code_mode_limits
+        if code_mode not in ("codex", "claude_code"):
+            raise ValueError("code_mode must be 'codex' or 'claude_code'")
+        self._registry.code_mode = code_mode
+        if code_mode_limits is not None:
+            self._registry.code_mode_limits = CodeModeLimits.model_validate(
+                code_mode_limits
+            )
         self._script_policy = ScriptPolicy(
             self._session_mgr,
             dispatch=self.dispatch,
@@ -2493,37 +2485,6 @@ class Workspace:
     @property
     def code_mode_limits(self) -> CodeModeLimits:
         return self._registry.code_mode_limits
-
-    async def get_settings(self) -> WorkspaceSettings:
-        """Read the effective settings without exposing the workspace config."""
-        return WorkspaceSettings(
-            code_mode=self.code_mode, code_mode_limits=self.code_mode_limits
-        )
-
-    async def update_settings(
-        self, **changes: Unpack[SettingsUpdate]
-    ) -> WorkspaceSettings:
-        """Update Code Mode for subsequent programs. None resets a setting.
-
-        Args:
-            **changes (SettingsUpdate): only the settings to change.
-        """
-        if self._shutting_down:
-            raise RuntimeError("Workspace is closed")
-        if isinstance(
-            limits := changes.get("code_mode_limits"), CodeModeLimits
-        ):
-            changes["code_mode_limits"] = limits.model_dump()
-        patch = WorkspaceSettingsPatch.model_validate(changes)
-        current = await self.get_settings()
-        settings = WorkspaceSettings.from_config(
-            patch.apply(current.model_dump())
-        )
-        if settings != current:
-            self._registry.code_mode = settings.code_mode
-            self._registry.code_mode_limits = settings.code_mode_limits
-            self._tools_changed()
-        return settings
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
         """The sandboxes ``code_execute`` runs a program on: ``monty``

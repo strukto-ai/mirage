@@ -261,12 +261,6 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         res.writeHead(200, { 'content-length': 100, connection: 'close' }).end('partial')
         return
       }
-      if (url.endsWith('/settings')) {
-        res
-          .writeHead(200, { 'content-type': 'application/json' })
-          .end('{"code_mode":"codex","code_mode_limits":{"max_calls":4}}')
-        return
-      }
       if (req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'application/x-tar' })
         res.write('T')
@@ -303,42 +297,6 @@ async function mirageWith(
   })
   return code
 }
-
-describe('mirage workspace settings', () => {
-  it('reads and patches the selected fields and restores their defaults', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mirage-settings-'))
-    tempDirs.push(dir)
-    const file = join(dir, 'settings.yaml')
-    writeFileSync(file, 'code_mode_limits: {max_calls: 2}\n')
-    const { url, seen, server } = await fakeServer()
-    const settings = (...args: string[]) => mirage(url, dir, 'settings', ...args, '-w', 'w')
-    try {
-      expect(await settings('get')).toBe(0)
-      expect(
-        await settings('set', '--code-mode', 'codex', '--code-mode-limits', '{"max_calls":4}'),
-      ).toBe(0)
-      expect(await settings('set', '-f', file)).toBe(0)
-      expect(await settings('reset', 'code_mode_limits.max_calls')).toBe(0)
-      expect(await settings('reset', 'code_mode_limits')).toBe(0)
-      expect(await settings('set', '--code-mode', 'wrong')).toBe(2)
-      expect(await settings('set', '--code-mode-limits', '[]')).toBe(2)
-      expect(await settings('set', '--code-mode-limits', '{')).toBe(2)
-      expect(await settings('set', '--code-mode-limits', '{"max_calls":true}')).toBe(2)
-      expect(await settings('set', '--code-mode-limits', '{"max_calls":0}')).toBe(2)
-      expect(await settings('reset', 'unknown')).toBe(2)
-      expect(seen.map((s) => s.method)).toEqual(['GET', 'PATCH', 'PATCH', 'PATCH', 'PATCH'])
-      expect(seen.every((s) => s.url === '/v1/workspaces/w/settings')).toBe(true)
-      expect(seen.slice(1).map((s) => JSON.parse(s.body) as unknown)).toEqual([
-        { code_mode: 'codex', code_mode_limits: { max_calls: 4 } },
-        { code_mode_limits: { max_calls: 2 } },
-        { code_mode_limits: { max_calls: null } },
-        { code_mode_limits: null },
-      ])
-    } finally {
-      server.close()
-    }
-  }, 30_000)
-})
 
 describe('mirage workspace create from a template', () => {
   it('sends the template name and the -w id, and needs one of a file or a template', async () => {

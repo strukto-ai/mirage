@@ -15,9 +15,9 @@
 import { expect, it } from 'vitest'
 import { loadWorkspaceConfig } from '../../config.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { CodeModeLimits, WorkspaceSettings } from './config.ts'
+import { CodeModeLimits } from './config.ts'
 
-it('merges, resets and snapshots workspace settings and announces changes', async () => {
+it('preserves Code Mode limits from config through a snapshot', async () => {
   const source = loadWorkspaceConfig({
     mounts: {},
     code_mode: 'claude_code',
@@ -31,42 +31,30 @@ it('merges, resets and snapshots workspace settings and announces changes', asyn
     },
   )
   try {
-    const notices: number[] = []
-    ws.onToolsChanged(() => notices.push(ws.codeModeLimits.maxCalls))
+    const expected = new CodeModeLimits({ maxCalls: 8, maxRequestBytes: 200 })
     expect(ws.codeMode).toBe('claude_code')
-    expect(ws.codeModeLimits.maxCalls).toBe(8)
+    expect(ws.codeModeLimits).toEqual(expected)
     expect(ws.codeModeLimits.maxTotalRequestBytes).toBe(8388608)
-    const changed = await ws.updateSettings({
-      codeMode: null,
-      codeModeLimits: { maxCalls: null, maxConcurrentCalls: 5 },
-    })
-    expect(changed).toEqual(
-      new WorkspaceSettings(
-        'codex',
-        new CodeModeLimits({ maxRequestBytes: 200, maxConcurrentCalls: 5 }),
-      ),
-    )
-    expect(notices).toEqual([256])
-    expect(await ws.updateSettings({})).toEqual(changed)
-    await expect(
-      ws.updateSettings({ codeMode: 'claude_code', codeModeLimits: { maxCalls: 0 } }),
-    ).rejects.toThrow()
-    expect(await ws.getSettings()).toEqual(changed)
-    expect(notices).toEqual([256])
+    expect((await ws.session('agent')).codeModeLimits).toEqual(expected)
     const copy = await ws.copy()
     try {
-      expect(await copy.getSettings()).toEqual(changed)
-      expect(await copy.updateSettings({ codeModeLimits: null })).toEqual(new WorkspaceSettings())
-      expect(await ws.getSettings()).toEqual(changed)
+      expect(copy.codeMode).toBe('claude_code')
+      expect(copy.codeModeLimits).toEqual(expected)
     } finally {
       await copy.close()
     }
   } finally {
     await ws.close()
   }
-  await expect(ws.updateSettings({ codeModeLimits: null })).rejects.toThrow(/closed/)
+})
+
+it('rejects an invalid mode or unknown limits at construction', () => {
+  expect(() => new Workspace({}, { codeMode: 'other' as 'codex' })).toThrow(/code_mode/)
+  const limits = { maxCalls: 10, unknown: 10 }
+  expect(() => new Workspace({}, { codeModeLimits: limits })).toThrow(/unknown/)
 })
 
 it.each([0, -1, true, '12', 1.5, 2 ** 53, null])('rejects invalid budgets (%j)', (bad) => {
   expect(() => loadWorkspaceConfig({ mounts: {}, code_mode_limits: { max_calls: bad } })).toThrow()
+  expect(() => new Workspace({}, { codeModeLimits: { maxCalls: bad as number } })).toThrow()
 })

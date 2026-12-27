@@ -255,21 +255,8 @@ Limit each response with `--max-output-tokens` on `code_execute` or
 `--max-tokens` on `code_wait`. The budget estimates four UTF-8 bytes per
 token and discards excess output with a notice.
 
-### `mirage workspace settings`
-
-Read and update Code Mode settings for a running or stopped workspace.
-Changes apply to subsequent programs. Omitted fields retain their values.
-
-```bash
-mirage workspace settings get -w demo
-mirage workspace settings set -w demo --code-mode codex --code-mode-limits '{"max_concurrent_calls":8}'
-mirage workspace settings reset -w demo code_mode_limits.max_concurrent_calls
-```
-
-Use `settings set -w demo -f FILE` to send a YAML or JSON mapping with
-`code_mode`, `code_mode_limits` or both in place of the flags. Set a field
-to `null` to restore its default. To restore all six limits at once, use
-`mirage workspace settings reset -w demo code_mode_limits`.
+Set [tool call limits](/home/configuration/workspace#code-mode-limits)
+in the YAML or JSON file you pass to `mirage workspace create`.
 
 ### Relays
 

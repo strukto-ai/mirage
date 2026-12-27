@@ -204,7 +204,7 @@ import type { MountEntry } from '../mount/mount.ts'
 import { Namespace } from '../mount/namespace/namespace.ts'
 import { checkReadCapability } from '../mount/read_policy.ts'
 import { MountRegistry } from '../mount/registry.ts'
-import { type CodeModeLimits, type SettingsUpdate, WorkspaceSettings } from '../code_mode/config.ts'
+import { CodeModeLimits } from '../code_mode/config.ts'
 import { Mount } from '../mount/spec.ts'
 import { checkWriteCapability, coerceWritePolicy } from '../mount/write_policy.ts'
 import {
@@ -670,9 +670,13 @@ export class Workspace {
     // runner as the profile's policy.
     this.registry.policies.add(new PermissionsPolicy(this.sessionManager))
     this.policyFunctions = { ...options.policyFunctions }
-    const settings = new WorkspaceSettings(options.codeMode, options.codeModeLimits)
-    this.registry.codeMode = settings.codeMode
-    this.registry.codeModeLimits = settings.codeModeLimits
+    if (options.codeMode !== undefined) {
+      if (!['codex', 'claude_code'].includes(options.codeMode))
+        throw new Error("code_mode must be 'codex' or 'claude_code'")
+      this.registry.codeMode = options.codeMode
+    }
+    if (options.codeModeLimits !== undefined)
+      this.registry.codeModeLimits = new CodeModeLimits(options.codeModeLimits)
     this.scriptPolicy = new ScriptPolicy(
       this.sessionManager,
       // The entry points the runtime world attaches, so a profile policy reads
@@ -2056,29 +2060,6 @@ export class Workspace {
 
   get codeModeLimits(): CodeModeLimits {
     return this.registry.codeModeLimits
-  }
-
-  /** Read the effective settings without exposing the workspace config. */
-  getSettings(): Promise<WorkspaceSettings> {
-    return Promise.resolve(new WorkspaceSettings(this.codeMode, this.codeModeLimits))
-  }
-
-  /** Apply validated changes to subsequent programs. Null restores a default. */
-  async updateSettings(changes: SettingsUpdate): Promise<WorkspaceSettings> {
-    if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const current = new WorkspaceSettings(this.codeMode, this.codeModeLimits)
-    const settings = WorkspaceSettings.update(current, changes)
-    if (
-      settings.codeMode !== current.codeMode ||
-      Object.entries(settings.codeModeLimits).some(
-        ([name, value]) => current.codeModeLimits[name as keyof CodeModeLimits] !== value,
-      )
-    ) {
-      this.registry.codeMode = settings.codeMode
-      this.registry.codeModeLimits = settings.codeModeLimits
-      this.toolsChanged()
-    }
-    return this.getSettings()
   }
 
   /**

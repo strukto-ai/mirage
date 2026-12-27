@@ -2014,6 +2014,40 @@ def _disk_body(root) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_create_with_a_new_code_mode_budget_after_stop(tmp_path):
+    app = build_app(state_root=tmp_path)
+    base = "/v1/workspaces/budget"
+    config = {
+        "mounts": {"/": {"vfs": "ram", "mode": "exec"}},
+        "machines": {"py": {"provider": "in_process", "runtime": "monty"}},
+        "code_mode_limits": {"max_calls": 1},
+    }
+    body = {"id": "budget", "config": config}
+    program = {
+        "code": "await tool_search(query='one')\n"
+        "await tool_search(query='two')\nprint('complete')"
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        made = await client.post("/v1/workspaces", json=body)
+        assert made.status_code == 201, made.text
+        limited = await client.post(base + "/tools/code_execute", json=program)
+        assert limited.json()["is_error"] is True
+        assert "TOTAL_CALLS_EXCEEDED (2 > 1)" in limited.json()["text"]
+
+        config["code_mode_limits"] = {"max_calls": 2}
+        conflict = await client.post("/v1/workspaces", json=body)
+        assert conflict.status_code == 409
+        assert (await client.post(base + "/stop")).status_code == 200
+        made = await client.post("/v1/workspaces", json=body)
+        assert made.status_code == 201, made.text
+        done = await client.post(base + "/tools/code_execute", json=program)
+        assert done.json() == {"text": "complete\n", "is_error": False}
+        assert (await client.delete(base)).status_code == 204
+
+
+@pytest.mark.asyncio
 async def test_a_stopped_workspace_starts_with_its_files_and_cwd(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -3421,116 +3455,3 @@ async def test_large_log_reads_do_not_block_health_requests(monkeypatch):
             await pending
             await asyncio.to_thread(watchdog.join)
     await app.state.registry.close_all()
-
-
-@pytest.mark.asyncio
-async def test_code_mode_settings_persist_while_live_and_stopped(tmp_path):
-    app = build_app(state_root=tmp_path)
-    base = "/v1/workspaces/settings"
-    path = base + "/settings"
-    config = {
-        "mounts": {},
-        "env": {"PRIVATE": "unrelated"},
-        "code_mode_limits": {"max_calls": 18, "max_response_bytes": 300},
-    }
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        assert (await client.get(path)).status_code == 404
-        assert (await client.patch(path, json={})).status_code == 404
-        made = await client.post(
-            "/v1/workspaces", json={"id": "settings", "config": config}
-        )
-        assert made.status_code == 201, made.text
-        before = (await client.get(path)).json()
-        assert before == {
-            "code_mode": "codex",
-            "code_mode_limits": {
-                "max_calls": 18,
-                "max_concurrent_calls": 32,
-                "max_request_bytes": 1048576,
-                "max_response_bytes": 300,
-                "max_total_request_bytes": 8388608,
-                "max_total_response_bytes": 8388608,
-            },
-        }
-        for bad in [
-            {"env": {}},
-            {"code_mode": "other"},
-            {"code_mode_limits": {"max_calls": False}},
-            {"code_mode_limits": {"unknown": 1}},
-        ]:
-            assert (await client.patch(path, json=bad)).status_code == 400
-        assert (await client.get(path)).json() == before
-        patch = {
-            "code_mode": "claude_code",
-            "code_mode_limits": {"max_calls": 5},
-        }
-        changed = await client.patch(path, json=patch)
-        assert changed.status_code == 200, changed.text
-        current = changed.json()
-        assert current["code_mode"] == "claude_code"
-        assert current["code_mode_limits"]["max_calls"] == 5
-        assert current["code_mode_limits"]["max_response_bytes"] == 300
-        assert (await client.get(path)).json() == current
-        assert (await client.post(base + "/stop")).status_code == 200
-        assert (await client.get(path)).json() == current
-        reset = {"code_mode": None, "code_mode_limits": {"max_calls": None}}
-        now = (await client.patch(path, json=reset)).json()
-        assert now["code_mode"] == "codex"
-        assert now["code_mode_limits"]["max_calls"] == 256
-        assert now["code_mode_limits"]["max_response_bytes"] == 300
-        assert (await client.post(base + "/start")).status_code == 200
-        assert (await client.get(path)).json() == now
-        response = await client.patch(path, json={"code_mode_limits": None})
-        assert (
-            response.json()["code_mode_limits"]["max_response_bytes"]
-            == 1048576
-        )
-        assert (await client.delete(base)).status_code == 204
-
-
-@pytest.mark.asyncio
-async def test_settings_require_ownership_and_policy_admission(tmp_path):
-    class CodexOnly(Policy):
-        async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
-            if ctx.config.get("code_mode") == "claude_code":
-                return Deny("use codex")
-            return None
-
-    key = "t" * 32
-    app = build_app(
-        state_root=tmp_path,
-        policies=[CodexOnly()],
-        auth_config=AuthConfig(
-            mode="jwt", jwt=JWTConfig(key=key, algorithm="HS256")
-        ),
-    )
-
-    def client(account: str) -> AsyncClient:
-        token = pyjwt.encode(
-            {"sub": account, "exp": int(time.time()) + 60}, key, "HS256"
-        )
-        return AsyncClient(
-            transport=ASGITransport(app=app),
-            base_url="http://test",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-
-    async with client("alice") as owner, client("bob") as other:
-        created = await owner.post("/v1/workspaces", json=_minimal_config())
-        base = "/v1/workspaces/" + created.json()["id"]
-        path = base + "/settings"
-        changed = await owner.patch(
-            path, json={"code_mode_limits": {"max_calls": 19}}
-        )
-        assert changed.status_code == 200, changed.text
-        for stopped in (False, True):
-            if stopped:
-                assert (await owner.post(base + "/stop")).status_code == 200
-            assert (await other.get(path)).status_code == 404
-            assert (await other.patch(path, json={})).status_code == 404
-            denied = await owner.patch(path, json={"code_mode": "claude_code"})
-            assert denied.status_code == 403, denied.text
-            assert (await owner.get(path)).json() == changed.json()
-        assert (await owner.delete(base)).status_code == 204

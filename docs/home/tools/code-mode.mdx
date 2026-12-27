@@ -117,14 +117,18 @@ With both `py` and `js` under `machines`, the agent sends `runtime`
 ## Use it in an agent harness
 
 Bind `code_mode` or `codeMode` to a session and offer it to the model
-like any other tool.
+like any other tool. This example caps each program at 64 tool calls.
+Omit the limit to use the [workspace defaults](#limits).
 
 <CodeGroup>
 ```python Python
-from mirage import MountMode, Workspace, code_mode
+from mirage import CodeModeLimits, MountMode, Workspace, code_mode
 from mirage.runtime.python.monty import MontyRuntime
 
-ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+ws = Workspace(
+    {}, mode=MountMode.EXEC, machines=[MontyRuntime()],
+    code_mode_limits=CodeModeLimits(max_calls=64),
+)
 tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
 await ws.add_tools(tools)
 session = await ws.session("research")
@@ -134,11 +138,12 @@ result = await tool.execute({"code": 'print(await tool_search(query="wiki"))'})
 print(result.text)
 ```
 ```typescript TypeScript
-import { MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
+import { CodeModeLimits, MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
 
 const ws = new Workspace({}, {
   mode: MountMode.EXEC,
   machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
+  codeModeLimits: new CodeModeLimits({ maxCalls: 64 }),
 })
 const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
 await ws.addTools(tools)

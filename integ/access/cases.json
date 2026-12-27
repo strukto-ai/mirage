@@ -180,11 +180,12 @@
   {
    "id": "code_execute",
    "op": "tool",
-   "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
+   "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "code_mode_limits": {"max_calls": 1}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
    "setup": ["printf '3\\n4\\n' > /numbers.txt"],
    "cases": [
     {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
     {"id": "searches_from_the_sandbox", "input": {"tool": "code_execute", "arguments": {"code": "print((await tool_search(query='orders'))['tools'])"}}, "expect": {"text": "[]\n", "is_error": false}},
+    {"id": "applies_the_workspace_call_budget", "input": {"tool": "code_execute", "arguments": {"code": "try:\n    await tool_search(query='one')\n    await tool_search(query='two')\nexcept RuntimeError:\n    print('caught')"}}, "expect": {"text": "caught\ntool_search: TOTAL_CALLS_EXCEEDED (2 > 1). Call never started. Continue remaining work in a new execution.\n", "is_error": false}},
     {"id": "uses_the_only_available_runtime", "input": {"tool": "code_execute", "arguments": {"code": "print(6 * 7)"}}, "expect": {"text": "42\n", "is_error": false}},
     {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
     {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
@@ -290,9 +291,6 @@
     {"id": "runs_in_it", "input": {"step": "shell", "id": "w1", "command": "echo one > /f"}, "expect": {"text": "", "is_error": false}},
     {"id": "lists", "input": {"step": "list"}, "expect": {"text": "w1"}},
     {"id": "gets_its_mounts", "input": {"step": "mounts", "id": "w1"}, "expect": {"text": "/ /vault"}},
-    {"id": "limits_calls", "input": {"step": "settings", "id": "w1", "max_calls": 7}, "expect": {"text": "7"}},
-    {"id": "reads_the_limit", "input": {"step": "settings", "id": "w1"}, "expect": {"text": "7"}},
-    {"id": "resets_the_limit", "input": {"step": "settings", "id": "w1", "max_calls": null}, "expect": {"text": "256"}},
     {"id": "gets_its_internals", "accesses": ["http", "cli"], "input": {"step": "internals", "id": "w1"}, "expect": {"text": "cache_bytes cache_entries"}},
     {"id": "clones", "input": {"step": "clone", "id": "w1", "to": "w2"}, "expect": {"text": "w2"}},
     {"id": "the_clone_has_the_file", "input": {"step": "shell", "id": "w2", "command": "cat /f"}, "expect": {"text": "one\n", "is_error": false}},

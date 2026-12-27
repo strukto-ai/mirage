@@ -63,16 +63,17 @@ before creating the workspace. Add
 
 ### Check the tool budget
 
-In another terminal, limit each new program to one tool call.
+To try the example with a one-call budget, add this top-level field to
+`workspace.yaml` before creating the workspace.
 
-```bash
-mirage workspace settings set -w wiki --code-mode-limits '{"max_calls":1}'
+```yaml
+code_mode_limits:
+  max_calls: 1
 ```
 
-Repeat the prompt. The shell command still works. Inside Code Mode,
-`tool_search` uses the one call, so the attempt to read the outline returns
-`TOTAL_CALLS_EXCEEDED (2 > 1). Call never started.` Restore the default with
-`mirage workspace settings reset -w wiki code_mode_limits.max_calls`.
+The shell command still works. Inside Code Mode, `tool_search` uses the one
+call. The attempt to read the outline returns
+`TOTAL_CALLS_EXCEEDED (2 > 1). Call never started.`
 
 ## Connect a folder or a remote workspace
 

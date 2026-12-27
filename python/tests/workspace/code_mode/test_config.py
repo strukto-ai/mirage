@@ -14,12 +14,12 @@
 
 import pytest
 
-from mirage import CodeModeLimits, Workspace, WorkspaceSettings
+from mirage import CodeModeLimits, Workspace
 from mirage.config import WorkspaceConfig
 
 
 @pytest.mark.asyncio
-async def test_settings_merge_reset_notify_and_snapshot() -> None:
+async def test_config_and_snapshot_preserve_code_mode_limits() -> None:
     source = WorkspaceConfig.model_validate(
         {
             "mounts": {},
@@ -29,44 +29,26 @@ async def test_settings_merge_reset_notify_and_snapshot() -> None:
     )
     ws = Workspace(**source.to_workspace_kwargs())
     try:
-        notices: list[int] = []
-        ws.on_tools_changed(
-            lambda: notices.append(ws.code_mode_limits.max_calls)
-        )
+        expected = CodeModeLimits(max_calls=8, max_request_bytes=200)
         assert ws.code_mode == "claude_code"
-        assert ws.code_mode_limits.max_calls == 8
+        assert ws.code_mode_limits == expected
         assert ws.code_mode_limits.max_total_request_bytes == 8388608
-        changed = await ws.update_settings(
-            code_mode=None,
-            code_mode_limits={"max_calls": None, "max_concurrent_calls": 5},
-        )
-        assert changed == WorkspaceSettings(
-            code_mode_limits=CodeModeLimits(
-                max_request_bytes=200, max_concurrent_calls=5
-            )
-        )
-        assert notices == [256]
-        assert await ws.update_settings() == changed
-        with pytest.raises(ValueError):
-            await ws.update_settings(
-                code_mode="claude_code", code_mode_limits={"bad": 12}
-            )
-        assert await ws.get_settings() == changed
-        assert notices == [256]
+        assert (await ws.session("agent")).code_mode_limits == expected
         copied = await ws.copy()
         try:
-            assert await copied.get_settings() == changed
-            assert (
-                await copied.update_settings(code_mode_limits=None)
-                == WorkspaceSettings()
-            )
-            assert await ws.get_settings() == changed
+            assert copied.code_mode == "claude_code"
+            assert copied.code_mode_limits == expected
         finally:
             await copied.close()
     finally:
         await ws.close()
-    with pytest.raises(RuntimeError, match="closed"):
-        await ws.update_settings(code_mode_limits=None)
+
+
+def test_constructor_rejects_invalid_code_mode_and_unknown_limits() -> None:
+    with pytest.raises(ValueError, match="code_mode"):
+        Workspace({}, code_mode="other")
+    with pytest.raises(ValueError, match="unknown"):
+        Workspace({}, code_mode_limits={"unknown": 10})
 
 
 @pytest.mark.parametrize("bad", [0, -1, True, "12", 1.5, 2**53, None])
@@ -75,3 +57,5 @@ def test_rejects_non_positive_or_unsafe_counts(bad):
         WorkspaceConfig.model_validate(
             {"mounts": {}, "code_mode_limits": {"max_calls": bad}}
         )
+    with pytest.raises(ValueError):
+        Workspace({}, code_mode_limits={"max_calls": bad})

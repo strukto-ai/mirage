@@ -179,27 +179,10 @@ named `work`, use its name in place of `auth`.
 await ws.addTools({ gh: new CLITool('gh', { connection: 'work' }) })
 ```
 
-## Code Mode settings
-
-```ts
-import { CodeModeLimits, Workspace, type WorkspaceSettings } from '@struktoai/mirage-node'
-
-const ws = new Workspace({}, { codeModeLimits: new CodeModeLimits({ maxCalls: 64 }) })
-const settings: WorkspaceSettings = await ws.getSettings()
-await ws.updateSettings({ codeModeLimits: { maxConcurrentCalls: 8 } })
-await ws.updateSettings({ codeModeLimits: { maxCalls: null } })
-```
-
-The last call resets `maxCalls` to 256 and keeps the concurrency limit at
-eight. Pass `codeModeLimits: null` to reset every limit. Both methods
-return the effective settings. Updates apply to subsequent programs.
-A workspace snapshot includes these settings.
-
 ## Workspace methods
 
 | Method | Does |
 | --- | --- |
-| [`ws.getSettings`, `ws.updateSettings`](#code-mode-settings) | Read or change the Code Mode settings. |
 | `ws.session` | Create a session, or adopt one that exists. |
 | [`ws.addTools`](#add-tools) | Add tools to a running workspace. |
 | [`ws.removeTool`](#add-tools) | Remove one source by its key under `tools`. |

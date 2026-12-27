@@ -64,7 +64,6 @@ CLI_GROUPS = (
 NESTED_GROUPS = (
     ("daemon", "config"),
     ("workspace", "session"),
-    ("workspace", "settings"),
     ("workspace", "tools"),
     ("workspace", "vfs"),
 )
@@ -811,15 +810,6 @@ class HttpSteps:
             json={"profile": profile},
         )
 
-    async def max_calls(self, wid: str, step: Answer) -> int:
-        path = f"/v1/workspaces/{wid}/settings"
-        if "max_calls" in step:
-            patch = {"code_mode_limits": {"max_calls": step["max_calls"]}}
-            result = await self._ok("PATCH", path, json=patch)
-        else:
-            result = await self._ok("GET", path)
-        return int(result["code_mode_limits"]["max_calls"])
-
     async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
         await self._ok(
             "POST", f"/v1/workspaces/{wid}/tools", json={"tools": tools}
@@ -1116,22 +1106,6 @@ class CliSteps:
             "workspace", "session", "update", "-w", wid, "-s", session, *chosen
         )
 
-    async def max_calls(self, wid: str, step: Answer) -> int:
-        args = ["get"]
-        if "max_calls" in step:
-            value = step["max_calls"]
-            args = (
-                ["reset", "code_mode_limits.max_calls"]
-                if value is None
-                else [
-                    "set",
-                    "--code-mode-limits",
-                    json.dumps({"max_calls": value}),
-                ]
-            )
-        result = await self._json("workspace", "settings", *args, "-w", wid)
-        return int(result["code_mode_limits"]["max_calls"])
-
     async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
         path = self.scratch / "tools.json"
         path.write_text(json.dumps({"tools": tools}))
@@ -1352,17 +1326,6 @@ class InAppSteps:
     ) -> None:
         self.workspaces[wid].set_profile(name, profile)
 
-    async def max_calls(self, wid: str, step: Answer) -> int:
-        ws = self.workspaces[wid]
-        result = (
-            await ws.update_settings(
-                code_mode_limits={"max_calls": step["max_calls"]}
-            )
-            if "max_calls" in step
-            else await ws.get_settings()
-        )
-        return result.code_mode_limits.max_calls
-
     async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
         await self.workspaces[wid].add_tools(tools)
 
@@ -1517,8 +1480,6 @@ async def run_steps(
             elif kind == "mounts":
                 found = {_prefix(p) for p in await steps.mounts(wid)}
                 answer = {"text": " ".join(sorted(found & declared))}
-            elif kind == "settings":
-                answer = {"text": str(await steps.max_calls(wid, step))}
             elif kind == "internals":
                 found = await steps.internals(wid)
                 answer = {

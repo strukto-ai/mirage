@@ -72,16 +72,18 @@ response must fit its own limit and the remaining total for its direction.
 If a request exceeds a limit, the tool never starts. If a response exceeds
 a limit, the tool has already run. Check the outcome before retrying a write.
 
-Change a limit on a running or stopped workspace with
-`mirage workspace settings set -w demo --code-mode-limits '{"max_calls":64}'`.
-Use `mirage workspace settings get -w demo` to see all effective values.
-The change applies to subsequent programs. For a workspace created from
-a configuration, the server saves the change for the next start.
+Pass the same workspace document to `mirage workspace create workspace.yaml -w demo`
+or as the `config` field of `POST /v1/workspaces`. In the SDKs, pass
+`code_mode_limits={"max_calls": 64}` to the Python `Workspace` constructor
+or `codeModeLimits: { maxCalls: 64 }` in the TypeScript workspace options.
+Omit a limit to use its default.
 
-`PATCH /v1/workspaces/demo/settings` accepts the same keys. Omitted fields
-keep their values. Send `{"code_mode_limits":{"max_calls":null}}` to return
-one field to its default or `{"code_mode_limits":null}` to reset every limit.
-`GET /v1/workspaces/demo/settings` returns the effective mode and all six limits.
+To change the limits for an existing workspace, edit the full config,
+stop the workspace and run `create` again with the same ID. The API
+equivalent is `POST /v1/workspaces/demo/stop` followed by
+`POST /v1/workspaces` with `id` and the updated `config`.
+`start` reuses the saved config. Stopping clears RAM mounts, sessions
+held in RAM and unfinished Code Mode cells.
 
 ## Mount settings
 

@@ -52,7 +52,6 @@ _SUBGROUPS = {
         "shell": "mirage.cli.shell:app",
         "vfs": "mirage.cli.vfs:app",
         "session": "mirage.cli.session:app",
-        "settings": "mirage.cli.workspace:settings_app",
         "tools": "mirage.cli.tools:app",
     },
     "daemon": {"config": "mirage.cli.config:app"},

@@ -64,38 +64,37 @@ it('charges only accepted calls and delivered values', () => {
 for (const runtime of ['monty', 'quickjs'] as const) {
   const js = runtime === 'quickjs'
   it.skipIf(js && !process.env.MIRAGE_QUICKJS_HOME)(
-    `reports caught ${runtime} errors and applies live budgets`,
+    `reports caught ${runtime} errors and applies workspace budgets`,
     async () => {
-      const ws = new Workspace(
-        {},
-        {
-          mode: MountMode.EXEC,
-          machines: [js ? new QuickJsRuntime() : new MontyRuntime()],
-          codeModeLimits: { maxCalls: 1 },
-        },
-      )
-      try {
-        const tool = codeMode(ws)
-        expect(tool.description).toContain('limited to 1,')
-        const code = js
-          ? `try {
+      const code = js
+        ? `try {
   for (let i=0; i<2; i++) await tools.tool_search({ query: 'π' })
 } catch (error) { text('caught') }`
-          : `try:
+        : `try:
     for i in range(2):
         await tools['tool_search'](query='π')
 except RuntimeError:
     print('caught')`
-        for (const [codeModeLimits, message] of [
-          [{}, 'TOTAL_CALLS_EXCEEDED (2 > 1). Call never started'],
-          [{ maxCalls: 2, maxRequestBytes: 13 }, 'REQUEST_BYTES_EXCEEDED (14 > 13)'],
-          [
-            { maxRequestBytes: 14, maxResponseBytes: 11 },
-            'RESPONSE_BYTES_EXCEEDED (12 > 11). Call ran but its response was withheld',
-          ],
-          [{ maxResponseBytes: 12 }, ''],
-        ] as const) {
-          await ws.updateSettings({ codeModeLimits })
+      for (const [codeModeLimits, message] of [
+        [{ maxCalls: 1 }, 'TOTAL_CALLS_EXCEEDED (2 > 1). Call never started'],
+        [{ maxCalls: 2, maxRequestBytes: 13 }, 'REQUEST_BYTES_EXCEEDED (14 > 13)'],
+        [
+          { maxCalls: 2, maxRequestBytes: 14, maxResponseBytes: 11 },
+          'RESPONSE_BYTES_EXCEEDED (12 > 11). Call ran but its response was withheld',
+        ],
+        [{ maxCalls: 2, maxRequestBytes: 14, maxResponseBytes: 12 }, ''],
+      ] as const) {
+        const ws = new Workspace(
+          {},
+          {
+            mode: MountMode.EXEC,
+            machines: [js ? new QuickJsRuntime() : new MontyRuntime()],
+            codeModeLimits,
+          },
+        )
+        try {
+          const tool = codeMode(ws)
+          if (codeModeLimits.maxCalls === 1) expect(tool.description).toContain('limited to 1,')
           const result = await tool.execute({ code })
           expect(result.isError).toBeFalsy()
           const text = result.content.map((item) => item.text).join('')
@@ -103,9 +102,9 @@ except RuntimeError:
             expect(text).toContain('caught\ntool_search: ' + message)
             expect(text.match(/EXCEEDED/g)).toHaveLength(1)
           } else expect(text).toBe('')
+        } finally {
+          await ws.close()
         }
-      } finally {
-        await ws.close()
       }
     },
   )

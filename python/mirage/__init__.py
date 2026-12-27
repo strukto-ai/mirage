@@ -138,10 +138,7 @@ if TYPE_CHECKING:
         WorkspaceRunner,
     )
     from mirage.workspace.agent.operations import code_mode
-    from mirage.workspace.code_mode.config import (
-        CodeModeLimits,
-        WorkspaceSettings,
-    )
+    from mirage.workspace.code_mode.config import CodeModeLimits
     from mirage.workspace.fuse import FuseManager
     from mirage.workspace.mount.spec import Mount
     from mirage.workspace.shell_execution import ShellExecution
@@ -229,10 +226,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.workspace.fuse": ("FuseManager",),
     "mirage.workspace.mount.spec": ("Mount",),
     "mirage.workspace.agent.operations": ("code_mode",),
-    "mirage.workspace.code_mode.config": (
-        "CodeModeLimits",
-        "WorkspaceSettings",
-    ),
+    "mirage.workspace.code_mode.config": ("CodeModeLimits",),
     "mirage.utils.ids": ("new_session_id", "new_workspace_id", "uuid7"),
     "mirage.core.api.base": ("BackendClient", "ConfigClient"),
     "mirage.core.api.responses": ("ResponseCache",),
@@ -326,7 +320,6 @@ __all__ = [
     "openapi_cli",
     "code_mode",
     "CodeModeLimits",
-    "WorkspaceSettings",
     "command",
     "new_session_id",
     "new_workspace_id",

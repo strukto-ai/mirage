@@ -63,7 +63,7 @@ def test_program_budget_charges_only_accepted_calls_and_delivered_values():
     "runtime",
     ["monty", pytest.param("quickjs", marks=pytest.mark.runtime_assets)],
 )
-async def test_live_budget_changes_and_caught_errors_reach_agent(runtime):
+async def test_workspace_budget_and_caught_errors_reach_agent(runtime):
     js = runtime == "quickjs"
     if (
         js
@@ -72,40 +72,51 @@ async def test_live_budget_changes_and_caught_errors_reach_agent(runtime):
         ).is_file()
     ):
         pytest.skip(f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm")
-    ws = Workspace(
-        {},
-        mode=MountMode.EXEC,
-        machines=[QuickJsRuntime() if js else MontyRuntime()],
-        code_mode_limits={"max_calls": 1},
-    )
-    try:
-        tool = code_mode(ws)
-        assert "limited to 1," in tool.description
-        program = (
-            """try {
+    program = (
+        """try {
   for (let i=0; i<2; i++) await tools.tool_search({ query: 'π' })
 } catch (error) { text('caught') }"""
-            if js
-            else """try:
+        if js
+        else """try:
     for i in range(2):
         await tools['tool_search'](query='π')
 except RuntimeError:
     print('caught')"""
+    )
+    for limits, message in [
+        ({"max_calls": 1}, "TOTAL_CALLS_EXCEEDED (2 > 1). Call never started"),
+        (
+            {"max_calls": 2, "max_request_bytes": 13},
+            "REQUEST_BYTES_EXCEEDED (14 > 13)",
+        ),
+        (
+            {
+                "max_calls": 2,
+                "max_request_bytes": 14,
+                "max_response_bytes": 11,
+            },
+            "RESPONSE_BYTES_EXCEEDED (12 > 11). Call ran but its "
+            "response was withheld",
+        ),
+        (
+            {
+                "max_calls": 2,
+                "max_request_bytes": 14,
+                "max_response_bytes": 12,
+            },
+            "",
+        ),
+    ]:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[QuickJsRuntime() if js else MontyRuntime()],
+            code_mode_limits=limits,
         )
-        for limits, message in [
-            ({}, "TOTAL_CALLS_EXCEEDED (2 > 1). Call never started"),
-            (
-                {"max_calls": 2, "max_request_bytes": 13},
-                "REQUEST_BYTES_EXCEEDED (14 > 13)",
-            ),
-            (
-                {"max_request_bytes": 14, "max_response_bytes": 11},
-                "RESPONSE_BYTES_EXCEEDED (12 > 11). Call ran but its "
-                "response was withheld",
-            ),
-            ({"max_response_bytes": 12}, ""),
-        ]:
-            await ws.update_settings(code_mode_limits=limits)
+        try:
+            tool = code_mode(ws)
+            if limits.get("max_calls") == 1:
+                assert "limited to 1," in tool.description
             result = await tool.execute({"code": program})
             assert not result.is_error
             if message:
@@ -115,5 +126,5 @@ except RuntimeError:
                 assert result.text.count("EXCEEDED") == 1
             else:
                 assert result.text == ""
-    finally:
-        await ws.close()
+        finally:
+            await ws.close()

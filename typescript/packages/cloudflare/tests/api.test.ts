@@ -349,7 +349,7 @@ describe('the server API in workerd', () => {
     expect([ran.exit_code, ran.stdout]).toEqual([0, '8\n'])
   })
 
-  it('updates Code Mode settings and collects a Monty cell across requests', async () => {
+  it('collects a Monty cell across requests', async () => {
     const id = 'cells'
     const base = `/v1/workspaces/${id}`
     const created = await call('POST', '/v1/workspaces', {
@@ -358,15 +358,10 @@ describe('the server API in workerd', () => {
         mounts: { '/': { vfs: 'ram' } },
         mode: 'exec',
         machines: { py: { provider: 'in_process', runtime: 'monty' } },
-        code_mode: 'claude_code',
+        code_mode_limits: { max_calls: 1 },
       },
     })
     expect(created.status, created.text).toBe(201)
-    const patch = { code_mode: 'codex', code_mode_limits: { max_calls: 1 } }
-    const updated = await call('PATCH', `${base}/settings`, patch)
-    expect(updated.status, updated.text).toBe(200)
-    expect(updated.json).toMatchObject(patch)
-    expect((await call('GET', `${base}/settings`)).json).toEqual(updated.json)
     const started = await call('POST', `${base}/tools/code_execute`, {
       code: "print('before')\nyield_control()\nprint('after')",
     })

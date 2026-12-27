@@ -28,7 +28,6 @@ from typer.testing import CliRunner
 
 from mirage.cli import workspace as workspace_cli
 from mirage.cli.credentials import LoginError
-from mirage.cli.main import app
 from mirage.cli.settings import DaemonSettings
 from mirage.cli.workspace import (
     _format_asks,
@@ -171,67 +170,6 @@ def fake(monkeypatch):
 
 def _invoke(*args: str):
     return CliRunner().invoke(workspace_cli.app, list(args))
-
-
-def test_workspace_settings(fake, tmp_path):
-    file = tmp_path / "settings.yaml"
-    file.write_text("code_mode_limits: {max_calls: 2}\n")
-    runner = CliRunner()
-    for args in (
-        ["get"],
-        [
-            "set",
-            "--code-mode",
-            "codex",
-            "--code-mode-limits",
-            '{"max_calls":4}',
-        ],
-        ["set", "-f", str(file)],
-        ["reset", "code_mode_limits.max_calls"],
-        ["reset", "code_mode_limits"],
-    ):
-        result = runner.invoke(
-            app, ["workspace", "settings", *args, "-w", "w"]
-        )
-        assert result.exit_code == 0, result.output
-        assert json.loads(result.output) == fake.answer.json()
-    path = "/v1/workspaces/w/settings"
-    assert fake.calls == [
-        ("GET", path, {}),
-        (
-            "PATCH",
-            path,
-            {
-                "json": {
-                    "code_mode": "codex",
-                    "code_mode_limits": {"max_calls": 4},
-                }
-            },
-        ),
-        ("PATCH", path, {"json": {"code_mode_limits": {"max_calls": 2}}}),
-        ("PATCH", path, {"json": {"code_mode_limits": {"max_calls": None}}}),
-        ("PATCH", path, {"json": {"code_mode_limits": None}}),
-    ]
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["set"],
-        ["set", "--code-mode", "wrong"],
-        ["set", "--code-mode-limits", "[]"],
-        ["set", "--code-mode-limits", "{"],
-        ["set", "--code-mode-limits", '{"max_calls":true}'],
-        ["set", "--code-mode-limits", '{"max_calls":0}'],
-        ["reset", "unknown"],
-    ],
-)
-def test_invalid_workspace_settings_do_not_reach_the_daemon(fake, args):
-    result = CliRunner().invoke(
-        app, ["workspace", "settings", *args, "-w", "w"]
-    )
-    assert result.exit_code == 2, result.output
-    assert not fake.calls
 
 
 @pytest.mark.parametrize("existing", [False, True])

@@ -629,13 +629,8 @@ export class WorkspaceRegistry {
    * The config a stopped `id` starts from, as written, when `account` may
    * start it; null otherwise.
    */
-  async savedConfig(
-    id: string,
-    account: string | null,
-    includeLive = false,
-  ): Promise<Record<string, JsonValue> | null> {
-    const live = includeLive && this.visible(id, account) !== null
-    if (this.configs === null || (!live && !(await this.allows(id, account, 0)))) return null
+  async savedConfig(id: string, account: string | null): Promise<Record<string, JsonValue> | null> {
+    if (this.configs === null || !(await this.allows(id, account, 0))) return null
     const [record] = await this.configs.get(id)
     return record === null ? null : (record.config as Record<string, JsonValue>)
   }
@@ -854,7 +849,6 @@ export class WorkspaceRegistry {
    * workspace created after it.
    */
   async remove(id: string): Promise<WorkspaceEntry> {
-    while (this.creates.get(id)?.digest === 'settings') await this.creates.get(id)?.done
     let removal = this.removals.get(id)
     if (removal === undefined) {
       const entry = this.entries.get(id)
@@ -893,7 +887,6 @@ export class WorkspaceRegistry {
    * runner is still writing.
    */
   async stop(id: string): Promise<WorkspaceEntry> {
-    while (this.creates.get(id)?.digest === 'settings') await this.creates.get(id)?.done
     let removal = this.removals.get(id)
     if (removal === undefined) {
       const entry = this.entries.get(id)
