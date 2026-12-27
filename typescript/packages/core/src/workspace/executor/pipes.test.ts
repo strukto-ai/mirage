@@ -29,6 +29,7 @@ import { Workspace } from '../workspace/workspace.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { OutputStream } from '../../io/stream.ts'
+import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { ProcessHandle } from '../../execution/process/handle.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
@@ -905,6 +906,33 @@ it.each([
       const io = await ws.shell(`cd /data; seq 3 > f; ${line}; echo "\${PIPESTATUS[*]}"`)
       expect(io.stdoutText).toBe(`${said}\n`)
     } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_stage_writes_what_it_has_before_its_reader_leaves.
+it.each([
+  ['{ echo a; echo b; } | true', '0 0'],
+  ['f() { echo a; echo b; echo c; }; f | grep -q a', '0 0'],
+  ['{ echo a; echo b; echo c; } | head -n 1 >/dev/null', '0 0'],
+  ['cat <(echo a; echo b) | head -n 1 >/dev/null', '0 0'],
+  ['{ echo a; echo b; } | while read x; do echo $x; done | head -n 1 >/dev/null', '0 0 0'],
+  ['{ echo a; cat f; } | head -n 1 >/dev/null', '141 0'],
+])(
+  'lets a stage write what it has before its reader leaves: %s',
+  async (line, said) => {
+    // Also on a host so slow that every command would give its turn up for
+    // time (bash 5.2.37 on debian:stable-slim).
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += YIELD_INTERVAL))
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`cd /data; seq 3 > f; ${line}; echo "\${PIPESTATUS[*]}"`)
+      expect(io.stdoutText).toBe(`${said}\n`)
+    } finally {
+      clock.mockRestore()
       await ws.close()
     }
   },

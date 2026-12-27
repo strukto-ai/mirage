@@ -37,6 +37,7 @@ from mirage.io.stream import (
     discard_streams,
 )
 from mirage.io.types import ByteSource, materialize
+from mirage.io.yield_budget import let_run_first
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text
 from mirage.shell.call_stack import CallStack
@@ -528,6 +529,9 @@ async def handle_pipe(
     )
     tasks: list[asyncio.Task[int]] = []
     failed = False
+    # What a stage writes without waiting, a process has written by the time
+    # its reader can leave.
+    let_run_first()
     try:
         for i, cmd in enumerate(commands):
             if processes is None or children[i] is context:

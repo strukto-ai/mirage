@@ -20,6 +20,7 @@ import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { letRunFirst } from '../../io/yield_budget.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import { isAborting } from '../../errors/fs.ts'
@@ -475,6 +476,9 @@ export async function handlePipe(
     })
   }
   let lastStdout: ByteSource | null = null
+  // What a stage writes without waiting, a process has written by the time its
+  // reader can leave.
+  letRunFirst()
   try {
     // A stage the session cannot fork ends the pipeline: the stages
     // already started are aborted below, as bash kills the pipeline.

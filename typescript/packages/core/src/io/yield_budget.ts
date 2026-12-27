@@ -77,6 +77,14 @@ export async function runFirst(): Promise<void> {
 }
 
 /**
+ * Let what the caller starts now run first (`runFirst`), for a caller that
+ * goes on itself. Mirrors Python's let_run_first.
+ */
+export function letRunFirst(): void {
+  void runFirst()
+}
+
+/**
  * Go on after what is ready to run by now, what runs first (`runFirst`)
  * included, as asyncio has a sleep that is over do. Node runs every timer due
  * before the turns taken by then.
