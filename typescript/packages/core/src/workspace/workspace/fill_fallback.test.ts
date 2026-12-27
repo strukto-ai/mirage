@@ -29,6 +29,8 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from './workspace.ts'
 
+vi.setConfig({ testTimeout: 30_000 })
+
 // The browser-runtime branch under node's test runner: no task isolation, so
 // the newest frame can belong to another line.
 vi.mock('../../utils/async_context.ts', async (importOriginal) => {

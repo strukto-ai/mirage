@@ -1363,8 +1363,8 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
- * What one plan of a line found: the nodes it read, the installed CLIs they run
- * that read the env, and the managed names to fetch. Mirrors Python's `_Plan`.
+ * What one plan of a line found: the nodes it read, the installed CLIs they run,
+ * by name, and the managed names to fetch. Mirrors Python's `_Plan`.
  */
 interface Plan {
   readonly nodes: TSNodeLike[]
@@ -1421,13 +1421,16 @@ async function fillManaged(
   }
   try {
     let planned = await plan()
-    // A fetch goes out only right after a policy pass that refused no node of
-    // the plan, with each CLI it found still in place. A new plan follows either
-    // way: the pass can drop a node, the host can replace a CLI while it is
-    // asked or a fetch is out, and a fetched value can name another managed
-    // variable (the arithmetic chase recurses through values). Names are pending
-    // ones only, so the loop settles.
-    while (planned.names.size > 0) {
+    // The last plan finds nothing pending, with each CLI it found still in
+    // place. A fetch starts only right after a policy pass that refused no node
+    // of the plan. A new plan follows either way: the pass can drop a node, the
+    // host can replace a CLI at any turn or wait, and a fetched value can name
+    // another managed variable (the arithmetic chase recurses through values).
+    // Names are pending ones only, so the loop settles.
+    while (
+      planned.names.size > 0 ||
+      !stillRun(planned.installs, effectiveSession, env.registry, asProgram)
+    ) {
       const { nodes, installs, names } = planned
       const served = wholeLine
         ? nodes

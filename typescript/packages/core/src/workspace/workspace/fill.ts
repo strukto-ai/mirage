@@ -206,7 +206,7 @@ export async function guestBound(
 }
 
 /**
- * The installed CLIs a line runs that read the env: each one's installation, by
+ * The installed CLIs a line runs, and what they read: each one's installation, by
  * the name it runs under (the first one found, should the host replace it during
  * the search), and the env names they read.
  */
@@ -287,10 +287,9 @@ export async function cliReads(
       const whole = literal.length === args.length
       const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null
       const supplied = whole ? suppliedEnvNames(install.cli.spec, literal) : new Set<string>()
+      if (!installs.has(head)) installs.set(head, install)
       for (const name of invokedEnvNames(install.cli.spec, words)) {
-        if (supplied.has(name)) continue
-        if (!installs.has(head)) installs.set(head, install)
-        out.add(name)
+        if (!supplied.has(name)) out.add(name)
       }
     }
   }

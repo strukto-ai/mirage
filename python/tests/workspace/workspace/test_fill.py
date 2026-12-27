@@ -3364,14 +3364,18 @@ async def _run_acting(
     ws: Workspace,
     line: str,
     acts: dict[int, Callable[[Workspace], Awaitable[None]]],
+    owners: list[YieldBudget] | None = None,
 ) -> int:
-    """Run a line, calling ``acts[n]`` at its nth turn. Returns its turns."""
+    """Run a line, calling ``acts[n]`` at its nth turn. Returns its turns,
+    and adds the budget each was taken from to ``owners``."""
     run = YieldBudget.run
     turns = 0
 
     async def counted(budget: YieldBudget) -> None:
         nonlocal turns
         turns += 1
+        if owners is not None:
+            owners.append(budget)
         if turns in acts:
             await acts[turns](ws)
         await run(budget)
@@ -3521,15 +3525,20 @@ async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_fetch_reads_for_the_cli_in_place(monkeypatch):
-    # The host puts another CLI in the first one's place, at each turn. Between
-    # the body's two statements, the search meets both. The body is planned and
-    # never run: a CLI that runs cannot be uninstalled before it ends.
+@pytest.mark.parametrize("reads", ["CLI_ROOT", None])
+async def test_a_cli_replaced_at_any_turn_of_the_plan_is_fetched_for(
+    monkeypatch, reads
+):
+    # The first CLI reads ``CLI_ROOT``, or nothing. Between the body's two
+    # statements, the search meets both. The body is planned and never run: a
+    # CLI that runs cannot be uninstalled before it ends. The plan takes its
+    # turns from one budget, so those must all fare alike; what runs after the
+    # plan has budgets of its own, and nothing is fetched for there.
+    seen: list[tuple[str, bool]] = []
     replaced = False
-    seen = set()
 
     async def fetch(config: Any, ref: str) -> ResolvedSecret:
-        seen.add((ref, replaced))
+        seen.append((ref, replaced))
         return ResolvedSecret(fields={"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
 
     async def replace(ws: Workspace) -> None:
@@ -3539,9 +3548,12 @@ async def test_a_fetch_reads_for_the_cli_in_place(monkeypatch):
 
     register_secrets("fake", FakeConfig, fetch)
 
-    async def turns_replaced_at(at: int) -> int:
+    async def turns_replaced_at(
+        at: int, owners: list[YieldBudget] | None = None
+    ) -> int:
         nonlocal replaced
         replaced = False
+        seen.clear()
         ws = _ws(
             {
                 "CLI_ROOT": {"from": "fake", "ref": "root"},
@@ -3549,15 +3561,27 @@ async def test_a_fetch_reads_for_the_cli_in_place(monkeypatch):
             }
         )
         try:
-            _install_probe(ws)
+            spec = CommandSpec(
+                name="probe", arguments=[Argument("--token", env=reads)]
+            )
+            ws.register_cli(
+                "probe",
+                CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)}),
+            )
             session = ws.get_session(ws.default_session_id)
             session.functions["f"] = "f() { probe; probe; }"
             return await _run_acting(
-                monkeypatch, ws, "[ -n '' ] && f", {at: replace}
+                monkeypatch, ws, "[ -n '' ] && f", {at: replace}, owners
             )
         finally:
             await ws.close()
 
-    for at in range(1, await turns_replaced_at(0) + 1):
+    owners: list[YieldBudget] = []
+    await turns_replaced_at(0, owners)
+    fetched: dict[YieldBudget, bool] = {}
+    for at, owner in enumerate(owners, 1):
         await turns_replaced_at(at)
-    assert seen == {("root", False), ("other", True)}
+        assert set(seen) <= {("root", False), ("other", True)}, at
+        found = ("other", True) in seen
+        assert fetched.setdefault(owner, found) == found, at
+    assert True in fetched.values()

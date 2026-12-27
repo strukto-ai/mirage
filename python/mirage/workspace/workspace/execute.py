@@ -1002,7 +1002,7 @@ class _Plan(NamedTuple):
 
     Attributes:
         nodes: the nodes it read.
-        installs: the installed CLIs they run that read the env, by name.
+        installs: the installed CLIs they run, by name.
         names: the managed names to fetch.
     """
 
@@ -1058,13 +1058,16 @@ async def _fill_managed(
         return _Plan(nodes, clis.installs, names)
 
     planned = await plan()
-    # A fetch goes out only right after a policy pass that refused no node
-    # of the plan, with each CLI it found still in place. A new plan
-    # follows either way: the pass can drop a node, the host can replace a
-    # CLI while it is asked or a fetch is out, and a fetched value can name
-    # another managed variable (the arithmetic chase recurses through
-    # values). Names are pending ones only, so the loop settles.
-    while planned.names:
+    # The last plan finds nothing pending, with each CLI it found still in
+    # place. A fetch starts only right after a policy pass that refused no
+    # node of the plan. A new plan follows either way: the pass can drop a
+    # node, the host can replace a CLI at any turn or wait, and a fetched
+    # value can name another managed variable (the arithmetic chase
+    # recurses through values). Names are pending ones only, so the loop
+    # settles.
+    while planned.names or not still_run(
+        planned.installs, effective_session, ws.registry, as_program
+    ):
         served = await unrefused_nodes(
             planned.nodes,
             effective_session,

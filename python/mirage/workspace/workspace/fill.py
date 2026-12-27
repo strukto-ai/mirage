@@ -225,7 +225,7 @@ async def guest_bound(
 
 
 class CliReads(NamedTuple):
-    """The installed CLIs a line runs that read the env.
+    """The installed CLIs a line runs, and what they read from the env.
 
     Attributes:
         installs: each one's installation, by the name it runs under: the
@@ -336,9 +336,8 @@ async def cli_reads(
                 names = invoked_env_names(
                     install.cli.spec, words
                 ) - supplied_env_names(install.cli.spec, literal)
-            if names:
-                installs.setdefault(head, install)
-                out |= names
+            installs.setdefault(head, install)
+            out |= names
     return CliReads(installs, frozenset(out))
 
 

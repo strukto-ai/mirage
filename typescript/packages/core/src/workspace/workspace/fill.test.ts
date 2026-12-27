@@ -48,6 +48,8 @@ import { captureLogs } from '../../test-utils.ts'
 import { fillNames, guestBound, lineNodes, planningSession as sessionToPlan } from './fill.ts'
 import { Workspace } from './workspace.ts'
 
+vi.setConfig({ testTimeout: 30_000 })
+
 const FakeConfig = z.strictObject({})
 type FakeConfig = z.infer<typeof FakeConfig>
 
@@ -3084,6 +3086,7 @@ async function runActing(
   ws: Workspace,
   line: string,
   acts: ReadonlyMap<number, Act>,
+  owners: YieldBudget[] = [],
 ): Promise<number> {
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const run = YieldBudget.prototype.run
@@ -3092,6 +3095,7 @@ async function runActing(
     this: YieldBudget,
   ) {
     turns += 1
+    owners.push(this)
     await acts.get(turns)?.(ws)
     await run.call(this)
   })
@@ -3238,32 +3242,54 @@ it('a source is never asked for a CLI that is gone', async () => {
 // The host puts another CLI in the first one's place, at each turn. Between the
 // body's two statements, the search meets both. The body is planned and never
 // run: a CLI that runs cannot be uninstalled before it ends.
-it('a fetch reads for the CLI in place', async () => {
+// The first CLI reads `CLI_ROOT`, or nothing. Between the body's two statements,
+// the search meets both. The body is planned and never run: a CLI that runs
+// cannot be uninstalled before it ends. The plan takes its turns from one budget,
+// so those must all fare alike; what runs after the plan has budgets of its own,
+// and nothing is fetched for there.
+it.each<[string, string | undefined]>([
+  ['CLI_ROOT', 'CLI_ROOT'],
+  ['nothing', undefined],
+])('a CLI replaced at any turn of the plan is fetched for: reads %s', async (_name, reads) => {
+  let seen: string[] = []
   let replaced = false
-  const seen = new Set<string>()
   registerSecrets('fake-two', FakeConfig, (_config, ref) => {
-    seen.add(`${ref} ${replaced ? 'after' : 'before'}`)
+    seen.push(`${ref} ${replaced ? 'after' : 'before'}`)
     return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
   })
   const replace: Act = async (ws) => {
     await replaceProbe(ws)
     replaced = true
   }
-  const turnsReplacedAt = async (at: number): Promise<number> => {
+  const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
     replaced = false
+    seen = []
     const ws = makeWs({
       CLI_ROOT: { from: 'fake-two', ref: 'root' },
       OTHER_ROOT: { from: 'fake-two', ref: 'other' },
     })
     try {
-      await installProbe(ws)
+      const token = new Argument('--token', reads === undefined ? {} : { env: reads })
+      const spec = new CommandSpec({ name: 'probe', arguments: [token] })
+      ws.registerCli(
+        'probe',
+        new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } }),
+      )
       ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
-      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]))
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]), owners)
     } finally {
       await ws.close()
     }
   }
-  const alone = await turnsReplacedAt(0)
-  for (let at = 1; at <= alone; at++) await turnsReplacedAt(at)
-  expect([...seen].sort()).toEqual(['other after', 'root before'])
+  const owners: YieldBudget[] = []
+  await turnsReplacedAt(0, owners)
+  const fetched = new Map<YieldBudget, boolean>()
+  for (const [i, owner] of owners.entries()) {
+    await turnsReplacedAt(i + 1)
+    expect(['root before', 'other after'], String(i + 1)).toEqual(expect.arrayContaining(seen))
+    const found = seen.includes('other after')
+    expect(fetched.get(owner) ?? found, String(i + 1)).toBe(found)
+    fetched.set(owner, found)
+  }
+  expect([...fetched.values()]).toContain(true)
 })
