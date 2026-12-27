@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from mirage.core.api.base import BackendClient, SessionClient
 from mirage.core.hf_hub.config import HfConfig
-from mirage.core.hf_hub.constants import DEFAULT_REVISION
+from mirage.core.hf_hub.constants import API_BASE, DEFAULT_REVISION
 from mirage.utils import key_prefix as kp
 from mirage.vfs.hf_buckets.config import HfBucketsConfig, HfRepoConfig
 
@@ -39,11 +39,11 @@ class HfAccountClient(SessionClient):
 
     @property
     def token(self) -> SecretStr | None:
-        return self.config.token
+        return self.config.token or None
 
     @property
     def endpoint(self) -> str:
-        return self.config.endpoint
+        return self.config.endpoint or API_BASE
 
 
 def account_of(config: HfRepoConfig | HfBucketsConfig) -> HfAccountClient:

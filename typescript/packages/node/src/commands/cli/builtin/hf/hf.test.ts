@@ -589,6 +589,15 @@ describe('where an upload lands', () => {
 
   beforeEach(() => commitMock.mockReset())
 
+  it.each([ANON, { ...ANON, token: '' }])(
+    'refuses an anonymous upload before reading files (%j)',
+    async (config) => {
+      await expect(
+        uploadCmd(...args(['acme/widget'], { create_pr: true }, config)),
+      ).rejects.toThrow('requires a token')
+    },
+  )
+
   it('proposes the upload with the custom message and prints the pull request URL', async () => {
     const url = 'https://huggingface.co/acme/widget/discussions/33'
     commitMock.mockResolvedValue({ pullRequestUrl: url })
@@ -681,9 +690,9 @@ describe('hf env and version', () => {
   it('names the endpoint and whether a token is set', async () => {
     const shown = await text(await envCmd(...args()))
     expect(shown).toContain('- endpoint: https://huggingface.co\n- token: set\n')
-    expect((await text(await envCmd(...args([], {}, ANON)))).endsWith('- token: not set\n')).toBe(
-      true,
-    )
+    const anonymous = await text(await envCmd(...args([], {}, ANON)))
+    expect(anonymous).toContain('- token: not set\n')
+    expect(await text(await envCmd(...args([], {}, { token: '', endpoint: '' })))).toBe(anonymous)
   })
 
   it('names the program', async () => {

@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.hf.upload import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.commit import Addition
+from mirage.core.hf_hub.config import HfConfig
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from mirage.types import PathSpec
@@ -105,15 +106,15 @@ async def test_upload_destination(
 
 
 @pytest.mark.asyncio
-async def test_upload_refuses_without_a_token(view):
-    record, _, _, _ = view
+@pytest.mark.parametrize("config", [ANON, HfConfig(token="")])
+async def test_upload_refuses_without_a_token_before_reading_files(config):
     with pytest.raises(UsageError, match="token"):
         await upload_cmd(
             *leaf_args(
                 texts=("acme/widget",),
                 paths=("/work",),
-                config=ANON,
-                vfs=record,
+                flags={"create_pr": True},
+                config=config,
             )
         )
 

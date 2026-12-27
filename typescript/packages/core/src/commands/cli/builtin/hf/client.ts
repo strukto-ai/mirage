@@ -100,7 +100,7 @@ export function pullRequestResult(
  * write, which reads as a wrong credential rather than as a missing one.
  */
 export function requireToken(account: HfAccountClient, what: string): void {
-  if (account.token === undefined || account.token === '') {
+  if (account.token === undefined) {
     throw new UsageError(`${what} requires a token; set \`token\` on the \`hf\` install`)
   }
 }

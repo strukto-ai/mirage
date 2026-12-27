@@ -63,7 +63,7 @@ export async function listCmd(
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const rows = ['NAME'.padEnd(20) + ' ' + 'TOKEN']
-  if (client.token !== undefined && client.token !== '') {
+  if (client.token !== undefined) {
     const account = await whoami(client)
     const name = typeof account.name === 'string' ? account.name : 'install'
     rows.push(name.padEnd(20) + ' ' + '*'.repeat(8))
