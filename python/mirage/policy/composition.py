@@ -308,8 +308,15 @@ class Composition:
         if invalid is not None:
             value = self.actions[invalid["action"]]
             name = self.names[invalid["slot"]]
+            # Its kind alone: the agent reads this, and the value can hold
+            # what the policy was judging.
+            returned = (
+                value.kind
+                if is_answer(value) or isinstance(value, Limit)
+                else type(value).__name__
+            )
             raise PolicyError(
-                f"{method} of {name} returned {value!r}; "
+                f"{method} of {name} returned {returned}; "
                 f"legal kinds here: {invalid['legal']}"
             )
         answers = [self.actions[index] for index in result["answers"]]

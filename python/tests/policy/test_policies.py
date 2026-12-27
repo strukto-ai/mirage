@@ -14,6 +14,7 @@
 
 import asyncio
 import errno
+import logging
 
 import pytest
 from pydantic import field_serializer
@@ -378,7 +379,7 @@ async def test_policy_instances_and_unoverridden_methods():
 
 
 @pytest.mark.asyncio
-async def test_a_raising_policy_fails_closed():
+async def test_a_raising_policy_fails_closed(caplog):
     policies = Policies()
     policies.add(Raising())
     deny = await policies.pre_command(_ctx("ls"))
@@ -387,6 +388,14 @@ async def test_a_raising_policy_fails_closed():
     assert deny.reason == "Raising failed"
     assert deny.policy == "Raising"
     assert deny.failed is True
+    # The error's type, not its message, which can quote what was judged.
+    assert caplog.record_tuples == [
+        (
+            "mirage.policy.policies",
+            logging.ERROR,
+            "pre_command policy Raising raised RuntimeError",
+        )
+    ]
 
 
 @pytest.mark.asyncio
@@ -404,8 +413,12 @@ async def test_a_sync_method_is_awaited_like_the_typescript_seam():
 async def test_an_illegal_return_raises_policy_error():
     policies = Policies()
     policies.add(IllegalReturn())
-    with pytest.raises(PolicyError, match="IllegalReturn"):
+    with pytest.raises(PolicyError) as raised:
         await policies.pre_command(_ctx("ls"))
+    assert str(raised.value) == (
+        "pre_command of IllegalReturn returned str; "
+        "legal kinds here: ['ask', 'deny', 'route']"
+    )
 
 
 class DenyReadOps(Policy):
@@ -518,7 +531,7 @@ async def test_a_limit_is_illegal_on_post_vfs():
 async def test_a_limit_is_illegal_on_pre_command():
     policies = Policies()
     policies.add(LimitOnPre())
-    with pytest.raises(PolicyError, match="LimitOnPre"):
+    with pytest.raises(PolicyError, match="LimitOnPre returned limit; "):
         await policies.pre_command(_ctx("ls"))
 
 
@@ -778,7 +791,7 @@ async def test_composition_stops_before_an_invalid_later_action(method: str):
     answers = await policies.answers(method, _ctx("true", []), every=False)
     assert len(answers) == 1
     assert answers[0].reason == "first refusal"
-    with pytest.raises(PolicyError, match="invalid later action"):
+    with pytest.raises(PolicyError, match="TwoAnswers returned str; "):
         await policies.answers(method, _ctx("true", []), every=True)
 
 

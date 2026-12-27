@@ -21,10 +21,11 @@ import {
   PathSpec,
   type VfsCall,
 } from '../types.ts'
+import { PyodideRuntime } from '../runtime/python/pyodide/runtime.ts'
 import type { SessionView } from '../view/types.ts'
 import { classifyPaths } from '../utils/hidden.ts'
 import { Files } from '../workspace/files.ts'
-import { readers } from '../test-utils.ts'
+import { captureLogs, readers } from '../test-utils.ts'
 import { CALLS } from '../workspace/dispatcher/constants.ts'
 import { registerSecrets } from '../secrets/registry.ts'
 import { CTX_ENV, DEFAULT_ASK_REASON, DEFAULT_DENY_REASON } from './constants.ts'
@@ -79,6 +80,7 @@ class FakeProgram extends LanguageRuntime {
     private readonly stdout = '',
     private readonly exitCode = 0,
     private readonly delayMs = 0,
+    private readonly stderr = 'Traceback',
   ) {
     super()
   }
@@ -96,7 +98,7 @@ class FakeProgram extends LanguageRuntime {
     this.requests.push(ctx)
     if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs))
     await opts.output(new TextEncoder().encode(this.stdout))
-    if (this.exitCode !== 0) await opts.errors(new TextEncoder().encode('Traceback'))
+    if (this.exitCode !== 0) await opts.errors(new TextEncoder().encode(this.stderr))
     return { exitCode: this.exitCode }
   }
 
@@ -157,6 +159,12 @@ function answer(fields: Record<string, string>): string {
 function bytes(text: string): Uint8Array {
   return ENCODE.encode(text)
 }
+
+// Where an uncaught error was raised, as CPython and monty write it.
+const RAISED =
+  'Traceback (most recent call last):\n' +
+  '  File "<string>", line 5, in <module>\n' +
+  '  File "<string>", line 2, in pre_command\n'
 
 // A program defining every method's function: the runner calls the one for
 // its method, and a FakeProgram answers for it without running it.
@@ -612,6 +620,65 @@ describe('ScriptPolicy', () => {
     ])
   })
 
+  // SECRET is what the program was judging. A traceback can quote it in the
+  // error's message and in the text of a SyntaxError; what the program wrote of
+  // its own accord is its own.
+  it.each([
+    ['no traceback here\n', 'no traceback here\n'],
+    [`${RAISED}MemoryError\n`, `${RAISED}MemoryError`],
+    [
+      'judging 7 bytes\n' +
+        'Traceback (most recent call last):\n' +
+        '  File "<string>", line 5, in <module>\n' +
+        '    pre_command(ctx)\n' +
+        '    ~~~~~~~~~~~^^^^^\n' +
+        '  File "<string>", line 2, in pre_command\n' +
+        "    int(ctx['line'])\n" +
+        "ValueError: invalid literal for int(): 'SECRET'\n",
+      `judging 7 bytes\n${RAISED}ValueError`,
+    ],
+    [
+      `${RAISED}__main__.Odd: SECRET\nTraceback (most recent call last):\n` +
+        '  File "SECRET", line 1, in SECRET\nKeyError: SECRET\n',
+      `${RAISED}__main__.Odd`,
+    ],
+    [
+      `${RAISED}  File "<unknown>", line 1\n` +
+        '    SECRET oops\n' +
+        '           ^^^^\n' +
+        'SyntaxError: invalid syntax\n',
+      `${RAISED}  File "<unknown>", line 1\nSyntaxError`,
+    ],
+    [
+      `${RAISED}KeyError: 'SECRET'\n\n` +
+        'During handling of the above exception, another exception occurred:\n\n' +
+        `${RAISED}RuntimeError: SECRET\n`,
+      `${RAISED}KeyError`,
+    ],
+    [
+      '  + Exception Group Traceback (most recent call last):\n' +
+        '  |   File "<string>", line 2, in pre_command\n' +
+        '  | ExceptionGroup: SECRET (1 sub-exception)\n' +
+        '  +-+---------------- 1 ----------------\n' +
+        '    | ValueError: SECRET\n' +
+        '    +------------------------------------\n',
+      '  + Exception Group Traceback (most recent call last):\n',
+    ],
+    // Longer than what the log keeps of it.
+    [`${RAISED}ValueError: ${'SECRET '.repeat(400)}\n`, `${RAISED}ValueError`],
+  ])('logs nothing a failed program was judging (%#)', async (stderr, logged) => {
+    const logs = captureLogs()
+    try {
+      await policyWith('preCommand', new FakeProgram('', 1, 0, stderr)).preCommand(ctx())
+    } finally {
+      logs.restore()
+    }
+    expect(logs.records.map((record) => [record.name, record.level, record.message])).toEqual([
+      ['mirage.policy.script', 'error', `policy program on monty exited 1\n${logged}`],
+      ['mirage.policy.script', 'error', "profile 'release' policy exited 1"],
+    ])
+  })
+
   it('fails closed on a program that timed out, and stops it', async () => {
     const seconds = SCRIPT_EVAL_TIMEOUT.seconds
     SCRIPT_EVAL_TIMEOUT.seconds = 0.01
@@ -991,6 +1058,37 @@ describe('a policy program that returns its answer', () => {
       { kind: 'deny', reason: "profile 'release' policy defines no pre_command(ctx)" },
     ])
   })
+})
+
+describe('a policy program that raises', () => {
+  it.each([
+    ['monty', '<python-input-0>', null],
+    ['pyodide', '<string>', () => new PyodideRuntime()],
+  ] as const)(
+    'is logged on %s by where it raised, not by what it says',
+    async (runtime, file, factory) => {
+      built.factory = factory
+      const source = 'def pre_command(ctx):\n    int(ctx["command"])\n'
+      const policy = track(new ScriptPolicy(scripts({ preCommand: [entry(runtime, source)] })))
+      const logs = captureLogs()
+      try {
+        expect(await policy.preCommand(ctx('SECRET'))).toEqual([
+          { kind: 'deny', reason: "profile 'release' policy exited 1" },
+        ])
+      } finally {
+        logs.restore()
+      }
+      expect(logs.records.find((record) => record.level === 'error')?.message).toBe(
+        `policy program on ${runtime} exited 1\n` +
+          'Traceback (most recent call last):\n' +
+          `  File "${file}", line 5, in <module>\n` +
+          `  File "${file}", line 2, in pre_command\n` +
+          'ValueError',
+      )
+      expect(JSON.stringify(logs.records)).not.toContain('SECRET')
+    },
+    60_000,
+  )
 })
 
 describe('a policy program on monty', () => {

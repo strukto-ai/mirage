@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import json
+import logging
 from typing import Any
 
 import pytest
@@ -807,6 +808,106 @@ async def test_a_program_that_exits_non_zero_fails_closed():
     assert await policy.pre_command(_ctx()) == (
         Deny("profile 'release' policy exited 3"),
     )
+
+
+# Where an uncaught error was raised, as CPython and monty write it.
+_RAISED = (
+    "Traceback (most recent call last):\n"
+    '  File "<string>", line 5, in <module>\n'
+    '  File "<string>", line 2, in pre_command\n'
+)
+
+
+# SECRET is what the program was judging. A traceback can quote it in the
+# error's message and in the text of a SyntaxError; what the program wrote of
+# its own accord is its own.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stderr", "logged"),
+    [
+        ("no traceback here\n", "no traceback here\n"),
+        (f"{_RAISED}MemoryError\n", f"{_RAISED}MemoryError"),
+        (
+            "judging 7 bytes\n"
+            "Traceback (most recent call last):\n"
+            '  File "<string>", line 5, in <module>\n'
+            "    pre_command(ctx)\n"
+            "    ~~~~~~~~~~~^^^^^\n"
+            '  File "<string>", line 2, in pre_command\n'
+            "    int(ctx['line'])\n"
+            "ValueError: invalid literal for int(): 'SECRET'\n",
+            f"judging 7 bytes\n{_RAISED}ValueError",
+        ),
+        (
+            f"{_RAISED}__main__.Odd: SECRET\nTraceback (most recent call "
+            'last):\n  File "SECRET", line 1, in SECRET\nKeyError: SECRET\n',
+            f"{_RAISED}__main__.Odd",
+        ),
+        (
+            f'{_RAISED}  File "<unknown>", line 1\n'
+            "    SECRET oops\n"
+            "           ^^^^\n"
+            "SyntaxError: invalid syntax\n",
+            f'{_RAISED}  File "<unknown>", line 1\nSyntaxError',
+        ),
+        (
+            f"{_RAISED}KeyError: 'SECRET'\n\nDuring handling of the above "
+            "exception, another exception occurred:\n\n"
+            f"{_RAISED}RuntimeError: SECRET\n",
+            f"{_RAISED}KeyError",
+        ),
+        (
+            "  + Exception Group Traceback (most recent call last):\n"
+            '  |   File "<string>", line 2, in pre_command\n'
+            "  | ExceptionGroup: SECRET (1 sub-exception)\n"
+            "  +-+---------------- 1 ----------------\n"
+            "    | ValueError: SECRET\n"
+            "    +------------------------------------\n",
+            "  + Exception Group Traceback (most recent call last):\n",
+        ),
+        # Longer than what the log keeps of it.
+        (f"{_RAISED}ValueError: {'SECRET ' * 400}\n", f"{_RAISED}ValueError"),
+    ],
+)
+async def test_the_log_quotes_nothing_a_failed_program_was_judging(
+    stderr, logged, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    policy = _policy("pre_command", FakeProgram(b"", 1, stderr.encode()))
+    await policy.pre_command(_ctx())
+    assert caplog.record_tuples == [
+        (
+            "mirage.policy.script",
+            logging.ERROR,
+            f"policy program on monty exited 1\n{logged}",
+        ),
+        (
+            "mirage.policy.script",
+            logging.ERROR,
+            "profile 'release' policy exited 1",
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_log_says_where_a_monty_program_raised(caplog):
+    caplog.set_level(logging.DEBUG)
+    source = 'def pre_command(ctx):\n    int(ctx["command"])\n'
+    policy = ScriptPolicy(Programs({"pre_command": (_entry(source=source),)}))
+    try:
+        assert await policy.pre_command(_ctx(command="SECRET")) == (
+            Deny("profile 'release' policy exited 1"),
+        )
+    finally:
+        await policy.close()
+    assert caplog.records[0].getMessage() == (
+        "policy program on monty exited 1\n"
+        "Traceback (most recent call last):\n"
+        '  File "<python-input-0>", line 5, in <module>\n'
+        '  File "<python-input-0>", line 2, in pre_command\n'
+        "ValueError"
+    )
+    assert "SECRET" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -71,6 +71,9 @@ const ENCODER = new TextEncoder()
 // they show and through the program's own open().
 const LIVE = new Set(['session', 'vfs', 'read', 'grammar'])
 
+// What CPython and monty both start the report of an uncaught error with.
+const TRACEBACK = 'Traceback (most recent call last):\n'
+
 /**
  * A context's caller as a program reads it: the facts a policy reads of
  * it, its session's id and working directory. Mirrors the Python
@@ -646,7 +649,7 @@ export class ScriptPolicy implements Policy, SessionScopedMixin {
       throw err
     }
     if (result.exitCode !== 0) {
-      const stderr = DECODER.decode(result.stderr)
+      const stderr = loggable(DECODER.decode(result.stderr))
       logger.error?.(
         `policy program on ${entry.runtime} exited ${String(result.exitCode)}\n${stderr.slice(-2000)}`,
       )
@@ -737,6 +740,26 @@ export class ScriptPolicy implements Policy, SessionScopedMixin {
     )
     return run
   }
+}
+
+/**
+ * What a program that failed wrote to stderr, as the log may hold it: its own
+ * lines, then where the error that ended it was raised and the error's type.
+ *
+ * The rest of a traceback can quote what the program was judging: the error's
+ * message (`int(ctx["output"])`), and the text a SyntaxError shows
+ * (`ast.literal_eval(ctx["output"])`). Mirrors the Python `_loggable`.
+ */
+function loggable(stderr: string): string {
+  const at = stderr.indexOf(TRACEBACK)
+  if (at === -1) return stderr
+  const start = at + TRACEBACK.length
+  let said = stderr.slice(0, start)
+  for (const line of stderr.slice(start).split('\n')) {
+    if (line.startsWith('  File "')) said += `${line}\n`
+    else if (!line.startsWith(' ')) return said + (line.split(/[\s:]/, 1)[0] ?? '')
+  }
+  return said
 }
 
 /** The fail-closed refusal: one wording however the program broke, logged. */

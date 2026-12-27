@@ -324,8 +324,12 @@ export class Composition {
     const result = resultSchema.parse(JSON.parse(decoder.decode(this.stream.finish())))
     if (result.invalid !== null) {
       const { action, slot, legal } = result.invalid
+      const value = this.actions[action]
+      // Its kind alone: the agent reads this, and the value can hold what the
+      // policy was judging.
+      const returned = isAnswer(value) || value instanceof Limit ? value.kind : typeof value
       throw new PolicyError(
-        `${method} of ${this.names.get(slot) ?? ''} returned ${JSON.stringify(this.actions[action])}; ` +
+        `${method} of ${this.names.get(slot) ?? ''} returned ${returned}; ` +
           `legal kinds here: ${[...legal].sort((a, b) => (a === 'deny' ? -1 : b === 'deny' ? 1 : 0)).join(', ')}`,
       )
     }

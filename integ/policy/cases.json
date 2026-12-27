@@ -509,8 +509,8 @@
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}},
    "steps": [
     {"op": "register_policy", "id": "wrong", "pre_command": {"date": {"limit": {"max_bytes": 1}}}, "pre_execute": {"odd": {"limit": {"max_bytes": 1}}}},
-    {"op": "exec", "command": "date", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr_contains": "of RulePolicy returned", "decision": null}}},
-    {"op": "exec", "command": "echo odd", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr_contains": "legal kinds here", "decision": null}}}
+    {"op": "exec", "command": "date", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr_contains": "of RulePolicy returned limit; legal kinds here", "decision": null}}},
+    {"op": "exec", "command": "echo odd", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr_contains": "of RulePolicy returned limit; legal kinds here", "decision": null}}}
    ]
   },
   {

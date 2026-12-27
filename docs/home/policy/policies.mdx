@@ -168,9 +168,15 @@ a value goes in the method that uses it.
 
 TypeScript returns `{ kind: 'deny', reason }`, with
 `path` for a path, `{ kind: 'ask', reason }`,
-`{ kind: 'route', machine }` and `new Limit({ maxLines })`. A method that
-raises refuses too. What the agent reads for each is on
+`{ kind: 'route', machine }` and `new Limit({ maxLines })`. What the agent
+reads for each is on
 [Explain](/home/policy/explain#when-an-action-is-refused).
+
+A method that raises refuses too, and the
+[log](/home/infrastructure/logging) names the policy and the error's type.
+It leaves the message out, because that can quote what the policy was
+judging. To keep the message, catch the error in the method and log it
+yourself.
 
 ## Asks
 

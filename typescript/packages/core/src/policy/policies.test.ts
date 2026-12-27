@@ -458,20 +458,30 @@ describe('Policies', () => {
   })
 
   it('a throwing policy fails closed', async () => {
-    const policies = new Policies()
-    policies.add(new Raising())
-    const deny = await policies.preCommand(ctx('ls'))
-    expect(deny?.kind).toBe('deny')
-    expect(deny).not.toHaveProperty('path')
-    expect(deny?.reason).toBe('Raising failed')
-    expect((deny as Deny).policy).toBe('Raising')
-    expect((deny as Deny).failed).toBe(true)
+    const messages: string[] = []
+    const stop = onLog('mirage.policy.policies', 'error', (message) => messages.push(message))
+    try {
+      const policies = new Policies()
+      policies.add(new Raising())
+      const deny = await policies.preCommand(ctx('ls'))
+      expect(deny?.kind).toBe('deny')
+      expect(deny).not.toHaveProperty('path')
+      expect(deny?.reason).toBe('Raising failed')
+      expect((deny as Deny).policy).toBe('Raising')
+      expect((deny as Deny).failed).toBe(true)
+    } finally {
+      stop()
+    }
+    // The error's type, not its message, which can quote what was judged.
+    expect(messages).toEqual(['preCommand policy Raising raised Error'])
   })
 
   it('an illegal return throws PolicyError', async () => {
     const policies = new Policies()
     policies.add(new IllegalReturn())
-    await expect(policies.preCommand(ctx('ls'))).rejects.toThrow(/IllegalReturn/)
+    await expect(policies.preCommand(ctx('ls'))).rejects.toThrow(
+      /^preCommand of IllegalReturn returned string; legal kinds here: deny, ask, route$/,
+    )
   })
 
   it('preVfs first deny wins and wants() gates', async () => {
@@ -1130,8 +1140,7 @@ describe('postExecute line selection', () => {
       expect(r.exitCode).toBe(126)
       expect(r.stdoutText).toBe('')
       expect(r.decision?.kind).toBe('failed')
-      expect(messages).toHaveLength(1)
-      expect(messages[0]).not.toContain('private')
+      expect(messages).toEqual(['post_execute line selection failed (Error)'])
     } finally {
       stop()
       await ws.close()
@@ -1945,7 +1954,7 @@ it.each(['preCommand', 'postCommand', 'preExecute', 'postExecute', 'preVfs', 'po
     const answers = await policies.answers(method, ctx, false)
     expect(answers).toHaveLength(1)
     expect(answers[0]?.reason).toBe('first refusal')
-    await expect(policies.answers(method, ctx, true)).rejects.toThrow('invalid later action')
+    await expect(policies.answers(method, ctx, true)).rejects.toThrow(' returned string; ')
   },
 )
 

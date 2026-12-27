@@ -82,6 +82,9 @@ logger = logging.getLogger(__name__)
 # left out.
 _LIVE = frozenset({"session", "vfs", "read", "grammar", "select_lines"})
 
+# What CPython and monty both start the report of an uncaught error with.
+_TRACEBACK = "Traceback (most recent call last):\n"
+
 
 def _caller_data(caller: PolicyCaller | None) -> JsonValue:
     """A context's caller as a program reads it: the facts a policy
@@ -721,7 +724,7 @@ class ScriptPolicy(Policy, SessionScopedMixin):
                 f"script timed out after {SCRIPT_EVAL_TIMEOUT:g}s"
             ) from exc
         if result.exit_code != 0:
-            stderr = result.stderr.decode(errors="replace")
+            stderr = _loggable(result.stderr.decode(errors="replace"))
             logger.error(
                 "policy program on %s exited %d\n%s",
                 entry.runtime,
@@ -858,6 +861,27 @@ class ScriptPolicy(Policy, SessionScopedMixin):
             return await self._dispatch(name, path, report=report, **kwargs)
         finally:
             reset_caller(token)
+
+
+def _loggable(stderr: str) -> str:
+    """What a program that failed wrote to stderr, as the log may hold it:
+    its own lines, then where the error that ended it was raised and the
+    error's type.
+
+    The rest of a traceback can quote what the program was judging: the
+    error's message (``int(ctx["output"])``), and the text a SyntaxError
+    shows (``ast.literal_eval(ctx["output"])``).
+
+    Args:
+        stderr (str): all the program wrote.
+    """
+    said, traceback, rest = stderr.partition(_TRACEBACK)
+    for line in rest.split("\n"):
+        if line.startswith('  File "'):
+            traceback += f"{line}\n"
+        elif not line.startswith(" "):
+            return said + traceback + re.split(r"[\s:]", line, maxsplit=1)[0]
+    return said + traceback
 
 
 def _failed(entry: ProfileScript, detail: str) -> Deny:
