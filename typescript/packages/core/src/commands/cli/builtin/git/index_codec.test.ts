@@ -26,7 +26,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
@@ -137,37 +137,48 @@ function listed(repo: string): [number | undefined, unknown] {
   return [readFileSync(join(repo, '.git/index'))[7], run('git ls-files -s -v', repo)]
 }
 
+/** The first two numbers of a version, or of a line that names it. */
+function version(text: string): number {
+  const [major = 0, minor = 0] = (text.match(/\d+/g) ?? []).map(Number)
+  return major * 1000 + minor
+}
+
+const GIT_VERSION = version(run('git --version', process.cwd())[1])
 const groups = JSON.parse(readFileSync(BUILDER.replace('.sh', '.json'), 'utf8')) as {
   given: string
   lines: string[]
+  // The first git that answers so. An older one is not asked.
+  since?: string
 }[]
-it.each(groups.flatMap(({ given, lines }) => lines.map((line) => [given, line])))(
-  'takes a marked entry through a verb as git does: %s: %s',
-  async (given, line) => {
-    const native = realpathSync(mkdtempSync(join(tmp, 'native-')))
-    cpSync(join(tmp, 'marked'), native, { recursive: true })
-    expect(run(`git update-index --refresh && ${given}`, native)[0]).toBe(0)
-    const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
-    ws.registerCli('git', GIT)
-    try {
-      for (const name of walk(native)) {
-        const target = `/repo/${name}`
-        if (name.endsWith('/')) await ensureDir(ws.vfs, PathSpec.fromStrPath(target.slice(0, -1)))
-        else await ws.vfs.write(target, new Uint8Array(readFileSync(join(native, name))))
+describe.each(groups)('$given', ({ given, lines, since = '' }) => {
+  it.skipIf(GIT_VERSION < version(since)).each(lines)(
+    'takes a marked entry through a verb as git does: %s',
+    async (line) => {
+      const native = realpathSync(mkdtempSync(join(tmp, 'native-')))
+      cpSync(join(tmp, 'marked'), native, { recursive: true })
+      expect(run(`git update-index --refresh && ${given}`, native)[0]).toBe(0)
+      const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+      ws.registerCli('git', GIT)
+      try {
+        for (const name of walk(native)) {
+          const target = `/repo/${name}`
+          if (name.endsWith('/')) await ensureDir(ws.vfs, PathSpec.fromStrPath(target.slice(0, -1)))
+          else await ws.vfs.write(target, new Uint8Array(readFileSync(join(native, name))))
+        }
+        const got = await ws.shell(
+          `export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com; cd /repo && ${line}`,
+        )
+        const [status, ...said] = run(line, native)
+        expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)]).toEqual([
+          status,
+          ...said.map((text) => text.replaceAll(native, '/repo')),
+        ])
+        const real = listed(native)
+        writeFileSync(join(native, '.git/index'), await ws.vfs.read('/repo/.git/index'))
+        expect(listed(native)).toEqual(real)
+      } finally {
+        await ws.close()
       }
-      const got = await ws.shell(
-        `export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com; cd /repo && ${line}`,
-      )
-      const [status, ...said] = run(line, native)
-      expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)]).toEqual([
-        status,
-        ...said.map((text) => text.replaceAll(native, '/repo')),
-      ])
-      const real = listed(native)
-      writeFileSync(join(native, '.git/index'), await ws.vfs.read('/repo/.git/index'))
-      expect(listed(native)).toEqual(real)
-    } finally {
-      await ws.close()
-    }
-  },
-)
+    },
+  )
+})

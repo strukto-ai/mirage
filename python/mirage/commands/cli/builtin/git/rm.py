@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Collection, Sequence, Set
+from collections.abc import Sequence, Set
 from dataclasses import dataclass, replace
 
 from dulwich.index import IndexEntry
@@ -186,9 +186,10 @@ def select(
 
 def _listed(
     state: IndexState, patterns: Sequence[PathPattern], selected: list[str]
-) -> list[str]:
-    """The selected paths as ``rm`` names them: an unmerged one once for
-    each of its stages, unless a pathspec spells it (git 2.50.1).
+) -> list[tuple[str, bool]]:
+    """The selected paths as ``rm`` goes through them, each with whether it
+    is a submodule: an unmerged one once for each of its stages, or for the
+    first alone where a pathspec spells it (git 2.50.1).
 
     Args:
         state (IndexState): the index.
@@ -196,14 +197,17 @@ def _listed(
         selected (list[str]): the paths, in index order.
     """
     spelled = {pattern.path for pattern in patterns if not pattern.exclude}
-    found: list[str] = []
+    found: list[tuple[str, bool]] = []
     for path in selected:
-        stages = state.conflicts.get(encode_text(path))
-        if stages is None or path in spelled:
-            found.append(path)
-            continue
-        held = (stages.ancestor, stages.this, stages.other)
-        found += [path for stage in held if stage is not None]
+        key = encode_text(path)
+        stages = state.conflicts.get(key)
+        held = (
+            [state.entries[key]]
+            if stages is None
+            else [stages.ancestor, stages.this, stages.other]
+        )
+        kinds = [entry.mode == GITLINK for entry in held if entry is not None]
+        found += [(path, k) for k in (kinds[:1] if path in spelled else kinds)]
     return found
 
 
@@ -358,8 +362,7 @@ async def clear_worktree(
     vfs: Files,
     location: RepoLocation,
     state: IndexState,
-    selected: list[str],
-    modules: Collection[str],
+    listed: Sequence[tuple[str, bool]],
     warned: list[str],
 ) -> bool:
     """Delete every selected path from the working tree.
@@ -387,25 +390,29 @@ async def clear_worktree(
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
         state (IndexState): the index.
-        selected (list[str]): the paths to delete, in index order.
-        modules (Collection[str]): the submodules among them.
+        listed (Sequence[tuple[str, bool]]): the paths to delete, in index
+            order, each with whether it is a submodule.
         warned (list[str]): what the verb says on stderr, added to.
 
     Returns:
         bool: whether ``.gitmodules`` is now to be staged.
     """
-    removed = edited = False
-    for path in selected:
+    removed = False
+    edited: set[str] = set()
+    for path, submodule in listed:
         absolute = location.worktree.join(path)
-        if path in modules:
+        if submodule:
             info = await lstat(vfs, absolute)
             if info is not None:
                 if info.type is not FileType.DIRECTORY:
                     raise GitError(f"could not remove '{path}'")
                 await remove_tree(vfs, absolute)
             removed = True
-            if await edit_section(vfs, location, state, path, None, warned):
-                edited = True
+            # An unmerged path is here once for each of its stages.
+            if path not in edited and await edit_section(
+                vfs, location, state, path, None, warned
+            ):
+                edited.add(path)
             continue
         if not await is_link(vfs, absolute):
             info = await stat_of(vfs, absolute)
@@ -416,7 +423,33 @@ async def clear_worktree(
         await remove_file(vfs, absolute)
         await remove_empty_parents(vfs, absolute, location.worktree)
         removed = True
-    return edited
+    return bool(edited)
+
+
+async def admit(
+    vfs: Files,
+    location: RepoLocation,
+    selected: Sequence[str],
+    modules: Sequence[str],
+) -> None:
+    """Ask the rules about everything a line removes, before any of it goes.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        selected (Sequence[str]): the paths to delete.
+        modules (Sequence[str]): the submodules among them, which go with
+            everything in them.
+
+    Raises:
+        PolicyDenied: a rule refuses one of them.
+    """
+    for path in selected:
+        check_rules(location, path)
+    for path in modules:
+        if ruled_under(location, path):
+            folder = location.worktree.join(path)
+            await refuse_ruled_under(vfs, location, folder)
 
 
 async def check_submodules(
@@ -450,7 +483,8 @@ async def check_submodules(
             refuse_mount(vfs, folder)
         own = await stat_of(vfs, folder.join(GIT_DIR))
         if own is not None and own.type is not FileType.DIRECTORY:
-            await follow_gitfile(vfs, folder.join(GIT_DIR), path)
+            pointer = folder.join(GIT_DIR)
+            await follow_gitfile(vfs, pointer, f"{path}/{GIT_DIR}", True)
 
 
 async def rm(
@@ -502,10 +536,13 @@ async def rm(
             for path, entry in state.entries.items()
             if entry.skip_worktree
         )
-    chosen = sorted(
+    linked = sorted(
         path
         for path in (modules & tracked) - skipped
         if pathspec_selects(path, patterns)
+    )
+    chosen = sorted(
+        {p for p, module in _listed(state, patterns, linked) if module}
     )
     if chosen:
         await check_modules(vfs, location, state, UNSTAGED_MODULES)
@@ -534,17 +571,21 @@ async def rm(
     printed = ""
     try:
         await check_submodules(vfs, location, chosen, flags.cached)
-        if not flags.cached:
+        if chosen and not flags.cached:
+            # Before any history moves, which a refusal would not undo.
+            await admit(vfs, location, selected, chosen)
             await absorb(vfs, repo, location, state, chosen, warned)
         if not flags.force:
             entries = dict(state.entries)
-            for path in chosen:
+            for path in linked:
                 stages = state.conflicts.get(encode_text(path))
-                # git compares an unmerged submodule with our side of it.
-                if stages is not None and stages.this is not None:
-                    entries[encode_text(path)] = stages.this
+                # git compares an unmerged path with our side of it, where
+                # that is a submodule.
+                ours = stages.this if stages is not None else None
+                if ours is not None and ours.mode == GITLINK:
+                    entries[encode_text(path)] = ours
             checkable = [
-                path for path in listed if encode_text(path) in entries
+                path for path, _ in listed if encode_text(path) in entries
             ]
             walked = await scan(
                 vfs,
@@ -563,17 +604,12 @@ async def rm(
                 checkable,
                 flags.cached,
             )
-        if not flags.cached:
-            # Asked before the first deletion, so a refusal loses nothing.
-            for path in selected:
-                check_rules(location, path)
-                if path in chosen and ruled_under(location, path):
-                    folder = location.worktree.join(path)
-                    await refuse_ruled_under(vfs, location, folder)
+        if not chosen and not flags.cached:
+            await admit(vfs, location, selected, chosen)
         if not flags.quiet:
-            printed = "".join(f"rm '{path}'\n" for path in listed)
+            printed = "".join(f"rm '{path}'\n" for path, _ in listed)
         if not flags.cached and await clear_worktree(
-            vfs, location, state, selected, chosen, warned
+            vfs, location, state, listed, warned
         ):
             await stage_modules(vfs, location, state)
     except GitError as exc:

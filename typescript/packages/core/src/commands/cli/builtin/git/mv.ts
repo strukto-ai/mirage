@@ -16,12 +16,13 @@ import type { ConfigClient } from '../../../../core/api/base.ts'
 import { repoRelative, under, visiblePath } from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
+import { sessionVisibility } from '../../../../context/session_context.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { eacces, isRefusal } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { GITLINK } from './constants.ts'
+import { GIT_DIR, GITLINK } from './constants.ts'
 import {
   GitError,
   MoveOverlapError,
@@ -32,17 +33,28 @@ import {
   UsageError,
 } from './errors.ts'
 import { displaced, readIndex, skipWorktree, writeIndex } from './index_file.ts'
-import { isDirectory, lstat, readNames, removeFile, renamePath } from './io.ts'
+import {
+  blockingAncestor,
+  isDirectory,
+  isLink,
+  LeadingDirs,
+  lstat,
+  readNames,
+  removeFile,
+  renamePath,
+  statOf,
+} from './io.ts'
+import { relativePath } from './render.ts'
 import type { Repo } from './repo.ts'
-import { checkRules, permitted, ruledUnder } from './seen.ts'
+import { checkRules, refuseEscapes } from './seen.ts'
 import { opened } from './session.ts'
 import { checkModules, editSection, pointers, stageModules, tie } from './submodules.ts'
 import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
+import { moveReveals } from '../../../../utils/hidden.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
 // git's own wording for each way a source can be refused, in the shape
@@ -52,6 +64,8 @@ const INTO_ITSELF = 'can not move directory into itself'
 const DESTINATION_EXISTS = 'destination exists'
 const DESTINATION_ALREADY_EXISTS = 'destination already exists'
 const NO_DESTINATION_DIRECTORY = 'destination directory does not exist'
+const DESTINATION_NOT_A_DIRECTORY = 'destination is not a directory'
+const BEYOND_A_LINK = 'destination is beyond a symbolic link'
 const CANNOT_OVERWRITE = 'Cannot overwrite'
 const SOURCE_DIRECTORY_EMPTY = 'source directory is empty'
 const NOT_UNDER_VERSION_CONTROL = 'not under version control'
@@ -100,6 +114,8 @@ export class Move {
   absent = false
   /** Another repository's folder. */
   submodule = false
+  /** A folder that lands beyond a symlink, where git moves no file. */
+  beyond = false
   /** The git directories that name a submodule's folder (`pointers`). */
   pointers: readonly [string, PathSpec][] = []
   /** A rename that failed, which `-k` goes on past. */
@@ -162,16 +178,36 @@ function entriesBelow(location: RepoLocation, state: IndexState, folder: Move): 
 }
 
 /**
+ * Why git would put no file at a free name, or null: a symlink stands above it,
+ * or no folder does (git 2.56). `dirs` are the folders the line has looked at.
+ */
+async function unreachable(
+  vfs: Files,
+  location: RepoLocation,
+  destination: string,
+  dirs: LeadingDirs,
+): Promise<string | null> {
+  const landing = location.worktree.join(destination)
+  const above = await blockingAncestor(vfs, location.worktree, destination, dirs)
+  if (above === null) return dirs.mayHold(landing) ? null : NO_DESTINATION_DIRECTORY
+  if (await isLink(vfs, above)) return BEYOND_A_LINK
+  return above.virtual === landing.parent.virtual
+    ? DESTINATION_NOT_A_DIRECTORY
+    : NO_DESTINATION_DIRECTORY
+}
+
+/**
  * Why a path cannot move, in git's own order of refusals, or null.
  *
  * What it learns about the path on the way is noted on the move. A refusal `-k`
- * does not go on past is thrown. Pinned against git 2.50.1.
+ * does not go on past is thrown. Pinned against git 2.56.
  *
  * @param vfs the session's files
  * @param repo the opened repository
  * @param state the index
  * @param move the move, filled in
  * @param claimed where the files before this one land
+ * @param dirs the folders the line has looked at
  * @param flags the parsed flags
  * @param warned what the verb says on stderr, added to
  */
@@ -181,6 +217,7 @@ async function check(
   state: IndexState,
   move: Move,
   claimed: ReadonlySet<string>,
+  dirs: LeadingDirs,
   flags: MvFlags,
   warned: string[],
 ): Promise<string | null> {
@@ -205,6 +242,8 @@ async function check(
     if (target !== null) return DESTINATION_ALREADY_EXISTS
     if (entry === undefined) {
       move.folder = true
+      const reason = await unreachable(vfs, location, move.destination, dirs)
+      move.beyond = reason === BEYOND_A_LINK
       return null
     }
     if (entry.mode !== GITLINK)
@@ -229,6 +268,10 @@ async function check(
     if (!flags.force) return DESTINATION_EXISTS
     if (target.type === FileType.DIRECTORY) return CANNOT_OVERWRITE
     if (flags.verbose) warned.push(`warning: overwriting '${move.destination}'\n`)
+  } else if (move.parent?.beyond === true) return BEYOND_A_LINK
+  else if (move.parent === null && !slashed) {
+    const reason = await unreachable(vfs, location, move.destination, dirs)
+    if (reason !== null) return reason
   }
   if (claimed.has(move.destination)) return MULTIPLE_SOURCES
   return slashed ? NO_DESTINATION_DIRECTORY : null
@@ -302,7 +345,9 @@ async function plan(
   const last = operands[operands.length - 1] ?? ''
   let destination = repoRelative(location, start, last)
   const sources = operands.slice(0, -1).map((operand) => operandPath(location, start, operand))
-  const target = await lstat(vfs, location.worktree.join(destination))
+  // A slash after a link stands for the folder the link leads to.
+  const look = last.endsWith('/') ? statOf : lstat
+  const target = await look(vfs, location.worktree.join(destination))
   const into = destination === '' || target?.type === FileType.DIRECTORY
   // Only a folder takes a new name with a slash after it.
   const alone = sources.length === 1 ? (sources[0] ?? '') : null
@@ -317,9 +362,10 @@ async function plan(
   const moves: Move[] = []
   const outside: string[] = []
   const claimed = new Set<string>()
+  const dirs = new LeadingDirs()
   for (const move of listed) {
     if (flags.dryRun) lines.push(`Checking rename of '${move.source}' to '${move.destination}'\n`)
-    let reason = await check(vfs, repo, state, move, claimed, flags, warned)
+    let reason = await check(vfs, repo, state, move, claimed, dirs, flags, warned)
     if (move.absent && flags.sparse !== true && (reason === null || reason === SKIPPED))
       outside.push(move.source)
     if (reason === SKIPPED) continue
@@ -331,6 +377,16 @@ async function plan(
     }
     if (
       reason === null &&
+      (move.folder || move.submodule) &&
+      moveReveals(
+        sessionVisibility(),
+        location.worktree.join(move.source).virtual,
+        location.worktree.join(move.destination).virtual,
+      )
+    )
+      reason = posixPhrase('EACCES')
+    if (
+      reason === null &&
       move.parent === null &&
       spanning(vfs, location.worktree.join(move.source), location.worktree.join(move.destination))
     ) {
@@ -339,7 +395,7 @@ async function plan(
       // mirage's own boundary, so the refusal borrows the kernel's EBUSY for a
       // rename it will not perform.
       if (flags.skip) continue
-      throw new RenameFailedError(move.source, 'EBUSY')
+      throw new RenameFailedError(move.source, move.destination, 'EBUSY')
     }
     if (reason !== null) {
       if (flags.skip) continue
@@ -368,34 +424,6 @@ async function plan(
 }
 
 /**
- * Refuse a folder's move where a rule covers a name in it at one end only,
- * untracked files included.
- *
- * A file whose rule holds at both ends (`*.env`) is as well kept where it lands,
- * so the folder goes, as it does for `mv`.
- */
-async function refuseEscapes(
-  vfs: Files,
-  location: RepoLocation,
-  source: string,
-  destination: string,
-): Promise<void> {
-  if (!ruledUnder(location, source) && !ruledUnder(location, destination)) return
-  for (const entry of await readNames(vfs, location.worktree.join(source))) {
-    const name = entryName(entry)
-    if (name === '') continue
-    const child = `${source}/${name}`
-    const landing = `${destination}/${name}`
-    if (permitted(location, child) !== permitted(location, landing)) {
-      checkRules(location, child)
-      checkRules(location, landing)
-    }
-    const info = await lstat(vfs, location.worktree.join(child))
-    if (info?.type === FileType.DIRECTORY) await refuseEscapes(vfs, location, child, landing)
-  }
-}
-
-/**
  * Refuse moves of a path kept from the session, or to one.
  *
  * Asked before the first file moves, so a refusal leaves nothing half moved and
@@ -415,7 +443,18 @@ async function admit(
       if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
     }
     if (move.folder || move.submodule)
-      await refuseEscapes(vfs, location, move.source, move.destination)
+      await refuseEscapes(
+        vfs,
+        location.worktree.join(move.source),
+        location.worktree.join(move.destination),
+      )
+    for (const [below, gitdir] of move.pointers) {
+      // Both are written once the folder has moved.
+      const folder = below === '' ? move.destination : `${move.destination}/${below}`
+      checkRules(location, `${folder}/${GIT_DIR}`)
+      const config = gitdir.join('config').virtual.slice(1)
+      checkRules(location, relativePath(config, location.worktree.virtual.slice(1)))
+    }
   }
   displaced(
     location,
@@ -445,7 +484,7 @@ async function rename(
   } catch (err) {
     const reason = classify(err)
     if (reason === null || isRefusal(err)) throw err
-    throw new RenameFailedError(move.source, reason)
+    throw new RenameFailedError(move.source, move.destination, reason)
   }
 }
 
@@ -499,7 +538,7 @@ async function apply(
       if (await editSection(vfs, repo, state, move.source, move.destination, warned)) edited = true
       const folder = location.worktree.join(move.destination)
       for (const [below, gitdir] of move.pointers)
-        await tie(vfs, below === '' ? folder : folder.join(below), gitdir)
+        await tie(vfs, below === '' ? folder : folder.join(below), gitdir, warned)
     }
     const entry = state.entries.get(move.source)
     if (move.folder || entry === undefined) continue

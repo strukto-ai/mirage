@@ -53,7 +53,7 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.pathspec import visible_path
 from mirage.commands.cli.builtin.git.repo import open_repo, read_blob_bytes
-from mirage.commands.cli.builtin.git.seen import check_rules
+from mirage.commands.cli.builtin.git.seen import check_rules, refuse_escapes
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     RepoLocation,
@@ -230,13 +230,16 @@ async def _recorded_names(
     return submodule_names(data, f"blob {sha.decode()}", warned)
 
 
-async def tie(vfs: Files, folder: PathSpec, gitdir: PathSpec) -> None:
+async def tie(
+    vfs: Files, folder: PathSpec, gitdir: PathSpec, warned: list[str]
+) -> None:
     """Point a submodule's folder and its git directory at each other.
 
     Args:
         vfs (Files): the session's files.
         folder (PathSpec): the submodule's folder.
         gitdir (PathSpec): its git directory.
+        warned (list[str]): what the verb says on stderr, added to.
     """
     there = posixpath.relpath(gitdir.virtual, folder.virtual)
     back = posixpath.relpath(folder.virtual, gitdir.virtual)
@@ -244,15 +247,18 @@ async def tie(vfs: Files, folder: PathSpec, gitdir: PathSpec) -> None:
         vfs, folder.join(GIT_DIR), encode_text(f"gitdir: {there}\n")
     )
     config = gitdir.join("config")
+    key = "core.worktree"
     edited = config_edit(
         await read_optional(vfs, config) or b"",
-        "core.worktree",
+        key,
         back,
         False,
         f"file {config.virtual}",
     )
-    if not isinstance(edited, IOResult):
-        await write_file(vfs, config, edited)
+    if isinstance(edited, IOResult):
+        warned.append(f"warning: {key} has multiple values\n")
+        raise GitError(f"could not set '{key}' to '{back}'")
+    await write_file(vfs, config, edited)
 
 
 async def pointers(
@@ -274,7 +280,7 @@ async def pointers(
     info = await stat_of(vfs, pointer)
     if info is None or info.type is FileType.DIRECTORY:
         return []
-    gitdir = await follow_gitfile(vfs, pointer, shown)
+    gitdir = await follow_gitfile(vfs, pointer, f"{shown}/{GIT_DIR}", True)
     found = [("", gitdir)]
     for name in sorted(gitlinks(await read_index(vfs, gitdir))):
         below = await pointers(vfs, folder.join(name), f"{shown}/{name}")
@@ -344,9 +350,10 @@ async def absorb(
                     f"'{own.virtual}' to '{home.virtual}': "
                     f"{posix_phrase(refusal)}"
                 )
+            await refuse_escapes(vfs, own, home)
             await ensure_dir(vfs, home.parent)
             await rename_path(vfs, own, home)
-            await tie(vfs, folder, home)
+            await tie(vfs, folder, home, warned)
         inner = await embedded_location(vfs, folder)
         if inner is None:
             continue

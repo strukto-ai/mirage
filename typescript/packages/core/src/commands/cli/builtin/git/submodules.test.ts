@@ -23,15 +23,19 @@ import { submoduleNames } from './submodules.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
+const denied = (path: string): SessionProfile =>
+  SessionProfile({ commands: { '*': { decision: 'deny', reason: 'kept', paths: [path] } } })
 const PROFILES: Record<string, SessionProfile> = {
   veiled: { paths: { hide: ['/repo/.gitmodules'] } },
-  sealed: SessionProfile({
-    commands: { '*': { decision: 'deny', reason: 'sealed', paths: ['/repo/.gitmodules'] } },
-  }),
+  sealed: denied('/repo/.gitmodules'),
   blind: { paths: { hide: ['/repo/in/deep'] } },
-  walled: SessionProfile({
-    commands: { '*': { decision: 'deny', reason: 'walled', paths: ['/repo/in/s'] } },
-  }),
+  screened: { paths: { hide: ['/repo/in/new', '/repo/e/new'] } },
+  other: denied('/repo/a.txt'),
+  file: denied('/repo/in/s'),
+  history: denied('/repo/in/.git/HEAD'),
+  modules: denied('/repo/.git/modules/lib/HEAD'),
+  config: denied('/repo/.git/modules/lib/config'),
+  pointer: denied('/repo/z/.git'),
 }
 // A repository in another, which .gitmodules calls lib.
 const NAMED =
@@ -172,19 +176,61 @@ describe('a submodule under rm and mv', () => {
     },
   )
 
-  it('keeps the other files where a rule denies one', async () => {
+  it.each([
+    ['other', 'a.txt'],
+    ['file', 'in/s'],
+    ['history', 'in/.git/HEAD'],
+    ['modules', '.git/modules/lib/HEAD'],
+  ])('is refused by a rule before its history moves: %s', async (session, refused) => {
     const shell = new Shell()
     await shell.made(NAMED, 'echo k > in/kept')
-    const files = 'find in -name .git -prune -o -type f -print'
-    const before = await shell.run(files)
-    expect(await shell.run('git rm -f a.txt in', 'walled')).toEqual([
+    const before = await shell.state()
+    expect(await shell.run('git rm -f a.txt in', session)).toEqual([
       1,
       '',
-      'git rm: /repo/in/s: Permission denied\n',
+      `git rm: /repo/${refused}: Permission denied\n`,
     ])
-    expect(await shell.run(files)).toEqual(before)
-    expect(await shell.run('cat a.txt')).toEqual([0, '1\n', ''])
+    expect(await shell.state()).toEqual(before)
   })
+
+  it.each([
+    ['config', '.git/modules/lib/config'],
+    ['pointer', 'z/.git'],
+  ])('stays where its pointers may not be written: %s', async (session, refused) => {
+    const shell = new Shell()
+    await shell.made(NAMED, 'echo k > in/kept')
+    // Refused for the new file, once its history is in .git/modules.
+    expect(await shell.run('git rm in')).toEqual([1, '', MIGRATED + CHANGED])
+    const before = await shell.state()
+    expect(await shell.run('git mv in z', session)).toEqual([
+      1,
+      '',
+      `git mv: /repo/${refused}: Permission denied\n`,
+    ])
+    expect(await shell.state()).toEqual(before)
+  })
+
+  it.each(['in', 'e'])(
+    'stays, as a folder does, where it would show a hidden file: %s',
+    async (folder) => {
+      const shell = new Shell()
+      await shell.made(
+        NAMED,
+        'mkdir d e && echo e > e/e && git add e && git commit -qm two',
+        'echo k > in/new && echo k > e/new',
+      )
+      const before = await shell.state()
+      // Refused before a.txt goes, which the line names first.
+      expect(await shell.run(`git mv a.txt ${folder} d`, 'screened')).toEqual([
+        128,
+        '',
+        `fatal: Permission denied, source=${folder}, destination=d/${folder}\n`,
+      ])
+      expect(await shell.state()).toEqual(before)
+      const line = `git mv -k a.txt ${folder} d && ls d`
+      expect(await shell.run(line, 'screened')).toEqual([0, 'a.txt\n', ''])
+    },
+  )
 
   it('keeps the history of one inside another', async () => {
     const sh = new Shell()
@@ -256,7 +302,7 @@ describe('a submodule under rm and mv', () => {
   it.each([
     ['git rm in', "cannot remove '/repo/in': '/repo/in/box' is a mount root"],
     ['git rm -f a.txt in', "cannot remove '/repo/in': '/repo/in/box' is a mount root"],
-    ['git mv in z', "renaming 'in' failed: Device or resource busy"],
+    ['git mv in z', "renaming 'in' to 'z' failed: Device or resource busy"],
   ])('keeps a mount inside it: %s', async (line, refusal) => {
     const sh = new Shell()
     await sh.made(NAMED)

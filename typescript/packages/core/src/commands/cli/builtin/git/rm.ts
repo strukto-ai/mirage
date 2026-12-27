@@ -69,7 +69,14 @@ import { checkRules, ruledUnder } from './seen.ts'
 import { opened } from './session.ts'
 import { absorb, checkModules, editSection, stageModules, submodules } from './submodules.ts'
 import type { TreeEntry } from './tree.ts'
-import type { IndexEntry, IndexState, PathPattern, StagedEntry, WorkTree } from './types.ts'
+import type {
+  IndexEntry,
+  IndexState,
+  PathPattern,
+  RepoLocation,
+  StagedEntry,
+  WorkTree,
+} from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
@@ -138,21 +145,26 @@ export function select(
 }
 
 /**
- * The selected paths as `rm` names them: an unmerged one once for each of its
- * stages, unless a pathspec spells it (git 2.50.1).
+ * The selected paths as `rm` goes through them, each with whether it is a
+ * submodule: an unmerged one once for each of its stages, or for the first alone
+ * where a pathspec spells it (git 2.50.1).
  */
 function listed(
   state: IndexState,
   patterns: readonly PathPattern[],
   selected: readonly string[],
-): string[] {
+): [string, boolean][] {
   const spelled = new Set(patterns.filter((p) => p.exclude !== true).map((p) => p.path))
   return selected.flatMap((path) => {
     const stages = state.conflicts.get(path)
-    if (stages === undefined || spelled.has(path)) return [path]
-    return [stages.ancestor, stages.this, stages.other].flatMap((stage) =>
-      stage === null ? [] : [path],
+    const held =
+      stages === undefined
+        ? [state.entries.get(path) ?? null]
+        : [stages.ancestor, stages.this, stages.other]
+    const found = held.flatMap((entry): [string, boolean][] =>
+      entry === null ? [] : [[path, entry.mode === GITLINK]],
     )
+    return spelled.has(path) ? found.slice(0, 1) : found
   })
 }
 
@@ -301,31 +313,32 @@ export async function refuseLostWork(
  * @param vfs the session's files
  * @param repo the opened repository
  * @param state the index
- * @param selected the paths to delete, in index order
- * @param modules the submodules among them
+ * @param listed the paths to delete, in index order, each with whether it is a
+ *   submodule
  * @param warned what the verb says on stderr, added to
  */
 export async function clearWorktree(
   vfs: Files,
   repo: Repo,
   state: IndexState,
-  selected: readonly string[],
-  modules: ReadonlySet<string>,
+  listed: readonly [string, boolean][],
   warned: string[],
 ): Promise<boolean> {
   const { worktree } = repo.location
   let removed = false
-  let edited = false
-  for (const path of selected) {
+  const edited = new Set<string>()
+  for (const [path, submodule] of listed) {
     const absolute = worktree.join(path)
-    if (modules.has(path)) {
+    if (submodule) {
       const info = await lstat(vfs, absolute)
       if (info !== null) {
         if (info.type !== FileType.DIRECTORY) throw new GitError(`could not remove '${path}'`)
         await removeTree(vfs, absolute)
       }
       removed = true
-      if (await editSection(vfs, repo, state, path, null, warned)) edited = true
+      // An unmerged path is here once for each of its stages.
+      if (!edited.has(path) && (await editSection(vfs, repo, state, path, null, warned)))
+        edited.add(path)
       continue
     }
     if (!(await isLink(vfs, absolute))) {
@@ -339,7 +352,23 @@ export async function clearWorktree(
     await removeEmptyParents(vfs, absolute, worktree)
     removed = true
   }
-  return edited
+  return edited.size > 0
+}
+
+/**
+ * Ask the rules about everything a line removes, before any of it goes: each path,
+ * and everything in a submodule.
+ */
+async function admit(
+  vfs: Files,
+  location: RepoLocation,
+  selected: readonly string[],
+  modules: readonly string[],
+): Promise<void> {
+  for (const path of selected) checkRules(location, path)
+  for (const path of modules)
+    if (ruledUnder(location, path))
+      await refuseRuledUnder(vfs, location, location.worktree.join(path))
 }
 
 /**
@@ -368,7 +397,7 @@ async function checkSubmodules(
     if (!cached) refuseMount(vfs, folder)
     const own = await statOf(vfs, folder.join(GIT_DIR))
     if (own !== null && own.type !== FileType.DIRECTORY)
-      await followGitfile(vfs, folder.join(GIT_DIR), path)
+      await followGitfile(vfs, folder.join(GIT_DIR), `${path}/${GIT_DIR}`, true)
   }
 }
 
@@ -410,9 +439,12 @@ export async function rm(
       .filter(([, entry]) => flags.sparse !== true && skipWorktree(entry))
       .map(([path]) => path),
   )
-  const chosen = [...modules]
+  const linked = [...modules]
     .filter((path) => tracked.has(path) && !skipped.has(path) && pathspecSelects(path, patterns))
     .sort(compareCodePoints)
+  const chosen = [
+    ...new Set(listed(state, patterns, linked).flatMap(([path, module]) => (module ? [path] : []))),
+  ]
   if (chosen.length > 0) await checkModules(vfs, repo, state, UNSTAGED_MODULES)
   const selected = select(patterns, tracked, flags, skipped)
   const named = listed(state, patterns, selected)
@@ -436,28 +468,27 @@ export async function rm(
   let staged = new Map<string, StagedEntry>()
   try {
     await checkSubmodules(vfs, repo.location.worktree, chosen, flags.cached)
-    if (!flags.cached) await absorb(vfs, repo, state, chosen, warned)
+    if (chosen.length > 0 && !flags.cached) {
+      // Before any history moves, which a refusal would not undo.
+      await admit(vfs, repo.location, selected, chosen)
+      await absorb(vfs, repo, state, chosen, warned)
+    }
     if (!flags.force) {
       const entries = new Map(state.entries)
-      for (const path of chosen) {
-        // git compares an unmerged submodule with our side of it.
+      for (const path of linked) {
+        // git compares an unmerged path with our side of it, where that is a
+        // submodule.
         const ours = state.conflicts.get(path)?.this ?? null
-        if (ours !== null) entries.set(path, ours)
+        if (ours?.mode === GITLINK) entries.set(path, ours)
       }
-      const checkable = named.filter((path) => entries.has(path))
+      const checkable = named.flatMap(([path]) => (entries.has(path) ? [path] : []))
       const walked = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
       const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
       await refuseLostWork(repo, vfs, tree, entries, walked, checkable, flags.cached)
     }
-    // Asked before the first deletion, so a refusal loses nothing.
-    if (!flags.cached)
-      for (const path of selected) {
-        checkRules(repo.location, path)
-        if (chosen.includes(path) && ruledUnder(repo.location, path))
-          await refuseRuledUnder(vfs, repo.location, repo.location.worktree.join(path))
-      }
-    if (!flags.quiet) printed = named.map((path) => `rm '${path}'\n`).join('')
-    if (!flags.cached && (await clearWorktree(vfs, repo, state, selected, new Set(chosen), warned)))
+    if (chosen.length === 0 && !flags.cached) await admit(vfs, repo.location, selected, chosen)
+    if (!flags.quiet) printed = named.map(([path]) => `rm '${path}'\n`).join('')
+    if (!flags.cached && (await clearWorktree(vfs, repo, state, named, warned)))
       staged = await stageModules(vfs, repo, state)
   } catch (err) {
     // git prints these lines before it deletes anything, so a deletion that

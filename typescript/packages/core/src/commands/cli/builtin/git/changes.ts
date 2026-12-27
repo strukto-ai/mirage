@@ -433,8 +433,8 @@ function sizedApart(entry: IndexEntry, info: FileStat): boolean {
 export interface EmbeddedChange {
   /** The long format's words for it: `new commits, modified content`. */
   readonly note: string
-  /** The embedded repository's HEAD, null on an unborn branch. */
-  readonly head: string | null
+  /** The embedded repository's HEAD, the recorded commit on an unborn branch. */
+  readonly head: string
 }
 
 /**
@@ -490,7 +490,8 @@ export async function embeddedChange(
 ): Promise<EmbeddedChange | null> {
   const location = await embeddedLocation(vfs, outer.location.worktree.join(path))
   if (location === null) return null
-  const head = await embeddedHead(vfs, location)
+  // On an unborn branch it has no commit to differ by (git 2.50.1).
+  const head = (await embeddedHead(vfs, location)) ?? recorded
   const moved = head === recorded ? [] : ['new commits']
   if (ignored === IGNORE_DIRTY) return moved.length === 0 ? null : { note: moved.join(', '), head }
   // Only what the session sees counts, and a repository nested in this one
@@ -711,10 +712,8 @@ export async function workEntries(
     // when that repository has changes of its own, as git diff shows it.
     const moved = embedded.get(path)
     if (moved !== undefined) {
-      if (moved.head !== null) {
-        const dirty = moved.note.includes('content') ? DIRTY : ''
-        entries.set(path, { oid: `${moved.head}${dirty}`, mode: GITLINK_MODE })
-      }
+      const dirty = moved.note.includes('content') ? DIRTY : ''
+      entries.set(path, { oid: `${moved.head}${dirty}`, mode: GITLINK_MODE })
       continue
     }
     const info = found.files.get(path)

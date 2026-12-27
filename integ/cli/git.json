@@ -1733,7 +1733,7 @@
       "expect": {
         "exit": 0,
         "stdout": "",
-        "stderr": "fatal: renaming 'letters.txt' failed: No such file or directory\n"
+        "stderr": "fatal: destination directory does not exist, source=letters.txt, destination=nodir/moved.txt\n"
       }
     },
     {
@@ -4617,7 +4617,7 @@
       "expect": {
         "exit": 128,
         "stdout": "",
-        "stderr": "fatal: not a git repository: /repo/docs\n"
+        "stderr": "fatal: gitfile does not point to a valid repository: /repo/select-stray\n"
       }
     },
     {

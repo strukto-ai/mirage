@@ -64,19 +64,21 @@ export class GitError extends Error {
 /**
  * No `.git` at the start point or above it, up to the mount root.
  *
- * git quotes a path the user typed (`--git-dir`, `GIT_DIR`) and leaves unquoted
- * one it read out of a `.git` file, pinned against git 2.50.1.
+ * `gitfile` says that the path is a `.git` file, which leads to no repository
+ * (git 2.56).
  */
 export class NotARepositoryError extends GitError {
   constructor(
     readonly gitdir: string | null = null,
-    quoted = true,
+    gitfile = false,
   ) {
     // One call: a bundle that lowers the field cannot follow several.
     super(
       gitdir === null
         ? 'not a git repository (or any of the parent directories): .git'
-        : `not a git repository: ${quoted ? `'${gitdir}'` : gitdir}`,
+        : gitfile
+          ? `gitfile does not point to a valid repository: ${gitdir}`
+          : `not a git repository: '${gitdir}'`,
     )
   }
 }
@@ -1490,12 +1492,13 @@ export class NotADirectoryDestinationError extends GitError {
 /**
  * `mv` whose rename the mount refused.
  *
- * git names the source and the strerror. A destination whose directory does not
- * exist is one reason: git does not create it, and neither does this.
+ * git names both ends and the strerror. For a folder, a destination whose
+ * directory does not exist is one reason: git does not create it, and neither
+ * does this.
  */
 export class RenameFailedError extends GitError {
-  constructor(source: string, reason: FsCondition) {
-    super(`renaming '${source}' failed: ${posixPhrase(reason)}`)
+  constructor(source: string, destination: string, reason: FsCondition) {
+    super(`renaming '${source}' to '${destination}' failed: ${posixPhrase(reason)}`)
   }
 }
 

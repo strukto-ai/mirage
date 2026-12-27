@@ -200,10 +200,10 @@ async def test_a_relative_pointer_resolves_against_the_file():
 
 
 @pytest.mark.asyncio
-async def test_a_pointer_out_of_the_mount_is_gits_unquoted_fatal():
+async def test_a_pointer_out_of_the_mount_is_refused_by_its_file():
     # A worktree mounted without the repository it was cut from: the
     # absolute path names the backend's own filesystem, which this mount
-    # does not span. git words this one without quotes.
+    # does not span.
     stat_path = _stat_over(set(), files={"/repo/.git"})
     dispatch = _reads(
         {"/repo/.git": b"gitdir: /elsewhere/.git/worktrees/wt\n"}
@@ -211,7 +211,7 @@ async def test_a_pointer_out_of_the_mount_is_gits_unquoted_fatal():
     with pytest.raises(NotARepositoryError) as excinfo:
         await _discover(dispatch, stat_path, "/repo")
     assert str(excinfo.value) == (
-        "not a git repository: /elsewhere/.git/worktrees/wt"
+        "gitfile does not point to a valid repository: /repo/.git"
     )
 
 
@@ -303,14 +303,14 @@ async def test_a_named_work_tree_beats_the_config():
 
 
 @pytest.mark.asyncio
-async def test_a_named_git_file_leading_nowhere_names_its_target():
-    # git's read_gitfile refuses the pointer's target, unquoted, before
-    # it quotes the --git-dir it was handed.
+async def test_a_named_git_file_leading_nowhere_is_named_as_typed():
     stat_path = _stat_over({"/", "/repo/docs"}, files={"/repo/stray"})
     dispatch = _reads({"/repo/stray": b"gitdir: docs\n"})
     with pytest.raises(NotARepositoryError) as excinfo:
         await _discover(dispatch, stat_path, "/", "/repo/stray", root="/")
-    assert str(excinfo.value) == "not a git repository: /repo/docs"
+    assert str(excinfo.value) == (
+        "gitfile does not point to a valid repository: /repo/stray"
+    )
 
 
 @pytest.mark.asyncio

@@ -16,10 +16,13 @@ import git from 'isomorphic-git'
 
 import { getAdmission } from '../../../../context/session_context.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
+import { FileType, type PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { readerOf } from '../../../../workspace/files.ts'
+import { entryName } from '../../../../utils/remnants.ts'
+import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { EmptyTreeNameError } from './errors.ts'
 import { readIndex } from './index_file.ts'
+import { lstat, readNames } from './io.ts'
 import { visiblePath } from './pathspec.ts'
 import { loadRefs } from './refs.ts'
 import { readCommit, objectType, rawObject, repoArgs, storedItems, type Repo } from './repo.ts'
@@ -80,6 +83,34 @@ export function ruledUnder(location: RepoLocation, relative = ''): boolean {
   const gate = getAdmission()
   if (gate === null || location.vfs === undefined || location.vfs === null) return false
   return gate.scopes(location.worktree.join(relative).virtual)
+}
+
+/**
+ * Refuse a folder's move where a rule covers a name in it at one end only,
+ * untracked files included.
+ *
+ * A file whose rule holds at both ends (`*.env`) is as well kept where it lands,
+ * so the folder goes, as it does for `mv`.
+ */
+export async function refuseEscapes(
+  vfs: Files,
+  source: PathSpec,
+  destination: PathSpec,
+): Promise<void> {
+  const gate = getAdmission()
+  if (gate === null || (!gate.scopes(source.virtual) && !gate.scopes(destination.virtual))) return
+  for (const entry of await readNames(vfs, source)) {
+    const name = entryName(entry)
+    if (name === '') continue
+    const child = source.join(name)
+    const landing = destination.join(name)
+    if ((gate.refusal(child.virtual) === null) !== (gate.refusal(landing.virtual) === null)) {
+      gate.check(child.virtual)
+      gate.check(landing.virtual)
+    }
+    const info = await lstat(vfs, child)
+    if (info?.type === FileType.DIRECTORY) await refuseEscapes(vfs, child, landing)
+  }
 }
 
 /**

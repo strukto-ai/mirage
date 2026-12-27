@@ -14,6 +14,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -142,11 +143,30 @@ def marked(tmp_path_factory) -> Path:
     return path
 
 
+def version(text: str) -> list[int]:
+    """The first two numbers of a version.
+
+    Args:
+        text (str): the version, or a line that names it.
+    """
+    return [int(number) for number in re.findall(r"\d+", text)[:2]]
+
+
+GIT = version(run("git --version", FIXTURE).stdout.decode())
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("given", "line"),
     [
-        (group["given"], line)
+        pytest.param(
+            group["given"],
+            line,
+            marks=pytest.mark.skipif(
+                GIT < version(group.get("since", "")),
+                reason=f"git answers so since {group.get('since')}",
+            ),
+        )
         for group in json.loads((FIXTURE / "marks.json").read_text())
         for line in group["lines"]
     ],

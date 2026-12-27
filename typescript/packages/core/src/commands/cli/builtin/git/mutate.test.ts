@@ -2194,7 +2194,7 @@ describe('a rename that would leave a mount behind', () => {
     const h = await harness(undefined, '/repo/docs/inner')
     const [code, , err] = await h.run('mv docs notes')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'docs' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'docs' to 'notes' failed: Device or resource busy\n")
     expect(await h.run('status --porcelain')).toEqual([0, '', ''])
   })
 
@@ -2204,7 +2204,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add inner')
     const [code, , err] = await h.run('mv inner elsewhere')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'inner' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'inner' to 'elsewhere' failed: Device or resource busy\n")
   })
 
   it('skips it under -k', async () => {
@@ -2224,7 +2224,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add one.md')
     const [code, , err] = await h.run('mv one.md inner/one.md')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'one.md' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'one.md' to 'inner/one.md' failed: Device or resource busy\n")
   })
 
   it('refuses a file moving out of a nested mount', async () => {
@@ -2233,7 +2233,7 @@ describe('a rename that would leave a mount behind', () => {
     await h.run('add inner/one.md')
     const [code, , err] = await h.run('mv inner/one.md one.md')
     expect(code).toBe(128)
-    expect(err).toBe("fatal: renaming 'inner/one.md' failed: Device or resource busy\n")
+    expect(err).toBe("fatal: renaming 'inner/one.md' to 'one.md' failed: Device or resource busy\n")
   })
 
   it('still moves inside one mount', async () => {

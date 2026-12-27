@@ -170,7 +170,6 @@
       "git mv in z && git status --short && git -C z status --short",
       "git mv -v in a.txt d && git status --short",
       "git mv in a.txt",
-      "git mv -n in p/z && git mv in p/z",
       "git mv in/s x",
       "git mv a.txt in && git status --short"
     ]
@@ -201,7 +200,30 @@
       "git rm -q --cached .gitmodules && git mv in z && git status --short",
       "echo x > in/.git && git rm in; git mv in z",
       "printf '[submodule \"o\"]\\n\\tpath = o\\n\\n# about in\\n[submodule \"lib\"]\\n\\t# where\\n\\tpath = in ; there\\n\\tbranch = m\\n' > .gitmodules && git add .gitmodules && git mv in 'q #r' && cat .gitmodules && git rm -f 'q #r' && cat .gitmodules",
-      "printf '[submodule \"../lib\"]\\n\\tpath = in\\n[submodule \"lib\"]\\n\\tpath = in/\\n' > .gitmodules && git add .gitmodules && git mv in z && cat .gitmodules && git rm -f z"
+      "printf '[submodule \"../lib\"]\\n\\tpath = in\\n[submodule \"lib\"]\\n\\tpath = in/\\n' > .gitmodules && git add .gitmodules && git mv in z && cat .gitmodules && git rm -f z",
+      "echo 'bad ]' >> .gitmodules && git add .gitmodules && git mv in z; git rm in; ls; git ls-files",
+      "git config -f .git/modules/lib/config --add core.worktree ../../../in && git mv in z; git rm in; cat z/.git && git ls-files",
+      "git init -q -b main other && echo 'gitdir: ../other/.git' > in/.git && git mv in z && git config -f other/.git/config core.worktree && git status --short",
+      "echo 'ref: refs/heads/none' > .git/modules/lib/HEAD && rm .git/modules/lib/index && git status --short && git diff && git rm in",
+      "echo 'ref: refs/heads/none' > .git/modules/lib/HEAD && rm .git/modules/lib/index in/s && git status --short && git rm in && git status --short"
+    ]
+  },
+  {
+    "given": "git init -q in && echo s > in/s && git -C in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C in commit -qm s && git add in 2>/dev/null && git commit -qm three && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add .gitmodules && git commit -qm four && git submodule -q absorbgitdirs 2>/dev/null && git switch -qc side && echo '#o' >> .gitmodules && git commit -qam five && git switch -q main && echo '#m' >> .gitmodules && git commit -qam six && ! git merge -q side > /dev/null 2>&1",
+    "lines": [
+      "git mv in z; git rm in; ls; git ls-files",
+      "git rm in; ls; git rm --cached in; git ls-files"
+    ]
+  },
+  {
+    "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && for r in x xy y; do git init -q $r && echo s > $r/s && git -C $r add s && git -C $r commit -qm s && printf \"[submodule \\\"$r\\\"]\\n\\tpath = $r\\n\" >> .gitmodules; done && git add . 2>/dev/null && git commit -qm three && git submodule -q absorbgitdirs 2>/dev/null && r=\"160000 $(git -C x rev-parse HEAD)\" && f=\"100644 $(git rev-parse HEAD:a.txt)\" && git rm -q --cached x xy y && printf \"$f 1\\tx\\n$f 2\\tx\\n$r 3\\tx\\n$r 1\\txy\\n$f 2\\txy\\n$r 3\\txy\\n$r 1\\ty\\n$r 2\\ty\\n$r 3\\ty\\n\" | git update-index --index-info",
+    "lines": [
+      "git rm x 2>/dev/null; echo $?; git rm 'x*' 2>/dev/null; echo $?; ls x xy; git ls-files",
+      "echo k > xy/new; git rm xy y; ls; cat .gitmodules; git ls-files",
+      "git rm 'xy*' 'y*' && ls && cat .gitmodules",
+      "echo k > y/new; git rm xy 'y*'; git rm -f 'y*' && ls",
+      "printf '' > .gitmodules; git add .gitmodules; git rm 'xy*' y",
+      "git rm -q -r . && ls -A"
     ]
   },
   {
@@ -216,12 +238,10 @@
       "git mv p p/one t; git mv -k p/one p t",
       "git mv u z; git mv p u && git status --short",
       "mkdir t/p && git mv p t; git mv -f p t",
-      "git mv p a.txt/x; git mv a.txt b.txt/x; git mv a.txt no/x; git mv -k a.txt no/x b.txt t; git mv -k a.txt no/x",
       "git mv a.txt no/; git mv -n a.txt no/; git mv a.txt b.txt/; git mv p no/ && git status --short",
       "cd p && git mv . ../z; git mv -n q/.. ../z",
       "echo x > t/a.txt && git mv -fv a.txt t && git status --short",
-      "mkdir t/a.txt && git mv -f a.txt t",
-      "mkdir -p x/q && echo 4 > x/q/four && git add x && git mv -v p/q x/q t; git status --short"
+      "mkdir t/a.txt && git mv -f a.txt t"
     ]
   },
   {
@@ -242,6 +262,33 @@
       "git -C in switch -q s1 && git rm in",
       "git rm -r . && git status --short",
       "git mv in z; git mv -k in a.txt d && git status --short"
+    ]
+  },
+  {
+    "since": "2.56",
+    "given": "git init -q in && echo s > in/s && git -C in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C in commit -qm s && git add in 2>/dev/null && git commit -qm three && mkdir x t && git init -q x/in && echo s > x/in/s && git -C x/in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C x/in commit -qm s && git add x/in 2>/dev/null && git commit -qm x",
+    "lines": [
+      "git mv -n in p/z && git mv in p/z",
+      "git mv x/in in t; ls x t/in in"
+    ]
+  },
+  {
+    "since": "2.56",
+    "given": "mkdir -p p/q t u && echo 1 > p/one && echo 2 > p/two && echo 3 > p/q/three && echo k > t/k && git add . && git commit -qm three && echo u | tee u/u > p/v",
+    "lines": [
+      "git mv p a.txt/x; git mv a.txt b.txt/x; git mv a.txt no/x; git mv -k a.txt no/x b.txt t; git mv -k a.txt no/x",
+      "mkdir -p x/q && echo 4 > x/q/four && git add x && git mv -v p/q x/q t; git status --short",
+      "git mv -n a.txt no/x; git mv -f a.txt b.txt/x/y; git mv -kv a.txt no/x; git mv u/u no/x; git mv p no/x",
+      "ln -s p l; git mv a.txt l/x; git mv a.txt l/no/x; git mv a.txt l/; git mv a.txt b.txt l/; git mv p/q l/x; git mv a.txt l/one; git status --short",
+      "ln -s p l; git mv -kv p/q l/x; git status --short"
+    ]
+  },
+  {
+    "since": "2.56",
+    "given": "git init -q in && echo s > in/s && git -C in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C in commit -qm s && git add in 2>/dev/null && git commit -qm three && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add .gitmodules && git commit -qm four && git submodule -q absorbgitdirs 2>/dev/null",
+    "lines": [
+      "mv .git/modules/lib gone; git mv in z; git rm in; git rm --cached in; git -C in status",
+      "mkdir w; echo 'gitdir: ../d' > stray; git --git-dir=stray log; git --git-dir=\"$PWD/stray\" log"
     ]
   }
 ]

@@ -168,11 +168,12 @@ async def test_k_skips_a_source_that_cannot_move(git_rw):
 
 
 @pytest.mark.asyncio
-async def test_a_missing_destination_directory_is_the_renames_failure(git_rw):
+async def test_a_file_needs_a_folder_to_land_in(git_rw):
     code, _out, err = await run(git_rw, "mv a.txt nodir/c.txt")
     assert code == 128
     assert err == (
-        b"fatal: renaming 'a.txt' failed: No such file or directory\n"
+        b"fatal: destination directory does not exist, source=a.txt, "
+        b"destination=nodir/c.txt\n"
     )
 
 
@@ -303,7 +304,7 @@ async def test_a_directory_holding_a_mount_will_not_move(repo_path: Path):
         code, _out, err = await run(ws, "mv docs notes")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'docs' failed: Device or resource busy\n"
+            b"fatal: renaming 'docs' to 'notes' failed: Device or resource busy\n"
         )
         assert (repo_path / "docs" / "one.md").exists()
         assert not (repo_path / "notes").exists()
@@ -324,7 +325,7 @@ async def test_a_mount_root_itself_will_not_move(repo_path: Path):
         code, _out, err = await run(ws, "mv inner elsewhere")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'inner' failed: Device or resource busy\n"
+            b"fatal: renaming 'inner' to 'elsewhere' failed: Device or resource busy\n"
         )
 
 
@@ -349,7 +350,8 @@ async def test_a_file_will_not_move_into_another_mount(repo_path: Path):
         code, _out, err = await run(ws, "mv one.md inner/one.md")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'one.md' failed: Device or resource busy\n"
+            b"fatal: renaming 'one.md' to 'inner/one.md' failed: "
+            b"Device or resource busy\n"
         )
         assert (repo_path / "one.md").exists()
 
@@ -369,7 +371,8 @@ async def test_a_file_will_not_move_out_of_a_nested_mount(repo_path: Path):
         code, _out, err = await run(ws, "mv inner/one.md one.md")
         assert code == 128
         assert err == (
-            b"fatal: renaming 'inner/one.md' failed: Device or resource busy\n"
+            b"fatal: renaming 'inner/one.md' to 'one.md' failed: "
+            b"Device or resource busy\n"
         )
 
 

@@ -124,22 +124,24 @@ class NotARepositoryError(GitError):
     Args:
         gitdir (str | None): the git directory that failed to resolve,
             None when discovery walked up from the working directory.
-        quoted (bool): whether to quote the path. git quotes one the
-            user typed (``--git-dir``, ``GIT_DIR``) and leaves unquoted
-            one it read out of a ``.git`` file, pinned against git
-            2.50.1.
+        gitfile (bool): whether it is a ``.git`` file, which leads to no
+            repository (git 2.56).
     """
 
-    def __init__(self, gitdir: str | None = None, quoted: bool = True) -> None:
+    def __init__(
+        self, gitdir: str | None = None, gitfile: bool = False
+    ) -> None:
         self.gitdir = gitdir
         if gitdir is None:
             super().__init__(
                 "not a git repository (or any of the parent directories): .git"
             )
-        elif quoted:
-            super().__init__(f"not a git repository: '{gitdir}'")
+        elif gitfile:
+            super().__init__(
+                f"gitfile does not point to a valid repository: {gitdir}"
+            )
         else:
-            super().__init__(f"not a git repository: {gitdir}")
+            super().__init__(f"not a git repository: '{gitdir}'")
 
 
 class InvalidGitFileError(GitError):
@@ -1571,17 +1573,23 @@ class NotADirectoryDestinationError(GitError):
 class RenameFailedError(GitError):
     """``mv`` whose rename the mount refused.
 
-    git names the source and the strerror. A destination whose directory
-    does not exist is one reason: git does not create it, and neither does
-    this.
+    git names both ends and the strerror. For a folder, a destination whose
+    directory does not exist is one reason: git does not create it, and
+    neither does this.
 
     Args:
         source (str): the source, repository-relative.
+        destination (str): the destination, repository-relative.
         reason (FsCondition): the condition to name.
     """
 
-    def __init__(self, source: str, reason: FsCondition) -> None:
-        super().__init__(f"renaming '{source}' failed: {posix_phrase(reason)}")
+    def __init__(
+        self, source: str, destination: str, reason: FsCondition
+    ) -> None:
+        super().__init__(
+            f"renaming '{source}' to '{destination}' failed: "
+            f"{posix_phrase(reason)}"
+        )
 
 
 class NoRestorePathsError(GitError):

@@ -32,7 +32,7 @@ import { ensureDir, lstat, readNames, readOptional, renamePath, statOf, writeFil
 import { visiblePath } from './pathspec.ts'
 import { relativePath } from './render.ts'
 import { openRepo, readBlobBytes, type Repo } from './repo.ts'
-import { checkRules } from './seen.ts'
+import { checkRules, refuseEscapes } from './seen.ts'
 import type { IndexState, StagedEntry, WorkTree } from './types.ts'
 import { withoutSection } from './util.ts'
 
@@ -171,19 +171,37 @@ async function recordedNames(
   return submoduleNames(await readBlobBytes(repo, oid), `blob ${oid}`, warned)
 }
 
-/** Point a submodule's folder and its git directory at each other. */
-export async function tie(vfs: Files, folder: PathSpec, gitdir: PathSpec): Promise<void> {
+/**
+ * Point a submodule's folder and its git directory at each other.
+ *
+ * @param vfs the session's files
+ * @param folder the submodule's folder
+ * @param gitdir its git directory
+ * @param warned what the verb says on stderr, added to
+ */
+export async function tie(
+  vfs: Files,
+  folder: PathSpec,
+  gitdir: PathSpec,
+  warned: string[],
+): Promise<void> {
   const [here, home] = [folder.virtual.slice(1), gitdir.virtual.slice(1)]
   await writeFile(vfs, folder.join(GIT_DIR), encodeText(`gitdir: ${relativePath(home, here)}\n`))
   const config = gitdir.join('config')
+  const key = 'core.worktree'
+  const back = relativePath(here, home)
   const edited = configEdit(
     decodeText((await readOptional(vfs, config)) ?? new Uint8Array()),
-    'core.worktree',
-    relativePath(here, home),
+    key,
+    back,
     false,
     `file ${config.virtual}`,
   )
-  if (!(edited instanceof IOResult)) await writeFile(vfs, config, encodeText(edited))
+  if (edited instanceof IOResult) {
+    warned.push(`warning: ${key} has multiple values\n`)
+    throw new GitError(`could not set '${key}' to '${back}'`)
+  }
+  await writeFile(vfs, config, encodeText(edited))
 }
 
 /**
@@ -206,7 +224,7 @@ export async function pointers(
   const pointer = folder.join(GIT_DIR)
   const info = await statOf(vfs, pointer)
   if (info === null || info.type === FileType.DIRECTORY) return []
-  const gitdir = await followGitfile(vfs, pointer, shown)
+  const gitdir = await followGitfile(vfs, pointer, `${shown}/${GIT_DIR}`, true)
   const found: [string, PathSpec][] = [['', gitdir]]
   const held = await readIndex({ location: { gitdir } }, vfs)
   for (const name of [...gitlinks(held)].sort(compareCodePoints))
@@ -265,9 +283,10 @@ export async function absorb(
         throw new GitError(
           `could not migrate git directory from '${own.virtual}' to '${home.virtual}': ${posixPhrase(refusal)}`,
         )
+      await refuseEscapes(vfs, own, home)
       await ensureDir(vfs, home.parent)
       await renamePath(vfs, own, home)
-      await tie(vfs, folder, home)
+      await tie(vfs, folder, home, warned)
     }
     const location = await embeddedLocation(vfs, folder)
     if (location === null) continue

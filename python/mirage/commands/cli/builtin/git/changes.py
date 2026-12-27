@@ -485,12 +485,12 @@ class EmbeddedChange:
     Args:
         note (str): the long format's words for it: ``new commits,
             modified content``.
-        head (str | None): the embedded repository's HEAD, None on an
-            unborn branch.
+        head (str): the embedded repository's HEAD, the recorded commit on
+            an unborn branch.
     """
 
     note: str
-    head: str | None
+    head: str
 
 
 def ignored_submodules(fl: FlagView, default: str) -> str:
@@ -555,7 +555,8 @@ async def embedded_change(
     location = await embedded_location(vfs, worktree.join(name))
     if location is None:
         return None
-    head = await embedded_head(vfs, location)
+    # On an unborn branch it has no commit to differ by (git 2.50.1).
+    head = await embedded_head(vfs, location) or recorded.decode()
     moved = [] if head == recorded.decode() else ["new commits"]
     if ignored == IGNORE_DIRTY:
         return EmbeddedChange(", ".join(moved), head) if moved else None
@@ -831,9 +832,8 @@ async def work_entries(
         # shows it.
         moved = embedded.get(name)
         if moved is not None:
-            if moved.head is not None:
-                dirty = DIRTY if "content" in moved.note else ""
-                entries[path] = (GITLINK, encode_text(f"{moved.head}{dirty}"))
+            dirty = DIRTY if "content" in moved.note else ""
+            entries[path] = (GITLINK, encode_text(f"{moved.head}{dirty}"))
             continue
         info = found.files.get(name)
         if path in state.conflicts:
