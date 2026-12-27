@@ -86,6 +86,28 @@ export function moveReveals(vis: Visibility | null | undefined, src: string, dst
   )
 }
 /**
+ * What a folder's move means for the names in it the session sees: null when
+ * one would land where it is hidden, else the names with something below
+ * them that still could. An empty name is the folder itself, the default.
+ *
+ * A hidden place takes no write, and a move there is one. The names the
+ * session does not see are `moveReveals`'s to judge.
+ */
+export function landedBelow(
+  vis: Visibility | null | undefined,
+  src: string,
+  dst: string,
+  names: readonly string[] = [''],
+): string[] | null {
+  if (vis?.paths == null) return []
+  const { hidden, below } = visibilityMatcher(vis).ask('landed', {
+    src: units(src),
+    dst: units(dst),
+    names: names.map(units),
+  }) as { hidden: number | null; below: readonly number[] }
+  return hidden === null ? below.map((at) => names[at] ?? '') : null
+}
+/**
  * Whether a visible name leads where the session cannot see: a link the walk
  * follows names a hidden path. The walk judges what a link brings in, not the
  * typed path, which the caller judges whole (a carve-out keeps its hidden

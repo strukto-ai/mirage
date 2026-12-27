@@ -172,7 +172,13 @@ import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { runWithSystemClock, systemNow } from '../../utils/clock.ts'
 import { epochToIso, Made, nowIso } from '../../utils/dates.ts'
 import { getExtension } from '../../utils/filetype.ts'
-import { hiddenUnder, moveReveals, pathVisible, visibleLinks } from '../../utils/hidden.ts'
+import {
+  hiddenUnder,
+  landedBelow,
+  moveReveals,
+  pathVisible,
+  visibleLinks,
+} from '../../utils/hidden.ts'
 import { mountKey, underPath } from '../../utils/key_prefix.ts'
 import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '../../utils/path.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
@@ -264,6 +270,21 @@ function visibleEntries(entries: string[], parent: string, vis = sessionVisibili
     const name = trimmed.slice(trimmed.lastIndexOf('/') + 1)
     return pathVisible(vis, `${base}/${name}`)
   })
+}
+
+/**
+ * Judge names in a folder a rename moves by both of their places, and return
+ * those with something below them still to judge; an empty name is the folder
+ * itself, the default.
+ *
+ * Refused is a name that would land where the session sees nothing, or that a
+ * path rule covers at one of the two places only. Mirrors Python's
+ * `_check_moved`.
+ */
+function checkMoved(call: Call, src: string, dst: string, names?: readonly string[]): string[] {
+  const below = landedBelow(call.vis, src, dst, names)
+  if (below === null) throw eacces(call.path.virtual)
+  return [...new Set([...below, ...(call.ruleGate?.checkMoved(src, dst, names) ?? [])])]
 }
 
 /**
@@ -3400,22 +3421,22 @@ export class Dispatcher {
 
   /**
    * Refuse a rename that takes an entry of the folder out from under a path
-   * rule, or puts one under a rule.
+   * rule, or puts one under a rule or where it is hidden.
    *
    * The walk judged the folder's own two names, and everything in the folder
    * changes its name with it. So each entry is judged by both of its names
-   * too (`EntryGate.checkMoved`), from a listing the backend answers now:
-   * what a cached one leaves out would move unasked. A rename asks under its
-   * names' hold, so what a rename ahead of it put there is seen; a file
-   * another job writes there after the listing still goes along. A folder is
-   * listed only while a rule could tell its two places apart, and an entry
-   * the session cannot see is passed over, since a refusal would name it.
-   * Mirrors Python's Dispatcher._refuse_escapes.
+   * too (`checkMoved`), from a listing the backend answers now: what a cached
+   * one leaves out would move unasked. A rename asks under its names' hold,
+   * so what a rename ahead of it put there is seen; a file another job writes
+   * there after the listing still goes along. A folder is listed only while a
+   * rule or a hide could tell its two places apart, and an entry the session
+   * cannot see is passed over, since a refusal would name it. Mirrors
+   * Python's Dispatcher._refuse_escapes.
    */
   private async refuseEscapes(call: Call, mount: MountEntry): Promise<void> {
-    const { ruleGate: gate, dst } = call
-    if (call.name !== 'rename' || gate === null || dst === null) return
-    if (gate.checkMoved(call.path.virtual, dst.virtual).length === 0) return
+    const { dst } = call
+    if (call.name !== 'rename' || dst === null) return
+    if (checkMoved(call, call.path.virtual, dst.virtual).length === 0) return
     await this.changed(call.path.virtual, FileChangeKind.UNKNOWN, null, { times: false })
     const mounts = this.namespace.mountPrefixes()
     const pending = [[rstripSlash(call.path.virtual), rstripSlash(dst.virtual)] as const]
@@ -3431,7 +3452,7 @@ export class Dispatcher {
       }
       const merged = mergeReaddir(call.vis, entries, mounts, this.namespace, folder)
       const names = visibleEntries(merged, folder, call.vis).map(entryName)
-      for (const name of gate.checkMoved(folder, landing, names)) {
+      for (const name of checkMoved(call, folder, landing, names)) {
         const child = PathSpec.fromStrPath(`${folder}/${name}`)
         if (await isDirectory(mount, child)) pending.push([child.virtual, `${landing}/${name}`])
       }

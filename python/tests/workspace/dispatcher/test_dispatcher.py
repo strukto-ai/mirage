@@ -2633,6 +2633,31 @@ async def test_a_moved_folder_says_nothing_of_a_hidden_entry_a_rule_covers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "hide"),
+    [
+        (RENAME, "/r/new/key"),
+        (RENAME, "/r/new/*y"),
+        (RENAME, "/r/new/in/deep"),
+        (RENAME, "/r/new/link"),
+        ("mv /r/box /r/new", "/r/new/key"),
+        ("mv -T /r/box /r/empty", "/r/empty/in"),
+    ],
+)
+async def test_a_moved_folder_puts_no_name_where_it_is_hidden(line, hide):
+    # A write or a copy to that name is refused, and so is a move.
+    ws = await _ruled({}, hide=(hide,))
+    try:
+        before = await _tree(ws)
+        moved = await ws.shell(line, session_id="s")
+        assert moved.exit_code == 1
+        assert b"Permission denied" in (moved.stderr or b"")
+        assert await _tree(ws) == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_moved_folder_counts_what_its_line_has_not_landed_yet():
     ws = await _ruled({"*": _deny("/r/new/key")}, write="staged")
     try:
@@ -2671,18 +2696,21 @@ class _WatchedRAM(RAMVFS):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("rules", "listed"),
+    ("rules", "hide", "listed"),
     [
-        ({}, []),
-        ({"*": _deny("/r/elsewhere/key", "*.pem", "/r/*.pem")}, []),
-        ({"*": _deny("/r/**/keys/*", "/r/*/absent")}, []),
-        ({"*": _deny("/r/new/absent")}, ["/r/box"]),
-        ({"*": _deny("/r/new/in/absent")}, ["/r/box", "/r/box/in"]),
+        ({}, "/r/elsewhere", []),
+        ({"*": _deny("/r/elsewhere/key", "*.pem", "/r/*.pem")}, "*.pem", []),
+        ({"*": _deny("/r/**/keys/*", "/r/*/absent")}, "*.pem", []),
+        ({"*": _deny("/r/new/absent")}, "/r/new/none", ["/r/box"]),
+        ({"*": _deny("/r/new/in/absent")}, "*.pem", ["/r/box", "/r/box/in"]),
+        ({}, "/r/new/in/absent", ["/r/box", "/r/box/in"]),
     ],
 )
-async def test_a_rename_lists_only_what_a_rule_could_tell_apart(rules, listed):
+async def test_a_rename_lists_only_what_a_rule_could_tell_apart(
+    rules, hide, listed
+):
     vfs = _WatchedRAM()
-    ws = await _ruled(rules, vfs)
+    ws = await _ruled(rules, vfs, (hide,))
     try:
         vfs.listed.clear()
         moved = await ws.shell(RENAME, session_id="s")

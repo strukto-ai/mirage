@@ -32,6 +32,11 @@ enum Request {
         src: Text,
         dst: Text,
     },
+    Landed {
+        src: Text,
+        dst: Text,
+        names: Vec<Text>,
+    },
     HidesIntersect {
         path: Text,
     },
@@ -189,6 +194,7 @@ impl Policy {
             Request::Approvals { query } => reply(out, super::approvals::answer(query)?),
             Request::PathVisible { path } => reply(out, vis.path_visible(&path)),
             Request::MoveReveals { src, dst } => reply(out, vis.move_reveals(&src, &dst)),
+            Request::Landed { src, dst, names } => reply(out, vis.landed(&src, &dst, &names)),
             Request::HidesIntersect { path } => reply(out, vis.hides_intersect(&path)),
             Request::HiddenWithin { path } => reply(out, vis.hidden_within(&path)),
             Request::VarHidden { name } => reply(out, vis.var_hidden(&name)),

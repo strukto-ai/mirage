@@ -192,6 +192,7 @@ from mirage.utils.dates import Made, epoch_to_iso, now_iso
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
+    landed_below,
     move_reveals,
     path_visible,
     visible_links,
@@ -1445,6 +1446,30 @@ def _names(call: _Call) -> bool:
         and gate is not None
         and (call.path.virtual.rstrip("/") or "/") in gate.judged
     )
+
+
+def _check_moved(
+    call: _Call, src: str, dst: str, names: Sequence[str] = ("",)
+) -> list[str]:
+    """Judge names in a folder a rename moves by both of their places,
+    and return those with something below them still to judge.
+
+    Refused is a name that would land where the session sees nothing, or
+    that a path rule covers at one of the two places only.
+
+    Args:
+        call (_Call): the rename.
+        src (str): absolute virtual path of the folder.
+        dst (str): absolute virtual path it moves to.
+        names (Sequence[str]): names in it the session sees; an empty one
+            is the folder itself.
+    """
+    below = landed_below(call.vis, src, dst, names)
+    if below is None:
+        raise eacces(call.path.virtual)
+    if call.rule_gate is not None:
+        below += call.rule_gate.check_moved(src, dst, names)
+    return list(dict.fromkeys(below))
 
 
 def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
@@ -4006,26 +4031,26 @@ class Dispatcher:
 
     async def _refuse_escapes(self, call: _Call, mount: MountEntry) -> None:
         """Refuse a rename that takes an entry of the folder out from under
-        a path rule, or puts one under a rule.
+        a path rule, or puts one under a rule or where it is hidden.
 
         The walk judged the folder's own two names, and everything in the
         folder changes its name with it. So each entry is judged by both
-        of its names too (``EntryGate.check_moved``), from a listing the
-        backend answers now: what a cached one leaves out would move
-        unasked. A rename asks under its names' hold, so what a rename
-        ahead of it put there is seen; a file another job writes there
-        after the listing still goes along. A folder is listed only while
-        a rule could tell its two places apart, and an entry the session
+        of its names too (``_check_moved``), from a listing the backend
+        answers now: what a cached one leaves out would move unasked. A
+        rename asks under its names' hold, so what a rename ahead of it
+        put there is seen; a file another job writes there after the
+        listing still goes along. A folder is listed only while a rule or
+        a hide could tell its two places apart, and an entry the session
         cannot see is passed over, since a refusal would name it.
 
         Args:
             call (_Call): the admitted op.
             mount (MountEntry): the mount serving both of its names.
         """
-        gate, dst = call.rule_gate, call.dst
-        if call.name != "rename" or gate is None or dst is None:
+        dst = call.dst
+        if call.name != "rename" or dst is None:
             return
-        if not gate.check_moved(call.path.virtual, dst.virtual):
+        if not _check_moved(call, call.path.virtual, dst.virtual):
             return
         await self._changed(
             mount, call.path, FileChangeKind.UNKNOWN, times=False
@@ -4046,7 +4071,7 @@ class Dispatcher:
                 entry_name(entry)
                 for entry in _visible_entries(merged, folder, call.vis)
             ]
-            for name in gate.check_moved(folder, landing, names):
+            for name in _check_moved(call, folder, landing, names):
                 child = PathSpec.from_str_path(f"{folder}/{name}")
                 if await _is_directory(mount, child):
                     pending.append((child.virtual, f"{landing}/{name}"))

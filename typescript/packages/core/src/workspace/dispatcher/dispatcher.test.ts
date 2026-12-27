@@ -2257,6 +2257,27 @@ describe("a folder's rename is judged on what the folder holds", () => {
     }
   })
 
+  it.each<[string, string]>([
+    [RENAME, '/r/new/key'],
+    [RENAME, '/r/new/*y'],
+    [RENAME, '/r/new/in/deep'],
+    [RENAME, '/r/new/link'],
+    ['mv /r/box /r/new', '/r/new/key'],
+    ['mv -T /r/box /r/empty', '/r/empty/in'],
+  ])('puts no name where it is hidden: %s with %s hidden', async (line, hide) => {
+    // A write or a copy to that name is refused, and so is a move.
+    const ws = await ruled({}, new RAMVFS(), [hide])
+    try {
+      const before = await tree(ws)
+      const moved = await ws.shell(line, { sessionId: 's' })
+      expect(moved.exitCode).toBe(1)
+      expect(DEC.decode(moved.stderr)).toContain('Permission denied')
+      expect(await tree(ws)).toBe(before)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('counts what its line has not landed yet', async () => {
     const ws = await ruled({ '*': deny('/r/new/key') }, new RAMVFS(), [], 'staged')
     try {
@@ -2292,15 +2313,16 @@ describe("a folder's rename is judged on what the folder holds", () => {
     }
   }
 
-  it.each<[Rules, string[]]>([
-    [{}, []],
-    [{ '*': deny('/r/elsewhere/key', '*.pem', '/r/*.pem') }, []],
-    [{ '*': deny('/r/**/keys/*', '/r/*/absent') }, []],
-    [{ '*': deny('/r/new/absent') }, ['/r/box']],
-    [{ '*': deny('/r/new/in/absent') }, ['/r/box', '/r/box/in']],
-  ])('lists only what a rule could tell apart: %j', async (commands, listed) => {
+  it.each<[Rules, string, string[]]>([
+    [{}, '/r/elsewhere', []],
+    [{ '*': deny('/r/elsewhere/key', '*.pem', '/r/*.pem') }, '*.pem', []],
+    [{ '*': deny('/r/**/keys/*', '/r/*/absent') }, '*.pem', []],
+    [{ '*': deny('/r/new/absent') }, '/r/new/none', ['/r/box']],
+    [{ '*': deny('/r/new/in/absent') }, '*.pem', ['/r/box', '/r/box/in']],
+    [{}, '/r/new/in/absent', ['/r/box', '/r/box/in']],
+  ])('lists only what a rule could tell apart: %j, %s hidden', async (commands, hide, listed) => {
     const vfs = new WatchedRAM()
-    const ws = await ruled(commands, vfs)
+    const ws = await ruled(commands, vfs, [hide])
     try {
       vfs.listed.length = 0
       const moved = await ws.shell(RENAME, { sessionId: 's' })

@@ -187,6 +187,18 @@
    ]
   },
   {
+   "id": "a_moved_folder_puts_no_name_where_it_is_hidden",
+   "settings": {"mode": "exec", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}},
+   "steps": [
+    {"op": "session", "id": "agent", "profile": {"cwd": "/data", "paths": {"hide": ["/data/deploy/config", "*.key"]}}},
+    {"op": "exec", "command": "cd /data && mkdir deploy keys plain && echo k > keys/a.key && echo o > keys/b && echo c > plain/config", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "cp plain/config deploy; mv -T plain deploy; python3 -c \"import os; os.rename('/data/plain', '/data/deploy')\" 2>&1 | tail -1; ls deploy plain", "expect": {"value": {"exit_code": 0, "stdout": "PermissionError: [Errno 13] Permission denied: '/data/plain' -> '/data/deploy'\ndeploy:\n\nplain:\nconfig\n", "stderr": "cp: cannot create regular file 'deploy/config': Permission denied\nmv: cannot move 'plain' to 'deploy': Permission denied\n", "decision": null}}},
+    {"op": "vfs", "session": "agent", "call": "rename", "args": {"src": "/data/plain", "dst": "/data/deploy"}, "expect": {"errno": "EACCES"}},
+    {"op": "exec", "session": "agent", "command": "mv keys safe; ls safe", "expect": {"value": {"exit_code": 0, "stdout": "b\n", "stderr": "", "decision": null}}},
+    {"op": "exec", "command": "cd /data && find . -type f | sort", "expect": {"value": {"exit_code": 0, "stdout": "./plain/config\n./safe/a.key\n./safe/b\n", "stderr": "", "decision": null}}}
+   ]
+  },
+  {
    "id": "a_hidden_mount_root_is_absent_to_the_shell",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}, "/data/vault": {"vfs": "ram", "config": {}}}},
    "steps": [

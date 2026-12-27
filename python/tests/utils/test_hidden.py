@@ -25,6 +25,7 @@ from mirage.types import (
 from mirage.utils.hidden import (
     classify_paths,
     hidden_under,
+    landed_below,
     leads_hidden,
     move_reveals,
     path_visible,
@@ -235,6 +236,23 @@ def test_a_show_below_the_mapped_path_counts_as_a_reveal():
     vis = _vis(["/m/d/sec", "/m/moved"], (ShowEntry("/m/moved/sec/open"),))
     assert move_reveals(vis, "/m/d", "/m/moved")
     assert not move_reveals(Visibility(paths=vis.paths), "/m/d", "/m/moved")
+
+
+def test_a_folder_lands_names_only_where_they_are_seen():
+    vis = _vis(["/m/new/sec", "/m/new/in/deep", "*.env"])
+    assert landed_below(vis, "/m/d", "/m/new") == [""]
+    assert landed_below(vis, "/m/d", "/m/new", ["a", "in"]) == ["in"]
+    assert landed_below(vis, "/m/d", "/m/new", ["in", "sec"]) is None
+    # A name's own pattern follows it, and nothing else is in reach.
+    assert landed_below(vis, "/m/d", "/m/other") == []
+    assert landed_below(None, "/m/d", "/m/new", ["sec"]) == []
+
+
+def test_a_folder_leaving_a_show_lands_what_the_show_reopened():
+    vis = _vis(["*.env"], (ShowEntry("/m/pub"),))
+    assert landed_below(vis, "/m/pub/d", "/m/new", ["", "in"]) == ["", "in"]
+    assert landed_below(vis, "/m/pub/d", "/m/new", ["a.env"]) is None
+    assert landed_below(vis, "/m/pub/d", "/m/pub/new", ["", "a.env"]) == []
 
 
 def test_a_source_reached_through_a_show_reveals_what_it_leaves_hidden():
