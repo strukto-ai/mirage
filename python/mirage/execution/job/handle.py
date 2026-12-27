@@ -85,8 +85,7 @@ class JobHandle:
     the console under, which tells apart two jobs a reused number gave
     the same id. A ``reported`` job's shell printed the report of the
     signal that ended it, so ``jobs`` and a ``%N`` no longer name it,
-    and its pid still answers ``wait``. A ``listed`` job is one a ``jobs``
-    has shown, which ``jobs -n`` leaves out while it goes on running.
+    and its pid still answers ``wait``.
 
     A job a ``kill`` reached is ``stopping`` until its console ends, the
     one record of how it ended, which every daemon reads: the first
@@ -109,7 +108,6 @@ class JobHandle:
     owner: str = ""
     console_name: str = ""
     reported: bool = False
-    listed: bool = False
     workspace_id: str = ""
     line: LineId | None = None
     group: int | None = None

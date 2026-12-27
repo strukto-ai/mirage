@@ -173,8 +173,12 @@ export class JobTable {
   private jobs = new Map<string, Map<number, JobHandle>>()
   private readonly statuses = new Map<string, Map<number, Map<string, number>>>()
   private readonly marks = new Map<string, [number | null, number | null]>()
-  // The caller's jobs a `$( )` no longer lists (forgetEnded), by console.
+  // The caller's jobs a `$( )` no longer lists (forgetEnded, markShown), by
+  // console.
   private forgotten: ReadonlySet<string> = new Set()
+  // What `jobs` has shown of each session's list, by console. A child shell
+  // starts from what its shell had shown, as a fork does.
+  private shown = new Map<string, ReadonlySet<string>>()
   // Jobs `disown` removed while still running, and ones another job's
   // number displaced: the shell forgets them, the workspace still owns
   // their tasks so teardown can stop them; each leaves once it finishes.
@@ -254,6 +258,7 @@ export class JobTable {
   child(parent: JobTable | null = null): JobTable {
     const table = new JobTable(null, this.processes, parent, this.clock, this.daemon)
     table.plane = this.plane
+    if (parent !== null) table.shown = new Map(parent.shown)
     return table
   }
 
@@ -629,6 +634,31 @@ export class JobTable {
     return [...this.inherited(sessionId), ...this.listJobs(sessionId)]
   }
 
+  /**
+   * The jobs `jobs` has shown here, by console, which its `-n` leaves out
+   * while they go on running.
+   */
+  shownJobs(sessionId = ''): ReadonlySet<string> {
+    return this.shown.get(sessionId) ?? new Set<string>()
+  }
+
+  /**
+   * Note that `jobs` has shown these, and stop listing the ones that had
+   * ended. A child shell does so for itself alone: its shell still shows
+   * them, as bash's does.
+   */
+  async markShown(jobs: readonly JobHandle[], sessionId = ''): Promise<void> {
+    const names = new Set(jobs.map((job) => job.consoleName))
+    const ended = this.inherited(sessionId).filter(
+      (job) => names.has(job.consoleName) && job.state !== 'running',
+    )
+    this.forgotten = new Set([...this.forgotten, ...ended.map((job) => job.consoleName)])
+    await this.popCompleted(sessionId, null, names)
+    const before = this.shownJobs(sessionId)
+    const held = this.listing(sessionId).map((job) => job.consoleName)
+    this.shown.set(sessionId, new Set(held.filter((name) => names.has(name) || before.has(name))))
+  }
+
   runningJobs(sessionId = ''): JobHandle[] {
     return this.listJobs(sessionId).filter((j) => j.state === 'running')
   }
@@ -739,6 +769,7 @@ export class JobTable {
       if (await this.store.delete(sessionId, generationOf(fields))) {
         this.jobs.delete(sessionId)
         this.marks.delete(sessionId)
+        this.shown.delete(sessionId)
         this.statuses.delete(sessionId)
         for (const [pid, child] of this.substitutions) {
           if (child.record.sessionId === sessionId) {
@@ -1052,17 +1083,19 @@ export class JobTable {
    * list.
    *
    * A reader holding a job's console keeps reading it: the console
-   * outlives its table entry and dies with its last reader.
+   * outlives its table entry and dies with its last reader. With `only`,
+   * the consoles of the jobs that may go, as `jobs` forgets only what it
+   * printed.
    */
   async popCompleted(
     sessionId = '',
     keep: number | null = null,
-    only: ReadonlySet<number> | null = null,
+    only: ReadonlySet<string> | null = null,
   ): Promise<JobHandle[]> {
     const jobs = this.jobs.get(sessionId)
     if (jobs === undefined) return []
     const completed = [...jobs.values()].filter(
-      (j) => j.state !== 'running' && j.id !== keep && (only === null || only.has(j.id)),
+      (j) => j.state !== 'running' && j.id !== keep && (only === null || only.has(j.consoleName)),
     )
     this.jobsLeaving(sessionId, new Set(completed.map((j) => j.id)))
     for (const j of completed) jobs.delete(j.id)
