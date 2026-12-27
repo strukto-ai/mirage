@@ -1430,6 +1430,34 @@ async def test_a_sessions_handles_meet_through_a_link_the_default_hides():
     assert await core.read("/a.txt", 100, 0, None) == b"BB\n"
 
 
+# The folder a mount below it needs has no row of its own, a link out of the
+# root leads nowhere a client may go, and one to a hidden file is answered
+# by its own name, never the hidden one.
+@pytest.mark.asyncio
+async def test_a_client_path_stays_where_its_session_may_look():
+    ws = Workspace(
+        {"/m": RAMVFS(), "/m/virtual/tools": RAMVFS(), "/other": RAMVFS()},
+        mode=MountMode.WRITE,
+    )
+    await ws.shell(
+        "echo s > /m/.env; mkdir /other/deep; ln -s .env /m/alias; "
+        "ln -s /other/deep /m/out"
+    )
+    session = ws.create_session(
+        "reader", profile={"paths": {"hide": ["/m/.env"]}}
+    )
+    core = MountCore(ws.vfs, root_prefix="/m", session=session)
+    for name in ("/", "/virtual", "/alias"):
+        assert await core.canonical_client_path(name) == name
+    assert await core.client_path("/virtual/../marker") == "/marker"
+    for path in ("/out/../marker", "/alias/../marker"):
+        with pytest.raises(FileNotFoundError):
+            await core.client_path(path)
+    with pytest.raises(FileNotFoundError):
+        await core.canonical_client_path("/out")
+    await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_hidden_mount_root_does_not_fall_back_to_synthetic_attrs():
     ws = Workspace({"/data": RAMVFS()})

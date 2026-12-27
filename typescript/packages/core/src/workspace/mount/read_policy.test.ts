@@ -247,8 +247,8 @@ describe('checkReadCapability', () => {
 
   it('refuses fresh on a backend that caches but stamps nothing comparable', () => {
     expect(() => {
-      checkReadCapability('/r/', stub('ssh', true, false), FRESH)
-    }).toThrow(/comparable content token on reads; ssh does not/)
+      checkReadCapability('/r/', stub('nextcloud', true, false), FRESH)
+    }).toThrow(/comparable content token on reads; nextcloud does not/)
   })
 
   it('allows fresh on a backend that revalidates', () => {

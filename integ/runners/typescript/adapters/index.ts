@@ -89,7 +89,6 @@ import {
   SLACK,
   SlackVFS,
   SqlVFS,
-  SSHVFS,
   SupabaseVFS,
   TencentVFS,
   TiDBFilesystemVFS,
@@ -1567,55 +1566,6 @@ async function adminExec(ws: Workspace, command: string): Promise<void> {
   }
 }
 
-async function openSsh(target: Target, options?: OpenOptions): Promise<Open> {
-  const host = process.env.SSH_HOST
-  if (!host) throw new Error('ssh target requires SSH_HOST')
-  const port = Number(process.env.SSH_PORT ?? '22')
-  const knownHosts = process.env.SSH_KNOWN_HOSTS
-  const base = `mirage-integ-${runId()}`
-  const adminVfs = new SSHVFS({ host, port, username: 'integ', knownHosts })
-  const admin = new Workspace({ '/admin': adminVfs }, { mode: MountMode.WRITE })
-  const paths = target.mounts.map((m) => `/admin/${base}/${String(m.root)}`).join(' ')
-  await adminExec(admin, `mkdir -p ${paths}`)
-  // A server-side symlink in the /links mount: mirage's shell ln -s only
-  // makes namespace links, so the battery needs one created over SFTP to
-  // pin that ssh stat follows links (target size, not link-text length).
-  // Dangling until the fixture seeds poem.txt.
-  const sftp = await adminVfs.client.sftp()
-  for (const m of target.mounts) {
-    if (m.root !== 'links') continue
-    await new Promise<void>((resolveFn, rejectFn) => {
-      sftp.symlink('../data/poem.txt', `/${base}/${String(m.root)}/poem_link.txt`, (err) => {
-        if (err !== undefined) rejectFn(err)
-        else resolveFn()
-      })
-    })
-  }
-  const build = (): MountMap => {
-    const mounts: Record<string, SSHVFS> = {}
-    for (const m of target.mounts) {
-      mounts[m.path] = new SSHVFS({
-        host,
-        port,
-        username: 'integ',
-        root: `/${base}/${String(m.root)}`,
-        knownHosts,
-      })
-    }
-    return mounts
-  }
-  const opened = openWorkspaces(build, options)
-  const cleanup = async (): Promise<void> => {
-    await opened.closeAll()
-    try {
-      await adminVfs.rmR(PathSpec.fromStrPath(`/${base}`))
-    } finally {
-      await admin.close()
-    }
-  }
-  return { ws: opened.ws, shadow: opened.shadow, cleanup }
-}
-
 // A drive9 server, TiDB Cloud's file system or a local open-source one, named
 // by TIDB_FILESYSTEM_HOST and TIDB_FILESYSTEM_TOKEN. Each mount roots in a
 // folder of this run's own, made and removed through a mount of the file
@@ -2007,7 +1957,6 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   nextcloud: openNextcloud,
   tidb_filesystem: openTiDBFilesystem,
   gridfs: openGridfs,
-  ssh: openSsh,
   gdrive: openGws,
   gmail: openGws,
   email: openEmail,

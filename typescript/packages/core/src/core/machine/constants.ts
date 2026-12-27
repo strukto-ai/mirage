@@ -16,7 +16,7 @@ import { FileType } from '../../types.ts'
 
 // find's type letter for each kind a machine's listing reports; a link that
 // resolves to nothing (`l` under -L), a socket or a block device lists as a
-// file, as an SSH listing keeps a broken link's name.
+// file, which keeps a broken link's name in the listing.
 export const KINDS: Readonly<Record<string, FileType>> = {
   d: FileType.DIRECTORY,
   f: FileType.FILE,

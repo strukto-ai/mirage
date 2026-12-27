@@ -134,7 +134,7 @@ export class Workspace extends CoreWorkspace {
   private fuseSetupPromise: Promise<void> | null = null
   private readonly kernelMounts = new KernelMounts(this)
 
-  constructor(mounts: Record<string, MountSpec>, options: NodeWorkspaceOptions = {}) {
+  constructor(mounts: Record<string, MountSpec | string>, options: NodeWorkspaceOptions = {}) {
     // Core takes a `Mount` directly, so this unwrap reads only the one fact
     // core has no use for: which mounts also want a real mountpoint.
     const mountTargets: [string, MountBackend, string | undefined][] = []

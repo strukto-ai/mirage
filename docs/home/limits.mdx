@@ -218,7 +218,7 @@ we plan to fix them: if you hit one, please
   - `rg` limits each search's scratch storage to 64 MiB and refuses a pattern
     whose groups would need more; `--regex-size-limit` governs compilation
     only.
-  - Disk, SSH, OPFS, GridFS, Drive, Dropbox, OneDrive, SharePoint and Box
+  - Disk, OPFS, GridFS, Drive, Dropbox, OneDrive, SharePoint and Box
     write by streaming upload. S3 uploads in 8 MiB parts, up to 10,000 parts
     (about 78 GiB). A presigned or conditional write to a custom S3 endpoint
     is one PUT of at most 5 GiB, and an append to S3 uploads the object

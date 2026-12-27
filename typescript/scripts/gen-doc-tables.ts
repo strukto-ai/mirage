@@ -125,7 +125,7 @@ const PEER_FEATURES: readonly { feature: string; packages: readonly string[]; ne
   {
     feature: 'SSH',
     packages: ['ssh2'],
-    needs: '`SSHVFS`, the `ssh` machine, `mountType` `ssh` and `both`, and the SFTP mount.',
+    needs: 'The `ssh` machine, and `mountType` `ssh` and `both`.',
   },
   {
     feature: 'Email',

@@ -24,7 +24,7 @@ file names, as shell patterns such as `*.parquet`, that a miss in its answer
 cannot rule out. `grep` and `rg` read those files whatever the search
 answers. The default lists binary formats a content index rarely holds
 (columnar data and model weights); a backend whose search reads every
-file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
+file's bytes, as SQL, disk and machine mounts do, sets it empty.
 
 <Accordion title="Run a SQLite search">
   SQLite FTS5 indexes three ASCII notes. Short or non-ASCII terms fall back
@@ -441,8 +441,8 @@ mounts:
   an excluded `.gitignore`, `.ignore` or `.rgignore` for its rules, as it
   reads one its own `-g` leaves out.
 - A mount whose own search runs where the files are stored may still look
-  inside an excluded file there: SSH and machine mounts run grep on the
-  host to list candidates, and a SQL mount scans its tables. Whatever that
+  inside an excluded file there: a machine mount runs grep on the machine
+  to list candidates, and a SQL mount scans its tables. Whatever that
   search returns for the file goes unused.
 
 ### `search_limit`

@@ -523,6 +523,28 @@ describe('MountCore', () => {
     expect(new TextDecoder().decode(body)).toBe('BB\n')
   })
 
+  // The folder a mount below it needs has no row of its own, a link out of
+  // the root leads nowhere a client may go, and one to a hidden file is
+  // answered by its own name, never the hidden one.
+  it('keeps a client path where its session may look', async () => {
+    const ws = new Workspace(
+      { '/m': new RAMVFS(), '/m/virtual/tools': new RAMVFS(), '/other': new RAMVFS() },
+      { mode: MountMode.WRITE },
+    )
+    await ws.shell(
+      'echo s > /m/.env; mkdir /other/deep; ln -s .env /m/alias; ln -s /other/deep /m/out',
+    )
+    const session = ws.createSession('reader', { profile: { paths: { hide: ['/m/.env'] } } })
+    const core = new MountCore(ws.vfs, { rootPrefix: '/m', session })
+    for (const name of ['/', '/virtual', '/alias'])
+      expect(await core.canonicalClientPath(name)).toBe(name)
+    expect(await core.clientPath('/virtual/../marker')).toBe('/marker')
+    for (const path of ['/out/../marker', '/alias/../marker'])
+      await expect(core.clientPath(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(core.canonicalClientPath('/out')).rejects.toMatchObject({ code: 'ENOENT' })
+    await ws.close()
+  })
+
   it('a prefetch in flight across a truncate re-reads rather than installing stale bytes', async () => {
     // The first open's read was out when the O_TRUNC open landed; what it
     // fetched is the old body, and installing it would let that handle

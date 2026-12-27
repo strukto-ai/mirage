@@ -23,8 +23,6 @@ const UNASKED: PosixEntry = {
   kind: 'f',
   mode: 0o644,
   size: 12,
-  mtime: 1_700_000_000,
-  atime: 1_700_000_000,
   mtimeMs: WRITTEN_MS,
   atimeMs: WRITTEN_MS,
   uid: 1000,

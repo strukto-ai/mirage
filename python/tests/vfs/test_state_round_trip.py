@@ -348,19 +348,6 @@ def test_vfs_get_state_redacts(mod, cls, cfg_cls, kwargs, leaks):
     assert "<REDACTED>" in blob
 
 
-def test_ssh_no_redaction_no_override():
-    from mirage.vfs.ssh import SSHVFS, SSHConfig
-
-    cfg = SSHConfig(host="example.com", username="me")
-    p = SSHVFS(cfg)
-    state = p.get_state()
-    assert "redacted_fields" not in state
-    assert "<REDACTED>" not in repr(state)
-    # Plain config preserved
-    assert state["config"]["host"] == "example.com"
-    assert state["config"]["username"] == "me"
-
-
 # Build through the registry to check snapshot redaction with a secret in
 # a connection URI and with optional credentials left unset.
 REGISTRY_STATE_CASES = [
@@ -369,7 +356,7 @@ REGISTRY_STATE_CASES = [
         dict(uri="mongodb://u:MONGOSECRET@localhost:27017/db", database="db"),
         "MONGOSECRET",
     ),
-    ("ssh", dict(host="example.com", username="me"), None),
+    ("nextcloud", dict(url="https://cloud.example.com/dav"), None),
 ]
 
 

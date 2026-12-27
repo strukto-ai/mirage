@@ -1918,7 +1918,7 @@ class Dispatcher:
 
         A store answers a read of a directory in its own voice: ENOENT
         from a keyed store, whose directory is a set of keys rather than
-        an object, an opaque error from sftp, no bytes from some drivers.
+        an object, an opaque error or no bytes from some drivers.
         So a read that fails or answers no bytes asks whether its path is
         a directory (``read_hit_a_dir``), and any other answer stands. A
         stream is judged as it is pulled; a live pipe is no directory.

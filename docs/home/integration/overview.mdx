@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 43 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 42 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -407,21 +407,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </Accordion>
 <a href="/python/vfs/sql" title="SQL (including SQLite) in Python"><img noZoom src="/images/python-logo.svg" alt="SQL (including SQLite) in Python" /></a>
 <a href="/typescript/vfs/sql" title="SQL (including SQLite) in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SQL (including SQLite) in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="SSH" id="ssh" icon="/images/ssh-logo.svg">
-
-- <span>`grep -r` `rg`</span> Remote grep. SFTP-only accounts and unsupported flags require reads.
-- <span>`wc -l` `tail -f`</span> Requires shell access and the matching server tool.
-- <span>`md5sum` `sha*sum`</span> Requires the matching hash tool on the server.
-- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Requires find -printf on the server.
-- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
-- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
-
-</Accordion>
-<a href="/python/vfs/ssh#integration" title="SSH in Python"><img noZoom src="/images/python-logo.svg" alt="SSH in Python" /></a>
-<a href="/typescript/vfs/ssh#integration" title="SSH in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SSH in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

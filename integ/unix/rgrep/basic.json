@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_w/s && echo needle > /data/ez_w/s/f; rgrep needle /data/ez_w; rgrep needle /data/ez_w/nosuch; echo rc=$?; gzip /data/ez_w/s/f; uncompress /data/ez_w/s/f.gz; cat /data/ez_w/s/f; uncompress /data/ez_w/nosuch.gz; echo rc=$?; rm -r /data/ez_w",
       "expect": {

@@ -810,9 +810,8 @@ async def test_a_tree_wanted_cloned_is_copied_entry_by_entry():
 @pytest.mark.asyncio
 async def test_a_declined_dir_copy_copies_entry_by_entry(refuse):
     # The dispatcher may turn a one-call tree copy down (a link below the
-    # destination), and a backend may be unable to make it in one call (an
-    # SSH server that runs no commands); the copy then goes per entry,
-    # directories included.
+    # destination), and a backend may be unable to make it in one call; the
+    # copy then goes per entry, directories included.
     files = {"/t/f.txt": b"F"}
     dirs = {"/t", "/t/empt"}
     stat, copy, find, mkdir = _typed_backend(files, dirs)

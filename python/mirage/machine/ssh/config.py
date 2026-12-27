@@ -21,11 +21,10 @@ from mirage.machine.config import MachineConfig, bool_of, require_id
 class SSHMachineConfig(MachineConfig):
     """How to reach the machine that runs captured lines.
 
-    The same knobs as the ssh VFS's config minus ``root`` (a
-    runtime has no mount root) and password auth (an exec surface
-    holds keys, never a password). ``host`` doubles as the address
-    unless ``hostname`` overrides it, mirroring OpenSSH's Host /
-    HostName split.
+    Authentication is a key or an agent, never a password: an exec
+    surface holds keys. ``host`` doubles as the address unless
+    ``hostname`` overrides it, mirroring OpenSSH's Host / HostName
+    split.
 
     Args:
         host (str): the machine to reach; also the address unless

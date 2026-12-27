@@ -15,7 +15,6 @@
 import base64
 import dataclasses
 import functools
-import importlib.util
 import inspect
 import json
 import logging
@@ -28,7 +27,6 @@ from collections.abc import Awaitable, Callable
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
-from types import ModuleType
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -108,7 +106,6 @@ from mirage.vfs.seaweedfs import SeaweedFSConfig, SeaweedFSVFS
 from mirage.vfs.sharepoint.sharepoint import SharePointVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.vfs.sql import SqlVFS
-from mirage.vfs.ssh import SSHVFS, SSHConfig
 from mirage.vfs.supabase import SupabaseConfig, SupabaseVFS
 from mirage.vfs.tencent import TencentConfig, TencentVFS
 from mirage.vfs.tidb_filesystem import (
@@ -424,125 +421,12 @@ async def start_simworld_server(service: str) -> simworld.Sim:
     return sim
 
 
-def _load_module(path: Path) -> ModuleType:
-    # Modules at the integ root never go on sys.path (integ/redis.py would
-    # shadow the redis package); load them by file.
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _load_ssh_server() -> ModuleType:
-    return _load_module(
-        Path(__file__).resolve().parents[3] / "server" / "ssh_server.py"
-    )
-
-
 async def _admin_exec(ws: Workspace, command: str) -> None:
     result = await ws.shell(command)
     if result.exit_code:
         raise RuntimeError(
             f"admin command failed: {command}: {await result.stderr_str()}"
         )
-
-
-class SSHService:
-    def __init__(
-        self,
-        host: str,
-        port: int,
-        server,
-        root_dir: str | None,
-        admin: SSHVFS,
-        admin_ws: Workspace,
-        base: str,
-        known_hosts: str | None,
-    ) -> None:
-        self.host = host
-        self.port = port
-        self.known_hosts = known_hosts
-        self.server = server
-        self.root_dir = root_dir
-        self.admin = admin
-        self.admin_ws = admin_ws
-        self.base = base
-        self.mounts: list[SSHVFS] = []
-
-    @classmethod
-    async def create(cls, run_id: str, target: dict) -> "SSHService":
-        host = os.environ.get("SSH_HOST")
-        known_hosts = os.environ.get("SSH_KNOWN_HOSTS")
-        server = None
-        root_dir = None
-        if host:
-            port = int(os.environ.get("SSH_PORT", "22"))
-        else:
-            module = _load_ssh_server()
-            root_dir = tempfile.mkdtemp(prefix="mirage-integ-ssh-")
-            known_hosts = os.path.join(
-                tempfile.mkdtemp(prefix="mirage-integ-ssh-keys-"),
-                "known_hosts",
-            )
-            server = await module.start_server(root_dir, 0, known_hosts)
-            host = "127.0.0.1"
-            port = server.get_port()
-        base = f"mirage-integ-{run_id}"
-        admin = SSHVFS(
-            SSHConfig(
-                host=host, port=port, username="integ", known_hosts=known_hosts
-            )
-        )
-        admin_ws = Workspace({"/admin": admin}, mode=MountMode.WRITE)
-        paths = " ".join(
-            f"/admin/{base}/{m['root']}" for m in target["mounts"]
-        )
-        await _admin_exec(admin_ws, f"mkdir -p {paths}")
-        # A server-side symlink in the /links mount: mirage's shell ln -s
-        # only makes namespace links, so the battery needs one created over
-        # SFTP to pin that ssh stat follows links (target size, not
-        # link-text length). Dangling until the fixture seeds poem.txt.
-        sftp = await admin.client.sftp()
-        for m in target["mounts"]:
-            if m["root"] == "links":
-                await sftp.symlink(
-                    "../data/poem.txt", f"/{base}/{m['root']}/poem_link.txt"
-                )
-        return cls(
-            host, port, server, root_dir, admin, admin_ws, base, known_hosts
-        )
-
-    def vfs(self, mount: dict) -> SSHVFS:
-        res = SSHVFS(
-            SSHConfig(
-                host=self.host,
-                port=self.port,
-                username="integ",
-                root=f"/{self.base}/{mount['root']}",
-                known_hosts=self.known_hosts,
-            )
-        )
-        self.mounts.append(res)
-        return res
-
-    async def teardown(self) -> None:
-        await self.admin.rm_r(PathSpec.from_str_path(f"/{self.base}"))
-        # Workspace.close() does not close VFS clients; an in-process
-        # server's wait_closed() blocks until every client connection is gone.
-        for res in self.mounts:
-            await res.client.close()
-        await self.admin_ws.close()
-        await self.admin.client.close()
-        if self.server is not None:
-            self.server.close()
-            await self.server.wait_closed()
-        if self.root_dir is not None:
-            shutil.rmtree(self.root_dir, ignore_errors=True)
-            if self.known_hosts is not None:
-                shutil.rmtree(
-                    os.path.dirname(self.known_hosts), ignore_errors=True
-                )
 
 
 class NextcloudService:
@@ -2157,7 +2041,6 @@ Service = (
     | OneDriveService
     | OutlookService
     | SharePointService
-    | SSHService
     | NotionService
     | NextcloudService
     | TiDBFilesystemService
@@ -2446,7 +2329,6 @@ BUILDERS = {
     "sharepoint": mount_from(SharePointService),
     "airtable": build_airtable,
     "notion": mount_from(NotionService),
-    "ssh": mount_from(SSHService),
     "nextcloud": mount_from(NextcloudService),
     "gdrive": mount_from(GwsService),
     "gmail": build_gmail,
@@ -2484,8 +2366,6 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await AirtableService.create(run_id)
     if target.get("service") == "notion":
         return await NotionService.create(run_id)
-    if target.get("service") == "ssh":
-        return await SSHService.create(run_id, target)
     if target.get("service") == "nextcloud":
         return await NextcloudService.create(run_id, target)
     if target.get("service") == "tidb_filesystem":

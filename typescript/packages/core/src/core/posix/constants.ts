@@ -14,9 +14,9 @@
 
 import type { FsCondition } from '../../errors/types.ts'
 
-// The commands a mount whose files sit behind a POSIX shell (an SSH host, a
-// machine) runs where the files are, each in the C locale so names and
-// bytes compare as Mirage reads them, under any login shell.
+// The commands a mount whose files sit behind a POSIX shell (a machine's)
+// runs where the files are, each in the C locale so names and bytes compare
+// as Mirage reads them, under any login shell.
 
 // Every entry under a scope, links followed, one NUL-ended record each:
 // find's type letter, mode, size, times, owner and group ids, link count,

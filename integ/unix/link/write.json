@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_ln/d && echo hi > /data/ez_ln/a; link /data/ez_ln/a /data/ez_ln/b; echo rc=$?; cat /data/ez_ln/b; link /data/ez_ln/a /data/ez_ln/b; echo rc=$?; link /data/ez_ln/nosuch /data/ez_ln/z; echo rc=$?; link /data/ez_ln/a; echo rc=$?; link; echo rc=$?; link /data/ez_ln/a /data/ez_ln/b /data/ez_ln/c; echo rc=$?; link /data/ez_ln/d /data/ez_ln/e; echo rc=$?; link /data/ez_ln/a /data/ez_ln/d; echo rc=$?; ln -s /data/ez_ln/missing /data/ez_ln/dang; link /data/ez_ln/a /data/ez_ln/dang; echo rc=$?; cat /data/ez_ln/missing; echo rc=$?; ln -s /data/ez_ln/a /data/ez_ln/live; link /data/ez_ln/b /data/ez_ln/live; echo rc=$?; rm -r /data/ez_ln",
       "expect": {

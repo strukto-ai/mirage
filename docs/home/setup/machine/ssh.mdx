@@ -102,17 +102,13 @@ A Mac takes `mirage` alone, with macFUSE in place of `fuse3`
 
 Without `mount_type`, two ways:
 
-**Files already on the machine.** Mount the machine's directory with the
-[ssh VFS](/python/vfs/ssh) at a prefix equal to its path there. The same
-path then names the same file on both sides, with nothing to install:
+**Files already on the machine.** Mount `"@box"` at the folder's path on the
+machine. The same path then names the same file on both sides, with nothing to
+install or copy; see [Machine Files](/home/setup/machine/machine_files):
 
 ```yaml
 mounts:
-  /home/user/proj:
-    vfs: ssh
-    config:
-      host: mybox
-      root: /home/user/proj
+  /home/user/proj: "@box"
 machines:
   box:
     provider: ssh

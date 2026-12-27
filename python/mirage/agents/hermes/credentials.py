@@ -358,8 +358,6 @@ def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
     label = f"mounts.{prefix} ({vfs})"
     if vfs not in REGISTRY:
         return f"{label}: {OUTSIDE}"
-    if vfs == "ssh":
-        return _ssh_refusal(label, config)
     if config.get("aws_profile"):
         return f"{label}: `aws_profile` reads ~/.aws"
     if vfs in OAUTH_VFS and any(config.get(f) for f in REFRESH_FIELDS):

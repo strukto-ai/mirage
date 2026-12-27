@@ -14,7 +14,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "hf-hub",
         "gdrive"
       ],
@@ -89,7 +88,7 @@
         "stdout": "v1\nv2\n",
         "stderr": ""
       },
-      "note": "Narrowed to the backends that may declare `read: fresh` (the S3 family, OneDrive and SharePoint, the Hugging Face buckets, flat and key-prefixed, the Hub repos, whose hf-hub target changes the file by commit, Google Drive, whose token is the file's md5, and Dropbox, flat and under a root_path, whose token is the content_hash a listing row, get_metadata and every download's Dropbox-API-Result carry, and Box, whose token is the sha1 a listing row and GET /files/{id} carry; a read checks its bytes against it): ssh, the other, caches reads but stamps no comparable content token, so the mount-time verdict refuses the policy and the workspace never constructs. The bounded control keeps the full list, hf-prefix included so the pair measures the same buckets."
+      "note": "Narrowed to the backends that may declare `read: fresh` (the S3 family, OneDrive and SharePoint, the Hugging Face buckets, flat and key-prefixed, the Hub repos, whose hf-hub target changes the file by commit, Google Drive, whose token is the file's md5, and Dropbox, flat and under a root_path, whose token is the content_hash a listing row, get_metadata and every download's Dropbox-API-Result carry, and Box, whose token is the sha1 a listing row and GET /files/{id} carry; a read checks its bytes against it). The bounded control keeps the same list, hf-prefix included so the pair measures the same buckets."
     },
     {
       "id": "read_bounded_drops_bytes_a_later_writer_replaced",
@@ -103,7 +102,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "gdrive",
         "hf",
         "hf-prefix"

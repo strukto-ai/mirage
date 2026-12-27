@@ -2,67 +2,6 @@
   "suite": "config",
   "cases": [
     {
-      "id": "ssh_password_and_passphrase_reach_the_host",
-      "vfs": "ssh",
-      "config": {
-        "host": "h",
-        "username": "u",
-        "password": "pw",
-        "identity_file": "~/k",
-        "passphrase": "pp"
-      },
-      "expect": {
-        "state": {
-          "host": "h",
-          "username": "u",
-          "password": "<REDACTED>",
-          "identity_file": "~/k",
-          "passphrase": "<REDACTED>"
-        }
-      }
-    },
-    {
-      "id": "ssh_port_must_be_numeric",
-      "vfs": "ssh",
-      "config": {
-        "host": "h",
-        "port": "twenty-two"
-      },
-      "expect": {
-        "refused": "ssh: port"
-      }
-    },
-    {
-      "id": "ssh_private_key_alone_without_the_config_file",
-      "vfs": "ssh",
-      "config": {
-        "host": "h",
-        "private_key": "k",
-        "ssh_config": false
-      },
-      "expect": {
-        "state": {
-          "host": "h",
-          "private_key": "<REDACTED>",
-          "ssh_config": false
-        }
-      }
-    },
-    {
-      "id": "ssh_known_hosts_names_the_file_host_keys_are_checked_against",
-      "vfs": "ssh",
-      "config": {
-        "host": "h",
-        "known_hosts": "~/.ssh/known_hosts"
-      },
-      "expect": {
-        "state": {
-          "host": "h",
-          "known_hosts": "~/.ssh/known_hosts"
-        }
-      }
-    },
-    {
       "id": "dropbox_access_token_alone",
       "vfs": "dropbox",
       "config": {
@@ -191,6 +130,14 @@
     {
       "id": "qdrant_is_not_a_builtin_vfs",
       "vfs": "qdrant",
+      "config": {},
+      "expect": {
+        "refused": "unknown VFS"
+      }
+    },
+    {
+      "id": "ssh_is_not_a_builtin_vfs",
+      "vfs": "ssh",
       "config": {},
       "expect": {
         "refused": "unknown VFS"

@@ -21,12 +21,9 @@ import type { OpRecord } from '@struktoai/mirage-core/observe/record'
 import { MountMode } from '@struktoai/mirage-core/types'
 import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import type { SSHClient } from '../core/ssh/client.ts'
-import { type FakeSftp, makeFakeClient } from '../../tests/core/ssh/_test_utils.ts'
 import { DiskVFS } from '../vfs/disk/disk.ts'
 import { installS3Mock } from '../../tests/vfs/s3/mock.ts'
 import { S3VFS } from '../vfs/s3/s3.ts'
-import { SSHVFS } from '../vfs/ssh/ssh.ts'
 import { Workspace } from '../workspace.ts'
 
 // Every record a backend makes must name the operand's virtual path. The key
@@ -111,7 +108,7 @@ async function ops(vfs: VFS, setup: string | null): Promise<[string, string][]> 
   }
 }
 
-// echo's `>` is opened by its output write: one write. RAM skips recording an empty append; disk and SSH record it.
+// echo's `>` is opened by its output write: one write. RAM skips recording an empty append; disk records it.
 const NATIVE_APPEND: [string, string][] = [
   ['write', K],
   ['append', K],
@@ -204,37 +201,6 @@ describe('record paths name the virtual path (node backends)', () => {
       mock.restore()
     }
   })
-
-  it('ssh', async () => {
-    const state: FakeSftp = {
-      files: new Map(),
-      dirs: new Map([
-        ['/', {}],
-        ['/m', {}],
-      ]),
-    }
-    const vfs = new SSHVFS({ host: 'example.com', username: 'alice', password: 'secret' })
-    ;(vfs as { client: SSHClient }).client = makeFakeClient(state, '/')
-    // ssh caches reads: cat's read of k.txt reaches the server, and so does
-    // the in-mount cp's native copy, a read and a write over sftp; gzip's read
-    // is served from the cache. The date gzip and gunzip restore on an output
-    // drops its cached copy, so the reads after them reach the server again.
-    expect(await ops(vfs, null)).toEqual([
-      ['write', K],
-      ['append', K],
-      ['append', K],
-      ['append', K],
-      ['write', NEW],
-      ['truncate', NEW],
-      ['read', K],
-      ['read', K],
-      ['write', '/m/m/k2.txt'],
-      ['write', '/m/m/d/f'],
-      ...GENERIC_OUT.slice(1),
-      ['create', C],
-      ['append', C],
-    ])
-  })
 })
 
 // SCRIPT plus reads and writes of a mount-root key, and a stdin split and
@@ -314,19 +280,6 @@ function makeS3(): S3VFS {
   })
 }
 
-function makeSsh(): SSHVFS {
-  const state: FakeSftp = {
-    files: new Map(),
-    dirs: new Map([
-      ['/', {}],
-      ['/m', {}],
-    ]),
-  }
-  const vfs = new SSHVFS({ host: 'example.com', username: 'alice', password: 'secret' })
-  ;(vfs as { client: SSHClient }).client = makeFakeClient(state, '/')
-  return vfs
-}
-
 describe('every record resolves to the mount whose id it carries (node backends)', () => {
   it('ram', async () => {
     expectResolvable(await sweep(new RAMVFS(), 'mkdir -p /m/m'))
@@ -349,10 +302,6 @@ describe('every record resolves to the mount whose id it carries (node backends)
     } finally {
       mock.restore()
     }
-  })
-
-  it('ssh', async () => {
-    expectResolvable(await sweep(makeSsh(), null))
   })
 })
 

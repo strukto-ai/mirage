@@ -252,11 +252,11 @@ def enotdir(path: str | PathSpec) -> NotADirectoryError:
     What ``open(2)`` and ``stat(2)`` answer for ``a.txt/x``, and what a
     lookup there answers on ram, redis, disk and OPFS too: the keyed stores
     walk the parents on a miss (their ``lookup_error``), the filesystems
-    hear it from the kernel. Deliberate divergence: object stores and SFTP
-    answer ENOENT, because telling the two apart costs a request per
-    ancestor on every miss, a stat miss is the ordinary case of a copy's
-    destination probe, and an object store may hold ``a.txt`` and
-    ``a.txt/x`` at once. Mirrors TS ``enotdir``.
+    hear it from the kernel. Deliberate divergence: object stores answer
+    ENOENT, because telling the two apart costs a request per ancestor on
+    every miss, a stat miss is the ordinary case of a copy's destination
+    probe, and the store may hold ``a.txt`` and ``a.txt/x`` at once.
+    Mirrors TS ``enotdir``.
 
     Args:
         path (str | PathSpec): the operand; ``virtual`` is the reported

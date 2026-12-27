@@ -261,7 +261,7 @@ export function stdinStat(
  * A regular file's size as its stat gives it, for a command that takes the
  * size instead of the bytes (`wc -c`) or seeks by it (`tail < f`); null to
  * read the file: for anything but a regular file of known size, and, on a
- * store that keeps permission bits (a disk, SFTP), for one not `opened` yet,
+ * store that keeps permission bits (a disk, a machine), for one not `opened` yet,
  * whose read may still be refused, or of size 0, as a named pipe stats.
  * Mirrors Python's regular_size.
  */

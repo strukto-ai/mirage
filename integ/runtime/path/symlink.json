@@ -45,7 +45,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -91,7 +90,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -165,7 +163,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -211,7 +208,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -271,7 +267,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -327,7 +322,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -386,7 +380,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -448,7 +441,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",
@@ -506,7 +498,6 @@
       "backends": [
         "ram",
         "disk",
-        "ssh",
         "s3",
         "redis",
         "ram+cache",

@@ -55,7 +55,12 @@ EXTRA_FEATURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         ("s3", "r2", "gcs", "oci"),
         "S3 and the S3-compatible VFS, such as R2, GCS, OCI and MinIO.",
     ),
-    ("SSH", ("ssh",), "`SSHVFS` and the `ssh` machine."),
+    (
+        "SSH",
+        ("ssh",),
+        "The `ssh` machine, `mount_type` `ssh` and `both`, and "
+        "[SSH access](/home/access/ssh).",
+    ),
     (
         "OpenDAL",
         ("nextcloud", "hf-buckets"),

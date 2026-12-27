@@ -360,7 +360,7 @@ class MountCore:
                 prefix = "/" + "/".join(parts)
                 if not is_dir(await self.stat(prefix)):
                     raise enotdir(path)
-                prefix = await self._client_identity(prefix)
+                prefix = self._client_identity(prefix)
                 if part == "..":
                     prefix = posixpath.dirname(prefix)
                 parts = prefix[1:].split("/") if prefix != "/" else []
@@ -378,41 +378,13 @@ class MountCore:
         name = await self.client_path(path)
         if await self._row_or_none(name) is None:
             return name.rstrip("/") or "/"
-        return await self._client_identity(name)
+        return self._client_identity(name)
 
-    async def _client_identity(self, path: str) -> str:
-        async def identify() -> str:
-            resolved = self.identity(path)
-            if not under_path(resolved, self._root):
-                raise enoent(path)
-            reader = reader_of(self._files)
-            owner = reader.owner(resolved)
-            if owner is not None and "realpath" in owner.calls:
-                try:
-                    targets, _ = await self._files.dispatch(
-                        "realpath", PathSpec.from_str_path(resolved)
-                    )
-                except FileNotFoundError:
-                    if reader.owed(resolved):
-                        return resolved[len(self._root) :] or "/"
-                    raise
-                if not targets or not isinstance(targets[0], PathSpec):
-                    raise enoent(path)
-                landing = targets[0].virtual.rstrip("/") or "/"
-                if landing != resolved:
-                    target_owner = reader.owner(landing)
-                    if (
-                        not under_path(landing, self._root)
-                        or target_owner is None
-                        or target_owner.prefix != owner.prefix
-                        or reader.follow(landing) != landing
-                    ):
-                        raise enoent(path)
-                    await self._files.stat(landing)
-                    resolved = landing
-            return resolved[len(self._root) :] or "/"
-
-        return await self._op(identify())
+    def _client_identity(self, path: str) -> str:
+        resolved = self.identity(path)
+        if not under_path(resolved, self._root):
+            raise enoent(path)
+        return resolved[len(self._root) :] or "/"
 
     def attrs(self, s: FileStat, size: int | None = None) -> MountAttrs:
         """The POSIX attrs for one stat row, the way a guest's stat reads

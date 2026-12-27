@@ -34,7 +34,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import type { FileEntryWithStats, SFTPWrapper } from 'ssh2'
 import {
   buildVfs as buildRegistryVfs,
   CLI,
@@ -53,7 +52,6 @@ import {
   Runtime,
   S3VFS,
   ScriptSource,
-  SSHVFS,
   snakeToCamel,
   Workspace,
   type WorkspaceConfig,
@@ -104,16 +102,7 @@ const HELPER = process.env.INTEG_RUNTIME_HELPER === '1'
 // The stores a mount has to itself, each under a name its run makes up. An
 // S3 mount needs its own prefix (`scoped`). A machine's files are shared
 // by all cases. Mirrors run.py OWN_STORES.
-const OWN_STORES = new Set([
-  'ram',
-  'shortcuts',
-  'indexed',
-  'sizeless',
-  'disk',
-  'ssh',
-  'redis',
-  'gdrive',
-])
+const OWN_STORES = new Set(['ram', 'shortcuts', 'indexed', 'sizeless', 'disk', 'redis', 'gdrive'])
 
 // The clock a stuck step is timed on, whatever clock the step itself runs on.
 const startWatch = setTimeout
@@ -1247,28 +1236,6 @@ async function buildVfs(spec: MountSpecJson, runId: string): Promise<VFS> {
   if (spec.vfs === 'disk') {
     return new DiskVFS({ root: mkdtempSync(join(tmpdir(), `mirage-integ-runtime-ts-${runId}-`)) })
   }
-  if (spec.vfs === 'ssh') {
-    // The ssh runtime's box: a fresh directory per mount, made before the
-    // mount is, since a root that does not exist serves nothing.
-    const root = `/tmp/mirage-integ-runtime-ts-${runId}`
-    const username = process.env.MIRAGE_INTEG_SSH_USERNAME
-    const identityFile = process.env.MIRAGE_INTEG_SSH_KEY
-    const vfs = new SSHVFS({
-      host: process.env.MIRAGE_INTEG_SSH_HOST ?? '',
-      port: 2222,
-      ...(username === undefined ? {} : { username }),
-      ...(identityFile === undefined ? {} : { identityFile }),
-      root,
-    })
-    const sftp = await vfs.client.sftp()
-    await new Promise<void>((resolve, reject) => {
-      sftp.mkdir(root, (err) => {
-        if (err) reject(err)
-        else resolve()
-      })
-    })
-    return vfs
-  }
   if (spec.vfs === 'redis') {
     return new RedisVFS({
       url: process.env.REDIS_URL ?? '',
@@ -2025,7 +1992,6 @@ async function runHostProgram(
 const BACKEND_REQUIRES: Record<string, string[]> = {
   ram: [],
   disk: [],
-  ssh: ['env:MIRAGE_INTEG_SSH_HOST'],
   redis: ['env:REDIS_URL'],
   s3: ['s3'],
   gdrive: ['env:GWS_URL'],
@@ -2399,43 +2365,10 @@ function backendKeys(backend: string | undefined, runtime: string | undefined): 
   return runtime === undefined ? names : [...names, ...names.map((name) => `${runtime}@${name}`)]
 }
 
-// Remove the directory each disk and ssh backend mount was given; an ssh root
-// goes over the mount's own connection, so this runs before the close.
-async function removeRoots(ws: Workspace): Promise<void> {
-  for (const entry of ws.mounts()) {
-    const vfs = entry.vfs
+// Remove the directory each disk backend mount was given.
+function removeRoots(ws: Workspace): void {
+  for (const { vfs } of ws.mounts())
     if (vfs instanceof DiskVFS) rmSync(vfs.root, { recursive: true })
-    else if (vfs instanceof SSHVFS)
-      await removeRemote(await vfs.client.sftp(), vfs.config.root ?? '/')
-  }
-}
-
-async function removeRemote(sftp: SFTPWrapper, dir: string): Promise<void> {
-  const entries = await new Promise<FileEntryWithStats[]>((resolveFn, rejectFn) => {
-    sftp.readdir(dir, (err, list) => {
-      if (err) rejectFn(err)
-      else resolveFn(list)
-    })
-  })
-  for (const entry of entries) {
-    const path = `${dir}/${entry.filename}`
-    if (entry.attrs.isDirectory()) {
-      await removeRemote(sftp, path)
-      continue
-    }
-    await new Promise<void>((resolveFn, rejectFn) => {
-      sftp.unlink(path, (err) => {
-        if (err) rejectFn(err)
-        else resolveFn()
-      })
-    })
-  }
-  await new Promise<void>((resolveFn, rejectFn) => {
-    sftp.rmdir(dir, (err) => {
-      if (err) rejectFn(err)
-      else resolveFn()
-    })
-  })
 }
 
 /** Runs the case's steps in order and says where one differs from what it expects. */
@@ -2498,7 +2431,7 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
       await handles.close()
     } finally {
       try {
-        await removeRoots(ws)
+        removeRoots(ws)
       } finally {
         await ws.close()
       }

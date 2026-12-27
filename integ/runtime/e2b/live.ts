@@ -14,8 +14,8 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { Workspace, SSHVFS, SSHMachine } from '@struktoai/mirage-node'
-import { Limit, MountMode, RAMVFS } from '@struktoai/mirage-core'
+import { Workspace, SSHMachine } from '@struktoai/mirage-node'
+import { Limit, MachineVFS, MountMode, RAMVFS } from '@struktoai/mirage-core'
 import { E2BMachine } from '@struktoai/mirage-core/machine/e2b/handle'
 import type { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { exerciseCancellation, runLine } from '../../fixtures/runtime/e2b_cancel.ts'
@@ -91,7 +91,7 @@ try {
   }
   await exercise(ssh, 'typescript_ssh')
   const ws = new Workspace(
-    { '/home/user/work': new SSHVFS({ ...sshConfig, root: '/home/user/work' }) },
+    { '/home/user/work': new MachineVFS({ machines: ['ssh'], root: '/home/user/work' }) },
     {
       mode: MountMode.EXEC,
       machines: { ssh: capturing(ssh, 'python3') },
@@ -111,7 +111,7 @@ try {
     assert.equal(result.exitCode, 0, result.stderrText)
     result = await ws.shell('cat /home/user/work/ts-output.txt')
     assert.equal(result.stdoutText, 'from typescript ssh')
-    console.log(JSON.stringify({ check: 'typescript_router_shared_sftp_cache_invalidation' }))
+    console.log(JSON.stringify({ check: 'typescript_router_shared_machine_files' }))
   } finally {
     await ws.close()
   }

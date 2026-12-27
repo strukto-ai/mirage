@@ -19,7 +19,7 @@ from pathlib import Path
 import asyncssh
 import pytest
 
-from mirage import MountMode, Workspace
+from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
@@ -30,7 +30,6 @@ from mirage.machine.ssh import SSHMachine
 from mirage.runtime.binding import answer_of
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import PathSpec
-from mirage.vfs.ssh import SSHVFS, SSHConfig
 from tests.fixtures.machine import machine_runtime, on
 
 
@@ -684,7 +683,7 @@ async def test_a_session_restriction_refuses_a_line_with_no_mount_type(
     monkeypatch.setattr(asyncssh, "connect", _fake_connect)
     runtime = FakeSSHMachine(config={"host": "box"})
     ws = Workspace(
-        {"/data": SSHVFS(SSHConfig(host="box"))},
+        {"/data": RAMVFS()},
         mode=MountMode.EXEC,
         profiles={"agent": profile},
         **on(runtime),

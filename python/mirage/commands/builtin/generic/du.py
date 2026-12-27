@@ -720,9 +720,9 @@ async def du_has_content(
     except Exception as exc:
         # This runs only after stat already failed, to tell an implicit
         # directory from an absent path. Backends raise their own error
-        # types here (Graph 404, SFTP no-such-file), and every one of
-        # them means the same thing: nothing to measure. Surfacing it
-        # would replace GNU's "cannot access" line with a driver error.
+        # types here (a Graph 404), and every one of them means the same
+        # thing: nothing to measure. Surfacing it would replace GNU's
+        # "cannot access" line with a driver error.
         logger.debug("du: content probe failed for %s: %r", path.virtual, exc)
         return False
 

@@ -244,7 +244,7 @@ export function loadTargets(root: string): Map<string, Target> {
  *
  * An empty list means the host needs nothing because its adapter starts an
  * in-process fake (or the backend needs no service). The two hosts differ per
- * service (python starts s3 and ssh itself where typescript reads an
+ * service (python starts s3 itself where typescript reads an
  * endpoint; typescript needs nothing for quickjs where python reads
  * MIRAGE_QUICKJS_HOME), so each host's list is spelled out in targets.json
  * rather than inferred.

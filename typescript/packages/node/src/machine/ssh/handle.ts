@@ -90,15 +90,14 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
       this.config.username,
       this.config.identityFile,
       this.config.timeout ?? 30,
-      undefined,
-      undefined,
       this.config.privateKey,
       this.config.knownHosts,
     )
     await new Promise<void>((resolveFn, rejectFn) => {
       client.on('ready', () => {
-        // A mount_type's SFTP rides this connection, which stalls on
-        // Nagle as the SSH client's did (core/ssh/client.ts).
+        // A mount_type's SFTP rides this connection: requests and replies in
+        // small packets, which node's default Nagle holds back until Linux's
+        // 40 ms delayed ACK. ssh2 never turns Nagle off; asyncssh does.
         client.setNoDelay(true)
         resolveFn()
       })

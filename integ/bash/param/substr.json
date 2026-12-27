@@ -14,7 +14,6 @@
     "dropbox-root",
     "onedrive",
     "sharepoint",
-    "ssh",
     "nextcloud",
     "tidb-filesystem",
     "box",

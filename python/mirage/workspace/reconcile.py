@@ -227,9 +227,9 @@ class Reconciler:
         verified, so the copy is dropped and the caller re-reads.
 
         ``supports_snapshot`` deliberately does not appear here: it is
-        no proxy for "the stat carries no content token", since box,
-        dropbox and ssh all stamp a fingerprint without setting the
-        flag. The backends that really cannot be checked are answered by
+        no proxy for "the stat carries no content token", since box and
+        dropbox stamp a fingerprint without setting the flag. The
+        backends that really cannot be checked are answered by
         ``_probe``'s own UNKNOWN arm, one stat later.
 
         Args:

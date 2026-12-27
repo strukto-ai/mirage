@@ -41,8 +41,6 @@ describe('parseEntries', () => {
         kind: 'd',
         mode: 0o755,
         size: 4096,
-        mtime: 1700000000,
-        atime: 1700000001,
         mtimeMs: 1700000000500,
         atimeMs: 1700000001000,
         uid: 0,
@@ -55,8 +53,6 @@ describe('parseEntries', () => {
         kind: 'f',
         mode: 0o644,
         size: 3,
-        mtime: 1,
-        atime: 2,
         mtimeMs: 1000,
         atimeMs: 2000,
         uid: 1000,
@@ -79,16 +75,11 @@ describe('parseEntries', () => {
     expect(entries?.map((r) => [r.mtimeMs, r.atimeMs])).toEqual([[want, want]])
   })
 
-  // The whole seconds stay those SFTP reports, never rounded across a second
-  // as the milliseconds are.
-  it("keeps SFTP's whole seconds", () => {
-    const entries = parseEntries(ENC.encode('f 644 0 1700000000.9996 1700000000.9996 0 0 1 0 x\0'))
-    expect(entries?.map((r) => [r.mtime, r.mtimeMs])).toEqual([[1700000000, 1700000001000]])
-  })
-
   it('refuses a cut record', () => {
     expect(parseEntries(ENC.encode('f 644 3 1 2 0 0 1 0 x'))).toBeNull()
     expect(parseEntries(ENC.encode('f 64z 3 1 2 0 0 1 0 x\0'))).toBeNull()
     expect(parseEntries(ENC.encode('f 644 3 1 2 root root 1 0 x\0'))).toBeNull()
+    expect(parseEntries(ENC.encode('f 644 3 soon 2 0 0 1 0 x\0'))).toBeNull()
+    expect(parseEntries(ENC.encode('f 644 3 1.x 2 0 0 1 0 x\0'))).toBeNull()
   })
 })

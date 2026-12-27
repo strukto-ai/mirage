@@ -42,8 +42,6 @@ def test_parse_entries_reads_each_record():
             "d",
             0o755,
             4096,
-            1700000000,
-            1700000001,
             1700000000500,
             1700000001000,
             0,
@@ -52,7 +50,7 @@ def test_parse_entries_reads_each_record():
             8,
             "",
         ),
-        PosixEntry("f", 0o644, 3, 1, 2, 1000, 2000, 1000, 50, 1, 8, "x y"),
+        PosixEntry("f", 0o644, 3, 1000, 2000, 1000, 50, 1, 8, "x y"),
     ]
 
 
@@ -72,20 +70,9 @@ def test_parse_entries_keeps_the_time_to_the_millisecond(stamp, want):
     assert (entries[0].mtime_ms, entries[0].atime_ms) == (want, want)
 
 
-# The whole seconds stay those SFTP reports, never rounded across a second
-# as the milliseconds are.
-def test_parse_entries_keeps_sftp_s_whole_seconds():
-    entries = parse_entries(
-        b"f 644 0 1700000000.9996 1700000000.9996 0 0 1 0 x\0"
-    )
-    assert entries is not None
-    assert (entries[0].mtime, entries[0].mtime_ms) == (
-        1700000000,
-        1700000001000,
-    )
-
-
 def test_parse_entries_refuses_a_cut_record():
     assert parse_entries(b"f 644 3 1 2 0 0 1 0 x") is None
     assert parse_entries(b"f 64z 3 1 2 0 0 1 0 x\0") is None
     assert parse_entries(b"f 644 3 1 2 root root 1 0 x\0") is None
+    assert parse_entries(b"f 644 3 soon 2 0 0 1 0 x\0") is None
+    assert parse_entries(b"f 644 3 1.x 2 0 0 1 0 x\0") is None

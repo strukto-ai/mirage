@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree -C -n --nolinks --charset=ascii -L 1 /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -22,8 +21,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree --filesfirst -L 1 /data/ez_tr; tree --dirsfirst --filesfirst -L 1 /data/ez_tr; tree --filesfirst --dirsfirst -L 1 /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -38,8 +36,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree -P 'a|f' /data/ez_tr; tree -I 'a|d' /data/ez_tr; tree -P 'b' /data/ez_tr; tree --ignore-case -P 'b' /data/ez_tr; tree --ignore-case -I 'A' -L 1 /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -54,8 +51,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree --matchdirs -P d /data/ez_tr; tree --matchdirs -P sub /data/ez_tr; tree --matchdirs -P 'd/sub' /data/ez_tr; tree --matchdirs -P '*/sub' /data/ez_tr; tree --matchdirs -P 'd/' /data/ez_tr; tree --matchdirs -P D --ignore-case /data/ez_tr; tree --matchdirs --prune -P e /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -70,8 +66,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; truncate -s 999 /data/ez_tr/e/f; truncate -s 1500 /data/ez_tr/a; truncate -s 12345 /data/ez_tr/B; tree --si --noreport -L 1 /data/ez_tr/e; tree -s --si --noreport /data/ez_tr/a /data/ez_tr/B; tree --si --du --noreport -L 1 /data/ez_tr/e; rm -r /data/ez_tr",
       "expect": {
@@ -86,8 +81,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree -o /data/ez_tr/out -L 1 /data/ez_tr; echo rc=$?; cat /data/ez_tr/out; rm /data/ez_tr/out; tree -o /nosuch/x /data/ez_tr; echo rc=$?; tree -o /data/ez_tr/d /data/ez_tr; echo rc=$?; tree -o; echo rc=$?; tree --timefmt; echo rc=$?; tree -L; echo rc=$?; tree --sort; echo rc=$?; rm -r /data/ez_tr",
       "expect": {
@@ -102,8 +96,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; ln -s d /data/ez_tr/dl; ln -s nosuch /data/ez_tr/dang; ln -s a /data/ez_tr/fl; ln -s .. /data/ez_tr/d/up; ln -s /data/ez_tr/e /data/ez_tr/abs; tree -l /data/ez_tr; tree -l -L 1 /data/ez_tr; tree -l -d /data/ez_tr; tree -l --noreport /data/ez_tr/dl; tree -l -x --noreport /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -118,8 +111,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; tree -A /data/ez_tr; tree -A -i -L 1 /data/ez_tr; rm -r /data/ez_tr",
       "expect": {
@@ -176,8 +168,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_tr/d/sub /data/ez_tr/e; printf x > /data/ez_tr/a; printf yy > /data/ez_tr/B; printf z > /data/ez_tr/d/c; printf q > /data/ez_tr/d/sub/q; printf f > /data/ez_tr/e/f; LC_ALL=C.UTF-8 tree --charset=ascii --noreport -L 1 /data/ez_tr; LC_ALL=C tree --charset=UTF-8 --noreport -L 1 /data/ez_tr; LC_ALL=C tree --charset=utf8 --noreport -L 1 /data/ez_tr/e; tree --charset=nonsense --noreport -L 1 /data/ez_tr/e; LC_ALL=C tree -A --charset=utf-8 --noreport -L 1 /data/ez_tr/e; rm -r /data/ez_tr",
       "expect": {
@@ -205,8 +196,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_trh/e; printf x > /data/ez_trh/a; printf yy > /data/ez_trh/B; printf f > /data/ez_trh/e/f; truncate -s 1023 /data/ez_trh/e/f; truncate -s 1500 /data/ez_trh/a; truncate -s 12345 /data/ez_trh/B; tree -h --noreport -L 1 /data/ez_trh/e; tree -s -h --noreport /data/ez_trh/a /data/ez_trh/B; tree -h --du --noreport -L 1 /data/ez_trh/e; tree -J --si -L 1 /data/ez_trh/e; rm -r /data/ez_trh",
       "expect": {
@@ -221,8 +211,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "tree -ap -L 1 / | grep hist; tree -aF -L 1 / | grep hist; tree -ad -L 1 / | grep -c hist; tree -pD -L 1 / > /dev/null; echo $?",
       "expect": {

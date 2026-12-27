@@ -24,8 +24,6 @@ ENTRY = PosixEntry(
     "f",
     0o644,
     12,
-    1700000000,
-    1700000000,
     WRITTEN_MS,
     WRITTEN_MS,
     1000,

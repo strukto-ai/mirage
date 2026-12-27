@@ -77,8 +77,8 @@ describe('node VFS registry', () => {
   // `build_vfs` does -- never the value it refused.
   it('refuses a wrong-typed config for every backend, naming field and code', async () => {
     await expect(buildVfs('s3', { bucket: 123 })).rejects.toThrow(/^s3: bucket: invalid_type$/)
-    await expect(buildVfs('ssh', { host: 'h', port: '22' })).rejects.toThrow(
-      /^ssh: port: invalid_type$/,
+    await expect(buildVfs('nextcloud', { url: 'https://h/dav/', username: 7 })).rejects.toThrow(
+      /^nextcloud: username: invalid_type$/,
     )
     await expect(buildVfs('airtable', { token: [] })).rejects.toThrow(
       /^airtable: token: invalid_type$/,
@@ -144,22 +144,14 @@ describe('node VFS registry', () => {
   // The python wire spelling of every field reaches the VFS and the
   // credentials among them redact out of snapshot state.
   it('keeps every declared field through the config loader and redacts the secrets', async () => {
-    const ssh = await buildVfs('ssh', {
-      host: 'h',
+    const nextcloud = await buildVfs('nextcloud', {
+      url: 'https://h/dav/',
       username: 'u',
       password: 'pw',
-      identity_file: '~/k',
-      passphrase: 'pp',
     })
-    expect(await ssh.getState()).toMatchObject({
-      type: 'ssh',
-      config: {
-        host: 'h',
-        username: 'u',
-        password: '<REDACTED>',
-        identityFile: '~/k',
-        passphrase: '<REDACTED>',
-      },
+    expect(await nextcloud.getState()).toMatchObject({
+      type: 'nextcloud',
+      config: { url: 'https://h/dav/', username: 'u', password: '<REDACTED>' },
     })
     const notion = await buildVfs('notion', { api_key: 'k', api_version: '2025-09-03' })
     expect((await notion.getState()).config).toMatchObject({ apiVersion: '2025-09-03' })

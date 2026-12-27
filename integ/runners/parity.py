@@ -31,6 +31,7 @@ SHARED_TARGETS = [
     "disk-host-links",
     "disk-git-links",
     "disk-capacity-permissions",
+    "disk-unreadable",
     "redis",
     "ram-history",
     "ram-nested",
@@ -38,7 +39,6 @@ SHARED_TARGETS = [
     "command-service",
 ]
 S3_TARGETS = ["s3", "s3-prefix", "object-storage-prefix"]
-SSH_TARGETS = ["ssh"]
 GDRIVE_TARGETS = ["gdrive", "gdrive-folder", "gdrive-shared", "gapps", "gmail"]
 GRAPH_TARGETS = ["onedrive", "sharepoint", "sharepoint-prefix"]
 
@@ -197,8 +197,6 @@ def main() -> None:
     default_targets = list(SHARED_TARGETS + GRAPH_TARGETS)
     if os.environ.get("S3_ENDPOINT"):
         default_targets += S3_TARGETS
-    if os.environ.get("SSH_HOST"):
-        default_targets += SSH_TARGETS
     if os.environ.get("GWS_URL"):
         default_targets += GDRIVE_TARGETS
     parser = argparse.ArgumentParser()

@@ -133,7 +133,6 @@ OWN_STORES = frozenset(
         "indexed",
         "sizeless",
         "disk",
-        "ssh",
         "redis",
         "gdrive",
     }
@@ -142,7 +141,6 @@ OWN_STORES = frozenset(
 BACKEND_REQUIRES: dict[str, list[str]] = {
     "ram": [],
     "disk": [],
-    "ssh": ["env:MIRAGE_INTEG_SSH_HOST"],
     "redis": ["env:REDIS_URL"],
     "s3": ["s3"],
     "gdrive": ["env:GWS_URL"],
@@ -1221,23 +1219,6 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
         return DiskVFS(
             tempfile.mkdtemp(prefix=f"mirage-integ-runtime-{run_id}-")
         )
-    if kind == "ssh":
-        from mirage.vfs.ssh import SSHVFS, SSHConfig
-
-        # The ssh runtime's box: a fresh directory per mount, made before
-        # the mount is, since a root that does not exist serves nothing.
-        vfs = SSHVFS(
-            SSHConfig(
-                host=os.environ["MIRAGE_INTEG_SSH_HOST"],
-                port=2222,
-                username=os.environ.get("MIRAGE_INTEG_SSH_USERNAME"),
-                identity_file=os.environ.get("MIRAGE_INTEG_SSH_KEY"),
-                root=f"/tmp/mirage-integ-runtime-{run_id}",
-            )
-        )
-        sftp = await vfs.client.sftp()
-        await sftp.mkdir(vfs.config.root)
-        return vfs
     if kind == "redis":
         from mirage.vfs.redis import RedisVFS
 
@@ -2327,19 +2308,15 @@ def _backend_keys(backend: str | None, runtime: str | None) -> list[str]:
 
 
 async def _remove_roots(ws: Workspace) -> None:
-    """Remove the directory each disk and ssh backend mount was given.
+    """Remove the directory each disk backend mount was given.
 
     Args:
-        ws (Workspace): the case's workspace, still open, since an ssh
-            root goes over the mount's own connection.
+        ws (Workspace): the case's workspace.
     """
     for entry in ws.mounts():
         vfs = entry.vfs
         if vfs.name == "disk":
             await asyncio.to_thread(shutil.rmtree, vfs.root)
-        elif vfs.name == "ssh":
-            sftp = await vfs.client.sftp()
-            await sftp.rmtree(vfs.config.root)
 
 
 def _exit_status(exc: SystemExit) -> int:

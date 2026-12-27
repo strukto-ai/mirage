@@ -387,9 +387,6 @@ importers:
       mongodb:
         specifier: ^7.8.0
         version: 7.10.0(socks@2.8.10)
-      ssh2:
-        specifier: ^1.16.0
-        version: 1.17.0
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.4
@@ -406,9 +403,6 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.17
-      '@types/ssh2':
-        specifier: ^1.15.0
-        version: 1.15.5
       c8:
         specifier: ^12.0.0
         version: 12.0.0

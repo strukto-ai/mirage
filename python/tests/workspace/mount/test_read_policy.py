@@ -42,8 +42,6 @@ from mirage.vfs.registry import REGISTRY, build_vfs, known_vfs_names
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.vfs.scaleway.scaleway import ScalewayVFS
 from mirage.vfs.seaweedfs.seaweedfs import SeaweedFSVFS
-from mirage.vfs.ssh.config import SSHConfig
-from mirage.vfs.ssh.ssh import SSHVFS
 from mirage.vfs.supabase.supabase import SupabaseVFS
 from mirage.vfs.tencent.tencent import TencentVFS
 from mirage.vfs.wasabi.wasabi import WasabiVFS
@@ -266,18 +264,6 @@ def test_fresh_is_refused_on_a_backend_that_caches_but_stamps_nothing():
     assert vfs.caches_reads is True
     with pytest.raises(ValueError) as exc:
         check_read_capability("/nc/", vfs, FRESH)
-    assert "comparable content token" in str(exc.value)
-
-
-def test_fresh_is_refused_on_ssh_rather_than_warned():
-    # #1101 Q8 recommended warn-and-serve on the grounds that ssh's mtime
-    # is forgeable but usable. It is worse than that: ssh stamps no read
-    # fingerprint at all, so a cached entry holds no token to compare
-    # against an mtime stat token and fresh would refetch on every read.
-    vfs = SSHVFS(SSHConfig(host="h", username="u"))
-    assert vfs.caches_reads is True
-    with pytest.raises(ValueError) as exc:
-        check_read_capability("/r/", vfs, FRESH)
     assert "comparable content token" in str(exc.value)
 
 

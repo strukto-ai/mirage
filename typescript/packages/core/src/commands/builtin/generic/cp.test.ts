@@ -879,9 +879,8 @@ describe('per-entry policy still materializes directories', () => {
     'copies entry by entry when the dirCopy is declined (%o)',
     async (refuse) => {
       // The dispatcher may turn a one-call tree copy down (a link below the
-      // destination), and a backend may be unable to make it in one call (an
-      // SSH server that runs no commands); the copy then goes per entry,
-      // directories included.
+      // destination), and a backend may be unable to make it in one call; the
+      // copy then goes per entry, directories included.
       const files = new Map([['/t/f.txt', new Uint8Array([70])]])
       const dirs = new Set(['/t', '/t/empt'])
       const { stat, copy, find, mkdir } = typedBackend(files, dirs)

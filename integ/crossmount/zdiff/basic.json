@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "printf 'a\\n' | gzip > /data/xm_ez_zdiff.gz; printf 'a\\n' | gzip > /data2/xm_ez_zdiff.gz; zdiff /data/xm_ez_zdiff.gz /data2/xm_ez_zdiff.gz; rm /data/xm_ez_zdiff.gz /data2/xm_ez_zdiff.gz",
       "expect": {

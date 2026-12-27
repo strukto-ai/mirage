@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "printf 'a\\n' > /data/xm_ez_xz; printf 'b\\n' > /data2/xm_ez_xz; xz /data/xm_ez_xz /data2/xm_ez_xz; xz -dc /data/xm_ez_xz.xz /data2/xm_ez_xz.xz; rm /data/xm_ez_xz.xz /data2/xm_ez_xz.xz",
       "expect": {

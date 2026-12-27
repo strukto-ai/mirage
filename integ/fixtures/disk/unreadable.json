@@ -1,0 +1,11 @@
+{
+  "files": {
+    "root/rfu/a/f": "x\n",
+    "root/rfu/unlistable/s": "y\n"
+  },
+  "directories": [],
+  "symlinks": {},
+  "modes": {
+    "root/rfu/unlistable": 0
+  }
+}

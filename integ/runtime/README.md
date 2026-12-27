@@ -104,12 +104,11 @@ because the runners run one case at a time. No CLI reaches a process's own
 - `parallel` holds steps that run at once, each on a session of its own;
   each is checked against its own `expect` once all have ended. A branch
   cannot check the op log, which holds every branch's ops.
-- `backends` repeats a case over `ram`, `disk`, `ssh`, `s3`, `gdrive` and `redis`.
+- `backends` repeats a case over `ram`, `disk`, `s3`, `gdrive` and `redis`.
   Each Drive mount gets its own run on the Google Workspace fake at `GWS_URL`.
-  The other mounts get their own key space or directory. `ssh` mounts a fresh
-  directory on the ssh runtime's box over SFTP. `<backend>+cache` serves
-  repeat reads from the workspace file cache, as `s3` does already; its
-  `expect_on` takes the backend's entry, then its own.
+  The other mounts get their own key space or directory. `<backend>+cache`
+  serves repeat reads from the workspace file cache, as `s3` does already;
+  its `expect_on` takes the backend's entry, then its own.
 - A runtime the hosted runners cannot give every job (e2b, smolvm,
   microsandbox, apple_container, kubernetes, sandlock) is skipped when its requirement is unmet, even
   under `INTEG_RUNTIME_STRICT=1`.
@@ -143,7 +142,7 @@ separated); CI's `integ-sandboxes` job runs `sandbox` with
 | `REDIS_URL`                                  | `redis` variants and `backend/redis.json`           |
 | `MIRAGE_INTEG_DOCKER_CONTAINER`              | docker                                              |
 | `MIRAGE_INTEG_DOCKER_SECOND_CONTAINER`       | `sandbox/captures.json`: a pid two machines share   |
-| `MIRAGE_INTEG_SSH_HOST`, `_USERNAME`, `_KEY` | ssh, and the `ssh` variants                         |
+| `MIRAGE_INTEG_SSH_HOST`, `_USERNAME`, `_KEY` | ssh                                                 |
 | `MIRAGE_INTEG_E2B_SANDBOX`                   | e2b                                                 |
 | `MIRAGE_INTEG_BOX_MOUNTS`                    | `sandbox/mounts.json`: sshfs, FUSE, `/boxdata`      |
 | `MIRAGE_INTEG_SMOLVM_MACHINE`                | smolvm                                              |

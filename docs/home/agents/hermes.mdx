@@ -298,7 +298,7 @@ These work once the YAML holds the key:
 | --- | --- |
 | An S3 or S3-compatible mount or `store:` group | a key pair, and no `aws_profile` |
 | An `e2b`, `daytona` or `boxd` machine | `api_key` |
-| An `ssh` mount or machine | `private_key` and `ssh_config: false`, and no `identity_file` |
+| An `ssh` machine | `private_key` and `ssh_config: false`, and no `identity_file` |
 | A `kubernetes` machine | `server` and a static `token`, such as a ServiceAccount's, and no `context` |
 | A `gridfs` URI using `MONGODB-AWS` | an access key in the URI |
 | A policy program's `env` | `${NAME}`, not a key pointer |

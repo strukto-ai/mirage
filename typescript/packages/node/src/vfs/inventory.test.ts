@@ -23,7 +23,6 @@ import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
 import { DiskVFS } from './disk/disk.ts'
 import { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
 import { HfBucketsVFS } from './hf_buckets/hf_buckets.ts'
-import { SSHVFS } from './ssh/ssh.ts'
 
 // Every backend's op surface as the dispatcher sees it, pinned when the op tables
 // became VFS methods. A diff here is a lost or gained op unless the change is
@@ -109,25 +108,6 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
   ],
   ['notion', NotionVFS, ['read', 'readdir', 'stat']],
   ['slack', SlackVFS, ['read', 'readdir', 'stat']],
-  [
-    'ssh',
-    SSHVFS,
-    [
-      'append',
-      'create',
-      'mkdir',
-      'pwrite',
-      'read',
-      'readdir',
-      'rename',
-      'rmdir',
-      'setattr',
-      'stat',
-      'truncate',
-      'unlink',
-      'write',
-    ],
-  ],
   [
     'tidb_filesystem',
     TiDBFilesystemVFS,

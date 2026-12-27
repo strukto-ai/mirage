@@ -86,14 +86,7 @@ const SEEDS = LONG_RUN ? Number(process.env.SIM_SEEDS) : 4
 const REPEATED = LONG_RUN ? SEEDS : 1
 
 /** Any other kind is simulated, so one missing here fails with the wait it made. */
-const REAL_STORES: ReadonlySet<string> = new Set([
-  'disk',
-  'gdrive',
-  'machine',
-  'redis',
-  's3',
-  'ssh',
-])
+const REAL_STORES: ReadonlySet<string> = new Set(['disk', 'gdrive', 'machine', 'redis', 's3'])
 
 const NOT_SIMULATED: ReadonlyMap<string, string> = new Map([
   ...[

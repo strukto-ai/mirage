@@ -113,7 +113,6 @@
     "sharepoint": [],
     "slack": [],
     "sql": [],
-    "ssh": [],
     "supabase": [
       "put",
       "copy",
@@ -337,7 +336,6 @@
       "sharepoint": {},
       "slack": {},
       "sql": {},
-      "ssh": {},
       "supabase": {
         "put": [
           "absent",

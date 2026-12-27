@@ -40,8 +40,8 @@ from mirage.types import (
 )
 from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
+from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.ssh import SSHVFS, SSHConfig
 from mirage.view.types import SessionAccess
 from mirage.workspace.mount import MountCommandUnsupported, MountRegistry
 from mirage.workspace.mount.errors import (
@@ -613,8 +613,8 @@ def test_selected_flat_writer_uses_its_own_text_operand_grammar():
 def _remote_registry_with_cache():
     reg = MountRegistry()
     reg.mount(
-        "/ssh/",
-        SSHVFS(SSHConfig(host="example", root="/srv")),
+        "/cloud/",
+        NextcloudVFS(NextcloudConfig(url="https://cloud.example")),
         MountMode.WRITE,
     )
     cache = RAMFileCacheStore()
@@ -628,29 +628,29 @@ async def test_resolve_mount_keeps_cached_read_on_real_mount():
     # limits and custom handlers) instead of being redirected to the cache
     # mount; its reads are served warm at the dispatcher.
     reg, cache = _remote_registry_with_cache()
-    await cache.set("/ssh/a.txt", b"hi")
+    await cache.set("/cloud/a.txt", b"hi")
     scope = PathSpec(
-        vfs_path="ssh/a.txt",
-        virtual="/ssh/a.txt",
-        directory="/ssh",
+        vfs_path="cloud/a.txt",
+        virtual="/cloud/a.txt",
+        directory="/cloud",
         resolved=True,
     )
-    mount = await reg.resolve_mount("cat", [scope], "/ssh")
-    assert mount.prefix == "/ssh/"
+    mount = await reg.resolve_mount("cat", [scope], "/cloud")
+    assert mount.prefix == "/cloud/"
 
 
 @pytest.mark.asyncio
 async def test_resolve_mount_keeps_cached_write_on_remote():
     reg, cache = _remote_registry_with_cache()
-    await cache.set("/ssh/a.txt", b"hi")
+    await cache.set("/cloud/a.txt", b"hi")
     scope = PathSpec(
-        vfs_path="ssh/a.txt",
-        virtual="/ssh/a.txt",
-        directory="/ssh",
+        vfs_path="cloud/a.txt",
+        virtual="/cloud/a.txt",
+        directory="/cloud",
         resolved=True,
     )
-    mount = await reg.resolve_mount("rm", [scope], "/ssh")
-    assert mount.prefix == "/ssh/"
+    mount = await reg.resolve_mount("rm", [scope], "/cloud")
+    assert mount.prefix == "/cloud/"
 
 
 class _LimitedVFS(VFS):

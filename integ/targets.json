@@ -191,12 +191,6 @@
         "SLACK_URL"
       ]
     },
-    "ssh": {
-      "python": [],
-      "typescript": [
-        "SSH_HOST"
-      ]
-    },
     "hubspot": {
       "python": [],
       "typescript": []
@@ -1357,51 +1351,6 @@
           "fixture": "search/v1"
         }
       ]
-    },
-    {
-      "id": "ssh",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "ssh",
-      "mounts": [
-        {
-          "path": "/data",
-          "vfs": "ssh",
-          "backend": "ssh",
-          "root": "data",
-          "fixture": "files/v1"
-        },
-        {
-          "path": "/data2",
-          "vfs": "ssh",
-          "backend": "ssh",
-          "root": "xm2"
-        },
-        {
-          "path": "/res",
-          "vfs": "ssh",
-          "backend": "ssh",
-          "root": "res",
-          "fixture": "columnar/v1"
-        },
-        {
-          "path": "/links",
-          "vfs": "ssh",
-          "backend": "ssh",
-          "root": "links"
-        }
-      ],
-      "sessions": {
-        "veiled": {
-          "paths": {
-            "hide": [
-              "/data/qsubh/sec"
-            ]
-          }
-        }
-      }
     },
     {
       "id": "nextcloud",
@@ -4281,6 +4230,22 @@
           "backend": "tmpdir",
           "host_fixture": "disk/capacity",
           "config": { "capacity": 4 }
+        }
+      ]
+    },
+    {
+      "id": "disk-unreadable",
+      "non_root": true,
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "mounts": [
+        {
+          "path": "/data",
+          "vfs": "disk",
+          "backend": "tmpdir",
+          "host_fixture": "disk/unreadable"
         }
       ]
     },

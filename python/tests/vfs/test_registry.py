@@ -301,10 +301,10 @@ def test_a_refused_config_value_is_not_in_the_error():
     back to a caller whose only way to name it was a pointer."""
     secret = "sk-live-notanumber"
     with pytest.raises(ValueError) as caught:
-        build_vfs("ssh", {"host": "example.com", "port": secret})
+        build_vfs("gridfs", {"uri": "u", "database": "d", "timeout": secret})
     message = str(caught.value)
     assert secret not in message
-    assert "port" in message
+    assert "timeout" in message
     # The chain would carry the value into any logged traceback.
     assert caught.value.__cause__ is None
 
