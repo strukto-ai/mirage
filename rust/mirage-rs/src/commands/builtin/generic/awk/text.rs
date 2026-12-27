@@ -122,7 +122,6 @@ pub(super) fn compile_ere(pattern: &[u8]) -> Result<Posix, Vec<u8>> {
         ignore_case: false,
         utf8: false,
         multiline: false,
-        word: false,
     };
     Posix::compile(pattern, &options).map_err(|error| {
         [

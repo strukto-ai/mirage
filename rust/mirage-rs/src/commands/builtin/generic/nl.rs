@@ -158,7 +158,6 @@ fn compile(pattern: &[u8], utf8: bool) -> Result<Posix, &'static str> {
         ignore_case: false,
         utf8,
         multiline: false,
-        word: false,
     };
     Posix::compile(pattern, &options)
 }

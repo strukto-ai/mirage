@@ -2,7 +2,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from operator import itemgetter
 
 from dulwich.objects import Blob
 from dulwich.repo import BaseRepo
@@ -106,10 +105,10 @@ class GrepFlags:
     """A compiled search and its presentation, independent of content source.
 
     Args:
-        patterns (tuple[PosixRegex | LineRegex, ...]): alternative line
-            matchers, a ``LineRegex`` for each Perl pattern.
-        fragments (LineRegex | None): shared matcher for -o output.
-        whole_word (bool): require a nonempty word match.
+        patterns (tuple[PosixRegex, ...]): alternative line matchers, none
+            where ``fragments`` is all of them.
+        fragments (LineRegex | None): shared matcher for -o output, for -w
+            and for Perl patterns.
         only (bool): show each nonempty matching fragment.
         column (bool): include the byte column.
         invert (bool): select nonmatching lines.
@@ -131,9 +130,8 @@ class GrepFlags:
         ignore_case (bool): letters match in either case.
     """
 
-    patterns: tuple[PosixRegex | LineRegex, ...]
+    patterns: tuple[PosixRegex, ...]
     fragments: LineRegex | None
-    whole_word: bool
     only: bool
     column: bool
     invert: bool
@@ -181,11 +179,15 @@ def parse_flags(
     )
     count = fl.as_bool("count")
     quiet = fl.as_bool("quiet")
-    compiled: list[PosixRegex | LineRegex] = []
+    compiled: list[PosixRegex] = []
     fragments = None
     refusal = None
     needles: tuple[bytes, ...] | None = ()
-    if syntax != "perl" and only and not (listing or count or quiet):
+    if (
+        syntax == "perl"
+        or whole_word
+        or (only and not (listing or count or quiet))
+    ):
         try:
             fragments = LineRegex(
                 [byte_view(part, utf8) for part in parts],
@@ -205,9 +207,7 @@ def parse_flags(
             view = byte_view(part, utf8)
             try:
                 pattern = (
-                    LineRegex(
-                        [view], syntax, ignore_case, utf8, whole_word, git=True
-                    )
+                    LineRegex([view], syntax, ignore_case, utf8, git=True)
                     if syntax == "perl"
                     else posix_regex(
                         posix_escape(view) if syntax == "fixed" else view,
@@ -215,12 +215,12 @@ def parse_flags(
                         "posix",
                         ignore_case,
                         utf8,
-                        word=whole_word,
                     )
                 )
             except RegexError as exc:
                 raise PatternCompileError(origin, part, exc.message) from exc
-            compiled.append(pattern)
+            if isinstance(pattern, PosixRegex):
+                compiled.append(pattern)
             needles = (
                 None
                 if needles is None or pattern.needles is None
@@ -251,7 +251,6 @@ def parse_flags(
     return GrepFlags(
         tuple(compiled),
         fragments,
-        whole_word,
         only,
         fl.as_bool("column"),
         fl.as_bool("invert_match"),
@@ -285,36 +284,19 @@ async def _matches(line: str, flags: GrepFlags) -> list[Span]:
         PatternLimitError: a -P search gave up at PCRE2's match limit.
     """
     if flags.fragments:
-        return await flags.fragments.extents(line)
+        try:
+            return await flags.fragments.extents(line)
+        except SearchLimit as exc:
+            raise PatternLimitError from exc
     best: Span | None = None
-    perl: list[Span] = []
     for pattern in flags.patterns:
-        if isinstance(pattern, LineRegex):
-            try:
-                perl += await pattern.extents(line)
-            except SearchLimit as exc:
-                raise PatternLimitError from exc
-            continue
-        if flags.whole_word:
-            span = None
-            for groups in await pattern.all(line):
-                if groups[0] and groups[0][0] != groups[0][1]:
-                    span = groups[0]
-                    break
-        else:
-            hit = await pattern.search(line)
-            span = hit[0] if hit else None
+        hit = await pattern.search(line)
+        span = hit[0] if hit else None
         if span and (best is None or span[0] < best[0]):
             best = span
             if not flags.column or best[0] == 0:
                 break
-    # The leftmost of several Perl patterns' matches, then the leftmost of
-    # those past its end.
-    out = [best] if best else []
-    for span in sorted(perl, key=itemgetter(0)):
-        if not out or span[0] >= out[-1][1]:
-            out.append(span)
-    return out
+    return [best] if best else []
 
 
 def _row(
@@ -354,11 +336,9 @@ async def searched(
     budget = YieldBudget()
     count = number = last = after = offset = 0
     previous = pending = 0
-    first = flags.patterns[0] if len(flags.patterns) == 1 else None
     single = (
-        first
-        if isinstance(first, PosixRegex)
-        and not (flags.whole_word or flags.only or flags.column)
+        flags.patterns[0]
+        if len(flags.patterns) == 1 and not (flags.only or flags.column)
         else None
     )
     needle = (

@@ -151,7 +151,6 @@ fn rule(text: &[u8]) -> Result<(Rule, &[u8]), Vec<u8>> {
         ignore_case,
         utf8: false,
         multiline: false,
-        word: false,
     };
     let regex = Posix::compile(&pattern, &options)
         .map_err(|_| b"Invalid transform expression: Invalid regular expression".to_vec())?;

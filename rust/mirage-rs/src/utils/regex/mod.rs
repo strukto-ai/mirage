@@ -549,7 +549,7 @@ impl Regex {
         lookup: Lookup,
     ) -> Result<Compiled, Refused> {
         if options.syntax == Syntax::Perl && !patterns.is_empty() {
-            return Ok(Self::perl(patterns, options, lookup)?);
+            return Ok(Self::perl(patterns, options, dialect, lookup)?);
         }
         let mut selects = Vec::new();
         let mut extents = Vec::new();
@@ -628,7 +628,13 @@ impl Regex {
 
     /// grep -P's one pattern, wrapped for -w as GNU grep wraps it (so a
     /// refusal's offset counts the wrapper), and spanning the record for -x.
-    fn perl(patterns: &[Vec<u8>], options: &Options, lookup: Lookup) -> Result<Compiled, String> {
+    /// git's reads its classes as Unicode's under UTF-8 (2.50.1).
+    fn perl(
+        patterns: &[Vec<u8>],
+        options: &Options,
+        dialect: Dialect,
+        lookup: Lookup,
+    ) -> Result<Compiled, String> {
         let pattern = &patterns[0];
         if patterns.iter().any(|other| other != pattern) {
             return Err(PERL_SINGLE.to_string());
@@ -644,6 +650,7 @@ impl Regex {
         }
         let mode = pcre::Mode {
             bytes,
+            unicode: dialect == Dialect::Posix && !bytes,
             ignore_case: options.ignore_case,
             whole_line: options.line,
             one_line: options.terminator == b'\n',
@@ -803,6 +810,17 @@ impl Regex {
             }
             Matcher::Perl(pcre) => {
                 perl_extent(pcre, &mut self.exceeded, hay, begin, at, to, budget)
+            }
+        }
+    }
+
+    /// Whether what comes before a place can decide if a match starts there.
+    pub(crate) fn looks_back(&self) -> bool {
+        match &self.matcher {
+            Matcher::Posix(_) => true,
+            Matcher::Perl(perl) => {
+                let looks = perl.compiled.hir.properties().look_set();
+                !perl.compiled.exact || looks.contains_word()
             }
         }
     }
