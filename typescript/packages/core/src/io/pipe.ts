@@ -413,9 +413,11 @@ export class BytePipe {
   release(): void {
     this.leave()
     setTimeout(() => {
-      void runFirst().then(() => {
-        this.closeReader()
-      })
+      if (this.ended) this.closeReader()
+      else
+        void runFirst().then(() => {
+          this.closeReader()
+        })
     }, 0)
   }
 
