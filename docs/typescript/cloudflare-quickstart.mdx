@@ -138,16 +138,21 @@ them in SQL: [`SqlVFS`](/typescript/vfs/sql) over a Durable Object's storage
 or a D1 database, and `SqlWorkspaceStateStore` over the same driver for each
 session's directory, variables, functions, jobs and history.
 
-Inside your Durable Object:
+For a stateless Worker, create and close a RAM workspace per request.
+To use `code_execute` and `code_wait` across requests, keep one workspace
+on the Durable Object instance.
 
 ```ts
-import { DurableObjectSqlDriver, SqlVFS, SqlWorkspaceStateStore, Workspace } from '@struktoai/mirage-cloudflare'
+import { DurableObjectSqlDriver, MountMode, SqlVFS, SqlWorkspaceStateStore, Workspace } from '@struktoai/mirage-cloudflare'
+import '@struktoai/mirage-cloudflare/monty'
 
 const driver = new DurableObjectSqlDriver(this.ctx.storage)
 const ws = new Workspace(
   { '/work': new SqlVFS(driver) },
   {
     workspaceId: 'w1',
+    mode: MountMode.EXEC,
+    machines: { py: { provider: 'in_process', runtime: 'monty' } },
     store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
     ownsStore: true,
     daemonId: this.ctx.id.toString(),
@@ -162,10 +167,12 @@ Set both options in a Durable Object:
 - **`daemonId`** tells Mirage it is the same object when it wakes up. Without
   it, the object can't take its workspace back.
 
-When the object sleeps:
+Monty's `store()` writes to the object's SQLite database. After a restart,
+reopen the same workspace, store scope and session to `load()` saved values.
+Closing the session or restoring a snapshot clears them. RAM and D1
+workspaces keep Code Mode values in memory only.
 
-- Files and sessions stored in SQL are kept.
-- Anything in memory is lost, including files in a `RAMVFS` mount.
+Running programs, cell IDs and unread output expire with the instance.
 
 Use one Durable Object per workspace, so each has its own database. They can
 still share memory: Cloudflare may run several in one isolate, with 128 MB
@@ -242,6 +249,10 @@ minify = true
   to another isolate does not see them, and eviction drops them. `store.type`
   must be `ram`; a workspace built in code keeps its state in SQL, as
   [above](#keep-files-and-sessions).
+- [Code Mode](/home/tools/code-mode) supports Monty only. On HTTP Workers,
+  [`waitUntil()`](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
+  allows up to 30 seconds of background work after the response or
+  disconnect. Polling does not extend that deadline.
 - Network rules match host names only. A `denied_domains` entry that is an IP
   address or range is refused. The cloud-metadata block in jwt mode catches
   only requests made to the IP itself.

@@ -62,7 +62,7 @@ export interface SqlWorkspaceStateStoreOptions extends WorkspaceStateStoreOverri
  * Mirrors Python's `SqlWorkspaceStateStore`.
  */
 export class SqlWorkspaceStateStore extends WorkspaceStateStore {
-  private readonly scope: string
+  protected readonly scope: string
   private readonly ownsDriver: boolean
   private readonly leaseSeconds: number | null | undefined
   private readonly meta: SqlRecordClient
@@ -71,7 +71,7 @@ export class SqlWorkspaceStateStore extends WorkspaceStateStore {
   private readonly executions = new Map<string, SqlExecutionStore>()
 
   constructor(
-    private readonly driver: SqlDriver,
+    protected readonly driver: SqlDriver,
     options: SqlWorkspaceStateStoreOptions = {},
   ) {
     super(options)

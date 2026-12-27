@@ -28,7 +28,7 @@ import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { type JsonValue, MOUNT_MODE_RANK, MountMode } from '../../types.ts'
 import { isEacces, isStaleWrite } from '../../errors/fs.ts'
-import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
+import type { CodeControl, CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import { TooManyMatches } from '../../shell/errors.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { createAsyncContext } from '../../utils/async_context.ts'
@@ -47,7 +47,17 @@ import { INTERPRETERS } from './constants.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
 import { type ToolEntry, searchTools, sources } from '../tools/catalog.ts'
 import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
-import { codeExecuteDescription, codeExecuteInput } from './descriptions.ts'
+import {
+  CODE_WAIT_DESCRIPTION,
+  CODE_WAIT_INPUT,
+  budgetDescription,
+  codeExecuteDescription,
+  codeExecuteInput,
+} from './descriptions.ts'
+import type { CodeModeLimits } from '../code_mode/config.ts'
+import type { CodeCells, Observation } from '../code_mode/execution.ts'
+import { checkedNumber, parseSource } from '../code_mode/input.ts'
+import type { ShellExecution } from '../shell_execution.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, lineWindow, replaceText } from './io_text.ts'
 import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
@@ -60,6 +70,7 @@ export interface ToolResult {
   [key: string]: unknown
   content: { type: 'text'; text: string }[]
   isError?: boolean
+  cellId?: string
   mcp?: Record<string, JsonValue>
 }
 
@@ -92,6 +103,7 @@ export function sameOperation(
 export interface CodeTool extends MCPTool {
   readonly name: 'code_execute'
   readonly rawJs: boolean
+  readonly wait: MCPTool
   readonly inputSchema: ReturnType<typeof codeExecuteInput>
 }
 
@@ -103,6 +115,7 @@ export interface SessionLike {
   readonly vfs: Files
   mounts(): readonly MountEntry[]
   readonly codeMode: CodeMode
+  readonly codeModeLimits: CodeModeLimits
   codeRuntimes(): readonly CodeRuntime[]
   toolCatalog(): ToolEntry[]
   callStructured(
@@ -113,6 +126,8 @@ export interface SessionLike {
   boundMcp(name: string): ToolFunction | undefined
   boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
+  readonly codeCells: CodeCells
+  codeShell(command: string, machine: string, control: CodeControl): Promise<ShellExecution>
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
   loaded(): Promise<void>
@@ -149,6 +164,12 @@ export function textResult(text: string): ToolResult {
 
 export function errorResult(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true }
+}
+
+function codeResult(observation: Observation): ToolResult {
+  const result = observation.isError ? errorResult(observation.text) : textResult(observation.text)
+  if (observation.cellId !== undefined) result.cellId = observation.cellId
+  return result
 }
 
 function ioResult(io: ExecuteResult): ToolResult {
@@ -364,7 +385,9 @@ export class MirageToolOperations {
       session = this.session.state
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('unknown session:')) {
-        return TOOL_NAMES.filter((name) => name !== 'code_execute' || sandboxes.length > 0)
+        return TOOL_NAMES.filter(
+          (name) => (name !== 'code_execute' && name !== 'code_wait') || sandboxes.length > 0,
+        )
       }
       throw err
     }
@@ -378,6 +401,7 @@ export class MirageToolOperations {
       grep: runs('grep', session.commands),
       glob: true,
       code_execute: sandboxes.length > 0,
+      code_wait: sandboxes.length > 0 || this.session.codeCells.count(this.session.sessionId) > 0,
     }
     return TOOL_NAMES.filter((name) => offered[name] === true)
   }
@@ -525,43 +549,132 @@ export class MirageToolOperations {
     const pinned = runtimes.length === 1 ? runtimes[0] : undefined
     return {
       name: 'code_execute',
-      description: codeExecuteDescription(
-        this.session.boundTools(this.session.codeMode === 'codex' ? 'codex' : 'code'),
-        runtimes,
-        this.session.codeMode,
-      ),
+      description:
+        codeExecuteDescription(
+          this.session.boundTools(this.session.codeMode === 'codex' ? 'codex' : 'code'),
+          runtimes,
+          this.session.codeMode,
+        ) +
+        '\n\n' +
+        budgetDescription(this.session.codeModeLimits),
       inputSchema: codeExecuteInput(runtimes),
       rawJs: pinned === 'quickjs' && this.session.codeMode === 'codex',
-      execute: async (args, signal) => {
-        if (!isRecord(args) || typeof args.code !== 'string') {
-          return errorResult('code_execute: code must be a string\n')
-        }
-        if (
-          Object.keys(args).some(
-            (key) => key !== 'code' && (pinned !== undefined || key !== 'runtime'),
-          )
-        ) {
-          return errorResult('code_execute: unexpected argument\n')
-        }
-        const selected = pinned ?? args.runtime
-        if (selected !== 'monty' && selected !== 'quickjs') {
-          return errorResult('code_execute: choose monty or quickjs\n')
-        }
-        return this.executeCode(selected, args.code, signal, args)
+      execute: (args, signal) => this.executeCode(args, pinned, signal),
+      wait: {
+        name: 'code_wait',
+        description: CODE_WAIT_DESCRIPTION,
+        inputSchema: structuredClone({
+          ...CODE_WAIT_INPUT,
+          required: [...CODE_WAIT_INPUT.required],
+        }),
+        execute: (args, signal) => this.waitCode(args, signal),
       },
     }
   }
 
+  private codeProgress?: (text: string) => void
+
+  /** Bind previews to one call without sharing its listener with other requests. */
+  protected withCodeProgress(progress: (text: string) => void): MirageToolOperations {
+    const tools = new MirageToolOperations(this.session)
+    tools.codeProgress = progress
+    return tools
+  }
+
   private async executeCode(
-    runtime: CodeRuntime | undefined,
-    code: string,
-    signal: AbortSignal | undefined,
     args: Readonly<Record<string, unknown>>,
+    pinned?: CodeRuntime,
+    signal?: AbortSignal,
   ): Promise<ToolResult> {
-    // Keep adapter overrides on the public dispatch path. Only the field
-    // count crosses that boundary, never a copy of the arguments.
+    if (!isRecord(args) || typeof args.code !== 'string')
+      return errorResult('code_execute: code must be a string\n')
+    if (
+      Object.keys(args).some(
+        (key) =>
+          !['code', 'yield_time_ms', 'max_output_tokens'].includes(key) &&
+          (pinned !== undefined || key !== 'runtime'),
+      )
+    ) {
+      return errorResult('code_execute: unexpected argument\n')
+    }
+    if ('runtime' in args && args.runtime !== 'monty' && args.runtime !== 'quickjs') {
+      return errorResult('code_execute: choose monty or quickjs\n')
+    }
+    const runtime = pinned ?? (args.runtime as CodeRuntime | undefined)
+    const code = args.code
+    const options =
+      'yield_time_ms' in args || 'max_output_tokens' in args
+        ? {
+            yieldTimeMs: args.yield_time_ms as number | undefined,
+            maxOutputTokens: args.max_output_tokens as number | undefined,
+            signal,
+          }
+        : signal
+    // Scope the field count to this dispatch, including adapter overrides.
     return codeInputCount.run(Object.keys(args).length, () =>
-      this.codeExecute(runtime, code, signal),
+      this.codeExecute(runtime, code, options),
+    )
+  }
+
+  private async waitCode(
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    if (
+      !isRecord(args) ||
+      Object.keys(args).some(
+        (key) => !['cell_id', 'yield_time_ms', 'max_tokens', 'terminate'].includes(key),
+      )
+    ) {
+      return errorResult('code_wait: unexpected argument\n')
+    }
+    return this.codeWait(args.cell_id as string, {
+      yieldTimeMs: args.yield_time_ms as number | undefined,
+      maxTokens: args.max_tokens as number | undefined,
+      terminate: args.terminate as boolean | undefined,
+      signal,
+    })
+  }
+
+  /** Collect this session's next batch of code output or stop the running program. */
+  async codeWait(
+    cellId: string,
+    {
+      yieldTimeMs,
+      maxTokens,
+      terminate = false,
+      signal,
+    }: {
+      yieldTimeMs?: number | undefined
+      maxTokens?: number | undefined
+      terminate?: boolean | undefined
+      signal?: AbortSignal | undefined
+    } = {},
+  ): Promise<ToolResult> {
+    return this.session.codeCells.withinRequest(() =>
+      this.traceBuiltin('code_wait', async () => {
+        if (typeof cellId !== 'string' || !cellId)
+          return errorResult('code_wait: cell_id must be a nonempty string\n')
+        if (typeof terminate !== 'boolean')
+          return errorResult('code_wait: terminate must be a boolean\n')
+        try {
+          if (yieldTimeMs !== undefined) checkedNumber('yield_time_ms', yieldTimeMs)
+          if (maxTokens !== undefined) checkedNumber('max_tokens', maxTokens)
+        } catch (error) {
+          return errorResult(`code_wait: ${(error as Error).message}\n`)
+        }
+        return codeResult(
+          await this.session.codeCells.wait(
+            this.session.sessionId,
+            cellId,
+            yieldTimeMs,
+            maxTokens,
+            terminate,
+            signal,
+            this.codeProgress,
+          ),
+        )
+      }),
     )
   }
 
@@ -583,12 +696,19 @@ export class MirageToolOperations {
    * @param runtime the sandbox to run it on, `monty` for Python or
    *   `quickjs` for JavaScript.
    * @param code the program.
-   * @param signal aborts the run.
+   * @param options observation timeout, output budget, progress callback and cancellation signal.
    */
   async codeExecute(
     runtime: CodeRuntime | undefined,
     code: string,
-    signal?: AbortSignal,
+    options:
+      | AbortSignal
+      | {
+          yieldTimeMs?: number | undefined
+          maxOutputTokens?: number | undefined
+          notify?: (text: string) => void
+          signal?: AbortSignal | undefined
+        } = {},
   ): Promise<ToolResult> {
     const count = codeInputCount.getStore() ?? null
     const run = async () => {
@@ -603,17 +723,19 @@ export class MirageToolOperations {
           : {}),
       }
       return operationResult(this.session, 'code.execute', attributes, () =>
-        this.runCode(runtime, code, sandboxes, signal),
+        this.runCode(runtime, code, sandboxes, options),
       )
     }
-    return count === null ? run() : codeInputCount.run(null, run)
+    return this.session.codeCells.withinRequest(() =>
+      count === null ? run() : Promise.resolve(codeInputCount.run(null, run)),
+    )
   }
 
   private async runCode(
     runtime: CodeRuntime | undefined,
     code: string,
     sandboxes: readonly CodeRuntime[],
-    signal?: AbortSignal,
+    options: Parameters<MirageToolOperations['codeExecute']>[2] = {},
   ): Promise<ToolResult> {
     if (runtime === undefined) {
       return errorResult('code_execute: choose monty or quickjs\n')
@@ -624,6 +746,20 @@ export class MirageToolOperations {
         `code_execute: runtime '${runtime}' is not one of this workspace's: ${listed}\n`,
       )
     }
+    const { yieldTimeMs, maxOutputTokens, notify, signal } =
+      'aborted' in options ? { signal: options } : options
+    let source
+    try {
+      source = parseSource(
+        code,
+        runtime === 'quickjs' && this.session.codeMode === 'codex',
+        yieldTimeMs,
+        maxOutputTokens,
+      )
+    } catch (error) {
+      return errorResult(`code_execute: ${(error as Error).message}\n`)
+    }
+    code = source.code
     const command = INTERPRETERS[runtime]
     const words =
       runtime === 'monty'
@@ -632,8 +768,16 @@ export class MirageToolOperations {
           ? [command, '-m', '-e', code]
           : [command, '-p', code]
     const machine = this.session.codeMachine(runtime)
-    return ioResult(
-      await this.session.shell(shellJoin(words), { ...this.lineOptions(signal), machine }),
+    return codeResult(
+      await this.session.codeCells.run(
+        this.session.sessionId,
+        (control) => this.session.codeShell(shellJoin(words), machine, control),
+        source.yieldTimeMs,
+        source.maxOutputTokens,
+        notify,
+        signal,
+        this.codeProgress,
+      ),
     )
   }
 
@@ -1048,12 +1192,9 @@ export class MirageToolOperations {
       case 'glob':
         return this.glob(args.pattern as string, (args.path as string | undefined) ?? '/')
       case 'code_execute':
-        return this.executeCode(
-          args.runtime as CodeRuntime | undefined,
-          args.code as string,
-          signal,
-          args,
-        )
+        return this.executeCode(args, undefined, signal)
+      case 'code_wait':
+        return this.waitCode(args, signal)
       default: {
         await this.session.loaded()
         const fn = this.session.boundMcp(name)
@@ -1070,7 +1211,7 @@ interface ToolHost {
 }
 
 /**
- * Bind one code_execute tool for an agent SDK. Pass a loaded Session or a
+ * Bind code_execute and its code_wait companion for an agent SDK. Pass a loaded Session or a
  * Workspace to use its default session. Pin a runtime or let the agent choose
  * when both are available. Register CLIs before building the tool.
  *

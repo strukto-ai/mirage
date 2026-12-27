@@ -19,7 +19,7 @@ import posixpath
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     Any,
     Concatenate,
@@ -36,7 +36,7 @@ from mirage.io.types import IOResult, materialize
 from mirage.observe.trace import fail_operation, operation_span
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
-from mirage.runtime.types import CodeMode, CodeRuntime
+from mirage.runtime.types import CodeControl, CodeMode, CodeRuntime
 from mirage.shell.errors import TooManyMatches
 from mirage.shell.join import shell_join
 from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
@@ -45,6 +45,9 @@ from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
 from mirage.workspace.agent.constants import INTERPRETERS
 from mirage.workspace.agent.descriptions import (
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
+    budget_description,
     code_execute_description,
     code_execute_input,
 )
@@ -56,10 +59,14 @@ from mirage.workspace.agent.io_text import (
     line_window,
     replace_text,
 )
+from mirage.workspace.code_mode.config import CodeModeLimits
+from mirage.workspace.code_mode.execution import CodeCells, Observation
+from mirage.workspace.code_mode.input import checked_number, parse_source
 from mirage.workspace.files import Files, path_mode
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
 from mirage.workspace.tools.constants import (
     SEARCH_LIMIT,
@@ -115,6 +122,9 @@ class SessionLike(Protocol):
     @property
     def code_mode(self) -> CodeMode: ...
 
+    @property
+    def code_mode_limits(self) -> CodeModeLimits: ...
+
     def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
 
     def _tool_catalog(self) -> list[ToolEntry]: ...
@@ -134,6 +144,13 @@ class SessionLike(Protocol):
     ) -> Mapping[str, ToolFunction]: ...
 
     def code_machine(self, runtime: CodeRuntime) -> str: ...
+
+    @property
+    def _code_cells(self) -> CodeCells: ...
+
+    async def _code_shell(
+        self, command: str, machine: str, control: CodeControl
+    ) -> ShellExecution: ...
 
     async def shell(
         self, command: str, *, machine: str | None = None
@@ -162,6 +179,7 @@ class ToolResult:
     text: str
     is_error: bool = False
     mcp: dict[str, JsonValue] | None = None
+    cell_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +205,11 @@ class CodeTool(MCPTool):
 
     name: str = "code_execute"
     raw_js: bool = False
+    wait: MCPTool = field(kw_only=True)
+
+
+def _code_result(result: Observation) -> ToolResult:
+    return ToolResult(result.text, result.is_error, cell_id=result.cell_id)
 
 
 def _error_result(text: str) -> ToolResult:
@@ -410,6 +433,7 @@ class MirageToolOperations:
         self, session: SessionLike, stale_write_protection: bool = True
     ) -> None:
         self._session = session
+        self._code_progress: Callable[[str], None] | None = None
         self._own = (
             None
             if stale_write_protection
@@ -445,7 +469,7 @@ class MirageToolOperations:
             return tuple(
                 name
                 for name in TOOL_NAMES
-                if name != "code_execute" or sandboxes
+                if name not in ("code_execute", "code_wait") or sandboxes
             )
         rules = session.commands
         offered = {
@@ -456,6 +480,8 @@ class MirageToolOperations:
             "grep": runs("grep", rules),
             "glob": True,
             "code_execute": bool(sandboxes),
+            "code_wait": bool(sandboxes)
+            or self._session._code_cells.count(self._session.session_id) > 0,
         }
         offered["edit"] = offered["write"]
         return tuple(name for name in TOOL_NAMES if offered[name])
@@ -874,20 +900,7 @@ class MirageToolOperations:
         pinned = runtimes[0] if len(runtimes) == 1 else None
 
         async def execute(arguments: Mapping[str, Any]) -> ToolResult:
-            if not isinstance(arguments, Mapping) or not isinstance(
-                arguments.get("code"), str
-            ):
-                return _error_result("code_execute: code must be a string\n")
-            if arguments.keys() - (
-                {"code"} if pinned else {"code", "runtime"}
-            ):
-                return _error_result("code_execute: unexpected argument\n")
-            selected = pinned or arguments.get("runtime")
-            if selected not in runtimes:
-                return _error_result("code_execute: choose monty or quickjs\n")
-            return await self._execute_code(
-                selected, arguments["code"], arguments
-            )
+            return await self._execute_code(arguments, pinned)
 
         return CodeTool(
             code_execute_description(
@@ -896,28 +909,130 @@ class MirageToolOperations:
                 ),
                 runtimes,
                 self._session.code_mode,
-            ),
+            )
+            + "\n\n"
+            + budget_description(self._session.code_mode_limits),
             code_execute_input(runtimes),
             execute,
             raw_js=pinned == "quickjs" and self._session.code_mode == "codex",
+            wait=MCPTool(
+                CODE_WAIT_DESCRIPTION,
+                copy.deepcopy(CODE_WAIT_INPUT),
+                self._wait_code,
+                "code_wait",
+            ),
         )
+
+    def _with_code_progress(
+        self, progress: Callable[[str], None]
+    ) -> "MirageToolOperations":
+        """Keep the preview listener local to one request."""
+        tools = MirageToolOperations(self._session)
+        tools._code_progress = progress
+        return tools
 
     async def _execute_code(
         self,
-        runtime: CodeRuntime | None,
-        code: str,
-        arguments: Mapping[str, Any],
+        args: Mapping[str, Any],
+        pinned: CodeRuntime | None,
     ) -> ToolResult:
-        # Keep adapter overrides on the public dispatch path. Only the
-        # field count crosses that boundary, never a copy of the arguments.
-        token = _code_input_count.set(len(arguments))
+        if not isinstance(args, Mapping) or not isinstance(
+            args.get("code"), str
+        ):
+            return _error_result("code_execute: code must be a string\n")
+        extras = args.keys() - {"code", "yield_time_ms", "max_output_tokens"}
+        if extras and (pinned is not None or extras != {"runtime"}):
+            return _error_result("code_execute: unexpected argument\n")
+        if "runtime" in args and args["runtime"] not in ("monty", "quickjs"):
+            return _error_result("code_execute: choose monty or quickjs\n")
+        for key in ("yield_time_ms", "max_output_tokens"):
+            if key in args and args[key] is None:
+                return _error_result(
+                    f"code_execute: {key} must be a nonnegative safe integer\n"
+                )
+        options = {
+            key: args[key]
+            for key in ("yield_time_ms", "max_output_tokens")
+            if key in args
+        }
+        # Scope the field count to this dispatch, including adapter overrides.
+        token = _code_input_count.set(len(args))
         try:
-            return await self.code_execute(runtime, code)
+            return await self.code_execute(
+                pinned or args.get("runtime"), args["code"], **options
+            )
         finally:
             _code_input_count.reset(token)
 
+    async def _wait_code(self, args: Mapping[str, Any]) -> ToolResult:
+        if not isinstance(args, Mapping) or args.keys() - {
+            "cell_id",
+            "yield_time_ms",
+            "max_tokens",
+            "terminate",
+        }:
+            return _error_result("code_wait: unexpected argument\n")
+        for key in ("yield_time_ms", "max_tokens"):
+            if key in args and args[key] is None:
+                return _error_result(
+                    f"code_wait: {key} must be a nonnegative safe integer\n"
+                )
+        return await self.code_wait(
+            args.get("cell_id", ""),
+            yield_time_ms=args.get("yield_time_ms"),
+            max_tokens=args.get("max_tokens"),
+            terminate=args.get("terminate", False),
+        )
+
+    @builtin
+    async def code_wait(
+        self,
+        cell_id: str,
+        *,
+        yield_time_ms: int | None = None,
+        max_tokens: int | None = None,
+        terminate: bool = False,
+    ) -> ToolResult:
+        """Collect this session's next batch of code output.
+
+        Args:
+            cell_id (str): handle returned by code_execute.
+            yield_time_ms (int | None): how long to wait for completion.
+            max_tokens (int | None): approximate budget for new output.
+            terminate (bool): request cancellation and join cleanup.
+        """
+        if not isinstance(cell_id, str) or not cell_id:
+            return _error_result(
+                "code_wait: cell_id must be a nonempty string\n"
+            )
+        if not isinstance(terminate, bool):
+            return _error_result("code_wait: terminate must be a boolean\n")
+        try:
+            if yield_time_ms is not None:
+                checked_number("yield_time_ms", yield_time_ms)
+            if max_tokens is not None:
+                checked_number("max_tokens", max_tokens)
+        except ValueError as error:
+            return _error_result(f"code_wait: {error}\n")
+        return _code_result(
+            await self._session._code_cells.wait(
+                self._session.session_id,
+                cell_id,
+                yield_time_ms,
+                max_tokens,
+                terminate,
+                self._code_progress,
+            )
+        )
+
     async def code_execute(
-        self, runtime: CodeRuntime | None, code: str
+        self,
+        runtime: CodeRuntime | None,
+        code: str,
+        *,
+        yield_time_ms: int | None = None,
+        max_output_tokens: int | None = None,
+        notify: Callable[[str], None] | None = None,
     ) -> ToolResult:
         """Run a program in the session and answer what it printed.
 
@@ -937,6 +1052,9 @@ class MirageToolOperations:
             runtime (CodeRuntime | None): Monty for Python or QuickJS
                 for JavaScript. None selects the only available sandbox.
             code (str): the program.
+            yield_time_ms (int | None): return a cell ID after this interval.
+            max_output_tokens (int | None): approximate budget for this batch.
+            notify (Callable[[str], None] | None): receive progress directly.
 
         Returns:
             ToolResult: what the program printed, its failure, or that
@@ -959,7 +1077,14 @@ class MirageToolOperations:
         return await operation_result(
             "code.execute",
             attributes,
-            lambda: self._run_code(runtime, code, sandboxes),
+            lambda: self._run_code(
+                runtime,
+                code,
+                sandboxes,
+                yield_time_ms,
+                max_output_tokens,
+                notify,
+            ),
         )
 
     async def _run_code(
@@ -967,6 +1092,9 @@ class MirageToolOperations:
         runtime: CodeRuntime | None,
         code: str,
         sandboxes: tuple[CodeRuntime, ...],
+        yield_time_ms: int | None,
+        max_output_tokens: int | None,
+        notify: Callable[[str], None] | None,
     ) -> ToolResult:
         if runtime is None:
             return _error_result("code_execute: choose monty or quickjs\n")
@@ -976,6 +1104,17 @@ class MirageToolOperations:
                 f"code_execute: runtime {runtime!r} is not one of this "
                 f"workspace's: {listed}\n"
             )
+        try:
+            source = parse_source(
+                code,
+                raw_js=runtime == "quickjs"
+                and self._session.code_mode == "codex",
+                yield_time_ms=yield_time_ms,
+                max_output_tokens=max_output_tokens,
+            )
+        except ValueError as error:
+            return _error_result(f"code_execute: {error}\n")
+        code = source.code
         command = INTERPRETERS[runtime]
         if runtime == "monty":
             words = [command, "-c", code]
@@ -984,8 +1123,17 @@ class MirageToolOperations:
         else:
             words = [command, "-p", code]
         machine = self._session.code_machine(runtime)
-        return _io_result(
-            await self._session.shell(shell_join(words), machine=machine)
+        return _code_result(
+            await self._session._code_cells.run(
+                self._session.session_id,
+                lambda control: self._session._code_shell(
+                    shell_join(words), machine, control
+                ),
+                source.yield_time_ms,
+                source.max_output_tokens,
+                notify,
+                self._code_progress,
+            )
         )
 
     @builtin
@@ -1118,9 +1266,9 @@ class MirageToolOperations:
                 arguments["pattern"], arguments.get("path", "/")
             )
         if name == "code_execute":
-            return await self._execute_code(
-                arguments.get("runtime"), arguments["code"], arguments
-            )
+            return await self._execute_code(arguments, None)
+        if name == "code_wait":
+            return await self._wait_code(arguments)
         await self._session._loaded()
         fn = self._session._bound_mcp(name)
         if fn is None:
@@ -1179,11 +1327,12 @@ class ToolHost(Protocol):
 def code_mode(
     session: ToolHost, runtime: CodeRuntime | None = None
 ) -> CodeTool:
-    """Bind one code_execute tool for an agent SDK.
+    """Bind code_execute and its code_wait companion for an agent SDK.
 
     Register CLIs before building the tool. Give the model its name,
     description and input schema. Pass the model's arguments to
-    ``await tool.execute(args)`` to run code in this session.
+    ``await tool.execute(args)`` to run code in this session. Register
+    ``tool.wait`` to collect or stop a running cell.
 
     Args:
         session (ToolHost): A loaded Session or a Workspace to use its

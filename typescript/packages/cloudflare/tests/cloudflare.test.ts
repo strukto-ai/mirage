@@ -34,6 +34,19 @@ async function read(stream: ReadableStream<Uint8Array> | null): Promise<Uint8Arr
 }
 const REDIS_URL = process.env.REDIS_URL
 
+function objectCells() {
+  const url = `http://cloudflare.test/cells/${crypto.randomUUID()}`
+  return async (call: Record<string, unknown>, session = 'agent') => {
+    const response = await worker.fetch(`${url}?session=${session}`, {
+      method: 'POST',
+      body: JSON.stringify(call),
+    })
+    const body = await response.text()
+    expect(response.status, body).toBe(200)
+    return JSON.parse(body) as { cellId?: string; content?: { text: string }[] }
+  }
+}
+
 async function run(
   lines: readonly string[],
   maxMemory?: string,
@@ -66,6 +79,112 @@ afterAll(async () => {
 })
 
 describe('mirage in workerd', () => {
+  it('keeps stored values only within one request when a Worker creates a fresh RAM workspace', async () => {
+    const read = `python3 -c 'print(load("answer"))'`
+    const [saved, same] = await run([`python3 -c 'store("answer", 42)'`, read])
+    expect(saved).toEqual({ exit: 0, stdout: '', stderr: '' })
+    expect(same).toEqual({ exit: 0, stdout: '42\n', stderr: '' })
+    expect(await run([read])).toEqual([{ exit: 0, stdout: 'None\n', stderr: '' }])
+  })
+
+  it('keeps Monty cells and notifications in their owning Durable Object and session', async () => {
+    const call = objectCells()
+    const start = await call({
+      code: [
+        "notify('before')",
+        "print('first')",
+        'yield_control()',
+        'await blocked()',
+        "notify('after')",
+        "print('last')",
+      ].join('\n'),
+      live: true,
+    })
+    const cell_id = start.cellId
+    if (!cell_id) throw new Error(JSON.stringify(start))
+    expect(start.content?.[0]?.text).toBe(`Script running with cell ID ${cell_id}\nfirst\n`)
+    await expect
+      .poll(() => call({ action: 'status' }))
+      .toEqual({
+        blocked: true,
+        progress: ['before'],
+      })
+    const missing = { isError: true, content: [{ text: 'code_wait: cell not found\n' }] }
+    expect(await call({ cell_id, terminate: true }, 'other')).toMatchObject(missing)
+    expect(await call({ action: 'status' }, 'other')).toMatchObject({ progress: [] })
+    const other = objectCells()
+    expect(await other({ cell_id })).toMatchObject(missing)
+    expect((await other({ code: "print('independent')" })).content?.[0]?.text).toBe('independent\n')
+    expect(await call({ cell_id, yield_time_ms: 0 })).toMatchObject({ cellId: cell_id })
+    const waiting = call({ cell_id })
+    await expect
+      .poll(() => call({ cell_id, yield_time_ms: 0 }))
+      .toMatchObject({
+        isError: true,
+        content: [{ text: 'code_wait: cell already has an active waiter\n' }],
+      })
+    await call({ action: 'release' })
+    expect((await waiting).content?.[0]?.text).toBe('Script completed\nlast\n')
+    expect(await call({ action: 'status' })).toEqual({
+      blocked: false,
+      progress: ['before', 'after'],
+    })
+    expect(await call({ cell_id })).toMatchObject(missing)
+  })
+
+  it('cancels a yielded cell from a later Durable Object request', async () => {
+    const call = objectCells()
+    const start = await call({ code: "yield_control()\nawait blocked()\nprint('late')" })
+    if (!start.cellId) throw new Error(JSON.stringify(start))
+    await expect.poll(() => call({ action: 'status' })).toMatchObject({ blocked: true })
+    const stopped = await call({ cell_id: start.cellId, terminate: true })
+    expect(stopped.content?.[0]?.text).toBe('Script terminated\n')
+    await call({ action: 'release' })
+    expect(await call({ cell_id: start.cellId })).toMatchObject({ isError: true })
+    const next = await call({ code: "notify('next')\nprint('done')" })
+    expect(next.content?.[0]?.text).toBe('[Notification] next\ndone\n')
+  })
+
+  it('restores SQL-backed session data and files but drops cell handles on Durable Object restart', async () => {
+    const call = objectCells()
+    const saved = { key: 'example', rows: [1, 2, 3] }
+    const json = JSON.stringify(saved)
+    const read = { code: "print(load('data'))" }
+    expect(await call({ command: 'mkdir -p /s/files && cd /s/files' })).toMatchObject({ exit: 0 })
+    const wrote = await call({
+      code: [
+        'import json',
+        `value = ${JSON.stringify(json)}`,
+        "store('data', json.loads(value))",
+        "with open('input.json', 'w') as f:",
+        '    f.write(value)',
+        "print('saved')",
+      ].join('\n'),
+    })
+    expect(wrote.content?.[0]?.text).toBe('saved\n')
+    const value = "{'key': 'example', 'rows': [1, 2, 3]}\n"
+    expect((await call(read)).content?.[0]?.text).toBe(value)
+    expect((await call(read, 'other')).content?.[0]?.text).toBe('None\n')
+    const start = await call({ code: "store('checkpoint', 7)\nyield_control()\nawait blocked()" })
+    if (!start.cellId) throw new Error(JSON.stringify(start))
+    await expect.poll(() => call({ action: 'status' })).toMatchObject({ blocked: true })
+    expect(await call({ action: 'restart' })).toEqual({ restarted: true })
+    expect(await call({ cell_id: start.cellId })).toMatchObject({
+      isError: true,
+      content: [{ text: 'code_wait: cell not found\n' }],
+    })
+    expect(await call({ command: 'pwd && cat input.json' })).toEqual({
+      exit: 0,
+      stdout: `/s/files\n${json}`,
+    })
+    expect((await call(read)).content?.[0]?.text).toBe(value)
+    const recovered = await call({ code: "print(load('checkpoint'))" })
+    expect(recovered.content?.[0]?.text).toBe('7\n')
+    expect((await call(read, 'new')).content?.[0]?.text).toBe('None\n')
+    await call({ action: 'close' })
+    expect((await call(read)).content?.[0]?.text).toBe('None\n')
+  })
+
   it("serves a file over SFTP as a machine's sshfs reads it", async () => {
     const response = await worker.fetch('http://localhost/sftp')
     // VERSION, HANDLE, then DATA with the file's bytes.

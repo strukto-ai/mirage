@@ -21,6 +21,18 @@ import type { StoredValues } from './stored.ts'
  * how one that fails says so. Mirrors Python's `CodeMode`.
  */
 export type CodeMode = 'codex' | 'claude_code'
+/** A true result asks the runtime to print a notification in stdout order. */
+export type CodeControl = (kind: 'yield' | 'notify' | 'limit', text: string) => boolean | undefined
+
+export interface CallBudget {
+  admit(name: string, size: number, pending: number): void
+  invoke(
+    name: string,
+    call: FunctionCall,
+    given: Readonly<Record<string, JsonValue>>,
+    signal: AbortSignal,
+  ): Promise<JsonValue>
+}
 
 /** One function a program may call: its one arguments object in, its answer out. */
 export type FunctionCall = (
@@ -103,6 +115,10 @@ export interface CommandRuntime {
    * TypeScript declarations for JavaScript, MCP definitions for Python.
    */
   readonly catalog?: () => JsonValue
+  /** The cell's progress and yield handler. */
+  readonly codeControl?: CodeControl
+  /** Tool call limits for this program. */
+  readonly budget?: CallBudget
 }
 
 /**

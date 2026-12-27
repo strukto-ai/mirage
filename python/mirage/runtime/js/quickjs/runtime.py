@@ -214,7 +214,12 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
         fs = WasiFiles(files=RuntimeFiles.of(ctx, self._binding))
         room = memory_room()
         calls = FunctionCalls(
-            functions, placement.stored, placement.catalog, room
+            functions,
+            placement.stored,
+            placement.catalog,
+            room,
+            placement.budget,
+            placement.code_control,
         )
         try:
             exit_code = await engine.run(
@@ -222,8 +227,8 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
                 stdin=program.stdin,
                 env=list((ctx.env or {}).items()),
                 fs=fs,
-                output=output,
-                errors=errors,
+                output=calls.track(output),
+                errors=calls.track(errors),
                 max_memory=room,
                 ask=calls.answer,
             )

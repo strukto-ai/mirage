@@ -34,6 +34,8 @@ import {
 import {
   CODE_EXECUTE_DESCRIPTION,
   CODE_EXECUTE_INPUT,
+  CODE_WAIT_DESCRIPTION,
+  CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -124,6 +126,11 @@ export const TOOLS: readonly {
     name: 'code_execute',
     description: CODE_EXECUTE_DESCRIPTION,
     inputSchema: CODE_EXECUTE_INPUT as JsonSchemaType,
+  },
+  {
+    name: 'code_wait',
+    description: CODE_WAIT_DESCRIPTION,
+    inputSchema: CODE_WAIT_INPUT as JsonSchemaType,
   },
 ]
 
@@ -395,6 +402,7 @@ export function toolResponse(result: ToolResult): Record<string, JsonValue> {
   return {
     text: result.content[0]?.text ?? '',
     is_error: result.isError === true,
+    ...(result.cellId === undefined ? {} : { cell_id: result.cellId }),
     ...(result.mcp === undefined ? {} : { mcp: result.mcp }),
   }
 }
@@ -581,9 +589,13 @@ export function createMirageMcpServer(
           if (tool === EXPLAINED_SHELL && explain === true) {
             return json(explanationToDict(await session.explain.shell(String(given.command))))
           }
-          if (name === 'shell' && operations instanceof McpToolOperations) {
+          let progress: OutputProgress | undefined
+          if (
+            (name === 'shell' || name === 'code_execute' || name === 'code_wait') &&
+            operations instanceof McpToolOperations
+          ) {
             const token = ctx.mcpReq._meta?.progressToken
-            const progress =
+            progress =
               token === undefined
                 ? undefined
                 : new OutputProgress((value, message) =>
@@ -592,9 +604,16 @@ export function createMirageMcpServer(
                       params: { progressToken: token, progress: value, message },
                     }),
                   )
-            return await operations.shell(String(given.command), ctx.mcpReq.signal, progress)
+            if (name === 'shell')
+              return await operations.shell(String(given.command), ctx.mcpReq.signal, progress)
           }
-          return await operations.call(name, given, ctx.mcpReq.signal)
+          const { cellId, ...result } =
+            progress && operations instanceof McpToolOperations
+              ? await operations.code(name, given, progress, ctx.mcpReq.signal)
+              : await operations.call(name, given, ctx.mcpReq.signal)
+          return cellId === undefined
+            ? result
+            : { ...result, structuredContent: { cell_id: cellId } }
         } catch (err) {
           if (MANAGEMENT_TOOLS.includes(tool)) {
             getLogger('mirage.server.mcp.server').debug?.(

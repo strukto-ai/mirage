@@ -42,13 +42,27 @@ async def test_code_execute_runs_in_the_same_session_as_the_file_tools():
         tools = {tool.__name__: tool for tool in mirage_tools(ws)}
         execute = tools["code_execute"]
         assert "Python" in execute.__doc__
-        assert set(execute.input_schema["properties"]) == {"code"}
+        assert set(execute.input_schema["properties"]) == {
+            "code",
+            "yield_time_ms",
+            "max_output_tokens",
+        }
         await tools["write"](path="/total", content="42")
         assert await execute(code="print(open('/total').read())") == "42\n"
         with pytest.raises(antigravity.ToolExecutionError) as failed:
             await execute(code="1 / 0")
         assert failed.value.tool_name == "code_execute"
         assert "ZeroDivisionError" in str(failed.value)
+        started = await execute(code="print(42)", yield_time_ms=0)
+        cell_id = started.splitlines()[0].split()[-1]
+        await ws.shell("python3() { :; }")
+        rebuilt = {tool.__name__: tool for tool in mirage_tools(ws)}
+        assert "code_execute" not in rebuilt
+        assert (
+            await rebuilt["code_wait"](cell_id=cell_id)
+            == "Script completed\n42\n"
+        )
+        assert "code_wait" not in {tool.__name__ for tool in mirage_tools(ws)}
     finally:
         await ws.close()
 

@@ -55,7 +55,7 @@ const result = await agent.generate(
 console.log(result.text)
 ```
 
-When the session can run Python on Monty or JavaScript on QuickJS, `mirageTools(ws)` includes [`code_execute`](/home/tools/code-mode). Its Mastra tool ID is `mirage-code_execute`. A program returns `{ text, isError }` like the shell tool.
+When the session can run Python on Monty or JavaScript on QuickJS, `mirageTools(ws)` includes [`code_execute` and `code_wait`](/home/tools/code-mode). Their IDs are `mirage-code_execute` and `mirage-code_wait`. While a program is running, the answer includes a `cell_id` alongside `text` and `isError`. Pass that ID to the wait tool to collect new output.
 
 ## Exports
 
@@ -65,7 +65,7 @@ When the session can run Python on Monty or JavaScript on QuickJS, `mirageTools(
 | <code style={{ whiteSpace: 'nowrap' }}>MIRAGE_SYSTEM_PROMPT</code> | The default system prompt: how the Mirage filesystem differs from a plain one. |
 | <code style={{ whiteSpace: 'nowrap' }}>buildSystemPrompt</code> | Returns `MIRAGE_SYSTEM_PROMPT` followed by a description of the mounted paths and any extra instructions, ready to use as an agent's system prompt. |
 | <code style={{ whiteSpace: 'nowrap' }}>BuildSystemPromptOptions</code> | Options for `buildSystemPrompt`: which mounts to describe and what to append. |
-| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as Mastra tools, plus `code_execute` when the session can run a program on Monty or QuickJS. |
+| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as Mastra tools, plus `code_execute` and `code_wait` when the session can run a program on Monty or QuickJS. A session with an outstanding cell keeps `code_wait` even when it can no longer start programs. |
 {/* generated: exports mastra end */}
 
 ## Examples

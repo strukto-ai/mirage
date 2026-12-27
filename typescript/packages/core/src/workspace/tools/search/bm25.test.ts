@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import type { JsonValue } from '../../../types.ts'
 import { Activity } from '../../../utils/activity.ts'
 import { ToolFunction, jsonWords } from '../functions.ts'
 import * as metadata from './metadata.ts'
@@ -144,4 +145,50 @@ it('searches large nested parameter descriptions without spreading tokens onto t
     jsonWords,
   )
   expect(rank(new Map([[fn.name, fn]]), 'freight')).toEqual([fn])
+})
+
+it('ranks full name matches ahead of incidental mentions', () => {
+  const actual = new ToolFunction(
+    'list_invoices',
+    ['billing', 'list-invoices'],
+    '',
+    { properties: { filter: { description: 'field '.repeat(500) } } },
+    jsonWords,
+  )
+  const other = new ToolFunction('help', ['billing', 'help'], 'List invoices.', {}, jsonWords)
+  const tools = new Map([
+    [other.name, other],
+    [actual.name, actual],
+  ])
+  expect(rank(tools, 'list invoices')).toEqual([actual, other])
+  expect(rank(tools, 'billing invoice', 1)).toEqual([actual])
+  expect(rank(tools, 'help')).toEqual([other])
+})
+
+it('indexes only reachable local parameter schemas', () => {
+  let deep: JsonValue = { $ref: '#/$defs/Address' }
+  for (let i = 0; i < 14; i++) deep = { items: deep }
+  const fn = new ToolFunction(
+    'checkout',
+    ['checkout'],
+    '',
+    {
+      properties: { long: deep },
+      oneOf: [{ allOf: [{ $ref: '#/$defs/Address' }] }],
+      $defs: {
+        Address: {
+          properties: {
+            postal_code: { description: 'Shipping destination' },
+            parent: { $ref: '#/$defs/Address' },
+          },
+        },
+        Unused: { description: 'irrelevant' },
+      },
+    },
+    jsonWords,
+  )
+  const tools = new Map([[fn.name, fn]])
+  for (const query of ['postal', 'postal_code', 'destination'])
+    expect(rank(tools, query)).toEqual([fn])
+  expect(rank(tools, 'irrelevant')).toEqual([])
 })

@@ -29,6 +29,10 @@ interface ResponseInit {
   webSocket?: WebSocket | null
 }
 
+declare module 'cloudflare:workers' {
+  export function waitUntil(promise: Promise<unknown>): void
+}
+
 declare module 'cloudflare:sockets' {
   export function connect(
     address: { hostname: string; port: number },

@@ -91,6 +91,49 @@ async def test_serves_the_tools(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_code_progress_is_flushed_on_the_request_loop(tmp_path):
+    updates = []
+
+    async def progress(value, total, message):
+        updates.append(message)
+
+    async with daemon(tmp_path) as (base, _):
+        config = {
+            "mounts": {"/": {"vfs": "ram", "mode": "EXEC"}},
+            "machines": {"py": {"provider": "in_process", "runtime": "monty"}},
+        }
+        async with httpx.AsyncClient(base_url=base) as http:
+            created = await http.post(
+                "/v1/workspaces", json={"config": config}
+            )
+        wid = created.json()["id"]
+        async with Client(f"{base}/v1/workspaces/{wid}/mcp") as client:
+            result = await client.call_tool(
+                "code_execute",
+                {"code": "notify('ready')\nprint(42)"},
+                progress_callback=progress,
+                meta={"progress_token": "code-http"},
+            )
+            assert result.content[0].text == "[Notification] ready\n42\n"
+            assert updates == ["[Notification] ready"]
+            started = await client.call_tool(
+                "code_execute",
+                {"code": "notify('after')", "yield_time_ms": 0},
+                progress_callback=progress,
+                meta={"progress_token": "code-yield"},
+            )
+            assert started.structured_content is not None
+            done = await client.call_tool(
+                "code_wait", {"cell_id": started.structured_content["cell_id"]}
+            )
+            assert (
+                done.content[0].text
+                == "Script completed\n[Notification] after\n"
+            )
+            assert updates == ["[Notification] ready"]
+
+
+@pytest.mark.asyncio
 async def test_the_session_outlives_each_request(tmp_path):
     async with daemon(tmp_path) as (base, _):
         url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"

@@ -59,6 +59,12 @@ One virtual terminal over the VFS mounted at each path.
 <ResponseField name="options.mode" type="MountMode" default="MountMode.READ">
   The mode a mount gets when it sets none: `READ`, `WRITE` or `EXEC`.
 </ResponseField>
+<ResponseField name="options.codeMode" type="string" default="codex">
+  Choose `codex` or `claude_code` for [Code Mode results](/home/tools/code-mode#what-a-call-returns).
+</ResponseField>
+<ResponseField name="options.codeModeLimits" type="Partial<CodeModeLimits>">
+  [Tool budgets per program](/home/configuration/workspace#code-mode-limits). Set only the limits to change.
+</ResponseField>
 <ResponseField name="options.profiles" type="Record<string, SessionProfile>">
   Named [profiles](/home/policy/overview) a session can be created under.
 </ResponseField>

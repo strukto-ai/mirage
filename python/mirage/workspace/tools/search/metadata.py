@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from collections import deque
 from collections.abc import Mapping
 
 from mirage.types import JsonValue
+from mirage.workspace.tools.declarations import local_target
 from mirage.workspace.tools.search.types import Operation
 
 _TITLE_LIMIT = 80
@@ -86,31 +88,47 @@ def terms(text: str) -> list[str]:
     return found
 
 
-def _schema_terms(
-    schema: Mapping[str, JsonValue], words: list[str], depth: int = 0
-) -> None:
-    if depth > 16:
-        return
-    note = schema.get("description")
-    if isinstance(note, str):
-        words.extend(terms(note))
-    props = schema.get("properties")
-    if isinstance(props, dict):
-        for key, value in props.items():
-            words.extend(terms(key))
-            if isinstance(value, dict):
-                _schema_terms(value, words, depth + 1)
-    items = schema.get("items")
-    if isinstance(items, dict):
-        _schema_terms(items, words, depth + 1)
-    branches = schema.get("anyOf")
-    if isinstance(branches, list):
-        for branch in branches:
-            if isinstance(branch, dict):
-                _schema_terms(branch, words, depth + 1)
+def _schema_terms(root: Mapping[str, JsonValue], words: list[str]) -> None:
+    # Breadth first so shared schemas use the shortest path to the depth cap.
+    pending: deque[tuple[Mapping[str, JsonValue], int]] = deque()
+    seen: set[int] = set()
+
+    def enqueue(schema: Mapping[str, JsonValue], depth: int) -> None:
+        if depth <= 16 and id(schema) not in seen:
+            seen.add(id(schema))
+            pending.append((schema, depth))
+
+    enqueue(root, 0)
+    while pending:
+        schema, depth = pending.popleft()
+        note = schema.get("description")
+        if isinstance(note, str):
+            words.extend(terms(note))
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            for key, value in props.items():
+                words.extend(terms(key))
+                if "_" in key:
+                    words.extend(terms(key.replace("_", " ")))
+                if isinstance(value, dict):
+                    enqueue(value, depth + 1)
+        items = schema.get("items")
+        if isinstance(items, dict):
+            enqueue(items, depth + 1)
+        for name in ("anyOf", "oneOf", "allOf"):
+            branches = schema.get(name)
+            if isinstance(branches, list):
+                for branch in branches:
+                    if isinstance(branch, dict):
+                        enqueue(branch, depth + 1)
+        target = local_target(root, schema.get("$ref"))
+        if isinstance(target, dict):
+            enqueue(target, depth + 1)
 
 
-def document_terms(fn: Operation, name: str) -> list[str]:
+def document_terms(
+    fn: Operation, name: str
+) -> tuple[list[str], frozenset[str]]:
     """Index public MCP metadata and command spellings without copying a schema.
 
     Args:
@@ -122,6 +140,7 @@ def document_terms(fn: Operation, name: str) -> list[str]:
         parts = terms(word)
         if not set(parts) <= set(words):
             words.extend(parts)
+    identifiers = frozenset(words)
     if fn.source_name:
         words.extend(
             word for word in terms(source_title(fn)) if word not in words
@@ -134,4 +153,4 @@ def document_terms(fn: Operation, name: str) -> list[str]:
         words.extend(terms(title))
     words.extend(terms(fn.description))
     _schema_terms(fn.input_schema, words)
-    return words
+    return words, identifiers

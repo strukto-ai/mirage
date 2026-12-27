@@ -22,6 +22,9 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   bindMount,
   compare,
@@ -590,6 +593,242 @@ function cloudflareWorkspace(base: string, id: string): ExecWorkspace {
   } as unknown as ExecWorkspace
 }
 
+async function codeReply(
+  client: Client,
+  name: 'code_execute' | 'code_wait',
+  args: Config,
+  failed = false,
+): Promise<string> {
+  const reply = await client.callTool({ name, arguments: args })
+  assert.equal(reply.isError === true, failed, JSON.stringify(reply))
+  assert.equal(reply.structuredContent, undefined, JSON.stringify(reply))
+  assert(Array.isArray(reply.content) && reply.content.length === 1)
+  const [item] = reply.content
+  assert(item?.type === 'text' && typeof item.text === 'string')
+  return item.text
+}
+
+async function yieldedCode(
+  client: Client,
+  args: Config,
+  output: string,
+  previews?: string[],
+): Promise<string> {
+  const reply = await client.callTool(
+    { name: 'code_execute', arguments: args },
+    undefined,
+    previews ? { onprogress: ({ message }) => previews.push(message ?? '') } : undefined,
+  )
+  const cell = (reply.structuredContent as { cell_id?: string } | undefined)?.cell_id
+  assert(cell, JSON.stringify(reply))
+  assert.deepEqual(reply.content, [
+    { type: 'text', text: `Script running with cell ID ${cell}\n${output}` },
+  ])
+  return cell
+}
+
+async function checkCodeLimits(client: Client): Promise<void> {
+  const execute = (code: string) => codeReply(client, 'code_execute', { code })
+  assert.equal(
+    await execute(
+      'print(await list_items())\ntry:\n    await fail_always()\nexcept RuntimeError as e:\n    print(e)',
+    ),
+    'apple\nbanana\nboom\n',
+  )
+  const cases = {
+    CONCURRENT_CALLS_EXCEEDED: 'await asyncio.gather(list_items(), list_items())',
+    TOTAL_CALLS_EXCEEDED: 'for i in range(3): await list_items()',
+    REQUEST_BYTES_EXCEEDED: "await echo_query(query='π' * 80)",
+    TOTAL_REQUEST_BYTES_EXCEEDED: "for i in range(2): await echo_query(query='x' * 100)",
+    RESPONSE_BYTES_EXCEEDED: 'await repeat_x(count=1500)',
+    TOTAL_RESPONSE_BYTES_EXCEEDED: 'for i in range(2): await repeat_x(count=700)',
+  }
+  for (const [reason, call] of Object.entries(cases)) {
+    const result = await execute(
+      `import asyncio\ntry:\n    ${call}\nexcept RuntimeError:\n    print('caught')`,
+    )
+    assert(
+      result.startsWith('caught\n') && result.includes(`: ${reason} (`),
+      `${reason}: ${result}`,
+    )
+    assert(
+      result.includes(reason.includes('RESPONSE') ? 'response was withheld' : 'Call never started'),
+      result,
+    )
+  }
+  assert.equal(await execute('print(await list_items())'), 'apple\nbanana\n')
+}
+
+async function checkCodeCells(
+  client: Client,
+  workspace: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  const execute = (code: string) => codeReply(client, 'code_execute', { code })
+  assert.equal(
+    await execute(
+      [
+        "hit = (await tool_search(query='list_items', limit=1))['tools'][0]",
+        "print(hit in ALL_TOOLS, 'inputSchema' in hit, hit['annotations']['readOnlyHint'])",
+        "print('mcp__demo__add_item' in [t['name'] for t in ALL_TOOLS])",
+        "try:\n    await mcp__demo__add_item(name='denied')\nexcept NameError:\n    print('hidden')",
+        'failed = await mcp__demo__fail_always()',
+        "print(failed['isError'], failed['content'][0]['text'])",
+        "store('catalog', hit['name'])",
+        'exit()',
+        "print('unreachable')",
+      ].join('\n'),
+    ),
+    'True True True\nFalse\nhidden\nTrue boom\n',
+  )
+  assert.equal(await execute("print(load('catalog'))"), 'mcp__demo__list_items\n')
+  const code = [
+    "matches = await tool_search(query='list_items')",
+    "name = matches['tools'][0]['name']",
+    'notify(name)',
+    'yield_control()',
+    'reply = await tools[name]()',
+    "notify('catalog loaded')",
+    "print(reply['content'][0]['text'])",
+  ].join('\n')
+  const previews: string[] = []
+  const cell = await yieldedCode(
+    client,
+    { code },
+    '[Notification] mcp__demo__list_items\n',
+    previews,
+  )
+  assert.deepEqual(previews, ['[Notification] mcp__demo__list_items'])
+  assert.equal(
+    await codeReply(client, 'code_wait', { cell_id: cell }),
+    'Script completed\n[Notification] catalog loaded\napple\nbanana\n',
+  )
+  assert.equal(
+    await codeReply(client, 'code_wait', { cell_id: cell }, true),
+    'code_wait: cell not found\n',
+  )
+  const failure = await codeReply(
+    client,
+    'code_execute',
+    { code: "notify('starting')\nraise ValueError('bad input')" },
+    true,
+  )
+  assert(
+    failure.startsWith('[Notification] starting\n') && failure.includes('ValueError: bad input'),
+    failure,
+  )
+  const limited = await yieldedCode(
+    client,
+    { code: "print('abcdefgh')\nyield_control()\nprint('123456')", max_output_tokens: 1 },
+    'abcd\n[Code Mode output truncated, 5 bytes omitted]\n',
+  )
+  assert.equal(
+    await codeReply(client, 'code_wait', { cell_id: limited, max_tokens: 1 }),
+    'Script completed\n1234\n[Code Mode output truncated, 3 bytes omitted]\n',
+  )
+  const pending = await yieldedCode(
+    client,
+    { code: 'while True:\n    await mcp__demo__list_items()', yield_time_ms: 0 },
+    '',
+  )
+  assert.equal(
+    await codeReply(client, 'code_wait', { cell_id: pending, terminate: true }),
+    'Script terminated\n',
+  )
+  assert.equal(
+    await codeReply(client, 'code_wait', { cell_id: pending }, true),
+    'code_wait: cell not found\n',
+  )
+  // Neither another session nor a new session with its old ID inherits the key.
+  for (let i = 0; i < 2; i++) {
+    const another = await cloudflareFetch(`${workspace}/sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ session_id: 'other' }),
+    })
+    assert.equal(another.status, 201, await another.text())
+    const isolated = await cloudflareFetch(`${workspace}/tools/code_execute?session_id=other`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code: "print(load('catalog'))\nstore('catalog', 'private')" }),
+    })
+    assert.deepEqual(await isolated.json(), { text: 'None\n', is_error: false })
+    const closed = await cloudflareFetch(`${workspace}/sessions/other`, {
+      method: 'DELETE',
+      headers,
+    })
+    assert.equal(closed.status, 200, await closed.text())
+  }
+  assert.equal(await execute("print(load('catalog'))"), 'mcp__demo__list_items\n')
+}
+
+/** A remote agent reaches the demo server only through the Worker's Monty sandbox. */
+async function checkCodeMode(base: string): Promise<void> {
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }
+  const create = (id: string, config: Config) =>
+    cloudflareFetch(`${base}/v1/workspaces`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id, config }),
+    })
+  const refused = await create(`integ-js-${runId()}`, {
+    mounts: {},
+    mode: 'exec',
+    machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
+  })
+  assert.equal(refused.status, 400)
+  assert.match(await refused.text(), /runtime 'quickjs' does not run on Cloudflare/)
+  for (const code_mode of ['codex', 'claude_code']) {
+    const id = `integ-code-${runId()}`
+    const created = await create(id, {
+      mounts: {},
+      mode: 'exec',
+      machines: { py: { provider: 'in_process', runtime: 'monty' } },
+      code_mode,
+      ...(code_mode === 'codex'
+        ? {
+            profiles: { guest: { commands: { demo: { add_item: 'deny' } } } },
+            profile: 'guest',
+          }
+        : {
+            code_mode_limits: {
+              max_calls: 2,
+              max_concurrent_calls: 1,
+              max_request_bytes: 128,
+              max_total_request_bytes: 150,
+              max_response_bytes: 1024,
+              max_total_response_bytes: 1240,
+            },
+          }),
+      tools: {
+        demo: {
+          source: { mcp: env('MCP_URL') },
+          interfaces: { cli: false, mcp: false, code_mode: true },
+          config: { auth: { type: 'bearer', token: 'integ-token' } },
+        },
+      },
+    })
+    assert.equal(created.status, 201, await created.text())
+    const client = new Client({ name: 'mirage-integ', version: '1' })
+    try {
+      const workspace = `${base}/v1/workspaces/${id}`
+      const transport = new StreamableHTTPClientTransport(new URL(`${workspace}/mcp`), {
+        requestInit: { headers },
+      })
+      await client.connect(transport as Transport)
+      const { tools } = await client.listTools()
+      const names = tools.map((tool) => tool.name)
+      assert(names.includes('code_execute') && names.includes('code_wait'))
+      assert(!names.some((name) => name.startsWith('mcp__demo__') || name === 'list_items'))
+      if (code_mode === 'codex') await checkCodeCells(client, workspace, headers)
+      else await checkCodeLimits(client)
+    } finally {
+      await client.close()
+      await cloudflareWorkspace(base, id).close()
+    }
+  }
+}
+
 /** The fakes' launcher, its announced URLs put in this process's env. */
 async function startFakes(dir: string): Promise<ChildProcess> {
   const config = join(dir, 'fakes.json')
@@ -931,6 +1170,10 @@ async function main(): Promise<void> {
   // and each target opens a run of its own there.
   const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
+      if (target.id === 'cli-mcp') {
+        await checkCodeMode(base)
+        console.log('ok cloudflare MCP Code Mode')
+      }
       const { simulator, ...config } = await OPENERS[target.service ?? '']!(target)
       // A session's inline permissions document rides in as a profile of its
       // own, the one way the API names what a session runs under.

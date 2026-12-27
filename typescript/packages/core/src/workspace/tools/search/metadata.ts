@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../../types.ts'
+import type { JsonObject } from '../../../types.ts'
+import { isRecord } from '../../../utils/records.ts'
+import { localTarget } from '../declarations.ts'
 import type { Operation } from './types.ts'
 
 const TITLE_LIMIT = 80
@@ -70,40 +72,45 @@ export function terms(text: string, found: string[] = []): string[] {
   return found
 }
 
-function schemaTerms(
-  schema: Readonly<Record<string, JsonValue>>,
-  words: string[],
-  depth = 0,
-): void {
-  if (depth > 16) return
-  if (typeof schema.description === 'string') terms(schema.description, words)
-  const props = schema.properties
-  if (props && typeof props === 'object' && !Array.isArray(props)) {
-    for (const [key, value] of Object.entries(props)) {
-      terms(key, words)
-      if (value && typeof value === 'object' && !Array.isArray(value))
-        schemaTerms(value, words, depth + 1)
+function schemaTerms(root: JsonObject, words: string[]): void {
+  // Breadth first so shared schemas use the shortest path to the depth cap.
+  const pending: [JsonObject, number][] = []
+  const seen = new Set<JsonObject>()
+  function enqueue(schema: JsonObject, depth: number): void {
+    if (depth <= 16 && !seen.has(schema)) {
+      seen.add(schema)
+      pending.push([schema, depth])
     }
   }
-  const items = schema.items
-  if (items && typeof items === 'object' && !Array.isArray(items))
-    schemaTerms(items, words, depth + 1)
-  const branches = schema.anyOf
-  if (Array.isArray(branches)) {
-    for (const branch of branches) {
-      if (branch && typeof branch === 'object' && !Array.isArray(branch))
-        schemaTerms(branch, words, depth + 1)
+  enqueue(root, 0)
+  for (const [schema, depth] of pending) {
+    if (typeof schema.description === 'string') terms(schema.description, words)
+    if (isRecord(schema.properties)) {
+      for (const [key, value] of Object.entries(schema.properties)) {
+        terms(key, words)
+        if (key.includes('_')) terms(key.replaceAll('_', ' '), words)
+        if (isRecord(value)) enqueue(value, depth + 1)
+      }
     }
+    if (isRecord(schema.items)) enqueue(schema.items, depth + 1)
+    for (const branches of [schema.anyOf, schema.oneOf, schema.allOf]) {
+      if (Array.isArray(branches)) {
+        for (const branch of branches) if (isRecord(branch)) enqueue(branch, depth + 1)
+      }
+    }
+    const target = localTarget(root, schema.$ref)
+    if (isRecord(target)) enqueue(target, depth + 1)
   }
 }
 
 /** Index public MCP metadata and command spellings without copying a schema. */
-export function documentTerms(fn: Operation, name: string): string[] {
+export function documentTerms(fn: Operation, name: string): [string[], ReadonlySet<string>] {
   const words = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
   for (const word of [fn.sourceName, ...fn.words]) {
     const parts = terms(word)
     if (!parts.every((part) => words.includes(part))) for (const part of parts) words.push(part)
   }
+  const identifiers = new Set(words)
   if (fn.sourceName) {
     for (const word of terms(sourceTitle(fn))) if (!words.includes(word)) words.push(word)
   }
@@ -111,5 +118,5 @@ export function documentTerms(fn: Operation, name: string): string[] {
   if (native) terms(title(native.definition?.title) || title(native.annotations.title), words)
   terms(fn.description, words)
   schemaTerms(fn.inputSchema, words)
-  return words
+  return [words, identifiers]
 }

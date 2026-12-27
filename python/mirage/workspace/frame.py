@@ -10,7 +10,7 @@ from mirage.io.async_line_iterator import SharedInput
 from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.types import Ask, Claimant, CommandContext, Deny, Route
-from mirage.runtime.types import RouteDecision, RuntimeIdentity
+from mirage.runtime.types import CodeControl, RouteDecision, RuntimeIdentity
 from mirage.shell.console import JobConsole
 from mirage.shell.types import TSNodeLike
 from mirage.workspace.session.session import SessionState
@@ -142,6 +142,7 @@ class ExecutionFrame:
     runs_on_machine: Callable[..., bool] | None = None
     line_timeout: float | None = None
     shell: ProcessHandle | None = None
+    code_control: CodeControl | None = None
     substitution: bool = False
     writers: list[tuple[str | None, int]] = field(default_factory=list)
     substitution_pipes: list[BytePipe] = field(default_factory=list)
@@ -202,6 +203,7 @@ class ExecutionFrame:
             runs_on_machine=self.runs_on_machine,
             line_timeout=self.line_timeout,
             shell=self.shell,
+            code_control=self.code_control,
             substitution=self.substitution,
             stdin_writer=self.pipe_writer_of(stdin),
             inherited=self.inherited,

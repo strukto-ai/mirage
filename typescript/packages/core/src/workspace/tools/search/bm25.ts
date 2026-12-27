@@ -22,6 +22,7 @@ interface Document {
   key: string
   size: number
   counts: ReadonlyMap<string, number>
+  identifiers: ReadonlySet<string>
 }
 
 const INDEXES = new WeakMap<Activity, Map<string, Document>>()
@@ -42,11 +43,11 @@ function documentOf(fn: Operation): Document {
     if (cached?.name === name) return cached
   }
   const label = native ? name : name.replace(/^mcp__/, '')
-  const words = documentTerms(fn, label)
+  const [words, identifiers] = documentTerms(fn, label)
   const key = [fn.sourceName, ...fn.words, label].join('\n')
   const counts = new Map<string, number>()
   for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-  const doc = { name, key, size: words.length, counts }
+  const doc = { name, key, size: words.length, counts, identifiers }
   index?.set(path, doc)
   return doc
 }
@@ -57,8 +58,8 @@ export function rankMatches<T>(
   query: string,
   limit: number,
 ): T[] {
-  const words = new Set(terms(query))
-  if (!words.size || !candidates.length) return []
+  const words = [...new Set(terms(query))]
+  if (!words.length || !candidates.length) return []
   const visible = new Map<Document, Candidate<T>>()
   let size = 0
   for (const candidate of candidates) {
@@ -80,10 +81,18 @@ export function rankMatches<T>(
       scores.set(doc, (scores.get(doc) ?? 0) + (weight * count) / (count + length))
     }
   }
+  // A long parameter schema must not bury a full name or command match.
   return [...scores]
-    .sort(([a, left], [b, right]) => right - left || compareCodePoints(a.key, b.key))
+    .map(([doc, score]) => ({
+      doc,
+      score,
+      named: Number(words.every((word) => doc.identifiers.has(word))),
+    }))
+    .sort(
+      (a, b) => b.named - a.named || b.score - a.score || compareCodePoints(a.doc.key, b.doc.key),
+    )
     .slice(0, limit)
-    .flatMap(([doc]) => {
+    .flatMap(({ doc }) => {
       const candidate = visible.get(doc)
       return candidate ? [candidate.value] : []
     })

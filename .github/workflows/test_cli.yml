@@ -893,7 +893,26 @@ jobs:
       - name: CLI battery toolchain
         uses: ./.github/actions/cli-battery-setup
 
+      - name: Cache the QuickJS WASI build
+        id: quickjs-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/quickjs
+          key: quickjs-wasi-v0.19.0
+      - name: Download the QuickJS WASI build
+        if: steps.quickjs-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/quickjs
+          gh release download v0.19.0 -R quickjs-ng/quickjs \
+            -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
+      - name: Verify the QuickJS WASI build
+        run: echo "bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22  /tmp/quickjs/qjs-wasi.wasm" | sha256sum --check
+
       - name: Run every access on both hosts
+        env:
+          MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: ./python/.venv/bin/python integ/access/run.py --deployment ${{ matrix.deployment }} --host-jobs 2 --suite-jobs 3
 
   gate:

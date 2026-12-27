@@ -242,7 +242,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       # The sql mount's and the SQL state store's Postgres suites.
       POSTGRES_URL: postgres://mirage:mirage@localhost:5432/mirage_test
-      QUICKJS_BUILD: v0.18.0
+      QUICKJS_BUILD: v0.19.0
       MIRAGE_QUICKJS_HOME: /tmp/quickjs
 
     steps:
@@ -350,6 +350,8 @@ jobs:
           mkdir -p /tmp/quickjs
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
+      - name: Verify the QuickJS WASI build
+        run: echo "bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22  /tmp/quickjs/qjs-wasi.wasm" | sha256sum --check
 
       # The machine sync tests in core drive a real mirage-fuse guest and skip
       # without one. Run from rust/ so the pinned toolchain builds it.

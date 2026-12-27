@@ -190,6 +190,33 @@ def test_an_answer_past_the_room_is_refused_with_the_lines_after_it():
     assert host._answered(100) == b"ok\n"
 
 
+def test_a_full_host_descriptor_reclaims_partial_reads_and_keeps_utf8_bytes():
+    chunk = 64 * 1024
+    reply = b"x" * (chunk - 1) + "🌐".encode() + b"y" * (chunk - 4)
+    host = WasiFs(
+        WasiFiles(),
+        None,
+        output=_dropped,
+        errors=_dropped,
+        ask=lambda line: reply if line == b"large" else line,
+        room=2 * chunk,
+    )
+    host._asked(b"large\n")
+    assert host._answered(0) == b""
+    with pytest.raises(OSError) as full:
+        host._asked(b"more\n")
+    assert full.value.errno == errno.EFBIG
+    first = host._answered(chunk)
+    assert isinstance(first, bytes)
+    assert first == reply[:chunk]
+    host._asked(b"more\n")
+    assert host._answered(chunk) == reply[chunk:] + b"\n"
+    assert host._answered(chunk) == b"more\n"
+    assert host._answered(chunk) == b""
+    host._asked(b"large\n")
+    assert host._answered(2 * chunk) == reply + b"\n"
+
+
 def test_unpack_iovs_decodes_pointer_length_pairs():
     raw = struct.pack("<IIII", 16, 128, 4096, 64)
     assert unpack_iovs(raw, 2) == [(16, 128), (4096, 64)]

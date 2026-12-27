@@ -2045,6 +2045,40 @@ def _disk_body(root) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_create_with_a_new_code_mode_budget_after_stop(tmp_path):
+    app = build_app(state_root=tmp_path)
+    base = "/v1/workspaces/budget"
+    config = {
+        "mounts": {"/": {"vfs": "ram", "mode": "exec"}},
+        "machines": {"py": {"provider": "in_process", "runtime": "monty"}},
+        "code_mode_limits": {"max_calls": 1},
+    }
+    body = {"id": "budget", "config": config}
+    program = {
+        "code": "await tool_search(query='one')\n"
+        "await tool_search(query='two')\nprint('complete')"
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        made = await client.post("/v1/workspaces", json=body)
+        assert made.status_code == 201, made.text
+        limited = await client.post(base + "/tools/code_execute", json=program)
+        assert limited.json()["is_error"] is True
+        assert "TOTAL_CALLS_EXCEEDED (2 > 1)" in limited.json()["text"]
+
+        config["code_mode_limits"] = {"max_calls": 2}
+        conflict = await client.post("/v1/workspaces", json=body)
+        assert conflict.status_code == 409
+        assert (await client.post(base + "/stop")).status_code == 200
+        made = await client.post("/v1/workspaces", json=body)
+        assert made.status_code == 201, made.text
+        done = await client.post(base + "/tools/code_execute", json=program)
+        assert done.json() == {"text": "complete\n", "is_error": False}
+        assert (await client.delete(base)).status_code == 204
+
+
+@pytest.mark.asyncio
 async def test_a_stopped_workspace_starts_with_its_files_and_cwd(tmp_path):
     data = tmp_path / "data"
     data.mkdir()

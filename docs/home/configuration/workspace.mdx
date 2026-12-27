@@ -35,6 +35,7 @@ saved on the server takes the same document.
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
 | `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/tools/code-mode#what-a-call-returns) for `claude_code`. |
+| `code_mode_limits` | [Tool calls and bytes per program](#code-mode-limits) in Monty and QuickJS. |
 | `profiles`, `profile` | [Session profiles](/home/configuration/session) and the default one. |
 | `processes` | Whose processes a session lists and stops, and how many it runs: `128` by default. |
 | `command_limits` | [Output and execution limits](/home/limits#command-output). |
@@ -47,6 +48,33 @@ saved on the server takes the same document.
 | `store`, `cache`, `index` | Where state and caches live. See [State and caches](#state-and-caches). |
 | `io` | Byte-queue capacity, as `buffer_bytes`. |
 | `workspace_id`, `default_session_id` | Fixed ids instead of generated ones. |
+
+## Code Mode limits
+
+These limits apply to each Monty or QuickJS program. Set any field to a
+positive integer. Omitted fields use the defaults below.
+
+```yaml
+code_mode_limits:
+  max_concurrent_calls: 32
+  max_calls: 256
+  max_request_bytes: 1048576
+  max_response_bytes: 1048576
+  max_total_request_bytes: 8388608
+  max_total_response_bytes: 8388608
+```
+
+`max_concurrent_calls` counts calls in progress. `max_calls` counts all
+calls, including `tool_search`. Byte limits apply to each JSON request
+and response and to the totals in each direction.
+
+Use the same config with `mirage workspace create` or `POST /v1/workspaces`.
+The SDK equivalents are `code_mode_limits={"max_calls": 64}` in Python
+and `codeModeLimits: { maxCalls: 64 }` in TypeScript.
+
+To change limits, stop the workspace and create it again with the same ID
+and updated config. Stopping clears RAM mounts, in-memory sessions and
+unfinished programs. `start` reuses the saved config.
 
 ## Mount settings
 

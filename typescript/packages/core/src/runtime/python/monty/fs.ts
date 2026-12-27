@@ -129,6 +129,17 @@ export class MontyFs {
    * file by its path alone and says nothing at a close.
    */
   private writers = new Map<string, Writer>()
+  private flushing: Promise<void> | undefined
+
+  /** Publish dirty handles once for parallel calls from the same program. */
+  async beforeCall(): Promise<void> {
+    this.opened.clear()
+    if (this.files === null || !this.writers.size) return
+    this.flushing ??= this.settle(this.files).finally(() => {
+      this.flushing = undefined
+    })
+    await this.flushing
+  }
   /**
    * The row an open that only reads stat'd, for the read after it, until a
    * call changes a file.

@@ -1011,10 +1011,10 @@ async def test_named_code_calls_keep_overrides_and_scope_the_input_count(
 
     run = ws.tools._run_code
 
-    async def nested(runtime, code, sandboxes):
+    async def nested(runtime, code, sandboxes, *options):
         if code == "print(1)":
             return await original("monty", "print(2)")
-        return await run(runtime, code, sandboxes)
+        return await run(runtime, code, sandboxes, *options)
 
     monkeypatch.setattr(ws.tools, "code_execute", execute)
     monkeypatch.setattr(ws.tools, "_run_code", nested)

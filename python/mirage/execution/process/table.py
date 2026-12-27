@@ -1006,15 +1006,15 @@ class ProcessTable:
         Args:
             blocked (asyncio.AbstractEventLoop | None): a loop that is
                 waiting for this drain to return (a sync ``with`` block
-                exiting inside it). Its runners cannot run until then, so
-                they are left to unwind from their cancellation instead
-                of being joined.
+                exiting inside it). Its runners, like those on paused
+                loops, unwind from cancellation when their loop resumes.
         """
         await asyncio.gather(
             *(
                 process.join()
                 for process in self.live()
-                if process.task.get_loop() is not blocked
+                if (loop := process.task.get_loop()) is not blocked
+                and loop.is_running()
             )
         )
 

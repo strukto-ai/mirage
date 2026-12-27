@@ -132,6 +132,7 @@ from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
     coerce_read_ttl,
@@ -933,6 +934,7 @@ class WorkspaceConfig(BaseModel):
     # Whose code mode a program's functions answer as: what a call
     # returns and how one that fails says so. Unset = codex.
     code_mode: CodeMode | None = None
+    code_mode_limits: CodeModeLimits | None = None
     tools: dict[str, ToolBlock] | None = None
     # The machines commands run on, by name, in capture order: each a
     # provider, what it captures and how to reach it ({provider: docker,
@@ -1200,6 +1202,8 @@ class WorkspaceConfig(BaseModel):
             kwargs["system_time"] = self.system_time
         if self.code_mode is not None:
             kwargs["code_mode"] = self.code_mode
+        if self.code_mode_limits is not None:
+            kwargs["code_mode_limits"] = self.code_mode_limits
         if self.cache is not None:
             kwargs["cache"] = self.cache.model_copy()
         if self.index is not None:

@@ -26,6 +26,7 @@ function mkWs(): Workspace {
 interface Answer {
   text: string
   isError: boolean
+  cell_id?: string
 }
 
 async function runTool(t: unknown, input: unknown): Promise<Answer> {
@@ -65,6 +66,17 @@ describe('mastra mirageTools', () => {
       const result = await runTool(code, { runtime: 'monty', code: '1 / 0' })
       expect(result.isError).toBe(true)
       expect(result.text).toContain('ZeroDivisionError')
+      const started = await runTool(code, { runtime: 'monty', code: 'print(42)', yield_time_ms: 0 })
+      expect(started.cell_id).toBeTruthy()
+      await ws.shell('python3() { :; }; node() { :; }')
+      const rebuilt = mirageTools(ws)
+      expect(rebuilt.code_execute).toBeUndefined()
+      expect(rebuilt.code_wait?.id).toBe('mirage-code_wait')
+      expect(await runTool(rebuilt.code_wait, { cell_id: started.cell_id })).toEqual({
+        text: 'Script completed\n42\n',
+        isError: false,
+      })
+      expect(mirageTools(ws).code_wait).toBeUndefined()
     } finally {
       await ws.close()
     }

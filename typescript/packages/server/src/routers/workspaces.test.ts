@@ -1895,6 +1895,37 @@ describe('workspace cancel, kill, stop and start', () => {
     }
   })
 
+  it('creates the same workspace with a new Code Mode budget after stop', async () => {
+    const app = buildApp()
+    const base = '/v1/workspaces/budget'
+    const config = {
+      mounts: { '/': { vfs: 'ram', mode: 'exec' } },
+      machines: { py: { provider: 'in_process', runtime: 'monty' } },
+      code_mode_limits: { max_calls: 1 },
+    }
+    const body = { id: 'budget', config }
+    const program = {
+      code: "await tool_search(query='one')\nawait tool_search(query='two')\nprint('complete')",
+    }
+    try {
+      expect((await post(app, '/v1/workspaces', body)).statusCode).toBe(201)
+      const limited = await post(app, base + '/tools/code_execute', program)
+      const result = limited.json<{ is_error: boolean; text: string }>()
+      expect(result.is_error).toBe(true)
+      expect(result.text).toContain('TOTAL_CALLS_EXCEEDED (2 > 1)')
+
+      config.code_mode_limits = { max_calls: 2 }
+      expect((await post(app, '/v1/workspaces', body)).statusCode).toBe(409)
+      expect((await post(app, base + '/stop')).statusCode).toBe(200)
+      expect((await post(app, '/v1/workspaces', body)).statusCode).toBe(201)
+      const done = await post(app, base + '/tools/code_execute', program)
+      expect(done.json()).toEqual({ text: 'complete\n', is_error: false })
+      expect((await app.inject({ method: 'DELETE', url: base })).statusCode).toBe(204)
+    } finally {
+      await app.close()
+    }
+  })
+
   it('starts a stopped workspace with its files and cwd', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ws-start-'))
     const data = join(root, 'data')

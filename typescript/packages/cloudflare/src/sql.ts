@@ -13,6 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  RecordNamespaceStore,
+  type NamespaceStore,
+} from '@struktoai/mirage-core/workspace/mount/namespace/store'
+import { SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
+import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
+import { SqlWorkspaceStateStore as SqlStateStore } from '@struktoai/mirage-core/workspace/store/sql'
+import {
   SqlDialect,
   type SqlDriver,
   type SqlRow,
@@ -86,6 +93,90 @@ function row(raw: Record<string, unknown>): SqlRow {
   return out
 }
 
+const sessions = Symbol('sessions')
+
+/**
+ * Store each JSON entry separately from the shell session. Monty's store
+ * callback is synchronous, so a successful call writes through even if the
+ * object disappears before the cell or the shell line finishes.
+ */
+export class DurableSessions extends RecordNamespaceStore {
+  constructor(
+    driver: DurableObjectSqlDriver,
+    private readonly sql: DurableObjectStorageLike['sql'],
+    private readonly scope: string,
+  ) {
+    super(new SqlRecordClient(driver, scope))
+  }
+
+  private prepare(): void {
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS mirage_code_values (
+      scope TEXT NOT NULL, session TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY(scope, session, key)) WITHOUT ROWID`)
+  }
+
+  backing(session: string) {
+    return {
+      entries: (): [string, string][] => {
+        this.prepare()
+        return this.sql
+          .exec(
+            'SELECT key, value FROM mirage_code_values WHERE scope = ? AND session = ?',
+            this.scope,
+            session,
+          )
+          .toArray()
+          .map(({ key, value }) => [JSON.parse(String(key)) as string, String(value)])
+      },
+      write: (key: string, value: string): void => {
+        this.sql.exec(
+          'INSERT OR REPLACE INTO mirage_code_values (scope, session, key, value) VALUES (?, ?, ?, ?)',
+          this.scope,
+          session,
+          JSON.stringify(key),
+          value,
+        )
+      },
+    }
+  }
+
+  override async delete(keys: readonly string[]): Promise<void> {
+    this.prepare()
+    for (const key of keys) {
+      this.sql.exec(
+        'DELETE FROM mirage_code_values WHERE scope = ? AND session = ?',
+        this.scope,
+        key,
+      )
+    }
+    await super.delete(keys)
+  }
+
+  private forgetValues(): void {
+    this.prepare()
+    this.sql.exec('DELETE FROM mirage_code_values WHERE scope = ?', this.scope)
+  }
+
+  override async clear(): Promise<void> {
+    this.forgetValues()
+    await super.clear()
+  }
+
+  override async replaceAll(entries: Map<string, RecordFields>): Promise<void> {
+    this.forgetValues()
+    await super.replaceAll(entries)
+  }
+}
+
+/** Use the object's own synchronous SQLite for its sessions' Code Mode values. */
+export class SqlWorkspaceStateStore extends SqlStateStore {
+  protected override makeSessions(workspaceId: string): NamespaceStore {
+    if (this.driver instanceof DurableObjectSqlDriver)
+      return this.driver[sessions](`${this.scope}${workspaceId}/sessions/`)
+    return super.makeSessions(workspaceId)
+  }
+}
+
 /**
  * A Durable Object's own SQLite (`ctx.storage`), as the sql mount's driver.
  *
@@ -101,6 +192,10 @@ export class DurableObjectSqlDriver implements SqlDriver {
     private readonly storage: DurableObjectStorageLike,
     readonly location = labelOf('durable-object', storage),
   ) {}
+
+  [sessions](scope: string): DurableSessions {
+    return new DurableSessions(this, this.storage.sql, scope)
+  }
 
   query(sql: string, params: readonly SqlValue[] = []): Promise<SqlRow[]> {
     const cursor = this.storage.sql.exec(sql, ...params.map(bind))

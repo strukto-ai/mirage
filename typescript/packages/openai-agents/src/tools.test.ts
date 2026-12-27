@@ -18,7 +18,7 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { SessionProfile, Workspace, functionsCli } from '@struktoai/mirage-node'
 import { describe, expect, it, vi } from 'vitest'
-import { codeMode, deferredTools, mirageTools } from './tools.ts'
+import { codeMode, codeWait, deferredTools, mirageTools } from './tools.ts'
 
 function mkWs(): Workspace {
   const ram = new RAMVFS()
@@ -102,13 +102,29 @@ describe('openai codeMode', () => {
       expect(code.type).toBe('function')
       expect(code.name).toBe('code_execute')
       expect(code.description).toContain('Pass JavaScript source in the code field.')
-      expect(code.parameters).toMatchObject({ required: ['code'], additionalProperties: false })
+      expect(code.parameters).toMatchObject({
+        required: ['code', 'yield_time_ms', 'max_output_tokens'],
+        additionalProperties: false,
+      })
       const execute = vi.spyOn(ws.tools, 'codeExecute').mockResolvedValue({
         content: [{ type: 'text', text: '3\n' }],
       })
       const source = 'const x = await Promise.resolve("a\\nb")\ntext(x.length)'
       expect(await code.invoke(new RunContext(), JSON.stringify({ code: source }))).toBe('3\n')
-      expect(execute).toHaveBeenCalledWith('quickjs', source, undefined)
+      expect(execute).toHaveBeenCalledExactlyOnceWith('quickjs', source, undefined)
+      await code.invoke(
+        new RunContext(),
+        JSON.stringify({
+          code: source,
+          yield_time_ms: 500,
+          max_output_tokens: 80,
+        }),
+      )
+      expect(execute).toHaveBeenLastCalledWith('quickjs', source, {
+        yieldTimeMs: 500,
+        maxOutputTokens: 80,
+        signal: undefined,
+      })
     } finally {
       await ws.close()
     }
@@ -123,7 +139,10 @@ describe('openai codeMode', () => {
       const code = codeMode(await ws.session('orders'))
       expect(code.name).toBe('code_execute')
       expect(code.strict).toBe(true)
-      expect(code.parameters).toMatchObject({ required: ['code'], additionalProperties: false })
+      expect(code.parameters).toMatchObject({
+        required: ['code', 'yield_time_ms', 'max_output_tokens'],
+        additionalProperties: false,
+      })
       const context = new RunContext()
       await code.invoke(context, JSON.stringify({ code: "store('price', 15)" }))
       const read = JSON.stringify({ code: "print(load('price'))" })
@@ -135,6 +154,68 @@ describe('openai codeMode', () => {
     }
   }, 30_000)
 
+  it('collects a yielded cell and surfaces errors through strict functions', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      const code = codeMode(ws)
+      const wait = codeWait(ws)
+      expect(mirageTools(ws).map((t) => t.name)).toContain('code_wait')
+      expect(wait.parameters).toMatchObject({
+        required: ['cell_id', 'yield_time_ms', 'max_tokens', 'terminate'],
+        properties: { max_tokens: { anyOf: [{ type: 'integer' }, { type: 'null' }] } },
+      })
+      const context = new RunContext()
+      const started = await code.invoke(
+        context,
+        JSON.stringify({ code: 'print(42)', yield_time_ms: 0, max_output_tokens: null }),
+      )
+      if (typeof started !== 'string') throw new Error('expected a cell ID')
+      const cell = started.split('\n')[0]?.split(' ').at(-1)
+      const args = JSON.stringify({
+        cell_id: cell,
+        yield_time_ms: null,
+        max_tokens: null,
+        terminate: null,
+      })
+      expect(await wait.invoke(context, args)).toBe('Script completed\n42\n')
+      expect(await wait.invoke(context, args)).toContain('Script failed\ncode_wait:')
+      expect(await code.invoke(context, JSON.stringify({ code: '1 / 0' }))).toContain(
+        'Script failed\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  it('keeps both wait bindings available after the session shadows its interpreter', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      const session = await ws.session('worker')
+      const first = await session.tools.codeExecute('monty', "print('one')", { yieldTimeMs: 0 })
+      const second = await session.tools.codeExecute('monty', "print('two')", { yieldTimeMs: 0 })
+      await session.shell('python3() { :; }')
+      const rebuilt = mirageTools(ws, { sessionId: 'worker' })
+      expect(rebuilt.map((entry) => entry.name)).not.toContain('code_execute')
+      const wait = rebuilt.find((entry) => entry.name === 'code_wait')
+      const context = new RunContext()
+      expect(await wait?.invoke(context, JSON.stringify({ cell_id: first.cellId }))).toBe(
+        'Script completed\none\n',
+      )
+      expect(
+        await codeWait(session).invoke(context, JSON.stringify({ cell_id: second.cellId })),
+      ).toBe('Script completed\ntwo\n')
+      expect(() => codeWait(session)).toThrow(/unavailable/)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('rejects an unavailable language or a profile that blocks execution', async () => {
     const ws = new Workspace(
       { '/': new RAMVFS() },
@@ -143,6 +224,7 @@ describe('openai codeMode', () => {
     try {
       const session = await ws.session('orders')
       expect(() => codeMode(session, 'quickjs')).toThrow(/code_execute is unavailable/)
+      expect(() => codeWait(session, 'quickjs')).toThrow(/unavailable/)
       const reader = await ws.session('reader', {
         profile: SessionProfile({ commands: { python3: 'deny' } }),
       })
@@ -187,7 +269,10 @@ def quote(weight: int) -> dict:
       const code = mirageTools(ws).find((entry) => entry.name === 'code_execute')
       expect(code?.description).toContain('mcp__orders__quote')
       expect(code?.strict).toBe(true)
-      expect(code?.parameters).toMatchObject({ required: ['code'], additionalProperties: false })
+      expect(code?.parameters).toMatchObject({
+        required: ['code', 'yield_time_ms', 'max_output_tokens'],
+        additionalProperties: false,
+      })
       const result = await invoke(ws, 'code_execute', {
         code: "print((await mcp__orders__quote(weight=3))['price'])",
       })

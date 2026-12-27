@@ -43,6 +43,7 @@ import type { EntryGate } from '../../../policy/types.ts'
 import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
+import { ProgramBudget } from '../../code_mode/limits.ts'
 import { boundFunctions } from '../../tools/functions.ts'
 import type { CLIShell } from '../../tools/types.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../../runtime/mixin.ts'
@@ -360,7 +361,9 @@ export async function runOnMount(
         : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
     if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
       return [null, new IOResult({ exitCode: 2 })]
-    const stored = registry.stored.get(session.sessionId) ?? new StoredValues(registry.maxEnv)
+    const stored =
+      registry.stored.get(session.sessionId) ??
+      new StoredValues(registry.maxEnv, registry.storedBacking?.(session.sessionId))
     registry.stored.set(session.sessionId, stored)
     return await mount.runCommand(
       cmdName,
@@ -384,7 +387,13 @@ export async function runOnMount(
           ...(lineRuntime !== undefined
             ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
             : {}),
-          ...(lineRuntime !== undefined && ctx.executeFn !== undefined
+          ...(lineRuntime !== undefined && isCodeModeRuntime(lineRuntime)
+            ? { budget: new ProgramBudget(registry.codeModeLimits, context.frame.codeControl) }
+            : {}),
+          ...(context.frame.codeControl ? { codeControl: context.frame.codeControl } : {}),
+          ...(lineRuntime !== undefined &&
+          isCodeModeRuntime(lineRuntime) &&
+          ctx.executeFn !== undefined
             ? boundFunctions(
                 registry,
                 session,

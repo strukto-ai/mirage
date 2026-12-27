@@ -272,6 +272,70 @@ class ToolFunction:
             native["annotations"] = {**hints, "readOnlyHint": False}
         return native
 
+    @staticmethod
+    def _validator(
+        schema: Mapping[str, JsonValue],
+    ) -> Callable[[JsonValue], None]:
+        import jsonschema  # noqa: PLC0415 - cold start
+        from referencing import Registry  # noqa: PLC0415 - cold start
+
+        validator = jsonschema.validators.validator_for(schema)
+        validator.check_schema(schema)
+        check: Callable[[JsonValue], None] = validator(
+            schema, registry=Registry()
+        ).validate
+        return check
+
+    @functools.cached_property
+    def _output_validator(self) -> Callable[[JsonValue], None]:
+        assert self.output_schema is not None
+        return self._validator(dict(self.output_schema))
+
+    @functools.cached_property
+    def _input_validator(self) -> Callable[[JsonValue], None]:
+        schema = _optional_defaults(
+            self.input_schema
+            if self.mcp_tool is None
+            else self.mcp_tool.input_schema
+        )
+        if self.python_containers:
+            converted = copy.deepcopy(dict(schema))
+            _allow_set_duplicates(converted)
+            schema = converted
+        return self._validator(schema)
+
+    def validate_arguments(self, arguments: Mapping[str, JsonValue]) -> None:
+        """Check each call against the original input schema before lowering.
+
+        Args:
+            arguments (Mapping[str, JsonValue]): the call's arguments.
+        """
+        if self.lower is typed_words:
+            return
+        properties = self.input_schema.get("properties")
+        if self.mcp_tool is None and isinstance(properties, dict):
+            unknown = [key for key in arguments if key not in properties]
+            if unknown:
+                raise ValueError(f"unknown argument: {', '.join(unknown)}")
+        import jsonschema  # noqa: PLC0415 - cold start
+        from referencing.exceptions import (  # noqa: PLC0415 - cold start
+            Unresolvable,
+        )
+
+        try:
+            self._input_validator(dict(arguments))
+        except jsonschema.ValidationError:
+            raise ValueError(
+                "arguments do not match the input schema"
+            ) from None
+        except (jsonschema.SchemaError, Unresolvable, RecursionError) as exc:
+            logger.debug(
+                "invalid input schema for %s: %s",
+                self.name,
+                type(exc).__name__,
+            )
+            raise ValueError("invalid input schema") from None
+
     def mcp_result(
         self, output: str | dict[str, JsonValue], failed: bool
     ) -> dict[str, JsonValue]:
@@ -307,13 +371,12 @@ class ToolFunction:
             return _invalid(error)
         if schema is not None:
             import jsonschema  # noqa: PLC0415 - cold start
-            from referencing import Registry  # noqa: PLC0415 - cold start
             from referencing.exceptions import (  # noqa: PLC0415 - cold start
                 Unresolvable,
             )
 
             try:
-                jsonschema.validate(value, dict(schema), registry=Registry())
+                self._output_validator(value)
             except (
                 ValueError,
                 RecursionError,
@@ -1141,6 +1204,8 @@ _PYTHON_RESERVED = frozenset(
         "issubclass iter len list locals map max memoryview min next object oct "
         "open ord pow print property range repr reversed round set setattr slice "
         "sorted staticmethod str sum super tuple type vars zip __import__ "
+        "argv stdin __name__ __file__ tools yield_control notify exit "
+        "ValueError TypeError RuntimeError KeyError Exception SystemExit "
     ).split()
 )
 
@@ -1362,47 +1427,6 @@ def _composing(root: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     return found
 
 
-def _validate_arguments(
-    function: ToolFunction, arguments: Mapping[str, JsonValue]
-) -> None:
-    """Validate structured inputs before dispatch or conversion to flags,
-    against the server's own schema for an MCP tool, whose command may
-    read a flattened one."""
-    if function.lower is typed_words:
-        return
-    properties = function.input_schema.get("properties")
-    if function.mcp_tool is None and isinstance(properties, dict):
-        unknown = [key for key in arguments if key not in properties]
-        if unknown:
-            raise ValueError(f"unknown argument: {', '.join(unknown)}")
-    import jsonschema  # noqa: PLC0415 - cold start
-    from referencing import Registry  # noqa: PLC0415 - cold start
-    from referencing.exceptions import (  # noqa: PLC0415 - cold start
-        Unresolvable,
-    )
-
-    try:
-        schema = _optional_defaults(
-            function.input_schema
-            if function.mcp_tool is None
-            else function.mcp_tool.input_schema
-        )
-        if function.python_containers:
-            converted = copy.deepcopy(dict(schema))
-            _allow_set_duplicates(converted)
-            schema = converted
-        jsonschema.validate(dict(arguments), schema, registry=Registry())
-    except jsonschema.ValidationError:
-        raise ValueError("arguments do not match the input schema") from None
-    except (jsonschema.SchemaError, Unresolvable, RecursionError) as exc:
-        logger.debug(
-            "invalid input schema for %s: %s",
-            function.name,
-            type(exc).__name__,
-        )
-        raise ValueError("invalid input schema") from None
-
-
 async def invoke_function(
     function: ToolFunction,
     arguments: Mapping[str, JsonValue],
@@ -1416,7 +1440,7 @@ async def invoke_function(
         shell (Callable): the caller's session or a program's child.
     """
     try:
-        _validate_arguments(function, arguments)
+        function.validate_arguments(arguments)
         argv = function.argv(arguments)
     except ValueError as error:
         said = f"{' '.join(function.words)}: {error}"
@@ -1603,7 +1627,7 @@ async def call_structured(
         )
         try:
             payload = copy.deepcopy(dict(arguments))
-            _validate_arguments(function, payload)
+            function.validate_arguments(payload)
             options, nulls = _policy_words(function, payload)
             tokens = (*function.words, *options)
         except (TypeError, ValueError) as error:
@@ -1809,6 +1833,7 @@ def bound_functions(
             shell=shell,
             registry=registry,
             session=session,
+            mode=registry.code_mode,
         )
         for name, function in functions.items()
     }
@@ -1829,7 +1854,10 @@ def bound_functions(
     calls["tool_search"] = find
     if not codex:
         return calls, None
-    return calls, lambda: (listing if python else catalog)(visible())
+    # Monty copies nested schemas into the guest only when it resolves ALL_TOOLS.
+    if python:
+        return calls, lambda: listing(visible(), detach=False)
+    return calls, lambda: catalog(visible())
 
 
 async def _bound(
@@ -1838,20 +1866,19 @@ async def _bound(
     shell: CLIShell,
     registry: MountRegistry,
     session: SessionState,
+    mode: CodeMode,
 ) -> JsonValue:
     with operation_span(
         "tool.call", tool_attributes(function, session.session_id)
     ) as span:
         tool_input(span, arguments)
         if function.operation is None:
-            answer = await call_function(
-                function, arguments, shell, registry.code_mode
-            )
+            answer = await call_function(function, arguments, shell, mode)
         else:
             result = await call_structured(
                 registry, session, function, arguments
             )
-            if registry.code_mode == "codex":
+            if mode == "codex":
                 answer = {"isError": False, **result}
             elif result.get("isError") is True:
                 raise FunctionError(function.name, mcp_text(result))
@@ -1862,7 +1889,7 @@ async def _bound(
             else:
                 answer = _parsed(mcp_text(result))
         if (
-            registry.code_mode == "codex"
+            mode == "codex"
             and isinstance(answer, dict)
             and answer.get("isError") is True
         ):

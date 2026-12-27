@@ -25,6 +25,8 @@ except ImportError as exc:
 
 from mirage import __version__
 from mirage.workspace.agent.descriptions import (
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -104,6 +106,12 @@ def MirageServer(
         tools.append(
             tool(code.name, code.description, code.input_schema)(
                 partial(call, code.name)
+            )
+        )
+    if "code_wait" in names:
+        tools.append(
+            tool("code_wait", CODE_WAIT_DESCRIPTION, CODE_WAIT_INPUT)(
+                partial(call, "code_wait")
             )
         )
     return create_sdk_mcp_server(

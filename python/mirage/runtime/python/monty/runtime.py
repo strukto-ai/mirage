@@ -82,6 +82,10 @@ async def called(
         raise RuntimeError(str(error)) from error
 
 
+def _exit() -> None:
+    raise SystemExit()
+
+
 class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
     """Run Python code on the Monty sandboxed interpreter.
 
@@ -201,17 +205,36 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
         placement = ctx.runtime or CommandRuntime()
         pending: set[asyncio.Task[Any]] = set()
         ended = False
+        fs = MontyFs(files, ctx.env or {})
+        control = placement.code_control
+        budget = placement.budget
 
         async def invoke(
-            call: FunctionCall, /, *given: JsonValue, **named: JsonValue
+            name: str, /, *given: JsonValue, **named: JsonValue
         ) -> JsonValue:
             if ended:
                 raise asyncio.CancelledError
             task = asyncio.current_task()
             assert task is not None
-            pending.add(task)
+
+            async def dispatch(
+                arguments: Mapping[str, JsonValue],
+            ) -> JsonValue:
+                if budget is not None:
+                    budget.admit(
+                        name,
+                        len(ecma_json_text(arguments).encode()),
+                        len(pending),
+                    )
+                pending.add(task)
+                await fs.before_call()
+                call = placement.functions[name]
+                if budget is not None:
+                    return await budget.invoke(name, call, arguments)
+                return await call(arguments)
+
             try:
-                return await called(call, *given, **named)
+                return await called(dispatch, *given, **named)
             finally:
                 pending.discard(task)
 
@@ -221,30 +244,40 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
             for task in pending:
                 task.cancel()
 
+        callbacks: dict[str, Callable[..., Any]] = {}
+        for name in placement.functions:
+            callback = functools.partial(invoke, name)
+            setattr(callback, "__name__", name)
+            callbacks[name] = callback
         try:
             return await execution.run(
                 program,
                 ctx.cwd,
-                MontyFs(files, ctx.env or {}),
+                fs,
                 output,
                 errors,
                 {
-                    **{
-                        name: functools.partial(invoke, call)
-                        for name, call in placement.functions.items()
-                    },
+                    **callbacks,
+                    "tools": callbacks,
+                    **(
+                        {"exit": _exit}
+                        if placement.code_mode == "codex"
+                        else {}
+                    ),
                     "store": placement.stored.store,
                     "load": placement.stored.load,
-                    # Monty has no eval or globals(), so only a naming program reads it.
+                    # External names include those read through eval().
                     **(
                         {"ALL_TOOLS": placement.catalog()}
                         if placement.catalog is not None
-                        and "ALL_TOOLS" in program.code
                         else {}
                     ),
                     **self.external_lookup,
                 },
                 stop_functions=stop_functions,
+                control=(control or (lambda *_: None))
+                if placement.code_mode == "codex"
+                else None,
             )
         except asyncio.CancelledError:
             if files is not None:

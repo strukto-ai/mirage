@@ -95,8 +95,8 @@ jobs:
             # Backend core/*/fs operations, core/*/paginate, CLI helpers in
             # commands/cli/builtin and workspace/planner walks use these
             # whole-host filters in both languages.
-            # SDK declarations in tools/, workspace/agent actions and
-            # workspace/tools/ (config, registration and search) use the
+            # SDK declarations in tools/, workspace/agent actions, workspace/code_mode
+            # execution and budgets and workspace/tools/ registration use the
             # whole-host and runtime filters.
             # Their observe/trace helpers use the same broad language filters.
             # agents/deferred is a conversation adapter. Python's agents
@@ -626,15 +626,17 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/quickjs
-          key: quickjs-wasi-v0.18.0
+          key: quickjs-wasi-v0.19.0
       - name: Download the lifecycle policy engine
         if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/quickjs
-          gh release download v0.18.0 -R quickjs-ng/quickjs \
+          gh release download v0.19.0 -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
+      - name: Verify the QuickJS WASI build
+        run: echo "bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22  /tmp/quickjs/qjs-wasi.wasm" | sha256sum --check
       - uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
@@ -899,7 +901,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/quickjs
-          key: quickjs-wasi-v0.18.0
+          key: quickjs-wasi-v0.19.0
 
       - name: Download the lifecycle policy engine
         if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
@@ -907,8 +909,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/quickjs
-          gh release download v0.18.0 -R quickjs-ng/quickjs \
+          gh release download v0.19.0 -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
+      - name: Verify the QuickJS WASI build
+        run: echo "bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22  /tmp/quickjs/qjs-wasi.wasm" | sha256sum --check
 
       - name: Run workspace lifecycle JSON scenarios (Node and browser wrappers)
         working-directory: integ
@@ -1851,7 +1855,7 @@ jobs:
       S3_ENDPOINT: http://localhost:9000
       AWS_ACCESS_KEY_ID: minio
       AWS_SECRET_ACCESS_KEY: minio123
-      QUICKJS_BUILD: v0.18.0
+      QUICKJS_BUILD: v0.19.0
       WASI_BUILD: python-3.14.7-wasi_sdk-24
       MIRAGE_QUICKJS_HOME: /tmp/quickjs
       MIRAGE_WASI_HOME: /tmp/cpython-wasi
@@ -2159,6 +2163,8 @@ jobs:
           mkdir -p /tmp/quickjs
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
+      - name: Verify the QuickJS WASI build
+        run: echo "bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22  /tmp/quickjs/qjs-wasi.wasm" | sha256sum --check
 
       - name: Cache the CPython WASI build
         if: env.NEEDS_WASI == '1'

@@ -319,11 +319,41 @@ describe('mirage workspace tools', () => {
     ],
     [['glob', '**/*.py'], 'glob', { pattern: '**/*.py', path: '/' }],
     [['glob', '*.md', '/d'], 'glob', { pattern: '*.md', path: '/d' }],
-    [['code_execute', '--code', 'print(1)'], 'code_execute', { code: 'print(1)' }],
+    [
+      ['code_execute', '--code', 'print(1)'],
+      'code_execute',
+      { code: 'print(1)', yield_time_ms: 2 ** 31 - 1 },
+    ],
+    [
+      ['code_execute', '--code', '// @exec: {"yield_time_ms":0}\ntext(1)'],
+      'code_execute',
+      { code: '// @exec: {"yield_time_ms":0}\ntext(1)', yield_time_ms: 2 ** 31 - 1 },
+    ],
+    [
+      ['code_execute', '--code', '// @exec: {"max_output_tokens":1}\ntext(1)'],
+      'code_execute',
+      { code: '// @exec: {"max_output_tokens":1}\ntext(1)', yield_time_ms: 2 ** 31 - 1 },
+    ],
+    [
+      ['code_execute', '--code', '// @exec: bad\ntext(1)'],
+      'code_execute',
+      { code: '// @exec: bad\ntext(1)', yield_time_ms: 2 ** 31 - 1 },
+    ],
     [
       ['code_execute', 'monty', '--code', 'print(1)'],
       'code_execute',
-      { runtime: 'monty', code: 'print(1)' },
+      { runtime: 'monty', code: 'print(1)', yield_time_ms: 2 ** 31 - 1 },
+    ],
+    [
+      ['code_execute', '--code', 'pass', '--yield-time-ms', '0', '--max-output-tokens', '42'],
+      'code_execute',
+      { code: 'pass', yield_time_ms: 0, max_output_tokens: 42 },
+    ],
+    [['code_wait', 'a'], 'code_wait', { cell_id: 'a' }],
+    [
+      ['code_wait', 'a', '--yield-time-ms', '1', '--max-tokens', '0', '--terminate'],
+      'code_wait',
+      { cell_id: 'a', yield_time_ms: 1, max_tokens: 0, terminate: true },
     ],
   ])('%j posts its input to its route', async (args, tool, body) => {
     const { url, calls } = await toolRoute()
@@ -340,7 +370,7 @@ describe('mirage workspace tools', () => {
       {
         method: 'POST',
         url: '/v1/workspaces/w/tools/code_execute',
-        body: { runtime: 'quickjs', code: '1 + 1' },
+        body: { runtime: 'quickjs', code: '1 + 1', yield_time_ms: 2 ** 31 - 1 },
       },
     ])
   })
@@ -352,7 +382,7 @@ describe('mirage workspace tools', () => {
       {
         method: 'POST',
         url: '/v1/workspaces/w/tools/code_execute?session_id=agent',
-        body: { code: 'print(1)\n' },
+        body: { code: 'print(1)\n', yield_time_ms: 2 ** 31 - 1 },
       },
     ])
   })
@@ -398,6 +428,22 @@ describe('mirage workspace tools', () => {
     expect((await tools(url, ['edit', '/a'])).code).toBe(2)
     expect((await tools(url, ['write'])).code).toBe(2)
     expect(calls).toEqual([])
+  })
+
+  it('code_execute returns the program status', async () => {
+    const failed = await toolRoute({ text: 'ValueError: bad input', is_error: true })
+    expect((await tools(failed.url, ['code_execute'], "raise ValueError('bad input')")).code).toBe(
+      1,
+    )
+  })
+
+  it('code_execute returns an explicit yield', async () => {
+    const answer = { text: 'Script running with cell ID a\n', cell_id: 'a', is_error: false }
+    const { url, calls } = await toolRoute(answer)
+    const result = await tools(url, ['code_execute'], 'yield_control()')
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual(answer)
+    expect(calls).toHaveLength(1)
   })
 
   it('exits 1 when the tool failed', async () => {

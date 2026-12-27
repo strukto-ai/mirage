@@ -63,6 +63,27 @@ interface LineRecord {
   status?: string
 }
 
+function jsonLines<T>(body: ReadableStream<Uint8Array>, prefix = ''): () => Promise<T> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let held = ''
+  return async () => {
+    for (;;) {
+      const end = held.indexOf('\n')
+      if (end >= 0) {
+        const line = held.slice(0, end)
+        held = held.slice(end + 1)
+        if (line.startsWith(prefix) && line.length > prefix.length)
+          return JSON.parse(line.slice(prefix.length)) as T
+        continue
+      }
+      const read = await reader.read()
+      if (read.done) throw new Error('the stream ended before its last record')
+      held += decoder.decode(read.value, { stream: true })
+    }
+  }
+}
+
 async function openLine(
   id: string,
   command: string,
@@ -75,24 +96,37 @@ async function openLine(
       body: JSON.stringify({ command, open_stdin: true }),
     },
   )
-  const reader = (response.body as ReadableStream<Uint8Array>).getReader()
-  const decoder = new TextDecoder()
-  let held = ''
-  const next = async (): Promise<LineRecord> => {
-    for (;;) {
-      const end = held.indexOf('\n')
-      if (end >= 0) {
-        const line = held.slice(0, end)
-        held = held.slice(end + 1)
-        return JSON.parse(line) as LineRecord
-      }
-      const read = await reader.read()
-      if (read.done) throw new Error('the stream ended before its last record')
-      held += decoder.decode(read.value, { stream: true })
-    }
-  }
+  const next = jsonLines<LineRecord>(response.body as ReadableStream<Uint8Array>)
   const first = await next()
   return { route: `/v1/workspaces/${id}/lines/${first.line_id ?? ''}/stdin`, next }
+}
+
+interface McpMessage {
+  result?: { structuredContent?: { cell_id: string } }
+}
+
+async function mcpCode(
+  name: 'code_execute' | 'code_wait',
+  args: Record<string, unknown>,
+  id: string = name,
+): Promise<() => Promise<McpMessage>> {
+  const response = await worker.fetch('http://cloudflare.test/v1/workspaces/mcp-cli/mcp', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name, arguments: args, _meta: { progressToken: id } },
+    }),
+  })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toContain('text/event-stream')
+  return jsonLines<McpMessage>(response.body as ReadableStream<Uint8Array>, 'data: ')
 }
 
 async function writeLine(route: string, body: string | Uint8Array): Promise<number> {
@@ -350,10 +384,47 @@ describe('the server API in workerd', () => {
     expect([ran.exit_code, ran.stdout]).toEqual([0, '8\n'])
   })
 
+  it('collects a Monty cell across requests', async () => {
+    const id = 'cells'
+    const base = `/v1/workspaces/${id}`
+    const created = await call('POST', '/v1/workspaces', {
+      id,
+      config: {
+        mounts: { '/': { vfs: 'ram' } },
+        mode: 'exec',
+        machines: { py: { provider: 'in_process', runtime: 'monty' } },
+        code_mode_limits: { max_calls: 1 },
+      },
+    })
+    expect(created.status, created.text).toBe(201)
+    const started = await call('POST', `${base}/tools/code_execute`, {
+      code: "print('before')\nyield_control()\nnotify('buffered')\nprint('after')",
+    })
+    expect(started.status, started.text).toBe(200)
+    const { cell_id } = started.json as { cell_id: string }
+    expect(cell_id, started.text).toBeTruthy()
+    expect(started.json).toMatchObject({ text: `Script running with cell ID ${cell_id}\nbefore\n` })
+    const done = await call('POST', `${base}/tools/code_wait`, { cell_id })
+    expect(done.json).toEqual({
+      text: 'Script completed\n[Notification] buffered\nafter\n',
+      is_error: false,
+    })
+  })
+
+  it('retires a Monty channel on notification overflow before the next tool call', async () => {
+    const result = await call('GET', '/flood-notifications')
+    expect(result.json, result.text).toEqual({
+      exit: 1,
+      error: 'MemoryError: memory exhausted\n',
+      messages: 11,
+      before: 0,
+      next: 0,
+      calls: 1,
+    })
+  })
+
   // Monty does not wait for a reader, so what a program has printed and its
-  // reader has not taken counts against max_memory. A Worker has no process
-  // to stop, so the program runs to its end with its later prints dropped,
-  // and still ends as one out of memory does.
+  // reader has not taken counts against max_memory.
   it('ends a python3 that prints past max_memory as out of memory', async () => {
     await call('POST', '/v1/workspaces', {
       id: 'flood',
@@ -726,8 +797,13 @@ describe('the server API in workerd', () => {
     ).toContain('EACCES mail.test:587')
   })
 
-  it('runs an MCP server as a CLI, its client kept across requests', async () => {
+  it('streams MCP progress across a yielded Monty cell calling the same server as a CLI', async () => {
     const seen: string[] = []
+    const pending = new Map<string, () => void>()
+    const release = async (text: string): Promise<void> => {
+      await expect.poll(() => pending.has(text)).toBe(true)
+      pending.get(text)?.()
+    }
     const server: Server = createServer((req, res) => {
       let raw = ''
       req.on('data', (chunk: Buffer) => (raw += chunk.toString()))
@@ -770,8 +846,13 @@ describe('the server API in workerd', () => {
               : { content: [{ type: 'text', text: `echo: ${msg.params?.arguments?.text ?? ''}` }] }
         const reply = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })
         if (msg.method === 'tools/call') {
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's1' })
-          res.end(`event: message\ndata: ${reply}\n\n`)
+          const respond = () => {
+            res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's1' })
+            res.end(`event: message\ndata: ${reply}\n\n`)
+          }
+          const text = msg.params?.arguments?.text ?? ''
+          if (['start', 'three', 'four', 'cancel'].includes(text)) pending.set(text, respond)
+          else respond()
           return
         }
         res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's1' })
@@ -785,10 +866,12 @@ describe('the server API in workerd', () => {
         id: 'mcp-cli',
         config: {
           mounts: { '/': { vfs: 'ram' } },
+          mode: 'exec',
+          machines: { py: { provider: 'in_process', runtime: 'monty' } },
           tools: {
             wiki: {
               source: { mcp: base },
-              interfaces: { cli: true },
+              interfaces: { cli: true, code_mode: true },
               config: { auth: { type: 'bearer', token: 'mcp-cloudflare' } },
             },
           },
@@ -799,9 +882,73 @@ describe('the server API in workerd', () => {
       expect(first.stdout).toContain('echo: one')
       const second = await shell('mcp-cli', 'wiki echo-text --text two')
       expect(second.stdout).toContain('echo: two')
+      const executing = await mcpCode('code_execute', {
+        code: [
+          "notify('starting')",
+          "await mcp__wiki__echo_text(text='start')",
+          'yield_control()',
+          "reply = await mcp__wiki__echo_text(text='three')",
+          "notify(reply['content'][0]['text'])",
+          "reply = await mcp__wiki__echo_text(text='four')",
+          "print(reply['content'][0]['text'])",
+        ].join('\n'),
+      })
+      expect(await executing()).toMatchObject({
+        method: 'notifications/progress',
+        params: { progressToken: 'code_execute', message: '[Notification] starting' },
+      })
+      await release('start')
+      const started = await executing()
+      const cell_id = started.result?.structuredContent?.cell_id
+      if (!cell_id) throw new Error(`Missing cell ID in ${JSON.stringify(started)}`)
+      expect(started).toMatchObject({
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: `Script running with cell ID ${cell_id}\n[Notification] starting\n`,
+            },
+          ],
+        },
+      })
+      const waiting = mcpCode('code_wait', { cell_id, yield_time_ms: 5_000 })
+      await expect
+        .poll(async () => {
+          const probe = await mcpCode('code_wait', { cell_id, yield_time_ms: 0 }, 'probe')
+          return probe()
+        })
+        .toMatchObject({
+          result: { content: [{ text: 'code_wait: cell already has an active waiter\n' }] },
+        })
+      await release('three')
+      const next = await waiting
+      expect(await next()).toMatchObject({
+        method: 'notifications/progress',
+        params: { progressToken: 'code_wait', message: '[Notification] echo: three' },
+      })
+      await release('four')
+      expect(await next()).toMatchObject({
+        result: {
+          content: [
+            { type: 'text', text: 'Script completed\n[Notification] echo: three\necho: four\n' },
+          ],
+        },
+      })
+      const active = await mcpCode('code_execute', {
+        code: "await mcp__wiki__echo_text(text='cancel')",
+        yield_time_ms: 0,
+      })
+      const cancel = (await active()).result?.structuredContent?.cell_id
+      expect(cancel).toBeTruthy()
+      await expect.poll(() => pending.has('cancel')).toBe(true)
+      const stopped = await mcpCode('code_wait', { cell_id: cancel, terminate: true })
+      expect(await stopped()).toMatchObject({
+        result: { content: [{ type: 'text', text: 'Script terminated\n' }] },
+      })
       expect(seen.every((s) => s.endsWith('Bearer mcp-cloudflare'))).toBe(true)
     } finally {
       server.close()
+      server.closeAllConnections()
     }
   }, 60_000)
 

@@ -179,15 +179,22 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
     const stop = mergeSignals(ctx.signal, deadline)
     const files = RuntimeFiles.of(ctx, this.binding)
     const room = memoryRoom()
-    const calls = new FunctionCalls(functions, stored, ctx.runtime?.catalog, room)
+    const calls = new FunctionCalls(
+      functions,
+      stored,
+      ctx.runtime?.catalog,
+      room,
+      ctx.runtime?.budget,
+      ctx.runtime?.codeControl,
+    )
     try {
       const exitCode = await engine.run(
         argv,
         program.stdin,
         Object.entries(ctx.env ?? {}),
         new WasiFiles(stop === undefined ? files : (files?.withSignal(stop) ?? null)),
-        output,
-        errors,
+        calls.track(output),
+        calls.track(errors),
         stop,
         room,
         (request) => calls.answer(request),

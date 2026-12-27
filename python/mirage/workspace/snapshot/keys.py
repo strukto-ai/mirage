@@ -43,6 +43,7 @@ class StateKey(StrEnum):
     NETWORK = "network"
     SYSTEM_TIME = "system_time"
     CODE_MODE = "code_mode"
+    CODE_MODE_LIMITS = "code_mode_limits"
 
 
 class MountKey(StrEnum):

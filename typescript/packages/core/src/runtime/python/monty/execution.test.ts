@@ -25,6 +25,7 @@ import type { Context } from '../../../commands/config.ts'
 import { runWithDeadline } from '../../../utils/abort.ts'
 import { POOL_WORKERS, SHARED_THREAD_SECONDS } from './constants.ts'
 import { MontyExecution, compileError } from './execution.ts'
+import { MontyRuntime } from './runtime.ts'
 import type * as loader from './loader.ts'
 import { onLog } from '../../../test-utils.ts'
 
@@ -162,6 +163,88 @@ describe('compileError', () => {
 })
 
 describe('MontyExecution.run', () => {
+  it('allows the producer of piped stdin to use the last worker', async () => {
+    const execution = new MontyExecution()
+    const pool = vi.spyOn(execution as unknown as PoolHooks, 'loadPool')
+    async function* producer() {
+      expect(pool).not.toHaveBeenCalled()
+      yield await Promise.resolve(new Uint8Array([42]))
+    }
+    try {
+      const result = await runOf(
+        execution,
+        { code: 'print(stdin[0])', args: [], stdin: producer() },
+        { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') },
+        null,
+      )
+      expect(result.exitCode).toBe(0)
+      expect(pool).toHaveBeenCalledTimes(1)
+    } finally {
+      await execution.close()
+    }
+  })
+
+  it('aborts a stalled pipe before checkout', async () => {
+    const execution = new MontyExecution()
+    const pool = vi.spyOn(execution as unknown as PoolHooks, 'loadPool')
+    const controller = new AbortController()
+    const stdin = {
+      [Symbol.asyncIterator]() {
+        return {
+          next() {
+            controller.abort()
+            return new Promise<never>(() => undefined)
+          },
+        }
+      },
+    }
+    try {
+      const result = await runOf(
+        execution,
+        { code: 'pass', args: [], stdin },
+        { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/'), signal: controller.signal },
+        null,
+      )
+      expect(result.exitCode).toBe(1)
+      expect(pool).not.toHaveBeenCalled()
+    } finally {
+      await execution.close()
+    }
+  })
+
+  it('aborts while a rejected stdin chunk is stalled in iterator.return()', async () => {
+    const execution = new MontyExecution()
+    const pool = vi.spyOn(execution as unknown as PoolHooks, 'loadPool')
+    const controller = new AbortController()
+    let release!: () => void
+    const closing = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    async function* producer() {
+      try {
+        yield new Uint8Array(2)
+      } finally {
+        controller.abort()
+        await closing
+      }
+    }
+    try {
+      const result = await runWithMemory(new MemoryBudget(1, () => 0), () =>
+        runOf(
+          execution,
+          { code: 'pass', args: [], stdin: producer() },
+          { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/'), signal: controller.signal },
+          null,
+        ),
+      )
+      expect(result.exitCode).toBe(1)
+      expect(pool).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await execution.close()
+    }
+  })
+
   it('stops at its deadline while it waits for a worker, and gives a late one back', async () => {
     const execution = new MontyExecution()
     const late = { workerPid: undefined, close: vi.fn(() => Promise.resolve()) }
@@ -377,35 +460,46 @@ describe('MontyExecution.run', () => {
   // taken count against the workspace's memory room. The run ends as a
   // program out of memory does: its worker is stopped, so a program that
   // never ends does, and the write its sink still holds is not waited for.
-  it('ends a run that prints past the memory room as out of memory', async () => {
-    const execution = new MontyExecution()
-    let taken = 0
-    const output = (): Promise<void> => {
-      taken += 1
-      return new Promise<void>(() => undefined)
-    }
-    let said = ''
-    const errors = (data: Uint8Array): Promise<void> => {
-      said += new TextDecoder().decode(data)
-      return Promise.resolve()
-    }
-    try {
-      const result = await runWithMemory(new MemoryBudget(8 << 20, () => 0), () =>
-        execution.run(
-          { code: 'while True:\n    print("x" * 100000)\n', args: [], stdin: null },
-          { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') },
-          null,
-          output,
-          errors,
-        ),
-      )
-      expect(result.exitCode).toBe(1)
-      expect(said).toBe('MemoryError: memory exhausted\n')
-      expect(taken).toBe(1)
-    } finally {
-      await execution.close()
-    }
-  }, 30_000)
+  it.each(['print', 'notify'])(
+    'ends %s past the memory room as out of memory',
+    async (writer) => {
+      const execution = new MontyExecution()
+      let taken = 0
+      const output = (): Promise<void> => {
+        taken += 1
+        return new Promise<void>(() => undefined)
+      }
+      let said = ''
+      const errors = (data: Uint8Array): Promise<void> => {
+        said += new TextDecoder().decode(data)
+        return Promise.resolve()
+      }
+      try {
+        const code = `while True:\n    try:\n        ${writer}("x" * 100000)\n    except Exception:\n        pass\n`
+        const result = await runWithMemory(new MemoryBudget(8 << 20, () => 0), () =>
+          new MontyRuntime().interpret(
+            execution,
+            { code, args: [], stdin: null },
+            {
+              stdin: null,
+              flags: {},
+              cwd: PathSpec.fromStrPath('/'),
+              timeoutSeconds: 20,
+              runtime: { execAllowed: true, codeControl: () => true },
+            },
+            output,
+            errors,
+          ),
+        )
+        expect(result.exitCode).toBe(1)
+        expect(said).toBe('MemoryError: memory exhausted\n')
+        expect(taken).toBe(1)
+      } finally {
+        await execution.close()
+      }
+    },
+    30_000,
+  )
 
   // What a sink has taken no longer counts: a reader that keeps up prints
   // many times the room.

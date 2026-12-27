@@ -838,6 +838,7 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
                 "network",
                 "system_time",
                 "code_mode",
+                "code_mode_limits",
                 "tools",
                 "machines",
                 "route_policy",

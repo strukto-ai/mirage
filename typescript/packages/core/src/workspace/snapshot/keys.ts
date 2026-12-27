@@ -40,6 +40,7 @@ export const StateKey = Object.freeze({
   NETWORK: 'network',
   SYSTEM_TIME: 'system_time',
   CODE_MODE: 'code_mode',
+  CODE_MODE_LIMITS: 'code_mode_limits',
 } as const)
 
 export const MountKey = Object.freeze({

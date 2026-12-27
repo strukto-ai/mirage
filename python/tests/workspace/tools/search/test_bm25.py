@@ -16,6 +16,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from mirage.commands.cli.mcp.types import MCPTool
+from mirage.types import JsonValue
 from mirage.utils.activity import Activity
 from mirage.workspace.tools.functions import ToolFunction, json_words
 from mirage.workspace.tools.search import bm25
@@ -86,3 +87,49 @@ def test_large_nested_parameter_description_is_searchable() -> None:
         json_words,
     )
     assert rank({fn.name: fn}, "freight") == [fn]
+
+
+def test_query_matching_a_full_name_precedes_incidental_mentions() -> None:
+    actual = ToolFunction(
+        "list_invoices",
+        ("billing", "list-invoices"),
+        "",
+        {"properties": {"filter": {"description": "field " * 500}}},
+        json_words,
+    )
+    other = ToolFunction(
+        "help", ("billing", "help"), "List invoices.", {}, json_words
+    )
+    tools = {fn.name: fn for fn in (other, actual)}
+    assert rank(tools, "list invoices") == [actual, other]
+    assert rank(tools, "billing invoice", 1) == [actual]
+    assert rank(tools, "help") == [other]
+
+
+def test_index_follows_only_reachable_local_parameter_schemas() -> None:
+    deep: dict[str, JsonValue] = {"$ref": "#/$defs/Address"}
+    for _ in range(14):
+        deep = {"items": deep}
+    fn = ToolFunction(
+        "checkout",
+        ("checkout",),
+        "",
+        {
+            "properties": {"long": deep},
+            "oneOf": [{"allOf": [{"$ref": "#/$defs/Address"}]}],
+            "$defs": {
+                "Address": {
+                    "properties": {
+                        "postal_code": {"description": "Shipping destination"},
+                        "parent": {"$ref": "#/$defs/Address"},
+                    }
+                },
+                "Unused": {"description": "irrelevant"},
+            },
+        },
+        json_words,
+    )
+    tools = {fn.name: fn}
+    for query in ("postal", "postal_code", "destination"):
+        assert rank(tools, query) == [fn]
+    assert rank(tools, "irrelevant") == []

@@ -1490,6 +1490,7 @@ async def run_prepared_line(
         else EvaluationContext(effective_session, parent=parent)
     )
     if context is not parent:
+        context.frame.code_control = line_handle.code_control
         context.frame.shell = (
             parent.frame.shell
             if parent is not None

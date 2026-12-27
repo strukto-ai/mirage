@@ -22,7 +22,6 @@ import { materialize } from '../../../io/types.ts'
 import { boundDeadline } from '../../../utils/abort.ts'
 import { boundSystemClock } from '../../../utils/clock.ts'
 import { TZ_VAR } from '../../../utils/timezone.ts'
-import type { JsonValue } from '../../../types.ts'
 import type { RuntimeFiles } from '../../files.ts'
 import type { OutputFn, Program, RunResult } from '../../types.ts'
 import { mainFilename } from '../execution.ts'
@@ -224,7 +223,9 @@ export class MontyExecution {
     private readonly apiKey: string | null = null,
   ) {
     this.limits = maxMemory === null ? LIMITS : { ...LIMITS, maxMemory }
-    this.shared = shared && url === null
+    // A Durable Object can disappear while it holds the isolate's only
+    // worker. Keep its pool with the runtime so other objects can still run.
+    this.shared = shared && url === null && !sharesThread()
   }
 
   /**
@@ -247,7 +248,9 @@ export class MontyExecution {
     errors: OutputFn,
     externalLookup?: (
       signal: AbortSignal,
-    ) => Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
+      fs: MontyFs,
+      prints: Pick<Prints, 'size' | 'write'>,
+    ) => Readonly<Record<string, unknown>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
     // live to observe the limit deadline and the kill signal; a trip
@@ -261,10 +264,26 @@ export class MontyExecution {
     // runs under, or SHARED_THREAD_SECONDS if that is sooner. Past its
     // deadline it fires the deadline itself, as the timer would have.
     const shared = sharesThread()
-    const due = shared ? boundDeadline() : null
-    const left = due === null ? null : Math.max(due.at - performance.now(), 1) / 1000
-    const binds = left !== null && left <= SHARED_THREAD_SECONDS
     try {
+      // A pipe's producer may need the last worker in this pool.
+      let stdin: Uint8Array | null | typeof INTERRUPTED = null
+      try {
+        if (program.stdin !== null) {
+          // The signal can interrupt a pull, but the producer's return()
+          // may never settle. The race also observes a late read failure.
+          stdin = await Promise.race([
+            materialize(program.stdin, interruption.stop.signal),
+            interruption.promise,
+          ])
+        }
+      } catch (error) {
+        if (interruption.stop.signal.aborted) return this.interrupted(interruption, ctx)
+        throw error
+      }
+      if (stdin === INTERRUPTED) return this.interrupted(interruption, ctx)
+      const due = shared ? boundDeadline() : null
+      const left = due === null ? null : Math.max(due.at - performance.now(), 1) / 1000
+      const binds = left !== null && left <= SHARED_THREAD_SECONDS
       // A script is Monty's own script_name, which it keeps the last part of
       // for `__file__`, under the directory a feed starts in.
       const checkout = this.checkout(
@@ -294,22 +313,31 @@ export class MontyExecution {
       }
       const workerPid = session.workerPid
       const letGo = holdWorker(workerPid)
-      const prints = new Prints(output, errors)
+      const { stop } = interruption
+      const prints = new Prints(output, errors, (reason) => {
+        // A guest may catch a failed notify. Stop its host calls now and
+        // retire the worker before Monty can resume the next turn.
+        logger.debug?.(`monty: worker ${String(workerPid)} printed past the memory room`)
+        stop.abort()
+        if (workerPid !== undefined) killWorker(workerPid)
+        else if (session.interrupt) session.interrupt(reason)
+        else throw reason
+      })
       try {
         // The prints are handed on inside the race, so a deadline or a kill
         // still stops a run whose reader holds its last writes back. The
         // kill ends the worker, not a host callback still at work (a scan
         // lists directory after directory), so the file calls stop too.
-        const { stop } = interruption
         const guestFiles = files?.withSignal(stop.signal) ?? null
         const fs = new MontyFs(await this.loadModule(), ctx.env ?? {}, guestFiles)
         const run = this.feedOne(
           session,
           program,
+          stdin,
           ctx,
           fs,
           prints,
-          externalLookup?.(stop.signal) ?? {},
+          externalLookup?.(stop.signal, fs, prints) ?? {},
           binds,
         )
           .finally(() => {
@@ -530,19 +558,14 @@ export class MontyExecution {
   private async feedOne(
     session: MontySessionLike,
     program: Program,
+    stdin: Uint8Array | null,
     ctx: Context,
     fs: MontyFs,
     prints: Prints,
-    externalLookup: Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
+    externalLookup: Readonly<Record<string, unknown>>,
     atDeadline: boolean,
   ): Promise<[number, string] | null> {
     const module = await this.loadModule()
-    // Monty has no `sys.stdin`, so piped bytes ride in as a global the
-    // same way argv does: raw bytes, null when nothing was piped.
-    const stdin = program.stdin === null ? null : await materialize(program.stdin)
-    // Read before the turn starts: a session reports no pid while one is in
-    // flight.
-    const workerPid = session.workerPid
     const options: Record<string, unknown> = {
       // argv[0] is the program's own name when the caller has one (a
       // CLI install's head word), else the interpreter's placeholder.
@@ -550,17 +573,7 @@ export class MontyExecution {
       // with no operand, so an empty prog is an answer.
       inputs: { argv: [program.prog ?? DEFAULT_PROG, ...program.args], stdin },
       cwd: ctx.cwd.virtual,
-      // Monty goes on printing whatever its callback throws, so the write
-      // that passes the memory room stops the worker here.
-      printCallback: (stream: StreamName, text: string): void => {
-        try {
-          prints.write(stream, text)
-        } catch (caught) {
-          if (!(caught instanceof MemoryExhausted)) throw caught
-          logger.debug?.(`monty: worker ${String(workerPid)} printed past the memory room`)
-          killWorker(workerPid)
-        }
-      },
+      printCallback: prints.write,
       os: fs.handle,
       ...(Object.keys(externalLookup).length > 0 ? { externalLookup: { ...externalLookup } } : {}),
     }
@@ -602,8 +615,8 @@ export class MontyExecution {
  * behind the one before it; the first that fails stops the rest, and
  * `end` reports it. A reader that falls behind holds nothing back, so what
  * is chained counts against the memory room of the workspace the run began
- * in, as any object a command builds does: the write that passes it throws
- * and stops the rest.
+ * in, as any object a command builds does: the write that passes it stops
+ * the worker and drops the rest.
  */
 class Prints {
   private readonly sinks: Record<StreamName, OutputFn>
@@ -612,14 +625,20 @@ class Prints {
   private failure: { error: unknown } | null = null
   private stopped = false
   private held = 0
-  /** What the write that passed the memory room threw, null while the chain has fitted. */
+  size = 0
+  /** The error to report if queued writes exceeded the memory room. */
   exhausted: MemoryExhausted | null = null
 
   /**
    * @param output where stdout goes.
    * @param errors where stderr goes.
+   * @param exhaust stops the run when queued writes no longer fit.
    */
-  constructor(output: OutputFn, errors: OutputFn) {
+  constructor(
+    output: OutputFn,
+    errors: OutputFn,
+    private readonly exhaust: (reason: MemoryExhausted) => void,
+  ) {
     this.sinks = { stdout: output, stderr: errors }
   }
 
@@ -631,8 +650,10 @@ class Prints {
     if (this.budget !== null && this.held > this.budget.room()) {
       this.exhausted = new MemoryExhausted()
       this.stopped = true
-      throw this.exhausted
+      this.exhaust(this.exhausted)
+      return
     }
+    this.size += data.length
     this.writing = this.writing
       .then(async () => {
         if (this.failure !== null || this.stopped) return

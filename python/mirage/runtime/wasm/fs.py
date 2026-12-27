@@ -314,7 +314,7 @@ class WasiFs:
         self._ask = ask
         self._room = room
         self._asking = b""
-        self._answers = b""
+        self._answers = bytearray()
         self.exit_code: int | None = None
         self._memory: wasmtime.Memory | None = None
         self._fds: FileTable[FdEntry] = FileTable(first_id=4)
@@ -346,12 +346,13 @@ class WasiFs:
             raise OSError(errno.EFBIG, "host descriptor is full")
         *lines, self._asking = (self._asking + data).split(b"\n")
         for line in lines:
-            answer = self._ask(line) + b"\n"
-            held = len(self._asking) + len(self._answers) + len(answer)
+            answer = self._ask(line)
+            held = len(self._asking) + len(self._answers) + len(answer) + 1
             if self._room is not None and held > self._room:
                 self._asking = b""
                 raise OSError(errno.EFBIG, "host descriptor is full")
-            self._answers += answer
+            self._answers.extend(answer)
+            self._answers.extend(b"\n")
 
     def _answered(self, size: int) -> bytes:
         """Hand the guest the answers it has not read yet.
@@ -359,7 +360,9 @@ class WasiFs:
         Args:
             size (int): byte budget.
         """
-        taken, self._answers = self._answers[:size], self._answers[size:]
+        with memoryview(self._answers) as answers:
+            taken = bytes(answers[:size])
+        del self._answers[:size]
         return taken
 
     def proc_exit(self, caller: "wasmtime.Caller", code: int) -> None:

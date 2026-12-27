@@ -466,6 +466,19 @@ def glob_cmd(
     )
 
 
+def _cell_integer(flag: str, help_text: str) -> Any:
+    return typer.Option(None, flag, min=0, max=2**53 - 1, help=help_text)
+
+
+_YIELD_TIME = _cell_integer(
+    "--yield-time-ms",
+    "Milliseconds to wait before returning available output.",
+)
+# Keep the program's exit status unless the caller or guest asks to
+# yield. The longest portable timer outlasts the daemon request.
+_COMMAND_WAIT_MS = 2**31 - 1
+
+
 def code_execute_cmd(
     runtime: str | None = typer.Argument(
         None,
@@ -479,12 +492,48 @@ def code_execute_cmd(
     code: str | None = typer.Option(
         None, "--code", help="Program text. Reads stdin if omitted."
     ),
+    yield_time_ms: int | None = _YIELD_TIME,
+    max_output_tokens: int | None = _cell_integer(
+        "--max-output-tokens", "Limit output tokens in this response."
+    ),
 ) -> None:
     """Run a program and read what it prints."""
-    arguments = {"code": code if code is not None else sys.stdin.read()}
+    arguments: dict[str, Any] = {
+        "code": code if code is not None else sys.stdin.read(),
+        "yield_time_ms": (
+            _COMMAND_WAIT_MS if yield_time_ms is None else yield_time_ms
+        ),
+    }
     if runtime is not None:
         arguments["runtime"] = runtime
+    if max_output_tokens is not None:
+        arguments["max_output_tokens"] = max_output_tokens
     call_tool(workspace_id, session_id, "code_execute", arguments)
+
+
+def code_wait_cmd(
+    cell_id: str = typer.Argument(..., help="Cell ID from code_execute."),
+    workspace_id: str | None = WORKSPACE,
+    session_id: str | None = SESSION,
+    yield_time_ms: int | None = _YIELD_TIME,
+    max_tokens: int | None = _cell_integer(
+        "--max-tokens", "Limit output tokens in this response."
+    ),
+    terminate: bool = typer.Option(
+        False, "--terminate", help="Stop this cell."
+    ),
+) -> None:
+    """Read new output from a Code Mode cell in this session."""
+    if not cell_id:
+        fail("expected a cell ID", 2)
+    arguments: dict[str, Any] = {"cell_id": cell_id}
+    if yield_time_ms is not None:
+        arguments["yield_time_ms"] = yield_time_ms
+    if max_tokens is not None:
+        arguments["max_tokens"] = max_tokens
+    if terminate:
+        arguments["terminate"] = True
+    call_tool(workspace_id, session_id, "code_wait", arguments)
 
 
 def shell_cmd(
@@ -509,3 +558,4 @@ app.command("ls")(ls_cmd)
 app.command("grep")(grep_cmd)
 app.command("glob")(glob_cmd)
 app.command("code_execute")(code_execute_cmd)
+app.command("code_wait")(code_wait_cmd)

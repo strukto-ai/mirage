@@ -22,9 +22,15 @@ declare module 'cloudflare:workers' {
     transactionSync<T>(fn: () => T): T
   }
 
+  interface State {
+    readonly storage: Storage
+    readonly id: { toString(): string }
+    abort(reason: string): never
+  }
+
   export class DurableObject<Env = unknown> {
-    constructor(ctx: { readonly storage: Storage }, env: Env)
-    protected readonly ctx: { readonly storage: Storage }
+    constructor(ctx: State, env: Env)
+    protected readonly ctx: State
     protected readonly env: Env
   }
 }

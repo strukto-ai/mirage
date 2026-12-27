@@ -23,6 +23,7 @@ import {
   FORMAT,
   PARAM,
   requestOverBridge,
+  respond,
 } from './transport.ts'
 
 const PAGE = 'https://app.test/index.html'
@@ -84,8 +85,76 @@ async function bridgedCall(operation: () => Promise<unknown>): Promise<unknown> 
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('the shared memory bridge', () => {
+  const capacity = 64 * 1024
+  const header = 16
+
+  it('takes worker signals across a split UTF-8 character and reuses a full buffer', async () => {
+    const buffer = new SharedArrayBuffer(header + capacity)
+    const cells = new Int32Array(buffer, 0, 4)
+    const chunks: Uint8Array[] = []
+    const woken: number[] = []
+    const signal = Atomics.notify
+    vi.spyOn(Atomics, 'notify').mockImplementation(() => {
+      chunks.push(new Uint8Array(buffer, header, cells[2]).slice())
+      queueMicrotask(() => {
+        Atomics.store(cells, 0, 0)
+        woken.push(signal(cells, 0))
+      })
+      return 0
+    })
+    const text = 'x'.repeat(capacity - 2) + '🌐'
+    await respond(buffer, () => Promise.resolve(text))
+    expect(cells[3]).toBe(0)
+    expect(chunks.map((chunk) => chunk.length)).toEqual([capacity, 4])
+    const joined = new Uint8Array(Atomics.load(cells, 1))
+    for (const [index, chunk] of chunks.entries()) joined.set(chunk, index * capacity)
+    expect(new TextDecoder().decode(joined)).toBe(JSON.stringify(text))
+    const bytes = new Uint8Array(capacity).fill(255)
+    await respond(buffer, () => Promise.resolve(bytes))
+    expect(cells[3]).toBe(1)
+    expect(chunks).toHaveLength(3)
+    expect(chunks[2]).toEqual(bytes)
+    if ('waitAsync' in Atomics) expect(woken).toEqual([1, 1, 1])
+  })
+
+  it('stops sending chunks when the worker interrupts a transfer', async () => {
+    const buffer = new SharedArrayBuffer(header + capacity)
+    const cells = new Int32Array(buffer, 0, 4)
+    const signal = Atomics.notify
+    const sent = vi.spyOn(Atomics, 'notify').mockImplementation(() => {
+      queueMicrotask(() => {
+        Atomics.store(cells, 0, -1)
+        signal(cells, 0)
+      })
+      return 0
+    })
+    await respond(buffer, () => Promise.resolve(new Uint8Array(capacity + 1)))
+    expect(sent).toHaveBeenCalledOnce()
+    expect(cells[0]).toBe(-1)
+  })
+
+  it('polls on a timer when asynchronous atomic waits are unavailable', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Atomics', Object.create(Atomics, { waitAsync: { value: undefined } }))
+    const buffer = new SharedArrayBuffer(header + capacity)
+    const cells = new Int32Array(buffer, 0, 4)
+    const sent = vi.spyOn(Atomics, 'notify').mockImplementation(() => {
+      setTimeout(() => Atomics.store(cells, 0, 0), 0)
+      return 0
+    })
+    const pending = respond(buffer, () => Promise.resolve(new Uint8Array(capacity + 1)))
+    await vi.runAllTimersAsync()
+    await pending
+    expect(sent).toHaveBeenCalledTimes(2)
+    expect(cells[2]).toBe(1)
+    expect(cells[0]).toBe(0)
+  })
 })
 
 describe('the service worker bridge', () => {

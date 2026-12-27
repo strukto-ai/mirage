@@ -147,8 +147,9 @@ describe('MirageRpcServer', () => {
       const listed = (await call(rpc, 'tools/list', {})).result as {
         tools: { description: string }[]
       }
-      expect(listed.tools.at(-1)?.description).toContain('print(value)')
-      expect(listed.tools.at(-1)).toMatchObject({
+      expect(listed.tools.at(-1)).toMatchObject({ name: 'code_wait' })
+      expect(listed.tools.at(-2)?.description).toContain('print(value)')
+      expect(listed.tools.at(-2)).toMatchObject({
         name: 'code_execute',
         inputSchema: { required: ['code'] },
       })

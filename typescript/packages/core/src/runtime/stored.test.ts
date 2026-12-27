@@ -35,7 +35,15 @@ describe('StoredValues', () => {
       stored.store(1, 'x')
     }).toThrow(new TypeError('store key must be a string'))
     expect(() => stored.load(null)).toThrow(new TypeError('load key must be a string'))
-    for (const value of [Number.NaN, undefined, { a: [Infinity] }, () => 1]) {
+    const masked = Object.assign([Number.NaN], { every: () => true })
+    for (const value of [
+      Number.NaN,
+      undefined,
+      { a: [Infinity] },
+      () => 1,
+      Array<number>(1),
+      masked,
+    ]) {
       expect(() => {
         stored.store('bad', value)
       }).toThrow('Only plain serializable objects can be stored')

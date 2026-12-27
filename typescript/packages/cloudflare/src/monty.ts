@@ -32,10 +32,13 @@ const MODULES: Record<string, WebAssembly.Module> = {
 /**
  * A worker that is this isolate itself: monty's own dispatch loop answers
  * each message in turn, with every message copied as a thread boundary
- * would copy it. There is no thread to end, so core holds a run to monty's
- * own clock rather than to a kill.
+ * would copy it. Monty's clock bounds uninterrupted Python. At a host
+ * callback the channel can also be retired before Python resumes.
  */
-function inProcessWorker(options: unknown): (signal?: AbortSignal) => Promise<unknown> {
+function inProcessWorker(
+  options: unknown,
+  onError: (handler: (reason: Error) => void) => void,
+): (signal?: AbortSignal) => Promise<unknown> {
   return (signal) => {
     const listeners: ((message: unknown) => void)[] = []
     let handler: ((request: unknown) => void) | undefined
@@ -54,8 +57,11 @@ function inProcessWorker(options: unknown): (signal?: AbortSignal) => Promise<un
       onMessage: (listener: (message: unknown) => void): void => {
         listeners.push(listener)
       },
-      onError: (): void => undefined,
-      terminate: (): void => undefined,
+      onError,
+      terminate: (): void => {
+        handler = undefined
+        listeners.length = 0
+      },
     }
     return monty.WorkerChannel.create(like, options, signal)
   }
@@ -67,13 +73,19 @@ const MONTY: MontyModuleLike = {
   Monty: {
     async create(create: Record<string, unknown> = {}) {
       const settings = { ...create, maxProcesses: 1 }
+      let interrupt: (reason: Error) => void
       const pool = await monty.createWorkerPoolFromFactory(
-        inProcessWorker(monty.workerChannelOptions(settings)),
+        inProcessWorker(monty.workerChannelOptions(settings), (handler) => {
+          interrupt = handler
+        }),
         settings,
         1,
       )
       return {
-        checkout: (checkout: Record<string, unknown> = {}) => pool.checkout(checkout),
+        // The pool has one worker. Capture its own error handler at checkout,
+        // never a replacement worker's handler after this session ends.
+        checkout: async (checkout: Record<string, unknown> = {}) =>
+          Object.assign(await pool.checkout(checkout), { interrupt }),
         close: () => pool.close(),
       }
     },

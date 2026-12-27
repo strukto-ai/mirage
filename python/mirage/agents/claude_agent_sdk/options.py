@@ -34,8 +34,8 @@ async def build_options(
     """Build ClaudeAgentOptions backed by a Mirage Workspace.
 
     Disables the built-in file tools. The session's profile determines
-    which Mirage tools the agent sees, including ``code_execute`` when
-    the session can run sandboxed programs.
+    which Mirage tools the agent sees, including ``code_execute`` and
+    ``code_wait`` when the session can run sandboxed programs.
 
     Args:
         workspace (Workspace): The workspace to serve.

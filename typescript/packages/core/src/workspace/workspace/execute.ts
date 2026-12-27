@@ -1009,7 +1009,10 @@ async function runPreparedLine(
     parent?.session === effectiveSession
       ? parent
       : new EvaluationContext(effectiveSession, parent?.frame.fork(), parent)
-  if (parent === null) context.frame.shell = currentCaller().process
+  if (parent === null) {
+    context.frame.shell = currentCaller().process
+    context.frame.codeControl = options.lineHandle?.codeControl
+  }
   // A line read now (`eval`, `source`, a trap action, `$( )`) expands the
   // aliases as they are now, not those of the function running it.
   const outerView = effectiveSession.aliasView

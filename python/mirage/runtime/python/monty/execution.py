@@ -27,6 +27,7 @@ from typing import Any
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import current_caller
+from mirage.core.render.json import ecma_json_text
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import memory_budget, memory_room
 from mirage.io.types import materialize
@@ -39,7 +40,7 @@ from mirage.runtime.python.monty.constants import (
 )
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
-from mirage.runtime.types import OutputFn, Program, RunResult
+from mirage.runtime.types import CodeControl, OutputFn, Program, RunResult
 from mirage.types import JsonValue, PathSpec
 
 logger = logging.getLogger(__name__)
@@ -221,12 +222,18 @@ class MontyExecution:
             self._pool_task = asyncio.ensure_future(self._open_pool())
         opening = self._pool_task
         try:
-            self._pool = await opening
+            pool = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            if opening.cancelled() and self._pool_task is opening:
+                self._pool_task = None
+            raise
         except BaseException:
             if self._pool_task is opening:
                 self._pool_task = None
             raise
-        return self._pool
+        if self._pool_task is opening:
+            self._pool = pool
+        return pool
 
     async def _open_pool(self) -> Any:
         if self._shared:
@@ -259,10 +266,10 @@ class MontyExecution:
         fs: MontyFs,
         output: OutputFn,
         errors: OutputFn,
-        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
-        | None = None,
+        external_lookup: Mapping[str, Any] | None = None,
         *,
         stop_functions: Callable[[], None] | None = None,
+        control: CodeControl | None = None,
     ) -> RunResult:
         """Run one program on a pooled worker.
 
@@ -273,14 +280,31 @@ class MontyExecution:
             output (OutputFn): receives stdout as it is printed.
             errors (OutputFn): the same for stderr, the traceback or
                 crash note last.
-            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+            external_lookup (Mapping[str, Any] | None):
                 the host functions the program may call and the values
                 it may read, by name.
+            control (CodeControl | None): the observer of a running program.
             stop_functions (Callable[[], None] | None): stop host calls when
                 the guest ends, before waiting for its output to drain.
         """
         module = load_monty_module()
         prints = _Prints(output, errors)
+        if control is not None:
+
+            def notify(value: JsonValue) -> None:
+                message = (
+                    value if isinstance(value, str) else ecma_json_text(value)
+                )
+                if not message.strip():
+                    raise TypeError("notify expects non-empty text")
+                if control("notify", message):
+                    prints("stdout", f"[Notification] {message}\n")
+
+            external_lookup = {
+                "notify": notify,
+                **(external_lookup or {}),
+                "yield_control": lambda: control("yield", str(prints.size)),
+            }
         try:
             try:
                 code, note = await self._feed(
@@ -336,8 +360,7 @@ class MontyExecution:
         cwd: PathSpec | None,
         fs: MontyFs,
         prints: _Prints,
-        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
-        | None = None,
+        external_lookup: Mapping[str, Any] | None = None,
     ) -> tuple[int, bytes]:
         """Feed the program to a worker; its status and what to add to
         its stderr.
@@ -347,7 +370,7 @@ class MontyExecution:
             cwd (PathSpec | None): the directory a feed starts in.
             fs (MontyFs): the files the program reaches.
             prints (_Prints): where its prints go.
-            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+            external_lookup (Mapping[str, Any] | None):
                 the host functions the program may call and the values
                 it may read, by name.
         """
@@ -411,26 +434,13 @@ class MontyExecution:
                 # report exit 124 and leave the worker spinning forever,
                 # and pool teardown would block on it uninterruptibly.
                 worker_pid = session.worker_pid
+                prints.worker_pid = worker_pid
                 let_go = hold_worker(worker_pid)
-
-                def printed(stream: str, text: str) -> None:
-                    # Monty goes on printing whatever its callback
-                    # raises, so the write that passes the memory room
-                    # stops the worker here.
-                    try:
-                        prints(stream, text)
-                    except MemoryExhausted:
-                        logger.debug(
-                            "monty worker %s printed past the memory room",
-                            worker_pid,
-                        )
-                        _kill_worker(worker_pid)
-
                 try:
                     await session.feed_run(
                         program.code,
                         inputs=inputs,
-                        print_callback=printed,
+                        print_callback=prints,
                         cwd=start,
                         os=fs,
                         external_lookup=(
@@ -534,7 +544,7 @@ class _Prints:
     drops the rest, and ``end`` reports it. A reader that falls behind
     holds nothing back, so what is queued counts against the memory room
     of the workspace the run began in, as any object a command builds
-    does: the write that passes it raises and drops the rest. ``stop``
+    does: the write that passes it stops the worker and drops the rest. ``stop``
     cancels that task when the run is cancelled, so no write outlives
     the run, however many are queued.
 
@@ -543,14 +553,17 @@ class _Prints:
         errors (OutputFn): where stderr goes.
 
     Attributes:
-        exhausted (MemoryExhausted | None): what the write that passed
-            the memory room raised, None while the queue has fitted.
+        worker_pid (int | None): the local worker, once checked out.
+        exhausted (MemoryExhausted | None): the error to report if the
+            queue exceeded the memory room.
     """
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
         self._queued: deque[tuple[OutputFn, bytes]] = deque()
         self._held = 0
+        self.size = 0
+        self.worker_pid: int | None = None
         self._budget = memory_budget()
         self.exhausted: MemoryExhausted | None = None
         self._writing: asyncio.Task[None] | None = None
@@ -568,7 +581,14 @@ class _Prints:
         if self._budget is not None and self._held > self._budget.room():
             self.exhausted = MemoryExhausted()
             self._drop()
-            raise self.exhausted
+            # A print callback's exception is ignored and a notification's
+            # can be caught by the guest. Stop the worker for either.
+            logger.debug(
+                "monty worker %s printed past the memory room", self.worker_pid
+            )
+            _kill_worker(self.worker_pid)
+            return
+        self.size += len(data)
         self._queued.append((sink, data))
         if self._writing is None or self._writing.done():
             self._writing = asyncio.ensure_future(self._hand_on())

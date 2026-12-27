@@ -640,6 +640,49 @@ print(failed["isError"], failed["content"])
     }
   }, 30_000)
 
+  for (const runtime of ['monty', 'quickjs'] as const) {
+    const js = runtime === 'quickjs'
+    it.skipIf(js && !process.env.MIRAGE_QUICKJS_HOME)(
+      `calls a named MCP source from ${runtime} without direct MCP`,
+      async () => {
+        const mcp = await servedMcp()
+        const ws = new Workspace(
+          { '/': new RAMVFS() },
+          { mode: MountMode.EXEC, machines: [js ? new QuickJsRuntime() : new MontyRuntime()] },
+        )
+        try {
+          await ws.addTools({
+            fruit: {
+              source: { mcp: mcp.url },
+              config: { auth: bearerConfig(mcp).auth },
+              interfaces: { cli: true, mcp: false },
+            },
+          })
+          expect(ws.tools.mcp.size).toBe(0)
+          expect((await ws.shell('fruit list-items')).stdoutText).toBe('apple\nbanana\n')
+          const code = js
+            ? `
+const [hit] = (await tools.tool_search({query: 'list_items', limit: 1})).tools
+text(hit.name)
+text((await tools[hit.name]()).content[0].text)
+`
+            : `
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"])
+print((await tools[hit["name"]]())["content"][0]["text"])
+`
+          const result = await ws.tools.codeExecute(runtime, code)
+          expect(result.content[0]?.text).toBe('mcp__fruit__list_items\napple\nbanana\n')
+          expect(mcp.started).toEqual(['list_items', 'list_items'])
+        } finally {
+          await ws.close()
+          await mcp.close()
+        }
+      },
+      30_000,
+    )
+  }
+
   it.skipIf(!process.env.MIRAGE_QUICKJS_HOME)(
     'discovers qualified names in QuickJS while another call waits',
     async () => {
@@ -1578,6 +1621,31 @@ describe('callFunction', () => {
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
 
+  it('prepares validators once and checks every call', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const prepare = vi.spyOn(CfWorkerJsonSchemaValidator.prototype, 'getValidator')
+    try {
+      const fn = ack.withRegistration({ outputSchema: { type: 'integer' } })
+      expect(prepare).not.toHaveBeenCalled()
+      const args = { incident_id: 'INC-1', by: 'sam' }
+      const [ok, bad] = await Promise.all([
+        callFunction(fn, args, shellOf(0, '1', ''), 'codex'),
+        callFunction(fn, args, shellOf(0, '{}', ''), 'codex'),
+      ])
+      expect(ok).toMatchObject({ isError: false })
+      expect(bad).toMatchObject({ isError: true })
+      await expect(callFunction(fn, {}, shellOf(0, '1', ''), 'claude_code')).rejects.toThrow(
+        'input schema',
+      )
+      expect(prepare).toHaveBeenCalledTimes(2)
+      const changed = fn.withRegistration({ outputSchema: { type: 'object' } })
+      expect((await changed.mcpResult('{}', false)).isError).toBe(false)
+      expect(prepare).toHaveBeenCalledTimes(3)
+    } finally {
+      prepare.mockRestore()
+    }
+  })
+
   it('validates declared MCP results before wrapping the JSON', async () => {
     if (ack === undefined) throw new Error('no function')
     const count = ack.withRegistration({ outputSchema: Object.freeze({ type: 'integer' }) })
@@ -1898,4 +1966,119 @@ describe('a Monty program', () => {
       '',
     ])
   }, 30_000)
+})
+
+function probe(handler: CLIHandler): CLI {
+  return new CLI({
+    spec: new CommandSpec({ name: 'probe', subcommands: [new CommandSpec({ name: 'run' })] }),
+    handlers: { run: handler },
+  })
+}
+
+it('publishes open Monty writes before parallel tools', async () => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+  )
+  try {
+    ws.registerCli(
+      'probe',
+      probe(
+        new CLIHandler({
+          fn: async (_client, _paths, _texts, ctx) => {
+            if (!ctx.vfs) throw new Error('expected the session filesystem')
+            return [await ctx.vfs.read('/doc'), new IOResult()]
+          },
+        }),
+      ),
+    )
+    const result = await ws.tools.codeExecute(
+      'monty',
+      `
+import asyncio
+file = open("/doc", "w")
+file.write("alpha")
+rows = await asyncio.gather(mcp__probe__run(), mcp__probe__run())
+for row in rows:
+    print(row["content"][0]["text"])
+file.write(" beta")
+print((await mcp__probe__run())["content"][0]["text"])
+`,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.content[0]?.text).toBe('alpha\nalpha\nalpha beta\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('caps pending Monty calls and releases slots', async () => {
+  let unblock!: () => void
+  const gate = new Promise<void>((resolve) => {
+    unblock = resolve
+  })
+  let started = 0
+  let active = 0
+  let peak = 0
+  const denied: string[] = []
+  function release(): void {
+    if (started + denied.length >= 5) unblock()
+  }
+  function notify(message: string): void {
+    denied.push(message)
+    release()
+  }
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.EXEC,
+      machines: [new MontyRuntime()],
+      codeModeLimits: { maxConcurrentCalls: 2 },
+    },
+  )
+  try {
+    ws.registerCli(
+      'probe',
+      probe(
+        new CLIHandler({
+          fn: async () => {
+            started++
+            active++
+            peak = Math.max(peak, active)
+            release()
+            await gate
+            active--
+            return [ENC.encode('ok'), new IOResult()]
+          },
+        }),
+      ),
+    )
+    const result = await ws.tools.codeExecute(
+      'monty',
+      `
+import asyncio
+async def attempt():
+    try:
+        await mcp__probe__run()
+        return "ok"
+    except RuntimeError as error:
+        notify(str(error))
+        return "denied"
+rows = await asyncio.gather(*[attempt() for i in range(5)])
+print(sorted(rows))
+print(await attempt())
+`,
+      { notify },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(
+      result.content[0]?.text.startsWith("['denied', 'denied', 'denied', 'ok', 'ok']\nok\n"),
+    ).toBe(true)
+    expect(denied).toHaveLength(3)
+    expect(denied.every((item) => item.includes('CONCURRENT_CALLS_EXCEEDED'))).toBe(true)
+    expect([peak, started, active]).toEqual([2, 3, 0])
+  } finally {
+    unblock()
+    await ws.close()
+  }
 })

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ from agents.run import RunConfig
 from agents.tool_context import ToolContext
 from mcp import types
 
-from mirage.agents.openai_agents import code_mode, deferred_tools
+from mirage.agents.openai_agents import code_mode, code_wait, deferred_tools
 from mirage.commands.cli.functions import functions_cli
 from mirage.runtime.js.quickjs import QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
@@ -109,6 +110,14 @@ async def test_code_mode_exec_preserves_raw_source_in_responses(
     try:
         tool = code_mode(ws)
         assert isinstance(tool, CustomTool)
+        wait = code_wait(ws)
+        assert wait.name == "wait"
+        assert "code_execute" not in wait.description
+        assert (
+            "from exec"
+            in wait.params_json_schema["properties"]["cell_id"]["description"]
+        )
+        assert "use wait" in tool.description
         assert tool.name == "exec"
         assert tool.tool_config["type"] == "custom"
         assert "raw JavaScript" in tool.description
@@ -128,6 +137,11 @@ async def test_code_mode_exec_preserves_raw_source_in_responses(
         )
         execute.assert_awaited_once_with("quickjs", source)
         assert result.final_output == "3\n"
+        session = await ws.session("worker")
+        await session.shell("node() { :; }")
+        monkeypatch.setattr(ws._code_cells, "count", lambda _: 1)
+        assert code_wait(session).name == "wait"
+        assert code_wait(session, "quickjs").name == "wait"
     finally:
         await ws.close()
 
@@ -169,7 +183,12 @@ async def test_claude_quickjs_uses_json(quickjs: QuickJsRuntime) -> None:
         tool = code_mode(ws)
         assert isinstance(tool, FunctionTool)
         assert tool.name == "code_execute"
-        assert tool.params_json_schema["required"] == ["code"]
+        assert set(tool.params_json_schema["required"]) == {
+            "code",
+            "yield_time_ms",
+            "max_output_tokens",
+        }
+        assert code_wait(ws).name == "code_wait"
     finally:
         await ws.close()
 
@@ -195,7 +214,11 @@ def quote(weight: int):
         assert isinstance(tool, FunctionTool)
         assert tool.name == "code_execute"
         assert tool.strict_json_schema
-        assert tool.params_json_schema["required"] == ["code"]
+        assert set(tool.params_json_schema["required"]) == {
+            "code",
+            "yield_time_ms",
+            "max_output_tokens",
+        }
         assert tool.params_json_schema["additionalProperties"] is False
         assert "- orders — " in tool.description
         assert "mcp__orders__quote" not in tool.description
@@ -227,6 +250,86 @@ store("price", int(price["content"][0]["text"]))
 
 
 @pytest.mark.asyncio
+async def test_code_wait_in_a_strict_sdk_session():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        tool = code_mode(ws)
+        wait = code_wait(ws)
+        assert wait.strict_json_schema
+        assert set(wait.params_json_schema["required"]) == {
+            "cell_id",
+            "max_tokens",
+            "yield_time_ms",
+            "terminate",
+        }
+        assert {"type": "null"} in wait.params_json_schema["properties"][
+            "max_tokens"
+        ]["anyOf"]
+        context = ToolContext(
+            context=None,
+            tool_name=tool.name,
+            tool_call_id="id",
+            tool_arguments="{}",
+        )
+        started = await tool.on_invoke_tool(
+            context,
+            '{"code":"print(42)","yield_time_ms":0,"max_output_tokens":null}',
+        )
+        cell_id = started.splitlines()[0].split()[-1]
+        args = json.dumps(
+            {
+                "cell_id": cell_id,
+                "yield_time_ms": None,
+                "terminate": None,
+                "max_tokens": None,
+            }
+        )
+        assert (
+            await wait.on_invoke_tool(context, args)
+            == "Script completed\n42\n"
+        )
+        assert (await wait.on_invoke_tool(context, args)).startswith(
+            "Script failed\ncode_wait:"
+        )
+        assert (
+            await tool.on_invoke_tool(context, '{"code":"1 / 0"}')
+        ).startswith("Script failed\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_wait_collects_a_cell_after_shadowing_python():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        session = await ws.session("worker")
+        started = await session.tools.code_execute(
+            "monty", "print(42)", yield_time_ms=0
+        )
+        await session.shell("python3() { :; }")
+        wait = code_wait(session)
+        context = ToolContext(
+            context=None,
+            tool_name=wait.name,
+            tool_call_id="id",
+            tool_arguments="{}",
+        )
+        args = json.dumps({"cell_id": started.cell_id})
+        assert (
+            await wait.on_invoke_tool(context, args)
+            == "Script completed\n42\n"
+        )
+        with pytest.raises(ValueError, match="unavailable"):
+            code_wait(session)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_code_mode_rejects_an_unavailable_language_or_profile() -> None:
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
@@ -235,6 +338,8 @@ async def test_code_mode_rejects_an_unavailable_language_or_profile() -> None:
         session = await ws.session("orders")
         with pytest.raises(ValueError, match="code_execute is unavailable"):
             code_mode(session, "quickjs")
+        with pytest.raises(ValueError, match="unavailable"):
+            code_wait(session, "quickjs")
         restricted = await ws.session(
             "reader", profile={"commands": {"python3": "deny"}}
         )

@@ -80,17 +80,19 @@ def search(
     return {"tools": [_entry(fn) for fn in _ranked(functions, arguments)]}
 
 
-def _definition(fn: Operation) -> dict[str, JsonValue]:
+def _definition(fn: Operation, *, detach: bool = True) -> dict[str, JsonValue]:
     definition = fn.definition
     if definition is not None:
-        entry = copy.deepcopy(dict(definition))
+        entry = copy.deepcopy(dict(definition)) if detach else dict(definition)
         if entry.get("description") is None:
             entry["description"] = fn.description
         return entry
     return {
         "name": fn.name,
         "description": fn.description,
-        "inputSchema": copy.deepcopy(dict(fn.input_schema)),
+        "inputSchema": copy.deepcopy(dict(fn.input_schema))
+        if detach
+        else dict(fn.input_schema),
     }
 
 
@@ -106,11 +108,16 @@ def definitions(
     return {"tools": [_definition(fn) for fn in _ranked(functions, arguments)]}
 
 
-def listing(functions: Mapping[str, Operation]) -> list[JsonValue]:
+def listing(
+    functions: Mapping[str, Operation], *, detach: bool = True
+) -> list[JsonValue]:
     """Every tool a Codex Python program can call, each as the MCP
     definition its ``tool_search`` hit gives, for ``ALL_TOOLS``.
 
     Args:
         functions (Mapping[str, Operation]): session-visible tools.
+        detach (bool): copy nested schemas unless the guest will do that on lookup.
     """
-    return [_definition(functions[k]) for k in sorted(functions)]
+    return [
+        _definition(functions[k], detach=detach) for k in sorted(functions)
+    ]

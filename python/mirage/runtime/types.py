@@ -26,12 +26,27 @@ from mirage.types import FileStat, JsonValue, PathSpec
 # Whose code mode a program's functions answer as: what a call returns
 # and how one that fails says so.
 CodeMode = Literal["codex", "claude_code"]
+# A true result asks the runtime to print a notification in stdout order.
+CodeControl: TypeAlias = Callable[
+    [Literal["yield", "notify", "limit"], str], bool | None
+]
+
 
 # One function a program may call: its one arguments object in, its
 # answer out.
 FunctionCall: TypeAlias = Callable[
     [Mapping[str, JsonValue]], Awaitable[JsonValue]
 ]
+
+
+class CallBudget(Protocol):
+    """A program's host-call accounting, shared by the language bridges."""
+
+    def admit(self, name: str, size: int, pending: int) -> None: ...
+
+    async def invoke(
+        self, name: str, call: FunctionCall, given: Mapping[str, JsonValue]
+    ) -> JsonValue: ...
 
 
 class RuntimeIdentity(Protocol):
@@ -159,6 +174,8 @@ class CommandRuntime:
         catalog (Callable[[], JsonValue] | None): builds the session's
             visible tools when a program reads ``ALL_TOOLS``: TypeScript
             declarations for JavaScript, MCP definitions for Python.
+        code_control (CodeControl | None): the cell's progress and yield handler.
+        budget (CallBudget | None): tool call limits for this program.
     """
 
     bound: RuntimeIdentity | None = None
@@ -169,6 +186,8 @@ class CommandRuntime:
     code_mode: CodeMode = CODE_MODE
     stored: StoredValues = field(default_factory=StoredValues)
     catalog: Callable[[], JsonValue] | None = None
+    code_control: CodeControl | None = None
+    budget: CallBudget | None = None
 
 
 class ShellFn(Protocol):

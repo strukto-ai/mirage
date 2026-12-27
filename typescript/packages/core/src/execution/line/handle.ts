@@ -15,6 +15,7 @@
 import type { SpanContext } from '@opentelemetry/api'
 import type { LineId } from '../types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import type { CodeControl } from '../../runtime/types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import type { Line } from './types.ts'
 
@@ -32,6 +33,7 @@ export class LineHandle {
   /** The first entry's context, even if the line outlives the observer's recent span cache. */
   spanContext: SpanContext | undefined
   private readonly budget = new YieldBudget()
+  codeControl?: CodeControl
   private current: Line
   private stopSignal: number | null = null
 

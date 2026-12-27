@@ -3,9 +3,38 @@ import { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution
 import { LineHandle } from '@struktoai/mirage-core/execution/line/handle'
 import { LineId } from '@struktoai/mirage-core/execution/types'
 import { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
-import { INTERVAL, LIMIT, OutputProgress, collectExecution } from './progress.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
+import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/index'
+import { MountMode, Workspace } from '@struktoai/mirage-node'
+import { INTERVAL, LIMIT, McpToolOperations, OutputProgress, collectExecution } from './progress.ts'
 
 describe('output progress', () => {
+  it('keeps the cell and its result when code preview delivery fails', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    const tools = new McpToolOperations(ws)
+    const debug = vi.fn()
+    const restore = onLog('mirage.server.mcp.progress', 'debug', debug)
+    const disconnected = vi.fn(() => Promise.reject(new Error('private-marker')))
+    try {
+      const first = await tools.code(
+        'code_execute',
+        { code: "notify('before')\nyield_control()\nnotify('after')\nprint(42)" },
+        new OutputProgress(disconnected),
+      )
+      if (!first.cellId) throw new Error(JSON.stringify(first))
+      expect(first.content[0]?.text).toMatch(/\[Notification\] before\n$/)
+      expect(disconnected.mock.calls).toEqual([[1, '[Notification] before']])
+      expect(debug).toHaveBeenCalledWith('code progress delivery failed')
+      expect(JSON.stringify(debug.mock.calls)).not.toContain('private-marker')
+      const last = await tools.codeWait(first.cellId)
+      expect(last.content[0]?.text).toBe('Script completed\n[Notification] after\n42\n')
+      expect((await tools.codeWait(first.cellId)).isError).toBe(true)
+    } finally {
+      restore()
+      await ws.close()
+    }
+  })
+
   it('joins the producer after a trailing preview delivery fails', async () => {
     let closed = false
     const execution = new ShellExecution(

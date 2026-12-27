@@ -60,7 +60,12 @@ from mirage.commands.cli.types import StructuredSource
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
-from mirage.concurrency.limiter import on_loop, run_blocking
+from mirage.concurrency.limiter import (
+    on_loop,
+    owned_task,
+    run_blocking,
+    settle,
+)
 from mirage.context import (
     Caller,
     bind_caller,
@@ -183,6 +188,7 @@ from mirage.runtime.table import (
     whole_line_runtime,
 )
 from mirage.runtime.types import (
+    CodeControl,
     CodeMode,
     CodeRuntime,
     RouteDecision,
@@ -242,6 +248,8 @@ from mirage.view.types import SessionView
 from mirage.workspace.agent.constants import INTERPRETERS
 from mirage.workspace.agent.file_version import FileVersionTracker
 from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.code_mode.config import CodeModeLimits
+from mirage.workspace.code_mode.execution import CodeCells
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -517,6 +525,7 @@ class Workspace:
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
         tools: Mapping[str, ToolRegistration] | None = None,
         code_mode: CodeMode = CODE_MODE,
+        code_mode_limits: CodeModeLimits | Mapping[str, int] | None = None,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         io: IOConfig | Mapping[str, Any] | None = None,
@@ -633,7 +642,9 @@ class Workspace:
         self.line_table = LineTable(self._clock, note=stores.execution.note)
         self._line_budget = YieldBudget()
         self._lines: dict[asyncio.Event, tuple[str | None, asyncio.Event]] = {}
-        self._shell_executions: dict[ShellExecution, None] = {}
+        self._shell_executions: dict[
+            ShellExecution, asyncio.AbstractEventLoop
+        ] = {}
         self._registrations: set[asyncio.Task[Any]] = set()
         self._tool_listeners: dict[int, Callable[[], None]] = {}
         self._tool_listener_lock = threading.Lock()
@@ -669,6 +680,7 @@ class Workspace:
         )
         self._tools: dict[str | None, MirageToolOperations] = {}
         self._reads: dict[str, FileVersionTracker] = {}
+        self._code_cells = CodeCells(self._ids)
         # Admission policies, consulted in registration order after the
         # built-ins the registry seeds: the profile's admission rules
         # (PermissionsPolicy, reading each session's compiled rules
@@ -690,7 +702,13 @@ class Workspace:
             ),
         )
         self._policy_functions = dict(policy_functions or {})
+        if code_mode not in ("codex", "claude_code"):
+            raise ValueError("code_mode must be 'codex' or 'claude_code'")
         self._registry.code_mode = code_mode
+        if code_mode_limits is not None:
+            self._registry.code_mode_limits = CodeModeLimits.model_validate(
+                code_mode_limits
+            )
         self._script_policy = ScriptPolicy(
             self._session_mgr,
             dispatch=self.dispatch,
@@ -2471,6 +2489,10 @@ class Workspace:
         or ``claude_code``."""
         return self._registry.code_mode
 
+    @property
+    def code_mode_limits(self) -> CodeModeLimits:
+        return self._registry.code_mode_limits
+
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
         """The sandboxes ``code_execute`` runs a program on: ``monty``
         when ``python3`` runs on Monty, ``quickjs`` when ``node`` runs on
@@ -2679,24 +2701,32 @@ class Workspace:
         self._closing = True
         self._connections.close()
         self._tools_changed()
-        executions = list(self._shell_executions)
-        for execution in executions:
-            execution.cancel()
+        await self._code_cells.close(blocked_loop=blocked_loop)
+        here = asyncio.get_running_loop()
+        executions = list(self._shell_executions.items())
+        for execution, loop in executions:
+            if loop is here:
+                execution.cancel()
+            elif not loop.is_closed():
+                loop.call_soon_threadsafe(execution.cancel)
         # A registration is cancelled on the loop it runs on, and joined
         # there unless a sync ``with`` block is exiting inside that loop.
         registrations: dict[asyncio.AbstractEventLoop, list[asyncio.Task[Any]]]
         registrations = {}
         for task in self._registrations:
             registrations.setdefault(task.get_loop(), []).append(task)
-        here = asyncio.get_running_loop()
         for loop, tasks in registrations.items():
             for task in tasks:
                 if loop is here:
                     task.cancel()
-                elif loop.is_running():
+                elif not loop.is_closed():
                     loop.call_soon_threadsafe(task.cancel)
         execution_results = await asyncio.gather(
-            *(execution.aclose() for execution in executions),
+            *(
+                on_loop(execution.aclose(), loop)
+                for execution, loop in executions
+                if loop is not blocked_loop and loop.is_running()
+            ),
             return_exceptions=True,
         )
         for loop, tasks in registrations.items():
@@ -3187,6 +3217,7 @@ class Workspace:
                 args.system_time if system_time is None else system_time
             ),
             code_mode=args.code_mode,
+            code_mode_limits=args.code_mode_limits,
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,
@@ -4150,9 +4181,10 @@ class Workspace:
         """
         await self._meta.adopt_default(session_id)
 
-    def _forget_reads(self) -> None:
+    async def _forget_reads(self) -> None:
         """Snapshot restore: every session the snapshot restores is a new
         one to the agent tools, so none keeps what was read before."""
+        await self._code_cells.close()
         self._reads.clear()
 
     async def flush_sessions(self) -> None:
@@ -4365,15 +4397,24 @@ class Workspace:
         # ends a terminal's foreground job.
         if session_id != self._session_mgr.default_id:
             await self.cancel(session_id)
-        was_open = self._session_mgr.has(session_id)
+        cells: asyncio.Task[None] | None = None
+
+        def removed() -> None:
+            # Retire the handles before durable deletion yields and a
+            # replacement session can reuse this id.
+            nonlocal cells
+            self._registry.stored.pop(session_id, None)
+            cells = owned_task(self._code_cells.close(session_id))
+
         try:
-            await self._session_mgr.close(session_id)
+            await self._session_mgr.close(session_id, removed)
         finally:
-            if was_open and not self._session_mgr.has(session_id):
+            if cells is not None:
+                await settle(cells)
+            if cells is not None and not self._session_mgr.has(session_id):
                 self._tools_changed()
                 self._tools.pop(session_id, None)
                 self._reads.pop(session_id, None)
-                self._registry.stored.pop(session_id, None)
                 await self._documents.release_session(session_id)
                 await self.job_table.close_session(session_id)
 
@@ -4907,10 +4948,12 @@ class Workspace:
             buffer_bytes=self.io.buffer_bytes,
         )
         if stream:
-            self._shell_executions[execution] = None
-            execution.on_settled(
-                lambda: self._shell_executions.pop(execution, None)
-            )
+            self._shell_executions[execution] = asyncio.get_running_loop()
+
+            def release() -> None:
+                self._shell_executions.pop(execution, None)
+
+            execution.on_settled(release)
             try:
                 await asyncio.sleep(0)
             except asyncio.CancelledError:
@@ -5064,6 +5107,10 @@ class Session:
         """Whose code mode a program's functions answer as."""
         return self._ws.code_mode
 
+    @property
+    def code_mode_limits(self) -> CodeModeLimits:
+        return self._ws.code_mode_limits
+
     async def _cli_shell(
         self, line: str, call: CLIInvocation | None = None
     ) -> IOResult:
@@ -5165,6 +5212,28 @@ class Session:
             runtime (CodeRuntime): one of ``code_runtimes()``.
         """
         return self._ws.code_machine(runtime)
+
+    @property
+    def _code_cells(self) -> CodeCells:
+        return self._ws._code_cells
+
+    async def _code_shell(
+        self, command: str, machine: str, control: CodeControl
+    ) -> ShellExecution:
+        line = LineHandle(
+            new_line_id(self._ws._ids),
+            self.session_id,
+            command,
+            now=self._ws._clock.now,
+        )
+        line.code_control = control
+        return await self._ws.shell(
+            command,
+            session_id=self.session_id,
+            stream=True,
+            line_handle=line,
+            machine=machine,
+        )
 
     @property
     def vfs(self) -> Files:

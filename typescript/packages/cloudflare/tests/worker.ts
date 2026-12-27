@@ -12,10 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { MemoryBudget, runWithMemory } from '@struktoai/mirage-core/io/memory'
 import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
-import { Limit } from '@struktoai/mirage-core/types'
+import { MontyExecution } from '@struktoai/mirage-core/runtime/python/monty/execution'
+import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/runtime'
+import { Limit, PathSpec } from '@struktoai/mirage-core/types'
 import { DurableObject } from 'cloudflare:workers'
 import {
+  codeMode,
   ContainerRelay,
   createApp,
   D1SqlDriver,
@@ -53,6 +57,12 @@ interface SqlRun {
   readonly id: string
 }
 
+type CellCall =
+  | { action: 'status' | 'release' | 'restart' | 'close' }
+  | { command: string }
+  | { code: string; live?: boolean }
+  | { cell_id: string; yield_time_ms?: number; terminate?: boolean }
+
 // The corpus opens as many sessions a workspace as it does on the server.
 const app = createApp({ maxWorkspaces: 32, maxSessions: 16 })
 
@@ -86,6 +96,57 @@ async function follow({ url, allowed }: Follow): Promise<Response> {
 
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
+
+/** Stall stdout to keep each notification charged until the run ends. */
+async function floodNotifications(): Promise<Response> {
+  const engine = new MontyExecution()
+  const runtime = new MontyRuntime()
+  let messages = 0
+  let calls = 0
+  let error = ''
+  const run = (code: string) =>
+    runtime.interpret(
+      engine,
+      { code, args: [], stdin: null },
+      {
+        flags: {},
+        stdin: null,
+        cwd: PathSpec.fromStrPath('/'),
+        runtime: {
+          execAllowed: true,
+          codeControl: () => {
+            messages++
+            return true
+          },
+          functions: { record: () => Promise.resolve(++calls) },
+        },
+      },
+      () => new Promise<void>(() => undefined),
+      (data) => {
+        error += decoder.decode(data)
+        return Promise.resolve()
+      },
+    )
+  try {
+    const result = await runWithMemory(new MemoryBudget(1 << 20, () => 0), () =>
+      run(
+        'for i in range(20):\n    try:\n        notify("x" * 100000)\n    except Exception:\n        pass\nawait record()',
+      ),
+    )
+    const before = calls
+    const next = await run('await record()')
+    return Response.json({
+      exit: result.exitCode,
+      error,
+      messages,
+      before,
+      next: next.exitCode,
+      calls,
+    })
+  } finally {
+    await engine.close()
+  }
+}
 
 // One SFTP v3 packet: its length, type and body.
 function packet(kind: number, ...parts: (number | string | Uint8Array)[]): Uint8Array {
@@ -212,12 +273,83 @@ async function sqlLines(driver: SqlDriver, run: SqlRun): Promise<Response> {
 
 /**
  * A SQLite-backed Durable Object whose workspace lives in its own storage:
- * in the storage's own tables, or on `paged` in a database inside it, opened
- * for each request and closed, which flushes it, before the answer. That
- * answer's `x-stored-bytes` is what the storage takes once it is flushed.
+ * in the storage's own tables, or on `paged` in a database inside it. SQL
+ * requests reopen the workspace each time. Code Mode keeps the workspace
+ * alive across requests so an agent can collect or cancel its cells.
  */
 export class SqlObject extends DurableObject<Env> {
+  private workspace?: Workspace
+  private release: (() => void) | undefined
+  private readonly progress = new Map<string, string[]>()
+
+  /** One live workspace per object. Only its SQL state survives an object restart. */
+  private openWorkspace(): Workspace {
+    const driver = new DurableObjectSqlDriver(this.ctx.storage)
+    const monty = new MontyRuntime()
+    monty.externalLookup = {
+      blocked: () =>
+        new Promise<null>((resolve) => {
+          this.release = () => {
+            resolve(null)
+          }
+        }),
+    }
+    return new Workspace(
+      { '/s': new SqlVFS(driver) },
+      {
+        mode: MountMode.EXEC,
+        machines: [monty],
+        workspaceId: 'code',
+        store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
+        ownsStore: true,
+        daemonId: this.ctx.id.toString(),
+      },
+    )
+  }
+
+  private async cell(sessionId: string, call: CellCall): Promise<Response> {
+    const ws = (this.workspace ??= this.openWorkspace())
+    if ('action' in call) {
+      if (call.action === 'restart') this.ctx.abort('restart test object')
+      if (call.action === 'release') {
+        this.release?.()
+        this.release = undefined
+      }
+      if (call.action === 'close') {
+        await ws.closeSession(sessionId)
+        this.progress.delete(sessionId)
+      }
+      return Response.json({
+        blocked: !!this.release,
+        progress: this.progress.get(sessionId) ?? [],
+      })
+    }
+    const session = await ws.session(sessionId)
+    if ('command' in call) {
+      const result = await session.shell(call.command)
+      return Response.json({ exit: result.exitCode, stdout: decoder.decode(result.stdout) })
+    }
+    if ('code' in call && call.live) {
+      const messages: string[] = []
+      this.progress.set(sessionId, messages)
+      return Response.json(
+        await session.tools.codeExecute('monty', call.code, {
+          notify: (message) => messages.push(message),
+        }),
+      )
+    }
+    const code = codeMode(session)
+    return Response.json(
+      await ('code' in call ? code.execute({ code: call.code }) : code.wait.execute(call)),
+    )
+  }
+
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/cells/')) {
+      const call = (await request.json()) as CellCall
+      return this.cell(url.searchParams.get('session') ?? 'agent', call)
+    }
     const run = (await request.json()) as SqlRun
     if (run.on !== 'paged') return sqlLines(new DurableObjectSqlDriver(this.ctx.storage), run)
     const driver = await DurableObjectPagedSqlDriver.open(this.ctx.storage)
@@ -300,7 +432,18 @@ export default {
     if (pathname === '/follow') return follow((await request.json()) as Follow)
     if (pathname === '/sftp') return sftpRead()
     if (pathname === '/machines') return Response.json(knownProviders())
+    if (pathname === '/flood-notifications') return floodNotifications()
     if (pathname === '/add-machine') return addRemoteMonty()
+    if (pathname.startsWith('/cells/')) {
+      const stub = env.SQL_OBJECTS.get(env.SQL_OBJECTS.idFromName(pathname))
+      try {
+        return await stub.fetch(request)
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('restart test object'))
+          return Response.json({ restarted: true })
+        throw error
+      }
+    }
     if (pathname === '/sql') {
       const run = (await request.clone().json()) as SqlRun
       if (run.on === 'd1') return sqlLines(new D1SqlDriver(env.DB), run)

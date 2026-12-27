@@ -22,6 +22,8 @@ import { MontyUnavailableError } from './errors.ts'
 // leaves the names None.
 export interface MontySessionLike {
   readonly workerPid?: number
+  /** Retire an in-process channel while the interpreter is suspended in a host callback. */
+  readonly interrupt?: (reason: Error) => void
   feedRun(code: string, options?: Record<string, unknown>): Promise<unknown>
   close(): Promise<void>
 }

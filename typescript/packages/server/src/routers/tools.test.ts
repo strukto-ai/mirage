@@ -44,7 +44,7 @@ async function tool(
   id: string,
   name: string,
   payload: Record<string, unknown>,
-): Promise<{ text: string; is_error: boolean }> {
+): Promise<{ text: string; is_error: boolean; cell_id?: string }> {
   const res = await app.inject({
     method: 'POST',
     url: `/v1/workspaces/${id}/tools/${name}`,
@@ -55,6 +55,29 @@ async function tool(
 }
 
 describe('the tool routes', () => {
+  it('joins a code cell from the previous request and consumes it once', async () => {
+    const { app, id } = await workspace(true)
+    const other = await app.inject({
+      method: 'POST',
+      url: `/v1/workspaces/${id}/sessions`,
+      payload: { session_id: 'other' },
+    })
+    expect(other.statusCode).toBe(201)
+    const started = await tool(app, id, 'code_execute', { code: 'print(42)', yield_time_ms: 0 })
+    expect(started.cell_id).toBeTruthy()
+    expect(started.text).toContain(started.cell_id)
+    const wait = { cell_id: started.cell_id }
+    expect(
+      await tool(app, id, 'code_wait?session_id=other', { ...wait, terminate: true }),
+    ).toMatchObject({ is_error: true })
+    expect(await tool(app, id, 'code_wait', wait)).toEqual({
+      text: 'Script completed\n42\n',
+      is_error: false,
+    })
+    expect(await tool(app, id, 'call', { name: 'code_wait', arguments: wait })).toMatchObject({
+      is_error: true,
+    })
+  })
   it('answer every tool over HTTP', async () => {
     const { app, id } = await workspace()
     const written = await tool(app, id, 'write', { path: '/src/a.py', content: 'Needle\n' })

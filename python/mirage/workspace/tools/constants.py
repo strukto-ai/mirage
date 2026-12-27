@@ -22,6 +22,7 @@ TOOL_NAMES = (
     "grep",
     "glob",
     "code_execute",
+    "code_wait",
 )
 
 # Reserve these names for the MCP server even when management is disabled.

@@ -497,9 +497,9 @@ The response omits `tracestate`.
 
 ## Tools and downstream calls
 
-When an agent runs Code Mode, `code.execute` covers the program and the
-tools it calls. For example, an application that calls a registered MCP
-tool from Monty can produce this OpenTelemetry tree.
+When an agent runs Code Mode, `code.execute` is the parent of the program’s
+`shell` span. For example, an application that calls a registered MCP tool
+from Monty can produce this OpenTelemetry tree.
 
 ```text
 agent.turn
@@ -518,7 +518,10 @@ with in-process runtimes. The shell's `mirage.machine.type=host` identifies
 which machine owns that record. The program runs in the selected runtime.
 
 Sibling spans can overlap, so adding their durations can overstate elapsed
-time. Use the duration of `code.execute` for the whole program.
+time. Use the `shell` span to measure the whole program. If `code_execute`
+returns a cell ID, its `code.execute` span ends with that first response.
+Each `code_wait` has its own `tool.call` span, including any failure
+reported when the cell finishes.
 
 In a custom host tool, a new OpenTelemetry span inherits the active tool
 span. For a request to a service you control, inject the current context

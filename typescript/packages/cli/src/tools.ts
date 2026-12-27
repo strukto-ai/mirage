@@ -225,7 +225,15 @@ export function app(parent: Command): void {
   toolCommand(program, 'code_execute', 'Run a program and read what it prints.')
     .argument('[runtime]', 'Choose monty (Python) or quickjs (JavaScript) when both are available')
     .option('--code <text>', 'Program text. Reads stdin if omitted')
+    .option('--yield-time-ms <ms>', YIELD_TIME, cellInteger)
+    .option('--max-output-tokens <n>', 'Limit output tokens in this response', cellInteger)
     .action(codeExecuteCmd)
+  toolCommand(program, 'code_wait', 'Read new output from a Code Mode cell in this session.')
+    .argument('<cell_id>', 'Cell ID from code_execute')
+    .option('--yield-time-ms <ms>', YIELD_TIME, cellInteger)
+    .option('--max-tokens <n>', 'Limit output tokens in this response', cellInteger)
+    .option('--terminate', 'Stop this cell')
+    .action(codeWaitCmd)
 }
 
 async function addCmd(opts: Target & { file: string }): Promise<void> {
@@ -279,12 +287,42 @@ async function callCmd(
   await callTool(opts, 'call', { name, arguments: args })
 }
 
+const YIELD_TIME = 'Milliseconds to wait before returning available output'
+// Keep the program's exit status unless the caller or guest asks to
+// yield. The longest portable timer outlasts the daemon request.
+const COMMAND_WAIT_MS = 2 ** 31 - 1
+
+function cellInteger(raw: string): number {
+  const value = Number(raw)
+  if (!/^\+?\d+$/.test(raw) || !Number.isSafeInteger(value))
+    fail('expected a nonnegative safe integer', 2)
+  return value
+}
+
 async function codeExecuteCmd(
   runtime: string | undefined,
-  opts: Target & { code?: string },
+  opts: Target & { code?: string; yieldTimeMs?: number; maxOutputTokens?: number },
 ): Promise<void> {
   const code = opts.code ?? (await buffer(process.stdin)).toString('utf-8')
-  await callTool(opts, 'code_execute', { runtime, code })
+  await callTool(opts, 'code_execute', {
+    runtime,
+    code,
+    yield_time_ms: opts.yieldTimeMs ?? COMMAND_WAIT_MS,
+    max_output_tokens: opts.maxOutputTokens,
+  })
+}
+
+async function codeWaitCmd(
+  cellId: string,
+  opts: Target & { yieldTimeMs?: number; maxTokens?: number; terminate?: boolean },
+): Promise<void> {
+  if (!cellId) fail('expected a cell ID', 2)
+  await callTool(opts, 'code_wait', {
+    cell_id: cellId,
+    yield_time_ms: opts.yieldTimeMs,
+    max_tokens: opts.maxTokens,
+    terminate: opts.terminate,
+  })
 }
 
 async function shellCmd(command: string, opts: Target): Promise<void> {

@@ -72,16 +72,19 @@ export function search(
   return { tools: ranked(functions, args).map(entry) }
 }
 
-function definition(fn: Operation): JsonValue {
+function definition(fn: Operation, detach = true): JsonValue {
   const original = fn.definition
   if (original === undefined) {
     return {
       name: fn.name,
       description: fn.description,
-      inputSchema: structuredClone(fn.inputSchema),
+      inputSchema: detach ? structuredClone(fn.inputSchema) : { ...fn.inputSchema },
     }
   }
-  return { ...structuredClone(original), description: original.description ?? fn.description }
+  return {
+    ...(detach ? structuredClone(original) : original),
+    description: original.description ?? fn.description,
+  }
 }
 
 /** Find tools for a program, each answered as its MCP definition. */
@@ -89,13 +92,15 @@ export function definitions(
   functions: ReadonlyMap<string, Operation>,
   args: Readonly<Record<string, JsonValue>>,
 ): JsonValue {
-  return { tools: ranked(functions, args).map(definition) }
+  return { tools: ranked(functions, args).map((fn) => definition(fn)) }
 }
 
 /**
  * Every tool a Codex Python program can call, each as the MCP definition its
  * `tool_search` hit gives, for `ALL_TOOLS`.
  */
-export function listing(functions: ReadonlyMap<string, Operation>): JsonValue[] {
-  return [...functions.values()].sort((a, b) => compareCodePoints(a.name, b.name)).map(definition)
+export function listing(functions: ReadonlyMap<string, Operation>, detach = true): JsonValue[] {
+  return [...functions.values()]
+    .sort((a, b) => compareCodePoints(a.name, b.name))
+    .map((fn) => definition(fn, detach))
 }

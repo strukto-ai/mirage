@@ -55,7 +55,7 @@ from mirage.policy.types import (
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
-from mirage.runtime.types import CodeMode, ScriptSource
+from mirage.runtime.types import CodeMode, CodeRuntime, ScriptSource
 from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -749,6 +749,62 @@ print(failed["isError"], failed["content"])
             await ws.unregister_mcp("fruit")
             assert "list_items" not in ws.tools.mcp
             assert (await direct["list_items"].execute({})).is_error
+        finally:
+            await ws.close()
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    ["monty", pytest.param("quickjs", marks=pytest.mark.runtime_assets)],
+)
+@pytest.mark.asyncio
+async def test_named_mcp_source_is_callable_without_direct_mcp(
+    runtime: CodeRuntime,
+) -> None:
+    js = runtime == "quickjs"
+    if (
+        js
+        and not (
+            Path(os.environ.get(QUICKJS_HOME_ENV, "")) / "qjs-wasi.wasm"
+        ).is_file()
+    ):
+        pytest.skip(f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm")
+    async with served_mcp() as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()},
+            mode=MountMode.EXEC,
+            machines=[QuickJsRuntime() if js else MontyRuntime()],
+        )
+        try:
+            await ws.add_tools(
+                {
+                    "fruit": {
+                        "source": {"mcp": mcp.url},
+                        "config": {"auth": mcp.bearer_config()["auth"]},
+                        "interfaces": {"cli": True, "mcp": False},
+                    }
+                }
+            )
+            assert not ws.tools.mcp
+            assert (
+                await ws.shell("fruit list-items")
+            ).stdout == b"apple\nbanana\n"
+            code = (
+                """
+const [hit] = (await tools.tool_search({query: 'list_items', limit: 1})).tools
+text(hit.name)
+text((await tools[hit.name]()).content[0].text)
+"""
+                if js
+                else """
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"])
+print((await tools[hit["name"]]())["content"][0]["text"])
+"""
+            )
+            result = await ws.tools.code_execute(runtime, code)
+            assert result.text == "mcp__fruit__list_items\napple\nbanana\n"
+            assert mcp.started == ["list_items", "list_items"]
         finally:
             await ws.close()
 
@@ -1765,6 +1821,30 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
 
 
+@pytest.mark.asyncio
+async def test_prepare_validators_once_and_check_every_call() -> None:
+    with patch.object(
+        Draft202012Validator,
+        "check_schema",
+        wraps=Draft202012Validator.check_schema,
+    ) as prepare:
+        fn = replace(
+            functions_of(CLIInstall("pager", PAGER))[0],
+            output_schema={"type": "integer"},
+        )
+        prepare.assert_not_called()
+        ok = await call_function(fn, GIVEN, _shell_of(0, "1", ""), "codex")
+        assert isinstance(ok, dict) and ok["isError"] is False
+        bad = await call_function(fn, GIVEN, _shell_of(0, "{}", ""), "codex")
+        assert isinstance(bad, dict) and bad["isError"] is True
+        with pytest.raises(FunctionError, match="input schema"):
+            await call_function(fn, {}, _shell_of(0, "1", ""), "claude_code")
+        assert prepare.call_count == 2
+        changed = replace(fn, output_schema={"type": "object"})
+        assert changed.mcp_result("{}", False)["isError"] is False
+        assert prepare.call_count == 3
+
+
 def test_declared_mcp_results_validate_the_json_before_wrapping() -> None:
     ack = functions_of(CLIInstall("pager", PAGER))[0]
     count = replace(ack, output_schema=MappingProxyType({"type": "integer"}))
@@ -2094,3 +2174,112 @@ async def test_a_monty_program_gets_mcp_results_by_default_and_no_raise() -> (
         'False [{"id": "INC\nTrue ack: no such incident\n',
         "",
     )
+
+
+def _probe(handler: CLIHandler) -> CLI:
+    return CLI(
+        spec=CommandSpec(name="probe", subcommands=(CommandSpec(name="run"),)),
+        handlers={"run": handler},
+    )
+
+
+async def _read_open_file(
+    client: ConfigClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes, IOResult]:
+    assert ctx.vfs is not None
+    return await ctx.vfs.read("/doc"), IOResult()
+
+
+@pytest.mark.asyncio
+async def test_monty_publishes_open_writes_before_parallel_tools() -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        ws.register_cli("probe", _probe(CLIHandler(fn=_read_open_file)))
+        result = await ws.tools.code_execute(
+            "monty",
+            """
+import asyncio
+file = open("/doc", "w")
+file.write("alpha")
+rows = await asyncio.gather(mcp__probe__run(), mcp__probe__run())
+for row in rows:
+    print(row["content"][0]["text"])
+file.write(" beta")
+print((await mcp__probe__run())["content"][0]["text"])
+""",
+        )
+        assert not result.is_error
+        assert result.text == "alpha\nalpha\nalpha beta\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_monty_caps_pending_calls_and_releases_slots() -> None:
+    gate = asyncio.Event()
+    started = active = peak = 0
+    denied: list[str] = []
+
+    def release() -> None:
+        if started + len(denied) >= 5:
+            gate.set()
+
+    def notify(message: str) -> None:
+        denied.append(message)
+        release()
+
+    async def hold(
+        client: ConfigClient,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[bytes, IOResult]:
+        nonlocal started, active, peak
+        started += 1
+        active += 1
+        peak = max(peak, active)
+        release()
+        await gate.wait()
+        active -= 1
+        return b"ok", IOResult()
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode_limits={"max_concurrent_calls": 2},
+    )
+    try:
+        ws.register_cli("probe", _probe(CLIHandler(fn=hold)))
+        result = await ws.tools.code_execute(
+            "monty",
+            """
+import asyncio
+async def attempt():
+    try:
+        await mcp__probe__run()
+        return "ok"
+    except RuntimeError as error:
+        notify(str(error))
+        return "denied"
+rows = await asyncio.gather(*[attempt() for i in range(5)])
+print(sorted(rows))
+print(await attempt())
+""",
+            notify=notify,
+        )
+        assert not result.is_error
+        assert result.text.startswith(
+            "['denied', 'denied', 'denied', 'ok', 'ok']\nok\n"
+        )
+        assert len(denied) == 3
+        assert all("CONCURRENT_CALLS_EXCEEDED" in item for item in denied)
+        assert (peak, started, active) == (2, 3, 0)
+    finally:
+        gate.set()
+        await ws.close()

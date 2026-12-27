@@ -125,7 +125,7 @@ import {
   wholeLineRuntime,
   type MachineSpec,
 } from '../../runtime/table.ts'
-import type { CodeMode, CodeRuntime, DispatchFn } from '../../runtime/types.ts'
+import type { CodeControl, CodeMode, CodeRuntime, DispatchFn } from '../../runtime/types.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../runtime/mixin.ts'
 import { ConnectionRegistry } from '../../auth/registry.ts'
@@ -205,6 +205,7 @@ import type { MountEntry } from '../mount/mount.ts'
 import { Namespace } from '../mount/namespace/namespace.ts'
 import { checkReadCapability } from '../mount/read_policy.ts'
 import { MountRegistry } from '../mount/registry.ts'
+import { CodeModeLimits } from '../code_mode/config.ts'
 import { Mount } from '../mount/spec.ts'
 import { checkWriteCapability, coerceWritePolicy } from '../mount/write_policy.ts'
 import {
@@ -249,6 +250,7 @@ import { INTERPRETERS } from '../agent/constants.ts'
 import { ToolNotFoundError } from '../tools/errors.ts'
 import { type ToolEntry, toolCatalog } from '../tools/catalog.ts'
 import { MirageToolOperations } from '../agent/operations.ts'
+import { CodeCells } from '../code_mode/execution.ts'
 import { resolveControlStores } from './build.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
 import type { StagedLanding } from '../../cache/staged/types.ts'
@@ -386,6 +388,8 @@ export class Workspace {
   readonly vfs: WorkspaceFiles
   private readonly toolTables = new Map<string | null, MirageToolOperations>()
   private readonly reads = new Map<string, FileVersionTracker>()
+  /** @internal */
+  readonly codeCells: CodeCells
   private readonly shellExecutions = new Set<ShellExecution>()
   private readonly registrations = new Map<AbortController, Promise<unknown>>()
   private readonly toolListeners = new Set<() => void>()
@@ -504,6 +508,7 @@ export class Workspace {
       policyFunctions: true,
       tools: true,
       codeMode: true,
+      codeModeLimits: true,
       env: true,
       secrets: true,
       connections: true,
@@ -521,6 +526,7 @@ export class Workspace {
     // Before the mounts: the write verdict asks whether the cache keeps anything.
     this.clock = options.clock ?? new SystemClock()
     this.ids = options.ids ?? new SystemIdSource(this.clock)
+    this.codeCells = new CodeCells(this.ids)
     // Minted before any mount, so a seeded source hands out the same draws in
     // the same order on both hosts.
     this.wsId = options.workspaceId ?? this.ids.uuid7()
@@ -666,7 +672,13 @@ export class Workspace {
     // runner as the profile's policy.
     this.registry.policies.add(new PermissionsPolicy(this.sessionManager))
     this.policyFunctions = { ...options.policyFunctions }
-    if (options.codeMode !== undefined) this.registry.codeMode = options.codeMode
+    if (options.codeMode !== undefined) {
+      if (!['codex', 'claude_code'].includes(options.codeMode))
+        throw new Error("code_mode must be 'codex' or 'claude_code'")
+      this.registry.codeMode = options.codeMode
+    }
+    if (options.codeModeLimits !== undefined)
+      this.registry.codeModeLimits = new CodeModeLimits(options.codeModeLimits)
     this.scriptPolicy = new ScriptPolicy(
       this.sessionManager,
       // The entry points the runtime world attaches, so a profile policy reads
@@ -2048,6 +2060,10 @@ export class Workspace {
     return this.registry.codeMode
   }
 
+  get codeModeLimits(): CodeModeLimits {
+    return this.registry.codeModeLimits
+  }
+
   /**
    * The sandboxes `code_execute` runs a program on: `monty` when `python3`
    * runs on Monty, `quickjs` when `node` runs on QuickJS, each handing a
@@ -2394,15 +2410,20 @@ export class Workspace {
     // Its lines are cancelled first, as a hangup ends a terminal's
     // foreground job.
     if (sessionId !== this.defaultSessionId) await this.cancel(sessionId)
-    const wasOpen = this.sessionManager.has(sessionId)
+    let cells: Promise<void> | undefined
     try {
-      await this.sessionManager.close(sessionId)
+      await this.sessionManager.close(sessionId, () => {
+        // Retire the handles before durable deletion yields and a
+        // replacement session can reuse this id.
+        this.registry.stored.delete(sessionId)
+        cells = this.codeCells.close(sessionId)
+      })
     } finally {
-      if (wasOpen && !this.sessionManager.has(sessionId)) {
+      if (cells) await cells
+      if (cells && !this.sessionManager.has(sessionId)) {
         this.toolsChanged()
         this.toolTables.delete(sessionId)
         this.reads.delete(sessionId)
-        this.registry.stored.delete(sessionId)
         await this.documents.releaseSession(sessionId)
         await this.jobTable.closeSession(sessionId)
       }
@@ -2663,7 +2684,8 @@ export class Workspace {
    *
    * @internal
    */
-  forgetReads(): void {
+  async forgetReads(): Promise<void> {
+    await this.codeCells.close()
     this.reads.clear()
   }
 
@@ -3107,6 +3129,20 @@ export class Workspace {
     }
   }
 
+  /** @internal */
+  codeShell(
+    sessionId: string,
+    command: string,
+    machine: string,
+    control: CodeControl,
+  ): Promise<ShellExecution> {
+    const lineHandle = new LineHandle(newLineId(this.ids), sessionId, command, undefined, () =>
+      this.clock.now(),
+    )
+    lineHandle.codeControl = control
+    return this.shell(command, { sessionId, machine, stream: true, lineHandle })
+  }
+
   shell(command: string, options: ExecuteOptions & { stream: true }): Promise<ShellExecution>
   shell(command: string, options?: ExecuteOptions & { stream?: false }): Promise<ExecuteResult>
   shell(command: string, options: ExecuteOptions): Promise<ExecuteResult | ShellExecution>
@@ -3157,9 +3193,15 @@ export class Workspace {
   }
 
   private runShell(command: string, options: ExecuteOptions): Promise<ExecuteResult> {
-    return this.runTopLevel(options.sessionId, options.signal, (signal) =>
-      this.executeInternal(command, { ...options, signal }),
-    )
+    const run = () =>
+      this.runTopLevel(options.sessionId, options.signal, (signal) =>
+        this.executeInternal(command, { ...options, signal }),
+      )
+    // A Code Mode cell can outlive the call that started it. On a host without
+    // task isolation, keep its command and output private until the line settles.
+    if (!asyncContextIsolatesTasks && options.lineHandle?.codeControl !== undefined)
+      return Promise.resolve(privateScope.active.run(this.observer, run))
+    return run()
   }
 
   /** @internal Admit and track a shell line or a direct MCP call until it settles. */
@@ -3622,6 +3664,7 @@ export class Workspace {
       network: args.network,
       systemTime: args.systemTime,
       codeMode: args.codeMode,
+      codeModeLimits: args.codeModeLimits,
       ...(args.cache !== null ? { cache: args.cache } : {}),
       sessionId: args.defaultSessionId,
       ...(args.tools !== undefined ? { tools: args.tools } : {}),
@@ -3798,6 +3841,7 @@ export class Workspace {
 
   private async tearDown(dropState: boolean, pause: ReadonlySet<string> | null): Promise<void> {
     this.#connections.close()
+    await this.codeCells.close()
     const executions = [...this.shellExecutions]
     for (const execution of executions) execution.cancel()
     const registrations = [...this.registrations]
@@ -3907,6 +3951,10 @@ export class Session {
     return this.ws.codeMode
   }
 
+  get codeModeLimits(): CodeModeLimits {
+    return this.ws.codeModeLimits
+  }
+
   /** @internal */
   callStructured(
     fn: ToolFunction,
@@ -3983,6 +4031,16 @@ export class Session {
   /** The machine `code_execute` places a `runtime` program on. */
   codeMachine(runtime: CodeRuntime): string {
     return this.ws.codeMachine(runtime)
+  }
+
+  /** @internal */
+  get codeCells(): CodeCells {
+    return this.ws.codeCells
+  }
+
+  /** @internal */
+  codeShell(command: string, machine: string, control: CodeControl): Promise<ShellExecution> {
+    return this.ws.codeShell(this.sessionId, command, machine, control)
   }
 
   /** The file API run as this session. */

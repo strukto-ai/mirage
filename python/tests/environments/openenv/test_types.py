@@ -25,6 +25,15 @@ def test_arguments_are_checked_against_the_tools_schema():
         MirageAction.model_validate({"tool": "shell", "arguments": {}})
 
 
+def test_wait_takes_the_cell_id_and_optional_termination():
+    action = MirageAction(
+        tool="code_wait", arguments={"cell_id": "one", "terminate": True}
+    )
+    assert action.arguments["cell_id"] == "one"
+    with pytest.raises(ValidationError, match="cell_id"):
+        MirageAction(tool="code_wait", arguments={})
+
+
 def test_an_unknown_tool_or_field_is_refused():
     with pytest.raises(ValidationError):
         MirageAction.model_validate({"tool": "rm", "arguments": {}})

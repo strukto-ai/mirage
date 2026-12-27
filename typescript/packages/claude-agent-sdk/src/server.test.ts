@@ -160,6 +160,32 @@ describe('grep', () => {
 })
 
 describe('MirageServer', () => {
+  it('exposes outstanding cells after the interpreter is shadowed', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    try {
+      const first = await ws.tools.codeExecute('monty', 'print(42)', { yieldTimeMs: 0 })
+      await ws.shell('python3() { :; }')
+      const [fromClient, toServer] = InMemoryTransport.createLinkedPair()
+      await MirageServer(ws).instance.connect(toServer)
+      await client.connect(fromClient)
+      const names = (await client.listTools()).tools.map((entry) => entry.name)
+      expect(names).not.toContain('code_execute')
+      expect(names).toContain('code_wait')
+      const done = await client.callTool({
+        name: 'code_wait',
+        arguments: { cell_id: first.cellId },
+      })
+      expect(done.content).toMatchObject([{ text: 'Script completed\n42\n' }])
+    } finally {
+      await client.close()
+      await ws.close()
+    }
+  })
+
   it.each([true, false])(
     'selects a runtime only when both are allowed (%s)',
     async (both) => {
@@ -193,6 +219,14 @@ describe('MirageServer', () => {
           arguments: { code: 'print(6 * 7)', ...(both ? { runtime: 'monty' } : {}) },
         })
         expect(result.content).toMatchObject([{ type: 'text', text: '42\n' }])
+        const started = await client.callTool({
+          name: 'code_execute',
+          arguments: { code: 'print(42)', yield_time_ms: 0, ...(both ? { runtime: 'monty' } : {}) },
+        })
+        const content = started.content as { text: string }[]
+        const cell = content[0]?.text.split('\n')[0]?.split(' ').at(-1)
+        const done = await client.callTool({ name: 'code_wait', arguments: { cell_id: cell } })
+        expect(done.content).toMatchObject([{ type: 'text', text: 'Script completed\n42\n' }])
       } finally {
         await client.close()
         await ws.close()

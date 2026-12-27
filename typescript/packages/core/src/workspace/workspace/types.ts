@@ -29,6 +29,7 @@ import type { Runtime } from '../../runtime/base.ts'
 import type { MachineSpecs } from '../../runtime/table.ts'
 import type { RouteRule } from '../../runtime/routing/index.ts'
 import type { CodeMode, RouteDecision } from '../../runtime/types.ts'
+import type { CodeModeLimits } from '../code_mode/config.ts'
 import type { EnvEntries, SecretEntries } from '../../secrets/config.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import type { JobConsole, Terminal } from '../../shell/console/index.ts'
@@ -239,6 +240,7 @@ export interface WorkspaceOptions {
    * or `claude_code`.
    */
   codeMode?: CodeMode
+  codeModeLimits?: Partial<CodeModeLimits>
   /**
    * The environment plane: one map, name -> entry. A bare string is
    * the literal short form; a mapping is an env entry, either a

@@ -39,6 +39,8 @@ def test_registers_sync_and_async_tools(toolkit):
     assert set(toolkit.async_functions) == expected
     with pytest.raises(KeyError, match="code_execute"):
         toolkit.code_execute("print(1)")
+    with pytest.raises(KeyError, match="code_wait"):
+        toolkit.code_wait("missing")
 
 
 @pytest.mark.asyncio
@@ -47,7 +49,9 @@ async def test_sync_and_async_code_tools_share_the_sessions_schema_and_state():
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
     )
     try:
-        toolkit = MirageToolkit(ws, include_tools=["code_execute"])
+        toolkit = MirageToolkit(
+            ws, include_tools=["code_execute", "code_wait"]
+        )
         sync = toolkit.functions["code_execute"]
         asynchronous = toolkit.async_functions["code_execute"]
         for registered in (sync, asynchronous):
@@ -55,7 +59,11 @@ async def test_sync_and_async_code_tools_share_the_sessions_schema_and_state():
             assert function.skip_entrypoint_processing
             function.process_entrypoint()
             assert "Python" in function.description
-            assert set(function.parameters["properties"]) == {"code"}
+            assert set(function.parameters["properties"]) == {
+                "code",
+                "yield_time_ms",
+                "max_output_tokens",
+            }
             assert function.parameters["required"] == ["code"]
         await asyncio.to_thread(sync.entrypoint, code="store('n', 41)")
         assert (
@@ -63,6 +71,23 @@ async def test_sync_and_async_code_tools_share_the_sessions_schema_and_state():
         )
         rejected = await toolkit.acode_execute("print(2)", "quickjs")
         assert "unexpected argument" in rejected
+        started = await asyncio.to_thread(
+            sync.entrypoint, code="print(42)", yield_time_ms=0
+        )
+        cell = started.splitlines()[0].split()[-1]
+        wait = toolkit.async_functions["code_wait"]
+        assert wait.parameters["required"] == ["cell_id"]
+        await toolkit.ashell("python3() { :; }")
+        rebuilt = MirageToolkit(ws)
+        assert "code_execute" not in rebuilt.functions
+        assert rebuilt.functions["code_wait"].parameters == wait.parameters
+        assert (
+            await rebuilt.async_functions["code_wait"].entrypoint(cell_id=cell)
+            == "Script completed\n42\n"
+        )
+        assert "code_wait" not in MirageToolkit(ws).functions
+        await toolkit.ashell("unset -f python3")
+        assert "not found" in await asyncio.to_thread(toolkit.code_wait, cell)
     finally:
         await ws.close()
 

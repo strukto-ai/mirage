@@ -17,7 +17,7 @@ import type { JsonValue } from '../../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { FunctionError } from '../../errors.ts'
 import type { StoredValues } from '../../stored.ts'
-import type { CodeMode, FunctionCall } from '../../types.ts'
+import type { CallBudget, CodeControl, CodeMode, FunctionCall, OutputFn } from '../../types.ts'
 import { HOST_FD } from '../../wasm/constants.ts'
 
 const logger = getLogger('mirage.runtime.js.quickjs.functions')
@@ -40,7 +40,7 @@ export const FUNCTIONS_SHIM: string = shim
  *   each a global, and each has its own way to print.
  */
 export function functionsPreamble(names: readonly string[], mode: CodeMode): string {
-  return `std.evalScript(${JSON.stringify(FUNCTIONS_SHIM)})(${String(HOST_FD)}, ${JSON.stringify(names)}, ${JSON.stringify(mode)}, ${String(CALL_LIMIT)});`
+  return `std.evalScript(${JSON.stringify(FUNCTIONS_SHIM)})(${String(HOST_FD)}, ${JSON.stringify(names)}, ${JSON.stringify(mode)});`
 }
 
 function failed(name: string, message: string): Uint8Array {
@@ -60,6 +60,7 @@ export class FunctionCalls {
     Promise<{ result: Uint8Array | null } | { failure: unknown }>
   >()
   private held = 0
+  private written = 0
   private readonly ready: number[] = []
   private wake: (() => void) | undefined
   private serial = 0
@@ -69,7 +70,17 @@ export class FunctionCalls {
     private readonly stored: StoredValues,
     private readonly catalog?: () => JsonValue,
     private readonly room: number | null = null,
+    private readonly budget?: CallBudget,
+    private readonly control?: CodeControl,
   ) {}
+
+  track(sink: OutputFn): OutputFn {
+    if (!this.control) return sink
+    return async (data) => {
+      await sink(data)
+      this.written += data.length
+    }
+  }
 
   /** Stop and drain calls left behind by exit, cancellation or a trap. */
   async close(): Promise<void> {
@@ -93,6 +104,15 @@ export class FunctionCalls {
     if (!Array.isArray(read) || read.length === 0)
       return failed('TypeError', 'a request is a JSON list')
     const [kind, ...rest] = read as unknown[]
+    if (kind === 'yield' && !rest.length) {
+      this.control?.('yield', String(this.written))
+      return ENC.encode('{}')
+    }
+    if (kind === 'notify' && rest.length === 1 && typeof rest[0] === 'string') {
+      if (!rest[0].trim()) return failed('TypeError', 'notify expects non-empty text')
+      if (this.control?.('notify', rest[0])) return ENC.encode('{"print":true}')
+      return ENC.encode('{}')
+    }
     if (kind === 'catalog' && !rest.length) return valued(this.catalog?.() ?? [])
     if (kind === 'store' && rest.length === 2) {
       try {
@@ -116,9 +136,17 @@ export class FunctionCalls {
       return failed('ReferenceError', `${String(name)} is not defined`)
     if (typeof given !== 'object' || given === null || Array.isArray(given))
       return failed('TypeError', `${String(name)} takes one object of arguments`)
-    if (this.pending.size >= CALL_LIMIT) return failed('RangeError', 'too many pending calls')
+    if (this.budget) {
+      try {
+        this.budget.admit(String(name), ENC.encode(JSON.stringify(given)).length, this.pending.size)
+      } catch (error) {
+        if (!(error instanceof FunctionError)) throw error
+        return failed('RangeError', error.message)
+      }
+    } else if (this.pending.size >= CALL_LIMIT)
+      return failed('RangeError', 'too many pending calls')
     const id = ++this.serial
-    const task = this.call(id, fn, given as Record<string, JsonValue>)
+    const task = this.call(id, String(name), fn, given as Record<string, JsonValue>)
       .then(
         (result) => ({ result }),
         (failure: unknown) => ({ failure }),
@@ -133,12 +161,16 @@ export class FunctionCalls {
 
   private async call(
     id: number,
+    name: string,
     fn: FunctionCall,
     given: Readonly<Record<string, JsonValue>>,
   ): Promise<Uint8Array | null> {
     let reply: Reply
     try {
-      reply = { value: await fn(given, this.controller.signal) }
+      const value = this.budget
+        ? await this.budget.invoke(name, fn, given, this.controller.signal)
+        : await fn(given, this.controller.signal)
+      reply = { value }
     } catch (error) {
       if (!(error instanceof FunctionError)) throw error
       reply = { error: { name: 'McpToolError', message: error.message } }
