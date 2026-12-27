@@ -23,6 +23,7 @@ import {
   type VFSFactory,
 } from '@struktoai/mirage-core/vfs/registry'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
+import { UnknownVFSError } from '@struktoai/mirage-core/vfs/errors'
 import { refuseUnknownKeys } from '@struktoai/mirage-core/vfs/secrets'
 import '../xml.ts'
 import type { RedisVFSOptions } from './redis/redis.ts'
@@ -61,7 +62,7 @@ export async function buildVfs(
   // Core's refusal would list only its own table, leaving out the direct ones.
   const known = knownVfsNames()
   if (!known.includes(name)) {
-    throw new Error(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
+    throw new UnknownVFSError(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
   }
   return buildCoreVfs(name, config, sources)
 }

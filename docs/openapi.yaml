@@ -139,7 +139,7 @@ paths:
           $ref: '#/components/responses/403'
         '409':
           $ref: '#/components/responses/409'
-          description: The identifier already exists with a different workspace configuration.
+          description: The identifier is unavailable or the running workspace has a different configuration.
         '429':
           $ref: '#/components/responses/429'
         '503':
@@ -147,7 +147,9 @@ paths:
       description: |-
         Create a workspace from a configuration or saved template.
 
-        Returns `201` when created, `200` for an identical retry with the same ID, or `409` if that ID has a different configuration. Set `explain=true` to check policies without creating anything.
+        Returns `201` when created. For a running workspace, an identical retry with the same ID returns `200` and a different configuration returns `409`. For a stopped workspace, its owner can submit the same ID with a corrected configuration. Keep the same store settings to reopen its persistent state. The new configuration replaces the saved one on success.
+
+        Set `explain=true` to check policies without creating anything.
       tags:
         - Workspaces
       x-hosts:

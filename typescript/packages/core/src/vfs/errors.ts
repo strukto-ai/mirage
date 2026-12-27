@@ -19,3 +19,8 @@ export class VFSConfigError extends Error {
     this.name = 'VFSConfigError'
   }
 }
+
+/** No built-in or installed VFS matches the requested registry name. */
+export class UnknownVFSError extends VFSConfigError {
+  override readonly name = 'UnknownVFSError'
+}

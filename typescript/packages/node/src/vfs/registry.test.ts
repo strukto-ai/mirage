@@ -16,6 +16,7 @@ import { OneDriveConfig } from '@struktoai/mirage-core/core/onedrive/client'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import { VFSName } from '@struktoai/mirage-core/types'
+import { UnknownVFSError } from '@struktoai/mirage-core/vfs/errors'
 import { OneDriveVFS } from '@struktoai/mirage-core/vfs/onedrive/onedrive'
 import { parseConfigWithSchema, vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -225,8 +226,9 @@ describe('node VFS registry', () => {
   })
 
   it('throws on unknown name with helpful message', async () => {
-    await expect(buildVfs('nope', {})).rejects.toThrow(/unknown VFS/)
-    await expect(buildVfs('nope', {})).rejects.toThrow(/known: /)
+    const unknown = buildVfs('nope', {})
+    await expect(unknown).rejects.toThrow(UnknownVFSError)
+    await expect(unknown).rejects.toThrow(/unknown VFS .*known: /)
   })
 
   it('supports registering a custom factory', async () => {

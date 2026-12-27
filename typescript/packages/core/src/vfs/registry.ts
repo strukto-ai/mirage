@@ -19,7 +19,7 @@ import type { ResolvedSource } from '../secrets/types.ts'
 import { normalizeFields } from '../utils/normalize.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import type { VFS } from './base.ts'
-import { VFSConfigError } from './errors.ts'
+import { UnknownVFSError, VFSConfigError } from './errors.ts'
 import type { RAMVFSOptions } from './ram/ram.ts'
 import * as z from 'zod'
 import { parseConfigWithSchema, refuseUnknownKeys } from './secrets.ts'
@@ -353,7 +353,7 @@ export async function buildVfsFrom(
     const known = [...new Set([...Object.keys(builtins), ...Object.keys(custom)])].sort(
       compareCodePoints,
     )
-    throw new Error(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
+    throw new UnknownVFSError(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
   }
   return built
 }

@@ -1075,17 +1075,28 @@ describe('workspaces router', () => {
     },
   )
 
-  it('POST /v1/workspaces 400s with the loader text when the VFS is unknown', async () => {
-    const app = buildApp()
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces',
-      payload: { config: { mounts: { '/': { vfs: 'not-a-real-VFS' } } } },
-    })
-    expect(res.statusCode).toBe(400)
-    expect(res.json<{ error: { code: string } }>().error.code).toBe('invalid_request')
-    await app.close()
-  })
+  it.each(['not-a-real-VFS', 'github'])(
+    'POST /v1/workspaces refuses the unknown VFS %s',
+    async (vfs) => {
+      const app = buildApp()
+      const mount = { vfs, config: { owner: 'acme', repo: 'tools' } }
+      const config = { mounts: { '/repo': mount } }
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { id: 'bad', config },
+        })
+        expect(res.statusCode, res.body).toBe(400)
+        const { error } = res.json<{ error: { code: string; message: string } }>()
+        expect(error.code).toBe('invalid_request')
+        expect(error.message).toContain(vfs)
+        expect(app.registry.has('bad')).toBe(false)
+      } finally {
+        await app.close()
+      }
+    },
+  )
 
   it('POST /v1/workspaces 400s for a bad secrets block', async () => {
     // An unresolvable source is the caller's config, and python's create
@@ -1428,22 +1439,34 @@ describe('workspaces router', () => {
     }
   })
 
-  it('POST /v1/workspaces/:id/clone 400s for an unknown mount config key', async () => {
-    const app = buildApp()
-    await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces',
-      payload: { id: 'src-k', config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
-    })
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces/src-k/clone',
-      payload: { override: { mounts: { '/': { vfs: 'ram', config: { bogus: 1 } } } } },
-    })
-    expect(res.statusCode).toBe(400)
-    expect(res.json<{ error: { message: string } }>().error.message).toContain('bogus')
-    await app.close()
-  })
+  it.each([
+    [{ vfs: 'ram', config: { bogus: 1 } }, 'bogus'],
+    [{ vfs: 'github', config: { owner: 'acme', repo: 'tools' } }, 'github'],
+  ] as const)(
+    'POST /v1/workspaces/:id/clone refuses an unknown VFS or mount key in %j',
+    async (block, unknown) => {
+      const app = buildApp()
+      try {
+        await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { id: 'src-k', config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
+        })
+        const res = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces/src-k/clone',
+          payload: { id: 'bad', override: { mounts: { '/': block } } },
+        })
+        expect(res.statusCode, res.body).toBe(400)
+        const { error } = res.json<{ error: { code: string; message: string } }>()
+        expect(error.code).toBe('invalid_request')
+        expect(error.message).toContain(unknown)
+        expect(app.registry.has('bad')).toBe(false)
+      } finally {
+        await app.close()
+      }
+    },
+  )
 
   it.each([
     ['conditional', 400],

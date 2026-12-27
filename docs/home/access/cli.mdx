@@ -265,7 +265,7 @@ a `workspace_id`.
 | `mirage workspace clone SRC [--id ID]` | Copy a workspace. |
 | `mirage workspace snapshot ID FILE.tar` | Save it to a tar here: the server sends the tar back, on this machine or another. |
 | `mirage workspace snapshot ID --key KEY` | Save it to the server's snapshot store instead. |
-| `mirage workspace load FILE.tar [CONFIG] [--id ID]` | Restore a tar from here, uploading it. `CONFIG` gives back the credentials the snapshot left out. |
+| `mirage workspace load FILE.tar [CONFIG] [--id ID]` | Upload and restore a tar. `CONFIG` supplies replacement mounts and credentials the snapshot left out. |
 | `mirage workspace load --key KEY [CONFIG] [--id ID]` | Restore one from the server's snapshot store. |
 | `mirage workspace vfs-md ID [--session S] [--path PATH] [--profile P]` | Print the VFS.md, or expose it as a live file at `PATH`. |
 | `mirage workspace skill-md ID [--session S] [--path PATH] [--profile P]` | The same for SKILL.md. |
@@ -273,6 +273,34 @@ a `workspace_id`.
 `clone` and `load` restore tool definitions without their machines or
 runtimes. See [Restore tools](/home/configuration/workspace#restore-tools)
 for credentials and Code Mode.
+
+### Replace a GitHub mount
+
+The built-in GitHub filesystem has been removed. [`gh`](/home/setup/cli/gh)
+still accepts GitHub credentials. To keep repository files at the old path,
+mount a local checkout with [Disk](/home/setup/disk).
+
+**Stopped workspace.** `workspace start` reuses the saved configuration.
+In the original workspace YAML, remove or replace each GitHub mount,
+including mounts that infer their type from a GitHub connection. Keep
+the same `store` settings. On the same daemon, run
+`mirage workspace create workspace.yaml --id demo` with the stopped
+workspace's ID. This reopens its persistent state and saves the corrected
+configuration for future starts. Deleting the workspace would erase its state.
+
+**Snapshot.** Supply a replacement at every former GitHub prefix, along
+with any other required credential overrides. For example, to recover the
+other mounts with an empty RAM filesystem at `/repo`, save this as
+`override.yaml` and run `mirage workspace load saved.tar override.yaml`.
+
+```yaml override.yaml
+mounts:
+  /repo: {vfs: ram}
+```
+
+The equivalent SDK calls are `await Workspace.load("saved.tar", mounts={"/repo": RAMVFS()})`
+in Python and `await Workspace.load('saved.tar', {}, { '/repo': new RAMVFS() })`
+in TypeScript.
 
 ### Saved policies
 

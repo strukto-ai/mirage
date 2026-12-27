@@ -302,6 +302,7 @@ describe('the server API in workerd', () => {
     const unknown = await call('POST', '/v1/workspaces', {
       config: { mounts: { '/': { vfs: 'disk' } } },
     })
+    expect(unknown.status).toBe(400)
     expect(unknown.text).toContain('unknown VFS \\"disk\\"')
     expect(unknown.text).toContain('slack')
     expect(unknown.text).toContain('s3')
