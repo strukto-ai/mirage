@@ -160,7 +160,7 @@ async def test_a_line_appends_its_ops_and_result_together():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("during", ["command", "ops", "result"])
+@pytest.mark.parametrize("during", ["command", "ops", "result", "final"])
 async def test_failed_history_append_ends_the_shell_once(during, monkeypatch):
     exporter = _exported(monkeypatch)
     store = RecordingObserverStore()
@@ -182,7 +182,8 @@ async def test_failed_history_append_ends_the_shell_once(during, monkeypatch):
             records = [OpRecord("read", "/a", "ram", 1, midnight - 1, 1)]
             if during == "ops":
                 records.append(OpRecord("read", "/b", "ram", 1, midnight, 1))
-            clock.advance(1)
+            if during != "final":
+                clock.advance(1)
             await obs.log_result(IOResult(), records, "s", line="L")
     assert caught.value is failure
     await obs.log_result(IOResult(), [], "s", line="L")

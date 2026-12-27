@@ -668,7 +668,7 @@ describe('Observer', () => {
     expect(events.at(-1)?.stdout).toBe('ab')
   })
 
-  it.each(['command', 'ops', 'result'])(
+  it.each(['command', 'ops', 'result', 'final'])(
     'ends the span once on a failed %s append',
     async (during) => {
       const spans = exported()
@@ -684,7 +684,7 @@ describe('Observer', () => {
         const midnight = NEW_YEAR * 1000
         const records = [readOp('/a', midnight - 1)]
         if (during === 'ops') records.push(readOp('/b', midnight))
-        clock.advance(1)
+        if (during !== 'final') clock.advance(1)
         await expect(o.logResult(new IOResult(), records, 's', undefined, 'L')).rejects.toBe(
           failure,
         )

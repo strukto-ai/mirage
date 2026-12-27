@@ -127,6 +127,10 @@ async function startWorker(): Promise<Port | null> {
     ?.node
   if (node !== undefined) {
     const { Worker } = await import('node:worker_threads')
+    const hooks = 'node:async_hooks'
+    const { AsyncLocalStorage } = (await import(/* @vite-ignore */ hooks)) as {
+      AsyncLocalStorage: { bind<T>(fn: T): T }
+    }
     const url = new URL(
       import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js',
       import.meta.url,
@@ -137,7 +141,7 @@ async function startWorker(): Promise<Port | null> {
         ? ['--experimental-transform-types', '--disable-warning=ExperimentalWarning']
         : [],
     })
-    return portOf(
+    const port = portOf(
       (m) => {
         worker.postMessage(m)
       },
@@ -151,6 +155,15 @@ async function startWorker(): Promise<Port | null> {
         void worker.terminate()
       },
     )
+    // Node delivers messages under the context that created this worker.
+    // Bind each run's listener so a reused worker enters the current trace
+    // and privacy scope when it calls back into the host.
+    return {
+      ...port,
+      listen(receive) {
+        port.listen(AsyncLocalStorage.bind(receive))
+      },
+    }
   }
   if (typeof Worker === 'undefined') return null
   const bridge = typeof SharedArrayBuffer === 'undefined' ? await serviceWorkerBridge() : undefined

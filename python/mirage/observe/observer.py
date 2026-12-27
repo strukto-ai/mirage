@@ -723,6 +723,7 @@ class Observer:
                 duration_ms=took,
             )
         )
+        await flush()
         if (
             line is not None
             and started is not None
@@ -738,7 +739,6 @@ class Observer:
                 (started.timestamp, started.timestamp + took),
                 (io.exit_code, stdout, stderr),
             )
-        await flush()
 
     def trace_process(self, record: Process) -> None:
         """Send an ended process to OpenTelemetry as a ``process`` span:

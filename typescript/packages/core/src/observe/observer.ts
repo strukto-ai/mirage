@@ -845,6 +845,7 @@ export class Observer {
     if (took !== undefined) init.durationMs = took
     const write = stage(new LogEntry(init))
     if (write !== undefined) await write
+    await flush()
     if (
       line !== undefined &&
       started !== undefined &&
@@ -858,7 +859,6 @@ export class Observer {
       }
       endLine(started.span, [started.timestamp, started.timestamp + took], [io.exitCode, out, err])
     }
-    await flush()
   }
 
   /** Append a command entry without an execution (history -s). */
