@@ -219,6 +219,7 @@
     "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && for r in x xy y; do git init -q $r && echo s > $r/s && git -C $r add s && git -C $r commit -qm s && printf \"[submodule \\\"$r\\\"]\\n\\tpath = $r\\n\" >> .gitmodules; done && git add . 2>/dev/null && git commit -qm three && git submodule -q absorbgitdirs 2>/dev/null && r=\"160000 $(git -C x rev-parse HEAD)\" && f=\"100644 $(git rev-parse HEAD:a.txt)\" && git rm -q --cached x xy y && printf \"$f 1\\tx\\n$f 2\\tx\\n$r 3\\tx\\n$r 1\\txy\\n$f 2\\txy\\n$r 3\\txy\\n$r 1\\ty\\n$r 2\\ty\\n$r 3\\ty\\n\" | git update-index --index-info",
     "lines": [
       "git rm x 2>/dev/null; echo $?; git rm 'x*' 2>/dev/null; echo $?; ls x xy; git ls-files",
+      "rm -r x xy && echo f | tee x > xy && git rm x; git rm -f x && ls; git rm -f xy; ls; git ls-files",
       "echo k > xy/new; git rm xy y; ls; cat .gitmodules; git ls-files",
       "git rm 'xy*' 'y*' && ls && cat .gitmodules",
       "echo k > y/new; git rm xy 'y*'; git rm -f 'y*' && ls",
