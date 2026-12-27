@@ -372,10 +372,11 @@ async fn run(host: Host, config: Config) -> i32 {
         return 2;
     }
     let mut done = Done::default();
+    let mut work = apply::MatchBudget::default();
     let mut status = 0;
     let mut stopped = None;
     for section in &parsed.sections {
-        match patch_file(&mut files, &config, &lines, section, &mut done).await {
+        match patch_file(&mut files, &config, &lines, section, &mut done, &mut work).await {
             Ok(true) => status = 1,
             Ok(false) => {}
             Err(stop) => {
@@ -655,6 +656,7 @@ async fn patch_file(
     lines: &[&[u8]],
     section: &Section<'_>,
     done: &mut Done,
+    work: &mut apply::MatchBudget,
 ) -> Result<bool, i32> {
     if section.crlf {
         files.say(&[b"(Stripping trailing CRs from patch; use --binary to disable.)"]);
@@ -761,7 +763,9 @@ async fn patch_file(
         config.reverse,
         config.forward,
         placing,
-    );
+        work,
+    )
+    .await;
     for note in &outcome.notes {
         if !(config.silent && (note.starts_with("Hunk #") || note == "Skipping patch.")) {
             files.say(&[note.as_bytes()]);
