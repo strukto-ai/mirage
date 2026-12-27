@@ -492,7 +492,8 @@ matches.
   `paths.show` takes absolute paths only. `*` can cross `/`.
 - A hidden path is gone everywhere: from command output and counts, from
   links into it, from git history, and from what a checkout touches.
-- Moving a folder that holds a hidden path, or that would put a file at one,
-  is refused.
+- A folder moves only if the move shows no hidden path and hides no visible
+  one. A name pattern such as `*.pem` holds at both places, so that folder
+  moves.
 
 Use [Explain](/home/policy/explain) to check a rule before running a line.

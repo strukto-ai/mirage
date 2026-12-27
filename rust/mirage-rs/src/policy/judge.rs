@@ -428,6 +428,9 @@ impl AdmissionMatcher {
         names: &[Text],
         granted: &[usize],
     ) -> Moved {
+        if !Self::walked_ids(walked).any(|id| self.refuses(id, granted)) {
+            return Moved::default();
+        }
         let (src, dst) = (norm_abs(src), norm_abs(dst));
         let mut below = Vec::new();
         for (name, part) in names.iter().enumerate() {
@@ -445,6 +448,15 @@ impl AdmissionMatcher {
             }
         }
         Moved { kept: None, below }
+    }
+
+    /// Whether a rule could refuse a path of a line run under the grants.
+    fn refuses(&self, id: usize, granted: &[usize]) -> bool {
+        match self.rules[id].decision {
+            Outcome::Allow => false,
+            Outcome::Ask => !granted.contains(&id),
+            Outcome::Deny => true,
+        }
     }
 
     /// The rule that keeps a path from moving, and whether it covers the
@@ -468,11 +480,7 @@ impl AdmissionMatcher {
                     mount.is_none_or(|m| under(path, m)) && self.covers(id, path)
                 };
                 Self::walked_ids(std::slice::from_ref(w))
-                    .filter(|id| match self.rules[*id].decision {
-                        Outcome::Allow => false,
-                        Outcome::Ask => !granted.contains(id),
-                        Outcome::Deny => true,
-                    })
+                    .filter(|&id| self.refuses(id, granted))
                     .find(|&id| holds(id, old) != holds(id, new))
                     .map(|id| (holds(id, new), id))
             }),
@@ -979,6 +987,27 @@ mod tests {
         let ask = moved("cp", &["asked"], &[]).kept.unwrap();
         assert_eq!(m.rules()[ask.rule].decision, Ask);
         assert_eq!(moved("cp", &["asked"], &[ask.rule]).kept, None);
+    }
+
+    #[test]
+    fn a_granted_ask_sends_a_move_nowhere_unless_a_deny_stands_behind_it() {
+        let ask = json!({"decision": "ask", "paths": ["/r/box/**/private", "/r/new"]});
+        let below = |doc: Value, granted: bool| {
+            let m = matcher(doc, &[]);
+            let asked = m.rules().iter().position(|rule| rule.decision == Ask);
+            m.io_moved(
+                &m.naming(&[text("mv")], None, true),
+                &text("/r/box"),
+                &text("/r/new"),
+                &[vec![]],
+                &asked.filter(|_| granted).into_iter().collect::<Vec<_>>(),
+            )
+        };
+        let alone = json!({ "mv": ask });
+        assert_eq!(below(alone.clone(), true), Moved::default());
+        assert!(below(alone, false).kept.is_some());
+        let behind = json!({"*": "deny", "mv": [ask, {"decision": "allow", "paths": ["/r/box"]}]});
+        assert_eq!(below(behind, true).below, [0]);
     }
 
     #[test]

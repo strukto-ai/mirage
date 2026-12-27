@@ -36,7 +36,6 @@ from mirage.commands.cli.builtin.git.pathspec import visible_path
 from mirage.commands.cli.builtin.git.repo import Repo
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.context.session_context import current_caller
-from mirage.policy.errors import PolicyDenied
 from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files, reader_of
@@ -105,7 +104,8 @@ async def refuse_escapes(
     vfs: Files, source: PathSpec, destination: PathSpec
 ) -> None:
     """Refuse a folder's move where a rule covers a name in it at one end
-    only, untracked files included, before any of the line is done.
+    only or a hide its new place, untracked files included, before any of
+    the line is done.
 
     The mount judges what the folder holds, as it does once the folder
     moves. Anything else that would stop the rename is left to the
@@ -117,11 +117,11 @@ async def refuse_escapes(
         destination (PathSpec): absolute virtual path it moves to.
 
     Raises:
-        PolicyDenied: a rule or a policy refuses the move.
+        PermissionError: a rule, a hide or a policy refuses the move.
     """
     try:
         await vfs.dispatch("rename", source, dst=destination, admit_only=True)
-    except PolicyDenied:
+    except PermissionError:
         raise
     except OSError as exc:
         logger.debug("git: %s cannot move: %s", source.virtual, exc)

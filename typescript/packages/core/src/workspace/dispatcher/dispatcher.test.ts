@@ -2163,35 +2163,54 @@ type Rules = Record<string, 'allow' | ReturnType<typeof deny | typeof ask>>
 
 const RENAME = `python3 -c "import os; os.rename('/r/box', '/r/new')"`
 
-describe("a folder's rename is judged on what the folder holds", () => {
-  /** A workspace holding a folder `/r/box`, whose session `s` runs under command rules. */
-  async function ruled(
-    commands: Rules,
-    vfs: RAMVFS | Mount = new RAMVFS(),
-    hide: string[] = [],
-    write?: 'staged',
-  ): Promise<Workspace> {
-    const ws = new Workspace(
-      { '/r': vfs },
-      {
-        mode: MountMode.EXEC,
-        machines: [new MontyRuntime()],
-        profiles: { s: SessionProfile({ commands, paths: { hide } }) },
-        ...(write === undefined ? {} : { write }),
-      },
-    )
-    const made = await ws.shell(
-      'mkdir -p /r/box/in /r/empty /r/full && cd /r/box && echo k > key && ' +
-        'echo d > in/deep && ln -s in link && echo o > /r/full/key',
-    )
-    expect(DEC.decode(made.stderr)).toBe('')
-    ws.createSession('s', { profile: 's' })
-    return ws
+/** A workspace holding a folder `/r/box`, whose session `s` runs under command rules. */
+async function ruled(
+  commands: Rules,
+  vfs: RAMVFS | Mount = new RAMVFS(),
+  hide: string[] = [],
+  write?: 'staged',
+): Promise<Workspace> {
+  const ws = new Workspace(
+    { '/r': vfs },
+    {
+      mode: MountMode.EXEC,
+      machines: [new MontyRuntime()],
+      profiles: { s: SessionProfile({ commands, paths: { hide } }) },
+      ...(write === undefined ? {} : { write }),
+    },
+  )
+  const made = await ws.shell(
+    'mkdir -p /r/box/in /r/empty /r/full && cd /r/box && echo k > key && ' +
+      'echo d > in/deep && ln -s in link && echo o > /r/full/key',
+  )
+  expect(DEC.decode(made.stderr)).toBe('')
+  ws.createSession('s', { profile: 's' })
+  return ws
+}
+
+const tree = async (ws: Workspace): Promise<string> =>
+  DEC.decode((await ws.shell('find /r | sort; cat /r/box/key /r/full/key')).stdout)
+
+/** A RAM mount that notes the folders it lists, and can hold a rename
+ * until it is told to make it. */
+class WatchedRAM extends RAMVFS {
+  readonly listed: string[] = []
+  renaming: () => void = () => undefined
+  go: Promise<void> = Promise.resolve()
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.listed.push(path.virtual)
+    return super.readdir(path)
   }
 
-  const tree = async (ws: Workspace): Promise<string> =>
-    DEC.decode((await ws.shell('find /r | sort; cat /r/box/key /r/full/key')).stdout)
+  override async rename(src: PathSpec, dst: PathSpec): Promise<void> {
+    this.renaming()
+    await this.go
+    await super.rename(src, dst)
+  }
+}
 
+describe("a folder's rename is judged on what the folder holds", () => {
   // A rule names the file, a rename the folder over it: the file must
   // neither leave the name the rule holds at nor land on it.
   it.each<[string, Rules]>([
@@ -2211,6 +2230,8 @@ describe("a folder's rename is judged on what the folder holds", () => {
     ['mv -b -T /r/box /r/full', { '*': deny('/r/full/in/deep') }],
     ['mv --exchange -T /r/empty /r/full', { '*': deny('/r/full/key') }],
     ['mv --exchange -T /r/box /r/full', { '*': deny('/r/full/in') }],
+    // Covered at both ends, and not where the swap parks one of them.
+    ['mv --exchange -T /r/box /r/full', { '*': deny('/r/???/key', '/r/????/key') }],
   ])('takes no name past a rule: %s under %j', async (line, commands) => {
     const ws = await ruled(commands)
     try {
@@ -2294,25 +2315,6 @@ describe("a folder's rename is judged on what the folder holds", () => {
     }
   })
 
-  /** A RAM mount that notes the folders it lists, and can hold a rename
-   * until it is told to make it. */
-  class WatchedRAM extends RAMVFS {
-    readonly listed: string[] = []
-    renaming: () => void = () => undefined
-    go: Promise<void> = Promise.resolve()
-
-    override readdir(path: PathSpec): Promise<FileStat[]> {
-      this.listed.push(path.virtual)
-      return super.readdir(path)
-    }
-
-    override async rename(src: PathSpec, dst: PathSpec): Promise<void> {
-      this.renaming()
-      await this.go
-      await super.rename(src, dst)
-    }
-  }
-
   it.each<[Rules, string, string[]]>([
     [{}, '/r/elsewhere', []],
     [{ '*': deny('/r/elsewhere/key', '*.pem', '/r/*.pem') }, '*.pem', []],
@@ -2380,6 +2382,20 @@ describe("a folder's rename is judged on what the folder holds", () => {
       expect((await first).exitCode).toBe(0)
       expect((await second).exitCode).toBe(1)
       expect(DEC.decode((await ws.shell('cat /r/empty/key')).stdout)).toBe('k\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('takes no open file along when it is only asked about', async () => {
+    // `mv -b` asks for the move, puts the old folder aside and moves.
+    const ws = await ruled({})
+    try {
+      const moved = await ws.shell(
+        '{ mv -b -T /r/box /r/full; echo after; } > /r/box/log; cat /r/full/log; ls /r/full~',
+        { sessionId: 's' },
+      )
+      expect([DEC.decode(moved.stdout), DEC.decode(moved.stderr)]).toEqual(['after\nkey\n', ''])
     } finally {
       await ws.close()
     }

@@ -1735,7 +1735,11 @@ class Dispatcher:
             written = _written_files(caller)
             if written:
                 await self._hand_over(caller, written, name, path, kwargs)
-            if name in UNLINKING_OPS and (written or reading):
+            if (
+                name in UNLINKING_OPS
+                and (written or reading)
+                and not kwargs.get("admit_only")
+            ):
                 dst = kwargs.get("dst")
                 moved = (
                     self._spelled(path, last=False),

@@ -15,7 +15,7 @@
 import git from 'isomorphic-git'
 
 import { getAdmission } from '../../../../context/session_context.ts'
-import { PolicyDenied } from '../../../../policy/errors.ts'
+import { isEacces } from '../../../../errors/fs.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
@@ -88,8 +88,9 @@ export function ruledUnder(location: RepoLocation, relative = ''): boolean {
 }
 
 /**
- * Refuse a folder's move where a rule covers a name in it at one end only,
- * untracked files included, before any of the line is done.
+ * Refuse a folder's move where a rule covers a name in it at one end only or
+ * a hide its new place, untracked files included, before any of the line is
+ * done.
  *
  * The mount judges what the folder holds, as it does once the folder moves.
  * Anything else that would stop the rename is left to the rename, which git
@@ -103,7 +104,7 @@ export async function refuseEscapes(
   try {
     await vfs.dispatch('rename', source, [destination], { admit_only: true })
   } catch (err) {
-    if (err instanceof PolicyDenied) throw err
+    if (isEacces(err)) throw err
     logger.debug?.(`git: ${source.virtual} cannot move`, err)
   }
 }

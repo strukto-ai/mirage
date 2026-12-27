@@ -2578,6 +2578,11 @@ RENAME = "python3 -c \"import os; os.rename('/r/box', '/r/new')\""
         ("mv -b -T /r/box /r/full", {"*": _deny("/r/full/in/deep")}),
         ("mv --exchange -T /r/empty /r/full", {"*": _deny("/r/full/key")}),
         ("mv --exchange -T /r/box /r/full", {"*": _deny("/r/full/in")}),
+        # Covered at both ends, and not where the swap parks one of them.
+        (
+            "mv --exchange -T /r/box /r/full",
+            {"*": _deny("/r/???/key", "/r/????/key")},
+        ),
     ],
 )
 async def test_a_moved_folder_takes_no_name_past_a_rule(line, rules):
@@ -2775,6 +2780,21 @@ async def test_a_rename_waits_for_the_one_ahead_before_it_is_judged():
         assert (await first).exit_code == 0
         assert (await second).exit_code == 1
         assert (await ws.shell("cat /r/empty/key")).stdout == b"k\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rename_only_asked_about_takes_no_open_file_along():
+    # ``mv -b`` asks for the move, puts the old folder aside and moves.
+    ws = await _ruled({})
+    try:
+        moved = await ws.shell(
+            "{ mv -b -T /r/box /r/full; echo after; } > /r/box/log; "
+            "cat /r/full/log; ls /r/full~",
+            session_id="s",
+        )
+        assert (moved.stdout, moved.stderr) == (b"after\nkey\n", None)
     finally:
         await ws.close()
 

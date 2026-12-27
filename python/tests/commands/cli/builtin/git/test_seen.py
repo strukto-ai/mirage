@@ -106,6 +106,7 @@ PROFILES = {
             }
         }
     },
+    "landed": {"paths": {"hide": ["/repo/to/box/secret.txt"]}},
     "half": {"paths": {"hide": ["/repo/a/secret.txt"]}},
     "cellared": {"paths": {"hide": ["/repo/cellar"]}},
     "fresh": {
@@ -940,6 +941,27 @@ async def test_a_folder_does_not_take_a_file_out_from_under_its_rule(
         1,
         "",
         f"git mv: /repo/{refused}: Permission denied\n",
+    )
+    assert before == {
+        path: path.read_bytes() for path in history.rglob("*.txt")
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["", " -k"])
+async def test_a_line_that_would_put_a_file_out_of_sight_moves_none(
+    history: Path, option: str
+):
+    # Untracked, so that only the folder's own move is asked about it.
+    (history / "to").mkdir()
+    made = await shell(history, "git rm -q --cached box/secret.txt")
+    assert made == (0, "", "")
+    before = {path: path.read_bytes() for path in history.rglob("*.txt")}
+    line = f"git mv{option} ok.txt box to"
+    assert await shell(history, line, "landed") == (
+        1,
+        "",
+        "git mv: /repo/box: Permission denied\n",
     )
     assert before == {
         path: path.read_bytes() for path in history.rglob("*.txt")

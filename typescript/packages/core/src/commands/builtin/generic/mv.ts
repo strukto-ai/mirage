@@ -314,6 +314,8 @@ async function undoExchange(
 // renameat2 probe degrades a missing side to 'Unknown error -1', the honest
 // errno text is reported instead. A cross-mount exchange fails like GNU on a
 // cross-device rename.
+// A rule or a hide that covers both operands and not the staging name
+// refuses the swap, as their files would stand uncovered there.
 async function exchangePair(
   strategy: MoveStrategy,
   stat: StatFn,

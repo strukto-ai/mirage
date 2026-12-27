@@ -1368,7 +1368,9 @@ export class Dispatcher {
       const dst = args?.[0] instanceof PathSpec ? args[0] : null
       const reading = UNLINKING_OPS.has(name) ? opened(making) : []
       const moved =
-        (written.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
+        (written.length > 0 || reading.length > 0) &&
+        UNLINKING_OPS.has(name) &&
+        kwargs?.admit_only !== true
           ? ([this.spelled(path, false), dst === null ? null : this.spelled(dst, false)] as const)
           : null
       const taken = moved === null ? [] : await losingName(reading, ...moved)

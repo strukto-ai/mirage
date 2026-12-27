@@ -395,6 +395,8 @@ async def _exchange_pair(
     is staged through an unused sibling of the target and is *not* atomic.
     The staging name is probed for a free slot so an existing ``.~xchg~``
     is never clobbered, and a failure part-way rolls the operands back.
+    A rule or a hide that covers both operands and not the staging name
+    refuses the swap, as their files would stand uncovered there.
     Where GNU's renameat2 probe degrades a missing side to ``Unknown
     error -1``, the honest errno text is reported instead. A cross-mount
     exchange fails like GNU on a cross-device rename.

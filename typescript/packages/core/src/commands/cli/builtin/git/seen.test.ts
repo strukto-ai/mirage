@@ -59,6 +59,7 @@ const PROFILES: Record<string, SessionProfile> = {
   named: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'named', paths: ['*secret.txt'] } },
   }),
+  landed: { paths: { hide: ['/repo/to/box/secret.txt'] } },
   half: { paths: { hide: ['/repo/a/secret.txt'] } },
   fresh: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'fresh', paths: ['/repo/new.txt'] } },
@@ -609,6 +610,19 @@ describe('an entry with a mark', () => {
       expect(await shell(ws, HELD)).toEqual(before)
     },
   )
+
+  it.each(['', ' -k'])('moves no file on a line that would hide one: git mv%s', async (option) => {
+    // Untracked, so that only the folder's own move is asked about it.
+    const ws = await history()
+    expect(await shell(ws, 'mkdir to; git rm -q --cached box/secret.txt')).toEqual([0, '', ''])
+    const before = await shell(ws, HELD)
+    expect(await shell(ws, `git mv${option} ok.txt box to`, 'landed')).toEqual([
+      1,
+      '',
+      'git mv: /repo/box: Permission denied\n',
+    ])
+    expect(await shell(ws, HELD)).toEqual(before)
+  })
 
   it('moves a folder where the rule holds at both ends', async () => {
     const ws = await history()
