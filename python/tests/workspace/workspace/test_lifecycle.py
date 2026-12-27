@@ -1655,7 +1655,7 @@ async def test_execution_cleanup_failure_still_closes_the_runtimes(
         closed.append("runtimes")
 
     execution = FailedExecution()
-    ws._shell_executions[execution] = None
+    ws._shell_executions[execution] = asyncio.get_running_loop()
     monkeypatch.setattr(ws._runtimes, "close", close_runtimes)
     with pytest.raises(ValueError, match="execution cleanup failed"):
         await ws.close()

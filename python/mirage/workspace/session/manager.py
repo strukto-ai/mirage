@@ -743,7 +743,9 @@ class SessionManager(SessionOwner):
     def list(self) -> list[SessionState]:
         return list(self._sessions.values())
 
-    async def close(self, session_id: str) -> None:
+    async def close(
+        self, session_id: str, removed: Callable[[], None] | None = None
+    ) -> None:
         if session_id == self._default_id:
             raise ValueError("Cannot close the default session")
         if session_id not in self._sessions:
@@ -762,6 +764,8 @@ class SessionManager(SessionOwner):
         del self._locks[session_id]
         self._line_locks.pop(session_id, None)
         self._persisted.pop(session_id, None)
+        if removed is not None:
+            removed()
         await self._store.delete([session_id])
 
     def line_lock_for(self, session_id: str) -> asyncio.Lock:

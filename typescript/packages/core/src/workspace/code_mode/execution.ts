@@ -15,6 +15,7 @@
 import { currentRequest } from '../../io/web/request.ts'
 import type { CodeControl } from '../../runtime/types.ts'
 import { hasAborted, makeAbortError, sleep } from '../../utils/abort.ts'
+import type { IdSource } from '../../utils/ids.ts'
 import { getLogger } from '../../utils/log.ts'
 import { withDecision } from '../agent/io_text.ts'
 import type { ShellExecution } from '../shell_execution.ts'
@@ -32,7 +33,6 @@ export interface Observation {
 
 /** A running invocation with one output consumer and one transient waiter. */
 class CodeCell {
-  readonly id = crypto.randomUUID()
   private readonly request = currentRequest()
   private execution?: ShellExecution
   private readonly output = new CellOutput()
@@ -49,6 +49,7 @@ class CodeCell {
   private task!: Promise<void>
 
   constructor(
+    readonly id: string,
     readonly sessionId: string,
     private notify: ((text: string) => void) | undefined,
   ) {}
@@ -178,6 +179,14 @@ class CodeCell {
 export class CodeCells {
   private readonly cells = new Map<string, CodeCell>()
 
+  constructor(private readonly ids: IdSource) {}
+
+  count(sessionId: string): number {
+    let count = 0
+    for (const cell of this.cells.values()) if (cell.sessionId === sessionId) count++
+    return count
+  }
+
   async run(
     sessionId: string,
     start: (control: CodeControl) => Promise<ShellExecution>,
@@ -188,10 +197,10 @@ export class CodeCells {
     progress?: (text: string) => void,
   ): Promise<Observation> {
     if (hasAborted(signal)) throw makeAbortError(signal)
-    if ([...this.cells.values()].filter((c) => c.sessionId === sessionId).length >= MAX_CELLS) {
+    if (this.count(sessionId) >= MAX_CELLS) {
       return { text: 'code_execute: collect or terminate an existing cell first\n', isError: true }
     }
-    const cell = new CodeCell(sessionId, notify)
+    const cell = new CodeCell(this.ids.uuid7(), sessionId, notify)
     this.cells.set(cell.id, cell)
     cell.run(start)
     try {
@@ -219,6 +228,11 @@ export class CodeCells {
     if (cell.waiting) {
       if (terminate && !cell.finished) {
         await cell.stop()
+        // A live waiter owns the final output. If it left while cancellation
+        // settled, the terminator collects it instead.
+        const retired = this.cells.get(cellId)
+        this.cells.delete(cellId)
+        if (retired && !retired.waiting) return await retired.observe(0, maxTokens, false, false)
         return { text: 'Script terminated\n' }
       }
       return { text: 'code_wait: cell already has an active waiter\n', isError: true }

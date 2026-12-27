@@ -73,28 +73,34 @@ export function terms(text: string, found: string[] = []): string[] {
 }
 
 function schemaTerms(root: JsonObject, words: string[]): void {
+  // Breadth first so shared schemas use the shortest path to the depth cap.
+  const pending: [JsonObject, number][] = []
   const seen = new Set<JsonObject>()
-  function visit(schema: JsonObject, depth: number): void {
-    if (depth > 16 || seen.has(schema)) return
-    seen.add(schema)
+  function enqueue(schema: JsonObject, depth: number): void {
+    if (depth <= 16 && !seen.has(schema)) {
+      seen.add(schema)
+      pending.push([schema, depth])
+    }
+  }
+  enqueue(root, 0)
+  for (const [schema, depth] of pending) {
     if (typeof schema.description === 'string') terms(schema.description, words)
     if (isRecord(schema.properties)) {
       for (const [key, value] of Object.entries(schema.properties)) {
         terms(key, words)
         if (key.includes('_')) terms(key.replaceAll('_', ' '), words)
-        if (isRecord(value)) visit(value, depth + 1)
+        if (isRecord(value)) enqueue(value, depth + 1)
       }
     }
-    if (isRecord(schema.items)) visit(schema.items, depth + 1)
+    if (isRecord(schema.items)) enqueue(schema.items, depth + 1)
     for (const branches of [schema.anyOf, schema.oneOf, schema.allOf]) {
       if (Array.isArray(branches)) {
-        for (const branch of branches) if (isRecord(branch)) visit(branch, depth + 1)
+        for (const branch of branches) if (isRecord(branch)) enqueue(branch, depth + 1)
       }
     }
     const target = localTarget(root, schema.$ref)
-    if (isRecord(target)) visit(target, depth + 1)
+    if (isRecord(target)) enqueue(target, depth + 1)
   }
-  visit(root, 0)
 }
 
 /** Index public MCP metadata and command spellings without copying a schema. */

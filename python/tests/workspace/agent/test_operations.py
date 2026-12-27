@@ -1074,6 +1074,28 @@ tool_search
 
 
 @pytest.mark.asyncio
+async def test_code_wait_survives_interpreter_shadowing():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        session = await ws.session("owner")
+        code = code_mode(session)
+        started = await code.execute({"code": "yield_control()\nprint('end')"})
+        assert started.cell_id
+        await session.shell("python3() { echo replaced; }")
+        offered = await session.tools.offered()
+        assert "code_execute" not in offered and "code_wait" in offered
+        done = await session.tools.call(
+            "code_wait", {"cell_id": started.cell_id}
+        )
+        assert done.text == "Script completed\nend\n"
+        assert "code_wait" not in await session.tools.offered()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]

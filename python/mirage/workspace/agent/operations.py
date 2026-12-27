@@ -424,7 +424,8 @@ class MirageToolOperations:
             "grep": runs("grep", rules),
             "glob": True,
             "code_execute": bool(sandboxes),
-            "code_wait": bool(sandboxes),
+            "code_wait": bool(sandboxes)
+            or self._session._code_cells.count(self._session.session_id) > 0,
         }
         offered["edit"] = offered["write"]
         return tuple(name for name in TOOL_NAMES if offered[name])

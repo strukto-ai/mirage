@@ -956,6 +956,28 @@ tool_search
     }
   }, 30_000)
 
+  it('keeps code_wait available for a cell after its interpreter is shadowed', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const session = await own.session('owner')
+      const code = codeMode(session)
+      const started = await code.execute({ code: "yield_control()\nprint('end')" })
+      expect(started.cellId).toBeTruthy()
+      await session.shell('python3() { echo replaced; }')
+      const offered = await session.tools.offered()
+      expect(offered).not.toContain('code_execute')
+      expect(offered).toContain('code_wait')
+      const done = await session.tools.call('code_wait', { cell_id: started.cellId })
+      expect(textOf(done)).toBe('Script completed\nend\n')
+      expect(await session.tools.offered()).not.toContain('code_wait')
+    } finally {
+      await own.close()
+    }
+  })
+
   it('runs a python program as the line an agent types', async () => {
     const own = new Workspace(
       { '/': new RAMVFS() },

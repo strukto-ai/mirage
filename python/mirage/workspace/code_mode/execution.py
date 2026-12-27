@@ -16,11 +16,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from uuid import uuid4
 
-from mirage.concurrency.limiter import owned_task, settle
+from mirage.concurrency.limiter import on_loop, owned_task, settle
 from mirage.runtime.types import CodeControl
 from mirage.utils.abort import MirageAbortError
+from mirage.utils.ids import IdSource
 from mirage.workspace.agent.io_text import with_decision
 from mirage.workspace.code_mode.output import CellOutput
 from mirage.workspace.shell_execution import ShellExecution
@@ -43,11 +43,12 @@ class CodeCell:
 
     def __init__(
         self,
+        cell_id: str,
         session_id: str,
         notify: Callable[[str], None] | None,
     ) -> None:
         self.session_id = session_id
-        self.id = uuid4().hex
+        self.id = cell_id
         self.notify = notify
         self.progress: Callable[[str], None] | None = None
         self.execution: ShellExecution | None = None
@@ -119,12 +120,22 @@ class CodeCell:
             self.notify = None
             self.ready.set()
 
-    async def stop(self) -> None:
+    def _cancel(self) -> None:
         if not self.finished:
             self.terminating = True
             if self.execution is not None:
                 self.execution.cancel()
-        await settle(self.task)
+
+    async def stop(
+        self, blocked_loop: asyncio.AbstractEventLoop | None = None
+    ) -> None:
+        loop = self.task.get_loop()
+        if loop is asyncio.get_running_loop():
+            self._cancel()
+        elif loop.is_running():
+            loop.call_soon_threadsafe(self._cancel)
+        if loop is not blocked_loop and loop.is_running():
+            await on_loop(settle(self.task), loop)
 
     async def observe(
         self,
@@ -182,8 +193,12 @@ class CodeCell:
 class CodeCells:
     """Session-scoped handles for the lifetime of their owning workspace."""
 
-    def __init__(self) -> None:
+    def __init__(self, ids: IdSource) -> None:
+        self._ids = ids
         self._cells: dict[str, CodeCell] = {}
+
+    def count(self, session_id: str) -> int:
+        return sum(c.session_id == session_id for c in self._cells.values())
 
     async def run(
         self,
@@ -194,15 +209,12 @@ class CodeCells:
         notify: Callable[[str], None] | None,
         progress: Callable[[str], None] | None = None,
     ) -> Observation:
-        if (
-            sum(c.session_id == session_id for c in self._cells.values())
-            >= _MAX_CELLS
-        ):
+        if self.count(session_id) >= _MAX_CELLS:
             return Observation(
                 "code_execute: collect or terminate an existing cell first\n",
                 True,
             )
-        cell = CodeCell(session_id, notify)
+        cell = CodeCell(self._ids.uuid7(), session_id, notify)
         self._cells[cell.id] = cell
         cell.task = owned_task(cell.drain(start))
         try:
@@ -235,6 +247,10 @@ class CodeCells:
         if cell.waiting:
             if terminate and not cell.finished:
                 await cell.stop()
+                # A live waiter owns the final output. If it left while
+                # cancellation settled, the terminator collects it instead.
+                if self._cells.pop(cell_id, None) and not cell.waiting:
+                    return await cell.observe(0, max_tokens, initial=False)
                 return Observation("Script terminated\n")
             return Observation(
                 "code_wait: cell already has an active waiter\n", True
@@ -254,7 +270,12 @@ class CodeCells:
             self._cells.pop(cell_id, None)
         return result
 
-    async def close(self, session_id: str | None = None) -> None:
+    async def close(
+        self,
+        session_id: str | None = None,
+        *,
+        blocked_loop: asyncio.AbstractEventLoop | None = None,
+    ) -> None:
         cells = [
             cell
             for cell in self._cells.values()
@@ -262,4 +283,4 @@ class CodeCells:
         ]
         for cell in cells:
             del self._cells[cell.id]
-        await asyncio.gather(*(cell.stop() for cell in cells))
+        await asyncio.gather(*(cell.stop(blocked_loop) for cell in cells))

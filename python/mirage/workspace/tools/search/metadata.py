@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from collections import deque
 from collections.abc import Mapping
 
 from mirage.types import JsonValue
@@ -88,12 +89,18 @@ def terms(text: str) -> list[str]:
 
 
 def _schema_terms(root: Mapping[str, JsonValue], words: list[str]) -> None:
+    # Breadth first so shared schemas use the shortest path to the depth cap.
+    pending: deque[tuple[Mapping[str, JsonValue], int]] = deque()
     seen: set[int] = set()
 
-    def visit(schema: Mapping[str, JsonValue], depth: int) -> None:
-        if depth > 16 or id(schema) in seen:
-            return
-        seen.add(id(schema))
+    def enqueue(schema: Mapping[str, JsonValue], depth: int) -> None:
+        if depth <= 16 and id(schema) not in seen:
+            seen.add(id(schema))
+            pending.append((schema, depth))
+
+    enqueue(root, 0)
+    while pending:
+        schema, depth = pending.popleft()
         note = schema.get("description")
         if isinstance(note, str):
             words.extend(terms(note))
@@ -104,21 +111,19 @@ def _schema_terms(root: Mapping[str, JsonValue], words: list[str]) -> None:
                 if "_" in key:
                     words.extend(terms(key.replace("_", " ")))
                 if isinstance(value, dict):
-                    visit(value, depth + 1)
+                    enqueue(value, depth + 1)
         items = schema.get("items")
         if isinstance(items, dict):
-            visit(items, depth + 1)
+            enqueue(items, depth + 1)
         for name in ("anyOf", "oneOf", "allOf"):
             branches = schema.get(name)
             if isinstance(branches, list):
                 for branch in branches:
                     if isinstance(branch, dict):
-                        visit(branch, depth + 1)
+                        enqueue(branch, depth + 1)
         target = local_target(root, schema.get("$ref"))
         if isinstance(target, dict):
-            visit(target, depth + 1)
-
-    visit(root, 0)
+            enqueue(target, depth + 1)
 
 
 def document_terms(

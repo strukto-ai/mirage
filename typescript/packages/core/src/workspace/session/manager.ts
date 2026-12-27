@@ -600,7 +600,7 @@ export class SessionManager extends SessionOwner {
     return [...this.sessions.values()]
   }
 
-  async close(sessionId: string): Promise<void> {
+  async close(sessionId: string, removed?: () => void): Promise<void> {
     await this.persistLock.withLock(sessionId, async () => {
       if (sessionId === this.defaultId) {
         throw new Error('Cannot close the default session')
@@ -617,6 +617,7 @@ export class SessionManager extends SessionOwner {
       await session.endSubstitutions(false)
       this.sessions.delete(sessionId)
       this.rebase(sessionId, undefined)
+      removed?.()
       await this.sessionStore.delete([sessionId])
     })
   }

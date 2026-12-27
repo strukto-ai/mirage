@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import type { JsonValue } from '../../../types.ts'
 import { Activity } from '../../../utils/activity.ts'
 import { ToolFunction, jsonWords } from '../functions.ts'
 import * as metadata from './metadata.ts'
@@ -165,11 +166,14 @@ it('ranks full name matches ahead of incidental mentions', () => {
 })
 
 it('indexes only reachable local parameter schemas', () => {
+  let deep: JsonValue = { $ref: '#/$defs/Address' }
+  for (let i = 0; i < 14; i++) deep = { items: deep }
   const fn = new ToolFunction(
     'checkout',
     ['checkout'],
     '',
     {
+      properties: { long: deep },
       oneOf: [{ allOf: [{ $ref: '#/$defs/Address' }] }],
       $defs: {
         Address: {

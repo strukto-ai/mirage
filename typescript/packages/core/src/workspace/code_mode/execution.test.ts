@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
 import { MountMode } from '../../types.ts'
@@ -141,6 +141,80 @@ it('keeps the cell on poll timeout or waiter abort and joins termination', async
   }
 })
 
+it.each([false, true])(
+  'delivers pending output once on termination (abort waiter: %s)',
+  async (abort) => {
+    const gate = deferred()
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      const first = await ws.codeCells.run(
+        ws.defaultSessionId,
+        async (control) => {
+          await gate.promise
+          control('limit', 'last warning')
+          return ws.shell(':', { stream: true })
+        },
+        0,
+      )
+      if (!first.cellId) throw new Error(first.text)
+      const controller = new AbortController()
+      const waiting = ws.tools.codeWait(first.cellId, { signal: controller.signal })
+      const stopping = ws.tools.codeWait(first.cellId, { terminate: true })
+      if (abort) {
+        controller.abort()
+        await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+      }
+      gate.resolve()
+      const terminal = 'Script terminated\n'
+      if (!abort) expect(text(await waiting)).toBe(terminal + 'last warning\n')
+      expect(text(await stopping)).toBe(terminal + (abort ? 'last warning\n' : ''))
+      expect((await ws.tools.codeWait(first.cellId)).isError).toBe(true)
+    } finally {
+      gate.resolve()
+      await ws.close()
+    }
+  },
+)
+
+it('prevents a reused session from collecting old cells during store deletion', async () => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+  )
+  const store = ws.sessionManager.store
+  const remove = store.delete.bind(store)
+  const entered = deferred()
+  const release = deferred()
+  vi.spyOn(store, 'delete').mockImplementationOnce(async (keys) => {
+    entered.resolve()
+    await release.promise
+    await remove(keys)
+  })
+  try {
+    const owner = await ws.session('owner')
+    const old = await owner.tools.codeExecute('monty', "yield_control()\nprint('old')")
+    if (!old.cellId) throw new Error(text(old))
+    const closing = ws.closeSession('owner')
+    let fresh: ToolResult
+    try {
+      await entered.promise
+      const replacement = await ws.session('owner')
+      expect((await replacement.tools.codeWait(old.cellId)).isError).toBe(true)
+      await replacement.vfsMd('/VFS.md')
+      fresh = await replacement.tools.codeExecute('monty', "print('new')", { yieldTimeMs: 0 })
+    } finally {
+      release.resolve()
+      await closing
+    }
+    if (!fresh.cellId) throw new Error(text(fresh))
+    const current = await ws.session('owner')
+    expect(current.vfs.isMount('/VFS.md')).toBe(true)
+    expect(text(await current.tools.codeWait(fresh.cellId))).toBe('Script completed\nnew\n')
+  } finally {
+    await ws.close()
+  }
+})
+
 it('preserves UTF-8 and reports buffer loss', () => {
   const output = new CellOutput()
   const data = new TextEncoder().encode('π')
@@ -148,6 +222,10 @@ it('preserves UTF-8 and reports buffer loss', () => {
   expect(output.take(undefined, false)).toBe('')
   output.append(data.slice(1))
   expect(output.take(undefined, false)).toBe('π')
+  output.append(data.slice(0, 1))
+  expect(output.take(undefined, false)).toBe('')
+  output.append(data.slice(1))
+  expect(output.take(0, true)).toContain('2 bytes omitted')
   output.append(new Uint8Array(1024 * 1024 + 4).fill(65))
   const result = output.take(1024 * 1024, true)
   expect(result.startsWith('A'.repeat(1024 * 1024))).toBe(true)

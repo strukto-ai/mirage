@@ -20,6 +20,7 @@ export class CellOutput {
   private data = new Uint8Array()
   size = 0
   private retained = 0
+  private trailingBytes = 0
   private readonly decoder = new TextDecoder('utf-8', { ignoreBOM: true })
   readonly warnings: string[] = []
 
@@ -46,12 +47,16 @@ export class CellOutput {
     this.data = this.data.slice(end, this.retained)
     this.retained = this.data.length
     this.size -= end
+    // TextDecoder only reveals an incomplete character on flush. Its lead
+    // byte may have arrived in an earlier observation.
+    if (!final || lost > 0) {
+      let start = length - 1
+      while (start >= 0 && ((data[start] ?? 0) & 0xc0) === 0x80) start--
+      this.trailingBytes = start < 0 ? this.trailingBytes + length : length - start
+    }
     if (lost > 0) {
-      if (this.decoder.decode() !== '') {
-        let start = length - 1
-        while (start > 0 && ((data[start] ?? 0) & 0xc0) === 0x80) start--
-        lost += length - Math.max(0, start)
-      }
+      if (this.decoder.decode() !== '') lost += this.trailingBytes
+      this.trailingBytes = 0
       text += `\n[Code Mode output truncated, ${String(lost)} bytes omitted]\n`
     }
     for (const warning of this.warnings) {

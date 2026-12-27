@@ -352,7 +352,7 @@ export class MirageToolOperations {
       grep: runs('grep', session.commands),
       glob: true,
       code_execute: sandboxes.length > 0,
-      code_wait: sandboxes.length > 0,
+      code_wait: sandboxes.length > 0 || this.session.codeCells.count(this.session.sessionId) > 0,
     }
     return TOOL_NAMES.filter((name) => offered[name] === true)
   }

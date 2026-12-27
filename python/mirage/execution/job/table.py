@@ -976,7 +976,11 @@ class JobTable:
         async with self._claim_lock:
             for task in (self._lease, self._checking, self._publishing):
                 if task is not None:
-                    task.cancel()
+                    loop = task.get_loop()
+                    if loop is asyncio.get_running_loop():
+                        task.cancel()
+                    elif loop.is_running():
+                        loop.call_soon_threadsafe(task.cancel)
             self._lease = self._checking = self._publishing = None
             for task in list(self._stopping_runs):
                 task.cancel()

@@ -16,6 +16,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from mirage.commands.cli.mcp.types import MCPTool
+from mirage.types import JsonValue
 from mirage.utils.activity import Activity
 from mirage.workspace.tools.functions import ToolFunction, json_words
 from mirage.workspace.tools.search import bm25
@@ -106,11 +107,15 @@ def test_query_matching_a_full_name_precedes_incidental_mentions() -> None:
 
 
 def test_index_follows_only_reachable_local_parameter_schemas() -> None:
+    deep: dict[str, JsonValue] = {"$ref": "#/$defs/Address"}
+    for _ in range(14):
+        deep = {"items": deep}
     fn = ToolFunction(
         "checkout",
         ("checkout",),
         "",
         {
+            "properties": {"long": deep},
             "oneOf": [{"allOf": [{"$ref": "#/$defs/Address"}]}],
             "$defs": {
                 "Address": {

@@ -388,7 +388,7 @@ export class Workspace {
   private readonly toolTables = new Map<string | null, MirageToolOperations>()
   private readonly reads = new Map<string, FileVersionTracker>()
   /** @internal */
-  readonly codeCells = new CodeCells()
+  readonly codeCells: CodeCells
   private readonly shellExecutions = new Set<ShellExecution>()
   private readonly registrations = new Map<AbortController, Promise<unknown>>()
   private readonly toolListeners = new Set<() => void>()
@@ -525,6 +525,7 @@ export class Workspace {
     // Before the mounts: the write verdict asks whether the cache keeps anything.
     this.clock = options.clock ?? new SystemClock()
     this.ids = options.ids ?? new SystemIdSource(this.clock)
+    this.codeCells = new CodeCells(this.ids)
     // Minted before any mount, so a seeded source hands out the same draws in
     // the same order on both hosts.
     this.wsId = options.workspaceId ?? this.ids.uuid7()
@@ -2408,15 +2409,19 @@ export class Workspace {
     // Its lines are cancelled first, as a hangup ends a terminal's
     // foreground job.
     if (sessionId !== this.defaultSessionId) await this.cancel(sessionId)
-    const wasOpen = this.sessionManager.has(sessionId)
+    let cells: Promise<void> | undefined
     try {
-      await this.sessionManager.close(sessionId)
+      await this.sessionManager.close(sessionId, () => {
+        // Retire the handles before durable deletion yields and a
+        // replacement session can reuse this id.
+        cells = this.codeCells.close(sessionId)
+      })
     } finally {
-      if (wasOpen && !this.sessionManager.has(sessionId)) {
+      if (cells) await cells
+      if (cells && !this.sessionManager.has(sessionId)) {
         this.toolsChanged()
         this.toolTables.delete(sessionId)
         this.reads.delete(sessionId)
-        await this.codeCells.close(sessionId)
         this.registry.stored.delete(sessionId)
         await this.documents.releaseSession(sessionId)
         await this.jobTable.closeSession(sessionId)
