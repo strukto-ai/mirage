@@ -436,6 +436,7 @@ async function* teeStream(
     parsed.pipeErrors !== PipeErrors.SIGNAL &&
     !(parsed.pipeErrors === PipeErrors.REPORT && parsed.stopOnError)
   const input = chunks(source)[Symbol.asyncIterator]()
+  if (piped !== null) piped.readsOn = goesOn
   // A tee that goes on once nobody reads its stdout reads for its files alone.
   const taken = (): Promise<IteratorResult<Uint8Array>> =>
     goesOn ? writesTo(null, () => input.next()) : input.next()

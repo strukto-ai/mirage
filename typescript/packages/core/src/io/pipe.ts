@@ -22,6 +22,8 @@ export class BytePipe {
   readLast = false
   /** Only the shell reads here, to pass it on. */
   passedOn = false
+  /** The command reading here goes on once nobody reads what it writes (`tee -p`), which `asking` cannot see in a browser. */
+  readsOn = false
   /** The pipe it passes it on to, if any. */
   onward: BytePipe | null = null
   /** Resolves once what the pipes that feed this one hold counts as written by the time the reader left. */
@@ -209,7 +211,7 @@ export class BytePipe {
    */
   private asking(): Writer | null {
     if (asyncContextIsolatesTasks) return WRITER.getStore() ?? null
-    const writes = this.shared ? null : (this.onward ?? this.feeds)
+    const writes = this.shared || this.readsOn ? null : (this.onward ?? this.feeds)
     if (writes === null) return null
     return this.reader?.pipe === writes ? this.reader : { pipe: writes }
   }
@@ -234,13 +236,16 @@ export class BytePipe {
 
   /**
    * Note the command that takes what comes here next (`writesTo`), which may
-   * have to wait for it. Mirrors Python's note_reader.
+   * have to wait for it. One that writes for nobody (`unheard`) tells whoever
+   * waits for a job on a pipe up the line, too. Mirrors Python's note_reader.
    */
   noteReader(): void {
     const reader = this.asking()
     if (reader === this.reader) return
     this.reader = reader
+    if (!this.unheard()) return
     this.notify()
+    for (const pipe of this.upstream()) pipe.notify()
   }
 
   /** Whether whoever reads here waits for more to come. Mirrors Python's _idle. */
