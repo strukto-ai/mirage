@@ -47,14 +47,19 @@ from mirage.commands.cli.builtin.git.pathspec import (
     under,
     visible_path,
 )
-from mirage.commands.cli.builtin.git.seen import check_rules, refuse_escapes
+from mirage.commands.cli.builtin.git.seen import (
+    check_place,
+    check_rules,
+    refuse_escapes,
+)
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.submodules import (
+    Links,
     check_modules,
     edit_section,
-    pointers,
+    links,
+    relink,
     stage_modules,
-    tie,
 )
 from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -155,8 +160,7 @@ class Move:
         submodule (bool): another repository's folder.
         beyond (bool): a folder that lands beyond a symlink, where git
             moves no file.
-        pointers (list[tuple[str, PathSpec]]): the git directories that
-            name a submodule's folder (``pointers``).
+        links (Links): what names a submodule's folder.
         failed (bool): a rename that failed, which ``-k`` goes on past.
     """
 
@@ -167,7 +171,7 @@ class Move:
     absent: bool = False
     submodule: bool = False
     beyond: bool = False
-    pointers: list[tuple[str, PathSpec]] = field(default_factory=list)
+    links: Links = field(default_factory=Links)
     failed: bool = False
 
 
@@ -312,7 +316,7 @@ async def check(
             )
         await check_modules(vfs, location, state, UNSTAGED_MODULES)
         move.submodule = True
-        move.pointers = await pointers(vfs, source, move.source)
+        move.links = await links(vfs, location, move.source, move.destination)
         return None
     if entry is None:
         if encode_text(move.source) in state.conflicts:
@@ -555,26 +559,20 @@ async def admit(
         moves (Sequence[Move]): the moves planned.
     """
     for move in moves:
-        if move.parent is not None and not move.absent:
-            continue
-        for name in (move.source, move.destination):
-            check_rules(location, name)
-            if not visible_path(location, name):
-                raise eacces(location.worktree.join(name))
-        if move.folder or move.submodule:
-            await refuse_escapes(
-                vfs,
-                location.worktree.join(move.source),
-                location.worktree.join(move.destination),
-            )
-        for below, gitdir in move.pointers:
+        landing = location.worktree.join(move.destination)
+        if move.parent is None or move.absent:
+            for name in (move.source, move.destination):
+                check_rules(location, name)
+                if not visible_path(location, name):
+                    raise eacces(location.worktree.join(name))
+            if move.folder or move.submodule:
+                await refuse_escapes(
+                    vfs, location.worktree.join(move.source), landing
+                )
+        for below, gitdir in move.links.places:
             # Both are written once the folder has moved.
-            pointer = posixpath.join(move.destination, below, GIT_DIR)
-            check_rules(location, pointer)
-            config = gitdir.join("config").virtual
-            check_rules(
-                location, posixpath.relpath(config, location.worktree.virtual)
-            )
+            check_place(vfs, landing.join(posixpath.join(below, GIT_DIR)))
+            check_place(vfs, gitdir.join("config"))
     displaced(
         location,
         state.entries,
@@ -668,9 +666,7 @@ async def apply(
             ):
                 edited = True
             folder = location.worktree.join(move.destination)
-            for below, gitdir in move.pointers:
-                at = folder.join(below) if below else folder
-                await tie(vfs, at, gitdir, warned)
+            await relink(vfs, folder, move.links, warned)
         if move.folder:
             continue
         landing = encode_text(move.destination)

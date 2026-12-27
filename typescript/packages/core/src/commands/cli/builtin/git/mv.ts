@@ -44,11 +44,10 @@ import {
   renamePath,
   statOf,
 } from './io.ts'
-import { relativePath } from './render.ts'
 import type { Repo } from './repo.ts'
-import { checkRules, refuseEscapes } from './seen.ts'
+import { checkPlace, checkRules, refuseEscapes } from './seen.ts'
 import { opened } from './session.ts'
-import { checkModules, editSection, pointers, stageModules, tie } from './submodules.ts'
+import { checkModules, editSection, type Links, links, relink, stageModules } from './submodules.ts'
 import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
@@ -116,8 +115,8 @@ export class Move {
   submodule = false
   /** A folder that lands beyond a symlink, where git moves no file. */
   beyond = false
-  /** The git directories that name a submodule's folder (`pointers`). */
-  pointers: readonly [string, PathSpec][] = []
+  /** What names a submodule's folder. */
+  links: Links = { places: [], warned: [], fault: null }
   /** A rename that failed, which `-k` goes on past. */
   failed = false
 
@@ -250,7 +249,7 @@ async function check(
       throw new GitError(`Directory ${move.source} is in index and no submodule?`)
     await checkModules(vfs, repo, state, UNSTAGED_MODULES)
     move.submodule = true
-    move.pointers = await pointers(vfs, source, move.source)
+    move.links = await links(vfs, location, move.source, move.destination)
     return null
   }
   if (entry === undefined)
@@ -437,23 +436,19 @@ async function admit(
   moves: readonly Move[],
 ): Promise<void> {
   for (const move of moves) {
-    if (move.parent !== null && !move.absent) continue
-    for (const name of [move.source, move.destination]) {
-      checkRules(location, name)
-      if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+    const landing = location.worktree.join(move.destination)
+    if (move.parent === null || move.absent) {
+      for (const name of [move.source, move.destination]) {
+        checkRules(location, name)
+        if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+      }
+      if (move.folder || move.submodule)
+        await refuseEscapes(vfs, location.worktree.join(move.source), landing)
     }
-    if (move.folder || move.submodule)
-      await refuseEscapes(
-        vfs,
-        location.worktree.join(move.source),
-        location.worktree.join(move.destination),
-      )
-    for (const [below, gitdir] of move.pointers) {
+    for (const [below, gitdir] of move.links.places) {
       // Both are written once the folder has moved.
-      const folder = below === '' ? move.destination : `${move.destination}/${below}`
-      checkRules(location, `${folder}/${GIT_DIR}`)
-      const config = gitdir.join('config').virtual.slice(1)
-      checkRules(location, relativePath(config, location.worktree.virtual.slice(1)))
+      checkPlace(vfs, landing.join(below === '' ? GIT_DIR : `${below}/${GIT_DIR}`))
+      checkPlace(vfs, gitdir.join('config'))
     }
   }
   displaced(
@@ -536,9 +531,7 @@ async function apply(
       }
     if (move.submodule) {
       if (await editSection(vfs, repo, state, move.source, move.destination, warned)) edited = true
-      const folder = location.worktree.join(move.destination)
-      for (const [below, gitdir] of move.pointers)
-        await tie(vfs, below === '' ? folder : folder.join(below), gitdir, warned)
+      await relink(vfs, location.worktree.join(move.destination), move.links, warned)
     }
     const entry = state.entries.get(move.source)
     if (move.folder || entry === undefined) continue

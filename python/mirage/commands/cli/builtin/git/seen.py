@@ -85,6 +85,19 @@ def check_rules(location: RepoLocation, relative: str) -> None:
         gate.check(location.worktree.join(relative).virtual)
 
 
+def check_place(vfs: Files, path: PathSpec) -> None:
+    """Refuse a place as the dispatcher refuses to write it, which is where
+    the links on the way lead.
+
+    Args:
+        vfs (Files): the session's files.
+        path (PathSpec): absolute virtual path of the place.
+    """
+    gate = current_caller().gate
+    if gate is not None:
+        gate.check(reader_of(vfs).follow(path.virtual))
+
+
 def ruled_under(location: RepoLocation, relative: str = "") -> bool:
     """Whether a rule in force could refuse anything at or under a place
     for the running command; when none can, nothing there is asked.

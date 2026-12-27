@@ -75,6 +75,14 @@ export function checkRules(location: RepoLocation, relative: string): void {
 }
 
 /**
+ * Refuse a place as the dispatcher refuses to write it, which is where the links
+ * on the way lead.
+ */
+export function checkPlace(vfs: Files, path: PathSpec): void {
+  getAdmission()?.check(readerOf(vfs).follow(path.virtual))
+}
+
+/**
  * Whether a rule in force could refuse anything at or under a place for the
  * running command; when none can, nothing there is asked.
  *

@@ -180,7 +180,8 @@
       "git rm in && git status --short && ls .git/modules",
       "echo x > in/new && git rm in; cat in/.git && git config -f .git/modules/lib/config core.worktree && git -C in status --short",
       "rm .gitmodules && git rm in && git status --short",
-      "git mv in z && git status --short && cat .gitmodules"
+      "git mv in z && git status --short && cat .gitmodules",
+      "mv in/.git store; ln -s ../store in/.git; git rm in; cat store; git --git-dir=.git/modules/lib --work-tree=. log --format=%s; git status --short"
     ]
   },
   {
@@ -205,7 +206,8 @@
       "git config -f .git/modules/lib/config --add core.worktree ../../../in && git mv in z; git rm in; cat z/.git && git ls-files",
       "git init -q -b main other && echo 'gitdir: ../other/.git' > in/.git && git mv in z && git config -f other/.git/config core.worktree && git status --short",
       "echo 'ref: refs/heads/none' > .git/modules/lib/HEAD && rm .git/modules/lib/index && git status --short && git diff && git rm in",
-      "echo 'ref: refs/heads/none' > .git/modules/lib/HEAD && rm .git/modules/lib/index in/s && git status --short && git rm in && git status --short"
+      "echo 'ref: refs/heads/none' > .git/modules/lib/HEAD && rm .git/modules/lib/index in/s && git status --short && git rm in && git status --short",
+      "printf '[submodule \"lib\"]\\n\\tpath = x\\n\\tpath = in\\n' > .gitmodules && git add .gitmodules && git mv in z; cat .gitmodules; git rm z; cat .gitmodules"
     ]
   },
   {
@@ -266,6 +268,42 @@
     ]
   },
   {
+    "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && git init -q in && git init -q in/deep && echo d > in/deep/d && git -C in/deep add d && git -C in/deep commit -qm d && printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && git -C in add . 2>/dev/null && git -C in commit -qm s && git -C in submodule -q absorbgitdirs 2>/dev/null && git -C in config submodule.deep.active true && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add . 2>/dev/null && git commit -qm three",
+    "lines": [
+      "git rm in && git status --short && git config -f .git/modules/lib/modules/deep/config core.worktree",
+      "echo x > in/deep/new && git rm in; cat in/deep/.git; git -C in/deep status --short; git rm -f in && git status --short",
+      "echo x > in/deep/d && git rm in; git mv in z && cat z/deep/.git && git -C z/deep status --short",
+      "echo 'gitdir: ../nowhere' > in/deep/.git; git rm in && git status --short",
+      "echo x > in/deep/.git; git rm in; git mv in z && cat z/deep/.git",
+      "printf '[submodule \"x\"]\\n\\tpath = x\\n' > in/.gitmodules; git rm in; cat in/deep/.git",
+      "git config -f in/.git/modules/deep/config --add core.worktree x && git rm in; git config -f .git/modules/lib/modules/deep/config --get-all core.worktree",
+      "echo 'gitdir: ../.git' > in/deep/.git; git rm in; ls; git config -f .git/modules/lib/modules/deep/config core.worktree; git status --short"
+    ]
+  },
+  {
+    "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && git init -q in && git init -q in/deep && echo d > in/deep/d && git -C in/deep add d && git -C in/deep commit -qm d && printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && git -C in add . 2>/dev/null && git -C in commit -qm s && git -C in submodule -q absorbgitdirs 2>/dev/null && git -C in config submodule.deep.active true && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add . 2>/dev/null && git commit -qm three && git submodule -q absorbgitdirs 2>/dev/null",
+    "lines": [
+      "mkdir -p p/q && git mv in p/q && cat p/q/in/deep/.git && git config -f .git/modules/lib/modules/deep/config core.worktree && git status --short && git -C p/q/in/deep status --short",
+      "git config -f .git/modules/lib/modules/deep/config core.worktree ../../../../../d && git rm in; git rm --cached in && git status --short",
+      "rm -r in/deep && mkdir in/deep && git mv in z && cat z/deep/.git; git config -f .git/modules/lib/config submodule.deep.active false; rm z/deep/.git; git mv z y && ls -A y/deep",
+      "git config -f .git/modules/lib/config --unset submodule.deep.active; git config -f .git/modules/lib/config submodule.deep.url x; rm in/deep/.git; git mv in z && cat z/deep/.git; git config -f .git/modules/lib/config submodule.active 'no*'; rm z/deep/.git; git mv z y; ls -A y/deep; git config -f .git/modules/lib/config --add submodule.active 'd*'; git mv y z; ls -A z/deep",
+      "git config -f .git/modules/lib/config submodule.deep.active maybe; git mv in z; git ls-files && cat z/.git",
+      "git init -q -b main other && echo 'gitdir: ../../other/.git' > in/deep/.git && git mv in z && cat z/deep/.git; git config -f other/.git/config core.worktree",
+      "echo 'bad ]' >> in/.gitmodules; git mv in z; cat z/.git; git ls-files",
+      "rm in/deep/.git && git init -q in/deep && git mv in z; ls -A z/deep; git ls-files",
+      "rm in/deep/.git; git -c submodule.deep.active=false mv in z; ls -A z/deep; git -c submodule.active=no -c submodule.deep.active mv z y; cat y/deep/.git",
+      "rm in/deep/.git; git -c submodule.deep.active=maybe mv in z; ls -A z/deep; git ls-files",
+      "rm -r .git/modules/lib/modules in/deep; git mv in z && cat z/deep/.git; git config -f .git/modules/lib/modules/deep/config core.worktree",
+      "git init -q other && echo d > other/d && git -C other add d && git -C other commit -qm d && mkdir -p other/.git/info && echo new > other/.git/info/exclude && rm -r .git/modules/lib/modules/deep && mv other/.git .git/modules/lib/modules/deep && echo 'gitdir: ../nowhere' > in/deep/.git && echo x > in/deep/new && git rm in; ls"
+    ]
+  },
+  {
+    "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && git init -q in && git init -q in/deep && echo d > in/deep/d && git -C in/deep add d && git -C in/deep commit -qm d && printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && git -C in add . 2>/dev/null && git -C in commit -qm s && git -C in submodule -q absorbgitdirs 2>/dev/null && git -C in config submodule.deep.active true && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add . 2>/dev/null && git commit -qm three && git submodule -q absorbgitdirs 2>/dev/null && git -C in rm -q --cached .gitmodules && rm in/.gitmodules && git -C in commit -qm x && git add in && git commit -qm four",
+    "lines": [
+      "git -C in status --short; git rm in; git rm -f in && git status --short"
+    ]
+  },
+  {
     "since": "2.56",
     "given": "git init -q in && echo s > in/s && git -C in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C in commit -qm s && git add in 2>/dev/null && git commit -qm three && mkdir x t && git init -q x/in && echo s > x/in/s && git -C x/in add s && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C x/in commit -qm s && git add x/in 2>/dev/null && git commit -qm x",
     "lines": [
@@ -290,6 +328,14 @@
     "lines": [
       "mv .git/modules/lib gone; git mv in z; git rm in; git rm --cached in; git -C in status",
       "mkdir w; echo 'gitdir: ../d' > stray; git --git-dir=stray log; git --git-dir=\"$PWD/stray\" log"
+    ]
+  },
+  {
+    "since": "2.56",
+    "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && git init -q in && git init -q in/deep && echo d > in/deep/d && git -C in/deep add d && git -C in/deep commit -qm d && printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && git -C in add . 2>/dev/null && git -C in commit -qm s && git -C in submodule -q absorbgitdirs 2>/dev/null && git -C in config submodule.deep.active true && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add . 2>/dev/null && git commit -qm three",
+    "lines": [
+      "rm -r -f in/.git/modules; git rm in; cat in/deep/.git; git -C in/deep log",
+      "mv in/.git/modules/deep in/.git/modules/old; echo 'gitdir: ../.git/modules/old' > in/deep/.git; git config -f in/.git/modules/old/config core.worktree ../../../deep; git rm in; cat in/deep/.git; git config -f .git/modules/lib/modules/deep/config core.worktree"
     ]
   }
 ]

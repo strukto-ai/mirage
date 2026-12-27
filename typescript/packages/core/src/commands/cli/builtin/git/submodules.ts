@@ -12,29 +12,37 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { getAdmission } from '../../../../context/session_context.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
-import { type FileStat, FileType, type PathSpec } from '../../../../types.ts'
+import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
+import { underPath } from '../../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { Files } from '../../../../workspace/files.ts'
+import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { stageChanges } from './add.ts'
 import { gitlinks, headEntries, workChanges } from './changes.ts'
 import { type ConfigLine, configEdit, configLinesOf, physicalLines } from './config.ts'
 import { GIT_DIR, GITLINK } from './constants.ts'
-import { followGitfile } from './discover.ts'
+import { commonDir, followGitfile } from './discover.ts'
 import { embeddedLocation } from './embedded.ts'
-import { BadConfigHeaderError, BadConfigLineError, GitError } from './errors.ts'
+import {
+  BadConfigHeaderError,
+  BadConfigLineError,
+  GitError,
+  InvalidGitFileError,
+  NotARepositoryError,
+} from './errors.ts'
 import { configLines } from './fs.ts'
 import { readIndex } from './index_file.ts'
 import { ensureDir, lstat, readNames, readOptional, renamePath, statOf, writeFile } from './io.ts'
-import { visiblePath } from './pathspec.ts'
+import { pathspecPatterns, pathspecSelects, visiblePath } from './pathspec.ts'
 import { relativePath } from './render.ts'
-import { openRepo, readBlobBytes, type Repo } from './repo.ts'
-import { checkRules, refuseEscapes } from './seen.ts'
-import type { IndexState, StagedEntry, WorkTree } from './types.ts'
-import { withoutSection } from './util.ts'
+import { configValues, openRepo, readBlobBytes, type Repo } from './repo.ts'
+import { checkPlace, checkRules, refuseEscapes } from './seen.ts'
+import type { IndexState, RepoLocation, StagedEntry, WorkTree } from './types.ts'
+import { gitBool, withoutSection } from './util.ts'
 
 const GITMODULES = '.gitmodules'
 const SECTION = 'submodule'
@@ -154,16 +162,23 @@ export async function submoduleNames(
 /**
  * The submodules' names, from `.gitmodules` in the work tree, else from the one
  * in the index, else from HEAD's.
+ *
+ * @param vfs the session's files
+ * @param repo the opened repository
+ * @param state the index
+ * @param warned what the verb says on stderr, added to
+ * @param landing where the work tree is when a refusal names the file, where it is
+ *   now by default
  */
 async function recordedNames(
   vfs: Files,
   repo: Repo,
   state: IndexState,
   warned: string[],
+  landing: PathSpec = repo.location.worktree,
 ): Promise<Map<string, string>> {
-  const path = repo.location.worktree.join(GITMODULES)
-  const data = await readOptional(vfs, path)
-  if (data !== null) return submoduleNames(data, `file ${path.virtual}`, warned)
+  const data = await readOptional(vfs, repo.location.worktree.join(GITMODULES))
+  if (data !== null) return submoduleNames(data, `file ${landing.join(GITMODULES).virtual}`, warned)
   if (!visiblePath(repo.location, GITMODULES)) return new Map()
   checkRules(repo.location, GITMODULES)
   const oid = state.entries.get(GITMODULES)?.oid ?? (await headEntries(repo))?.get(GITMODULES)?.oid
@@ -205,32 +220,161 @@ export async function tie(
 }
 
 /**
- * The git directories outside a submodule's folder that `.git` files in it name,
- * its own and those of the submodules inside it: where each file's folder is
- * below this one, and the git directory.
- *
- * `tie` brings them up to date once the folder has moved, since they are
- * relative.
+ * The `.git` files of a submodule and of those inside it, which name git
+ * directories outside its folder and move with it.
+ */
+export interface Links {
+  /** The git directories, each with where the folder it belongs to is below the submodule's. */
+  readonly places: [string, PathSpec][]
+  /** What git says on stderr as it looks for the ones inside, once the folder has moved. */
+  readonly warned: string[]
+  /** What stops it there. */
+  fault: GitError | null
+}
+
+/**
+ * What names a submodule's folder and will have to name its new one, looked up
+ * before it moves. One whose own `.git` file leads to no repository throws.
  *
  * @param vfs the session's files
- * @param folder the submodule's folder
- * @param shown the folder as git names it
+ * @param location the repository it is in
+ * @param path the submodule, repository-relative
+ * @param landing repository-relative path it moves to
  */
-export async function pointers(
+export async function links(
   vfs: Files,
-  folder: PathSpec,
-  shown: string,
-): Promise<[string, PathSpec][]> {
+  location: RepoLocation,
+  path: string,
+  landing: string,
+): Promise<Links> {
+  const found: Links = { places: [], warned: [], fault: null }
+  const folder = location.worktree.join(path)
   const pointer = folder.join(GIT_DIR)
   const info = await statOf(vfs, pointer)
-  if (info === null || info.type === FileType.DIRECTORY) return []
-  const gitdir = await followGitfile(vfs, pointer, `${shown}/${GIT_DIR}`, true)
-  const found: [string, PathSpec][] = [['', gitdir]]
-  const held = await readIndex({ location: { gitdir } }, vfs)
-  for (const name of [...gitlinks(held)].sort(compareCodePoints))
-    for (const [inner, at] of await pointers(vfs, folder.join(name), `${shown}/${name}`))
-      found.push([inner === '' ? name : `${name}/${inner}`, at])
+  if (info === null || info.type === FileType.DIRECTORY) return found
+  const gitdir = await followGitfile(vfs, pointer, `${path}/${GIT_DIR}`, true)
+  found.places.push(['', gitdir])
+  const { mountRoot, overrides = [] } = location
+  const inner = { gitdir, commondir: gitdir, worktree: folder, mountRoot, vfs, overrides }
+  try {
+    await linksInside(vfs, inner, location.worktree.join(landing), found)
+  } catch (err) {
+    if (!(err instanceof GitError)) throw err
+    found.fault = err
+  }
   return found
+}
+
+/** The submodules in a repository that the session sees, in order. */
+function seenInside(location: RepoLocation, state: IndexState): string[] {
+  return [...gitlinks(state)].filter((path) => visiblePath(location, path)).sort(compareCodePoints)
+}
+
+/**
+ * Add the links of the submodules inside one.
+ *
+ * One in use is found by its name, whatever its `.git` file says (git 2.50.1). git
+ * leaves those of the others behind, which breaks them; here they follow too where
+ * that file leads to a repository.
+ *
+ * @param vfs the session's files
+ * @param location the submodule's own repository
+ * @param landing where its folder moves to
+ * @param found added to
+ * @param above the way to it from the one that moves, ending in a slash unless it
+ *   is empty
+ */
+async function linksInside(
+  vfs: Files,
+  location: RepoLocation,
+  landing: PathSpec,
+  found: Links,
+  above = '',
+): Promise<void> {
+  const state = await readIndex({ location }, vfs)
+  const within = seenInside(location, state)
+  if (within.length === 0) return
+  const names = await recordedNames(
+    vfs,
+    await openRepo(vfs, location),
+    state,
+    found.warned,
+    landing,
+  )
+  for (const path of within) {
+    const folder = location.worktree.join(path)
+    const name = names.get(path)
+    let gitdir: PathSpec
+    if (name !== undefined && (await inUse(vfs, location, name, path)))
+      gitdir = location.gitdir.join(`modules/${name}`)
+    else {
+      const own = await statOf(vfs, folder.join(GIT_DIR))
+      if (own === null || own.type === FileType.DIRECTORY) continue
+      try {
+        gitdir = await followGitfile(vfs, folder.join(GIT_DIR), undefined, true)
+      } catch (err) {
+        if (err instanceof InvalidGitFileError || err instanceof NotARepositoryError) continue
+        throw err
+      }
+    }
+    found.places.push([`${above}${path}`, gitdir])
+    const inner = { ...location, gitdir, commondir: gitdir, worktree: folder }
+    await linksInside(vfs, inner, landing.join(path), found, `${above}${path}/`)
+  }
+}
+
+/**
+ * Whether git counts a submodule as active (gitsubmodules(7)): by its own
+ * `active`, else by the pathspecs of `submodule.active`, else by whether it has a
+ * `url`.
+ *
+ * @param vfs the session's files
+ * @param location the repository it is in
+ * @param name its name
+ * @param path where it is, repository-relative
+ */
+async function inUse(
+  vfs: Files,
+  location: RepoLocation,
+  name: string,
+  path: string,
+): Promise<boolean> {
+  const own = await configValues(vfs, location, `${SECTION}.${name}.active`)
+  if (own.length > 0) return gitBool(own, `${SECTION}.${name}.active`, false)
+  const specs = await configValues(vfs, location, `${SECTION}.active`)
+  if (specs.length > 0)
+    return pathspecSelects(path, pathspecPatterns(location, location.worktree.virtual, specs))
+  return (await configValues(vfs, location, `${SECTION}.${name}.url`)).length > 0
+}
+
+/**
+ * Tie a submodule that has moved to its git directory again, and those inside it
+ * to theirs. Where git goes no further it throws, with the folder already moved.
+ *
+ * @param vfs the session's files
+ * @param folder where the submodule is now
+ * @param moved what names it
+ * @param warned what the verb says on stderr, added to
+ */
+export async function relink(
+  vfs: Files,
+  folder: PathSpec,
+  moved: Links,
+  warned: string[],
+): Promise<void> {
+  warned.push(...moved.warned)
+  for (const [below, gitdir] of moved.places) {
+    const at = below === '' ? folder : folder.join(below)
+    if (below !== '') {
+      const own = at.join(GIT_DIR)
+      if ((await statOf(vfs, own))?.type === FileType.DIRECTORY)
+        throw new GitError(`could not open '${own.virtual}' for writing: ${posixPhrase('EISDIR')}`)
+      await ensureDir(vfs, at)
+      await ensureDir(vfs, gitdir)
+    }
+    await tie(vfs, at, gitdir, warned)
+  }
+  if (moved.fault !== null) throw moved.fault
 }
 
 /**
@@ -239,16 +383,15 @@ export async function pointers(
  * One that keeps a `.git` folder of its own has it moved to
  * `.git/modules/<name>`, as git does, and is refused when `.gitmodules` has no
  * name for it: its history would go with the folder. The submodules inside it are
- * next. What has moved stays moved when the line is refused later. Pinned against
- * git 2.50.1.
+ * next, and one whose `.git` file then leads nowhere is linked again by its name.
+ * What has moved stays moved when the line is refused later. Pinned against git
+ * 2.50.1.
  *
  * @param vfs the session's files
  * @param repo the opened repository
  * @param state its index
  * @param paths the submodules, in index order
  * @param warned what the verb says on stderr, added to
- * @param above the way to this repository from the one the line is about, ending
- *   in a slash unless it is empty
  */
 export async function absorb(
   vfs: Files,
@@ -256,6 +399,41 @@ export async function absorb(
   state: IndexState,
   paths: readonly string[],
   warned: string[],
+): Promise<void> {
+  const { gitdir } = repo.location
+  if (getAdmission() !== null)
+    // The rules are asked about every place before anything moves. What stops git
+    // on the way is told once it gets there.
+    try {
+      await absorbInto(vfs, repo, state, paths, [], gitdir, [])
+    } catch (err) {
+      if (!(err instanceof GitError)) throw err
+    }
+  await absorbInto(vfs, repo, state, paths, warned, gitdir)
+}
+
+/**
+ * `absorb` for the submodules of one repository.
+ *
+ * @param vfs the session's files
+ * @param repo the opened repository
+ * @param state its index
+ * @param paths the submodules, in index order
+ * @param warned what the verb says on stderr, added to
+ * @param gitdir where its git directory is by then, which only differs from the
+ *   repository's while asking
+ * @param gone only ask the rules; the `.git` folders that have moved by then, added to
+ * @param above the way to this repository from the one the line is about, ending
+ *   in a slash unless it is empty
+ */
+async function absorbInto(
+  vfs: Files,
+  repo: Repo,
+  state: IndexState,
+  paths: readonly string[],
+  warned: string[],
+  gitdir: PathSpec,
+  gone: PathSpec[] | null = null,
   above = '',
 ): Promise<void> {
   let names: Map<string, string> | null = null
@@ -264,44 +442,163 @@ export async function absorb(
     const own = folder.join(GIT_DIR)
     const info = await statOf(vfs, own)
     if (info === null) continue
-    if (info.type === FileType.DIRECTORY) {
+    let home: PathSpec | null = null
+    const embedded = info.type === FileType.DIRECTORY
+    const lost = gone !== null && !embedded && (await leadsInto(vfs, own, gone))
+    let inner = await inside(path, warned, async () =>
+      lost ? null : embeddedLocation(vfs, folder),
+    )
+    if (embedded || lost || (inner === null && (await astray(vfs, own, path)))) {
       names ??= await recordedNames(vfs, repo, state, warned)
       const name = names.get(path)
       if (name === undefined) throw new GitError(`could not lookup name for submodule '${path}'`)
-      if ((await embeddedLocation(vfs, folder)) === null)
+      home = gitdir.join(`modules/${name}`)
+      checkPlace(vfs, home.join('config'))
+      if (embedded && inner === null)
         throw new GitError(
           `could not open '${path}/${GIT_DIR}' for writing: ${posixPhrase('EISDIR')}`,
         )
-      const home = repo.location.gitdir.join(`modules/${name}`)
-      warned.push(
-        `Migrating git directory of '${above}${path}' from\n'${own.virtual}' to\n'${home.virtual}'\n`,
-      )
-      let refusal: FsCondition | null = null
-      if ((await readNames(vfs, home)).length > 0) refusal = 'ENOTEMPTY'
-      else if (vfs.mountOf(own) !== vfs.mountOf(home)) refusal = 'EXDEV'
-      if (refusal !== null)
-        throw new GitError(
-          `could not migrate git directory from '${own.virtual}' to '${home.virtual}': ${posixPhrase(refusal)}`,
-        )
-      await refuseEscapes(vfs, own, home)
-      await ensureDir(vfs, home.parent)
-      await renamePath(vfs, own, home)
-      await tie(vfs, folder, home, warned)
+      const store = followed(vfs, own)
+      if (embedded) await refuseEscapes(vfs, store, home)
+      if (gone !== null) {
+        if (embedded) gone.push(store)
+        else {
+          // Where a history of that name is now, if there is one.
+          const here = repo.location.gitdir.join(`modules/${name}`)
+          inner = { ...repo.location, gitdir: here, commondir: here, worktree: folder }
+        }
+      } else {
+        if (embedded) await migrate(vfs, store, home, `${above}${path}`, warned)
+        await ensureDir(vfs, home)
+        await tie(vfs, folder, home, warned)
+        inner = await inside(path, warned, async () => {
+          const found = await embeddedLocation(vfs, folder)
+          if (found === null) throw new NotARepositoryError(GIT_DIR, true)
+          return found
+        })
+      }
     }
-    const location = await embeddedLocation(vfs, folder)
-    if (location === null) continue
-    const inner = await openRepo(vfs, location)
-    const held = await readIndex(inner, vfs)
-    const below = [...gitlinks(held)].sort(compareCodePoints)
-    if (below.length === 0) continue
-    try {
-      await absorb(vfs, inner, held, below, warned, `${above}${path}/`)
-    } catch (err) {
-      if (!(err instanceof GitError)) throw err
-      warned.push(`fatal: ${err.message}\n`)
-      throw new GitError(`could not recurse into submodule '${path}'`)
-    }
+    if (inner === null) continue
+    const location = inner
+    const then = home ?? location.gitdir
+    await inside(path, warned, async () => {
+      const held = await readIndex({ location }, vfs)
+      const below = seenInside(location, held)
+      if (below.length === 0) return
+      const within = await openRepo(vfs, location)
+      await absorbInto(vfs, within, held, below, warned, then, gone, `${above}${path}/`)
+    })
   }
+}
+
+/**
+ * Whether git can tell what is in the submodules inside one: each has a name in
+ * `.gitmodules`, and none has its work tree elsewhere.
+ *
+ * @param vfs the session's files
+ * @param location the submodule's own repository
+ */
+export async function accounted(vfs: Files, location: RepoLocation): Promise<boolean> {
+  const state = await readIndex({ location }, vfs)
+  const held = seenInside(location, state)
+  if (held.length === 0) return true
+  const names = await recordedNames(vfs, await openRepo(vfs, location), state, [])
+  for (const path of held) {
+    if (!names.has(path)) return false
+    const folder = location.worktree.join(path)
+    if ((await statOf(vfs, folder.join(GIT_DIR))) === null) continue
+    const inner = await embeddedLocation(vfs, folder)
+    if (inner === null || !(await accounted(vfs, inner))) return false
+  }
+  return true
+}
+
+/**
+ * Whether a `.git` file leads to no repository, as that of a submodule does once
+ * the one around it has had its history moved.
+ *
+ * @param vfs the session's files
+ * @param gitfile the `.git` file
+ * @param shown the file as a refusal names it
+ */
+async function astray(vfs: Files, gitfile: PathSpec, shown: string): Promise<boolean> {
+  try {
+    await followGitfile(vfs, gitfile, shown, true)
+  } catch (err) {
+    if (err instanceof NotARepositoryError) return true
+    throw err
+  }
+  return false
+}
+
+/** Where a path leads, every link on the way followed. */
+function followed(vfs: Files, path: PathSpec): PathSpec {
+  return PathSpec.fromStrPath(readerOf(vfs).follow(path.virtual))
+}
+
+/** Whether a `.git` file leads to one of some folders or into it, or has its objects there. */
+async function leadsInto(
+  vfs: Files,
+  gitfile: PathSpec,
+  folders: readonly PathSpec[],
+): Promise<boolean> {
+  if (folders.length === 0) return false
+  try {
+    const found = await followGitfile(vfs, gitfile)
+    const places = [found, await commonDir(vfs, found)].map((at) => followed(vfs, at).virtual)
+    return folders.some((folder) => places.some((at) => underPath(at, folder.virtual)))
+  } catch (err) {
+    if (err instanceof InvalidGitFileError || err instanceof NotARepositoryError) return false
+    throw err
+  }
+}
+
+/**
+ * Word a refusal met inside a submodule as git does, which goes there with a
+ * process of its own.
+ *
+ * @param path the submodule, as the repository around it names it
+ * @param warned what the verb says on stderr, added to
+ * @param work what is done there
+ */
+async function inside<T>(path: string, warned: string[], work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (err) {
+    if (!(err instanceof GitError)) throw err
+    warned.push(`fatal: ${err.message}\n`)
+    throw new GitError(`could not recurse into submodule '${path}'`)
+  }
+}
+
+/**
+ * Move a submodule's `.git` folder to its place in `.git/modules`.
+ *
+ * @param vfs the session's files
+ * @param own the `.git` folder, or the one a link leads to
+ * @param home its place
+ * @param shown the submodule, from the repository the line is about
+ * @param warned what the verb says on stderr, added to
+ */
+async function migrate(
+  vfs: Files,
+  own: PathSpec,
+  home: PathSpec,
+  shown: string,
+  warned: string[],
+): Promise<void> {
+  warned.push(
+    `Migrating git directory of '${shown}' from\n'${own.virtual}' to\n'${home.virtual}'\n`,
+  )
+  let refusal: FsCondition | null = null
+  if ((await readNames(vfs, home)).length > 0) refusal = 'ENOTEMPTY'
+  else if (vfs.mountOf(own) !== vfs.mountOf(home)) refusal = 'EXDEV'
+  if (refusal !== null)
+    throw new GitError(
+      `could not migrate git directory from '${own.virtual}' to '${home.virtual}': ${posixPhrase(refusal)}`,
+    )
+  await ensureDir(vfs, home.parent)
+  await renamePath(vfs, own, home)
 }
 
 /**

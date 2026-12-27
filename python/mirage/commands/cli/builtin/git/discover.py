@@ -66,7 +66,7 @@ async def follow_gitfile(
     if not line.startswith(GITDIR_PREFIX) or not target:
         raise InvalidGitFileError(named)
     resolved = PathSpec.from_str_path(target, cwd=gitfile.parent)
-    if await stat_of(vfs, resolved) is None or (
+    if await stat_of(vfs, resolved.join("HEAD")) is None or (
         checked and await _validated(vfs, resolved) is None
     ):
         # An absolute pointer names a path on the backend's own
@@ -77,7 +77,7 @@ async def follow_gitfile(
     return resolved
 
 
-async def _common_dir(vfs: Files, gitdir: PathSpec) -> PathSpec:
+async def common_dir(vfs: Files, gitdir: PathSpec) -> PathSpec:
     """The shared git directory behind a per-worktree one.
 
     A linked worktree's git directory carries a ``commondir`` file
@@ -108,7 +108,7 @@ async def _validated(vfs: Files, gitdir: PathSpec) -> PathSpec | None:
         vfs (Files): the session's files.
         gitdir (PathSpec): absolute virtual path of the candidate.
     """
-    common = await _common_dir(vfs, gitdir)
+    common = await common_dir(vfs, gitdir)
     signatures = (
         (gitdir.join("HEAD"), FileType.FILE),
         (common.join("objects"), FileType.DIRECTORY),
@@ -199,7 +199,7 @@ async def discover(
                 if info.type is FileType.DIRECTORY
                 else await follow_gitfile(vfs, candidate)
             )
-            common = await _common_dir(vfs, gitdir)
+            common = await common_dir(vfs, gitdir)
             return await _location(
                 vfs, gitdir, common, current, worktree, root, start
             )

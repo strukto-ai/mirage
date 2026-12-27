@@ -67,7 +67,14 @@ import type { Repo } from './repo.ts'
 import { refuseRuledUnder } from './restore.ts'
 import { checkRules, ruledUnder } from './seen.ts'
 import { opened } from './session.ts'
-import { absorb, checkModules, editSection, stageModules, submodules } from './submodules.ts'
+import {
+  absorb,
+  accounted,
+  checkModules,
+  editSection,
+  stageModules,
+  submodules,
+} from './submodules.ts'
 import type { TreeEntry } from './tree.ts'
 import type {
   IndexEntry,
@@ -223,10 +230,16 @@ async function submoduleChange(
   if (info.type !== FileType.DIRECTORY) return TYPE_CHANGED
   const own = await statOf(vfs, folder.join(GIT_DIR))
   if (own === null) return (await readNames(vfs, folder)).length > 0 ? MODIFIED : null
-  if (own.type === FileType.DIRECTORY || (await embeddedLocation(vfs, folder)) === null)
+  if (own.type === FileType.DIRECTORY) return MODIFIED
+  try {
+    const inner = await embeddedLocation(vfs, folder)
+    if (inner === null || !(await accounted(vfs, inner))) return MODIFIED
+    const change = await embeddedChange(repo, vfs, path, entry.oid, IGNORE_NONE)
+    return change === null ? null : MODIFIED
+  } catch (err) {
+    if (!(err instanceof GitError)) throw err
     return MODIFIED
-  const change = await embeddedChange(repo, vfs, path, entry.oid, IGNORE_NONE)
-  return change === null ? null : MODIFIED
+  }
 }
 
 /**

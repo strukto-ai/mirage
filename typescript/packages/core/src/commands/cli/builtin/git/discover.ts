@@ -55,7 +55,7 @@ export async function followGitfile(
   if (target === '') throw new InvalidGitFileError(shown)
   const resolved = PathSpec.fromStrPath(target, undefined, gitfile.parent)
   if (
-    (await statOf(vfs, resolved)) === null ||
+    (await statOf(vfs, resolved.join('HEAD'))) === null ||
     (checked && (await validated(vfs, resolved)) === null)
   ) {
     // An absolute pointer names a path on the backend's own filesystem, which
@@ -75,7 +75,7 @@ export async function followGitfile(
  * branches live there; only HEAD and the index are the worktree's own. An
  * ordinary checkout has no such file and is its own common directory.
  */
-async function commonDir(vfs: Files, gitdir: PathSpec): Promise<PathSpec> {
+export async function commonDir(vfs: Files, gitdir: PathSpec): Promise<PathSpec> {
   const data = await readOptional(vfs, gitdir.join(COMMON_DIR))
   if (data === null) return gitdir
   const target = decodeText(data).trim()
