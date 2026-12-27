@@ -289,20 +289,76 @@ async def test_changes_stop_before_requesting_a_missing_token(token_manager):
 
 
 @pytest.mark.asyncio
-async def test_changes_follow_the_cursor_to_the_next_start(token_manager):
+@pytest.mark.parametrize(
+    "page",
+    [
+        None,
+        {"changes": None, "newStartPageToken": "p2"},
+        {"changes": {"fileId": "f1"}, "newStartPageToken": "p2"},
+    ],
+)
+async def test_changes_reject_malformed_pages(token_manager, page):
+    with patch("mirage.core.google.drive.google_get", return_value=page):
+        with pytest.raises(RuntimeError, match="malformed changes page"):
+            await list_changes(token_manager, "p1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        [],
+        {},
+        {"fileId": 1},
+        {"fileId": "f2", "removed": "false"},
+        {"fileId": "f2", "file": []},
+    ],
+)
+async def test_changes_stop_at_a_bad_row_before_following_the_cursor(
+    token_manager, bad
+):
+    page = {"changes": [{"fileId": "f1"}, bad], "nextPageToken": "p2"}
+    with patch(
+        "mirage.core.google.drive.google_get", side_effect=[page]
+    ) as get:
+        with pytest.raises(RuntimeError, match="malformed change row"):
+            await list_changes(token_manager, "p1")
+    get.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_changes_reject_a_checkpoint_after_a_partial_walk(token_manager):
     pages = [
-        {"changes": [None, {"fileId": "f1"}], "nextPageToken": "p2"},
-        {"changes": [{"fileId": "f2"}], "newStartPageToken": "p3"},
+        {"changes": [{"fileId": "f1"}], "nextPageToken": "p2"},
+        {"changes": [None, {"fileId": "f2"}], "newStartPageToken": "p3"},
+    ]
+    with patch(
+        "mirage.core.google.drive.google_get", side_effect=pages
+    ) as get:
+        with pytest.raises(RuntimeError, match="malformed change row"):
+            await list_changes(token_manager, "p1")
+    assert get.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_changes_follow_the_cursor_to_the_next_start(token_manager):
+    drive = {"changeType": "drive"}
+    removed = {"fileId": "f2", "removed": True}
+    pages = [
+        {"changes": [drive, {"fileId": "f1"}], "nextPageToken": "p2"},
+        {"changes": [removed], "nextPageToken": "p3"},
+        {"newStartPageToken": "p4"},
     ]
     with patch(
         "mirage.core.google.drive.google_get", side_effect=pages
     ) as get:
         found, start = await list_changes(token_manager, "p1")
-    assert found == [{"fileId": "f1"}, {"fileId": "f2"}]
-    assert start == "p3"
+    assert found == [drive, {"fileId": "f1"}, removed]
+    assert start == "p4"
     assert [
         call.kwargs["params"]["pageToken"] for call in get.await_args_list
-    ] == ["p1", "p2"]
+    ] == ["p1", "p2", "p3"]
 
 
 @pytest.mark.asyncio

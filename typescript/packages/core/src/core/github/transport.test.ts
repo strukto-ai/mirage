@@ -24,6 +24,7 @@ import {
   GitHubConnectionError,
   graphqlUrl,
   HttpGitHubTransport,
+  uploadAttachment,
 } from './transport.ts'
 
 interface Seen {
@@ -154,9 +155,31 @@ describe('GitHub authentication', () => {
     await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
     expect(SEEN.map((seen) => seen.authorization)).toEqual(['Bearer t', 'Bearer t'])
   })
+
+  it.each([
+    ['attaching files requires authentication', { token: '' }],
+    [
+      'attaching files is not supported on GitHub Enterprise Server',
+      { token: 'private', baseUrl: 'https://ghe.example/api/v3' },
+    ],
+  ] as const)('refuses an upload before sending any bytes (%s)', async (message, config) => {
+    const client = new HttpGitHubTransport(config)
+    await expect(
+      uploadAttachment(client, 'a.png', 'image/png', '42', Uint8Array.of(1)),
+    ).rejects.toMatchObject({
+      status: 0,
+      message,
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('HttpGitHubTransport', () => {
+  it('preserves the endpoint query when appending request parameters', async () => {
+    await transport().get('/search/issues?q=repo:o/r', { page: '2' })
+    expect(SEEN[0]?.url).toBe('https://api.example.test/search/issues?q=repo%3Ao/r&page=2')
+  })
+
   it('puts params on the query string and leaves the body off a GET', async () => {
     await transport().requestRaw('GET', '/repos/o/r/git/trees/main', undefined, { recursive: '1' })
     expect(SEEN[0]?.url).toBe('https://api.example.test/repos/o/r/git/trees/main?recursive=1')

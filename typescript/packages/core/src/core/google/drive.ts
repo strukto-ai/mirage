@@ -18,7 +18,7 @@ import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { sha256Hex } from '../../utils/hash.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
-import { asObject, records, stringOf } from '../../utils/records.ts'
+import { asObject, isRecord, stringOf } from '../../utils/records.ts'
 import type { TokenManager } from './client.ts'
 import {
   driveBase,
@@ -329,16 +329,27 @@ export async function listChanges(
   const found: DriveChange[] = []
   let token = pageToken
   for (;;) {
-    const data = asObject(
-      await googleGet(tm, url, {
-        pageToken: token,
-        fields: CHANGE_FIELDS,
-        pageSize: 1000,
-        includeItemsFromAllDrives: 'true',
-        supportsAllDrives: 'true',
-      }),
-    )
-    for (const item of records(data.changes)) found.push(item)
+    const data = await googleGet(tm, url, {
+      pageToken: token,
+      fields: CHANGE_FIELDS,
+      pageSize: 1000,
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    })
+    if (!isRecord(data)) throw new Error('gdrive: malformed changes page')
+    const { changes = [] } = data
+    if (!Array.isArray(changes)) throw new Error('gdrive: malformed changes page')
+    for (const row of changes) {
+      if (
+        !isRecord(row) ||
+        (row.changeType !== 'drive' && !stringOf(row, 'fileId')) ||
+        ('removed' in row && typeof row.removed !== 'boolean') ||
+        (row.file != null && !isRecord(row.file))
+      ) {
+        throw new Error('gdrive: malformed change row')
+      }
+      found.push(row)
+    }
     const start = stringOf(data, 'newStartPageToken')
     if (start !== '') return [found, start]
     token = stringOf(data, 'nextPageToken')

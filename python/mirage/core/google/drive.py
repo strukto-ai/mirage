@@ -36,7 +36,7 @@ from mirage.io.cooperative import chunks
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource
 from mirage.utils.ranges import ByteWindow
-from mirage.utils.records import records, string_of
+from mirage.utils.records import string_of
 
 
 class DriveFile(TypedDict, total=False):
@@ -466,7 +466,26 @@ async def list_changes(
                 "supportsAllDrives": "true",
             },
         )
-        found.extend(cast(list[DriveChange], records(data.get("changes"))))
+        if not isinstance(data, dict):
+            raise RuntimeError("gdrive: malformed changes page")
+        rows = data.get("changes", [])
+        if not isinstance(rows, list):
+            raise RuntimeError("gdrive: malformed changes page")
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or (
+                    row.get("changeType") != "drive"
+                    and not string_of(row, "fileId")
+                )
+                or ("removed" in row and not isinstance(row["removed"], bool))
+                or (
+                    row.get("file") is not None
+                    and not isinstance(row["file"], dict)
+                )
+            ):
+                raise RuntimeError("gdrive: malformed change row")
+            found.append(cast(DriveChange, row))
         start = string_of(data, "newStartPageToken")
         if start:
             return found, start

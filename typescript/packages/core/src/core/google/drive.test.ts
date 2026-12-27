@@ -209,17 +209,54 @@ describe('Drive changes', () => {
     expect(client.googleGet).toHaveBeenCalledTimes(1)
   })
 
-  it('follows the cursor to the next start token', async () => {
+  it.each([
+    null,
+    { changes: null, newStartPageToken: 'p2' },
+    { changes: { fileId: 'f1' }, newStartPageToken: 'p2' },
+  ])('rejects a malformed changes page %j', async (page) => {
+    vi.mocked(client.googleGet).mockResolvedValueOnce(page)
+    await expect(listChanges(STUB_TOKEN_MANAGER, 'p1')).rejects.toThrow('malformed changes page')
+  })
+
+  it.each([
+    { bad: null },
+    { bad: [] },
+    { bad: {} },
+    { bad: { fileId: 1 } },
+    { bad: { fileId: 'f2', removed: 'false' } },
+    { bad: { fileId: 'f2', file: [] } },
+  ])('stops at a bad row before following the cursor %j', async ({ bad }) => {
+    vi.mocked(client.googleGet).mockResolvedValueOnce({
+      changes: [{ fileId: 'f1' }, bad],
+      nextPageToken: 'p2',
+    })
+    await expect(listChanges(STUB_TOKEN_MANAGER, 'p1')).rejects.toThrow('malformed change row')
+    expect(client.googleGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a checkpoint after a partial walk', async () => {
     vi.mocked(client.googleGet)
-      .mockResolvedValueOnce({ changes: [null, { fileId: 'f1' }], nextPageToken: 'p2' })
-      .mockResolvedValueOnce({ changes: [{ fileId: 'f2' }], newStartPageToken: 'p3' })
+      .mockResolvedValueOnce({ changes: [{ fileId: 'f1' }], nextPageToken: 'p2' })
+      .mockResolvedValueOnce({ changes: [null, { fileId: 'f2' }], newStartPageToken: 'p3' })
+    await expect(listChanges(STUB_TOKEN_MANAGER, 'p1')).rejects.toThrow('malformed change row')
+    expect(client.googleGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('follows the cursor to the next start token', async () => {
+    const drive = { changeType: 'drive' }
+    const removed = { fileId: 'f2', removed: true }
+    vi.mocked(client.googleGet)
+      .mockResolvedValueOnce({ changes: [drive, { fileId: 'f1' }], nextPageToken: 'p2' })
+      .mockResolvedValueOnce({ changes: [removed], nextPageToken: 'p3' })
+      .mockResolvedValueOnce({ newStartPageToken: 'p4' })
     expect(await listChanges(STUB_TOKEN_MANAGER, 'p1')).toEqual([
-      [{ fileId: 'f1' }, { fileId: 'f2' }],
-      'p3',
+      [drive, { fileId: 'f1' }, removed],
+      'p4',
     ])
     expect(vi.mocked(client.googleGet).mock.calls.map((call) => call[2]?.pageToken)).toEqual([
       'p1',
       'p2',
+      'p3',
     ])
   })
 })

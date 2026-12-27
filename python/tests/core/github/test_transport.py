@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import socket
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -29,6 +30,7 @@ from mirage.core.github.transport import (
     GitHubConnectionError,
     github_headers,
     graphql_url,
+    upload_attachment,
 )
 
 
@@ -142,6 +144,38 @@ async def test_shared_requests_keep_the_original_token_and_api_base(
         ("/api/v3/user", "Bearer t"),
         ("/api/graphql", "Bearer t"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [
+        (GhConfig(token=""), "attaching files requires authentication"),
+        (
+            GhConfig(token="private", base_url="https://ghe.example/api/v3"),
+            "attaching files is not supported on GitHub Enterprise Server",
+        ),
+    ],
+)
+async def test_upload_refused_before_sending_credentials_or_bytes(
+    monkeypatch, config, reason
+):
+    send = AsyncMock()
+    monkeypatch.setattr("mirage.core.github.transport.api_request", send)
+    async with GitHubClient(config) as client:
+        with pytest.raises(GitHubApiError) as caught:
+            await upload_attachment(
+                client.transport, "a.png", "image/png", "42", b"image"
+            )
+    assert caught.value.status == 0
+    assert str(caught.value) == reason
+    send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_request_parameters_preserve_the_endpoint_query(account):
+    await account.transport.get("/search/issues?q=repo:o/r", {"page": "2"})
+    assert SEEN[0]["query"] == {"q": "repo:o/r", "page": "2"}
 
 
 @pytest.mark.asyncio
