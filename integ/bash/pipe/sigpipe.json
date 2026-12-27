@@ -420,6 +420,76 @@
         "stdout": "141 0\n141 0\n141 141 0\n141 141 0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "pipe_stage_past_its_reader_ends_no_other_command",
+      "seq": 1400016,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/spj && touch /data/spj/keep && (cd /data/spj; f() { { echo x; echo y; until [ -e done ]; do sleep 0.01; done; } | cat | { echo $BASHPID > last; head -n 1 >/dev/null; } & sort -r \"$1\"; : > done; wait; }; f <(echo a; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo b; echo c); rm -f done last; f <(echo a; echo b; (until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c) &)); rm -rf /data/spj",
+      "expect": {
+        "exit": 0,
+        "stdout": "c\nb\na\nc\nb\na\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "pipe_job_writes_to_a_stage_that_reads_on",
+      "seq": 1400017,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/spk && touch /data/spk/keep && (cd /data/spk; { echo a; echo b; : > go; (until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c) & } | { s=; while read x; do s=$s$x; [ $x = a ] && echo hi; done; echo $s > all; } | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; cat all; rm -f go last; { echo a; echo b; : > go; (until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c) & } | tee -p all | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; cat all); rm -rf /data/spk",
+      "expect": {
+        "exit": 0,
+        "stdout": "abc\na\nb\nc\n",
+        "stderr": ""
+      }
     }
   ]
 }

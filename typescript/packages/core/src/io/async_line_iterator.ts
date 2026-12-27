@@ -292,6 +292,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private async pull(signal?: AbortSignal): Promise<void> {
     this.pipe?.checkReader()
     if (this.landing !== null) return abortable(this.landing, signal)
+    this.pipe?.noteReader()
     let landed = (): void => undefined
     this.landing = new Promise<void>((resolve) => {
       landed = resolve

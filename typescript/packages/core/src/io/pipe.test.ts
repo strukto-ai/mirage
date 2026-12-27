@@ -168,6 +168,29 @@ function shellPipe(): BytePipe {
   return new BytePipe(CAPACITY, false, null, true)
 }
 
+it('closes a pipe down the line early only behind a stage that waits', async () => {
+  // A program starts ahead of a loop with a line left to read, whose own
+  // reader is gone: what the loop writes for that line is still in time.
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const [read, written] = [shellPipe(), shellPipe()]
+    read.feeds = written
+    await read.write(new Uint8Array([1]))
+    written.release()
+    await read.readersFirst()
+    expect(written.closedReader).toBe(false)
+    const loop = read.stream()
+    await loop.next()
+    const more = loop.next()
+    await read.readersFirst()
+    expect(written.closedReader).toBe(true)
+    read.end()
+    expect((await more).done).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 // Mirrors python's test_a_reader_that_leaves_is_told_once_to_each_pipe_upstream.
 it('tells each pipe upstream once that a reader left', () => {
   // Nested pipelines share the pipes that feed them: following every way

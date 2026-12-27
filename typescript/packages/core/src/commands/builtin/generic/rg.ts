@@ -879,6 +879,7 @@ export async function rgGeneric(
               unpruned === undefined ? undefined : holdsFiles.bind(null, unpruned),
               named,
             ),
+            paths.some((path) => isStdin(path)) ? pipeReaderOf(ctx.stdin ?? null) : null,
           )
     return owned(pat, [out, io])
   } catch (error) {

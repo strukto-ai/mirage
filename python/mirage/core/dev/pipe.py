@@ -84,6 +84,7 @@ class DevicePipe:
         async with self._turn:
             self.pipe.check_reader()
             if not self._pending:
+                self.pipe.note_reader()
                 pull = self._pull or asyncio.create_task(self._next())
                 self._pull = pull
                 try:

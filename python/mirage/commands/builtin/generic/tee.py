@@ -27,6 +27,7 @@ from mirage.errors.types import FsCondition
 from mirage.io.async_line_iterator import pipe_reader_of
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import writes_to
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, ClosedPipe, IOResult
@@ -491,6 +492,15 @@ async def _tee_stream(
         or (parsed.pipe_errors is PipeErrors.REPORT and parsed.stop_on_error)
     )
     cancelled = False
+
+    async def taken(stream: AsyncIterator[bytes]) -> bytes | None:
+        """The input's next chunk, None at its end. A tee that goes on
+        once nobody reads its stdout reads for its files alone."""
+        if not goes_on:
+            return await anext(stream, None)
+        with writes_to(None):
+            return await anext(stream, None)
+
     try:
         async with aclosing(chunks(source)) as stream:
             # GNU's tee opens every output before it reads: a refused one
@@ -505,7 +515,7 @@ async def _tee_stream(
                         await close_quietly(source)
                         return
             try:
-                async for chunk in stream:
+                while (chunk := await taken(stream)) is not None:
                     # tee writes to stdout before its files, so what that
                     # refuses reaches them only when it goes on without it.
                     refused = piped is not None and piped.reader_ends()
@@ -517,7 +527,7 @@ async def _tee_stream(
                 # to the files unless that ends it (SIGPIPE, or exit).
                 if goes_on:
                     while writers:
-                        rest = await anext(stream, None)
+                        rest = await taken(stream)
                         if rest is None or not await feed(rest):
                             break
                 raise

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { DevicePipe } from './pipe.ts'
 import { PipeClosed } from '../../io/errors.ts'
-import { BytePipe, CAPACITY } from '../../io/pipe.ts'
+import { BytePipe, CAPACITY, writesTo } from '../../io/pipe.ts'
 import { PathSpec } from '../../types.ts'
 
 const PATH = PathSpec.fromStrPath('/dev/fd/63')
@@ -76,13 +76,15 @@ it('a reader past its own leaves the rest to the next', async () => {
   await endpoint.pipe.write(ENC.encode('b'))
   out.runOn(1)
   const stream = endpoint.stream(PATH)
-  for (const word of ['a', 'b']) {
-    const next = await stream.next()
-    expect(next.done === true ? '' : DEC.decode(next.value)).toBe(word)
-  }
-  await expect(stream.next()).rejects.toBeInstanceOf(PipeClosed)
-  out.stopRunOn()
+  await writesTo(out, async () => {
+    for (const word of ['a', 'b']) {
+      const next = await stream.next()
+      expect(next.done === true ? '' : DEC.decode(next.value)).toBe(word)
+    }
+    await expect(stream.next()).rejects.toBeInstanceOf(PipeClosed)
+  })
   await endpoint.pipe.write(ENC.encode('c'))
+  await endpoint.pipe.write(ENC.encode('d'))
   endpoint.pipe.end()
-  expect(DEC.decode(await endpoint.read(PATH))).toBe('c')
+  expect(DEC.decode(await endpoint.read(PATH))).toBe('cd')
 })
