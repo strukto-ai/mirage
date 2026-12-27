@@ -436,18 +436,15 @@ async function admit(
   moves: readonly Move[],
 ): Promise<void> {
   for (const move of moves) {
-    if (move.parent !== null && !move.absent) continue
-    for (const name of [move.source, move.destination]) {
-      checkRules(location, name)
-      if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
-    }
-    if (move.folder || move.submodule)
-      await refuseEscapes(
-        vfs,
-        location.worktree.join(move.source),
-        location.worktree.join(move.destination),
-      )
     const landing = location.worktree.join(move.destination)
+    if (move.parent === null || move.absent) {
+      for (const name of [move.source, move.destination]) {
+        checkRules(location, name)
+        if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+      }
+      if (move.folder || move.submodule)
+        await refuseEscapes(vfs, location.worktree.join(move.source), landing)
+    }
     for (const [below, gitdir] of move.links.places) {
       // Both are written once the folder has moved.
       checkPlace(landing.join(below === '' ? GIT_DIR : `${below}/${GIT_DIR}`))

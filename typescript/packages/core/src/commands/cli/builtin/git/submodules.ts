@@ -253,7 +253,8 @@ export async function links(
   if (info === null || info.type === FileType.DIRECTORY) return found
   const gitdir = await followGitfile(vfs, pointer, `${path}/${GIT_DIR}`, true)
   found.places.push(['', gitdir])
-  const inner = { gitdir, commondir: gitdir, worktree: folder, mountRoot: location.mountRoot, vfs }
+  const { mountRoot, overrides = [] } = location
+  const inner = { gitdir, commondir: gitdir, worktree: folder, mountRoot, vfs, overrides }
   try {
     await linksInside(vfs, inner, location.worktree.join(landing), found)
   } catch (err) {
@@ -403,11 +404,11 @@ export async function absorb(
     // The rules are asked about every place before anything moves. What stops git
     // on the way is told once it gets there.
     try {
-      await absorbInto(vfs, repo, state, paths, [], gitdir, true)
+      await absorbInto(vfs, repo, state, paths, [], gitdir, [])
     } catch (err) {
       if (!(err instanceof GitError)) throw err
     }
-  await absorbInto(vfs, repo, state, paths, warned, gitdir, false)
+  await absorbInto(vfs, repo, state, paths, warned, gitdir)
 }
 
 /**
@@ -420,7 +421,7 @@ export async function absorb(
  * @param warned what the verb says on stderr, added to
  * @param gitdir where its git directory is by then, which only differs from the
  *   repository's while asking
- * @param asking only ask the rules
+ * @param gone only ask the rules; the `.git` folders that have moved by then, added to
  * @param above the way to this repository from the one the line is about, ending
  *   in a slash unless it is empty
  */
@@ -431,7 +432,7 @@ async function absorbInto(
   paths: readonly string[],
   warned: string[],
   gitdir: PathSpec,
-  asking: boolean,
+  gone: PathSpec[] | null = null,
   above = '',
 ): Promise<void> {
   let names: Map<string, string> | null = null
@@ -440,10 +441,13 @@ async function absorbInto(
     const own = folder.join(GIT_DIR)
     const info = await statOf(vfs, own)
     if (info === null) continue
-    let inner = await inside(path, warned, () => embeddedLocation(vfs, folder))
     let home: PathSpec | null = null
     const embedded = info.type === FileType.DIRECTORY
-    if (embedded || (inner === null && (await astray(vfs, own, path)))) {
+    const lost = gone !== null && !embedded && (await leadsInto(vfs, own, gone))
+    let inner = await inside(path, warned, async () =>
+      lost ? null : embeddedLocation(vfs, folder),
+    )
+    if (embedded || lost || (inner === null && (await astray(vfs, own, path)))) {
       names ??= await recordedNames(vfs, repo, state, warned)
       const name = names.get(path)
       if (name === undefined) throw new GitError(`could not lookup name for submodule '${path}'`)
@@ -454,7 +458,14 @@ async function absorbInto(
           `could not open '${path}/${GIT_DIR}' for writing: ${posixPhrase('EISDIR')}`,
         )
       if (embedded) await refuseEscapes(vfs, own, home)
-      if (!asking) {
+      if (gone !== null) {
+        if (embedded) gone.push(own)
+        else {
+          // Where a history of that name is now, if there is one.
+          const here = repo.location.gitdir.join(`modules/${name}`)
+          inner = { ...repo.location, gitdir: here, commondir: here, worktree: folder }
+        }
+      } else {
         if (embedded) await migrate(vfs, own, home, `${above}${path}`, warned)
         await ensureDir(vfs, home)
         await tie(vfs, folder, home, warned)
@@ -467,13 +478,13 @@ async function absorbInto(
     }
     if (inner === null) continue
     const location = inner
-    const then = home ?? byThen(location.gitdir, repo.location.gitdir, gitdir)
+    const then = home ?? location.gitdir
     await inside(path, warned, async () => {
-      const within = await openRepo(vfs, location)
-      const held = await readIndex(within, vfs)
+      const held = await readIndex({ location }, vfs)
       const below = seenInside(location, held)
-      if (below.length > 0)
-        await absorbInto(vfs, within, held, below, warned, then, asking, `${above}${path}/`)
+      if (below.length === 0) return
+      const within = await openRepo(vfs, location)
+      await absorbInto(vfs, within, held, below, warned, then, gone, `${above}${path}/`)
     })
   }
 }
@@ -518,10 +529,20 @@ async function astray(vfs: Files, gitfile: PathSpec, shown: string): Promise<boo
   return false
 }
 
-/** Where a path is once the folder above it has moved from `old` to `next`. */
-function byThen(path: PathSpec, old: PathSpec, next: PathSpec): PathSpec {
-  const above = `${old.virtual}/`
-  return path.virtual.startsWith(above) ? next.join(path.virtual.slice(above.length)) : path
+/** Whether a `.git` file leads into one of some folders. */
+async function leadsInto(
+  vfs: Files,
+  gitfile: PathSpec,
+  folders: readonly PathSpec[],
+): Promise<boolean> {
+  if (folders.length === 0) return false
+  try {
+    const found = await followGitfile(vfs, gitfile)
+    return folders.some((folder) => found.virtual.startsWith(`${folder.virtual}/`))
+  } catch (err) {
+    if (err instanceof InvalidGitFileError || err instanceof NotARepositoryError) return false
+    throw err
+  }
 }
 
 /**

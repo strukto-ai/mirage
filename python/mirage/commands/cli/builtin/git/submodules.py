@@ -17,7 +17,7 @@ import posixpath
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 
 from dulwich.config import ConfigFile
@@ -326,7 +326,12 @@ async def links(
     gitdir = await follow_gitfile(vfs, pointer, f"{path}/{GIT_DIR}", True)
     found.places.append(("", gitdir))
     inner = RepoLocation(
-        gitdir, gitdir, pointer.parent, location.mount_root, vfs
+        gitdir,
+        gitdir,
+        pointer.parent,
+        location.mount_root,
+        vfs,
+        location.overrides,
     )
     try:
         await _links_inside(vfs, inner, location.worktree.join(landing), found)
@@ -393,7 +398,9 @@ async def _links_inside(
             except (InvalidGitFileError, NotARepositoryError):
                 continue
         found.places.append((f"{above}{path}", gitdir))
-        inner = RepoLocation(gitdir, gitdir, folder, location.mount_root, vfs)
+        inner = replace(
+            location, gitdir=gitdir, commondir=gitdir, worktree=folder
+        )
         await _links_inside(
             vfs, inner, landing.join(path), found, f"{above}{path}/"
         )
@@ -493,10 +500,10 @@ async def absorb(
         # stops git on the way is told once it gets there.
         with suppress(GitError):
             await _absorb_into(
-                vfs, repo, location, state, paths, [], location.gitdir, True
+                vfs, repo, location, state, paths, [], location.gitdir, []
             )
     await _absorb_into(
-        vfs, repo, location, state, paths, warned, location.gitdir, False
+        vfs, repo, location, state, paths, warned, location.gitdir
     )
 
 
@@ -508,7 +515,7 @@ async def _absorb_into(
     paths: Sequence[str],
     warned: list[str],
     gitdir: PathSpec,
-    asking: bool,
+    gone: list[PathSpec] | None = None,
     above: str = "",
 ) -> None:
     """``absorb`` for the submodules of one repository.
@@ -522,7 +529,8 @@ async def _absorb_into(
         warned (list[str]): what the verb says on stderr, added to.
         gitdir (PathSpec): where its git directory is by then, which only
             differs from ``location`` while asking.
-        asking (bool): only ask the rules.
+        gone (list[PathSpec] | None): only ask the rules; the ``.git``
+            folders that have moved by then, added to.
         above (str): the way to this repository from the one the line is
             about, ending in a slash unless it is empty.
     """
@@ -533,11 +541,20 @@ async def _absorb_into(
         info = await stat_of(vfs, own)
         if info is None:
             continue
-        with _inside(path, warned):
-            inner = await embedded_location(vfs, folder)
         home = None
         embedded = info.type is FileType.DIRECTORY
-        if embedded or (inner is None and await _astray(vfs, own, path)):
+        lost = (
+            gone is not None
+            and not embedded
+            and await _leads_into(vfs, own, gone)
+        )
+        with _inside(path, warned):
+            inner = None if lost else await embedded_location(vfs, folder)
+        if (
+            embedded
+            or lost
+            or (inner is None and await _astray(vfs, own, path))
+        ):
             if names is None:
                 names = await _recorded_names(
                     vfs, repo, location, state, warned
@@ -553,7 +570,16 @@ async def _absorb_into(
                 )
             if embedded:
                 await refuse_escapes(vfs, own, home)
-            if not asking:
+            if gone is not None:
+                if embedded:
+                    gone.append(own)
+                else:
+                    # Where a history of that name is now, if there is one.
+                    here = location.gitdir.join(f"modules/{names[path]}")
+                    inner = replace(
+                        location, gitdir=here, commondir=here, worktree=folder
+                    )
+            else:
                 if embedded:
                     await _migrate(vfs, own, home, f"{above}{path}", warned)
                 await ensure_dir(vfs, home)
@@ -575,8 +601,8 @@ async def _absorb_into(
                     held,
                     below,
                     warned,
-                    home or _by_then(inner.gitdir, location.gitdir, gitdir),
-                    asking,
+                    home or inner.gitdir,
+                    gone,
                     f"{above}{path}/",
                 )
 
@@ -623,16 +649,23 @@ async def _astray(vfs: Files, gitfile: PathSpec, shown: str) -> bool:
     return False
 
 
-def _by_then(path: PathSpec, old: PathSpec, new: PathSpec) -> PathSpec:
-    """Where a path is once the folder above it has moved.
+async def _leads_into(
+    vfs: Files, gitfile: PathSpec, folders: Sequence[PathSpec]
+) -> bool:
+    """Whether a ``.git`` file leads into one of some folders.
 
     Args:
-        path (PathSpec): the path now.
-        old (PathSpec): the folder now.
-        new (PathSpec): the folder by then.
+        vfs (Files): the session's files.
+        gitfile (PathSpec): the ``.git`` file.
+        folders (Sequence[PathSpec]): the folders.
     """
-    rest = path.virtual.removeprefix(f"{old.virtual}/")
-    return path if rest == path.virtual else new.join(rest)
+    if not folders:
+        return False
+    try:
+        found = await follow_gitfile(vfs, gitfile)
+    except (InvalidGitFileError, NotARepositoryError):
+        return False
+    return any(found.virtual.startswith(f"{f.virtual}/") for f in folders)
 
 
 @contextmanager

@@ -40,6 +40,8 @@ const PROFILES: Record<string, SessionProfile> = {
   inner: denied('/repo/.git/modules/lib/modules/deep/HEAD'),
   innerConfig: denied('/repo/.git/modules/lib/modules/deep/config'),
   innerPointer: denied('/repo/z/deep/.git'),
+  innermost: denied('/repo/.git/modules/lib/modules/deep/modules/er'),
+  childPointer: denied('/repo/new/in/deep/.git'),
 }
 // A repository in another, which .gitmodules calls lib.
 const NAMED =
@@ -55,6 +57,11 @@ const DEEP = NAMED.replace(
     'printf \'[submodule "deep"]\\n\\tpath = deep\\n\' > in/.gitmodules && ' +
     'git -C in add . 2> /dev/null && ',
 )
+// The history of that one is with the history around it, by another name.
+const RENAMED =
+  'mkdir in/.git/modules && mv in/deep/.git in/.git/modules/old && ' +
+  "echo 'gitdir: ../.git/modules/old' > in/deep/.git && " +
+  'git config -f in/.git/modules/old/config core.worktree ../../../deep'
 // Another beside it.
 const TWO =
   'git init -q -b main two && echo t > two/t && git -C two add t && ' +
@@ -203,6 +210,65 @@ describe('a submodule under rm and mv', () => {
     ])
     expect(await shell.state()).toEqual(before)
   })
+
+  it.each([
+    // A link that only holds until the history around it has moved.
+    [RENAMED, 'innerConfig', 'lib/modules/deep/config'],
+    [
+      `${RENAMED.replaceAll('old', 'deep')} && rm in/.git/modules/deep/config`,
+      'innerConfig',
+      'lib/modules/deep/config',
+    ],
+    // A link that leads nowhere, to a history that holds another.
+    [
+      'git init -q -b main in/deep/er && echo e > in/deep/er/e && ' +
+        'git -C in/deep/er add e && git -C in/deep/er commit -qm e && ' +
+        'printf \'[submodule "er"]\\n\\tpath = er\\n\' > in/deep/.gitmodules && ' +
+        `git -C in/deep add . 2> /dev/null && ${RENAMED.replaceAll('old', 'deep')} && ` +
+        "echo 'gitdir: ../nowhere' > in/deep/.git",
+      'innermost',
+      'lib/modules/deep/modules/er/config',
+    ],
+  ])(
+    'is refused as early by a rule on a place linked by name: %s, %s',
+    async (given, session, refused) => {
+      const shell = new Shell()
+      await shell.made(DEEP, given)
+      const before = await shell.state()
+      expect(await shell.run('git rm -f in', session)).toEqual([
+        1,
+        '',
+        `git rm: /repo/.git/modules/${refused}: Permission denied\n`,
+      ])
+      expect(await shell.state()).toEqual(before)
+    },
+  )
+
+  it.each([
+    [NAMED, 'true', 'config', '.git/modules/lib/config'],
+    [
+      DEEP,
+      'rm box/in/deep/.git && git config -f .git/modules/lib/config submodule.deep.active true',
+      'childPointer',
+      'new/in/deep/.git',
+    ],
+  ])(
+    'keeps a folder where a link in it may not be written: %s, %s, %s',
+    async (made, then, session, refused) => {
+      const shell = new Shell()
+      await shell.made(made, 'echo k > in/kept && mkdir box')
+      // Refused for the new file, once its history is in .git/modules.
+      expect((await shell.run('git rm in'))[0]).toBe(1)
+      await shell.made('git mv in box && git commit -qm two', then)
+      const before = await shell.state()
+      expect(await shell.run('git mv box new', session)).toEqual([
+        1,
+        '',
+        `git mv: /repo/${refused}: Permission denied\n`,
+      ])
+      expect(await shell.state()).toEqual(before)
+    },
+  )
 
   it.each([
     ['config', '.git/modules/lib/config'],

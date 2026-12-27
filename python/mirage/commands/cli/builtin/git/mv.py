@@ -559,19 +559,16 @@ async def admit(
         moves (Sequence[Move]): the moves planned.
     """
     for move in moves:
-        if move.parent is not None and not move.absent:
-            continue
-        for name in (move.source, move.destination):
-            check_rules(location, name)
-            if not visible_path(location, name):
-                raise eacces(location.worktree.join(name))
-        if move.folder or move.submodule:
-            await refuse_escapes(
-                vfs,
-                location.worktree.join(move.source),
-                location.worktree.join(move.destination),
-            )
         landing = location.worktree.join(move.destination)
+        if move.parent is None or move.absent:
+            for name in (move.source, move.destination):
+                check_rules(location, name)
+                if not visible_path(location, name):
+                    raise eacces(location.worktree.join(name))
+            if move.folder or move.submodule:
+                await refuse_escapes(
+                    vfs, location.worktree.join(move.source), landing
+                )
         for below, gitdir in move.links.places:
             # Both are written once the folder has moved.
             check_place(landing.join(posixpath.join(below, GIT_DIR)))

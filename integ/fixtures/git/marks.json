@@ -288,7 +288,11 @@
       "git config -f .git/modules/lib/config submodule.deep.active maybe; git mv in z; git ls-files && cat z/.git",
       "git init -q -b main other && echo 'gitdir: ../../other/.git' > in/deep/.git && git mv in z && cat z/deep/.git; git config -f other/.git/config core.worktree",
       "echo 'bad ]' >> in/.gitmodules; git mv in z; cat z/.git; git ls-files",
-      "rm in/deep/.git && git init -q in/deep && git mv in z; ls -A z/deep; git ls-files"
+      "rm in/deep/.git && git init -q in/deep && git mv in z; ls -A z/deep; git ls-files",
+      "rm in/deep/.git; git -c submodule.deep.active=false mv in z; ls -A z/deep; git -c submodule.active=no -c submodule.deep.active mv z y; cat y/deep/.git",
+      "rm in/deep/.git; git -c submodule.deep.active=maybe mv in z; ls -A z/deep; git ls-files",
+      "rm -r .git/modules/lib/modules in/deep; git mv in z && cat z/deep/.git; git config -f .git/modules/lib/modules/deep/config core.worktree",
+      "git init -q other && echo d > other/d && git -C other add d && git -C other commit -qm d && mkdir -p other/.git/info && echo new > other/.git/info/exclude && rm -r .git/modules/lib/modules/deep && mv other/.git .git/modules/lib/modules/deep && echo 'gitdir: ../nowhere' > in/deep/.git && echo x > in/deep/new && git rm in; ls"
     ]
   },
   {
@@ -328,7 +332,8 @@
     "since": "2.56",
     "given": "export GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' && git init -q in && git init -q in/deep && echo d > in/deep/d && git -C in/deep add d && git -C in/deep commit -qm d && printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && git -C in add . 2>/dev/null && git -C in commit -qm s && git -C in submodule -q absorbgitdirs 2>/dev/null && git -C in config submodule.deep.active true && printf '[submodule \"lib\"]\\n\\tpath = in\\n' > .gitmodules && git add . 2>/dev/null && git commit -qm three",
     "lines": [
-      "rm -r -f in/.git/modules; git rm in; cat in/deep/.git; git -C in/deep log"
+      "rm -r -f in/.git/modules; git rm in; cat in/deep/.git; git -C in/deep log",
+      "mv in/.git/modules/deep in/.git/modules/old; echo 'gitdir: ../.git/modules/old' > in/deep/.git; git config -f in/.git/modules/old/config core.worktree ../../../deep; git rm in; cat in/deep/.git; git config -f .git/modules/lib/modules/deep/config core.worktree"
     ]
   }
 ]

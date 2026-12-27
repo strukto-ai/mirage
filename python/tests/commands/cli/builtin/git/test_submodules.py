@@ -51,6 +51,8 @@ PROFILES = {
             ("inner", "/repo/.git/modules/lib/modules/deep/HEAD"),
             ("inner_config", "/repo/.git/modules/lib/modules/deep/config"),
             ("inner_pointer", "/repo/z/deep/.git"),
+            ("innermost", "/repo/.git/modules/lib/modules/deep/modules/er"),
+            ("child_pointer", "/repo/new/in/deep/.git"),
         )
     },
 }
@@ -70,6 +72,12 @@ DEEP = NAMED.replace(
     "git -C in/deep add d && git -C in/deep commit -qm d && "
     "printf '[submodule \"deep\"]\\n\\tpath = deep\\n' > in/.gitmodules && "
     "git -C in add . 2> /dev/null && ",
+)
+# The history of that one is with the history around it, by another name.
+RENAMED = (
+    "mkdir in/.git/modules && mv in/deep/.git in/.git/modules/old && "
+    "echo 'gitdir: ../.git/modules/old' > in/deep/.git && "
+    "git config -f in/.git/modules/old/config core.worktree ../../../deep"
 )
 # Another beside it.
 TWO = (
@@ -243,6 +251,76 @@ async def test_a_rule_refuses_before_a_history_moves(
         1,
         "",
         f"git rm: /repo/{refused}: Permission denied\n",
+    )
+    assert await shell.state() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("given", "session", "refused"),
+    [
+        # A link that only holds until the history around it has moved.
+        (RENAMED, "inner_config", "lib/modules/deep/config"),
+        (
+            RENAMED.replace("old", "deep")
+            + " && rm in/.git/modules/deep/config",
+            "inner_config",
+            "lib/modules/deep/config",
+        ),
+        # A link that leads nowhere, to a history that holds another.
+        (
+            "git init -q -b main in/deep/er && echo e > in/deep/er/e && "
+            "git -C in/deep/er add e && git -C in/deep/er commit -qm e && "
+            "printf '[submodule \"er\"]\\n\\tpath = er\\n' > "
+            "in/deep/.gitmodules && git -C in/deep add . 2> /dev/null && "
+            + RENAMED.replace("old", "deep")
+            + " && echo 'gitdir: ../nowhere' > in/deep/.git",
+            "innermost",
+            "lib/modules/deep/modules/er/config",
+        ),
+    ],
+)
+async def test_a_rule_on_a_place_linked_by_name_refuses_as_early(
+    given: str, session: str, refused: str
+):
+    shell = Shell()
+    await shell.made(DEEP, given)
+    before = await shell.state()
+    assert await shell("git rm -f in", session) == (
+        1,
+        "",
+        f"git rm: /repo/.git/modules/{refused}: Permission denied\n",
+    )
+    assert await shell.state() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("made", "then", "session", "refused"),
+    [
+        (NAMED, "true", "config", ".git/modules/lib/config"),
+        (
+            DEEP,
+            "rm box/in/deep/.git && git config -f .git/modules/lib/config "
+            "submodule.deep.active true",
+            "child_pointer",
+            "new/in/deep/.git",
+        ),
+    ],
+)
+async def test_a_folder_stays_where_a_link_in_it_may_not_be_written(
+    made: str, then: str, session: str, refused: str
+):
+    shell = Shell()
+    await shell.made(made, "echo k > in/kept && mkdir box")
+    # Refused for the new file, once its history is in .git/modules.
+    assert (await shell("git rm in"))[0] == 1
+    await shell.made("git mv in box && git commit -qm two", then)
+    before = await shell.state()
+    assert await shell("git mv box new", session) == (
+        1,
+        "",
+        f"git mv: /repo/{refused}: Permission denied\n",
     )
     assert await shell.state() == before
 
