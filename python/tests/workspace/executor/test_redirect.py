@@ -2126,11 +2126,6 @@ CLOSED = ": write error: Bad file descriptor\n"
         ("{ trap 'echo bye' EXIT; echo hi; } >f", "1 0", FULL * 2),
         ("{ set -e; trap 'echo bye; exit 6' EXIT; } >f", "1 0", FULL),
         ("{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", "1 0", FULL),
-        (
-            "{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f",
-            "1 0",
-            FULL * 2,
-        ),
         ("{ trap 'echo bye; set -e; exit 6' EXIT; } >f", "6 0", FULL),
         ("{ set -e; trap '! echo bye; exit 6' EXIT; } >f", "6 0", FULL),
         (
@@ -2234,3 +2229,50 @@ def test_a_job_that_dies_telling_of_a_failed_write_ends_by_the_signal():
         f"{{ {job} >&- & sleep 2; jobs >o; }} 2>&1 | true; cat o"
     )
     assert stdout == f"[1]+  Broken pipe             {job} 1>&-\n"
+
+
+class _Filling(RAMVFS):
+    """Takes eight bytes in a file and refuses the rest, as a disk that is
+    filling up."""
+
+    async def write(self, path, data, *, atomic=False):
+        body = await materialize(data)
+        await super().write(path, body[:8], atomic=atomic)
+        if len(body) > 8:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    async def append(self, path, data):
+        body = await materialize(data)
+        await super().append(path, body[:8])
+        if len(body) > 8:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.parametrize("operator", [">f", ">>f"])
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ("trap 'echo a; set +e; echo too much; exit 6' EXIT", "6 0"),
+        ("trap 'echo too much; set +e; echo a; exit 6' EXIT", "1 0"),
+        (
+            "trap 'false; echo cleaned >&2; exit 6' EXIT; "
+            "echo a; set +e; echo too much",
+            "cleaned\n6 0",
+        ),
+        (
+            "trap 'false; echo cleaned >&2; exit 6' EXIT; "
+            "echo too much & wait; set +e",
+            "cleaned\n6 0",
+        ),
+    ],
+)
+def test_set_e_acts_on_the_writes_the_store_did_not_take(body, said, operator):
+    # One commit takes both writes, and the store stops inside the second or
+    # the first; a job's write ends no shell but its own. Pinned on bash 5.2,
+    # `ulimit -f` for the disk.
+    [(stdout, _, _)] = shell_lines(
+        f"{{ set -e; {body}; }} 2>&1 {operator} | cat; "
+        'echo "${PIPESTATUS[*]}"',
+        store=_Filling,
+    )
+    assert stdout == f"bash: line 1: f: No space left on device\n{said}\n"

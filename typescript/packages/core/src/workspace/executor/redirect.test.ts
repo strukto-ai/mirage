@@ -2224,7 +2224,6 @@ it.each<[string, string, string]>([
   ["{ trap 'echo bye' EXIT; echo hi; } >f", '1 0', FULL + FULL],
   ["{ set -e; trap 'echo bye; exit 6' EXIT; } >f", '1 0', FULL],
   ["{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", '1 0', FULL],
-  ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f", '1 0', FULL + FULL],
   ["{ trap 'echo bye; set -e; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ set -e; trap '! echo bye; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ set -e; trap 'echo a; stat f >/dev/null; set +e; echo bye; exit 6' EXIT; } >f", '6 0', FULL],
@@ -2291,4 +2290,49 @@ it('a job that dies telling of a failed write ends by the signal', async () => {
     shellLines(() => new RAMVFS(), line),
   )
   expect(outcome[0]?.[0]).toBe(`[1]+  Broken pipe             ${job} 1>&-\n`)
+})
+
+/** Takes eight bytes in a file and refuses the rest, as a disk that is filling up. */
+class Filling extends RAMVFS {
+  override async write(
+    path: PathSpec,
+    data: ByteSource,
+    signal?: AbortSignal,
+    handed?: Handed,
+    atomic = false,
+  ): Promise<void> {
+    const body = await materialize(data)
+    await super.write(path, body.slice(0, 8), signal, handed, atomic)
+    this.refuse(body)
+  }
+
+  override async append(path: PathSpec, data: ByteSource): Promise<void> {
+    const body = await materialize(data)
+    await super.append(path, body.slice(0, 8))
+    this.refuse(body)
+  }
+
+  private refuse(body: Uint8Array): void {
+    if (body.byteLength > 8)
+      throw Object.assign(new Error('No space left on device'), { code: 'ENOSPC' })
+  }
+}
+
+// One commit takes both writes, and the store stops inside the second or the
+// first; a job's write ends no shell but its own. Pinned on bash 5.2, `ulimit
+// -f` for the disk.
+describe.each(['>f', '>>f'])('set -e and the writes the store did not take (%s)', (operator) => {
+  it.each<[string, string]>([
+    ["trap 'echo a; set +e; echo too much; exit 6' EXIT", '6 0'],
+    ["trap 'echo too much; set +e; echo a; exit 6' EXIT", '1 0'],
+    ["trap 'false; echo cleaned >&2; exit 6' EXIT; echo a; set +e; echo too much", 'cleaned\n6 0'],
+    ["trap 'false; echo cleaned >&2; exit 6' EXIT; echo too much & wait; set +e", 'cleaned\n6 0'],
+  ])('%s', async (body, said) => {
+    const line = `{ set -e; ${body}; } 2>&1 ${operator} | cat; echo "\${PIPESTATUS[*]}"`
+    const { outcome } = await simulate(
+      1,
+      shellLines(() => new Filling(), line),
+    )
+    expect(outcome[0]?.[0]).toBe(`bash: line 1: f: No space left on device\n${said}\n`)
+  })
 })

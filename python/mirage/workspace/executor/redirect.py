@@ -1881,9 +1881,6 @@ async def _run_redirects(
                 session.fatal_signal = SIGPIPE
                 session.status_before_signal = 1
         writers.failure, writers.ended_shell = None, False
-        if ended:
-            # A `set +e` that came after it never ran, for the EXIT action.
-            session.shell_options["errexit"] = True
         return ended
 
     async def exit_action(status: int) -> int:

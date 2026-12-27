@@ -1466,8 +1466,6 @@ async function runRedirects(
     }
     writers.failure = null
     writers.endedShell = false
-    // A `set +e` that came after it never ran, for the EXIT action.
-    if (ended) session.shellOptions.errexit = true
     return ended
   }
   const exitAction = async (status: number): Promise<number> => {
