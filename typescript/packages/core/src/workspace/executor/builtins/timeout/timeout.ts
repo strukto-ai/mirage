@@ -413,7 +413,6 @@ export async function handleTimeout(
 
   const nested = shellProgram(name, session, registry, links)
   const sink = new PipeConsole(
-    false,
     CAPACITY,
     null,
     statement,

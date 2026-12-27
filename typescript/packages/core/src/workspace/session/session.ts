@@ -553,6 +553,10 @@ export class SessionState {
   scriptName: string | null
   exitTrap: string | null = null
   exitTrapInherited = false
+  // Whether the shell leaves without its EXIT action unless a signal ends it
+  // (`runsExitAction`). A child shell of it starts afresh. Mirrors Python's
+  // `skips_exit_trap`.
+  skipsExitTrap = false
   // The shell reads its commands from a file or its input (`bash script`,
   // `bash < file`), not a `-c` string: an `exit` among the reader's own
   // statements runs the EXIT action where it stands, its redirections still

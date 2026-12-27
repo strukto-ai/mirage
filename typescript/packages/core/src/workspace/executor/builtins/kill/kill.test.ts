@@ -25,7 +25,7 @@ import type { RecordFields } from '../../../record/types.ts'
 import { SessionState } from '../../../session/session.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { handleKill } from './kill.ts'
-import { pendingRun } from '../../../../../tests/workspace/fixtures/job_runners.ts'
+import { pendingRun, quiet } from '../../../../../tests/workspace/fixtures/job_runners.ts'
 
 function decode(b: Uint8Array): string {
   return new TextDecoder().decode(b)
@@ -65,6 +65,32 @@ describe('handleKill', () => {
   ] as const)('refuses %j in bash words', async (args, code, stderr) => {
     const [, io] = await handleKill(new JobTable(), ['kill', ...args])
     expect([io.exitCode, decode(io.stderr as Uint8Array)]).toEqual([code, stderr])
+  })
+
+  // bash takes any signal for a job it still lists, one that has ended too;
+  // its pid names no process by then.
+  it('answers for a job still listed', async () => {
+    const table = new JobTable()
+    const abort = new AbortController()
+    const job = await table.submit({ command: 'job', run: pendingRun(abort), abort, cwd: '/' })
+    const ended = await table.submit({
+      command: 'ended',
+      run: quiet,
+      abort: new AbortController(),
+      cwd: '/',
+    })
+    await table.wait(ended.id)
+    for (const args of [['%1'], ['%1'], ['-0', '%1'], ['%2'], ['-9', '%2']]) {
+      const [, io] = await handleKill(table, ['kill', ...args])
+      expect([args, io.exitCode, io.stderr]).toEqual([args, 0, null])
+    }
+    expect(table.get(job.id)?.signal).toBe(15)
+    const pid = String(ended.pid)
+    const [, io] = await handleKill(table, ['kill', pid])
+    expect([io.exitCode, decode(io.stderr as Uint8Array)]).toEqual([
+      1,
+      `bash: kill: (${pid}) - No such process\n`,
+    ])
   })
 
   // A kill the shell runs after it took a signal to run its EXIT action leaves

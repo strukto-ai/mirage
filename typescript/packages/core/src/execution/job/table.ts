@@ -397,6 +397,7 @@ export class JobTable {
    * another daemon holds the workspace's lease (`claim`).
    */
   async submit(init: {
+    // How `jobs` names the job.
     command: string
     run: JobRunner
     abort: AbortController
@@ -406,8 +407,10 @@ export class JobTable {
     limit?: number | null
     // The job is one simple command (`JobHandle.simple`).
     simple?: boolean
-    // How its process shows that program; absent for the command line.
+    // How its process shows it; absent for `command`.
     program?: string | null
+    // The text of each stage of a pipeline (`JobHandle.stages`).
+    stages?: readonly string[]
     // What the wrappers around the job changed for its process.
     traits?: ProcessTraits
     // What its shell ignores, which the job and its program ignore too.
@@ -415,8 +418,9 @@ export class JobTable {
     // Runs as the job's process ends, whether or not its runner began.
     ended?: () => Promise<void>
   }): Promise<JobHandle> {
-    await this.claim()
     const sessionId = init.sessionId ?? ''
+    const callers = this.inherited(sessionId).map((job) => job.id)
+    await this.claim()
     const name = `job_${crypto.randomUUID().replaceAll('-', '')}`
     const createdAt = this.clock.now()
     let job: JobHandle | null = null
@@ -468,6 +472,7 @@ export class JobTable {
     try {
       jobId = await this.allocate(
         sessionId,
+        callers,
         listEntry(
           {
             id: new JobId(this.processes.workspaceId, name),
@@ -503,6 +508,7 @@ export class JobTable {
         sessionId,
         console: jobConsole,
         simple: init.simple ?? false,
+        stages: init.stages ?? [],
         createdAt,
         owner: this.daemon,
         consoleName: name,
@@ -515,7 +521,7 @@ export class JobTable {
     } catch (error) {
       process.terminate()
       ready()
-      await this.remove(sessionId, new Set([name]), true)
+      await this.remove(sessionId, new Set([name]))
       throw error
     }
     job.process = process
@@ -549,8 +555,8 @@ export class JobTable {
    * Insert a finished job restored from a snapshot into its session. Its
    * output moves onto a console in the store, so every workspace on it
    * reads the job the way it reads one that ran there. It keeps its number
-   * unless another workspace's job holds it, and then takes the next free
-   * one rather than hide that job.
+   * unless another workspace's job holds it, and then takes one past the
+   * highest rather than hide that job.
    */
   async load(job: JobHandle): Promise<void> {
     const name = `job_${crypto.randomUUID().replaceAll('-', '')}`
@@ -726,11 +732,12 @@ export class JobTable {
 
   /**
    * Drop a job from its session's list without stopping it (`disown`):
-   * the job keeps running, `jobs` no longer lists it and `wait` no
-   * longer knows it. It stays on a side list so `killAll` at teardown
-   * reaches its task.
+   * the job keeps running and `jobs` no longer lists it. With `forget`
+   * `wait` no longer knows its pid either, rather than answer 0 for one
+   * still running and an ended one's status. It stays on a side list so
+   * `killAll` at teardown reaches its task.
    */
-  async disown(jobId: number, sessionId = ''): Promise<boolean> {
+  async disown(jobId: number, sessionId = '', forget = false): Promise<boolean> {
     const jobs = this.jobs.get(sessionId)
     const job = jobs?.get(jobId)
     if (jobs === undefined || job === undefined) return false
@@ -738,8 +745,8 @@ export class JobTable {
     jobs.delete(jobId)
     const running = job.state === 'running'
     if (job.process !== null && running) this.disowned.push(job)
-    this.keepStatuses(sessionId, [job], 0)
-    await this.remove(sessionId, new Set([job.consoleName]), false, running)
+    if (!forget) this.keepStatuses(sessionId, [job], 0)
+    await this.remove(sessionId, new Set([job.consoleName]), running)
     return true
   }
 
@@ -1040,9 +1047,9 @@ export class JobTable {
   }
 
   /**
-   * Drop how the jobs that left the list ended, as a bare `wait` does, which
-   * leaves bash nothing to answer for their pids. Mirrors Python's
-   * `forget_statuses`.
+   * Drop how the jobs that left the list ended, as a bare `wait` and
+   * `disown -a` do, which leaves bash nothing to answer for their pids.
+   * Mirrors Python's `forget_statuses`.
    */
   forgetStatuses(sessionId = ''): void {
     this.statuses.delete(sessionId)
@@ -1072,7 +1079,9 @@ export class JobTable {
       const ids = new Set(jobs.map((job) => job.id))
       return marks.every((mark) => mark === null || ids.has(mark)) ? marks : runningMarks(jobs)
     }
-    const newest = [...(this.jobs.get(sessionId)?.keys() ?? [])].sort((a, b) => b - a)
+    const newest = this.listing(sessionId)
+      .map((job) => job.id)
+      .sort((a, b) => b - a)
     return [newest[0] ?? null, newest[1] ?? null]
   }
 
@@ -1084,8 +1093,10 @@ export class JobTable {
   private jobsLeaving(sessionId: string, ids: ReadonlySet<number>): void {
     const [current, previous] = this.jobMarks(sessionId)
     if (!(current !== null && ids.has(current)) && !(previous !== null && ids.has(previous))) return
-    const left = [...(this.jobs.get(sessionId)?.values() ?? [])].filter((job) => !ids.has(job.id))
-    this.marks.set(sessionId, runningMarks(left))
+    this.marks.set(
+      sessionId,
+      runningMarks(this.listing(sessionId).filter((job) => !ids.has(job.id))),
+    )
   }
 
   /**
@@ -1315,7 +1326,7 @@ export class JobTable {
             return
           jobs[job.id.toString()] = kept
         }
-        if (await this.write(job.sessionId, fields, jobs, Number(fields.next ?? 1), held)) return
+        if (await this.write(job.sessionId, fields, jobs, held)) return
       }
       logger.debug?.(`job ending kept conflicting: ${String(job.id)}`)
     } catch (err) {
@@ -1375,38 +1386,37 @@ export class JobTable {
   }
 
   /**
-   * Add a job to a session's list under the next number. Numbering
-   * restarts at 1 once the list is empty, as GNU bash restarts it; without
-   * that, stopping after a targeted `wait` would leave a later `wait %1`
-   * pointing at nothing.
+   * Add a job to a session's list under the number past the highest one
+   * listed, a `$( )`'s caller's included (`callers`, as the job was
+   * submitted), as bash numbers it.
    */
-  private async allocate(sessionId: string, entry: ListEntry): Promise<number> {
+  private async allocate(
+    sessionId: string,
+    callers: readonly number[],
+    entry: ListEntry,
+  ): Promise<number> {
     for (let attempt = 0; attempt < LIST_MAX_RETRIES; attempt++) {
       const fields = await this.store.load(sessionId)
       const jobs = { ...((fields?.jobs ?? {}) as Record<string, ListEntry>) }
-      const jobId = Object.keys(jobs).length > 0 ? Number(fields?.next ?? 1) : 1
+      const jobId = Math.max(0, ...callers, ...Object.keys(jobs).map(Number)) + 1
       jobs[jobId.toString()] = entry
-      if (await this.write(sessionId, fields, jobs, jobId + 1)) return jobId
+      if (await this.write(sessionId, fields, jobs)) return jobId
     }
     throw new Error(`job list of session ${sessionId} kept conflicting with another writer`)
   }
 
   /**
-   * Add a job to a session's list under its own number, or under the next
-   * free one should another job hold it, and return the number it took.
+   * Add a job to a session's list under its own number, or past the highest
+   * one should another job hold it, and return the number it took.
    */
   private async insert(sessionId: string, jobId: number, entry: ListEntry): Promise<number> {
     for (let attempt = 0; attempt < LIST_MAX_RETRIES; attempt++) {
       const fields = await this.store.load(sessionId)
       const jobs = { ...((fields?.jobs ?? {}) as Record<string, ListEntry>) }
-      const following = Number(fields?.next ?? 1)
       let taken = jobId
-      if (taken.toString() in jobs) {
-        taken = following
-        while (taken.toString() in jobs) taken += 1
-      }
+      if (taken.toString() in jobs) taken = Math.max(...Object.keys(jobs).map(Number)) + 1
       jobs[taken.toString()] = entry
-      if (await this.write(sessionId, fields, jobs, Math.max(following, taken + 1))) return taken
+      if (await this.write(sessionId, fields, jobs)) return taken
     }
     throw new Error(`job list of session ${sessionId} kept conflicting with another writer`)
   }
@@ -1414,17 +1424,11 @@ export class JobTable {
   /**
    * Drop jobs from a session's list, named by their consoles, never by
    * number: another workspace may have reaped one and a new job taken its
-   * number. With `giveBack` the jobs never started, so the last number
-   * handed out is free again, as no job took it. With `disowned` the jobs
-   * still run, disowned: their entries move to the list's disowned ones,
-   * by console, where the session's close still reaches them.
+   * number. With `disowned` the jobs still run, disowned: their entries move
+   * to the list's disowned ones, by console, where the session's close still
+   * reaches them.
    */
-  private async remove(
-    sessionId: string,
-    names: Set<string>,
-    giveBack = false,
-    disowned = false,
-  ): Promise<void> {
+  private async remove(sessionId: string, names: Set<string>, disowned = false): Promise<void> {
     for (let attempt = 0; attempt < LIST_MAX_RETRIES; attempt++) {
       const fields = await this.store.load(sessionId)
       if (fields === null) return
@@ -1438,13 +1442,11 @@ export class JobTable {
       const jobs = Object.fromEntries(
         Object.entries(stored).filter(([key]) => !dropped.has(Number(key))),
       )
-      let following = Number(fields.next ?? 1)
-      if (giveBack && dropped.has(following - 1)) following -= 1
       const held = { ...((fields.disowned ?? {}) as Record<string, ListEntry>) }
       if (disowned)
         for (const [key, entry] of Object.entries(stored))
           if (dropped.has(Number(key)) && entry.state === 'running') held[entry.console] = entry
-      if (await this.write(sessionId, fields, jobs, following, held)) return
+      if (await this.write(sessionId, fields, jobs, held)) return
     }
     throw new Error(`job list of session ${sessionId} kept conflicting with another writer`)
   }
@@ -1461,14 +1463,13 @@ export class JobTable {
     sessionId: string,
     fields: RecordFields | null,
     jobs: Record<string, ListEntry>,
-    following: number,
     disowned: Record<string, ListEntry> | null = null,
   ): Promise<boolean> {
     const expected = generationOf(fields)
     const held = disowned ?? ((fields?.disowned ?? {}) as Record<string, ListEntry>)
     const generation =
       fields !== null ? expected + 1 : 1 + Math.floor(Math.random() * 2 ** GENERATION_BITS)
-    const record: RecordFields = { next: following, jobs, generation }
+    const record: RecordFields = { jobs, generation }
     if (Object.keys(held).length > 0) record.disowned = held
     return this.store.casSet(sessionId, record, expected)
   }

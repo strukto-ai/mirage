@@ -783,11 +783,46 @@ it('a refused job gives its number back', async () => {
     expect(table.listJobs()).toEqual([job])
     const stored = await store.load('')
     expect(Object.keys(stored?.jobs ?? {})).toEqual(['1'])
-    expect(stored?.next).toBe(2)
+    const abort = new AbortController()
+    const after = await table.submit({ command: 'after', run: pending(abort), abort, cwd: '/' })
+    expect(after.id).toBe(2)
   } finally {
     await table.killAll()
     await table.processes.drain()
   }
+})
+
+it('a job takes the number past the highest listed', async () => {
+  const table = new JobTable()
+  const start = async (): Promise<number> => {
+    const abort = new AbortController()
+    return (await table.submit({ command: 'job', run: pending(abort), abort, cwd: '/' })).id
+  }
+  expect([await start(), await start(), await start()]).toEqual([1, 2, 3])
+  for (const [left, following] of [
+    [3, 3],
+    [1, 4],
+    [4, 4],
+  ] as const) {
+    expect(await table.disown(left)).toBe(true)
+    expect(await start()).toBe(following)
+  }
+  await table.killAll()
+})
+
+it("a job is numbered by its caller's list as it is submitted", async () => {
+  const start = (table: JobTable, command: string): Promise<JobHandle> => {
+    const abort = new AbortController()
+    return table.submit({ command, run: pending(abort), abort, cwd: '/' })
+  }
+  const caller = new JobTable()
+  const outer = await start(caller, 'outer')
+  const table = caller.child(caller)
+  const submitted = start(table, 'inner')
+  expect(await caller.disown(outer.id)).toBe(true)
+  expect((await submitted).id).toBe(2)
+  await table.killAll()
+  await caller.killAll()
 })
 
 it('a console failure never enters the job runner', async () => {
@@ -814,22 +849,23 @@ it('a console failure never enters the job runner', async () => {
 })
 
 it("a substitution lists its caller's jobs before its own", async () => {
+  const start = (table: JobTable, command: string): Promise<JobHandle> => {
+    const abort = new AbortController()
+    return table.submit({ command, run: pending(abort), abort, cwd: '/' })
+  }
   const caller = new JobTable()
-  const outer = await caller.submit({
-    command: 'outer',
-    run: quiet,
-    abort: new AbortController(),
-    cwd: '/',
-  })
+  const outer = await start(caller, 'outer')
   const innerTable = new JobTable(null, caller.processes, caller)
-  const inner = await innerTable.submit({
-    command: 'inner',
-    run: quiet,
-    abort: new AbortController(),
-    cwd: '/',
-  })
+  const inner = await start(innerTable, 'inner')
   expect(innerTable.listing()).toEqual([outer, inner])
   expect(innerTable.listJobs()).toEqual([inner])
+  expect(innerTable.jobMarks()).toEqual([inner.id, outer.id])
+  const nestedTable = innerTable.child(innerTable)
+  const ownTable = caller.child()
+  const nested = await start(nestedTable, 'nested')
+  const own = await start(ownTable, 'own')
+  expect([outer, inner, nested, own].map((job) => job.id)).toEqual([1, 2, 3, 1])
+  for (const table of [caller, innerTable, nestedTable, ownTable]) await table.killAll()
 })
 
 it('a substitution forgets the jobs that ended before it', async () => {
@@ -871,6 +907,7 @@ it('a substitution lists a job numbered as one it forgets', async () => {
   })
   await caller.wait(ended.id)
   const outer = caller.child(caller)
+  outer.forgetEnded('', null)
   const abort = new AbortController()
   const running = await outer.submit({ command: 'running', run: pending(abort), abort, cwd: '/' })
   expect(running.id).toBe(ended.id)

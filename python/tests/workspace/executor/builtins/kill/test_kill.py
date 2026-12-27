@@ -29,9 +29,7 @@ from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.kill.kill import handle_kill
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.session.session import SessionState
-from tests.fixtures.job_runners import (
-    submit_pending,
-)
+from tests.fixtures.job_runners import submit_pending, submit_settled
 
 
 def _workspace() -> Workspace:
@@ -111,6 +109,25 @@ async def test_kill_marks_a_known_job_killed():
     _, io, _ = await handle_kill(table, ["kill", str(job.pid)])
     assert io.exit_code == 0
     assert table.get(job.id).signal is not None
+
+
+# bash takes any signal for a job it still lists, one that has ended too; its
+# pid names no process by then.
+@pytest.mark.asyncio
+async def test_kill_answers_for_a_job_still_listed():
+    table = JobTable()
+    job = await submit_pending(table)
+    ended = await submit_settled(table)
+    await table.wait(ended.id)
+    for args in (["%1"], ["%1"], ["-0", "%1"], ["%2"], ["-9", "%2"]):
+        _, io, _ = await handle_kill(table, ["kill", *args])
+        assert (args, io.exit_code, io.stderr) == (args, 0, None)
+    assert table.get(job.id).signal == 15
+    _, io, _ = await handle_kill(table, ["kill", str(ended.pid)])
+    assert (io.exit_code, io.stderr) == (
+        1,
+        f"bash: kill: ({ended.pid}) - No such process\n".encode(),
+    )
 
 
 # bash starts a job ignoring INT and QUIT, so kill -INT or -QUIT reaches

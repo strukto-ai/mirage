@@ -32,7 +32,7 @@ import type { LineId, ProcessId } from './types.ts'
  * stop a process (`requestStop`), but it runs no line there while the
  * lease holds. Forwarding a line to the holder comes later.
  *
- * A session's list is one record, `{"next": n, "jobs": {id: job}}`,
+ * A session's list is one record, `{"jobs": {id: job}}`,
  * written under a generation CAS the way the session table is, so two
  * daemons that number a job on one session at once never hand out the
  * same number. A job's console is a stream the record names; any daemon

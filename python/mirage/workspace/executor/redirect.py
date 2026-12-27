@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from enum import Enum, auto
 from functools import partial
+from typing import Any
 
 from mirage.commands.builtin.utils.paths import followed_target
 from mirage.context import reset_caller, set_redirect_paths
@@ -86,7 +87,7 @@ from mirage.shell.descriptors import (
     redirect_operations,
     unsupported_descriptor,
 )
-from mirage.shell.errors import ExitSignal
+from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.helpers import get_text, literal_word
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
@@ -128,8 +129,11 @@ from mirage.workspace.executor.create import (
 )
 from mirage.workspace.executor.statement import (
     answer_closed,
+    fd0_binding,
+    statement_stdin,
     write_error_line,
 )
+from mirage.workspace.executor.traps import run_exit_trap
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
@@ -698,6 +702,7 @@ async def handle_redirect(
     forked: bool = False,
     follow: Callable[[str], str] | None = None,
     gate: RedirectGuard | None = None,
+    execute_fn: Callable[..., Any] | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Apply ordered descriptor bindings for one command and restore them.
 
@@ -739,6 +744,8 @@ async def handle_redirect(
             statement no command owns, by the target alone. It does not
             judge the statement's input, so the input is not classified
             for it as it is for ``guard``.
+        execute_fn (Callable | None): runs the EXIT action of a shell
+            that ends with the command, which its redirects still hold.
     """
     owned: list[SharedInput] = []
     try:
@@ -760,6 +767,7 @@ async def handle_redirect(
             forked,
             follow,
             gate,
+            execute_fn,
         )
     finally:
         await context.session.release_inputs(owned)
@@ -1618,6 +1626,7 @@ async def _run_redirects(
     forked: bool = False,
     follow: Callable[[str], str] | None = None,
     gate: RedirectGuard | None = None,
+    execute_fn: Callable[..., Any] | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     session = context.session
     bad_fd = unsupported_descriptor(redirects)
@@ -1809,6 +1818,34 @@ async def _run_redirects(
     session.levels.append(level)
     recorder.depth = depth + 1
     settle_holds(session)
+    handed = inputs[FD_STDIN]
+    reads: ByteSource | None = (
+        UnreadableInput(closed=FD_STDIN in closed)
+        if isinstance(handed, _Unreadable)
+        else handed
+    )
+    # A command the ending shell runs itself may leave it an EXIT action,
+    # which reads on where the command stopped.
+    acts = ends and not forked
+    if acts:
+        reads = share(reads)
+    fd0 = fd0_binding(session)
+
+    async def exit_action(status: int) -> int:
+        cleanup = await run_exit_trap(
+            execute_fn,
+            session,
+            status,
+            statement_stdin(session, reads, fd0),
+            call_stack,
+            recorder,
+        )
+        if cleanup is None:
+            return status
+        await pump(recorder, Channel.STDOUT, cleanup.stdout)
+        await pump(recorder, Channel.STDERR, cleanup.stderr)
+        return cleanup.exit_code
+
     cancelled: (
         asyncio.CancelledError | CommandTimeoutError | MirageAbortError | None
     ) = None
@@ -1826,13 +1863,7 @@ async def _run_redirects(
             ) = None
             try:
                 result = await execute_node(
-                    command,
-                    context,
-                    UnreadableInput(closed=FD_STDIN in closed)
-                    if isinstance(inputs[0], _Unreadable)
-                    else inputs[0],
-                    call_stack,
-                    sink=recorder,
+                    command, context, reads, call_stack, sink=recorder
                 )
                 refused = result[2].refused
                 produced = _producing_machine(result[1])
@@ -1846,6 +1877,8 @@ async def _run_redirects(
                 try:
                     await _before_drain(recorder, result, outputs, files, name)
                     _, io, exec_node = await drained(recorder, *result)
+                    if acts:
+                        io.exit_code = await exit_action(io.exit_code)
                     await recorder.finish_writer()
                 finally:
                     if bound is not None:
@@ -1895,6 +1928,12 @@ async def _run_redirects(
             diagnostic = await take_stderr(sig)
             if diagnostic:
                 await recorder.emit(Channel.STDERR, diagnostic)
+        if acts and isinstance(sig, ExitSignal):
+            status = await exit_action(sig.contained_code)
+            if status != sig.contained_code:
+                sig.exit_code = sig.contained_code = status
+        elif acts and isinstance(sig, ReturnSignal):
+            sig.exit_code = await exit_action(sig.exit_code)
         await recorder.finish_writer()
     except (
         asyncio.CancelledError,

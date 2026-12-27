@@ -27,7 +27,6 @@ const dec = (b: Uint8Array): string => new TextDecoder().decode(b)
 
 function list(names: string[], generation = 1): RecordFields {
   return {
-    next: names.length + 1,
     jobs: Object.fromEntries(names.map((name, i) => [String(i + 1), { console: name }])),
     generation,
   }

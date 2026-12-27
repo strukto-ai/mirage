@@ -1143,7 +1143,7 @@ it("puts a nested job's process under its job", async () => {
   expect(chain).toEqual([
     'job train 1',
     'process (train 1 & wait)',
-    'job (train 1 & wait)',
+    'job ( train 1 & wait )',
     'process (train 1 & wait) & wait',
     'shell (train 1 & wait) & wait',
   ])

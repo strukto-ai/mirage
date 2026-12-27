@@ -67,10 +67,10 @@ function killList(cmdStr: string, operands: string[], voice: string): RedirectRe
 }
 
 /**
- * The managed PID one kill operand names, or bash's refusal. A `%N` job
- * with no process, one restored from a snapshot, has ended: it answers
- * no such process, and never reaches the process table, where its
- * stand-in PID may name another process.
+ * The managed PID one kill operand names, or bash's refusal. A `%N` job that
+ * has ended has neither: bash takes any signal for a job it still lists. A
+ * running one with no process here is another daemon's, which never reaches
+ * the process table, where its stand-in PID may name another process.
  */
 function killPid(
   jobs: readonly JobHandle[],
@@ -80,7 +80,7 @@ function killPid(
   if (operand === '') return [null, "`': not a pid or valid job spec"]
   if (operand.startsWith('%')) {
     const [job, refusal] = jobOfSpec(jobs, operand, marks)
-    if (job === null) return [null, refusal]
+    if (job === null || job.state === 'exited') return [null, refusal]
     if (job.process === null) return [null, `(${String(job.pid)}) - No such process`]
     return [job.pid, '']
   }
@@ -196,6 +196,10 @@ export async function handleKill(
         pid = null
       }
     }
+    if (pid === null && refusal === '') {
+      signalled = true
+      continue
+    }
     if (pid === null) {
       errors.push(`${voice}kill: ${refusal}`)
       continue
@@ -229,7 +233,7 @@ export async function handleKill(
       errors.push(`${voice}kill: ${named}: not supported`)
       continue
     }
-    if (!found) {
+    if (!found && !operand.startsWith('%')) {
       errors.push(`${voice}kill: (${label}) - No such process`)
       continue
     }

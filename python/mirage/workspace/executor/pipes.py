@@ -45,7 +45,6 @@ from mirage.shell.console import JobConsole, JobOutput
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import (
-    FD_STDERR,
     FD_STDIN,
     FD_STDOUT,
     OUTPUT_FDS,
@@ -58,6 +57,7 @@ from mirage.shell.node_kind import (
     PipelineScope,
     connection_runs_right,
     pipeline_stage_forks,
+    runs_exit_action,
     simple_command,
 )
 from mirage.shell.types import NodeType as NT
@@ -250,7 +250,6 @@ async def handle_pipe(
         ..., Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
     ],
     commands: list[TSNodeLike],
-    stderr_flags: list[bool],
     context: EvaluationContext,
     dispatch: DispatchFn,
     stdin: ByteSource | None = None,
@@ -278,7 +277,6 @@ async def handle_pipe(
     outside = outside_of(session, sink)
     pipes = [
         PipeConsole(
-            i < len(stderr_flags) and stderr_flags[i],
             buffer_bytes,
             while_paused,
             sink,
@@ -324,6 +322,9 @@ async def handle_pipe(
             start_job_traps(
                 child, scope.background_pipeline and not simple_command(cmd)
             )
+            child.skips_exit_trap = not runs_exit_action(
+                cmd, scope.background_pipeline
+            )
             child.terminal_output = (
                 session.terminal_output and i == len(commands) - 1
             )
@@ -334,10 +335,7 @@ async def handle_pipe(
             )
             child_evaluation.frame.ending = None if whole is None else whole.id
             if i < len(commands) - 1:
-                piped = i < len(stderr_flags) and stderr_flags[i]
-                own_output(
-                    child, (FD_STDOUT, FD_STDERR) if piped else (FD_STDOUT,)
-                )
+                own_output(child, (FD_STDOUT,))
         token = set_current_evaluation(child_evaluation)
         output = pipes[i]
         input_stream = inputs[i]
@@ -375,14 +373,10 @@ async def handle_pipe(
         # goes first.
         waits = None
         if i < len(commands) - 1:
-            piped = i < len(stderr_flags) and stderr_flags[i]
             waits = JobWaits(
                 JobOutput(output, child.terminal),
                 session.job_output or session.tty.jobs,
                 session.job_waits,
-                frozenset({Channel.STDOUT, Channel.STDERR})
-                if piped
-                else frozenset({Channel.STDOUT}),
                 output.reader_gone,
             )
             child.job_output = waits.output

@@ -18,7 +18,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from mirage.concurrency.limiter import FirstDone, owned_task
@@ -173,15 +173,15 @@ class JobTable:
     """The shell's job table: bash's per-shell job list, one list per session.
 
     This is job control, not a process table. A job is numbered ``%N``
-    within the session that launched it, numbering restarts at 1 once
-    that session's list empties (GNU bash), and ``jobs``, ``wait``,
-    ``fg``, ``kill`` and ``disown`` only ever see the calling session's
-    list, exactly as one bash never lists another bash's jobs. Runner
-    PIDs are tracked separately: ``$!`` and ``jobs -l`` report the
-    managed PID, while ``%N`` names a session-local job number. A killed
-    job's ``job.process`` stays STOPPING until the runner actually
-    finishes, and its console ends then, or once the runner had
-    ``STOP_WAIT_SECONDS`` to stop and did not.
+    within the session that launched it, one past the highest number
+    listed there, and ``jobs``, ``wait``, ``fg``, ``kill`` and ``disown``
+    only ever see the calling session's list, exactly as one bash never
+    lists another bash's jobs. Runner PIDs are tracked separately: ``$!``
+    and ``jobs -l`` report the managed PID, while ``%N`` names a
+    session-local job number. A killed job's ``job.process`` stays
+    STOPPING until the runner actually finishes, and its console ends
+    then, or once the runner had ``STOP_WAIT_SECONDS`` to stop and did
+    not.
 
     The lists live in the workspace's execution store, so every daemon
     on a shared store sees a session's jobs with the same numbers. For
@@ -447,6 +447,7 @@ class JobTable:
         limit: int | None = None,
         simple: bool = False,
         program: str | None = None,
+        stages: Sequence[str] = (),
         traits: ProcessTraits = PLAIN_TRAITS,
         ignores: frozenset[int] = frozenset(),
     ) -> JobHandle:
@@ -462,7 +463,7 @@ class JobTable:
         table.
 
         Args:
-            command (str): the command line being run.
+            command (str): how ``jobs`` names the job.
             run (JobRunner): produces the job's output and its result.
             cwd (str): working directory the job was started from.
             session_id (str): session whose job list the job joins.
@@ -472,8 +473,10 @@ class JobTable:
                 (``processes.max``); None for no cap.
             simple (bool): the job is one simple command
                 (``JobHandle.simple``), which its process runs as.
-            program (str | None): how its process shows that program;
-                None for the command line.
+            program (str | None): how its process shows it; None for
+                ``command``.
+            stages (Sequence[str]): the text of each stage of a pipeline
+                (``JobHandle.stages``).
             traits (ProcessTraits): what the wrappers around the job
                 changed for its process.
             ignores (frozenset[int]): what its shell ignores, which the
@@ -484,6 +487,7 @@ class JobTable:
             WorkspaceHeldError: another daemon holds the workspace's
                 lease (``claim``).
         """
+        callers = [job.id for job in self._inherited(session_id)]
         await self.claim()
         name = f"job_{uuid.uuid4().hex}"
         created_at = self.clock.now()
@@ -540,6 +544,7 @@ class JobTable:
         allocation = owned_task(
             self._allocate(
                 session_id,
+                callers,
                 _list_entry(
                     Job(
                         JobId(self.processes.workspace_id, name),
@@ -568,7 +573,7 @@ class JobTable:
             # runner will start.
             process.terminate()
             ready.set()
-            await self._remove(session_id, {name}, give_back=True)
+            await self._remove(session_id, {name})
             _raise_held(held)
             raise
         try:
@@ -581,6 +586,7 @@ class JobTable:
                 session_id=session_id,
                 console=console,
                 simple=simple,
+                stages=tuple(stages),
                 created_at=created_at,
                 owner=self.daemon,
                 console_name=name,
@@ -593,7 +599,7 @@ class JobTable:
         except Exception:
             process.terminate()
             ready.set()
-            await self._remove(session_id, {name}, give_back=True)
+            await self._remove(session_id, {name})
             _raise_held(held)
             raise
         job.process = process
@@ -840,16 +846,21 @@ class JobTable:
         await self._refresh(job)
         return job.signal is not None
 
-    async def disown(self, job_id: int, session_id: str = "") -> bool:
+    async def disown(
+        self, job_id: int, session_id: str = "", forget: bool = False
+    ) -> bool:
         """Drop a job from its session's list without stopping it.
 
-        What `disown` does in bash: the job keeps running, `jobs` no
-        longer lists it and `wait` no longer knows it. The job stays on a
-        side list so `kill_all` at teardown still reaches its task.
+        What `disown` does in bash: the job keeps running and `jobs` no
+        longer lists it. The job stays on a side list so `kill_all` at
+        teardown still reaches its task.
 
         Args:
             job_id (int): the job to drop.
             session_id (str): the session whose list names it.
+            forget (bool): `wait` no longer knows its pid either, rather
+                than answer 0 for one still running and an ended one's
+                status.
         """
         self._jobs_leaving(session_id, {job_id})
         job = self._jobs.get(session_id, {}).pop(job_id, None)
@@ -858,7 +869,8 @@ class JobTable:
         running = job.state == JobState.RUNNING
         if job.process is not None and running:
             self._disowned.append(job)
-        self._keep_statuses(session_id, [job], running_status=0)
+        if not forget:
+            self._keep_statuses(session_id, [job], running_status=0)
         await self._remove(session_id, {job.console_name}, disowned=running)
         return True
 
@@ -1155,7 +1167,8 @@ class JobTable:
 
     def forget_statuses(self, session_id: str = "") -> None:
         """Drop how the jobs that left the list ended, as a bare ``wait``
-        does, which leaves bash nothing to answer for their pids.
+        and ``disown -a`` do, which leaves bash nothing to answer for
+        their pids.
 
         Args:
             session_id (str): the session whose jobs they were.
@@ -1194,7 +1207,9 @@ class JobTable:
             ):
                 return marks
             return _running_marks(jobs)
-        newest = sorted(self._jobs.get(session_id, {}), reverse=True)
+        newest = sorted(
+            (job.id for job in self.listing(session_id)), reverse=True
+        )
         return (
             newest[0] if newest else None,
             newest[1] if len(newest) > 1 else None,
@@ -1209,11 +1224,7 @@ class JobTable:
         if not ids.intersection(self.job_marks(session_id)):
             return
         self._marks[session_id] = _running_marks(
-            [
-                job
-                for job in self._jobs.get(session_id, {}).values()
-                if job.id not in ids
-            ]
+            [job for job in self.listing(session_id) if job.id not in ids]
         )
 
     async def pop_completed(
@@ -1493,10 +1504,7 @@ class JobTable:
                     ):
                         return
                     jobs[str(job.id)] = kept
-                following = int(fields.get("next", 1))
-                if await self._write(
-                    job.session_id, fields, jobs, following, held
-                ):
+                if await self._write(job.session_id, fields, jobs, held):
                     return
             logger.debug("job %d ending kept conflicting", job.id)
         except Exception as exc:
@@ -1542,23 +1550,24 @@ class JobTable:
                 return
             await self._refresh(job)
 
-    async def _allocate(self, session_id: str, entry: RecordFields) -> int:
-        """Add a job to a session's list under the next number.
-
-        Numbering restarts at 1 once the list is empty, as GNU bash
-        restarts it; without that, reaping after a targeted `wait` would
-        leave a later `wait %1` pointing at nothing.
+    async def _allocate(
+        self, session_id: str, callers: Sequence[int], entry: RecordFields
+    ) -> int:
+        """Add a job to a session's list under the number past the highest
+        one listed, a ``$( )``'s caller's included, as bash numbers it.
 
         Args:
             session_id (str): the session.
+            callers (Sequence[int]): the numbers of the caller's jobs, as
+                the job was submitted.
             entry (RecordFields): the job's list entry.
         """
         for _ in range(LIST_MAX_RETRIES):
             fields = await self.store.load(session_id)
             jobs = dict(fields.get("jobs", {})) if fields else {}
-            job_id = int(fields.get("next", 1)) if fields and jobs else 1
+            job_id = max([0, *callers, *map(int, jobs)]) + 1
             jobs[str(job_id)] = entry
-            if await self._write(session_id, fields, jobs, job_id + 1):
+            if await self._write(session_id, fields, jobs):
                 return job_id
         raise RuntimeError(
             f"job list of session {session_id!r} kept conflicting "
@@ -1568,9 +1577,9 @@ class JobTable:
     async def _insert(
         self, session_id: str, job_id: int, entry: RecordFields
     ) -> int:
-        """Add a job to a session's list under its own number, or under
-        the next free one should another job hold it, and return the
-        number it took.
+        """Add a job to a session's list under its own number, or past the
+        highest one should another job hold it, and return the number it
+        took.
 
         Args:
             session_id (str): the session.
@@ -1580,16 +1589,11 @@ class JobTable:
         for _ in range(LIST_MAX_RETRIES):
             fields = await self.store.load(session_id)
             jobs = dict(fields.get("jobs", {})) if fields else {}
-            following = int(fields.get("next", 1)) if fields else 1
             taken = job_id
             if str(taken) in jobs:
-                taken = following
-                while str(taken) in jobs:
-                    taken += 1
+                taken = max(map(int, jobs)) + 1
             jobs[str(taken)] = entry
-            if await self._write(
-                session_id, fields, jobs, max(following, taken + 1)
-            ):
+            if await self._write(session_id, fields, jobs):
                 return taken
         raise RuntimeError(
             f"job list of session {session_id!r} kept conflicting "
@@ -1600,7 +1604,6 @@ class JobTable:
         self,
         session_id: str,
         names: set[str],
-        give_back: bool = False,
         disowned: bool = False,
     ) -> None:
         """Drop jobs from a session's list.
@@ -1611,8 +1614,6 @@ class JobTable:
         Args:
             session_id (str): the session.
             names (set[str]): the consoles of the jobs to drop.
-            give_back (bool): the jobs never started, so the last number
-                handed out is free again, as no job took it.
             disowned (bool): the jobs still run, disowned: their entries
                 move to the list's disowned ones, by console, where the
                 session's close still reaches them.
@@ -1628,9 +1629,6 @@ class JobTable:
             if not dropped:
                 return
             jobs = {k: v for k, v in stored.items() if int(k) not in dropped}
-            following = int(fields.get("next", 1))
-            if give_back and following - 1 in dropped:
-                following -= 1
             held = dict(fields.get("disowned", {}))
             if disowned:
                 held |= {
@@ -1639,7 +1637,7 @@ class JobTable:
                     if int(k) in dropped
                     and v["state"] == JobState.RUNNING.value
                 }
-            if await self._write(session_id, fields, jobs, following, held):
+            if await self._write(session_id, fields, jobs, held):
                 return
         raise RuntimeError(
             f"job list of session {session_id!r} kept conflicting "
@@ -1651,7 +1649,6 @@ class JobTable:
         session_id: str,
         fields: RecordFields | None,
         jobs: RecordFields,
-        following: int,
         disowned: RecordFields | None = None,
     ) -> bool:
         """Write a session's list over the one read, iff still current.
@@ -1665,7 +1662,6 @@ class JobTable:
             session_id (str): the session.
             fields (RecordFields | None): the list as read.
             jobs (RecordFields): the jobs it holds now.
-            following (int): the number the next job takes.
             disowned (RecordFields | None): the disowned jobs still
                 running, by console; None keeps the ones read.
         """
@@ -1676,7 +1672,6 @@ class JobTable:
             else disowned
         )
         record: RecordFields = {
-            "next": following,
             "jobs": jobs,
             "generation": (
                 expected + 1

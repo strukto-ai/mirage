@@ -763,7 +763,6 @@ function recurse(
       capture.jobs,
       session.jobOutput ?? session.tty.jobs,
       session.jobWaits,
-      undefined,
       piped === null ? null : () => piped.readerGone(),
     )
     if (substitution) {

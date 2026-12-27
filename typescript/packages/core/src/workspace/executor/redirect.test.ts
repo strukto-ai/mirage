@@ -40,6 +40,7 @@ import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { FileDescription, Recorder } from '../../shell/descriptors.ts'
 import { FaultRAM, onLog } from '../../test-utils.ts'
 import { configureLogging } from '../../utils/log.ts'
+import { shellLines, simulate } from '../../../tests/sim/driver.ts'
 
 function encode(s: string): Uint8Array {
   return new TextEncoder().encode(s)
@@ -2174,4 +2175,36 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// A shell forked for one redirected command never puts the redirects back, so
+// its EXIT action writes, reads and ends under them. One around the command
+// puts them back first. Pinned on bash 5.2.
+it.each<[string, string]>([
+  ["{ trap 'echo bye' EXIT; echo a; } >f | cat; cat f", 'a\nbye\n'],
+  ["{ trap 'echo bye' EXIT; exit 3; } >f | cat; cat f", 'bye\n'],
+  [
+    "{ set -e; trap 'echo bye' EXIT; echo a; false; } >f | cat; echo ${PIPESTATUS[0]}; cat f",
+    '1\na\nbye\n',
+  ],
+  [
+    "g() { { trap 'echo bye' EXIT; return 3; } >f | cat; echo ${PIPESTATUS[0]}; }; g; cat f",
+    '3\nbye\n',
+  ],
+  ["{ trap 'exit 4' EXIT; } >f | cat; echo ${PIPESTATUS[0]}", '4\n'],
+  ["{ trap 'exit 4' EXIT; exit 3; } >f | cat; echo ${PIPESTATUS[0]}", '4\n'],
+  ["printf '1\n2\n' | { trap cat EXIT; read x; } >f | cat; cat f", '2\n'],
+  ['{ trap cat EXIT; } <<< in | cat', 'in\n'],
+  ["trap 'echo bye' EXIT >f | cat; cat f", 'bye\n'],
+  ["f() { trap 'echo bye' EXIT; }; f >f | cat; cat f", 'bye\n'],
+  ["{ trap 'echo bye >&3' EXIT; } 3>f | cat; cat f", 'bye\n'],
+  ["{ trap 'echo bye' EXIT; } >f & wait; cat f", 'bye\n'],
+  ["{ { trap 'echo bye' EXIT; } >f; } | cat; cat f", 'bye\n'],
+  ["( { trap 'echo bye' EXIT; } >f ); cat f", 'bye\n'],
+])('an EXIT action keeps the redirects its shell was forked with: %s', async (line, out) => {
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS(), line),
+  )
+  expect(outcome[0]?.slice(0, 2)).toEqual([out, ''])
 })

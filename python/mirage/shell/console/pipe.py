@@ -60,18 +60,17 @@ def mark_pipe_reader_draining(
 
 
 class PipeConsole(JobConsole):
-    """Route a shell's piped channels through the shared bounded byte pipe.
+    """Route a shell's stdout through the shared bounded byte pipe.
 
-    Stderr that is not piped goes on to ``errors`` as it is written, as a
-    pipeline stage's goes to the shell's own fd 2, or is kept here,
-    checked against the workspace's memory, when there is none.
+    Its stderr goes on to ``errors`` as it is written, as a pipeline
+    stage's goes to the shell's own fd 2, or is kept here, checked against
+    the workspace's memory, when there is none.
 
     Args:
-        pipe_stderr (bool): stderr goes into the pipe too (``|&``).
         buffer_bytes (int): the pipe's capacity.
         gate (Callable[[], Awaitable[None]] | None): awaited before a
             write, to hold a paused job.
-        errors (JobConsole | None): where stderr that is not piped goes.
+        errors (JobConsole | None): where the stderr goes.
         ordered (bool): the last stage's, whose stdout reaches the
             shell's own fd (``errors``) as bash writes it there directly:
             stderr waits until the stdout written before it has been
@@ -85,7 +84,6 @@ class PipeConsole(JobConsole):
 
     def __init__(
         self,
-        pipe_stderr: bool = False,
         buffer_bytes: int = CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
         errors: JobConsole | None = None,
@@ -94,7 +92,6 @@ class PipeConsole(JobConsole):
     ) -> None:
         super().__init__()
         self.outside = outside
-        self._pipe_stderr = pipe_stderr
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
@@ -105,7 +102,7 @@ class PipeConsole(JobConsole):
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:
-        if channel == Channel.STDOUT or self._pipe_stderr:
+        if channel == Channel.STDOUT:
             await self._pipe.write(data)
             return
         if (
@@ -142,11 +139,7 @@ class PipeConsole(JobConsole):
         self.outside = None
 
     def pipe_for(self, channel: Channel) -> BytePipe | None:
-        return (
-            self._pipe
-            if channel == Channel.STDOUT or self._pipe_stderr
-            else None
-        )
+        return self._pipe if channel == Channel.STDOUT else None
 
     async def drain(self) -> None:
         await self._pipe.drain()

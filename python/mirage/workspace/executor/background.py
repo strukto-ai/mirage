@@ -70,7 +70,6 @@ from mirage.shell.console import (
 from mirage.shell.console.utils import interleaved
 from mirage.shell.constants import (
     FD_BOTH,
-    FD_STDERR,
     FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
@@ -90,10 +89,12 @@ from mirage.shell.helpers import (
 )
 from mirage.shell.node_kind import (
     background_pipeline,
+    runs_exit_action,
     simple_command,
 )
 from mirage.shell.parse.names import command_args, command_invocations
 from mirage.shell.parse.program import retain_programs
+from mirage.shell.printer import job_texts
 from mirage.shell.signals import (
     signal_report,
     signal_reported,
@@ -422,11 +423,12 @@ def job_streams(
         fds = dict(handed)
         if i < len(stages.commands) - 1:
             fds.pop(FD_STDOUT, None)
-            if stages.stderr_flags[i]:
-                fds.pop(FD_STDERR, None)
-        if not hoisted and stage.type == NT.REDIRECTED_STATEMENT:
-            hoisted = tuple(get_redirects(stage)[1])
-        for r in hoisted:
+        own = (
+            get_redirects(stage)[1]
+            if stage.type == NT.REDIRECTED_STATEMENT
+            else []
+        )
+        for r in (*own, *hoisted):
             for made in named_descriptor(r, fds.__contains__) or (r,):
                 copied = (
                     fds.get(made.target)
@@ -1032,6 +1034,7 @@ async def handle_background(
         else left
     )
     start_job_traps(bg_session, not simple_command(body))
+    bg_session.skips_exit_trap = not runs_exit_action(left)
     output = ForkRoute(
         session.job_output or session.tty.jobs, session, dispatch
     )
@@ -1239,15 +1242,17 @@ async def handle_background(
     # Non-interactive bash announces nothing on launch ("[1] <pid>" is
     # interactive-only); the job stays discoverable via $! and `jobs`.
     try:
+        texts = job_texts(left)
         job = await job_table.submit(
-            command=cmd_str,
+            command=" | ".join(texts),
+            stages=texts,
             run=_run_bg,
             cwd=bg_session.cwd,
             session_id=session.session_id,
             parent=session.process_id,
             limit=session.processes.max,
             simple=one_program(left, session),
-            program=program_text(left, session),
+            program=program_text(left, session) or cmd_str,
             traits=current_caller().traits,
             ignores=ignored_signals(session),
         )

@@ -79,6 +79,7 @@ TRANSIENT_FIELDS = (
     "signal_arrived",
     "fatal_signal",
     "status_before_signal",
+    "skips_exit_trap",
     "_positional_held",
     "_env_held",
 )

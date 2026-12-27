@@ -1285,11 +1285,11 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "{ echo out; echo err >&2; } 2> RPE |& sort; test ! -s RPE && echo empty",
+      "command": "{ echo out; echo err >&2; } 2> RPE |& sort; test ! -s RPE && echo empty; { echo b; } >&2 |& cat >/dev/null; echo c >&2 |& cat >/dev/null; true | { echo d >&3; } 3>&2 |& cat >/dev/null; echo $(echo word >&2) e |& cat >/dev/null; ! echo f >&2 |& cat >/dev/null; { trap 'echo bye >&2' EXIT; } |& cat; nosuch |& cat; { sleep 0.1; echo late >&2; } |& cat & wait",
       "expect": {
         "exit": 0,
-        "stdout": "err\nout\nempty\n",
-        "stderr": ""
+        "stdout": "err\nout\nempty\nbye\nbash: line 1: nosuch: command not found\nlate\n",
+        "stderr": "b\nc\nd\nword\nf\n"
       }
     },
     {

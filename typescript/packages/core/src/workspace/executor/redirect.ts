@@ -83,7 +83,7 @@ import {
   type Level,
   type Shadowed,
 } from '../../shell/descriptors.ts'
-import { ExitSignal } from '../../shell/errors.ts'
+import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { getText, literalWord } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT, RedirectKind, type Redirect } from '../../shell/types.ts'
@@ -91,6 +91,7 @@ import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { followedTarget } from '../../commands/builtin/utils/paths.ts'
 import { endsAtDot, ownerPrefix } from '../../utils/path.ts'
 import type { EvaluationContext } from '../evaluation.ts'
+import type { ExecuteFn } from '../expand/types.ts'
 import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { tildeHomes } from '../session/shell_dirs.ts'
@@ -111,7 +112,8 @@ import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './
 import { createFile, FileWriters, openedStat, openRead, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
 import { brokenPipe } from './broken_pipe.ts'
-import { answerClosed, writeErrorLine } from './statement.ts'
+import { answerClosed, fd0Binding, statementStdin, writeErrorLine } from './statement.ts'
+import { runExitTrap } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.redirect')
@@ -547,6 +549,9 @@ export async function handleRedirect(
   // target alone. It does not judge the statement's input, so the input
   // is not classified for it as it is for `guard`.
   gate?: RedirectGuard,
+  // Runs the EXIT action of a shell that ends with the command, which its
+  // redirects still hold.
+  executeFn: ExecuteFn | null = null,
 ): Promise<RedirectResult> {
   const owned: SharedInput[] = []
   try {
@@ -568,6 +573,7 @@ export async function handleRedirect(
       forked,
       follow,
       gate,
+      executeFn,
     )
   } finally {
     await context.session.releaseInputs(owned)
@@ -1244,6 +1250,7 @@ async function runRedirects(
   forked = false,
   follow: ((path: string) => string) | null = null,
   gate?: RedirectGuard,
+  executeFn: ExecuteFn | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
   const badFd = unsupportedDescriptor(redirects)
@@ -1408,25 +1415,40 @@ async function runRedirects(
   session.levels.push(level)
   recorder.depth = depth + 1
   settleHolds(session)
+  const given = inputs.get(FD_STDIN) ?? null
+  let reads = given === UNREADABLE ? new UnreadableInput(closed.has(FD_STDIN)) : given
+  // A command the ending shell runs itself may leave it an EXIT action, which
+  // reads on where the command stopped.
+  const acts = ends && !forked
+  if (acts) reads = share(reads)
+  const fd0 = fd0Binding(session)
+  const under = { enclosing: recorder, reading, streamed }
+  const exitAction = async (status: number): Promise<number> => {
+    const cleanup = await bindCaller({ ...currentCaller(), ...under }, () =>
+      runExitTrap(
+        executeFn,
+        session,
+        status,
+        statementStdin(session, reads, fd0),
+        callStack,
+        recorder,
+      ),
+    )
+    if (cleanup === null) return status
+    await pump(recorder, Channel.STDOUT, cleanup.stdout)
+    await pump(recorder, Channel.STDERR, cleanup.stderr)
+    return cleanup.exitCode
+  }
   try {
-    const given = inputs.get(0) ?? null
     if (command === null) {
       if (captured !== undefined) io = await captureFile(recorder, given, captured)
     } else {
       let result: Awaited<ReturnType<typeof executeNode>> | undefined
       try {
-        result = await bindCaller(
-          { ...currentCaller(), enclosing: recorder, reading, streamed },
-          () =>
-            setRedirectPaths(command, targets, () =>
-              executeNode(
-                command,
-                context,
-                given === UNREADABLE ? new UnreadableInput(closed.has(FD_STDIN)) : given,
-                callStack,
-                { sink: recorder },
-              ),
-            ),
+        result = await bindCaller({ ...currentCaller(), ...under }, () =>
+          setRedirectPaths(command, targets, () =>
+            executeNode(command, context, reads, callStack, { sink: recorder }),
+          ),
         )
         const ran = result
         refused = ran[2].refused
@@ -1438,6 +1460,7 @@ async function runRedirects(
               await beforeDrain(recorder, ran, outputs, files, name)
               const [, execIo] = await drained(recorder, ...ran)
               io = execIo
+              if (acts) io.exitCode = await exitAction(io.exitCode)
               await recorder.finishWriter()
             }),
         )
@@ -1489,6 +1512,12 @@ async function runRedirects(
       if (!own) {
         const diagnostic = await takeStderr(error)
         if (diagnostic.byteLength > 0) await recorder.emit(Channel.STDERR, diagnostic)
+      }
+      if (acts && error instanceof ExitSignal) {
+        const status = await exitAction(error.containedCode)
+        if (status !== error.containedCode) error.exitCode = error.containedCode = status
+      } else if (acts && error instanceof ReturnSignal) {
+        error.exitCode = await exitAction(error.exitCode)
       }
       await recorder.finishWriter()
     }

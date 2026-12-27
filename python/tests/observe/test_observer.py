@@ -1245,7 +1245,7 @@ async def test_a_nested_jobs_process_goes_under_its_job(monkeypatch):
     assert chain == [
         "job train 1",
         "process (train 1 & wait)",
-        "job (train 1 & wait)",
+        "job ( train 1 & wait )",
         "process (train 1 & wait) & wait",
         "shell (train 1 & wait) & wait",
     ]

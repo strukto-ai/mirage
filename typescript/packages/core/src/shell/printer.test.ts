@@ -16,8 +16,10 @@ import { expect, it } from 'vitest'
 import { parseShell, printShellNode, ShellTreeNode } from '../rs/shell.ts'
 import { byteChar, encodeText } from './bytes.ts'
 import { parseFunction } from './helpers.ts'
+import { parse } from './parse/parse.ts'
 import { ParseScope } from './parse/scope.ts'
-import { commandText, functionText, loopHead, storedFunctionText } from './printer.ts'
+import { commandText, functionText, jobTexts, loopHead, storedFunctionText } from './printer.ts'
+import type { TSNodeLike } from './types.ts'
 
 function storedText(name: string, source: string): string {
   const scope = new ParseScope()
@@ -126,4 +128,22 @@ it('uses the enclosing definition and accepts bare parsed nodes', () => {
   } finally {
     scope.release()
   }
+})
+
+it.each<[string, string[]]>([
+  ['sleep 1 >/dev/null &', ['sleep 1 > /dev/null']],
+  ['(sleep 1)&', ['( sleep 1 )']],
+  ['! a &', ['a']],
+  ['! { a;b; } &', ['! { a; b; }']],
+  ['a|&b >f | c &', ['a 2>&1', 'b > f', 'c']],
+  ['a && b|c &', ['a && b | c']],
+  ['cat <<E | b &\nx\nE\n', ['cat <<E\nx\nE\n', 'b']],
+])('names a job by the text of each of its stages: %s', (line, texts) => {
+  const job = parse(line).namedChildren[0]
+  if (job === undefined) throw new Error('expected a parsed job')
+  expect(jobTexts(job)).toEqual(texts)
+})
+
+it('names a job from a parsed node alone', () => {
+  expect(() => jobTexts({} as TSNodeLike)).toThrow('requires a parsed node')
 })

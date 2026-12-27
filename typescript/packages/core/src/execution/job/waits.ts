@@ -72,8 +72,6 @@ export class JobWaits {
    * @param output where the capture's jobs write, at its edge.
    * @param rest where the jobs of the shell the capture was made for write.
    * @param outer the capture that shell runs in.
-   * @param channels what the capture reads there: stdout, and stderr too
-   *   for a stage piped with `|&`.
    * @param gone resolves once the capture's reader has gone, as a pipe
    *   stage's does when the stage after it ends; null for a reader that
    *   reads to the end.
@@ -82,7 +80,6 @@ export class JobWaits {
     readonly output: JobOutput,
     private readonly rest: JobConsole,
     private readonly outer: JobWaits | null = null,
-    private readonly channels: ReadonlySet<Channel> = new Set([Channel.STDOUT]),
     private readonly gone: (() => Promise<void>) | null = null,
   ) {}
 
@@ -110,7 +107,7 @@ export class JobWaits {
       for (const reaching of left)
         if (
           typeof reaching === 'string'
-            ? waits.channels.has(reaching)
+            ? reaching === Channel.STDOUT
             : outside?.owners.has(reaching.owner) !== true
         )
           return waits

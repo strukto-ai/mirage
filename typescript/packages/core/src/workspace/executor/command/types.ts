@@ -19,7 +19,7 @@ import type { CommandRead, CommandWord, Grammar, HandOff } from '../../../policy
 import type { CallStack } from '../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import type { JobTable } from '../../../execution/job/index.ts'
-import type { TSNodeLike } from '../../../shell/types.ts'
+import type { Redirect, TSNodeLike } from '../../../shell/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import type { LineHandle } from '../../../execution/line/handle.ts'
@@ -83,6 +83,8 @@ export interface ExecuteNodeOpts {
    * routes it around the node's redirects.
    */
   ownDiagnostics?: boolean
+  /** The redirects the node runs under after any it holds (`PipelineStages.redirects`). */
+  redirects?: readonly Redirect[]
 }
 
 export type ExecuteNodeFn = (

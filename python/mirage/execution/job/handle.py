@@ -85,7 +85,8 @@ class JobHandle:
     the console under, which tells apart two jobs a reused number gave
     the same id. A ``reported`` job's shell printed the report of the
     signal that ended it, so ``jobs`` and a ``%N`` no longer name it,
-    and its pid still answers ``wait``.
+    and its pid still answers ``wait``. ``stages`` is the text of each
+    stage of a pipeline, a line each under ``jobs -l``.
 
     A job a ``kill`` reached is ``stopping`` until its console ends, the
     one record of how it ended, which every daemon reads: the first
@@ -105,6 +106,7 @@ class JobHandle:
     session_id: str = ""
     process: ProcessHandle | None = None
     simple: bool = False
+    stages: tuple[str, ...] = ()
     owner: str = ""
     console_name: str = ""
     reported: bool = False

@@ -38,6 +38,7 @@ import {
   runSignalTraps,
   startJobTraps,
 } from './traps.ts'
+import { shellLines, simulate } from '../../../tests/sim/driver.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -194,6 +195,18 @@ describe('runSignalTraps', () => {
     const { run, seen } = watcher(session, new IOResult())
     const raised = await runSignalTraps(run, session).catch((err: unknown) => err)
     expect([(raised as ExitSignal).exitCode, seen]).toEqual([130, []])
+  })
+
+  it('skips the action of a shell that leaves without it, but for a signal', async () => {
+    const { run, calls } = recorder(new IOResult({ stdout: ENC.encode('bye\n') }))
+    const session = makeSession('echo bye')
+    session.skipsExitTrap = true
+    expect(await runExitTrap(run, session, 3)).toBeNull()
+    expect(calls).toEqual([])
+    session.fatalSignal = 15
+    session.statusBeforeSignal = 0
+    const io = await runExitTrap(run, session, 3)
+    expect([DEC.decode(await materialize(io?.stdout)), io?.exitCode]).toEqual(['bye\n', 143])
   })
 
   it('runs a queued action first, with the status the fatal signal found', async () => {
@@ -365,4 +378,33 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// bash leaves the shell it forked for an `if`, a loop, a `case` or a list
+// without the EXIT action set there, unless a signal ends it. Pinned on bash
+// 5.2.
+it.each<[string, string]>([
+  ["if true; then trap 'echo bye' EXIT; echo a; fi | cat", 'a\n'],
+  ["for i in 1; do trap 'echo bye' EXIT; done | cat", ''],
+  ["while trap 'echo bye' EXIT; do break; done >/f | cat", ''],
+  ["case a in a) trap 'echo bye' EXIT; exit 3;; esac | cat", ''],
+  ["true | if true; then trap 'echo bye' EXIT; fi", ''],
+  ["if true; then trap 'echo bye' EXIT; fi & wait", ''],
+  ["true && trap 'echo bye' EXIT & wait", ''],
+  ["{ trap 'echo bye' EXIT; } | cat & wait", ''],
+  ["{ trap 'echo bye' EXIT; } | cat", 'bye\n'],
+  ["{ trap 'echo bye' EXIT; } & wait", 'bye\n'],
+  ["( trap 'echo bye' EXIT ) | cat & wait", 'bye\n'],
+  ["true && { trap 'echo bye' EXIT; } </dev/null | cat & wait", 'bye\n'],
+  ["f() { trap 'echo bye' EXIT; }; f | cat; f & wait", 'bye\nbye\n'],
+  ["trap 'echo bye' EXIT | cat", 'bye\n'],
+  ["if true; then ( trap 'echo bye' EXIT ); fi | cat", 'bye\n'],
+  ["if true; then { trap 'echo bye' EXIT; } | cat; fi | cat", 'bye\n'],
+  ["if true; then trap 'echo bye' EXIT; kill $BASHPID; sleep 1; fi | cat", 'bye\n'],
+])('a shell forked for a compound leaves without its action: %s', async (line, out) => {
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS(), line),
+  )
+  expect(outcome[0]?.[0]).toBe(out)
 })

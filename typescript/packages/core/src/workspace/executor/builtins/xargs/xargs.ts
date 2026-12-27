@@ -1101,14 +1101,7 @@ export async function handleXargs(
     // before it has been handed on, so the two keep the order they were
     // written in (`2>&1`), and with a statement to write to, goes there as it
     // is said.
-    const out = new PipeConsole(
-      false,
-      CAPACITY,
-      null,
-      statement ?? new Relay(said, said),
-      true,
-      outside,
-    )
+    const out = new PipeConsole(CAPACITY, null, statement ?? new Relay(said, said), true, outside)
     const drive = (async (): Promise<[number | null, boolean]> => {
       try {
         return await runLines(executeFn, events, context, plan.jobs, out, {

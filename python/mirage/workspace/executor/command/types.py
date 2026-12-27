@@ -26,7 +26,7 @@ from mirage.io.types import ByteSource
 from mirage.policy.types import CommandRead, CommandWord, Grammar, HandOff
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
-from mirage.shell.types import TSNodeLike
+from mirage.shell.types import Redirect, TSNodeLike
 from mirage.types import PathSpec
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.types import ExecutionNode
@@ -45,6 +45,8 @@ class ExecuteNodeOpts(TypedDict, total=False):
         ends_shell (bool): the subtree is the whole of a child shell,
             which runs its EXIT action when it ends.
         own_diagnostics (bool): whether it flushes its own diagnostics.
+        redirects (Sequence[Redirect]): the redirects it runs under after
+            any its node holds (``PipelineStages.redirects``).
     """
 
     line_handle: LineHandle
@@ -54,6 +56,7 @@ class ExecuteNodeOpts(TypedDict, total=False):
     job_table: JobTable
     ends_shell: bool
     own_diagnostics: bool
+    redirects: Sequence[Redirect]
 
 
 class ExecuteNodeFn(Protocol):

@@ -38,7 +38,6 @@ import { Channel, JobConsole, JobOutput, type OwnedStream, Tee } from '../../she
 import { interleaved } from '../../shell/console/utils.ts'
 import {
   FD_BOTH,
-  FD_STDERR,
   FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
@@ -59,7 +58,8 @@ import {
 import { ENDING_SIGNALS, STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import type { JobHandle, JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Held, Hold } from '../../execution/job/waits.ts'
-import { backgroundPipeline, simpleCommand } from '../../shell/node_kind.ts'
+import { backgroundPipeline, runsExitAction, simpleCommand } from '../../shell/node_kind.ts'
+import { jobTexts } from '../../shell/printer.ts'
 import { commandArgs, commandInvocations } from '../../shell/parse/names.ts'
 import { retainPrograms } from '../../shell/parse/program.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
@@ -329,13 +329,10 @@ function jobStreams(node: TSNodeLike, session: SessionState): [Held, Channel | O
   const stages = getPipelineStages(command, redirects)
   return stages.commands.flatMap((stage, i) => {
     const fds = new Map(handed)
-    if (i < stages.commands.length - 1) {
-      fds.delete(FD_STDOUT)
-      if (stages.stderrFlags[i] === true) fds.delete(FD_STDERR)
-    }
-    let own = stages.redirects[i] ?? []
-    if (own.length === 0 && stage.type === NT.REDIRECTED_STATEMENT) own = getRedirects(stage)[1]
-    for (const r of own.flatMap((r) => namedDescriptor(r, (fd) => fds.has(fd)) ?? [r])) {
+    if (i < stages.commands.length - 1) fds.delete(FD_STDOUT)
+    const own = stage.type === NT.REDIRECTED_STATEMENT ? getRedirects(stage)[1] : []
+    const bound = [...own, ...(stages.redirects[i] ?? [])]
+    for (const r of bound.flatMap((r) => namedDescriptor(r, (fd) => fds.has(fd)) ?? [r])) {
       const copied = typeof r.target === 'number' ? fds.get(r.target) : undefined
       for (const fd of r.fd === FD_BOTH ? OUTPUT_FDS.values() : [r.fd]) {
         fds.delete(fd)
@@ -823,6 +820,7 @@ export async function handleBackground(
   inheritTraps(bgSession)
   const body = left.type === NT.NEGATED_COMMAND ? (left.namedChildren[0] ?? left) : left
   startJobTraps(bgSession, !simpleCommand(body))
+  bgSession.skipsExitTrap = !runsExitAction(left)
   const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session, dispatch)
   // A job is a shell of its own: what jobs it starts write into the
   // statement it runs, then where it writes.
@@ -1020,8 +1018,10 @@ export async function handleBackground(
   // interactive-only); the job stays discoverable via $! and `jobs`.
   let job: JobHandle
   try {
+    const texts = jobTexts(left)
     job = await jobTable.submit({
-      command: cmdStr,
+      command: texts.join(' | '),
+      stages: texts,
       run: runBg,
       abort,
       cwd: bgSession.cwd,
@@ -1029,7 +1029,7 @@ export async function handleBackground(
       parent: session.processId,
       limit: session.processes.max,
       simple: oneProgram(left, session),
-      program: programText(left, session),
+      program: programText(left, session) ?? cmdStr,
       traits: currentCaller().traits,
       ignores: ignoredSignals(session),
       // A job whose runner never begins skips runBg's finally, so its

@@ -1,4 +1,4 @@
-use super::{LiveMode, SlotWhitespace, live, stored_function};
+use super::{LiveMode, SlotWhitespace, job, live, stored_function};
 use crate::shell::parse::parse;
 
 fn aliases(values: &[(&[u8], &[u8])]) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -144,4 +144,55 @@ fn arithmetic_slots_preserve_the_hosts_existing_whitespace_rules() {
         javascript,
         "f () \n{ \n    for ((\x1ci=0; \u{85}x; i++))\n    do\n        :;\n    done\n}".as_bytes()
     );
+}
+
+/// Every text is bash 5.2's own, for the job the line starts.
+#[test]
+fn a_job_is_named_as_the_shell_prints_each_of_its_stages() {
+    for (line, stages) in [
+        ("sleep 1 >/dev/null 2>&1", &["sleep 1 > /dev/null 2>&1"][..]),
+        ("(sleep 1\necho x)", &["( sleep 1; echo x )"]),
+        ("{ sleep 1&wait;}>f", &["{ sleep 1 & wait; } > f"]),
+        (
+            "if true;then { sleep 1;};fi",
+            &["if true; then\n    { sleep 1; };\nfi"],
+        ),
+        (
+            "while true& do { g(){ a;b;};g;};done",
+            &[
+                "while true & do\n    { function g () \n    { \n        a;\n        b\n    }; g; };\ndone",
+            ],
+        ),
+        (
+            "a $(b\nc) $( (d) ) <(e  f)",
+            &["a $(b\nc) $( ( d )) <(e f)"],
+        ),
+        ("a $(<f;b)", &["a $(< f; b)"]),
+        (
+            "a>&$x 1>&$x 2>&$x >&2 <&- 4>&3-",
+            &["a >&$x >&$x 2>&$x 1>&2 0>&- 4>&3-"],
+        ),
+        ("! a>f", &["a > f"]),
+        ("! ! [ a ]", &["[ a ]"]),
+        ("! { a;}>f", &["! { a; } > f"]),
+        ("! a||b", &["! a || b"]),
+        ("! { a;}<f|&b|c>g", &["{ a; } < f 2>&1", "b", "c > g"]),
+        ("a&&b<f|c", &["a && b < f | c"]),
+        ("a<<X|b\none\nX", &["a <<X\none\nX\n", "b"]),
+        ("a<<X&&{ b;c;}\none\nX", &["a <<X && \none\nX\n { b; c; }"]),
+        ("{ a<<X;b;}\none\nX", &["{ a <<X\none\nX\n b; }"]),
+        ("{ a<<X& b;}\none\nX", &["{ a <<X &\none\nX\n  b; }"]),
+        (
+            "if a<<X;then b;fi\none\nX",
+            &["if a <<X\none\nX\n then\n    b;\nfi"],
+        ),
+    ] {
+        let tree = parse(line.as_bytes());
+        let node = tree.named_children(0).next().unwrap();
+        let printed = job(&tree, node, SlotWhitespace::Python).unwrap();
+        let printed: Vec<_> = printed.into_iter().map(String::from_utf8).collect();
+        let expected: Vec<_> = stages.iter().map(|text| Ok(text.to_string())).collect();
+        assert_eq!(printed, expected, "{line}");
+    }
+    assert!(job(&parse(b"a"), 9, SlotWhitespace::Python).is_err());
 }

@@ -104,6 +104,41 @@
         "stdout": "kept\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "job_disown_a_forgets_every_pid",
+      "seq": 513021,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(s() { sleep 1 >/dev/null 2>&1; }; s & a=$!; s & disown; disown %1; wait $a; echo $?; wait $!; echo $?; false & f=$!; wait $f; s & disown -r; wait $f; echo $?; wait $!; echo $?; s & disown -a; jobs; for p in $a $f $!; do wait $p; echo $?; done) 2>&1 | sed 's/pid [0-9]*/pid N/'",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n0\n1\nbash: line 1: wait: pid N is not a child of this shell\n127\nbash: line 1: wait: pid N is not a child of this shell\n127\nbash: line 1: wait: pid N is not a child of this shell\n127\nbash: line 1: wait: pid N is not a child of this shell\n127\n",
+        "stderr": ""
+      }
     }
   ]
 }
