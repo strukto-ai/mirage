@@ -31,6 +31,7 @@ interface Seen {
   url: string
   method: string
   body: string | null
+  bytes?: number[]
   contentType: string | null
   accept: string | null
   authorization: string | null
@@ -57,6 +58,7 @@ beforeEach(() => {
       url: req.url,
       method: req.method,
       body: typeof init?.body === 'string' ? init.body : null,
+      ...(init?.body instanceof Uint8Array ? { bytes: Array.from(init.body) } : {}),
       contentType: req.headers.get('content-type'),
       accept: req.headers.get('accept'),
       authorization: req.headers.get('authorization'),
@@ -200,7 +202,10 @@ describe('HttpGitHubTransport', () => {
     await t.requestRaw('POST', '/repos/o/r', data)
     await t.requestRaw('POST', '/repos/o/r', data, undefined, { 'content-type': 'image/png' })
     expect(SEEN.map((s) => s.contentType)).toEqual(['application/octet-stream', 'image/png'])
-    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.body)).toEqual([data, data])
+    expect(SEEN.map((s) => s.bytes)).toEqual([
+      [0, 255],
+      [0, 255],
+    ])
   })
 
   it('sends a body as JSON on a method that carries one', async () => {
