@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type * as FsPromises from 'node:fs/promises'
-import { access, chmod, mkdir, readdir, rmdir, writeFile } from 'node:fs/promises'
+import { access, chmod, lstat, mkdir, readdir, rmdir, stat, writeFile } from 'node:fs/promises'
 import { readdirSync, renameSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,6 +48,27 @@ function names(): string[] {
   return (readdirSync(root, { recursive: true }) as string[]).sort()
 }
 
+/** A promise and the call that settles it. */
+function gate(): [Promise<void>, () => void] {
+  let open = (): void => undefined
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return [
+    opened,
+    () => {
+      open()
+    },
+  ]
+}
+
+/** Has another process on the host swap a mount's folder for a link to `outside`, once. */
+function swap(folder: string): void {
+  if (names().includes('moved')) return
+  renameSync(join(root, 'mount', folder), join(root, 'moved'))
+  symlinkSync(join(root, 'outside'), join(root, 'mount', folder))
+}
+
 describe('core/disk/fs/rm.rmR', () => {
   it('removes a directory recursively', async () => {
     await mkdir(join(root, 'd'))
@@ -75,15 +96,91 @@ describe('core/disk/fs/rm.rmR', () => {
   it('removes a link in the place of a listed folder as a link', async () => {
     await grow(['mount/d/a', 'mount/d/e/f', 'outside/f'])
     const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
-    // Another process on the host swaps d/e once d has been listed.
     vi.mocked(readdir).mockImplementationOnce(async (host, options) => {
       const entries = await real.readdir(host, options)
-      renameSync(join(root, 'mount/d/e'), join(root, 'moved'))
-      symlinkSync(join(root, 'outside'), join(root, 'mount/d/e'))
+      swap('d/e')
       return entries
     })
     await rmR(new DiskState(join(root, 'mount')), spec('/d'))
     expect(names()).toEqual(['mount', 'moved', 'moved/f', 'outside', 'outside/f'])
+  })
+
+  // Where the swap comes, by the call it comes just before or after. A link's
+  // target holds what the folder did, and one file more.
+  it.each([
+    { when: 'before', call: 'lstat', at: 'a/d', swapped: 'a', named: '/a/d' },
+    { when: 'after', call: 'lstat', at: 'a/d', swapped: 'a', named: '/a/d' },
+    { when: 'after', call: 'readdir', at: 'a/d', swapped: 'a', named: '/a/d' },
+    { when: 'before', call: 'readdir', at: 'a/d/e', swapped: 'a/d/e', named: '/a/d/e' },
+    { when: 'after', call: 'readdir', at: 'a/d/e', swapped: 'a/d/e', named: '/a/d/e' },
+    { when: 'after', call: 'readdir', at: 'a/d/e', swapped: 'a', named: '/a/d/e' },
+  ])('$swapped swapped $when the $call of $at leads nowhere', async (row) => {
+    const { when, call, at, swapped, named } = row
+    const below = swapped === 'a' ? 'd/e' : ''
+    const kept = [join('outside', below, 'f'), join('outside', below, 'x')]
+    await grow(['mount/a/d/e/f', ...kept])
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    const hooked = <T>(host: unknown, run: () => Promise<T>): Promise<T> => {
+      if (String(host) !== join(root, 'mount', at)) return run()
+      if (when === 'before') swap(swapped)
+      return run().finally(() => {
+        if (when === 'after') swap(swapped)
+      })
+    }
+    if (call === 'readdir') {
+      vi.mocked(readdir).mockImplementation((host, options) =>
+        hooked(host, () => real.readdir(host, options)),
+      )
+    } else {
+      vi.mocked(lstat).mockImplementation((host, options) =>
+        // The path check's own looks ask for no bigints.
+        options?.bigint === true
+          ? hooked(host, () => real.lstat(host, options))
+          : real.lstat(host, options),
+      )
+    }
+    try {
+      const refused = rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
+      await expect(refused).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: named })
+    } finally {
+      vi.mocked(readdir).mockReset()
+      vi.mocked(lstat).mockReset()
+    }
+    expect(names()).toEqual(expect.arrayContaining([...kept, 'moved']))
+  })
+
+  it('never takes a folder for its own on an answer older than its look', async () => {
+    await grow(['mount/d/f', 'mount/d/e/g', 'outside/e/g'])
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    const [asked, answer] = gate()
+    const [looked, look] = gate()
+    // f asks whether d is still d, and is told so only after the swap, once
+    // e has been looked at through the link.
+    vi.mocked(stat).mockImplementation(async (host, options) => {
+      const info = await real.stat(host, options)
+      if (String(host) === join(root, 'mount/d') && options?.bigint === true) {
+        answer()
+        await looked
+        await new Promise(setImmediate)
+      }
+      return info
+    })
+    vi.mocked(lstat).mockImplementation(async (host, options) => {
+      if (String(host) !== join(root, 'mount/d/e')) return real.lstat(host, options)
+      await asked
+      swap('d')
+      const info = await real.lstat(host, options)
+      look()
+      return info
+    })
+    try {
+      const refused = rmR(new DiskState(join(root, 'mount')), spec('/d'))
+      await expect(refused).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: '/d' })
+    } finally {
+      vi.mocked(stat).mockReset()
+      vi.mocked(lstat).mockReset()
+    }
+    expect(names()).toContain('outside/e/g')
   })
 })
 

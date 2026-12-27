@@ -192,6 +192,58 @@ async def test_an_unlisted_folder_is_not_reached_through_a_link(
     assert _names(tmp_path) == [*kept, "outside", "outside/n"]
 
 
+@UNPRIVILEGED
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["d", "n"])
+async def test_a_swap_above_the_operand_leads_nowhere(
+    tmp_path, monkeypatch, name
+):
+    # The folder above is held open, so the operand itself goes wherever
+    # it was moved to, the empty folder that cannot be listed included.
+    _grow(tmp_path, ["mount/a/d/f", "mount/a/d/n/"])
+    _grow(tmp_path, ["outside/d/f", "outside/d/n/"])
+    (tmp_path / "mount/a/d/n").chmod(0)
+    _swap(monkeypatch, tmp_path, "a", name)
+    await rm_r(DiskState(tmp_path / "mount"), _spec("a/d"))
+    kept = ["mount", "mount/a", "moved", "outside", "outside/d"]
+    assert _names(tmp_path) == [*kept, "outside/d/f", "outside/d/n"]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_swapped_on_the_way_to_the_operand_is_refused(
+    tmp_path, monkeypatch
+):
+    _grow(tmp_path, ["mount/a/d/f", "outside/d/f"])
+    _swap(monkeypatch, tmp_path, "a", "a")
+    with pytest.raises(FS_ERRORS) as caught:
+        await rm_r(DiskState(tmp_path / "mount"), _spec("a/d"))
+    assert caught.value.filename == "/data/a/d"
+    kept = ["mount", "mount/a", "moved", "moved/d", "moved/d/f"]
+    assert _names(tmp_path) == [*kept, "outside", "outside/d", "outside/d/f"]
+
+
+@pytest.mark.asyncio
+async def test_a_mount_behind_a_link_is_held_too(tmp_path):
+    _grow(tmp_path, ["real/a/d/f", "real/a/g"])
+    (tmp_path / "root").symlink_to(tmp_path / "real")
+    await rm_r(DiskState(tmp_path / "root"), _spec("a/d"))
+    assert _names(tmp_path / "real") == ["a", "a/g"]
+
+
+@UNPRIVILEGED
+@pytest.mark.asyncio
+async def test_a_mounts_own_root_goes_by_its_path(tmp_path):
+    _grow(tmp_path, ["root/a", "root/e/f"])
+    (tmp_path / "root/e").chmod(0o555)
+    with pytest.raises(PermissionError) as caught:
+        await rm_r(DiskState(tmp_path / "root"), _spec(""))
+    (tmp_path / "root/e").chmod(0o755)
+    assert caught.value.filename == "/data/e/f"
+    assert _names(tmp_path) == ["root", "root/e", "root/e/f"]
+    await rm_r(DiskState(tmp_path / "root"), _spec(""))
+    assert _names(tmp_path) == []
+
+
 @pytest.mark.asyncio
 async def test_a_swapped_link_that_stays_says_why(tmp_path, monkeypatch):
     def refuse(name, *, dir_fd=None):
@@ -222,6 +274,14 @@ async def test_a_folder_another_removal_takes_first_is_no_failure(
     monkeypatch.setattr(os, "rmdir", late)
     await rm_r(DiskState(tmp_path), _spec("d"))
     assert _names(tmp_path) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operand", ["x", "missing"])
+async def test_a_file_goes_and_a_missing_path_is_no_failure(tmp_path, operand):
+    _grow(tmp_path, ["x"])
+    await rm_r(DiskState(tmp_path), _spec(operand))
+    assert _names(tmp_path) == ([] if operand == "x" else ["x"])
 
 
 @pytest.mark.asyncio

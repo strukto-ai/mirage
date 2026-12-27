@@ -459,7 +459,10 @@
   },
   "core/disk/fs/rm": {
    "python_only": {
-    "_remove_entry": "Python reaches an entry through the directories' descriptors; node:fs takes paths alone."
+    "_opened": "Python's walk holds its folders open, so a swapped one leads nowhere; node:fs takes paths alone, so TypeScript asks each folder's identity again before a removal in it (unmoved)."
+   },
+   "typescript_only": {
+    "unmoved": "Python's walk holds its folders open, so a swapped one leads nowhere; node:fs takes paths alone, so TypeScript asks each folder's identity again before a removal in it (unmoved)."
    }
   },
   "core/disk/utils": {
