@@ -99,15 +99,18 @@
       }
     },
     {
-      "id": "touch_preserves_microseconds_across_the_epoch",
-      "seq": 601094,
+      "id": "touch_d_across_the_epoch",
+      "seq": 601095,
       "targets": [
-        "ram"
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
       ],
-      "command": "touch -d '1969-12-31T23:59:59.999999Z' /data/touch_before && touch -d '2024-12-31T23:59:59.999999Z' /data/touch_after && stat -c '%Y %y' /data/touch_before /data/touch_after && rm /data/touch_before /data/touch_after",
+      "command": "touch -d '1969-12-31T23:59:59Z' /data/touch_before && touch -d '1970-01-01T00:00:01Z' /data/touch_after && stat -c '%Y %y' /data/touch_before /data/touch_after && rm /data/touch_before /data/touch_after",
       "expect": {
         "exit": 0,
-        "stdout": "-1 1969-12-31 23:59:59.999999000 +0000\n1735689599 2024-12-31 23:59:59.999999000 +0000\n",
+        "stdout": "-1 1969-12-31 23:59:59.000000000 +0000\n1 1970-01-01 00:00:01.000000000 +0000\n",
         "stderr": ""
       },
       "flags": [

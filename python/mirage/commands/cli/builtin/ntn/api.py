@@ -295,7 +295,10 @@ def classify(
         return
     if ":" in token and "=" not in token.split(":", 1)[0]:
         name, _, raw = token.partition(":")
-        headers[name] = raw
+        # ntn 0.21.9 sends its selected version before any inline copy.
+        # Keep that first value without folding two dates into one header.
+        if name.lower() != "notion-version":
+            headers[name] = raw
         return
     if "=" in token:
         name, _, raw = token.partition("=")

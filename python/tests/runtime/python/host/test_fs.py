@@ -226,8 +226,11 @@ class TestStatShape:
         # shutil.copystat reads st_flags when the platform has it, and
         # a None there is handed straight to the host's chflags.
         _, patched = seeded()
+        modified_ns = 1_700_000_000_123_456_000
+        patched.utime("/data/dir/a.txt", ns=(0, modified_ns))
         st = patched.stat("/data/dir/a.txt")
-        assert st.st_mtime_ns == int(st.st_mtime * 1_000_000_000)
+        assert st.st_mtime_ns == modified_ns
+        assert st.st_mtime == modified_ns / 1_000_000_000
         assert st.st_blksize == 4096
         assert st.st_blocks == 8
         for field in ("st_flags", "st_gen", "st_birthtime"):
@@ -237,11 +240,12 @@ class TestStatShape:
     def test_an_unlinked_descriptor_keeps_every_field(self, seeded):
         _, patched = seeded()
         fd = patched.open("/data/dir/a.txt", os.O_RDONLY)
+        modified_ns = patched.fstat(fd).st_mtime_ns
         patched.unlink("/data/dir/a.txt")
         st = patched.fstat(fd)
         patched.close(fd)
         assert (st.st_nlink, st.st_size, st.st_blksize) == (0, 5, 4096)
-        assert st.st_mtime_ns == int(st.st_mtime * 1_000_000_000)
+        assert st.st_mtime_ns == modified_ns
 
     def test_two_paths_are_not_the_same_file(self, seeded):
         _, patched = seeded()
