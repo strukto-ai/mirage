@@ -410,9 +410,9 @@ class FileWriters:
         # The first write that failed, and the file it was on.
         self.failure: tuple[FileDescription, Exception] | None = None
         # Whether one failed that was made where `set -e` ends the shell,
-        # and where the last such write not yet committed ends in its file.
+        # and the files whose uncommitted writes include one made there.
         self.ended_shell = False
-        self._strict: dict[int, int] = {}
+        self._strict: set[int] = set()
         self._files: dict[int, FileDescription] = {}
         self._open: set[int] = set()
         self._taken: set[int] = set()
@@ -485,7 +485,7 @@ class FileWriters:
                 raise
             self._files[id(file)] = file
             if self.session.errexit_holds:
-                self._strict[id(file)] = file.offset + len(data)
+                self._strict.add(id(file))
             self._failed(id(file), exc)
 
     async def stream(self, file: FileDescription, data: bytes) -> bool:
@@ -503,7 +503,7 @@ class FileWriters:
             if not data or file.lost:
                 return True
             if self.session.errexit_holds:
-                self._strict[key] = file.offset + len(data)
+                self._strict.add(key)
             if key in self._broken:
                 self._failed(key, self._broken[key])
                 return True
@@ -647,7 +647,7 @@ class FileWriters:
         except Exception as exc:
             self._failed(key, exc)
         else:
-            self._strict.pop(key, None)
+            self._strict.discard(key)
 
     def _stand(self, key: int) -> None:
         """Put a descriptor where its store stopped, not past the bytes
@@ -661,22 +661,17 @@ class FileWriters:
             self._files[key].offset = landed
 
     def _failed(self, key: int, exc: Exception) -> None:
-        file = self._files[key]
-        written = file.offset
         self._stand(key)
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
         self._broken[key] = exc
-        # The last write of a commit that failed did fail, and so did one that
-        # ends past where the store stopped; an earlier one may have landed.
-        # How much of an append landed is not known.
-        ends = self._strict.pop(key, None)
-        if ends is not None and (
-            file.append or ends >= written or ends > file.offset
-        ):
+        # A store does not say which writes of a failed commit it took, so
+        # any that `set -e` held for counts as failed.
+        if key in self._strict:
+            self._strict.discard(key)
             self.ended_shell = True
         if self.failure is None:
-            self.failure = file, exc
+            self.failure = self._files[key], exc
 
 
 async def _end_of(dispatch: DispatchFn, scope: PathSpec, start: int) -> int:

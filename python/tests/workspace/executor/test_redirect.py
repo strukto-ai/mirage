@@ -2231,70 +2231,71 @@ def test_a_job_that_dies_telling_of_a_failed_write_ends_by_the_signal():
     assert stdout == f"[1]+  Broken pipe             {job} 1>&-\n"
 
 
-class _Filling(RAMVFS):
-    """Takes eight bytes in a file and refuses the rest, as a disk that is
-    filling up."""
+class _Failing(RAMVFS):
+    """Fails a write of more than eight bytes, as a disk that is filling up.
+
+    Args:
+        left (Callable[[bytes], bytes]): what the file holds of it after.
+    """
+
+    def __init__(self, left):
+        super().__init__()
+        self.left = left
 
     async def write(self, path, data, *, atomic=False):
         body = await materialize(data)
-        await super().write(path, body[:8], atomic=atomic)
-        if len(body) > 8:
+        fails = len(body) > 8
+        await super().write(
+            path, self.left(body) if fails else body, atomic=atomic
+        )
+        if fails:
             raise OSError(errno.ENOSPC, "No space left on device")
 
     async def append(self, path, data):
         body = await materialize(data)
-        await super().append(path, body[:8])
-        if len(body) > 8:
+        fails = len(body) > 8
+        await super().append(path, self.left(body) if fails else body)
+        if fails:
             raise OSError(errno.ENOSPC, "No space left on device")
 
 
 @pytest.mark.parametrize(
-    ("operator", "body", "said"),
+    "body",
     [
-        (">f", "trap 'echo a; set +e; echo too much; exit 6' EXIT", "6 0"),
-        (">f", "trap 'echo too much; set +e; echo a; exit 6' EXIT", "1 0"),
-        (">>f", "trap 'echo too much; set +e; echo a; exit 0' EXIT", "1 0"),
-        (
-            ">f",
-            "trap 'false; echo cleaned >&2; exit 6' EXIT; "
-            "echo a; set +e; echo too much",
-            "cleaned\n6 0",
-        ),
-        (
-            ">>f",
-            "trap 'false; echo cleaned >&2; exit 6' EXIT; "
-            "echo too much & wait; set +e",
-            "cleaned\n6 0",
-        ),
+        # The store took the first write and refused the one after `set +e`.
+        "echo a; set +e; echo too much",
+        # The write is a job's, which ends no shell but its own.
+        "echo too much & wait; set +e",
     ],
 )
-def test_set_e_acts_on_the_writes_the_store_did_not_take(operator, body, said):
-    # One commit takes both writes, and the store stops inside the second or
-    # the first; a job's write ends no shell but its own. Pinned on bash 5.2,
-    # `ulimit -f` for the disk.
+def test_an_exit_action_finishes_after_a_refused_write(body):
+    # Pinned on bash 5.2, `ulimit -f` for the disk.
     [(stdout, _, _)] = shell_lines(
-        f"echo 1234567 >f; {{ set -e; {body}; }} 2>&1 {operator} | cat; "
-        'echo "${PIPESTATUS[*]}"',
-        store=_Filling,
+        "{ set -e; trap 'false; echo cleaned >&2; exit 6' EXIT; "
+        f'{body}; }} 2>&1 >f | cat; echo "${{PIPESTATUS[*]}}"',
+        store=partial(_Failing, lambda written: written[:8]),
     )
-    assert stdout == f"bash: line 1: f: No space left on device\n{said}\n"
+    assert stdout == (
+        "bash: line 1: f: No space left on device\ncleaned\n6 0\n"
+    )
 
 
-class _Unanswered(RAMVFS):
-    """Takes a write whole and fails all the same, as a service whose answer
-    is lost."""
-
-    async def write(self, path, data, *, atomic=False):
-        body = await materialize(data)
-        await super().write(path, body, atomic=atomic)
-        if body:
-            raise OSError(errno.EIO, "Input/output error")
-
-
-def test_set_e_acts_on_a_write_whose_answer_was_lost():
+@pytest.mark.parametrize("operator", [">f", ">>f"])
+@pytest.mark.parametrize(
+    "left",
+    [
+        pytest.param(lambda written: b"", id="nothing"),
+        pytest.param(lambda written: written[:8], id="a part"),
+        pytest.param(lambda written: written, id="all"),
+        pytest.param(lambda written: b"from another client\n", id="other"),
+    ],
+)
+def test_a_failed_commit_fails_the_write_set_e_held_for(left, operator):
+    # What the file holds after does not tell which of the two writes landed.
     [(stdout, _, _)] = shell_lines(
-        "{ set -e; trap 'echo a; exit 0' EXIT; } 2>&1 >f | cat; "
-        'echo "${PIPESTATUS[*]}"',
-        store=_Unanswered,
+        "echo 1234567 >f; { set -e; "
+        "trap 'echo too much; set +e; echo a; exit 0' EXIT; } "
+        f'2>&1 {operator} | cat; echo "${{PIPESTATUS[*]}}"',
+        store=partial(_Failing, left),
     )
-    assert stdout == "bash: line 1: f: Input/output error\n1 0\n"
+    assert stdout == "bash: line 1: f: No space left on device\n1 0\n"

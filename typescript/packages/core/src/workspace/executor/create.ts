@@ -326,8 +326,8 @@ export class FileWriters implements OpenFiles {
   failure: readonly [FileDescription, unknown] | null = null
   /** Whether one failed that was made where `set -e` ends the shell. */
   endedShell = false
-  // Where the last such write not yet committed ends in its file.
-  private readonly strict = new Map<FileDescription, number>()
+  // The files whose uncommitted writes include one made there.
+  private readonly strict = new Set<FileDescription>()
   writing: Promise<void> = Promise.resolve()
   private readonly files = new Set<FileDescription>()
   private readonly opened = new Set<FileDescription>()
@@ -393,7 +393,7 @@ export class FileWriters implements OpenFiles {
       await writeDescription(this.dispatch, this.session, file, data)
     } catch (error) {
       if (this.over) throw error
-      if (this.session.errexitHolds) this.strict.set(file, file.offset + data.byteLength)
+      if (this.session.errexitHolds) this.strict.add(file)
       this.failed(file, error)
     }
   }
@@ -406,7 +406,7 @@ export class FileWriters implements OpenFiles {
     return inTurn(this, async () => {
       if (!this.opened.has(file)) return false
       if (data.byteLength === 0 || file.lost) return true
-      if (this.session.errexitHolds) this.strict.set(file, file.offset + data.byteLength)
+      if (this.session.errexitHolds) this.strict.add(file)
       if (this.broken.has(file)) {
         this.failed(file, this.broken.get(file))
         return true
@@ -557,7 +557,6 @@ export class FileWriters implements OpenFiles {
   }
 
   private failed(file: FileDescription, error: unknown): void {
-    const written = file.offset
     this.stand(file)
     if (
       error instanceof PipeClosed ||
@@ -566,13 +565,9 @@ export class FileWriters implements OpenFiles {
     )
       throw error
     this.broken.set(file, error)
-    // The last write of a commit that failed did fail, and so did one that ends
-    // past where the store stopped; an earlier one may have landed. How much of
-    // an append landed is not known.
-    const ends = this.strict.get(file)
-    this.strict.delete(file)
-    if (ends !== undefined && (file.append || ends >= written || ends > file.offset))
-      this.endedShell = true
+    // A store does not say which writes of a failed commit it took, so any that
+    // `set -e` held for counts as failed.
+    if (this.strict.delete(file)) this.endedShell = true
     this.failure ??= [file, error]
   }
 }
