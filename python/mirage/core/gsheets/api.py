@@ -51,7 +51,7 @@ class SheetsClient:
     async def read_spreadsheet(self, spreadsheet_id: str) -> bytes:
         """Fetch spreadsheet JSON, cell values included and formats left out.
 
-        Drive uses the `fields` mask to keep cell values and omit bulky
+        Sheets uses the `fields` mask to keep cell values and omit bulky
         formatting and grid metadata. Use `gws sheets spreadsheets get`
         for formatting.
 

@@ -42,7 +42,7 @@ export class SheetsClient implements SheetsApi {
   /**
    * Fetch spreadsheet JSON, cell values included and formats left out.
    *
-   * Drive uses the `fields` mask to keep cell values and omit bulky formatting
+   * Sheets uses the `fields` mask to keep cell values and omit bulky formatting
    * and grid metadata. Use `gws sheets spreadsheets get` for formatting.
    */
   async readSpreadsheet(spreadsheetId: string): Promise<Uint8Array> {
