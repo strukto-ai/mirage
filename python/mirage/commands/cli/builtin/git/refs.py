@@ -21,6 +21,7 @@ from dulwich.objects import ObjectID
 from dulwich.refs import (
     DictRefsContainer,
     Ref,
+    RefsContainer,
     SymrefLoop,
     read_packed_refs_with_peeled,
 )
@@ -382,18 +383,18 @@ async def load_refs(
 
 
 async def other_heads(
-    vfs: Files, location: RepoLocation
+    vfs: Files, location: RepoLocation, table: RefsContainer
 ) -> list[tuple[str, bytes]]:
-    """The commits a repository's other checkouts are detached at, each
-    with git's name for that HEAD.
+    """The commits a repository's other checkouts are at, each with git's
+    name for that HEAD; none for one on a branch with no commit yet.
 
     The main checkout's is first, then the linked worktrees' by name,
-    which git takes in the order the file system lists them (2.50.1). A
-    HEAD on a branch is left out: the refs hold what it names.
+    which git takes in the order the file system lists them (2.50.1).
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
+        table (RefsContainer): every ref, as load_refs reads them.
     """
     checkouts = [("main-worktree", location.commondir)]
     root = location.commondir.join(WORKTREES)
@@ -406,6 +407,9 @@ async def other_heads(
         if gitdir.virtual == location.gitdir.virtual:
             continue
         value = await raw_ref(vfs, gitdir, RefTable({}), HEAD_FILE)
+        if value is not None and value.startswith(SYMREF_PREFIX):
+            branch = value.removeprefix(SYMREF_PREFIX).strip()
+            value = await raw_ref(vfs, gitdir, table, branch)
         if value is not None and HEX_ID.fullmatch(value):
             heads.append((f"{name}/{HEAD_FILE}", value.encode()))
     return heads
@@ -506,7 +510,7 @@ def whole_ref_name(name: str) -> bool:
 
 
 async def raw_ref(
-    vfs: Files, gitdir: PathSpec, table: DictRefsContainer, name: str
+    vfs: Files, gitdir: PathSpec, table: RefsContainer, name: str
 ) -> str | None:
     """A ref's raw value, an object id or ``ref: <target>``, None for none.
 
@@ -517,7 +521,7 @@ async def raw_ref(
     Args:
         vfs (Files): the session's files.
         gitdir (PathSpec): this checkout's git directory.
-        table (DictRefsContainer): every ref, as load_refs reads them.
+        table (RefsContainer): every ref, as load_refs reads them.
         name (str): the full ref name.
     """
     known = table.read_ref(Ref(encode_text(name)))

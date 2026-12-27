@@ -247,10 +247,10 @@ async def ls_remote(
     )
     if fl.as_bool("get_url"):
         return encode_text(f"{url}\n"), IOResult()
-    start = start_point(fl)
-    if location is not None:
-        bare = location.bare
-        start = location.gitdir if bare else location.worktree
+    # Outside a work tree a relative path is read from the folder the line
+    # runs in (git 2.50.1).
+    entered = location is not None and not location.no_work_tree
+    start = location.worktree if location and entered else start_point(fl)
     try:
         transport = await open_transport(
             ctx, url, start, await configured_headers(ctx, cfg)

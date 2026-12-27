@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from mirage.commands.cli.builtin.git.branch import branch_upstream
 from mirage.commands.cli.builtin.git.changes import (
+    IGNORED,
     RENAME_THRESHOLD,
     UNTRACKED,
     StatusRow,
@@ -25,7 +26,10 @@ from mirage.commands.cli.builtin.git.changes import (
     collect,
     ignored_submodules,
 )
-from mirage.commands.cli.builtin.git.constants import IGNORE_NONE
+from mirage.commands.cli.builtin.git.constants import (
+    IGNORE_NONE,
+    IGNORE_UNTRACKED,
+)
 from mirage.commands.cli.builtin.git.diff_output import similarity
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.io import read_optional
@@ -284,11 +288,16 @@ async def _selected_rows(
         show_ignored (bool): whether ignored files are reported.
         patterns (Sequence[PathPattern]): the pathspecs.
     """
+    # An ignored directory is listed for a file in it that a pathspec names.
     kept = [
         row
         for row in rows
         if row.index_status != UNTRACKED
-        and pathspec_selects(row.name, patterns)
+        and (
+            row.index_status == IGNORED
+            and row.name.endswith("/")
+            or pathspec_selects(row.name, patterns)
+        )
     ]
     names = [row.name for row in rows if row.index_status == UNTRACKED]
     files: list[str] = []
@@ -365,7 +374,12 @@ async def status(
         parsed.ignored,
         patterns,
         embedded={},
-        ignored=ignored_submodules(fl, IGNORE_NONE),
+        ignored=ignored_submodules(
+            fl,
+            IGNORE_UNTRACKED
+            if parsed.untracked == UNTRACKED_NO
+            else IGNORE_NONE,
+        ),
     )
     if patterns:
         rows = await _selected_rows(

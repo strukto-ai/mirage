@@ -51,7 +51,7 @@ async def test_a_binary_patch_applies(tmp_path: Path):
     """
     git = ["git", "-C", str(tmp_path), "-c", "user.name=a"]
     git += ["-c", "user.email=a@b"]
-    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
     sizes = (0, 1, 2, 3, 4, 38, 39, 40, 41, 42, 60, 3000)
     noise = random.Random(7)
     for turn in ("one", "two"):

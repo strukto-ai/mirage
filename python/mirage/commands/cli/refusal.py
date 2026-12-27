@@ -22,6 +22,7 @@ from mirage.commands.cli.commander import (
 from mirage.commands.cli.constants import (
     CLAP_EXIT,
     CLICK_EXIT,
+    GIT_JOINED_VALUES,
     GIT_LONG_OPTIONS,
     GIT_SYNOPSES,
     GIT_USAGE_GAP,
@@ -30,6 +31,7 @@ from mirage.commands.cli.constants import (
     GIT_WALKERS,
     HELP_EXIT,
     POPPLER_EXIT,
+    SHORTLOG_JOINED_VALUES,
     USAGE_EXIT,
 )
 from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
@@ -373,6 +375,27 @@ def git_option_refusal(
     ):
         return "", f"error: {noun} `{last.lstrip('-')}' requires a value\n"
     return "", f"error: unknown {noun} `{word.lstrip('-')}'\n{usage}"
+
+
+def _git_walk_refusal(
+    word: str, path: str, spec: CommandSpec
+) -> tuple[bytes, int]:
+    """A walk's answer to an option it does not have: one line for ``log``
+    and its kin, the usage block alone for ``rev-list``, and both for
+    ``shortlog``, which keeps the dashes (git 2.50.1).
+
+    Args:
+        word (str): the option as typed.
+        path (str): the verb's path under git.
+        spec (CommandSpec): the leaf's grammar, for its usage block.
+
+    Returns:
+        The stderr and the exit code.
+    """
+    if path not in ("rev-list", "shortlog"):
+        return encode_text(f"fatal: unrecognized argument: {word}\n"), 128
+    line = f"error: unknown option `{word}'\n" if path == "shortlog" else ""
+    return encode_text(line + git_usage(path, spec)), USAGE_EXIT
 
 
 def clap_supplied(
@@ -1144,6 +1167,11 @@ def leaf_refusal(
         needy = parsed.needs_value_options[0]
         if needy == "n" and path in ("log", "reflog", "rev-list"):
             return b"error: -n requires an argument\n", 128, None
+        joined = (
+            SHORTLOG_JOINED_VALUES if path == "shortlog" else GIT_JOINED_VALUES
+        )
+        if needy in joined and path in GIT_WALKERS:
+            return *_git_walk_refusal(needy, path, spec), None
         if needy in GIT_WALK_VALUES and path in GIT_WALKERS:
             return (
                 encode_text(f"fatal: Option '{needy}' requires a value\n"),

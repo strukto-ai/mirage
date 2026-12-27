@@ -1127,6 +1127,7 @@ GIT = CLI(
                 description="Show reference history",
                 arguments=(
                     *REFLOG_OPTIONS,
+                    *MAILMAP_OPTIONS,
                     *ABBREV_OPTIONS,
                     *ABBREV_COMMIT_OPTIONS,
                     *DIFF_OPTIONS,
@@ -1711,6 +1712,7 @@ GIT = CLI(
                         allow_dashed_operands=True,
                         arguments=(
                             *REFLOG_OPTIONS,
+                            *MAILMAP_OPTIONS,
                             *ABBREV_OPTIONS,
                             *ABBREV_COMMIT_OPTIONS,
                             *DIFF_OPTIONS,

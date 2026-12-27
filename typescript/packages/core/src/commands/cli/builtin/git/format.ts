@@ -78,6 +78,7 @@ const HEX_DIGITS = /[0-9a-fA-F]/
 
 // A color, which prints nothing: no output here is a terminal's.
 const COLOR = /%C(red|green|blue|reset|\([^)]*\))/y
+const OPEN_COLOR = '%C('
 // What a reflog's format prints without the commit an entry names.
 const ENTRY_PLACEHOLDER = new RegExp(`%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{2})|${COLOR.source}`, 'g')
 
@@ -160,6 +161,8 @@ export function parsePretty(value: string, dated = false): LogFormat {
  */
 export function readsCommit(fmt: LogFormat): boolean {
   if (fmt.template === null) return fmt.kind !== 'oneline'
+  // A color past the last closing parenthesis has none to end at.
+  if (fmt.template.includes(OPEN_COLOR, fmt.template.lastIndexOf(')') + 1)) return true
   return fmt.template.replace(ENTRY_PLACEHOLDER, '').includes('%')
 }
 
@@ -392,6 +395,7 @@ export function renderTemplate(
     ['m', mark],
   ])
   const out: string[] = []
+  const closed = template.lastIndexOf(')')
   let i = 0
   while (i < template.length) {
     const char = template[i] ?? ''
@@ -402,7 +406,8 @@ export function renderTemplate(
     }
     const marker = template[i + 1] ?? ''
     COLOR.lastIndex = i
-    if (COLOR.test(template)) {
+    // One left open is text, told without looking to the end for each.
+    if (!(i > closed && template.startsWith(OPEN_COLOR, i)) && COLOR.test(template)) {
       i = COLOR.lastIndex
       continue
     }

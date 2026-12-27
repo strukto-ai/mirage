@@ -23,6 +23,7 @@ from mirage.commands.cli.builtin.git import GIT
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.commands.cli.builtin.git.conftest import answers
 
 ENV = {
     **os.environ,
@@ -58,7 +59,6 @@ LINES = [
     ("r", "diff --no-index --exit-code a/x a/x"),
     ("r", "diff --no-index -R /dev/null t"),
     ("r", "diff --no-index a nosuch"),
-    ("r/a", "diff --no-index x ../nosuch"),
     ("r/a", "diff --no-index --relative ./x ../b/x"),
     ("r/a", "diff ../../out/f x"),
     ("r/a", "diff --name-only -- ../../out/f ../../out/g"),
@@ -89,3 +89,19 @@ async def test_two_paths_compare_as_git_compares_them(tmp_path: Path):
                 native.stdout,
                 native.stderr,
             )
+
+
+@pytest.mark.asyncio
+async def test_a_path_that_is_not_there_is_named_as_it_is_typed():
+    # As git 2.56.1 says it: 2.50.1 names one from the top of the work tree
+    # and reads an empty one as the folder the line runs in.
+    asked = {
+        "diff --no-index x ../nosuch": "../nosuch",
+        "diff --no-index '' x": "",
+        "diff --no-index x ''": "",
+    }
+    setup = "git init -q /repo && mkdir /repo/a && echo f > /repo/a/x"
+    assert await answers(setup, asked, "/repo/a") == {
+        line: (1, "", f"error: Could not access '{path}'\n")
+        for line, path in asked.items()
+    }

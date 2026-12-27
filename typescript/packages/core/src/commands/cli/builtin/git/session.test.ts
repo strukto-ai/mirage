@@ -22,6 +22,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { answers, type Answer } from '../../../../../tests/fixtures/git_lines.ts'
 import { GIT } from './index.ts'
 
 const BUILDER = fileURLToPath(
@@ -224,4 +225,45 @@ it('refuses --output on a read-only mount', async () => {
       "fatal: could not open 'out' for writing: Read-only file system\n",
     ])
   }
+})
+
+it('opens an --output file as Linux does', async () => {
+  const [folder, missing] = ['Is a directory', 'No such file or directory']
+  const setup =
+    'git init -q /repo && cd /repo && mkdir d && echo kept > f && git add f && git commit -qm one'
+  const top = {
+    'f/': ['f/', folder],
+    'none/': ['none/', folder],
+    d: ['d', folder],
+    'f/.': ['f/.', 'Not a directory'],
+    'f/x/y': ['f/x/y', 'Not a directory'],
+    'none/x': ['none/x', missing],
+    'none/../out': ['none/../out', missing],
+    '': ['', missing],
+  }
+  // git names a file from the top of the work tree.
+  const below = {
+    'x/': ['d/x/', folder],
+    'none/x': ['d/none/x', missing],
+    '../f/x': ['d/../f/x', 'Not a directory'],
+    '/none/x': ['/none/x', missing],
+    '': ['d/', folder],
+  }
+  for (const [where, words] of [
+    ['/repo', top],
+    ['/repo/d', below],
+  ] as const)
+    for (const verb of ['log', 'diff --cached']) {
+      const asked = Object.entries(words).map(([word, [name = '', why = '']]): [string, Answer] => [
+        `${verb} --output='${word}'`,
+        [128, '', `fatal: could not open '${name}' for writing: ${why}\n`],
+      ])
+      const lines = asked.map(([line]) => line)
+      expect(await answers(setup, lines, where)).toEqual(Object.fromEntries(asked))
+    }
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  const kept = await ws.shell(`${setup} && git log --output=f/; cat f`)
+  expect(kept.stdoutText).toBe('kept\n')
+  await ws.close()
 })

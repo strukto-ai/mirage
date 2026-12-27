@@ -757,6 +757,9 @@ def test_a_long_untouched_stretch_reaches_the_next_shown_commit():
         ("perl_regexp", r"t\Kwo", "two", "C", True),
         ("perl_regexp", r"\Qa.b\E", "a.b", "C", True),
         ("perl_regexp", r"\Qa.b\E", "axb", "C", False),
+        # Under UTF-8 git reads Perl's classes as Unicode's (2.50.1).
+        ("perl_regexp", r"^\w\b", "é", "C.UTF-8", True),
+        ("perl_regexp", r"^\w", "é", "C", False),
         ("fixed_strings", "a.b", "a.b", "C", True),
         ("fixed_strings", "a.b", "axb", "C", False),
         ("fixed_strings", "CAFÉ", "café", "C", False),

@@ -32,6 +32,13 @@ from tests.commands.cli.builtin.git.conftest import mounted
 
 FIXTURE = Path(__file__).resolve().parents[6] / "integ/fixtures/git"
 FORMS = json.loads((FIXTURE / "read-only.json").read_text())
+CORNERS = [
+    (folder, form)
+    for folder, forms in json.loads(
+        (FIXTURE / "corners.json").read_text()
+    ).items()
+    for form in forms
+]
 ENV = {
     **os.environ,
     "LC_ALL": "C",
@@ -41,31 +48,61 @@ ENV = {
 }
 
 
-@pytest.fixture(scope="module")
-def readonly_repo(tmp_path_factory):
-    path = tmp_path_factory.mktemp("readonly")
-    subprocess.run(
-        ["bash", str(FIXTURE / "read-only.sh"), str(path)], check=True, env=ENV
-    )
+def built(name: str, path: Path) -> Path:
+    """The repository a fixture script builds.
+
+    Args:
+        name (str): the script, less its ending.
+        path (Path): where it goes.
+    """
+    script = str(FIXTURE / f"{name}.sh")
+    subprocess.run(["bash", script, str(path)], check=True, env=ENV)
     return path
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("form", FORMS)
-async def test_native_git(readonly_repo, form):
+async def agrees(repo: Path, folder: str, form: str) -> None:
+    """Assert that a line answers as the machine's own git does.
+
+    Args:
+        repo (Path): the repository.
+        folder (str): the folder the line runs in, below its top.
+        form (str): the line, less the leading ``git``.
+    """
     native = subprocess.run(
-        ["git", "-C", str(readonly_repo), *shlex.split(form)],
+        ["git", "-C", str(repo / folder), *shlex.split(form)],
         capture_output=True,
         env={**ENV, "GIT_CONFIG_COUNT": "0"},
     )
-    with mounted(readonly_repo) as ws:
+    with mounted(repo) as ws:
         ws.register_cli("git", GIT)
-        got = await ws.shell("git -C /repo " + form)
+        got = await ws.shell(f"git -C '/repo/{folder}' {form}")
     assert (got.exit_code, got.stdout or b"", got.stderr or b"") == (
         native.returncode,
         native.stdout,
         native.stderr,
     )
+
+
+@pytest.fixture(scope="module")
+def readonly_repo(tmp_path_factory):
+    return built("read-only", tmp_path_factory.mktemp("readonly"))
+
+
+@pytest.fixture(scope="module")
+def corner_repo(tmp_path_factory):
+    return built("corners", tmp_path_factory.mktemp("corners"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", FORMS)
+async def test_native_git(readonly_repo, form):
+    await agrees(readonly_repo, "", form)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder,form", CORNERS)
+async def test_native_git_in_corners(corner_repo, folder, form):
+    await agrees(corner_repo, folder, form)
 
 
 # A commit with no parent in the walk is drawn a column apart from the

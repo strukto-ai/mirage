@@ -204,3 +204,39 @@ async def test_clone_and_fetch_between_workspace_repositories_match_git(
             result = await ws.shell(f"cd /w && {step}")
         actual = (result.exit_code, result.stdout or b"", result.stderr or b"")
         assert actual == _native(native, step), step
+
+
+@pytest.mark.asyncio
+async def test_a_bare_repository_guards_no_branch_and_reads_paths_from_here():
+    setup = """
+git init -q -b main /w/src && cd /w/src && echo 1 > a && git add . &&
+git commit -qm one && git clone -q /w/src /w/dst &&
+git init -q --bare /w/b.git && echo 2 > a && git commit -qam two
+"""
+    guarded = (
+        "fatal: refusing to fetch into branch 'refs/heads/main' "
+        "checked out at '/w/dst'\n"
+    )
+    asked = {
+        "cd /w/dst && git fetch ../src HEAD:main": (128, guarded),
+        # What the line says of core.bare counts (git 2.50.1).
+        "cd /w/dst && git -c core.bare=true fetch ../src HEAD:main": (
+            0,
+            "From ../src\n   {}..{}  HEAD       -> main\n",
+        ),
+        "cd /w/b.git/refs && git fetch -q ../../src main:new": (0, ""),
+        "cd /w/b.git/refs && git ls-remote -q ../../src nosuch": (0, ""),
+        "cd /w && git --git-dir=b.git fetch -q src main:other": (0, ""),
+    }
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        assert (await ws.shell(setup)).exit_code == 0
+        ids = await ws.shell("git -C /w/src log --reverse --format=%h")
+        old_new = (await ids.stdout_str()).split()
+        for line, (code, told) in asked.items():
+            got = await ws.shell(line)
+            assert (line, got.exit_code, await got.stderr_str()) == (
+                line,
+                code,
+                told.format(*old_new),
+            )

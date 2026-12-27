@@ -53,6 +53,7 @@ from mirage.commands.cli.builtin.git.refs import (
 )
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
+    config_bool,
     open_repo,
     read_config,
 )
@@ -74,6 +75,7 @@ from mirage.commands.cli.builtin.git.util import (
     columns,
     multivar,
     require_vfs,
+    start_point,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -776,7 +778,9 @@ async def fetch(
             )
             merge = decode_text(merges[-1]) if merges else None
     bare = location.bare
-    start = location.gitdir if bare else location.worktree
+    # Outside a work tree a relative remote is read from the folder the
+    # line runs in (git 2.50.1).
+    start = start_point(fl) if location.no_work_tree else location.worktree
     try:
         transport = await open_transport(
             ctx, url, start, await configured_headers(ctx, cfg)
@@ -790,7 +794,12 @@ async def fetch(
     wanted, notes = ignore_funny(
         _plan(adv, typed, configured, merge, fl.as_bool("tags"))
     )
-    checked = None if bare else head.ref
+    # What ``-c`` says of core.bare counts here, and only here.
+    linked = location.gitdir.virtual != location.commondir.virtual
+    unchecked = not linked and await config_bool(
+        vfs, location, b"core", b"bare", False
+    )
+    checked = None if unchecked else head.ref
     for want in wanted:
         if want.local is not None and want.local == checked:
             raise GitError(

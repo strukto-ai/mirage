@@ -85,8 +85,28 @@
       }
     },
     {
-      "id": "git_reflog_cleanup",
+      "id": "git_reflog_takes_the_dates_of_the_moves",
       "seq": 17700308,
+      "command": "(cd /repo/moves && for line in 'reflog --since=1700000250' 'reflog --until=1700000150' 'reflog --since=1700000050 --until=1700000250' 'reflog --since=1700000050 --skip=1 -1' 'stash list --since=1700000500' 'stash list --until=1700000500'; do echo \"$line:\"; git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "reflog --since=1700000250:\n3661a6a HEAD@{0}: checkout: moving from side to main\n0\nreflog --until=1700000150:\n3661a6a HEAD@{2}: commit: two\n714c226 HEAD@{3}: commit (initial): one\n0\nreflog --since=1700000050 --until=1700000250:\n06b10d6 HEAD@{1}: commit: three\n3661a6a HEAD@{2}: commit: two\n0\nreflog --since=1700000050 --skip=1 -1:\n06b10d6 HEAD@{1}: commit: three\n0\nstash list --since=1700000500:\n0\nstash list --until=1700000500:\nstash@{0}: On main: half done\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_reflog_maps_names_as_log_does",
+      "seq": 17700309,
+      "command": "(cd /repo/moves && echo 'M <m@example.com> <a@example.com>' > .mailmap && for line in 'reflog -1 --pretty=full' 'reflog -1 --pretty=full --no-mailmap' '-c log.mailmap=false reflog -1 --pretty=full' '-c log.mailmap=false reflog -1 --pretty=full --mailmap' '-c log.mailmap=false stash list --pretty=full'; do echo \"$line:\"; git $line; echo $?; done; rm .mailmap)",
+      "expect": {
+        "exit": 0,
+        "stdout": "reflog -1 --pretty=full:\ncommit 3661a6a\nReflog: HEAD@{0} (B <b@example.com>)\nReflog message: checkout: moving from side to main\nAuthor: M <m@example.com>\nCommit: M <m@example.com>\n\n    two\n0\nreflog -1 --pretty=full --no-mailmap:\ncommit 3661a6a\nReflog: HEAD@{0} (B <b@example.com>)\nReflog message: checkout: moving from side to main\nAuthor: A <a@example.com>\nCommit: A <a@example.com>\n\n    two\n0\n-c log.mailmap=false reflog -1 --pretty=full:\ncommit 3661a6a\nReflog: HEAD@{0} (B <b@example.com>)\nReflog message: checkout: moving from side to main\nAuthor: A <a@example.com>\nCommit: A <a@example.com>\n\n    two\n0\n-c log.mailmap=false reflog -1 --pretty=full --mailmap:\ncommit 3661a6a\nReflog: HEAD@{0} (B <b@example.com>)\nReflog message: checkout: moving from side to main\nAuthor: M <m@example.com>\nCommit: M <m@example.com>\n\n    two\n0\n-c log.mailmap=false stash list --pretty=full:\ncommit f33c6fb7525576028dfed6c77c34e79e3f313f6a\nReflog: refs/stash@{0} (B <b@example.com>)\nReflog message: On main: half done\nMerge: 3661a6a 714c226\nAuthor: A <a@example.com>\nCommit: A <a@example.com>\n\n    On main: half done\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_reflog_cleanup",
+      "seq": 17700310,
       "command": "rm -r /repo/moves",
       "expect": {
         "exit": 0,

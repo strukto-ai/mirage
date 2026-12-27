@@ -460,17 +460,17 @@ def parse_diff_flags(
     )
     # Each --stat=<width>[,<name width>[,<count>]] sets the ones it spells.
     sizes = [0, 0, 0]
-    for option, value in fl.occurrences("stat", "stat_width"):
+    for sizing, value in fl.occurrences("stat", "stat_width"):
         if not isinstance(value, str):
             continue
-        parts = value.split(",") if option == "stat" else [value]
+        parts = value.split(",") if sizing == "stat" else [value]
         if len(parts) > len(sizes) or any(
             part and not INT_VALUE.match(part) for part in parts
         ):
             raise UsageError(
                 "",
                 f"error: invalid --stat value: {value}"
-                if option == "stat"
+                if sizing == "stat"
                 else "error: stat-width expects a numerical value",
             )
         for at, part in enumerate(parts):

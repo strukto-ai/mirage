@@ -68,7 +68,7 @@ export const DELETED = 'D'
 export const TYPE_CHANGED = 'T'
 const RENAMED = 'R'
 export const UNTRACKED = '?'
-const IGNORED = '!'
+export const IGNORED = '!'
 // git's own two rename knobs: a pair counts as a rename at 60% shared content,
 // and the search is abandoned entirely once the add-by-delete matrix would
 // exceed 200 by 200. Matching both is what makes mirage give up exactly where
@@ -492,6 +492,7 @@ async function embeddedChange(
     false,
     [],
     new Map(),
+    ignored,
   )
   const rows = all.filter((row) => readerOf(vfs).visible(row.path))
   const notes = [
@@ -568,6 +569,14 @@ export async function workChanges(
   return changes
 }
 
+/** The submodules the index holds. */
+function gitlinks(state: IndexState): Set<string> {
+  const linked = [...state.entries].filter(
+    ([, entry]) => entry.mode === Number.parseInt(GITLINK_MODE, 8),
+  )
+  return new Set(linked.map(([path]) => path))
+}
+
 /** The index as entries, path to mode and id, conflict stages left out. */
 export function stagedEntries(state: IndexState): Tree {
   return new Map(
@@ -601,7 +610,20 @@ export async function workEntries(
   ignored: string = IGNORE_UNTRACKED,
 ): Promise<Tree> {
   const tracked = new Set([...state.entries.keys(), ...state.conflicts.keys()])
-  const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
+  const found = await scan(
+    vfs,
+    repo.location,
+    tracked,
+    UNTRACKED_NO,
+    false,
+    patterns,
+    null,
+    undefined,
+    false,
+    gitlinks(state),
+    false,
+    ignored === IGNORE_ALL,
+  )
   const embedded = new Map<string, EmbeddedChange>()
   const changes = await workChanges(
     repo,
@@ -763,8 +785,8 @@ export async function assembled(
 
 /**
  * Everything `status` reports, in one pass over the three sources. `ignored` is
- * what `--ignore-submodules` leaves out; with untracked files not reported,
- * untracked ones in a gitlink's repository are not either (git 2.47.3).
+ * what `--ignore-submodules` leaves out; without the option, untracked files that
+ * are not reported are not in a gitlink's repository either (git 2.47.3).
  */
 export async function collect(
   repo: Repo,
@@ -786,11 +808,6 @@ export async function collect(
     ...visibleEntries(repo.location, state.entries).keys(),
     ...visibleEntries(repo.location, state.conflicts).keys(),
   ])
-  const gitlinks = new Set(
-    [...state.entries]
-      .filter(([, entry]) => entry.mode === Number.parseInt(GITLINK_MODE, 8))
-      .map(([path]) => path),
-  )
   const found = await scan(
     vfs,
     repo.location,
@@ -801,7 +818,9 @@ export async function collect(
     null,
     undefined,
     false,
-    gitlinks,
+    gitlinks(state),
+    false,
+    ignored === IGNORE_ALL,
   )
   const unstaged = await workChanges(
     repo,
@@ -810,7 +829,7 @@ export async function collect(
     state.entries,
     found,
     embedded,
-    mode === UNTRACKED_NO && ignored === IGNORE_NONE ? IGNORE_UNTRACKED : ignored,
+    ignored,
   )
   if (ignored === IGNORE_ALL)
     for (const path of submodulePaths(head ?? new Map(), stagedEntries(state))) staged.delete(path)

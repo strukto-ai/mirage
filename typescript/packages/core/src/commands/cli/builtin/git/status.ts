@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { IGNORE_NONE } from './constants.ts'
+import { IGNORE_NONE, IGNORE_UNTRACKED } from './constants.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult, type ByteSource, type Rows } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -26,6 +26,7 @@ import {
   RENAME_THRESHOLD,
   type StatusRow,
   UNTRACKED,
+  IGNORED,
 } from './changes.ts'
 import { similarity } from './diff_output.ts'
 import { GitError } from './errors.ts'
@@ -182,8 +183,12 @@ async function selectedRows(
   showIgnored: boolean,
   patterns: readonly PathPattern[],
 ): Promise<StatusRow[]> {
+  // An ignored directory is listed for a file in it that a pathspec names.
   const kept = rows.filter(
-    (row) => row.indexStatus !== UNTRACKED && pathspecSelects(row.name, patterns),
+    (row) =>
+      row.indexStatus !== UNTRACKED &&
+      ((row.indexStatus === IGNORED && row.name.endsWith('/')) ||
+        pathspecSelects(row.name, patterns)),
   )
   const names = rows.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   let files: string[] = []
@@ -237,7 +242,7 @@ export async function status(
     parsed.ignored,
     patterns,
     new Map(),
-    ignoredSubmodules(fl, IGNORE_NONE),
+    ignoredSubmodules(fl, parsed.untracked === UNTRACKED_NO ? IGNORE_UNTRACKED : IGNORE_NONE),
   )
   const rows = patterns.length
     ? await selectedRows(repo, vfs, collected, parsed.ignored, patterns)

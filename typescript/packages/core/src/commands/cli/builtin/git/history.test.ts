@@ -353,6 +353,9 @@ it.each([
   ['fixed_strings', 'a.b', 'a.b', 'C', true],
   ['fixed_strings', 'a.b', 'axb', 'C', false],
   ['fixed_strings', 'CAFÉ', 'café', 'C', false],
+  // Under UTF-8 git reads Perl's classes as Unicode's (2.50.1).
+  ['perl_regexp', '^\\w\\b', 'é', 'C.UTF-8', true],
+  ['perl_regexp', '^\\w', 'é', 'C', false],
   ['fixed_strings', 'CAFÉ', 'café', 'C.UTF-8', true],
   ['fixed_strings', '\udcff', 'a\udcffb', 'C.UTF-8', true],
 ])(

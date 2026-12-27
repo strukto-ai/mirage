@@ -79,11 +79,14 @@ async def stash_list(
     for revision in texts:
         if revision.startswith("-"):
             raise UnrecognizedArgumentError(revision)
-    mailmap, _, decorate = await displayed(vfs, location, fl, parsed.pretty)
+    mailmap, mapped, decorate = await displayed(
+        vfs, location, fl, parsed.pretty
+    )
     formats = fl.occurrences("oneline", "pretty", "format")
     parsed = replace(
         parsed,
         mailmap=mailmap,
+        use_mailmap=mapped,
         decorate=decorate,
         first_parent=True,
         pretty=parsed.pretty if formats else LISTED,

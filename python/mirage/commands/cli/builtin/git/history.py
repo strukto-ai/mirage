@@ -420,6 +420,7 @@ def _pattern(
                 "perl" if syntax == PERL_REGEXP else "fixed",
                 ignore_case,
                 utf8,
+                git=True,
             )
         return posix_regex(
             byte_view(value, utf8),
@@ -875,7 +876,7 @@ def _ref_commits(
         for name, sha in _resolved_refs(repo, map(encode_text, chosen))
     ]
     if every and isinstance(repo, Repo):
-        others = other_heads(repo.dispatch, repo.location)
+        others = other_heads(repo.dispatch, repo.location, repo.refs)
         named.extend(
             (name, sha)
             for name, sha in run_async_from_sync(others, repo.loop)
@@ -1494,16 +1495,16 @@ def _sort_commits(
     return printed
 
 
-def _in_window(commit: Commit, flags: LogFlags) -> bool:
-    """Whether a commit's date is inside ``--since``/``--until``.
+def _in_window(when: int, flags: LogFlags) -> bool:
+    """Whether a date is inside ``--since``/``--until``.
 
     Args:
-        commit (Commit): the commit.
+        when (int): the commit's date, or a reflog's move's.
         flags (LogFlags): the parsed invocation.
     """
-    if flags.since is not None and commit.commit_time < flags.since:
+    if flags.since is not None and when < flags.since:
         return False
-    return flags.until is None or commit.commit_time <= flags.until
+    return flags.until is None or when <= flags.until
 
 
 def _hits(pattern: LinePattern, text: str) -> bool:
@@ -1722,7 +1723,7 @@ def walked(
             if ends.no_walk is None
             else _named_commits(ends, flags.first_parent, simplify)
         )
-        if _in_window(commit, flags)
+        if _in_window(commit.commit_time, flags)
     )
     dropped: set[bytes] = set()
     if flags.side is not None:
@@ -1824,11 +1825,11 @@ def _reads(flags: LogFlags) -> bool:
     Args:
         flags (LogFlags): the parsed invocation.
     """
-    window = flags.since, flags.until, flags.min_parents, flags.max_parents
+    counted = flags.min_parents, flags.max_parents
     return (
         any((flags.authors, flags.committers, flags.greps, flags.pathspecs))
         or flags.pickaxe is not None
-        or any(end is not None for end in window)
+        or any(end is not None for end in counted)
     )
 
 
@@ -1841,8 +1842,9 @@ def reflog_steps(
 ) -> list[tuple[Commit, ReflogEntry]]:
     """The moves of a ref a log prints, each with the commit it was to.
 
-    The filters, ``--skip`` and ``-n`` read as they do in ``walked``; a
-    path keeps the moves to a commit that changed it.
+    The filters, ``--skip`` and ``-n`` read as they do in ``walked``, but
+    for ``--since`` and ``--until``, which take the date of the move
+    (git 2.50.1); a path keeps the moves to a commit that changed it.
 
     Args:
         repo (BaseRepo): repository holding the commits.
@@ -1863,10 +1865,10 @@ def reflog_steps(
     for entry in entries:
         if flags.max_count is not None and len(steps) >= flags.max_count:
             break
+        if not _in_window(entry.when, flags):
+            continue
         if whole:
             commit = read_commit(repo, entry.oid)
-            if not _in_window(commit, flags):
-                continue
             if not _filters_pass(commit, flags):
                 continue
             if simplify is not None:

@@ -78,8 +78,12 @@ describe('git grep over a work tree on another mount', () => {
   })
 })
 
+/** The answer of a line git ends with a fatal. */
+function refused(message: string): [number, string, string] {
+  return [128, '', `fatal: ${message}\n`]
+}
+
 it('checks the words that follow the pattern', async () => {
-  const refused = (message: string): [number, string, string] => [128, '', `fatal: ${message}\n`]
   await tells(TOPIC, {
     'grep 2 main -- d': 'main:d/h:2',
     'grep 2 main d': 'main:d/h:2',

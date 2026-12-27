@@ -56,9 +56,7 @@ def _place(start: str, word: str) -> PathSpec:
     return PathSpec.from_str_path(absolute_operand(start, word))
 
 
-async def _standing(
-    vfs: Files, start: str, word: str, prefix: str = ""
-) -> End:
+async def _standing(vfs: Files, start: str, word: str) -> End:
     """A path and what stands there, a link reported as itself unless a
     slash after it asks for its folder.
 
@@ -66,18 +64,16 @@ async def _standing(
         vfs (Files): the session's files.
         start (str): absolute virtual path git is running in.
         word (str): the path as named on the line.
-        prefix (str): that folder below the top of the work tree, which
-            an error names a relative path from.
 
     Raises:
-        InaccessiblePathError: nothing stands there.
+        InaccessiblePathError: nothing stands there, which git 2.56.1 says
+            of the path as typed and 2.50.1 named from the top of the work
+            tree.
     """
     folder = word.endswith("/")
     info = await (stat_of if folder else lstat)(vfs, _place(start, word))
     if info is None or (folder and info.type is not FileType.DIRECTORY):
-        raise InaccessiblePathError(
-            word if word.startswith("/") else prefix + word
-        )
+        raise InaccessiblePathError(word)
     return word, info
 
 
@@ -97,7 +93,7 @@ def _folder_of(end: End | None) -> str | None:
 
 
 async def _operands(
-    vfs: Files, start: str, words: tuple[str, str], prefix: str
+    vfs: Files, start: str, words: tuple[str, str]
 ) -> tuple[End | None, End | None]:
     """The two ends a line names, None for ``/dev/null``. Beside a file, a
     folder stands for the file of that name in it (git 2.50.1).
@@ -106,8 +102,12 @@ async def _operands(
         vfs (Files): the session's files.
         start (str): absolute virtual path git is running in.
         words (tuple[str, str]): the operands.
-        prefix (str): that folder below the top of the work tree.
+
+    Raises:
+        InaccessiblePathError: nothing stands at one, or it is empty.
     """
+    if "" in words:
+        raise InaccessiblePathError("")
     folders = []
     for word in words:
         info = await stat_of(vfs, _place(start, word))
@@ -118,7 +118,7 @@ async def _operands(
     elif folders == [False, True]:
         right = _below(right, gnu_basename(left))
     old, new = [
-        None if word == DEV_NULL else await _standing(vfs, start, word, prefix)
+        None if word == DEV_NULL else await _standing(vfs, start, word)
         for word in (left, right)
     ]
     return old, new
@@ -237,7 +237,6 @@ async def path_changes(
     repo: BaseRepo,
     start: str,
     words: tuple[str, str],
-    prefix: str,
     threshold: int | None,
 ) -> list[Change]:
     """What ``git diff --no-index`` compares: two files, or two folders file
@@ -248,7 +247,6 @@ async def path_changes(
         repo (BaseRepo): the repository whose store holds the blobs.
         start (str): absolute virtual path git is running in.
         words (tuple[str, str]): the old path and the new.
-        prefix (str): that folder below the top of the work tree.
         threshold (int | None): how alike two files have to be to pair as a
             rename, None to pair none.
 
@@ -256,7 +254,7 @@ async def path_changes(
         InaccessiblePathError: nothing stands at one of the paths.
     """
     rows: list[Change] = []
-    ends = await _operands(vfs, start, words, prefix)
+    ends = await _operands(vfs, start, words)
     for before, after in await _pairs(vfs, start, *ends):
         old = await _entry_of(vfs, start, repo, before)
         new = await _entry_of(vfs, start, repo, after)

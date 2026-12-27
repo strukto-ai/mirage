@@ -23,7 +23,17 @@ import { linkLocation, linkView, mountView } from '../../../builtin/utils/links.
 import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { GIT_DIR } from './constants.ts'
 import { WorkTreeLimitError } from './errors.ts'
-import { leftOut, covers, leftWhole, mayHold, rootOf, stemOf, under } from './pathspec.ts'
+import {
+  covers,
+  leftOut,
+  leftWhole,
+  mayHold,
+  namedWhole,
+  pathspecSelects,
+  rootOf,
+  stemOf,
+  under,
+} from './pathspec.ts'
 import { GITIGNORE, type IgnoreStack, loadIgnores } from './ignore.ts'
 import { embeddedLocation } from './embedded.ts'
 import { readNames, readOptional, statOf } from './io.ts'
@@ -91,6 +101,7 @@ class Scanner {
     private readonly keepEmpty = false,
     private readonly gitlinks: ReadonlySet<string> = new Set(),
     private readonly throughRepos = false,
+    private readonly closed = false,
   ) {
     this.directories = trackedDirectories(tracked)
     this.named = new Set(
@@ -167,12 +178,16 @@ class Scanner {
 
   /**
    * Whether an exclusion leaves out a directory: all it may hold, or for one with
-   * nothing tracked in it, the directory as git lists it (git 2.50.1).
+   * nothing tracked in it and no ignore rule on it, the directory as git lists it
+   * (git 2.50.1).
    */
-  private skips(relative: string): boolean {
+  private skips(relative: string, ignored: boolean): boolean {
     return (
       leftWhole(relative, this.patterns) ||
-      (!this.directories.has(relative) && leftOut(`${relative}/`, this.patterns))
+      (!ignored &&
+        !this.directories.has(relative) &&
+        !this.tracked.has(relative) &&
+        leftOut(`${relative}/`, this.patterns))
     )
   }
 
@@ -205,13 +220,30 @@ class Scanner {
     }
   }
 
+  /** Whether the pathspecs keep a file. */
+  private namesFile(relative: string): boolean {
+    return this.patterns.length === 0 || pathspecSelects(relative, this.patterns)
+  }
+
+  /**
+   * Whether an exclusion leaves out an untracked name the walk listed; a
+   * directory it listed holds one that stays.
+   */
+  private drops(name: string): boolean {
+    return !name.endsWith('/') && leftOut(name, this.patterns)
+  }
+
   /**
    * Whether a directory holds anything git would call untracked.
    *
    * git lists a directory only when something inside it would be reported, so a
    * directory holding nothing but ignored files, or nothing at all, is not
-   * mentioned. Stops at the first find, so it lists one directory at a time
-   * rather than reading a subtree whole.
+   * mentioned. Nor is one whose files are all left out by the pathspecs, and what
+   * they leave out whole is not read. Stops at the first find, so it lists one
+   * directory at a time rather than reading a subtree whole.
+   *
+   * @param includeIgnored the directory is an ignored one, which takes a file the
+   *   pathspecs name (git 2.50.1)
    */
   private async holdsAFile(
     relative: string,
@@ -226,9 +258,15 @@ class Scanner {
       const name = entryName(entry)
       if (name === '') continue
       const child = relative === '' ? name : `${relative}/${name}`
+      if (includeIgnored && this.patterns.length > 0 && !mayHold(child, this.patterns)) continue
       const info = await this.entryStat(child)
       if (info === null) continue
       const directory = info.type === FileType.DIRECTORY
+      let dropped: boolean
+      if (directory) dropped = leftWhole(child, this.patterns)
+      else if (includeIgnored) dropped = !this.namesFile(child)
+      else dropped = leftOut(child, this.patterns)
+      if (dropped) continue
       if (!directory) this.count(child)
       if (!includeIgnored && rules.isIgnored(child, directory)) continue
       if (!directory) return true
@@ -304,7 +342,7 @@ class Scanner {
       else if (
         this.showIgnored &&
         this.mode !== UNTRACKED_NO &&
-        (await this.holdsAFile(relative, ignores, true))
+        (this.keepEmpty || (await this.holdsAFile(relative, ignores, true)))
       )
         this.found.ignored.push(`${relative}/`)
       return
@@ -314,13 +352,21 @@ class Scanner {
       return
     }
     if (this.showIgnored && this.mode === UNTRACKED_NORMAL) {
-      const first = this.found.untracked.length,
-        ignoredFirst = this.found.ignored.length
+      const first = this.found.untracked.length
+      const ignoredFirst = this.found.ignored.length
       await this.walk(relative, false, ignores)
-      if (this.found.untracked.length > first)
-        this.found.untracked.splice(first, Infinity, `${relative}/`)
-      else if (this.found.ignored.length > ignoredFirst)
-        this.found.ignored.splice(ignoredFirst, Infinity, `${relative}/`)
+      const fresh = this.found.untracked.splice(first)
+      if (!fresh.every((name) => this.drops(name))) {
+        this.found.untracked.push(`${relative}/`)
+        return
+      }
+      // With no untracked file left, a directory a pathspec names is listed for
+      // the ignored ones it keeps (git 2.50.1).
+      const kept = this.found.ignored
+        .splice(ignoredFirst)
+        .filter((name) => name.endsWith('/') || this.namesFile(name))
+      const whole = this.patterns.length === 0 || namedWhole(relative, this.patterns)
+      this.found.ignored.push(...(kept.length > 0 && whole ? [`${relative}/`] : kept))
       return
     }
     if (
@@ -353,8 +399,9 @@ class Scanner {
       const info = await this.entryStat(child)
       if (info === null) continue
       if (info.type === FileType.DIRECTORY) {
-        if (this.skips(child)) continue
         const skipped = ignored || rules.isIgnored(child, true)
+        if (this.skips(child, skipped)) continue
+        if (this.closed && this.gitlinks.has(child)) continue
         if (skipped && !ignored) this.stopped(child)
         // An ignored directory the walk passes over is not probed: nothing
         // about it would be reported either way.
@@ -421,6 +468,7 @@ class Scanner {
  * @param throughRepos walk an untracked embedded repository as a plain
  *   directory, its `.git` one untracked entry, as a switch checks what it
  *   would write over
+ * @param closed pass over a gitlink without looking for its repository
  */
 export async function scan(
   vfs: Files,
@@ -434,6 +482,7 @@ export async function scan(
   keepEmpty = false,
   gitlinks: ReadonlySet<string> = new Set(),
   throughRepos = false,
+  closed = false,
 ): Promise<WorkTree> {
   const rules = ignores ?? (await loadIgnores(vfs, location.commondir, location.worktree))
   const scanner = new Scanner(
@@ -447,6 +496,7 @@ export async function scan(
     keepEmpty,
     gitlinks,
     throughRepos,
+    closed,
   )
   await scanner.walk('', false, rules)
   return scanner.found

@@ -43,6 +43,9 @@ import {
   plainPatterns,
   repoRelative,
   visibleEntries,
+  unmet,
+  TOP,
+  LITERAL,
 } from './pathspec.ts'
 import { uniqueAbbreviations } from './ref_list.ts'
 import { quotePath, relativePath } from './render.ts'
@@ -248,7 +251,8 @@ export async function lsFiles(
         untracked = narrowedUntracked(untracked, files, scope, keepEmpty)
       }
       for (const name of [...(ignored ? found.ignored : untracked)].sort(compareCodePoints)) {
-        if (!chosen(name) && ignored) continue
+        // The walk lists an ignored directory for what it holds.
+        if (!chosen(name) && ignored && !name.endsWith('/')) continue
         out.push({
           path: repo.location.worktree.join(name.replace(/\/$/, '')),
           text: `${tags ? `${TAG_OTHER} ` : ''}${labelOf(name)}${end}`,
@@ -314,10 +318,10 @@ export async function lsFiles(
   }
   const io = new IOResult({ rows: { items: out, render: printed } })
   if (fl.asBool('error_unmatch')) {
-    const missing = patterns.filter((spec) => spec.exclude !== true && !seen.has(spec))
+    const missing = unmet(patterns, [...seen])
     if (missing.length) {
       const told = missing
-        .map((spec) => `error: ${new UnknownPathspecError([spec.typed]).message}\n`)
+        .map((typed) => `error: ${new UnknownPathspecError([typed]).message}\n`)
         .join('')
       io.exitCode = 1
       io.stderr = encodeText(`${told}Did you forget to 'git add'?\n`)
@@ -352,7 +356,8 @@ export async function lsTree(
   const fullTree = fl.asBool('full_tree')
   const start = fullTree ? repo.location.worktree.virtual : pathBase(repo.location)
   const prefix = repoRelative(repo.location, start, '.')
-  let patterns = plainPatterns(repo.location, start, paths).map(({ path, typed }) => {
+  const typed = plainPatterns(repo.location, start, paths, [TOP, LITERAL])
+  let patterns = typed.map(({ path, typed }) => {
     // A path that climbs, or is the folder itself, names a directory.
     const directory = /(?:^|\/)(?:\.\.?|)$/.test(typed)
     return path !== '' && !path.endsWith('/') && directory ? `${path}/` : path

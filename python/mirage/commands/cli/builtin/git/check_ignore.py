@@ -31,6 +31,7 @@ from mirage.commands.cli.builtin.git.ignore import (
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import is_directory, read_optional
 from mirage.commands.cli.builtin.git.pathspec import (
+    TOP,
     plain_patterns,
     stem_of,
 )
@@ -147,8 +148,10 @@ def _path_of(location: RepoLocation, start: str, word: str) -> str:
 
     Raises:
         EmptyPathspecError: the word is empty.
+        RefusedMagicError: it opens with other magic than ``top``.
     """
-    return stem_of(plain_patterns(location, start, [word])[0].path)
+    typed = plain_patterns(location, start, [word], frozenset({TOP}))
+    return stem_of(typed[0].path)
 
 
 def _tracked(state: IndexState) -> set[str]:

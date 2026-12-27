@@ -4038,6 +4038,17 @@ describe('a tree path git rejects', () => {
     },
   )
 
+  it.each(["restore --source=odd . ':!sub'", "checkout odd -- . ':!sub/*'"])(
+    'does not name one that is left out under %s',
+    async (line) => {
+      const h = await harness((repo) => {
+        branchWithPaths(repo, 'odd', { 'letters.txt': 'restored\n', 'sub/.git/config': 'x\n' })
+      })
+      expect(await h.run(line)).toEqual([0, '', ''])
+      expect(DEC.decode((await h.read('/repo/letters.txt')) ?? undefined)).toBe('restored\n')
+    },
+  )
+
   it.each([
     [
       'restore --source=odd sub letters.txt',

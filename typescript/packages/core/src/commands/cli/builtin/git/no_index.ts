@@ -41,15 +41,14 @@ function place(start: string, word: string): PathSpec {
  * A path and what stands there, a link reported as itself unless a slash after it
  * asks for its folder.
  *
- * @param prefix the folder git runs in below the top of the work tree, which an
- *   error names a relative path from
- * @throws InaccessiblePathError when nothing stands there
+ * @throws InaccessiblePathError when nothing stands there, which git 2.56.1 says of
+ *   the path as typed and 2.50.1 named from the top of the work tree
  */
-async function standing(vfs: Files, start: string, word: string, prefix = ''): Promise<End> {
+async function standing(vfs: Files, start: string, word: string): Promise<End> {
   const folder = word.endsWith('/')
   const info = await (folder ? statOf : lstat)(vfs, place(start, word))
   if (info === null || (folder && info.type !== FileType.DIRECTORY))
-    throw new InaccessiblePathError(word.startsWith('/') ? word : prefix + word)
+    throw new InaccessiblePathError(word)
   return [word, info]
 }
 
@@ -65,13 +64,15 @@ function folderOf(end: End | null): string | null {
 /**
  * The two ends a line names, null for `/dev/null`. Beside a file, a folder stands
  * for the file of that name in it (git 2.50.1).
+ *
+ * @throws InaccessiblePathError when nothing stands at one, or it is empty
  */
 async function operands(
   vfs: Files,
   start: string,
   words: readonly [string, string],
-  prefix: string,
 ): Promise<[End | null, End | null]> {
+  if (words.includes('')) throw new InaccessiblePathError('')
   const isFolder = async (word: string): Promise<boolean> =>
     (await statOf(vfs, place(start, word)))?.type === FileType.DIRECTORY
   let [left, right] = words
@@ -79,7 +80,7 @@ async function operands(
   if (beside[0] === true && beside[1] !== true) left = below(left, gnuBasename(right))
   else if (beside[1] === true && beside[0] !== true) right = below(right, gnuBasename(left))
   const at = async (word: string): Promise<End | null> =>
-    word === DEV_NULL ? null : await standing(vfs, start, word, prefix)
+    word === DEV_NULL ? null : await standing(vfs, start, word)
   return [await at(left), await at(right)]
 }
 
@@ -194,15 +195,10 @@ export async function pathChanges(
   repo: Repo,
   start: string,
   words: readonly [string, string],
-  prefix: string,
   threshold: number | null,
 ): Promise<Change[]> {
   const rows: Change[] = []
-  for (const [before, after] of await pairs(
-    vfs,
-    start,
-    ...(await operands(vfs, start, words, prefix)),
-  )) {
+  for (const [before, after] of await pairs(vfs, start, ...(await operands(vfs, start, words)))) {
     const old = await entryOf(vfs, start, repo, before)
     const fresh = await entryOf(vfs, start, repo, after)
     if (old !== null && old.oid === fresh?.oid && old.mode === fresh.mode) continue

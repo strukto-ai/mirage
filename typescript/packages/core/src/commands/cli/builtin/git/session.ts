@@ -30,6 +30,7 @@ import { GIT_DIR } from './constants.ts'
 import { statOf } from './io.ts'
 import { absoluteOperand } from './pathspec.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import type { FsCondition } from '../../../../errors/types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import { configValues, openRepo, type Repo } from './repo.ts'
 import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
@@ -91,15 +92,42 @@ export async function withoutRepository(ctx: Context, fl: FlagView): Promise<Rep
   })
 }
 
-/** Write what a verb would print to the file `--output` names. */
-async function writeOutput(ctx: Context, word: string, data: Uint8Array): Promise<void> {
+/**
+ * What keeps a file from being opened for writing before any mount is asked, as
+ * Linux answers: a folder on the way that is missing or is no folder, or a name that
+ * can only be a folder's. Null when nothing does.
+ */
+async function unopened(vfs: Files, start: string, word: string): Promise<FsCondition | null> {
+  if (word === '') return 'ENOENT'
+  const name = rstripSlash(word)
+  const folders = name.split('/')
+  const last = folders.pop() ?? ''
+  let at = word.startsWith('/') ? '/' : ''
+  for (const folder of folders.filter((step) => step !== '')) {
+    at += `${folder}/`
+    const info = await statOf(vfs, PathSpec.fromStrPath(absoluteOperand(start, at)))
+    if (info === null) return 'ENOENT'
+    if (info.type !== FileType.DIRECTORY) return 'ENOTDIR'
+  }
+  return name !== word || last === '.' || last === '..' ? 'EISDIR' : null
+}
+
+/**
+ * Write what a verb would print to the file `--output` names, which git names from
+ * the top of the work tree (git 2.50.1).
+ */
+async function writeOutput(ctx: Context, typed: string, data: Uint8Array): Promise<void> {
   const vfs = requireVfs(ctx)
-  const start = startPoint(new FlagView(ctx.flags)).virtual
+  const location = LOCATIONS.get(ctx.argv ?? [])
+  let start = startPoint(new FlagView(ctx.flags)).virtual
+  let word = typed
+  if (location?.prefix && !typed.startsWith('/')) {
+    start = location.worktree.virtual
+    word = location.prefix + typed
+  }
+  const refused = await unopened(vfs, start, word)
+  if (refused !== null) throw new UnwritableOutputError(word, posixPhrase(refused))
   const target = PathSpec.fromStrPath(absoluteOperand(start, word))
-  const folder = await statOf(vfs, target.parent)
-  if (word === '' || folder === null) throw new UnwritableOutputError(word, posixPhrase('ENOENT'))
-  if (folder.type !== FileType.DIRECTORY)
-    throw new UnwritableOutputError(word, posixPhrase('ENOTDIR'))
   try {
     await vfs.write(target, data)
   } catch (err) {

@@ -27,7 +27,7 @@ import { GIT } from './index.ts'
 import * as gitFsModule from './fs.ts'
 import { ensureDir } from './io.ts'
 import { commitFacts, openRepo } from './repo.ts'
-import { presetBlock, renderTemplate, subject } from './format.ts'
+import { type CommitFacts, presetBlock, readsCommit, renderTemplate, subject } from './format.ts'
 
 const BUILDER = fileURLToPath(
   new URL('../../../../../../../../integ/fixtures/git/build.sh', import.meta.url),
@@ -298,6 +298,31 @@ it.each([
   expect(renderTemplate('%s|%b|%B', commit, (id) => id.slice(0, 7), null)).toBe(
     `${title}|${body}|${message}`,
   )
+})
+
+it('takes an open color for text in linear time', () => {
+  const commit: CommitFacts = {
+    oid: 'a',
+    tree: 'b',
+    message: 'm',
+    authorName: 'A',
+    authorEmail: 'a@b',
+    authorTime: 0,
+    authorTimezoneMinutes: 0,
+    committerName: 'A',
+    committerEmail: 'a@b',
+    committerTime: 0,
+    committerTimezoneMinutes: 0,
+    parents: [],
+  }
+  const render = (template: string): string => renderTemplate(template, commit, (id) => id, null)
+  const template = '%C('.repeat(100_000)
+  const started = performance.now()
+  expect(render(template)).toBe(template)
+  expect(readsCommit({ kind: 'format', template })).toBe(true)
+  expect(render(`%C(${template})%C(red`)).toBe('%C(red')
+  expect(readsCommit({ kind: 'format', template: `${template})%gd` })).toBe(false)
+  expect(performance.now() - started).toBeLessThan(2000)
 })
 
 it('reads a loose commit once when loading its facts', async () => {

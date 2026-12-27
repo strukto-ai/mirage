@@ -798,6 +798,24 @@ async def test_restoring_from_a_tree_skips_each_path_git_rejects(
 
 
 @pytest.mark.parametrize(
+    "line",
+    ["git restore --source=odd . ':!sub'", "git checkout odd -- . ':!sub/*'"],
+)
+@pytest.mark.asyncio
+async def test_a_path_git_rejects_is_not_named_once_it_is_left_out(
+    git_parent, repo_path: Path, line: str
+):
+    branch_with_paths(
+        repo_path,
+        "odd",
+        {"a.txt": b"restored\n", "sub/.git/config": b"[core]\n"},
+    )
+    result = await git_parent.shell(f"cd /w/work && {line}")
+    assert (result.exit_code, result.stderr) == (0, None)
+    assert (repo_path / "a.txt").read_text(encoding="utf-8") == "restored\n"
+
+
+@pytest.mark.parametrize(
     "line,err",
     [
         (

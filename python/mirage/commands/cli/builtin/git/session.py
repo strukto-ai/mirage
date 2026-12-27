@@ -139,11 +139,42 @@ async def without_repository(
     return repo, location
 
 
-async def _write_output(ctx: Context, word: str, data: bytes) -> None:
-    """Write what a verb would print to the file ``--output`` names.
+async def _unopened(vfs: Files, start: str, word: str) -> FsCondition | None:
+    """What keeps a file from being opened for writing before any mount is
+    asked, as Linux answers: a folder on the way that is missing or is no
+    folder, or a name that can only be a folder's.
+
+    Args:
+        vfs (Files): the session's files.
+        start (str): absolute virtual path git is running in.
+        word (str): the file, named from there.
+    """
+    if not word:
+        return FsCondition.ENOENT
+    name = word.rstrip("/")
+    *folders, last = name.split("/")
+    at = "/" if word.startswith("/") else ""
+    for folder in filter(None, folders):
+        at += f"{folder}/"
+        info = await stat_of(
+            vfs, PathSpec.from_str_path(absolute_operand(start, at))
+        )
+        if info is None:
+            return FsCondition.ENOENT
+        if info.type is not FileType.DIRECTORY:
+            return FsCondition.ENOTDIR
+    return FsCondition.EISDIR if name != word or last in (".", "..") else None
+
+
+async def _write_output(
+    ctx: Context, location: RepoLocation | None, word: str, data: bytes
+) -> None:
+    """Write what a verb would print to the file ``--output`` names, which
+    git names from the top of the work tree (git 2.50.1).
 
     Args:
         ctx (Context): the line's context.
+        location (RepoLocation | None): the repository the verb opened.
         word (str): the file, as typed.
         data (bytes): the verb's output.
 
@@ -152,12 +183,12 @@ async def _write_output(ctx: Context, word: str, data: bytes) -> None:
     """
     vfs = require_vfs(ctx)
     start = start_point(FlagView(ctx.flags)).virtual
+    if location is not None and location.prefix and word[:1] != "/":
+        start, word = location.worktree.virtual, location.prefix + word
+    refused = await _unopened(vfs, start, word)
+    if refused is not None:
+        raise UnwritableOutputError(word, posix_phrase(refused))
     target = PathSpec.from_str_path(absolute_operand(start, word))
-    folder = await stat_of(vfs, target.parent)
-    if not word or folder is None:
-        raise UnwritableOutputError(word, posix_phrase(FsCondition.ENOENT))
-    if folder.type is not FileType.DIRECTORY:
-        raise UnwritableOutputError(word, posix_phrase(FsCondition.ENOTDIR))
     try:
         await vfs.write(target, data)
     except OSError as exc:
@@ -194,15 +225,17 @@ def diverting(
         word = FlagView(ctx.flags).as_str("output")
         if word is None:
             return out, io
+        # Read now: rows are rendered once the verb is done with it.
+        location = LOCATIONS.get()
         rows = io.rows
         if rows is None:
-            await _write_output(ctx, word, await materialize(out))
+            await _write_output(ctx, location, word, await materialize(out))
             return None, io
 
         async def render(shown: list[RowT]) -> ByteSource | None:
             try:
                 data = await materialize(await rows.render(shown))
-                await _write_output(ctx, word, data)
+                await _write_output(ctx, location, word, data)
             except GitError as exc:
                 _, failed = fatal(exc)
                 io.exit_code, io.stderr = failed.exit_code, failed.stderr

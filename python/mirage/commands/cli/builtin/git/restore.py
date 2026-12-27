@@ -383,7 +383,7 @@ async def restore_paths(
             for name in hits
             if not valid_path(name, tree.get(encode_text(name), (0, b""))[0])
         }
-        invalid |= rejected
+        invalid |= {n for n in rejected if not left_out(n, patterns)}
         if hits != rejected:
             met.append(pattern)
         selected |= hits - rejected

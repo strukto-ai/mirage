@@ -40,6 +40,8 @@ from mirage.commands.cli.builtin.git.pathspec import (
     left_out,
     left_whole,
     may_hold,
+    named_whole,
+    pathspec_selects,
     root_of,
     stem_of,
     under,
@@ -100,6 +102,8 @@ class Scanner:
         through_repos (bool): walk an untracked embedded repository as a
             plain directory, its ``.git`` one untracked entry, rather than
             report it whole.
+        closed (bool): pass over a gitlink without looking for its
+            repository, which nothing is then asked of.
     """
 
     def __init__(
@@ -114,10 +118,12 @@ class Scanner:
         keep_empty: bool = False,
         gitlinks: frozenset[str] = frozenset(),
         through_repos: bool = False,
+        closed: bool = False,
     ) -> None:
         self._vfs = vfs
         self._gitlinks = gitlinks
         self._through_repos = through_repos
+        self._closed = closed
         self._per_directory = per_directory
         self._keep_empty = keep_empty
         self._worktree = worktree
@@ -217,16 +223,19 @@ class Scanner:
             and not any(under(hole, relative) for hole in self._holes)
         )
 
-    def _skips(self, relative: str) -> bool:
+    def _skips(self, relative: str, ignored: bool) -> bool:
         """Whether an exclusion leaves out a directory: all it may hold, or
-        for one with nothing tracked in it, the directory as git lists it
-        (git 2.50.1).
+        for one with nothing tracked in it and no ignore rule on it, the
+        directory as git lists it (git 2.50.1).
 
         Args:
             relative (str): repository-relative path of the directory.
+            ignored (bool): whether an ignore rule caught it.
         """
         return left_whole(relative, self._patterns) or (
-            relative not in self._directories
+            not ignored
+            and relative not in self._directories
+            and relative not in self._tracked
             and left_out(f"{relative}/", self._patterns)
         )
 
@@ -265,6 +274,23 @@ class Scanner:
         except MISS_ERRORS:
             return None
 
+    def _names_file(self, relative: str) -> bool:
+        """Whether the pathspecs keep a file.
+
+        Args:
+            relative (str): repository-relative path of the file.
+        """
+        return not self._patterns or pathspec_selects(relative, self._patterns)
+
+    def _drops(self, name: str) -> bool:
+        """Whether an exclusion leaves out an untracked name the walk listed;
+        a directory it listed holds one that stays.
+
+        Args:
+            name (str): the name, a directory's ending in ``/``.
+        """
+        return not name.endswith("/") and left_out(name, self._patterns)
+
     async def _holds_a_file(
         self,
         relative: str,
@@ -275,12 +301,16 @@ class Scanner:
 
         git lists a directory only when something inside it would be
         reported, so a directory holding nothing but ignored files, or
-        nothing at all, is not mentioned. Stops at the first find, so it
-        lists one directory at a time rather than reading a subtree whole.
+        nothing at all, is not mentioned. Nor is one whose files are all
+        left out by the pathspecs, and what they leave out whole is not
+        read. Stops at the first find, so it lists one directory at a time
+        rather than reading a subtree whole.
 
         Args:
             relative (str): repository-relative path of the directory.
             ignores (IgnoreStack): the rules governing it.
+            include_ignored (bool): the directory is an ignored one, which
+                takes a file the pathspecs name (git 2.50.1).
         """
         entries = await self._listed(
             relative, ignores, read_names(self._vfs, self._absolute(relative))
@@ -291,10 +321,24 @@ class Scanner:
             if not name:
                 continue
             child = f"{relative}/{name}" if relative else name
+            if (
+                include_ignored
+                and self._patterns
+                and not may_hold(child, self._patterns)
+            ):
+                continue
             info = await self._entry_stat(child)
             if info is None:
                 continue
             directory = info.type is FileType.DIRECTORY
+            if directory:
+                dropped = left_whole(child, self._patterns)
+            elif include_ignored:
+                dropped = not self._names_file(child)
+            else:
+                dropped = left_out(child, self._patterns)
+            if dropped:
+                continue
             if not directory:
                 self._count(child)
             if not include_ignored and rules.is_ignored(child, directory):
@@ -386,7 +430,10 @@ class Scanner:
             elif (
                 self._show_ignored
                 and self._mode != UNTRACKED_NO
-                and await self._holds_a_file(relative, ignores, True)
+                and (
+                    self._keep_empty
+                    or await self._holds_a_file(relative, ignores, True)
+                )
             ):
                 self.found.ignored.append(f"{relative}/")
             return
@@ -397,10 +444,21 @@ class Scanner:
             first = len(self.found.untracked)
             ignored_first = len(self.found.ignored)
             await self.walk(relative, False, ignores)
-            if len(self.found.untracked) > first:
+            if not all(map(self._drops, self.found.untracked[first:])):
                 self.found.untracked[first:] = [f"{relative}/"]
-            elif len(self.found.ignored) > ignored_first:
-                self.found.ignored[ignored_first:] = [f"{relative}/"]
+                return
+            # With no untracked file left, a directory a pathspec names is
+            # listed for the ignored ones it keeps (git 2.50.1).
+            del self.found.untracked[first:]
+            kept = [
+                name
+                for name in self.found.ignored[ignored_first:]
+                if name.endswith("/") or self._names_file(name)
+            ]
+            whole = not self._patterns or named_whole(relative, self._patterns)
+            self.found.ignored[ignored_first:] = (
+                [f"{relative}/"] if kept and whole else kept
+            )
             return
         if self._mode == UNTRACKED_NORMAL and (
             self._keep_empty or await self._holds_a_file(relative, ignores)
@@ -434,9 +492,11 @@ class Scanner:
             if info is None:
                 continue
             if info.type is FileType.DIRECTORY:
-                if self._skips(child):
-                    continue
                 skipped = ignored or rules.is_ignored(child, True)
+                if self._skips(child, skipped):
+                    continue
+                if self._closed and child in self._gitlinks:
+                    continue
                 if skipped and not ignored:
                     self._stopped(child)
                 # An ignored directory the walk passes over is not probed:
@@ -511,6 +571,7 @@ async def scan(
     keep_empty: bool = False,
     gitlinks: frozenset[str] = frozenset(),
     through_repos: bool = False,
+    closed: bool = False,
 ) -> WorkTree:
     """Walk a working tree once, for both halves of a status report.
 
@@ -541,6 +602,8 @@ async def scan(
         through_repos (bool): walk an untracked embedded repository as a
             plain directory, its ``.git`` one untracked entry, as a switch
             checks what it would write over.
+        closed (bool): pass over a gitlink without looking for its
+            repository.
     """
     rules = (
         ignores
@@ -558,6 +621,7 @@ async def scan(
         keep_empty,
         gitlinks,
         through_repos,
+        closed,
     )
     await scanner.walk("", False, rules)
     return scanner.found

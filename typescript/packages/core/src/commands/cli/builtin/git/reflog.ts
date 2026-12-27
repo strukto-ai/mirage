@@ -370,13 +370,14 @@ export async function reflog(
   const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
-  const [mailmap, , decorate] = await displayed(repo, fl, flags.pretty)
+  const [mailmap, useMailmap, decorate] = await displayed(repo, fl, flags.pretty)
   const widths = fl.occurrences('abbrev_commit', 'no_abbrev_commit', 'oneline')
   const formats = fl.occurrences('oneline', 'pretty', 'format')
   return shownReflogs(fl, repo, words.length ? words : [HEAD], {
     ...flags,
     pathspecs,
     mailmap,
+    useMailmap,
     decorate,
     abbrevCommit: flags.abbrevCommit || !(widths.length || flags.pretty.kind === 'raw'),
     pretty: formats.length ? flags.pretty : { kind: 'oneline', template: null },
