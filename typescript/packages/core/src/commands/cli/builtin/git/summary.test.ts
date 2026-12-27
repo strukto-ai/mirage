@@ -53,6 +53,14 @@ describe('statTable', () => {
     ])
   })
 
+  it('gives an unchanged binary no sizes', () => {
+    expect(statTable([stat('kept', 0, 0, true), stat('new', 0, 0, true, 4, 5)])).toEqual([
+      ' kept | Bin',
+      ' new  | Bin 4 -> 5 bytes',
+      ' 2 files changed, 0 insertions(+), 0 deletions(-)',
+    ])
+  })
+
   it('leaves a graph unscaled when it fits', () => {
     expect(statTable([stat('a.txt', 1, 1)])).toEqual([
       ' a.txt | 2 +-',

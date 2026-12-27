@@ -19,12 +19,23 @@ import { concat } from '../../../../utils/bytes.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import { discover, requireDirectory } from './discover.ts'
-import { GitError, IndexLockError, NotARepositoryError, NotAWorkTreeError } from './errors.ts'
+import {
+  GitError,
+  IndexLockError,
+  NotARepositoryError,
+  NotAWorkTreeError,
+  UnwritableOutputError,
+} from './errors.ts'
+import { GIT_DIR } from './constants.ts'
+import { statOf } from './io.ts'
+import { absoluteOperand } from './pathspec.ts'
+import { posixPhrase } from '../../../../errors/posix.ts'
+import { FileType, PathSpec } from '../../../../types.ts'
 import { configValues, openRepo, type Repo } from './repo.ts'
 import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs } from './util.ts'
-import { isErofs } from '../../../../errors/fs.ts'
+import { fsStrerror, isErofs } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -59,6 +70,77 @@ function gitWouldRefuse(
   return [root, location.gitdir.virtual].some(
     (base) => path === base || path.startsWith(`${rstripSlash(base)}/`),
   )
+}
+
+/**
+ * A repository with nothing in it where the line runs, for a verb git runs outside
+ * any: what `-c` set is all its config.
+ */
+export async function withoutRepository(ctx: Context, fl: FlagView): Promise<Repo> {
+  const vfs = requireVfs(ctx)
+  const start = startPoint(fl)
+  const gitdir = start.join(GIT_DIR)
+  return openRepo(vfs, {
+    gitdir,
+    commondir: gitdir,
+    worktree: start,
+    mountRoot: start,
+    vfs,
+    overrides: commandLineConfig(ctx),
+    prefix: '',
+  })
+}
+
+/** Write what a verb would print to the file `--output` names. */
+async function writeOutput(ctx: Context, word: string, data: Uint8Array): Promise<void> {
+  const vfs = requireVfs(ctx)
+  const start = startPoint(new FlagView(ctx.flags)).virtual
+  const target = PathSpec.fromStrPath(absoluteOperand(start, word))
+  const folder = await statOf(vfs, target.parent)
+  if (word === '' || folder === null) throw new UnwritableOutputError(word, posixPhrase('ENOENT'))
+  if (folder.type !== FileType.DIRECTORY)
+    throw new UnwritableOutputError(word, posixPhrase('ENOTDIR'))
+  try {
+    await vfs.write(target, data)
+  } catch (err) {
+    const reason = fsStrerror(err)
+    if (reason === null) throw err
+    throw new UnwritableOutputError(word, reason)
+  }
+}
+
+/**
+ * A diff verb whose `--output` writes a file in place of printing. What the file
+ * holds is what the session would have been shown, so it is written once the
+ * command boundary has dropped the rows it hides. Mirrors Python's `diverting`.
+ */
+export function diverting(fn: CLIVerbFn<ConfigClient>): CLIVerbFn<ConfigClient> {
+  return async (client, paths, texts, ctx) => {
+    const result = await fn(client, paths, texts, ctx)
+    const word = new FlagView(ctx.flags).asStr('output')
+    if (result === null || word === undefined) return result
+    const [out, io] = result
+    const rows = io.rows
+    if (rows === null) {
+      await writeOutput(ctx, word, await materialize(out))
+      return [null, io]
+    }
+    io.rows = {
+      items: rows.items,
+      render: async (shown) => {
+        try {
+          await writeOutput(ctx, word, await materialize(await rows.render(shown)))
+        } catch (err) {
+          if (!(err instanceof GitError)) throw err
+          const failed = fatal(err)?.[1]
+          io.exitCode = err.exitCode
+          io.stderr = failed?.stderr ?? null
+        }
+        return null
+      },
+    }
+    return [null, io]
+  }
 }
 
 /**

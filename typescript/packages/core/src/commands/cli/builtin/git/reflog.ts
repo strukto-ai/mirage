@@ -12,23 +12,42 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { showDate } from './dates.ts'
+import { shortenRef } from './ref_fields.ts'
+import { readsCommit, type ReflogEntry } from './format.ts'
+import { logDiffFlags, printed, printsDiff } from './log.ts'
+import { ALL_REFS, loadRefs, readHead, REFS_DIR, validRefName } from './refs.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
+import { entryName } from '../../../../utils/remnants.ts'
+import {
+  decorations,
+  displayed,
+  type LogFlags,
+  parseFlags,
+  reflogSteps,
+  walkOperands,
+} from './history.ts'
+import { BadRevisionError, UnresolvedRevisionError } from './errors.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { configValues, Abbreviator } from './repo.ts'
+import { configValues, type Repo } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { resolveCommit } from './revparse.ts'
+import { COMMIT, expandSelector, resolveObject, unwrapped } from './revparse.ts'
 import { opened } from './session.ts'
 import { checkOperands, maybeBool } from './util.ts'
-import { readOptional, writeFile } from './io.ts'
+import { readNames, readOptional, writeFile } from './io.ts'
 
 import { HEAD, LOGS_DIR } from './constants.ts'
-import type { RepoLocation } from './types.ts'
+import type { DateMode, RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const HEAD_LOG = 'logs/HEAD'
+// A revision that starts a ref's log at one of its entries, and a line of a log
+// up to its message: the id before and after, who, and when.
+const STARTED = /^([^~^]*)@\{([0-9]+)\}(?:[~^].*)?$/
+const RECORD = /^\S+ (\S+) (.*?) ?([0-9]+) ([+-])([0-9]{2})([0-9]{2})$/
 export const ZERO = '0'.repeat(40)
 // What a move of HEAD or a new branch records in the reflog. There is no
 // committer there, only a ref moving, so the stated identity commit uses is
@@ -176,7 +195,169 @@ export async function namedLog(
   return [revision, null]
 }
 
-/** Read a ref's log newest first through the dispatcher. */
+/**
+ * The ref whose log a revision names, empty for the current branch, and the entry
+ * `@{n}` starts it at; null for one that names no commit.
+ *
+ * @throws BadRevisionError when it names nothing
+ */
+async function logStart(repo: Repo, revision: string): Promise<[string, number | null] | null> {
+  try {
+    const obj = await resolveObject(repo, revision)
+    if (revision.includes(':') || (await unwrapped(repo, obj, revision)).type !== COMMIT)
+      return null
+    const selector = STARTED.exec(revision)
+    const ref = await expandSelector(repo, selector?.[1] ?? revision, revision)
+    return [ref, selector === null ? null : Number(selector[2])]
+  } catch (err) {
+    if (err instanceof UnresolvedRevisionError) throw new BadRevisionError(revision)
+    throw err
+  }
+}
+
+/**
+ * A log's moves, newest first.
+ *
+ * @param name the ref as the line names it
+ * @param short its name shortened
+ * @param data the log, oldest move first
+ * @param start the first move to give, counting from the newest
+ * @param date how a move is told by its date, null to tell it by its number
+ */
+function entries(
+  name: string,
+  short: string,
+  data: Uint8Array | null,
+  start: number,
+  date: DateMode | null,
+): ReflogEntry[] {
+  const rows = decodeText(data ?? new Uint8Array())
+    .split('\n')
+    .filter(Boolean)
+    .reverse()
+  const found: ReflogEntry[] = []
+  for (const [index, row] of rows.entries()) {
+    const tab = row.indexOf('\t')
+    const record = RECORD.exec(tab === -1 ? row : row.slice(0, tab))
+    if (index < start || record === null) continue
+    const [, oid = '', who = '', seconds, sign, hours, minutes] = record
+    const offset = (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1)
+    const when = Number(seconds)
+    const at = date === null ? String(index) : showDate(when, offset, date)
+    found.push({
+      oid,
+      when,
+      who,
+      message: tab === -1 ? '' : row.slice(tab + 1),
+      selector: `${name}@{${at}}`,
+      short: `${short}@{${at}}`,
+    })
+  }
+  return found
+}
+
+/** Every log under a folder, by the full name of its ref. */
+async function everyLog(
+  vfs: Files,
+  folder: PathSpec,
+  prefix: string,
+): Promise<[string, Uint8Array][]> {
+  const logs: [string, Uint8Array][] = []
+  for (const found of await readNames(vfs, folder)) {
+    const name = entryName(found)
+    const data = await readOptional(vfs, folder.join(name))
+    if (data !== null) logs.push([`${prefix}/${name}`, data])
+    else
+      for (const log of await everyLog(vfs, folder.join(name), `${prefix}/${name}`)) logs.push(log)
+  }
+  return logs
+}
+
+/** Several refs' moves as one list, the newest first, whichever ref it is of. */
+function merged(logs: ReflogEntry[][]): ReflogEntry[] {
+  const out: ReflogEntry[] = []
+  const at = logs.map(() => 0)
+  for (;;) {
+    let next: ReflogEntry | undefined
+    let from = -1
+    for (const [i, log] of logs.entries()) {
+      const head = log[at[i] ?? 0]
+      if (head !== undefined && (next === undefined || head.when > next.when)) {
+        next = head
+        from = i
+      }
+    }
+    if (next === undefined) return out
+    out.push(next)
+    at[from] = (at[from] ?? 0) + 1
+  }
+}
+
+/**
+ * Print where refs have pointed, as `log` prints history: the newest move first,
+ * whichever ref it is of. `--date` tells a move by its date, unless the line
+ * starts the log at `@{n}` (git 2.50.1). Mirrors Python's `shown_reflogs`.
+ *
+ * @param fl parsed flags
+ * @param repo the opened repository
+ * @param words the refs, `--all` for every one
+ * @param parsed the parsed invocation
+ */
+export async function shownReflogs(
+  fl: FlagView,
+  repo: Repo,
+  words: readonly string[],
+  parsed: LogFlags,
+): Promise<CommandFnResult> {
+  const { vfs, location } = repo
+  const dated = fl.raw('date') === undefined ? null : parsed.date
+  const known = new Set((await loadRefs(vfs, location.gitdir, location.commondir)).keys())
+  const logs: ReflogEntry[][] = []
+  for (const word of words) {
+    const found: [string, Uint8Array | null][] = []
+    let start: number | null = null
+    if (word === ALL_REFS) {
+      const folder = location.commondir.join(LOGS_DIR, REFS_DIR)
+      const every = await everyLog(vfs, folder, REFS_DIR)
+      found.push(...every.sort(([a], [b]) => compareCodePoints(a, b)))
+      found.push([HEAD, await logOf(vfs, location, HEAD)])
+    } else {
+      const named = await logStart(repo, word)
+      if (named === null) continue
+      start = named[1]
+      const ref = named[0] || ((await readHead(vfs, location.gitdir)).ref ?? HEAD)
+      if (validRefName(ref)) found.push(await namedLog(vfs, location, ref))
+    }
+    for (const [name, data] of found) {
+      const short = name.startsWith('refs/') ? shortenRef(name, known) : name
+      logs.push(entries(name, short, data, start ?? 0, start === null ? dated : null))
+    }
+  }
+  const diff = await logDiffFlags(repo, fl, parsed)
+  const whole = readsCommit(parsed.pretty) || printsDiff(diff)
+  const steps = await reflogSteps(repo, merged(logs), parsed, diff, whole)
+  return printed(
+    repo,
+    steps.map(([commit]) => commit),
+    {
+      steps: [],
+      interesting: new Set(),
+      boundary: [],
+      parents: new Map(),
+      marks: new Map(),
+      left: new Set(),
+    },
+    parsed,
+    diff,
+    await decorations(repo, parsed.decorate),
+    steps.map(([, move]) => move),
+  )
+}
+
+/**
+ * Show where HEAD or other refs have pointed, newest first: `log` over a ref's own
+ * history, one abbreviated line a move by default.
+ */
 export async function reflog(
   _client: ConfigClient,
   paths: PathSpec[],
@@ -186,25 +367,18 @@ export async function reflog(
   const fl = new FlagView(ctx.flags)
   texts = texts[0] === 'show' ? texts.slice(1) : texts
   checkOperands(ctx, texts)
+  const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
-  const revision = texts[0] ?? HEAD
-  await resolveCommit(repo, revision)
-  const [name, data] = await namedLog(repo.vfs, repo.location, revision)
-  let rows = decodeText(data ?? new Uint8Array())
-    .split('\n')
-    .filter(Boolean)
-    .reverse()
-  const limit = fl.asInt('max_count')
-  if (limit !== undefined && limit >= 0) rows = rows.slice(0, limit)
-  const ids = await new Abbreviator(repo).learn(rows.map((row) => row.split(' ')[1] ?? ''))
-  const out = rows
-    .map((row, index) => {
-      const tab = row.indexOf('\t')
-      const fields = tab === -1 ? row : row.slice(0, tab)
-      const message = tab === -1 ? '' : row.slice(tab + 1)
-      const oid = fields.split(' ')[1] ?? ''
-      return `${ids.cut(oid, repo.abbrev)} ${name}@{${String(index)}}: ${message}\n`
-    })
-    .join('')
-  return [encodeText(out), new IOResult()]
+  const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
+  const [mailmap, , decorate] = await displayed(repo, fl, flags.pretty)
+  const widths = fl.occurrences('abbrev_commit', 'no_abbrev_commit', 'oneline')
+  const formats = fl.occurrences('oneline', 'pretty', 'format')
+  return shownReflogs(fl, repo, words.length ? words : [HEAD], {
+    ...flags,
+    pathspecs,
+    mailmap,
+    decorate,
+    abbrevCommit: flags.abbrevCommit || !(widths.length || flags.pretty.kind === 'raw'),
+    pretty: formats.length ? flags.pretty : { kind: 'oneline', template: null },
+  })
 }

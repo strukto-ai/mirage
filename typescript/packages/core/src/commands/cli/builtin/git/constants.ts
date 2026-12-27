@@ -41,6 +41,12 @@ export const GITLINK_MODE = '160000'
 // The same mode as `GITLINK_MODE`, as the index records it.
 export const GITLINK = 0o160000
 export const UNMERGED = 'U'
+// What `--ignore-submodules` leaves out of a submodule's changes: nothing,
+// untracked files in it, every uncommitted change in it, or all of them.
+export const IGNORE_NONE = 'none'
+export const IGNORE_UNTRACKED = 'untracked'
+export const IGNORE_DIRTY = 'dirty'
+export const IGNORE_ALL = 'all'
 // The modes of a regular file and an executable one, as a tree entry spells
 // them.
 export const REGULAR_MODE = '100644'

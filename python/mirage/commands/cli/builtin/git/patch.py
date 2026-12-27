@@ -12,8 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import zlib
+from base64 import b85encode
 from collections.abc import Sequence
 from stat import S_IFMT
+from string import ascii_lowercase, ascii_uppercase
 
 from dulwich.objects import Blob, ObjectID
 from dulwich.repo import BaseRepo
@@ -41,6 +44,10 @@ DEV_NULL = "/dev/null"
 HUNK_CONTEXT = 3
 FUNCNAME_BYTES = 80
 HUNK_HEADER_BYTES = 128
+# How many bytes a line of a binary patch holds, and the letter that says
+# how many of them it has.
+BINARY_LINE = 52
+LINE_LENGTHS = ascii_uppercase + ascii_lowercase
 
 
 def blob_data(repo: BaseRepo, entry: TreeEntry | None) -> bytes:
@@ -81,6 +88,22 @@ def short_oid(entry: TreeEntry | None, width: int, cut: Cut) -> str:
     return cut(entry_id(entry), width)
 
 
+def _literal(data: bytes) -> bytes:
+    """One side of a binary patch: its size, then its deflated bytes, 52 to
+    a line behind the letter that counts them.
+
+    Args:
+        data (bytes): the side's contents.
+    """
+    packed = zlib.compress(data, zlib.Z_BEST_SPEED)
+    out = [b"literal %d\n" % len(data)]
+    for at in range(0, len(packed), BINARY_LINE):
+        part = packed[at : at + BINARY_LINE]
+        count = LINE_LENGTHS[len(part) - 1].encode("ascii")
+        out.append(count + b85encode(part, pad=True) + b"\n")
+    return b"".join(out)
+
+
 def file_patch(
     repo: BaseRepo,
     ids: Abbreviator,
@@ -96,13 +119,16 @@ def file_patch(
     force_text: bool = False,
     prefixes: tuple[str, str] = ("a/", "b/"),
     ignore: str = "",
+    binary: bool = False,
 ) -> bytes:
     """One path's patch, headers and hunks, as git diff prints it.
 
     A change between a file and a symlink is split into a deletion and
     a creation, the two patches git diff prints for a type change. A ``---``
     or ``+++`` label holding a space ends in a tab, so a patch tool can
-    tell where the name stops.
+    tell where the name stops. A binary patch holds both sides whole, where
+    git writes the shorter of that and a delta between them; ``git apply``
+    reads either.
 
     Args:
         repo (BaseRepo): repository to read blobs from.
@@ -123,6 +149,7 @@ def file_patch(
         force_text (bool): render binary blobs as text under ``--text``.
         prefixes (tuple[str, str]): the labels the two sides go under.
         ignore (str): whitespace comparison mode.
+        binary (bool): ``--binary``, write what a binary file holds.
     """
     if old and new and S_IFMT(old[0]) != S_IFMT(new[0]):
         rest = (
@@ -134,12 +161,16 @@ def file_patch(
             force_text,
             prefixes,
             ignore,
+            binary,
         )
         return file_patch(
-            repo, ids, name, origin, old, None, *rest
-        ) + file_patch(repo, ids, name, origin, None, new, *rest)
-    source = quote_path(f"{prefixes[0]}{origin}", False, fully)
-    target = quote_path(f"{prefixes[1]}{name}", False, fully)
+            repo, ids, origin, origin, old, None, *rest
+        ) + file_patch(repo, ids, name, name, None, new, *rest)
+    # Only ``--no-index`` names an absolute path; its slash is dropped here.
+    source, target = (
+        quote_path(prefix + path.removeprefix("/"), False, fully)
+        for prefix, path in zip(prefixes, (origin, name), strict=True)
+    )
     head = [f"diff --git {source} {target}"]
     if old is None and new:
         head.append(f"new file mode {new[0]:06o}")
@@ -155,6 +186,10 @@ def file_patch(
         ]
     if old and new and old[1] == new[1]:
         return encode_text("".join(line + "\n" for line in head))
+    before, after = blob_data(repo, old), blob_data(repo, new)
+    opaque = any(b"\0" in data[:BINARY_SNIFF] for data in (before, after))
+    if binary and opaque:
+        width = OID_HEX
     # A gitlink whose repository only has changes of its own records the
     # same commit, and git names no ids for it.
     if not (
@@ -170,14 +205,20 @@ def file_patch(
         if old and new and old[0] == new[0]:
             index += f" {old[0]:06o}"
         head.append(index)
-    before, after = blob_data(repo, old), blob_data(repo, new)
     source = source if old else DEV_NULL
     target = target if new else DEV_NULL
-    if not force_text and any(
-        b"\0" in data[:BINARY_SNIFF] for data in (before, after)
-    ):
-        head.append(f"Binary files {source} and {target} differ")
-        return encode_text("".join(line + "\n" for line in head))
+    if opaque and not force_text:
+        head.append(
+            "GIT binary patch"
+            if binary
+            else f"Binary files {source} and {target} differ"
+        )
+        body = (
+            b"\n".join((_literal(after), _literal(before), b""))
+            if binary
+            else b""
+        )
+        return encode_text("".join(line + "\n" for line in head)) + body
     body = hunks(
         byte_lines(before),
         byte_lines(after),

@@ -76,6 +76,11 @@ const PRESET_KINDS = ['oneline', 'short', 'medium', 'full', 'fuller', 'raw']
 const UNSUPPORTED_PRESETS = ['email', 'mboxrd']
 const HEX_DIGITS = /[0-9a-fA-F]/
 
+// A color, which prints nothing: no output here is a terminal's.
+const COLOR = /%C(red|green|blue|reset|\([^)]*\))/y
+// What a reflog's format prints without the commit an entry names.
+const ENTRY_PLACEHOLDER = new RegExp(`%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{2})|${COLOR.source}`, 'g')
+
 /** Ref labels per commit id, for %d/%D. */
 export type Decorations = ReadonlyMap<string, readonly string[]>
 
@@ -92,6 +97,22 @@ export interface LogFormat {
 }
 
 export const MEDIUM: LogFormat = { kind: 'medium', template: null }
+
+/** One move of a ref, as a log prints it beside its commit. */
+export interface ReflogEntry {
+  /** The id the ref moved to. */
+  readonly oid: string
+  /** The epoch second it did. */
+  readonly when: number
+  /** Who moved it, `Name <email>`. */
+  readonly who: string
+  /** Why. */
+  readonly message: string
+  /** The entry as the line names its ref, `main@{0}`. */
+  readonly selector: string
+  /** The same with the ref's name shortened. */
+  readonly short: string
+}
 
 /** What `log` and `show` both read off their flags to present a commit. */
 export interface CommitDisplay {
@@ -131,6 +152,15 @@ export function parsePretty(value: string, dated = false): LogFormat {
   if (PRESET_KINDS.includes(value)) return { kind: value, template: null }
   if (UNSUPPORTED_PRESETS.includes(value)) throw new UnsupportedPrettyError(value)
   throw new BadPrettyError(value)
+}
+
+/**
+ * Whether a reflog in this format prints anything a commit holds, past its id and
+ * the labels on it.
+ */
+export function readsCommit(fmt: LogFormat): boolean {
+  if (fmt.template === null) return fmt.kind !== 'oneline'
+  return fmt.template.replace(ENTRY_PLACEHOLDER, '').includes('%')
 }
 
 /**
@@ -354,6 +384,7 @@ export function renderTemplate(
   parents: readonly string[] | null = null,
   notes = '',
   mark = RIGHT_MARK,
+  entry: ReflogEntry | null = null,
 ): string {
   const labels = decor?.get(commit.oid) ?? []
   const given = new Map([
@@ -370,6 +401,11 @@ export function renderTemplate(
       continue
     }
     const marker = template[i + 1] ?? ''
+    COLOR.lastIndex = i
+    if (COLOR.test(template)) {
+      i = COLOR.lastIndex
+      continue
+    }
     const expanded =
       given.get(marker) ?? simplePlaceholder(marker, commit, abbreviate, labels, parents)
     if (expanded !== null) {
@@ -377,8 +413,12 @@ export function renderTemplate(
       i += 2
       continue
     }
-    if ((marker === 'a' || marker === 'c') && i + 2 < template.length) {
-      const pair = identPlaceholder(marker, template[i + 2] ?? '', commit, date, mailmap)
+    if ((marker === 'a' || marker === 'c' || marker === 'g') && i + 2 < template.length) {
+      const field = template[i + 2] ?? ''
+      const pair =
+        marker === 'g'
+          ? reflogPlaceholder(field, entry, mailmap)
+          : identPlaceholder(marker, field, commit, date, mailmap)
       if (pair !== null) {
         out.push(pair)
         i += 3
@@ -453,6 +493,34 @@ function simplePlaceholder(
 }
 
 /**
+ * The name (`n`) or email (`e`) of an identity, `Name <email>`, a capital reading
+ * it through the mailmap; null for any other field.
+ */
+function identField(text: string, field: string, mailmap: readonly MailmapEntry[]): string | null {
+  const shown = field === 'N' || field === 'E' ? mappedIdentity(text, mailmap) : text
+  const at = shown.lastIndexOf(' <')
+  if (field === 'n' || field === 'N') return at === -1 ? shown : shown.slice(0, at)
+  if (field === 'e' || field === 'E') return at === -1 ? '' : shown.slice(at + 2, -1)
+  return null
+}
+
+/**
+ * A reflog placeholder's value (%gd, %gs, ...), empty for a commit no reflog
+ * named, null when it is not one.
+ */
+function reflogPlaceholder(
+  field: string,
+  entry: ReflogEntry | null,
+  mailmap: readonly MailmapEntry[],
+): string | null {
+  if (entry === null) return 'dDsnNeE'.includes(field) ? '' : null
+  if (field === 'd') return entry.short
+  if (field === 'D') return entry.selector
+  if (field === 's') return entry.message
+  return identField(entry.who, field, mailmap)
+}
+
+/**
  * An author/committer placeholder's value (%an, %cd, ...).
  *
  * Uppercase identity placeholders always apply the worktree mailmap.
@@ -464,23 +532,13 @@ function identPlaceholder(
   date: DateMode,
   mailmap: readonly MailmapEntry[],
 ): string | null {
-  let name = who === 'a' ? commit.authorName : commit.committerName
-  let email = who === 'a' ? commit.authorEmail : commit.committerEmail
-  if (field === 'N' || field === 'E') {
-    const identity = mappedIdentity(`${name} <${email}>`, mailmap)
-    const at = identity.lastIndexOf(' <')
-    name = identity.slice(0, at)
-    email = identity.slice(at + 2, -1)
-  }
+  const name = who === 'a' ? commit.authorName : commit.committerName
+  const email = who === 'a' ? commit.authorEmail : commit.committerEmail
+  const named = identField(`${name} <${email}>`, field, mailmap)
+  if (named !== null) return named
   const time = who === 'a' ? commit.authorTime : commit.committerTime
   const zone = who === 'a' ? commit.authorTimezoneMinutes : commit.committerTimezoneMinutes
   switch (field) {
-    case 'n':
-    case 'N':
-      return name
-    case 'e':
-    case 'E':
-      return email
     case 'd':
       return showDate(time, zone, date)
     default: {
@@ -552,6 +610,7 @@ export function commitHeader(
   parents: readonly string[] | null = null,
   terminator = '\n',
   mark = RIGHT_MARK,
+  entry: ReflogEntry | null = null,
 ): string {
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
@@ -560,8 +619,10 @@ export function commitHeader(
   const abbreviate = (oid: string) => cut(oid, width)
   const shown = (oid: string) => cut(oid, length)
   if (fmt.kind === 'oneline') {
-    const row = decorated ? renderTemplate('%h%d %s', commit, shown, decor) : oneline(commit, shown)
-    return lead + row + terminator
+    const line = (template: string): string =>
+      renderTemplate(template, commit, shown, decor, undefined, undefined, null, '', mark, entry)
+    if (entry !== null) return lead + line('%h%d %gD: %gs') + terminator
+    return lead + (decorated ? line('%h%d %s') : oneline(commit, shown)) + terminator
   }
   if (TEMPLATE_KINDS.includes(fmt.kind)) {
     const text = renderTemplate(
@@ -574,6 +635,7 @@ export function commitHeader(
       parents,
       '',
       mark,
+      entry,
     )
     if (fmt.kind === 'tformat') {
       return fmt.template === null || fmt.template === '' ? '' : text + terminator
@@ -589,5 +651,9 @@ export function commitHeader(
     parents,
   )
   const labels = decorated ? renderTemplate('%d', commit, abbreviate, decor) : ''
-  return `${[`commit ${lead}${shown(commit.oid)}${labels}`, ...block].join('\n')}\n`
+  const moved =
+    entry === null
+      ? []
+      : [`Reflog: ${entry.selector} (${entry.who})`, `Reflog message: ${entry.message}`]
+  return `${[`commit ${lead}${shown(commit.oid)}${labels}`, ...moved, ...block].join('\n')}\n`
 }

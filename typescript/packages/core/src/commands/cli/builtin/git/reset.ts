@@ -41,7 +41,7 @@ import { readIndex, writeIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
-import { treeEntries, resolveTree, validPath, type TreeEntry } from './tree.ts'
+import { treeEntries, resolveTree, validPath, type Tree, type TreeEntry } from './tree.ts'
 import { splitMarked, MARKER, checkSwitches, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -92,7 +92,7 @@ async function operands(
 }
 
 /** The files a revision's tree holds, HEAD's for null and nothing on an unborn branch. */
-async function recorded(repo: Repo, source: string | null): Promise<Map<string, TreeEntry>> {
+async function recorded(repo: Repo, source: string | null): Promise<Tree> {
   if (source === null) return (await headEntries(repo)) ?? new Map<string, TreeEntry>()
   return treeEntries(repo, await resolveTree(repo, source))
 }

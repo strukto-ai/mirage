@@ -210,3 +210,18 @@ it('tells where a line stands with rev-parse', async () => {
     ['w/.git', '--work-tree=.. rev-parse --show-toplevel', 0, '/repo/w', ''],
   ])
 })
+
+it('refuses --output on a read-only mount', async () => {
+  const repo = new RAMVFS()
+  await load(new Workspace({ '/repo': repo }, { mode: MountMode.WRITE }), fixture)
+  const ws = new Workspace({ '/repo': repo }, { mode: MountMode.READ })
+  ws.registerCli('git', GIT)
+  for (const line of ['log --output=out', 'reflog --output=out']) {
+    const got = await ws.shell(`cd /repo && git ${line}`)
+    expect([got.exitCode, got.stdoutText, got.stderrText]).toEqual([
+      128,
+      '',
+      "fatal: could not open 'out' for writing: Read-only file system\n",
+    ])
+  }
+})

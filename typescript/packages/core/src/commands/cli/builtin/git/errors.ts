@@ -61,7 +61,10 @@ export class GitError extends Error {
  * one it read out of a `.git` file, pinned against git 2.50.1.
  */
 export class NotARepositoryError extends GitError {
-  constructor(gitdir: string | null = null, quoted = true) {
+  constructor(
+    readonly gitdir: string | null = null,
+    quoted = true,
+  ) {
     if (gitdir === null) {
       super('not a git repository (or any of the parent directories): .git')
     } else if (quoted) {
@@ -770,6 +773,30 @@ export class RefusedMagicError extends GitError {
       name === 'exclude' ? `'${name}' (mnemonic: '!')` : `'${name}'`,
     )
     super(`${pathspec}: pathspec magic not supported by this command: ${listed.join(', ')}`)
+  }
+}
+
+/** A Perl pattern's search gave up at PCRE2's match limit. */
+export class PatternLimitError extends GitError {
+  constructor() {
+    super('pcre2_jit_match failed with error code -47: match limit exceeded')
+  }
+}
+
+/** The file `--output` names cannot be written, for the system's own reason. */
+export class UnwritableOutputError extends GitError {
+  constructor(path: string, reason: string) {
+    super(`could not open '${path}' for writing: ${reason}`)
+  }
+}
+
+/** A path `diff --no-index` was given that nothing stands at. */
+export class InaccessiblePathError extends GitError {
+  override readonly prefix = 'error'
+  override readonly exitCode = 1
+
+  constructor(path: string) {
+    super(`Could not access '${path}'`)
   }
 }
 

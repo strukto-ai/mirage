@@ -202,7 +202,7 @@ function entered(prefix: string, path: string): number {
 
 /** The pathspec for everything in one folder, named repository-relative. */
 export function folderPattern(folder: string): PathPattern {
-  return { typed: '.', path: folder }
+  return { typed: '.', path: folder, literal: true }
 }
 
 /**

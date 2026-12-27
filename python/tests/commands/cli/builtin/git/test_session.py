@@ -31,7 +31,7 @@ from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
-from tests.commands.cli.builtin.git.conftest import repo_context
+from tests.commands.cli.builtin.git.conftest import mounted, repo_context
 
 from .conftest import REPO
 
@@ -289,3 +289,16 @@ async def test_rev_parse_tells_where_a_line_stands():
         "",
     )
     assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_output_on_a_read_only_mount_is_a_fatal(repo_path):
+    with mounted(repo_path) as ws:
+        ws.register_cli("git", GIT)
+        for line in ("log --output=out", "reflog --output=out"):
+            got = await ws.shell(f"cd /repo && git {line}")
+            assert (got.exit_code, got.stdout or b"") == (128, b"")
+            assert got.stderr == (
+                b"fatal: could not open 'out' for writing: "
+                b"Read-only file system\n"
+            )

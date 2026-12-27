@@ -64,6 +64,13 @@ PRESET_KINDS = ("oneline", "short", "medium", "full", "fuller", "raw")
 UNSUPPORTED_PRESETS = ("email", "mboxrd")
 HEX_DIGITS = "0123456789abcdefABCDEF"
 
+# A color, which prints nothing: no output here is a terminal's.
+COLOR = re.compile(r"%C(red|green|blue|reset|\([^)]*\))")
+# What a reflog's format prints without the commit an entry names.
+ENTRY_PLACEHOLDER = re.compile(
+    rf"%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{{2}})|{COLOR.pattern}"
+)
+
 Decorations = dict[bytes, list[str]]
 
 
@@ -84,6 +91,27 @@ class LogFormat:
 
 
 MEDIUM = LogFormat(kind="medium")
+
+
+@dataclass(frozen=True, slots=True)
+class ReflogEntry:
+    """One move of a ref, as a log prints it beside its commit.
+
+    Args:
+        oid (bytes): the id the ref moved to.
+        when (int): the epoch second it did.
+        who (str): who moved it, ``Name <email>``.
+        message (str): why.
+        selector (str): the entry as the line names its ref, ``main@{0}``.
+        short (str): the same with the ref's name shortened.
+    """
+
+    oid: bytes
+    when: int
+    who: str
+    message: str
+    selector: str
+    short: str
 
 
 class CommitDisplay(Protocol):
@@ -152,6 +180,18 @@ def parse_pretty(value: str, dated: bool = False) -> LogFormat:
     if value in UNSUPPORTED_PRESETS:
         raise UnsupportedPrettyError(value)
     raise BadPrettyError(value)
+
+
+def reads_commit(fmt: LogFormat) -> bool:
+    """Whether a reflog in this format prints anything a commit holds, past
+    its id and the labels on it.
+
+    Args:
+        fmt (LogFormat): the parsed format.
+    """
+    if fmt.template is None:
+        return fmt.kind != "oneline"
+    return "%" in ENTRY_PLACEHOLDER.sub("", fmt.template)
 
 
 def needs_decorations(fmt: LogFormat) -> bool:
@@ -422,6 +462,7 @@ def render_template(
     parents: Sequence[bytes] | None = None,
     notes: str = "",
     mark: str = RIGHT_MARK,
+    entry: ReflogEntry | None = None,
 ) -> str:
     """Expand a format:/tformat: template for one commit.
 
@@ -441,8 +482,11 @@ def render_template(
         parents (Sequence[bytes] | None): the parents %p/%P print, the
             commit's own when None.
         mark (str): what %m prints.
+        entry (ReflogEntry | None): the ref's move %gd and its kin print,
+            nothing for a commit no reflog named.
     """
-    message = decode_text(commit.message)
+    # A reflog's commit is not read when the format names only its id.
+    message = decode_text(commit.message or b"")
     labels = [] if decor is None else decor.get(commit.id, [])
     given = {"N": notes, "m": mark}
     out: list[str] = []
@@ -454,6 +498,9 @@ def render_template(
             i += 1
             continue
         marker = template[i + 1]
+        if color := COLOR.match(template, i):
+            i = color.end()
+            continue
         expanded = given.get(marker)
         if expanded is None:
             expanded = _simple_placeholder(
@@ -463,9 +510,12 @@ def render_template(
             out.append(expanded)
             i += 2
             continue
-        if marker in ("a", "c") and i + 2 < len(template):
-            pair = _ident_placeholder(
-                marker, template[i + 2], commit, date, mailmap
+        if marker in ("a", "c", "g") and i + 2 < len(template):
+            field = template[i + 2]
+            pair = (
+                _reflog_placeholder(field, entry, mailmap)
+                if marker == "g"
+                else _ident_placeholder(marker, field, commit, date, mailmap)
             )
             if pair is not None:
                 out.append(pair)
@@ -537,6 +587,48 @@ def _simple_placeholder(
     return None
 
 
+def _ident_field(
+    text: str, field: str, mailmap: tuple[MailmapEntry, ...]
+) -> str | None:
+    """The name (``n``) or email (``e``) of an identity, a capital reading
+    it through the mailmap; None for any other field.
+
+    Args:
+        text (str): the identity, ``Name <email>``.
+        field (str): the placeholder's last letter.
+        mailmap (tuple[MailmapEntry, ...]): the worktree mailmap.
+    """
+    if field in ("N", "E"):
+        text = mapped_identity(text, mailmap)
+    if field in ("n", "N"):
+        marker = text.rfind(" <")
+        return text[:marker] if marker != -1 else text
+    if field in ("e", "E"):
+        start, end = text.rfind("<"), text.rfind(">")
+        return text[start + 1 : end] if 0 <= start < end else ""
+    return None
+
+
+def _reflog_placeholder(
+    field: str, entry: ReflogEntry | None, mailmap: tuple[MailmapEntry, ...]
+) -> str | None:
+    """A reflog placeholder's value (%gd, %gs, ...), empty for a commit no
+    reflog named, None when it is not one.
+
+    Args:
+        field (str): the letter after ``%g``.
+        entry (ReflogEntry | None): the ref's move.
+        mailmap (tuple[MailmapEntry, ...]): the worktree mailmap.
+    """
+    if entry is None:
+        return "" if field in "dDsnNeE" else None
+    if field in ("d", "D"):
+        return entry.short if field == "d" else entry.selector
+    if field == "s":
+        return entry.message
+    return _ident_field(entry.who, field, mailmap)
+
+
 def _ident_placeholder(
     who: str,
     field: str,
@@ -557,17 +649,11 @@ def _ident_placeholder(
         mailmap (tuple[MailmapEntry, ...]): the worktree mailmap.
     """
     ident: bytes = commit.author if who == "a" else commit.committer
-    if field in ("N", "E"):
-        ident = encode_text(mapped_identity(decode_text(ident), mailmap))
+    named = _ident_field(decode_text(ident), field, mailmap)
+    if named is not None:
+        return named
     time = commit.author_time if who == "a" else commit.commit_time
     zone = commit.author_timezone if who == "a" else commit.commit_timezone
-    text = decode_text(ident)
-    if field in ("n", "N"):
-        marker = text.rfind(" <")
-        return text[:marker] if marker != -1 else text
-    if field in ("e", "E"):
-        start, end = text.rfind("<"), text.rfind(">")
-        return text[start + 1 : end] if 0 <= start < end else ""
     if field == "d":
         return show_date(time, zone, date)
     if field in FIXED_DATE_KINDS:
@@ -629,6 +715,7 @@ def commit_header(
     parents: Sequence[bytes] | None = None,
     terminator: str = "\n",
     mark: str = RIGHT_MARK,
+    entry: ReflogEntry | None = None,
 ) -> bytes:
     """One commit's header, as ``log`` and ``show`` print it.
 
@@ -653,6 +740,9 @@ def commit_header(
             commit's own when None.
         terminator (str): boundary for oneline and tformat records.
         mark (str): what %m prints.
+        entry (ReflogEntry | None): the ref's move that named the commit,
+            which stands for the subject under oneline and gets two lines
+            of its own in a block preset.
     """
     fmt = display.pretty
     decorated = display.decorate is not Decoration.NONE
@@ -669,8 +759,14 @@ def commit_header(
 
     if fmt.kind == "oneline":
         line = (
-            render_template("%h%d %s", commit, shown, decor)
-            if decorated
+            render_template(
+                "%h%d %s" if entry is None else "%h%d %gD: %gs",
+                commit,
+                shown,
+                decor,
+                entry=entry,
+            )
+            if decorated or entry is not None
             else oneline(commit, shown)
         )
         return encode_text(lead + line + terminator)
@@ -684,6 +780,7 @@ def commit_header(
             display.mailmap,
             parents,
             mark=mark,
+            entry=entry,
         )
         if fmt.kind == "tformat":
             return encode_text(rendered + terminator) if fmt.template else b""
@@ -699,4 +796,9 @@ def commit_header(
     head = f"commit {lead}{shown(commit.id)}"
     if decorated:
         head += render_template("%d", commit, abbreviate, decor)
+    if entry is not None:
+        head += (
+            f"\nReflog: {entry.selector} ({entry.who})"
+            f"\nReflog message: {entry.message}"
+        )
     return encode_text("\n".join((head, *block)) + "\n")

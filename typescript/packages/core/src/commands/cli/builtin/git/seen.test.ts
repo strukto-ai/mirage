@@ -493,3 +493,43 @@ describe('what a session is shown of history', () => {
     })
   })
 })
+
+describe('the options that print a diff', () => {
+  it.each([
+    'git diff --no-index secret.txt ok.txt',
+    'git diff --no-index ok.txt secret.txt',
+    'git diff --no-index --name-status box/secret.txt box/pub.txt',
+    'git diff --relative=secret.txt HEAD~4 HEAD',
+    'git reflog -- secret.txt',
+  ])('read a hidden name as an absent one: %s', async (line) => {
+    const ws = await history()
+    const absent = (text: string): string => text.replaceAll('secret.txt', 'nosuch.t')
+    const [code, out, err] = await shell(ws, line, 'veiled')
+    expect([code, absent(out), absent(err)]).toEqual(await shell(ws, absent(line), 'veiled'))
+  })
+
+  it('refuse a denied file in a compared folder', async () => {
+    const ws = await history()
+    expect(await shell(ws, 'mkdir none; git diff --no-index none .', 'sealed')).toEqual([
+      128,
+      '',
+      'error: open("./secret.txt"): Permission denied\nfatal: cannot hash ./secret.txt\n',
+    ])
+  })
+
+  it.each([
+    'git log --name-only --format=%s --output=saved && cat saved',
+    'git diff --binary HEAD~5 HEAD --output=saved && cat saved',
+    'git diff --relative=box HEAD~5 HEAD',
+    'mkdir none; git diff --no-index --name-status none box',
+    'git branch a HEAD~2; git branch b HEAD~1; git reflog a b --stat',
+    'git branch a HEAD~2; git branch b HEAD~1; git reflog a b -p',
+  ])('never bring a hidden file back: %s', async (line) => {
+    const ws = await history()
+    const [, out, err] = await shell(ws, line, 'veiled')
+    expect(err).toBe('')
+    expect(out).toContain('pub')
+    expect(out).not.toContain('secret.txt')
+    expect(out).not.toContain('boxed')
+  })
+})

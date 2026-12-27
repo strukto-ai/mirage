@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 from dulwich.objects import Commit
@@ -33,13 +33,14 @@ from mirage.commands.cli.builtin.git.diff_output import (
     commit_shown,
     is_combined,
     parse_diff_flags,
-    renames_enabled,
+    read_diff_flags,
     separator_line,
 )
 from mirage.commands.cli.builtin.git.format import (
     FULL_SHA,
     Cut,
     Decorations,
+    ReflogEntry,
     abbreviated_ids,
     commit_header,
     preset_block,
@@ -63,7 +64,6 @@ from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
-    config_bool,
 )
 from mirage.commands.cli.builtin.git.rows import Delta, Side
 from mirage.commands.cli.builtin.git.session import opened
@@ -78,6 +78,7 @@ from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
+from mirage.workspace.files import Files
 
 
 def _rendered(
@@ -88,6 +89,7 @@ def _rendered(
     decor: Decorations | None,
     walk: Walk,
     terminator: str,
+    entries: Sequence[ReflogEntry | None],
 ) -> bytes:
     """The bytes a log invocation prints for its selected commits.
 
@@ -108,6 +110,8 @@ def _rendered(
         walk (Walk): the walk they come from, which holds the parents and
             the mark each prints with.
         terminator (str): separator or terminator between commits.
+        entries (Sequence[ReflogEntry | None]): the ref's move that named
+            each commit, None for a commit of the history.
     """
     terminated = flags.pretty.kind in TERMINATED_KINDS
     return (b"" if terminated else terminator.encode()).join(
@@ -120,8 +124,9 @@ def _rendered(
             walk.parents.get(commit.id),
             terminator,
             walk.marks.get(commit.id, RIGHT_MARK),
+            entry,
         )
-        for commit in commits
+        for commit, entry in zip(commits, entries, strict=True)
     )
 
 
@@ -368,30 +373,41 @@ async def log(
     parsed = replace(
         parsed, mailmap=mailmap, use_mailmap=mapped, decorate=decorate
     )
-    diff_flags = parse_diff_flags(fl, default_patch=False)
-    # The pickaxe searches the diff, renames paired, whether or not
-    # any of it is printed, which is how ``-S -m`` comes to name the
-    # parent each printed entry matched against.
-    if parsed.pickaxe is not None or _prints_diff(diff_flags):
-        diff_flags = parse_diff_flags(
-            fl,
-            default_patch=False,
-            default_renames=await renames_enabled(vfs, location),
-            quote_path_fully=await config_bool(
-                vfs, location, b"core", b"quotepath", True
-            ),
-        )
-    elif fl.as_str("diff_filter", "").islower():
-        # Git 2.50 only expands an exclusion-only filter when producing diffs.
-        diff_flags = replace(diff_flags, diff_filter=(frozenset(), False))
-    diff_flags = replace(
-        diff_flags, pickaxe=parsed.pickaxe, pathspecs=patterns
-    )
+    diff_flags = await log_diff_flags(vfs, location, fl, parsed)
     ends = await asyncio.to_thread(walk_ends, repo, words)
     return await logged(repo, location, ends, parsed, diff_flags)
 
 
-def _prints_diff(flags: DiffFlags) -> bool:
+async def log_diff_flags(
+    vfs: Files, location: RepoLocation, fl: FlagView, parsed: LogFlags
+) -> DiffFlags:
+    """The diff options of a log, which reads the config only for a diff.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        fl (FlagView): parsed flags.
+        parsed (LogFlags): the parsed invocation.
+    """
+    merge = "first-parent" if parsed.first_parent else "off"
+    diff_flags = parse_diff_flags(fl, default_patch=False)
+    # The pickaxe searches the diff, renames paired, whether or not
+    # any of it is printed, which is how ``-S -m`` comes to name the
+    # parent each printed entry matched against.
+    compares = parsed.pickaxe is not None or prints_diff(diff_flags)
+    if compares or diff_flags.diff_filter is not None:
+        diff_flags = await read_diff_flags(
+            vfs, location, fl, default_patch=False, default_merge=merge
+        )
+    if not compares and fl.as_str("diff_filter", "").islower():
+        # Git 2.50 only expands an exclusion-only filter when producing diffs.
+        diff_flags = replace(diff_flags, diff_filter=(frozenset(), False))
+    return replace(
+        diff_flags, pickaxe=parsed.pickaxe, pathspecs=parsed.pathspecs
+    )
+
+
+def prints_diff(flags: DiffFlags) -> bool:
     """Whether a log prints anything of a commit's diff.
 
     Args:
@@ -439,7 +455,36 @@ async def logged(
         return in_print_order(walk, parsed), walk, decor
 
     commits, walk, decor = await asyncio.to_thread(collect)
-    if parsed.pickaxe is None and not _prints_diff(diff_flags):
+    return await printed(
+        repo, location, commits, walk, parsed, diff_flags, decor
+    )
+
+
+async def printed(
+    repo: Repo,
+    location: RepoLocation,
+    commits: list[Commit],
+    walk: Walk,
+    parsed: LogFlags,
+    diff_flags: DiffFlags,
+    decor: Decorations | None,
+    moves: Sequence[ReflogEntry] = (),
+) -> tuple[ByteSource | None, IOResult]:
+    """Print the commits a log settled on, with the diffs it asks for.
+
+    Args:
+        repo (Repo): the opened repository.
+        location (RepoLocation): where it was discovered.
+        commits (list[Commit]): the commits, in print order.
+        walk (Walk): the walk they come from.
+        parsed (LogFlags): the parsed invocation.
+        diff_flags (DiffFlags): the diff options.
+        decor (Decorations | None): ref labels when the format asked.
+        moves (Sequence[ReflogEntry]): the ref's move that named each
+            commit, none for a log of the history.
+    """
+    entries = moves or (None,) * len(commits)
+    if parsed.pickaxe is None and not prints_diff(diff_flags):
         width = diff_flags.raw_width or abbrev_for(repo)
         out = (
             await asyncio.to_thread(
@@ -465,6 +510,7 @@ async def logged(
                 decor,
                 walk,
                 diff_flags.terminator,
+                entries,
             )
         )
         return out or None, IOResult()
@@ -494,8 +540,8 @@ async def logged(
         else:
             blocks = []
             ids = Abbreviator(repo)
-            for commit in commits:
-                entry = await asyncio.to_thread(
+            for commit, move in zip(commits, entries, strict=True):
+                block = await asyncio.to_thread(
                     commit_entry,
                     repo,
                     ids,
@@ -507,8 +553,9 @@ async def logged(
                     summary,
                     walk.parents.get(commit.id),
                     walk.marks.get(commit.id, RIGHT_MARK),
+                    move,
                 )
-                blocks.append(entry)
+                blocks.append(block)
             out = (
                 b""
                 if parsed.pretty.kind in TERMINATED_KINDS

@@ -308,3 +308,42 @@ describe.each([
     },
   )
 })
+
+const SUBMODULE = [
+  'git init -q -b main sub',
+  'echo 1 > sub/f',
+  'git -C sub add f',
+  'git -C sub commit -qm one',
+  'git init -q -b main .',
+  'git -c advice.addEmbeddedRepo=false add sub 2> /dev/null',
+  'git commit -qm base',
+].join(' && ')
+
+it.each([
+  'echo new > sub/new',
+  'echo 2 > sub/f',
+  'echo 2 > sub/f && git -C sub commit -qam two',
+  'rm -r sub && echo file > sub',
+])('leaves a submodule out as git does after %s', async (change) => {
+  repoPath = mkdtempSync(join(tmp, 'sub-'))
+  spawnSync('bash', ['-c', `${SUBMODULE} && ${change}`], { cwd: repoPath, env: ENV })
+  ws = await mounted()
+  try {
+    for (const line of [
+      'diff',
+      'diff --name-only --ignore-submodules',
+      'diff --name-only --ignore-submodules=dirty',
+      'diff --name-only --ignore-submodules=untracked',
+      'diff --name-only --ignore-submodules=none',
+      'diff --ignore-submodules=all --ignore-submodules=none --stat',
+      'diff-files --name-only',
+      'status --short',
+      'status --short --ignore-submodules',
+      'status --short --ignore-submodules=dirty',
+      'status --short --ignore-submodules=untracked',
+    ])
+      expect([line, ...(await run(line))]).toEqual([line, ...native(line.split(' '))])
+  } finally {
+    await ws.close()
+  }
+})

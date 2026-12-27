@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import replace
 
+from dulwich.refs import DictRefsContainer
+
+from mirage.commands.cli.builtin.git.constants import GIT_DIR
 from mirage.commands.cli.builtin.git.discover import (
     discover,
     require_directory,
@@ -26,7 +30,11 @@ from mirage.commands.cli.builtin.git.errors import (
     IndexLockError,
     NotARepositoryError,
     NotAWorkTreeError,
+    UnwritableOutputError,
 )
+from mirage.commands.cli.builtin.git.io import stat_of
+from mirage.commands.cli.builtin.git.objects import load_object_store
+from mirage.commands.cli.builtin.git.pathspec import absolute_operand
 from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_values,
@@ -44,9 +52,11 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.errors.constants import FsCondition
+from mirage.errors.fs import fs_strerror, posix_phrase
+from mirage.io.types import ByteSource, IOResult, Rows, RowT, materialize
 from mirage.shell.bytes import encode_text
-from mirage.types import PathSpec
+from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
 # The ambiguity warnings the running invocation collects, None when
@@ -101,6 +111,107 @@ def git_would_refuse(
         path == base or path.startswith(f"{base.rstrip('/')}/")
         for base in (root, location.gitdir.virtual)
     )
+
+
+async def without_repository(
+    ctx: Context, fl: FlagView
+) -> tuple[Repo, RepoLocation]:
+    """A repository with nothing in it where the line runs, for a verb git
+    runs outside any: what ``-c`` set is all its config.
+
+    Args:
+        ctx (Context): the line's context.
+        fl (FlagView): its options.
+    """
+    vfs = require_vfs(ctx)
+    start = start_point(fl)
+    gitdir = start.join(GIT_DIR)
+    location = RepoLocation(
+        gitdir=gitdir,
+        commondir=gitdir,
+        worktree=start,
+        mount_root=start,
+        overrides=command_line_config(ctx),
+    )
+    store = await load_object_store(vfs, gitdir)
+    loop = asyncio.get_running_loop()
+    repo = Repo(store, DictRefsContainer({}), vfs, location, loop, None)
+    return repo, location
+
+
+async def _write_output(ctx: Context, word: str, data: bytes) -> None:
+    """Write what a verb would print to the file ``--output`` names.
+
+    Args:
+        ctx (Context): the line's context.
+        word (str): the file, as typed.
+        data (bytes): the verb's output.
+
+    Raises:
+        UnwritableOutputError: the file cannot be written.
+    """
+    vfs = require_vfs(ctx)
+    start = start_point(FlagView(ctx.flags)).virtual
+    target = PathSpec.from_str_path(absolute_operand(start, word))
+    folder = await stat_of(vfs, target.parent)
+    if not word or folder is None:
+        raise UnwritableOutputError(word, posix_phrase(FsCondition.ENOENT))
+    if folder.type is not FileType.DIRECTORY:
+        raise UnwritableOutputError(word, posix_phrase(FsCondition.ENOTDIR))
+    try:
+        await vfs.write(target, data)
+    except OSError as exc:
+        raise UnwritableOutputError(
+            word, fs_strerror(exc) or str(exc)
+        ) from exc
+
+
+def diverting(
+    fn: Callable[
+        [BackendClient, list[PathSpec], list[str], Context],
+        Awaitable[tuple[ByteSource | None, IOResult]],
+    ],
+) -> Callable[
+    [BackendClient, list[PathSpec], list[str], Context],
+    Awaitable[tuple[ByteSource | None, IOResult]],
+]:
+    """A diff verb whose ``--output`` writes a file in place of printing.
+
+    What the file holds is what the session would have been shown, so it is
+    written once the command boundary has dropped the rows it hides.
+
+    Args:
+        fn: the verb.
+    """
+
+    async def run(
+        client: BackendClient,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[ByteSource | None, IOResult]:
+        out, io = await fn(client, paths, texts, ctx)
+        word = FlagView(ctx.flags).as_str("output")
+        if word is None:
+            return out, io
+        rows = io.rows
+        if rows is None:
+            await _write_output(ctx, word, await materialize(out))
+            return None, io
+
+        async def render(shown: list[RowT]) -> ByteSource | None:
+            try:
+                data = await materialize(await rows.render(shown))
+                await _write_output(ctx, word, data)
+            except GitError as exc:
+                _, failed = fatal(exc)
+                io.exit_code, io.stderr = failed.exit_code, failed.stderr
+            return None
+
+        io.rows = Rows(rows.items, render)
+        return None, io
+
+    return run
 
 
 def verb(

@@ -225,7 +225,7 @@ def folder_pattern(folder: str) -> PathPattern:
     Args:
         folder (str): the folder, repository-relative.
     """
-    return PathPattern(".", folder)
+    return PathPattern(".", folder, literal=True)
 
 
 def pathspec_patterns(

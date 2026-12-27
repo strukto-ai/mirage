@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pako from 'pako'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { FUNCNAME_START, GIT_SPACE, GITLINK_MODE } from './constants.ts'
 import { groupOpcodes, lineOpcodes, type Opcode } from './opcodes.ts'
@@ -27,6 +28,12 @@ const FUNCNAME_BYTES = 80
 const HUNK_HEADER_BYTES = 128
 export const OID_HEX = 40
 export const DEV_NULL = '/dev/null'
+// How many bytes a line of a binary patch holds, and the letter that says how
+// many of them it has.
+const BINARY_LINE = 52
+const LINE_LENGTHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const BASE85 =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~'
 
 /** An entry's bytes: a blob's contents, a submodule's commit line, empty for a missing side. */
 export async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
@@ -55,11 +62,43 @@ export function shortOid(entry: TreeEntry | null, width: number, cut: Cut): stri
   return cut(entryId(entry), width)
 }
 
+/** Bytes in the base 85 a binary patch spells them in, the last four padded. */
+function base85(data: Uint8Array): string {
+  let out = ''
+  for (let at = 0; at < data.length; at += 4) {
+    let word = 0
+    for (let i = 0; i < 4; i++) word = word * 256 + (data[at + i] ?? 0)
+    let group = ''
+    for (let i = 0; i < 5; i++) {
+      group = BASE85.charAt(word % 85) + group
+      word = Math.floor(word / 85)
+    }
+    out += group
+  }
+  return out
+}
+
+/**
+ * One side of a binary patch: its size, then its deflated bytes, 52 to a line
+ * behind the letter that counts them.
+ */
+function literal(data: Uint8Array): string {
+  const packed = pako.deflate(data, { level: 1 })
+  let out = `literal ${String(data.length)}\n`
+  for (let at = 0; at < packed.length; at += BINARY_LINE) {
+    const part = packed.subarray(at, at + BINARY_LINE)
+    out += LINE_LENGTHS.charAt(part.length - 1) + base85(part) + '\n'
+  }
+  return out
+}
+
 /**
  * One path's patch, headers and hunks, as git diff prints it. A change between
  * a file and a symlink is split into a deletion and a creation, the two patches
  * git diff prints for a type change. A `---` or `+++` label holding a space
- * ends in a tab, so a patch tool can tell where the name stops.
+ * ends in a tab, so a patch tool can tell where the name stops. With `binary`
+ * (`--binary`) a binary patch holds both sides whole, where git writes the
+ * shorter of that and a delta between them; `git apply` reads either.
  */
 export async function filePatch(
   repo: Repo,
@@ -76,16 +115,28 @@ export async function filePatch(
   forceText = false,
   prefixes: readonly [string, string] = ['a/', 'b/'],
   ignore = '',
+  binary = false,
 ): Promise<string> {
   if (before && after && before.mode.slice(0, 3) !== after.mode.slice(0, 3)) {
-    const rest = [score, width, fully, count, functionContext, forceText, prefixes, ignore] as const
+    const rest = [
+      score,
+      width,
+      fully,
+      count,
+      functionContext,
+      forceText,
+      prefixes,
+      ignore,
+      binary,
+    ] as const
     return (
-      (await filePatch(repo, ids, path, oldPath, before, null, ...rest)) +
-      (await filePatch(repo, ids, path, oldPath, null, after, ...rest))
+      (await filePatch(repo, ids, oldPath, oldPath, before, null, ...rest)) +
+      (await filePatch(repo, ids, path, path, null, after, ...rest))
     )
   }
-  const source = quotePath(`${prefixes[0]}${oldPath}`, false, fully),
-    target = quotePath(`${prefixes[1]}${path}`, false, fully)
+  // Only `--no-index` names an absolute path; its slash is dropped here.
+  const source = quotePath(prefixes[0] + oldPath.replace(/^\//, ''), false, fully),
+    target = quotePath(prefixes[1] + path.replace(/^\//, ''), false, fully)
   const head = [`diff --git ${source} ${target}`]
   if (!before && after) head.push(`new file mode ${after.mode}`)
   else if (!after && before) head.push(`deleted file mode ${before.mode}`)
@@ -98,6 +149,10 @@ export async function filePatch(
       `rename to ${quotePath(path, false, fully)}`,
     )
   if (before && before.oid === after?.oid) return text(head)
+  const old = await blobData(repo, before),
+    fresh = await blobData(repo, after)
+  const opaque = [old, fresh].some((data) => data.subarray(0, BINARY_SNIFF).includes(0))
+  if (binary && opaque) width = OID_HEX
   // A gitlink whose repository only has changes of its own records the same
   // commit, and git names no ids for it.
   if (!(before?.mode === GITLINK_MODE && after !== null && entryId(before) === entryId(after))) {
@@ -107,12 +162,12 @@ export async function filePatch(
         (before && before.mode === after?.mode ? ` ${after.mode}` : ''),
     )
   }
-  const old = await blobData(repo, before),
-    fresh = await blobData(repo, after)
   const from = before ? source : DEV_NULL,
     to = after ? target : DEV_NULL
-  if (!forceText && [old, fresh].some((data) => data.subarray(0, BINARY_SNIFF).includes(0)))
-    return text([...head, `Binary files ${from} and ${to} differ`])
+  if (opaque && !forceText)
+    return binary
+      ? `${text([...head, 'GIT binary patch'])}${literal(fresh)}\n${literal(old)}\n`
+      : text([...head, `Binary files ${from} and ${to} differ`])
   const body = hunks(byteLines(old), byteLines(fresh), count, functionContext, ignore)
   if (ignore && !body && before && before.mode === after?.mode && score === null) return ''
   return (

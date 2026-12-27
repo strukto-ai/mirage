@@ -20,10 +20,16 @@ from dulwich.objects import Commit, ObjectID
 from dulwich.objects import Tree as GitTree
 from dulwich.repo import BaseRepo
 
-from mirage.commands.cli.builtin.git.changes import pair_renames
+from mirage.commands.cli.builtin.git.changes import (
+    ignored_submodules,
+    pair_renames,
+    submodule_paths,
+)
 from mirage.commands.cli.builtin.git.combined import combined_lines
 from mirage.commands.cli.builtin.git.constants import (
     GITLINK,
+    IGNORE_ALL,
+    IGNORE_UNTRACKED,
     RIGHT_MARK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
@@ -38,6 +44,7 @@ from mirage.commands.cli.builtin.git.format import (
     CommitDisplay,
     Cut,
     Decorations,
+    ReflogEntry,
     abbrev_width,
     abbreviated_ids,
     commit_header,
@@ -55,7 +62,11 @@ from mirage.commands.cli.builtin.git.patch import (
 from mirage.commands.cli.builtin.git.pathspec import pathspec_selects
 from mirage.commands.cli.builtin.git.pickaxe import Pickaxe, matches
 from mirage.commands.cli.builtin.git.render import quote_path
-from mirage.commands.cli.builtin.git.repo import Abbreviator, read_config
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    config_bool,
+    read_config,
+)
 from mirage.commands.cli.builtin.git.rows import (
     Delta,
     Side,
@@ -124,6 +135,9 @@ class DiffFlags:
     raw_width: int | None = None
     work_tree: bool = False
     reversed_sides: bool = False
+    relative: str = ""
+    binary: bool = False
+    submodules: str = IGNORE_UNTRACKED
     same_as_index: frozenset[bytes] = frozenset()
     unmerged: Mapping[
         bytes,
@@ -234,6 +248,73 @@ async def prefix_config(
     return values
 
 
+def _relative_to(
+    fl: FlagView, location: RepoLocation, configured: bool
+) -> str:
+    """What a path starts with to be shown, and is printed without.
+
+    A bare ``--relative`` is the folder the line runs in. A value is taken
+    as typed, so ``--relative=d`` shows ``d/a`` and ``dx/a`` alike
+    (git 2.50.1).
+
+    Args:
+        fl (FlagView): parsed flags.
+        location (RepoLocation): the discovered repository.
+        configured (bool): what ``diff.relative`` says.
+    """
+    folder = location.prefix or ""
+    relative = folder if configured else ""
+    for name, value in fl.occurrences("relative", "no_relative"):
+        if name == "no_relative":
+            relative = ""
+        else:
+            relative = value if isinstance(value, str) else folder
+    return relative
+
+
+async def read_diff_flags(
+    vfs: Files,
+    location: RepoLocation,
+    fl: FlagView,
+    *,
+    default_patch: bool = True,
+    default_merge: str = "off",
+    porcelain: bool = True,
+) -> DiffFlags:
+    """A line's diff options, on top of what the config says.
+
+    Only the porcelain verbs read ``diff.renames``, ``diff.relative`` and
+    the patch prefixes there (git 2.50.1).
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        fl (FlagView): parsed flags.
+        default_patch (bool): whether no format option means a patch.
+        default_merge (str): how a merge's diff is made.
+        porcelain (bool): whether the verb is one for people.
+    """
+    return parse_diff_flags(
+        fl,
+        default_patch=default_patch,
+        default_merge=default_merge,
+        porcelain=porcelain,
+        default_renames=porcelain and await renames_enabled(vfs, location),
+        quote_path_fully=await config_bool(
+            vfs, location, b"core", b"quotepath", True
+        ),
+        prefix_settings=await prefix_config(vfs, location)
+        if porcelain
+        else None,
+        relative=_relative_to(
+            fl,
+            location,
+            porcelain
+            and await config_bool(vfs, location, b"diff", b"relative", False),
+        ),
+    )
+
+
 def similarity(spelled: str) -> int:
     """A similarity option's value as a percentage.
 
@@ -263,6 +344,7 @@ def parse_diff_flags(
     default_renames: bool = True,
     quote_path_fully: bool = True,
     prefix_settings: dict[str, str | None] | None = None,
+    relative: str = "",
 ) -> DiffFlags:
     modes: set[str] = set()
     threshold = RENAME_SCORE if porcelain and default_renames else None
@@ -283,6 +365,7 @@ def parse_diff_flags(
         "patch_with_stat",
         "patch_with_raw",
         "stat_width",
+        "binary",
     ):
         if value is False:
             continue
@@ -305,7 +388,9 @@ def parse_diff_flags(
             elif option.startswith("patch_with_"):
                 modes.update(("patch", option.removeprefix("patch_with_")))
             else:
-                modes.add("patch" if option == "unified" else option)
+                modes.add(
+                    "patch" if option in ("unified", "binary") else option
+                )
     if (
         len(
             modes.intersection(
@@ -318,15 +403,13 @@ def parse_diff_flags(
             "options '--name-only', '--name-status', '--check', and '-s' "
             "cannot be used together"
         )
-    merge = fl.as_str("diff_merges", default_merge)
-    if fl.as_bool("m"):
-        merge = "separate"
-    if fl.as_bool("c"):
-        merge = "combined"
-    if fl.as_bool("cc"):
-        merge = "dense-combined"
+    # The last option to name a format wins. Under --first-parent a merge is
+    # compared with the one parent, whether or not -m asks for its diff.
     if porcelain and fl.as_bool("first_parent"):
-        merge = "first-parent"
+        default_merge = "first-parent"
+    merge = default_merge
+    for option, value in fl.occurrences("diff_merges", "m", "c", "cc"):
+        merge = value if isinstance(value, str) else option
     merge = {
         "none": "off",
         "1": "first-parent",
@@ -335,6 +418,8 @@ def parse_diff_flags(
         "c": "combined",
         "cc": "dense-combined",
     }.get(merge, merge)
+    if merge == "separate" and default_merge == "first-parent":
+        merge = default_merge
     if merge not in (
         "off",
         "separate",
@@ -413,6 +498,9 @@ def parse_diff_flags(
         index_width=OID_HEX if fl.as_bool("full_index") else named,
         raw_width=OID_HEX if option == "no_abbrev" else named,
         reversed_sides=fl.as_bool("R"),
+        relative=relative,
+        binary=fl.as_bool("binary"),
+        submodules=ignored_submodules(fl, IGNORE_UNTRACKED),
         function_context=fl.as_bool("function_context"),
         force_text=fl.as_bool("text"),
         context=context,
@@ -436,7 +524,19 @@ def parse_diff_flags(
 
 @dataclass(frozen=True, slots=True)
 class Change:
-    """A paired tree delta; every output format consumes these same rows."""
+    """A paired tree delta; every output format consumes these same rows.
+
+    Args:
+        path (bytes): the path the change is listed by.
+        old_path (bytes): the path it had, a rename's source.
+        old (TreeEntry | None): the old (mode, id).
+        new (TreeEntry | None): the new (mode, id).
+        status (str): the change's letter.
+        score (int): a rename's similarity.
+        names (tuple[bytes, bytes] | None): the two files ``--no-index``
+            compares, ``/dev/null`` for a side with none; None for a change
+            to one path.
+    """
 
     path: bytes
     old_path: bytes
@@ -444,6 +544,7 @@ class Change:
     new: TreeEntry | None
     status: str
     score: int = 0
+    names: tuple[bytes, bytes] | None = None
 
 
 def compare(
@@ -527,8 +628,33 @@ def rename_name(old: str, new: str, fully: bool = True) -> str:
     )
 
 
-def _shows_new_id(row: Change, flags: DiffFlags) -> bool:
-    return not flags.work_tree or row.path in flags.same_as_index
+def shown_path(path: bytes, relative: str) -> str:
+    """A path as a diff names it, without what ``--relative`` takes off.
+
+    Args:
+        path (bytes): repository-relative path.
+        relative (str): what the path starts with.
+    """
+    name = decode_text(path)
+    return name.removeprefix(relative).removeprefix("/") if relative else name
+
+
+def _raw_sides(
+    row: Change, flags: DiffFlags
+) -> tuple[TreeEntry | None, TreeEntry | None]:
+    """The sides whose ids a raw row prints. A file read where it stands
+    has none git knows of.
+
+    Args:
+        row (Change): the paired delta.
+        flags (DiffFlags): the parsed invocation.
+    """
+    if row.names is not None and row.status != "R":
+        return None, None
+    known = not flags.work_tree or row.path in flags.same_as_index
+    old = row.old if known or not flags.reversed_sides else None
+    new = row.new if known or flags.reversed_sides else None
+    return old, None if row.status == UNMERGED else new
 
 
 def with_unmerged(rows: list[Change], flags: DiffFlags) -> list[Change]:
@@ -543,6 +669,7 @@ def with_unmerged(rows: list[Change], flags: DiffFlags) -> list[Change]:
     marks = [
         Change(path, path, None, ends[2], UNMERGED)
         for path, ends in flags.unmerged.items()
+        if decode_text(path).startswith(flags.relative)
     ]
     return sorted(
         [*marks, *rows], key=lambda row: (row.path, row.status != UNMERGED)
@@ -588,7 +715,9 @@ def render_changes(
 
     ``--name-only`` and ``--name-status`` stand alone; otherwise raw
     rows come first, then numstat, stat and summary, then a blank line
-    and the patch.
+    and the patch. ``--relative`` shortens every name but those of the
+    summary, of a conflicted path's diffstat row and of its combined
+    diff (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository to read blobs from.
@@ -626,8 +755,8 @@ def render_changes(
         for side in (row.old, row.new)
     )
     for row in rows:
-        name = decode_text(row.path)
-        origin = decode_text(row.old_path)
+        name = shown_path(row.path, flags.relative)
+        origin = shown_path(row.old_path, flags.relative)
         shown = quote_path(name, False, fully)
         status = f"R{row.score:03d}" if row.status == "R" else row.status
         nul = flags.terminator == "\0"
@@ -639,32 +768,35 @@ def render_changes(
                 + field
                 + paths
             )
+        ends = row.names or (row.old_path, row.path)
+        first, second = (shown_path(end, flags.relative) for end in ends)
         if flags.name_only:
-            lines.append(name if nul else shown)
+            lines.append(second if nul else quote_path(second, False, fully))
             continue
         if flags.name_status:
             lines.append(status + field + paths)
             continue
         if flags.raw:
-            known = _shows_new_id(row, flags)
-            old = row.old if known or not flags.reversed_sides else None
-            new = (
-                row.new
-                if row.status != UNMERGED and (known or flags.reversed_sides)
-                else None
-            )
+            old, new = _raw_sides(row, flags)
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
                 f"{short_oid(old, width, ids.cut)} "
                 f"{short_oid(new, width, ids.cut)} "
                 f"{status}{field}{paths}"
             )
-        display = (
-            rename_name(origin, name, fully) if row.status == "R" else shown
-        )
+        paired = row.names is not None or row.status == "R"
+        display = rename_name(first, second, fully) if paired else shown
         if flags.stat or flags.numstat or flags.shortstat:
             stats.append(
-                FileStat(display, 0, 0, False, 0, 0, True)
+                FileStat(
+                    quote_path(decode_text(row.path), False, fully),
+                    0,
+                    0,
+                    False,
+                    0,
+                    0,
+                    True,
+                )
                 if row.status == UNMERGED
                 else _row_stat(repo, row, display, flags.ignore)
             )
@@ -679,10 +811,10 @@ def render_changes(
             )
             path = display
             if nul:
-                path = "\0" + paths if row.status == "R" else name
+                path = f"\0{first}\0{second}" if paired else name
             numbers.append(f"{counts}\t{path}")
         if flags.summary:
-            summaries.extend(_summary_lines(row, display, shown))
+            summaries.extend(_summary_lines(row, fully))
         if not flags.patch:
             continue
         stages = flags.unmerged.get(row.path)
@@ -691,14 +823,14 @@ def render_changes(
                 combined.add(row.path)
                 patches.append(_unmerged_patch(repo, ids, row.path, flags))
         elif row.status == UNMERGED:
-            patches.append(b"* Unmerged path " + row.path + b"\n")
+            patches.append(encode_text(f"* Unmerged path {name}\n"))
         else:
             patches.append(
                 file_patch(
                     repo,
                     ids,
-                    name,
-                    origin,
+                    second if row.new else first,
+                    first if row.old else second,
                     row.old,
                     row.new,
                     row.score if row.status == "R" else None,
@@ -711,6 +843,7 @@ def render_changes(
                     flags.force_text,
                     flags.prefixes,
                     flags.ignore,
+                    flags.binary,
                 )
             )
     output = encode_text(
@@ -815,21 +948,21 @@ def _row_stat(
     if counted:
         return replace(counted[0], path=display)
     fresh = diffstat(repo.object_store, {}, after)[0]
-    return replace(
-        fresh, path=display, insertions=0, deletions=0, old_size=fresh.new_size
-    )
+    return replace(fresh, path=display, insertions=0, deletions=0, new_size=0)
 
 
-def _summary_lines(row: Change, display: str, shown: str) -> list[str]:
+def _summary_lines(row: Change, fully: bool) -> list[str]:
     """The ``--summary`` lines for one change, as git prints them.
 
     Args:
         row (Change): the paired delta.
-        display (str): the rename-folded name.
-        shown (str): the quoted destination path.
+        fully (bool): ``core.quotePath``.
     """
     old, new = row.old, row.new
+    name = decode_text(row.path)
+    shown = quote_path(name, False, fully)
     if row.status == "R":
+        display = rename_name(decode_text(row.old_path), name, fully)
         lines = [f" rename {display} ({row.score}%)"]
         if old and new and old[0] != new[0]:
             lines.append(f" mode change {old[0]:06o} => {new[0]:06o}")
@@ -952,6 +1085,36 @@ def limited(found: Tree, pathspecs: tuple[PathPattern, ...]) -> Tree:
     }
 
 
+def narrowed(sides: Side, flags: DiffFlags) -> Side:
+    """Two sides without what ``--relative`` and ``--ignore-submodules``
+    leave out.
+
+    Applied before pairing, so a file moved across the ``--relative``
+    folder's edge is added or deleted, not renamed (git 2.50.1).
+
+    Args:
+        sides (Side): the old side and the new.
+        flags (DiffFlags): the parsed invocation.
+    """
+    before, after = sides
+    if flags.relative:
+        before, after = (
+            {
+                path: entry
+                for path, entry in side.items()
+                if decode_text(path).startswith(flags.relative)
+            }
+            for side in (before, after)
+        )
+    if flags.submodules == IGNORE_ALL:
+        gone = submodule_paths(before, after)
+        before, after = (
+            {path: entry for path, entry in side.items() if path not in gone}
+            for side in (before, after)
+        )
+    return before, after
+
+
 def picked(
     repo: BaseRepo, rows: list[Change], pickaxe: Pickaxe | None
 ) -> list[Change]:
@@ -1026,19 +1189,17 @@ def commit_sides(
     elif len(trees) > 1 and flags.merge == "off":
         return []
     if recursive:
-        if not trees:
-            return [changed_entries(repo, None, commit.tree, flags.pathspecs)]
-        return [
+        sides = [
             changed_entries(repo, tree, commit.tree, flags.pathspecs)
-            for tree in trees
+            for tree in trees or [None]
         ]
-    after = entries(repo, commit.tree, recursive, flags.pathspecs)
-    if not trees:
-        return [({}, after)]
-    return [
-        (entries(repo, tree, recursive, flags.pathspecs), after)
-        for tree in trees
-    ]
+    else:
+        after = entries(repo, commit.tree, recursive, flags.pathspecs)
+        sides = [
+            (entries(repo, tree, recursive, flags.pathspecs), after)
+            for tree in trees or [None]
+        ]
+    return [narrowed(side, flags) for side in sides]
 
 
 def shows(repo: BaseRepo, commit: Commit, flags: DiffFlags) -> bool:
@@ -1486,6 +1647,7 @@ def commit_entry(
     empty_summary: bool = False,
     parents: Sequence[bytes] | None = None,
     mark: str = RIGHT_MARK,
+    entry: ReflogEntry | None = None,
 ) -> bytes:
     """A commit's log entry and its diff against its parents, as ``log``
     and ``show`` print it.
@@ -1508,6 +1670,7 @@ def commit_entry(
         parents (Sequence[bytes] | None): the parents the header
             prints, the commit's own when None.
         mark (str): what the header's %m prints.
+        entry (ReflogEntry | None): the ref's move that named the commit.
     """
     width = diff.raw_width or abbrev_for(repo)
     merged = display.abbrev_commit and len(commit.parents) > 1
@@ -1522,7 +1685,15 @@ def commit_entry(
         else []
     )
     header = commit_header(
-        commit, display, width, ids.cut, decor, parents, diff.terminator, mark
+        commit,
+        display,
+        width,
+        ids.cut,
+        decor,
+        parents,
+        diff.terminator,
+        mark,
+        entry,
     )
     return join_output(
         commit,

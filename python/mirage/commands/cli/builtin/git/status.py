@@ -23,7 +23,9 @@ from mirage.commands.cli.builtin.git.changes import (
     StatusRow,
     assembled,
     collect,
+    ignored_submodules,
 )
+from mirage.commands.cli.builtin.git.constants import IGNORE_NONE
 from mirage.commands.cli.builtin.git.diff_output import similarity
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.io import read_optional
@@ -363,6 +365,7 @@ async def status(
         parsed.ignored,
         patterns,
         embedded={},
+        ignored=ignored_submodules(fl, IGNORE_NONE),
     )
     if patterns:
         rows = await _selected_rows(

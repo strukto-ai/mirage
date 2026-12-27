@@ -13,18 +13,68 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import heapq
 import posixpath
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from operator import attrgetter
+
+from dulwich.objects import Commit, parse_timezone
 
 from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
-from mirage.commands.cli.builtin.git.io import read_optional, write_file
-from mirage.commands.cli.builtin.git.objects import abbrev_for
-from mirage.commands.cli.builtin.git.repo import Abbreviator, config_values
-from mirage.commands.cli.builtin.git.revparse import resolve_commit
+from mirage.commands.cli.builtin.git.dates import show_date
+from mirage.commands.cli.builtin.git.errors import (
+    BadRevisionError,
+    UnresolvedRevisionError,
+)
+from mirage.commands.cli.builtin.git.format import (
+    Decorations,
+    LogFormat,
+    ReflogEntry,
+    reads_commit,
+)
+from mirage.commands.cli.builtin.git.history import (
+    LogFlags,
+    Walk,
+    decorations,
+    displayed,
+    parse_flags,
+    reflog_steps,
+    walk_operands,
+)
+from mirage.commands.cli.builtin.git.io import (
+    read_names,
+    read_optional,
+    write_file,
+)
+from mirage.commands.cli.builtin.git.log import (
+    log_diff_flags,
+    printed,
+    prints_diff,
+)
+from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
+from mirage.commands.cli.builtin.git.refs import (
+    ALL_REFS,
+    REFS_DIR,
+    read_head,
+    valid_ref_name,
+)
+from mirage.commands.cli.builtin.git.repo import (
+    Repo,
+    config_values,
+)
+from mirage.commands.cli.builtin.git.revparse import (
+    expand_selector,
+    resolve_object,
+    unwrapped,
+)
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import DateMode, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     maybe_bool,
+    require_vfs,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -32,9 +82,14 @@ from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
+from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 
 HEAD_LOG = "logs/HEAD"
+# A revision that starts a ref's log at one of its entries, and a line of a
+# log up to its message: the id before and after, who, and when.
+STARTED = re.compile(r"([^~^]*)@\{([0-9]+)\}(?:[~^].*)?")
+RECORD = re.compile(rb"\S+ (\S+) (.*?) ?([0-9]+) ([+-][0-9]{4})")
 ZERO = b"0" * 40
 # What a move of HEAD or a new branch records in the reflog. There is no
 # committer there, only a ref moving, so the stated identity commit uses
@@ -196,42 +251,201 @@ async def named_log(
     return revision, None
 
 
+def _log_start(repo: Repo, revision: str) -> tuple[str, int | None] | None:
+    """The ref whose log a revision names, empty for the current branch, and
+    the entry ``@{n}`` starts it at; None for one that names no commit.
+
+    Args:
+        repo (Repo): the opened repository.
+        revision (str): a revision off the line.
+
+    Raises:
+        BadRevisionError: it names nothing.
+    """
+    try:
+        obj = resolve_object(repo, revision)
+        if ":" in revision or not isinstance(
+            unwrapped(repo, obj, revision), Commit
+        ):
+            return None
+        selector = STARTED.fullmatch(revision)
+        stem = selector[1] if selector else revision
+        ref = expand_selector(repo, stem, revision)
+        return ref, int(selector[2]) if selector else None
+    except UnresolvedRevisionError as exc:
+        raise BadRevisionError(revision) from exc
+
+
+def _entries(
+    name: str,
+    short: str,
+    data: bytes | None,
+    start: int,
+    date: DateMode | None,
+) -> list[ReflogEntry]:
+    """A log's moves, newest first.
+
+    Args:
+        name (str): the ref as the line names it.
+        short (str): its name shortened.
+        data (bytes | None): the log, oldest move first.
+        start (int): the first move to give, counting from the newest.
+        date (DateMode | None): how a move is told by its date, None to
+            tell it by its number.
+    """
+    rows = [row for row in reversed((data or b"").split(b"\n")) if row]
+    entries = []
+    for index, row in enumerate(rows):
+        record, _, message = row.partition(b"\t")
+        found = RECORD.fullmatch(record)
+        if index < start or found is None:
+            continue
+        oid, who, seconds, zone = found.groups()
+        when = int(seconds)
+        at = (
+            str(index)
+            if date is None
+            else show_date(when, parse_timezone(zone)[0], date)
+        )
+        entries.append(
+            ReflogEntry(
+                oid,
+                when,
+                decode_text(who),
+                decode_text(message),
+                f"{name}@{{{at}}}",
+                f"{short}@{{{at}}}",
+            )
+        )
+    return entries
+
+
+async def _every_log(
+    vfs: Files, folder: PathSpec, prefix: str
+) -> dict[str, bytes]:
+    """Every log under a folder, by the full name of its ref.
+
+    Args:
+        vfs (Files): the session's files.
+        folder (PathSpec): the folder of logs.
+        prefix (str): what the names in it start with.
+    """
+    logs: dict[str, bytes] = {}
+    for found in await read_names(vfs, folder):
+        name = entry_name(found)
+        data = await read_optional(vfs, folder.join(name))
+        if data is None:
+            logs |= await _every_log(
+                vfs, folder.join(name), f"{prefix}/{name}"
+            )
+        else:
+            logs[f"{prefix}/{name}"] = data
+    return logs
+
+
+async def shown_reflogs(
+    vfs: Files,
+    fl: FlagView,
+    repo: Repo,
+    location: RepoLocation,
+    words: Sequence[str],
+    parsed: LogFlags,
+) -> tuple[ByteSource | None, IOResult]:
+    """Print where refs have pointed, as ``log`` prints history: the newest
+    move first, whichever ref it is of.
+
+    ``--date`` tells a move by its date, unless the line starts the log at
+    ``@{n}`` (git 2.50.1).
+
+    Args:
+        vfs (Files): the session's files.
+        fl (FlagView): parsed flags.
+        repo (Repo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        words (Sequence[str]): the refs, ``--all`` for every one.
+        parsed (LogFlags): the parsed invocation.
+    """
+    dated = None if fl.raw("date") is None else parsed.date
+    known = {decode_text(ref) for ref in repo.refs.allkeys()}
+    logs: list[list[ReflogEntry]] = []
+    for word in words:
+        found: list[tuple[str, bytes | None]] = []
+        start = None
+        if word == ALL_REFS:
+            folder = location.commondir.join(LOGS_DIR, REFS_DIR)
+            found += sorted((await _every_log(vfs, folder, REFS_DIR)).items())
+            found.append((HEAD, await _log_of(vfs, location, HEAD)))
+        elif named := await asyncio.to_thread(_log_start, repo, word):
+            ref, start = named
+            ref = ref or (await read_head(vfs, location.gitdir)).ref or HEAD
+            if valid_ref_name(ref):
+                found.append(await named_log(vfs, location, ref))
+        for name, data in found:
+            short = (
+                shorten_ref(name, known) if name.startswith("refs/") else name
+            )
+            date = dated if start is None else None
+            logs.append(_entries(name, short, data, start or 0, date))
+    entries = heapq.merge(*logs, key=attrgetter("when"), reverse=True)
+    diff = await log_diff_flags(vfs, location, fl, parsed)
+    whole = reads_commit(parsed.pretty) or prints_diff(diff)
+
+    def collect() -> tuple[
+        list[tuple[Commit, ReflogEntry]], Decorations | None
+    ]:
+        # On a worker thread: it reads commits.
+        return (
+            reflog_steps(repo, entries, parsed, diff, whole),
+            decorations(repo, parsed.decorate),
+        )
+
+    steps, decor = await asyncio.to_thread(collect)
+    return await printed(
+        repo,
+        location,
+        [commit for commit, _ in steps],
+        Walk((), frozenset()),
+        parsed,
+        diff,
+        decor,
+        [entry for _, entry in steps],
+    )
+
+
 async def reflog(
     client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    """Read a ref's log newest first through the dispatcher.
+    """Show where HEAD or other refs have pointed, newest first: ``log``
+    over a ref's own history, one abbreviated line a move by default.
 
     Args:
         client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
-        texts (list[str]): the optional show verb and ref.
-        ctx (Context): the line's context, with the entry limit.
+        texts (list[str]): the optional show verb, the refs and the paths.
+        ctx (Context): the line's context.
     """
+    vfs = require_vfs(ctx)
     fl = FlagView(ctx.flags)
     texts = texts[1:] if texts[:1] == ["show"] else texts
     check_operands(ctx, texts)
+    parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
-    assert ctx.vfs is not None
-    revision = texts[0] if texts else HEAD
-    await asyncio.to_thread(resolve_commit, repo, revision)
-    name, data = await named_log(ctx.vfs, location, revision)
-    rows = [row for row in reversed((data or b"").splitlines()) if row]
-    limit = fl.as_int("max_count")
-    if limit is not None and limit >= 0:
-        rows = rows[:limit]
-    width = abbrev_for(repo)
-    ids = await Abbreviator(repo).learn(
-        row.partition(b"\t")[0].split(b" ")[1] for row in rows
+    words, patterns = await walk_operands(ctx, fl, repo, location, texts)
+    mailmap, _, decorate = await displayed(vfs, location, fl, parsed.pretty)
+    widths = fl.occurrences("abbrev_commit", "no_abbrev_commit", "oneline")
+    formats = fl.occurrences("oneline", "pretty", "format")
+    parsed = replace(
+        parsed,
+        pathspecs=patterns,
+        mailmap=mailmap,
+        decorate=decorate,
+        abbrev_commit=parsed.abbrev_commit
+        or not (widths or parsed.pretty.kind == "raw"),
+        pretty=parsed.pretty if formats else LogFormat("oneline"),
     )
-    out = []
-    for index, row in enumerate(rows):
-        record, _, message = row.partition(b"\t")
-        oid = record.split(b" ")[1]
-        out.append(
-            f"{ids.cut(oid, width)} {name}@{{{index}}}: "
-            f"{decode_text(message)}\n"
-        )
-    return encode_text("".join(out)), IOResult()
+    return await shown_reflogs(
+        vfs, fl, repo, location, words or (HEAD,), parsed
+    )

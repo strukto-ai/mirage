@@ -16,9 +16,18 @@ import { type PathSpec, FileType, type FileStat } from '../../../../types.ts'
 import git from 'isomorphic-git'
 
 import { fsStrerror, isEacces, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
-import { AmbiguousArgumentError, UnhashableFileError } from './errors.ts'
+import { AmbiguousArgumentError, GitError, UnhashableFileError } from './errors.ts'
 import { entryMode } from './add.ts'
-import { EXECUTABLE_MODE, GITLINK_MODE, REGULAR_MODE, SYMLINK } from './constants.ts'
+import {
+  EXECUTABLE_MODE,
+  GITLINK_MODE,
+  IGNORE_ALL,
+  IGNORE_DIRTY,
+  IGNORE_NONE,
+  IGNORE_UNTRACKED,
+  REGULAR_MODE,
+  SYMLINK,
+} from './constants.ts'
 import { readIndex, stillStats, unchanged, withFingerprint } from './index_file.ts'
 import { entryBytes, lstat } from './io.ts'
 import { mountView } from '../../../builtin/utils/links.ts'
@@ -41,6 +50,7 @@ import type {
   WorkTree,
 } from './types.ts'
 import { readerOf, type Files } from '../../../../workspace/files.ts'
+import type { FlagView } from '../../../spec/flag_view.ts'
 import { scan, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -426,6 +436,37 @@ function untracked(row: StatusRow): boolean {
 }
 
 /**
+ * What `--ignore-submodules` leaves out, all of it for a bare one. A value git
+ * gives no meaning is git's own fatal.
+ *
+ * @param fl parsed flags
+ * @param fallback the answer without the option
+ */
+export function ignoredSubmodules(fl: FlagView, fallback: string): string {
+  const spelled = fl.occurrences('ignore_submodules').at(-1)
+  if (spelled === undefined) return fallback
+  const when = typeof spelled[1] === 'string' ? spelled[1] : IGNORE_ALL
+  if (![IGNORE_NONE, IGNORE_UNTRACKED, IGNORE_DIRTY, IGNORE_ALL].includes(when))
+    throw new GitError(`bad --ignore-submodules argument: ${when}`)
+  return when
+}
+
+/**
+ * The paths that are a submodule wherever two sides hold them. One that is a
+ * file on the other side changed its type, which is no change of the
+ * submodule's own: `--ignore-submodules` keeps it (git 2.50.1).
+ */
+export function submodulePaths(
+  before: ReadonlyMap<string, TreeEntry>,
+  after: ReadonlyMap<string, TreeEntry>,
+): Set<string> {
+  const linked = (entry: TreeEntry | undefined): boolean =>
+    entry === undefined || entry.mode === GITLINK_MODE
+  const paths = new Set([...before.keys(), ...after.keys()])
+  return new Set([...paths].filter((path) => linked(before.get(path)) && linked(after.get(path))))
+}
+
+/**
  * What changed in the repository a gitlink records, as git's long format
  * names it: commits past the recorded one, then modified and untracked
  * content. Null when nothing did, or no repository is there.
@@ -435,24 +476,26 @@ async function embeddedChange(
   vfs: Files,
   path: string,
   recorded: string,
-  mode: string,
+  ignored: string,
 ): Promise<EmbeddedChange | null> {
   const location = await embeddedLocation(vfs, outer.location.worktree.join(path))
   if (location === null) return null
   const head = await embeddedHead(vfs, location)
+  const moved = head === recorded ? [] : ['new commits']
+  if (ignored === IGNORE_DIRTY) return moved.length === 0 ? null : { note: moved.join(', '), head }
   // Only what the session sees counts, and a repository nested in this one
   // reports its content as git's recursive status does.
   const [all] = await collect(
     await openRepo(vfs, location, null),
     vfs,
-    mode === UNTRACKED_NO ? UNTRACKED_NO : UNTRACKED_NORMAL,
+    ignored === IGNORE_UNTRACKED ? UNTRACKED_NO : UNTRACKED_NORMAL,
     false,
     [],
     new Map(),
   )
   const rows = all.filter((row) => readerOf(vfs).visible(row.path))
   const notes = [
-    ...(head === recorded ? [] : ['new commits']),
+    ...moved,
     ...(rows.some((row) => row.indexStatus !== IGNORED && !untracked(row))
       ? ['modified content']
       : []),
@@ -472,7 +515,8 @@ async function embeddedChange(
  * changes of its own, as git's status says, and what changed is kept there;
  * without it, or with no repository there (a submodule never checked out), a
  * gitlink reads unchanged, which keeps a branch switch from being refused over
- * a file that was never missing.
+ * a file that was never missing. `ignored` is what `--ignore-submodules` leaves
+ * out; for all of it no gitlink's repository is read.
  *
  * With `refreshed`, a file that had to be read and matched its entry gets an
  * entry keeping its fingerprint there, as git refreshes a stat it had to look
@@ -486,15 +530,17 @@ export async function workChanges(
   entries: ReadonlyMap<string, IndexEntry>,
   found: WorkTree,
   embedded: Map<string, EmbeddedChange> | null = null,
-  mode: string = UNTRACKED_NORMAL,
+  ignored: string = IGNORE_NONE,
   refreshed: Map<string, StagedEntry> | null = null,
 ): Promise<Map<string, string>> {
   const changes = new Map<string, string>()
   const mounts = mountView(vfs)
   for (const [path, entry] of entries) {
     if (entry.mode === Number.parseInt(GITLINK_MODE, 8)) {
-      if (embedded === null || !found.repos.includes(path)) continue
-      const change = await embeddedChange(repo, vfs, path, entry.oid, mode)
+      if (embedded === null || ignored === IGNORE_ALL) continue
+      if (found.files.has(path)) changes.set(path, TYPE_CHANGED)
+      if (!found.repos.includes(path)) continue
+      const change = await embeddedChange(repo, vfs, path, entry.oid, ignored)
       if (change === null) continue
       changes.set(path, MODIFIED)
       embedded.set(path, change)
@@ -541,8 +587,10 @@ export function stagedEntries(state: IndexState): Tree {
  * only as conflict stages is the file standing there, if any: what a revision
  * is compared with, while the index side leaves it out (git shows a combined
  * diff there, which is not offered). The pathspecs narrow the walk; an entry
- * it did not go to reads as gone, for the caller to drop. The sides are noted as `shownEntries` notes a tree's, so
- * a blob an allowed file holds reads there whatever else stores those bytes.
+ * it did not go to reads as gone, for the caller to drop. `ignored` is what
+ * `--ignore-submodules` leaves out, untracked files in one by default (git
+ * 2.50.1). The sides are noted as `shownEntries` notes a tree's, so a blob an
+ * allowed file holds reads there whatever else stores those bytes.
  * Mirrors Python's work_entries.
  */
 export async function workEntries(
@@ -550,6 +598,7 @@ export async function workEntries(
   vfs: Files,
   state: IndexState,
   patterns: readonly PathPattern[] = [],
+  ignored: string = IGNORE_UNTRACKED,
 ): Promise<Tree> {
   const tracked = new Set([...state.entries.keys(), ...state.conflicts.keys()])
   const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
@@ -561,6 +610,7 @@ export async function workEntries(
     state.entries,
     found,
     embedded,
+    ignored,
   )
   const entries = stagedEntries(state)
   for (const path of state.conflicts.keys()) {
@@ -711,7 +761,11 @@ export async function assembled(
   return rows
 }
 
-/** Everything `status` reports, in one pass over the three sources. */
+/**
+ * Everything `status` reports, in one pass over the three sources. `ignored` is
+ * what `--ignore-submodules` leaves out; with untracked files not reported,
+ * untracked ones in a gitlink's repository are not either (git 2.47.3).
+ */
 export async function collect(
   repo: Repo,
   vfs: Files,
@@ -719,6 +773,7 @@ export async function collect(
   showIgnored = false,
   patterns: readonly PathPattern[] = [],
   embedded: Map<string, EmbeddedChange> | null = null,
+  ignored: string = IGNORE_NONE,
 ): Promise<[StatusRow[], IndexState, boolean]> {
   const state = await readIndex(repo, vfs)
   const head = await headEntries(repo)
@@ -755,22 +810,10 @@ export async function collect(
     state.entries,
     found,
     embedded,
-    mode,
+    mode === UNTRACKED_NO && ignored === IGNORE_NONE ? IGNORE_UNTRACKED : ignored,
   )
-  // With untracked files not reported, git says nothing of a gitlink whose
-  // repository only has untracked content (git 2.47.3).
-  if (mode === UNTRACKED_NO)
-    for (const [name, change] of embedded ?? []) {
-      const note = change.note
-        .split(', ')
-        .filter((part) => part !== 'untracked content')
-        .join(', ')
-      if (note !== '') embedded?.set(name, { ...change, note })
-      else {
-        embedded?.delete(name)
-        unstaged.delete(name)
-      }
-    }
+  if (ignored === IGNORE_ALL)
+    for (const path of submodulePaths(head ?? new Map(), stagedEntries(state))) staged.delete(path)
   const at = (name: string): PathSpec => repo.location.worktree.join(rstripSlash(name))
   const row = (
     name: string,

@@ -1,30 +1,32 @@
+import { displayed, parseFlags } from './history.ts'
+import type { LogFormat } from './format.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { FlagView } from '../../../spec/flag_view.ts'
+import { FlagView, specFlagNames } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { HELP_SWITCH, gitUsage } from '../../refusal.ts'
-import { HEAD } from './constants.ts'
 import { diff } from './diff.ts'
 import {
   AmbiguousArgumentError,
-  BadRevisionError,
   FATAL_EXIT,
   GitError,
   UnrecognizedArgumentError,
-  UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
 import { readOptional } from './io.ts'
-import { shortenRef } from './ref_fields.ts'
-import { namedLog } from './reflog.ts'
-import { loadRefs, readHead, validRefName } from './refs.ts'
-import { readCommit, type Repo } from './repo.ts'
+import { shownReflogs } from './reflog.ts'
+
+import { readCommit } from './repo.ts'
 import { opened } from './session.ts'
-import { COMMIT, expandSelector, resolveCommit, resolveObject, unwrapped } from './revparse.ts'
+import { resolveCommit } from './revparse.ts'
 import { splitMarked } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+
+const STASH_REF = 'refs/stash'
+const STASH_LOG = 'logs/refs/stash'
+const LISTED: LogFormat = { kind: 'tformat', template: '%gd: %gs' }
 
 function stashError(message: string): CommandFnResult {
   return [null, new IOResult({ exitCode: FATAL_EXIT, stderr: encodeText(message + '\n') })]
@@ -40,39 +42,6 @@ function stashWords(ctx: Context, texts: string[]): [string[], string[]] {
   return [leading, paths]
 }
 
-/** Pair each displayed selector with the time of its reflog update. */
-function listing(name: string, data: Uint8Array | null, start = 0): [number, string][] {
-  const rows = decodeText(data ?? new Uint8Array())
-    .split('\n')
-    .filter(Boolean)
-  const entries: [number, string][] = []
-  for (const [i, row] of rows.entries()) {
-    const index = rows.length - 1 - i
-    if (index < start) break
-    const tab = row.indexOf('\t')
-    const match = / ([0-9]+) [+-][0-9]{4}$/.exec(tab < 0 ? row : row.slice(0, tab))
-    const message = tab < 0 ? '' : row.slice(tab + 1)
-    entries.push([Number(match?.[1] ?? 0), `${name}@{${String(index)}}: ${message}\n`])
-  }
-  return entries
-}
-
-/** Validate the object, then keep the ref and offset for a reflog walk. */
-async function listingRef(repo: Repo, revision: string): Promise<[string, number] | null> {
-  try {
-    const obj = await resolveObject(repo, revision)
-    if (revision.includes(':') || (await unwrapped(repo, obj, revision)).type !== COMMIT)
-      return null
-    const selector = /^([^~^]*)@\{([0-9]+)\}(?:[~^].*)?$/.exec(revision)
-    const stem = selector?.[1] ?? revision
-    const ref = await expandSelector(repo, stem, revision)
-    return [ref, Number(selector?.[2] ?? 0)]
-  } catch (error) {
-    if (error instanceof UnresolvedRevisionError) throw new BadRevisionError(revision)
-    throw error
-  }
-}
-
 /** Read the same newest-first stash reflog that real Git writes. */
 export async function stashList(
   _client: ConfigClient,
@@ -80,46 +49,25 @@ export async function stashList(
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const repo = await opened(ctx, new FlagView(ctx.flags), true)
+  const fl = new FlagView(ctx.flags)
+  const repo = await opened(ctx, fl, true)
   stashWords(ctx, texts)
-  const data = await readOptional(repo.vfs, repo.location.commondir.join('logs/refs/stash'))
-  const stash = listing('stash', data)
-  if (!stash.length) return [new Uint8Array(), new IOResult()]
-  const logs: [number, string][][] = []
-  for (const revision of texts) {
+  const flags = parseFlags(fl, ctx.env, ctx.signal)
+  const data = await readOptional(repo.vfs, repo.location.commondir.join(STASH_LOG))
+  if (!data?.length) return [new Uint8Array(), new IOResult()]
+  for (const revision of texts)
     if (revision.startsWith('-')) throw new UnrecognizedArgumentError(revision)
-    const selected = await listingRef(repo, revision)
-    if (selected === null) continue
-    const [stem, start] = selected
-    const ref = stem || ((await readHead(repo.vfs, repo.location.gitdir)).ref ?? HEAD)
-    if (!validRefName(ref)) continue
-    const [name, log] = await namedLog(repo.vfs, repo.location, ref)
-    if (log?.length) {
-      let shown = name
-      if (name.startsWith('refs/')) {
-        const table = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
-        shown = shortenRef(name, new Set(table.keys()))
-      }
-      logs.push(listing(shown, log, start))
-    }
-  }
-  logs.push(stash)
-  const lines: string[] = []
-  for (;;) {
-    let newest: [number, string][] | undefined
-    let when = -1
-    for (const log of logs) {
-      const next = log.at(-1)
-      if (next && next[0] > when) {
-        when = next[0]
-        newest = log
-      }
-    }
-    const row = newest?.pop()
-    if (!row) break
-    lines.push(row[1])
-  }
-  return [encodeText(lines.join('')), new IOResult()]
+  const [mailmap, , decorate] = await displayed(repo, fl, flags.pretty)
+  const formats = fl.occurrences('oneline', 'pretty', 'format')
+  // git runs this log from the top of the work tree.
+  const top = { ...repo, location: { ...repo.location, prefix: '' } }
+  return shownReflogs(fl, top, [...texts, STASH_REF], {
+    ...flags,
+    mailmap,
+    decorate,
+    firstParent: true,
+    pretty: formats.length ? flags.pretty : LISTED,
+  })
 }
 
 /** Compare the saved working tree with the stash's first parent, never current HEAD. */
@@ -140,7 +88,7 @@ export async function stashShow(
   if (/^[0-9]+$/.test(selector)) selector = `refs/stash@{${selector}}`
   const match = /^((?:refs\/)?stash)@\{([0-9]+)\}$/.exec(selector)
   if (match !== null) {
-    const data = await readOptional(repo.vfs, repo.location.commondir.join('logs/refs/stash'))
+    const data = await readOptional(repo.vfs, repo.location.commondir.join(STASH_LOG))
     const rows = decodeText(data ?? new Uint8Array())
       .split('\n')
       .filter(Boolean)
@@ -172,14 +120,10 @@ export async function stashShow(
     throw new GitError(`'${selector}' is not a stash-like commit`)
   if (leading.some((word) => word.startsWith('-')))
     throw new UsageError('', gitUsage('stash show', ctx.spec ?? new CommandSpec()))
-  const flags = { ...ctx.flags }
-  const view = new FlagView(flags)
-  if (
-    !['patch', 'name_only', 'name_status', 'stat', 'numstat', 'shortstat', 'summary', 'raw'].some(
-      (name) => view.asBool(name),
-    )
-  )
-    flags.stat = true
+  // Any option asks for a patch, unless it asks for another format.
+  const options = specFlagNames(ctx.spec ?? new CommandSpec())
+  const plain = new FlagView(ctx.flags).occurrences(...options).length === 0
+  const flags = plain ? { ...ctx.flags, stat: true } : ctx.flags
   const patterns = marked.filter((word) => word.startsWith('-'))
   const argv = ctx.argv ?? []
   return await diff(client, paths, [parent, oid, ...patterns], {

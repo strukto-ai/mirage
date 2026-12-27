@@ -1,42 +1,36 @@
 import asyncio
-import heapq
 import re
 from dataclasses import replace
 
-from dulwich.objects import Commit
-
-from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.diff import diff
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
     AmbiguousArgumentError,
-    BadRevisionError,
     GitError,
     UnrecognizedArgumentError,
-    UnresolvedRevisionError,
     UsageError,
 )
+from mirage.commands.cli.builtin.git.format import LogFormat
+from mirage.commands.cli.builtin.git.history import displayed, parse_flags
 from mirage.commands.cli.builtin.git.io import read_optional
-from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
-from mirage.commands.cli.builtin.git.reflog import named_log
-from mirage.commands.cli.builtin.git.refs import read_head, valid_ref_name
-from mirage.commands.cli.builtin.git.repo import Repo
+from mirage.commands.cli.builtin.git.reflog import shown_reflogs
 from mirage.commands.cli.builtin.git.revparse import (
-    expand_selector,
     resolve_commit,
-    resolve_object,
-    unwrapped,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.util import split_marked
+from mirage.commands.cli.builtin.git.util import require_vfs, split_marked
 from mirage.commands.cli.refusal import HELP_SWITCH, git_usage
 from mirage.commands.config import Context
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.flag_view import FlagView, spec_flag_names
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import decode_text, encode_text
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
+
+STASH_REF = "refs/stash"
+STASH_LOG = "logs/refs/stash"
+LISTED = LogFormat("tformat", "%gd: %gs")
 
 
 def _stash_error(message: str) -> tuple[None, IOResult]:
@@ -61,50 +55,6 @@ def _stash_words(
     return leading, paths
 
 
-def _listing(
-    name: str, data: bytes | None, start: int = 0
-) -> list[tuple[int, bytes]]:
-    """Pair each displayed selector with the time of its reflog update.
-
-    Args:
-        name (str): short name shown before each selector.
-        data (bytes | None): the ref's log, oldest entry first.
-        start (int): the first selector to display, counting from newest.
-    """
-    entries = []
-    rows = (row for row in reversed((data or b"").splitlines()) if row)
-    for index, row in enumerate(rows):
-        if index < start:
-            continue
-        record, _, message = row.partition(b"\t")
-        match = re.search(rb" ([0-9]+) [+-][0-9]{4}$", record)
-        when = int(match[1]) if match else 0
-        line = encode_text(f"{name}@{{{index}}}: ") + message + b"\n"
-        entries.append((when, line))
-    return entries
-
-
-def _listing_ref(repo: Repo, revision: str) -> tuple[str, int] | None:
-    """Validate the object, then keep the ref and offset for a reflog walk.
-
-    Args:
-        repo (Repo): the opened repository.
-        revision (str): a revision supplied to stash list.
-    """
-    try:
-        obj = resolve_object(repo, revision)
-        if ":" in revision or not isinstance(
-            unwrapped(repo, obj, revision), Commit
-        ):
-            return None
-        selector = re.fullmatch(r"([^~^]*)@\{([0-9]+)\}(?:[~^].*)?", revision)
-        stem = selector[1] if selector else revision
-        ref = expand_selector(repo, stem, revision)
-        return ref, int(selector[2]) if selector else 0
-    except UnresolvedRevisionError as exc:
-        raise BadRevisionError(revision) from exc
-
-
 async def stash_list(
     client: BackendClient,
     paths: list[PathSpec],
@@ -119,37 +69,28 @@ async def stash_list(
         texts (list[str]): the operands.
         ctx (Context): the line's context.
     """
-    repo, location = await opened(ctx, FlagView(ctx.flags), work_tree=True)
+    vfs = require_vfs(ctx)
+    fl = FlagView(ctx.flags)
+    repo, location = await opened(ctx, fl, work_tree=True)
     _stash_words(ctx, texts)
-    assert ctx.vfs is not None
-    data = await read_optional(
-        ctx.vfs, location.commondir.join("logs/refs/stash")
-    )
-    stash = _listing("stash", data)
-    if not stash:
+    parsed = parse_flags(fl, ctx.env)
+    if not await read_optional(vfs, location.commondir.join(STASH_LOG)):
         return b"", IOResult()
-    logs = []
     for revision in texts:
         if revision.startswith("-"):
             raise UnrecognizedArgumentError(revision)
-        selected = await asyncio.to_thread(_listing_ref, repo, revision)
-        if selected is None:
-            continue
-        ref, start = selected
-        if not ref:
-            ref = (await read_head(ctx.vfs, location.gitdir)).ref or HEAD
-        if not valid_ref_name(ref):
-            continue
-        name, log = await named_log(ctx.vfs, location, ref)
-        if log:
-            if name.startswith("refs/"):
-                known = {decode_text(key) for key in repo.refs.allkeys()}
-                name = shorten_ref(name, known)
-            logs.append(_listing(name, log, start))
-    merged = heapq.merge(
-        *logs, stash, key=lambda entry: entry[0], reverse=True
+    mailmap, _, decorate = await displayed(vfs, location, fl, parsed.pretty)
+    formats = fl.occurrences("oneline", "pretty", "format")
+    parsed = replace(
+        parsed,
+        mailmap=mailmap,
+        decorate=decorate,
+        first_parent=True,
+        pretty=parsed.pretty if formats else LISTED,
     )
-    return b"".join(line for _, line in merged), IOResult()
+    # git runs this log from the top of the work tree.
+    top = replace(location, prefix="")
+    return await shown_reflogs(vfs, fl, repo, top, (*texts, STASH_REF), parsed)
 
 
 async def stash_show(
@@ -178,9 +119,7 @@ async def stash_show(
         selector = f"refs/stash@{{{selector}}}"
     match = re.fullmatch(r"((?:refs/)?stash)@\{([0-9]+)\}", selector)
     if match is not None:
-        data = await read_optional(
-            ctx.vfs, location.commondir.join("logs/refs/stash")
-        )
+        data = await read_optional(ctx.vfs, location.commondir.join(STASH_LOG))
         rows = [row for row in reversed((data or b"").splitlines()) if row]
         index = int(match.group(2))
         if not rows:
@@ -204,22 +143,11 @@ async def stash_show(
         raise UsageError(
             "", git_usage("stash show", ctx.spec or CommandSpec())
         )
-    flags = dict(ctx.flags)
-    flag_view = FlagView(flags)
-    if not any(
-        flag_view.as_bool(name)
-        for name in (
-            "patch",
-            "name_only",
-            "name_status",
-            "stat",
-            "numstat",
-            "shortstat",
-            "summary",
-            "raw",
-        )
-    ):
-        flags["stat"] = True
+    # Any option asks for a patch, unless it asks for another format.
+    options = spec_flag_names(ctx.spec or CommandSpec())
+    flags = ctx.flags
+    if not FlagView(flags).occurrences(*options):
+        flags = {**flags, "stat": True}
     patterns = [word for word in marked if word.startswith("-")]
     argv = ctx.argv
     if marked:

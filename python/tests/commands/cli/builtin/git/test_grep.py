@@ -27,6 +27,7 @@ from tests.commands.cli.builtin.git.conftest import (
     TOPIC,
     answers,
     commit_file,
+    mounted,
     run,
 )
 
@@ -122,3 +123,16 @@ async def test_grep_checks_the_words_that_follow_the_pattern():
         ),
     }
     assert await answers(TOPIC, asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_perl_search_past_its_limit_is_a_fatal(repo_path: Path):
+    (repo_path / "a.txt").write_text("a" * 40 + "b\n", encoding="utf-8")
+    with mounted(repo_path) as ws:
+        ws.register_cli("git", GIT)
+        code, out, err = await run(ws, r"grep -P '(a+)+\1$'")
+    assert (code, out) == (128, b"")
+    assert err == (
+        b"fatal: pcre2_jit_match failed with error code -47: "
+        b"match limit exceeded\n"
+    )

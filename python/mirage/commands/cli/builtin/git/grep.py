@@ -1,7 +1,8 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from operator import itemgetter
 
 from dulwich.objects import Blob
 from dulwich.repo import BaseRepo
@@ -9,7 +10,7 @@ from dulwich.repo import BaseRepo
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
 from mirage.commands.builtin.grep_pushdown import search_terms
-from mirage.commands.builtin.types import RegexSyntax, SearchTerms
+from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
 from mirage.commands.cli.builtin.git.errors import (
@@ -19,6 +20,7 @@ from mirage.commands.cli.builtin.git.errors import (
     LateOptionError,
     NoSuchPathError,
     PatternCompileError,
+    PatternLimitError,
     RevisionAndFilenameError,
     UnresolvedRevisionError,
     UsageError,
@@ -69,9 +71,10 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
-from mirage.rs.errors import RegexError
+from mirage.rs.errors import RegexError, SearchLimit
 from mirage.rs.regex import (
     LineRegex,
+    LineSyntax,
     PosixRegex,
     Span,
     posix_escape,
@@ -87,6 +90,14 @@ from mirage.shell.bytes import (
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
+
+# How each option has a pattern read; the last one typed wins.
+SYNTAXES: Mapping[str, LineSyntax] = {
+    "basic_regexp": "basic",
+    "extended_regexp": "extended",
+    "fixed_strings": "fixed",
+    "perl_regexp": "perl",
+}
 NEWLINE = b"\n"
 
 
@@ -95,8 +106,8 @@ class GrepFlags:
     """A compiled search and its presentation, independent of content source.
 
     Args:
-        patterns (tuple[PosixRegex, ...]): alternative
-            line matchers.
+        patterns (tuple[PosixRegex | LineRegex, ...]): alternative line
+            matchers, a ``LineRegex`` for each Perl pattern.
         fragments (LineRegex | None): shared matcher for -o output.
         whole_word (bool): require a nonempty word match.
         only (bool): show each nonempty matching fragment.
@@ -120,7 +131,7 @@ class GrepFlags:
         ignore_case (bool): letters match in either case.
     """
 
-    patterns: tuple[PosixRegex, ...]
+    patterns: tuple[PosixRegex | LineRegex, ...]
     fragments: LineRegex | None
     whole_word: bool
     only: bool
@@ -154,16 +165,9 @@ def parse_flags(
         origin (str): Git's diagnostic label for the pattern source.
         utf8 (bool): match characters under a UTF-8 locale.
     """
-    syntax, fixed = RegexSyntax.BASIC, False
-    for name, _ in fl.occurrences(
-        "basic_regexp", "extended_regexp", "fixed_strings"
-    ):
-        syntax = (
-            RegexSyntax.EXTENDED
-            if name == "extended_regexp"
-            else RegexSyntax.BASIC
-        )
-        fixed = name == "fixed_strings"
+    syntax: LineSyntax = "basic"
+    for name, _ in fl.occurrences(*SYNTAXES):
+        syntax = SYNTAXES[name]
     ignore_case = fl.as_bool("ignore_case")
     whole_word = fl.as_bool("word_regexp")
     only = fl.as_bool("only_matching") and not fl.as_bool("invert_match")
@@ -177,19 +181,15 @@ def parse_flags(
     )
     count = fl.as_bool("count")
     quiet = fl.as_bool("quiet")
-    compiled = []
+    compiled: list[PosixRegex | LineRegex] = []
     fragments = None
     refusal = None
     needles: tuple[bytes, ...] | None = ()
-    if only and not (listing or count or quiet):
+    if syntax != "perl" and only and not (listing or count or quiet):
         try:
             fragments = LineRegex(
                 [byte_view(part, utf8) for part in parts],
-                "fixed"
-                if fixed
-                else "extended"
-                if syntax is RegexSyntax.EXTENDED
-                else "basic",
+                syntax,
                 ignore_case,
                 utf8,
                 whole_word,
@@ -204,13 +204,19 @@ def parse_flags(
         for part in parts:
             view = byte_view(part, utf8)
             try:
-                pattern = posix_regex(
-                    posix_escape(view) if fixed else view,
-                    fixed or syntax is RegexSyntax.EXTENDED,
-                    "posix",
-                    ignore_case,
-                    utf8,
-                    word=whole_word,
+                pattern = (
+                    LineRegex(
+                        [view], syntax, ignore_case, utf8, whole_word, git=True
+                    )
+                    if syntax == "perl"
+                    else posix_regex(
+                        posix_escape(view) if syntax == "fixed" else view,
+                        syntax != "basic",
+                        "posix",
+                        ignore_case,
+                        utf8,
+                        word=whole_word,
+                    )
                 )
             except RegexError as exc:
                 raise PatternCompileError(origin, part, exc.message) from exc
@@ -268,10 +274,27 @@ def parse_flags(
 
 
 async def _matches(line: str, flags: GrepFlags) -> list[Span]:
+    """Where the patterns match a line: each fragment under -o, and otherwise
+    the leftmost match alone.
+
+    Args:
+        line (str): the line as a byte view.
+        flags (GrepFlags): compiled matching and presentation options.
+
+    Raises:
+        PatternLimitError: a -P search gave up at PCRE2's match limit.
+    """
     if flags.fragments:
         return await flags.fragments.extents(line)
     best: Span | None = None
+    perl: list[Span] = []
     for pattern in flags.patterns:
+        if isinstance(pattern, LineRegex):
+            try:
+                perl += await pattern.extents(line)
+            except SearchLimit as exc:
+                raise PatternLimitError from exc
+            continue
         if flags.whole_word:
             span = None
             for groups in await pattern.all(line):
@@ -285,7 +308,13 @@ async def _matches(line: str, flags: GrepFlags) -> list[Span]:
             best = span
             if not flags.column or best[0] == 0:
                 break
-    return [best] if best else []
+    # The leftmost of several Perl patterns' matches, then the leftmost of
+    # those past its end.
+    out = [best] if best else []
+    for span in sorted(perl, key=itemgetter(0)):
+        if not out or span[0] >= out[-1][1]:
+            out.append(span)
+    return out
 
 
 def _row(
@@ -325,9 +354,10 @@ async def searched(
     budget = YieldBudget()
     count = number = last = after = offset = 0
     previous = pending = 0
+    first = flags.patterns[0] if len(flags.patterns) == 1 else None
     single = (
-        flags.patterns[0]
-        if len(flags.patterns) == 1
+        first
+        if isinstance(first, PosixRegex)
         and not (flags.whole_word or flags.only or flags.column)
         else None
     )

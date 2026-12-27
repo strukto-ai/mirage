@@ -23,21 +23,22 @@ import {
   commitEntry,
   commitOutput,
   commitShown,
+  type DiffFlags,
   isCombined,
   parseDiffFlags,
-  renamesEnabled,
+  readDiffFlags,
   separatorLine,
-  type DiffFlags,
 } from './diff_output.ts'
 import {
-  FULL_SHA,
   abbreviatedIds,
-  commitHeader,
-  presetBlock,
-  renderTemplate,
   type CommitFacts,
+  commitHeader,
   type Cut,
   type Decorations,
+  FULL_SHA,
+  presetBlock,
+  type ReflogEntry,
+  renderTemplate,
 } from './format.ts'
 import { CommitGraph } from './graph.ts'
 import {
@@ -52,7 +53,7 @@ import {
   type Walk,
   type WalkEnds,
 } from './history.ts'
-import { Abbreviator, configBool, type Repo } from './repo.ts'
+import { Abbreviator, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
@@ -77,10 +78,11 @@ function rendered(
   decor: Decorations | null,
   walk: Walk,
   terminator: string,
+  moves: readonly ReflogEntry[],
 ): string {
   const terminated = TERMINATED_KINDS.includes(flags.pretty.kind)
   return commits
-    .map((commit) =>
+    .map((commit, at) =>
       commitHeader(
         commit,
         flags,
@@ -90,6 +92,7 @@ function rendered(
         walk.parents.get(commit.oid) ?? null,
         terminator,
         walk.marks.get(commit.oid) ?? RIGHT_MARK,
+        moves[at],
       ),
     )
     .join(terminated ? '' : terminator)
@@ -287,29 +290,28 @@ export async function log(
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
+  const diffFlags = await logDiffFlags(repo, fl, parsed)
+  return logged(repo, await walkEnds(repo, words), parsed, diffFlags)
+}
+
+/** The diff options of a log, which reads the config only for a diff. */
+export async function logDiffFlags(repo: Repo, fl: FlagView, parsed: LogFlags): Promise<DiffFlags> {
   let diffFlags = parseDiffFlags(fl, false)
   // The pickaxe searches the diff, renames paired, whether or not any of it is
   // printed, which is how `-S -m` comes to name the parent each printed entry
   // matched against.
-  if (parsed.pickaxe !== null || printsDiff(diffFlags)) {
-    diffFlags = parseDiffFlags(
-      fl,
-      false,
-      'off',
-      true,
-      await renamesEnabled(repo),
-      await configBool(repo, 'core.quotepath', true),
-    )
-  } else if (/^[a-z*]*[a-z][a-z*]*$/.test(fl.asStr('diff_filter', ''))) {
+  const compares = parsed.pickaxe !== null || printsDiff(diffFlags)
+  if (compares || (diffFlags.diffFilter ?? null) !== null)
+    diffFlags = await readDiffFlags(repo, fl, false, parsed.firstParent ? 'first-parent' : 'off')
+  if (!compares && /^[a-z*]*[a-z][a-z*]*$/.test(fl.asStr('diff_filter', ''))) {
     // Git 2.50 only expands an exclusion-only filter when producing diffs.
     diffFlags = { ...diffFlags, diffFilter: [new Set<string>(), false] }
   }
-  diffFlags = { ...diffFlags, pickaxe: parsed.pickaxe, pathspecs }
-  return logged(repo, await walkEnds(repo, words), parsed, diffFlags)
+  return { ...diffFlags, pickaxe: parsed.pickaxe, pathspecs: parsed.pathspecs }
 }
 
 /** Whether a log prints anything of a commit's diff. */
-function printsDiff(flags: DiffFlags): boolean {
+export function printsDiff(flags: DiffFlags): boolean {
   return (
     flags.patch ||
     flags.stat ||
@@ -339,7 +341,30 @@ export async function logged(
 ): Promise<CommandFnResult> {
   const decor = await decorations(repo, parsed.decorate)
   const walk = await walked(repo, ends, parsed, diffFlags)
-  const commits = inPrintOrder(walk, parsed)
+  return printed(repo, inPrintOrder(walk, parsed), walk, parsed, diffFlags, decor)
+}
+
+/**
+ * Print the commits a log settled on, with the diffs it asks for.
+ *
+ * @param repo the opened repository
+ * @param commits the commits, in print order
+ * @param walk the walk they come from
+ * @param parsed the parsed invocation
+ * @param diffFlags the diff options
+ * @param decor ref labels when the format asked
+ * @param moves the ref's move that named each commit, none for a log of the
+ *   history
+ */
+export async function printed(
+  repo: Repo,
+  commits: readonly CommitFacts[],
+  walk: Walk,
+  parsed: LogFlags,
+  diffFlags: DiffFlags,
+  decor: Decorations | null,
+  moves: readonly ReflogEntry[] = [],
+): Promise<CommandFnResult> {
   if (parsed.pickaxe === null && !printsDiff(diffFlags)) {
     const width = diffFlags.rawWidth ?? repo.abbrev
     const out = parsed.graph
@@ -363,6 +388,7 @@ export async function logged(
           decor,
           walk,
           diffFlags.terminator,
+          moves,
         )
     return [out === '' ? null : encodeText(out), new IOResult()]
   }
@@ -380,8 +406,8 @@ export async function logged(
     else {
       const blocks: string[] = []
       const ids = new Abbreviator(repo)
-      for (const commit of commits) {
-        const entry = await commitEntry(
+      for (const [at, commit] of commits.entries()) {
+        const block = await commitEntry(
           repo,
           ids,
           commit,
@@ -392,8 +418,9 @@ export async function logged(
           summary,
           walk.parents.get(commit.oid) ?? null,
           walk.marks.get(commit.oid) ?? RIGHT_MARK,
+          moves[at],
         )
-        blocks.push(entry)
+        blocks.push(block)
       }
       out = blocks.join(TERMINATED_KINDS.includes(parsed.pretty.kind) ? '' : diffFlags.terminator)
     }

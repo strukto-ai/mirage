@@ -19,12 +19,12 @@ from dataclasses import dataclass, replace
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import UNMERGED
-from mirage.commands.cli.builtin.git.diff_output import Change
+from mirage.commands.cli.builtin.git.diff_output import Change, shown_path
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
 from mirage.commands.cli.builtin.git.patch import blob_data, byte_lines
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
-from mirage.shell.bytes import decode_text
+from mirage.shell.bytes import decode_text, encode_text
 
 BLANK_END = re.compile(rb"[ \t\r]+\Z")
 BLANK_LINE = re.compile(rb"[ \t\r\n]*\Z")
@@ -145,7 +145,10 @@ def whitespace_errors(
 
 
 def check_changes(
-    repo: BaseRepo, rows: Iterable[Change], rules: WhitespaceRules
+    repo: BaseRepo,
+    rows: Iterable[Change],
+    rules: WhitespaceRules,
+    relative: str = "",
 ) -> bytes:
     """What ``git diff --check`` prints of a comparison; empty when clean.
 
@@ -156,16 +159,21 @@ def check_changes(
         repo (BaseRepo): repository to read blobs from.
         rows (Iterable[Change]): the comparison's changes.
         rules (WhitespaceRules): what counts as an error.
+        relative (str): what ``--relative`` takes off the front of a name.
     """
     out = []
     for row in rows:
         if row.new is None or row.status == UNMERGED:
             continue
         old, new = blob_data(repo, row.old), blob_data(repo, row.new)
+        named = row.path if row.names is None else row.names[1]
         if b"\0" not in new[:BINARY_SNIFF]:
             out.append(
                 whitespace_errors(
-                    row.path, byte_lines(old), byte_lines(new), rules
+                    encode_text(shown_path(named, relative)),
+                    byte_lines(old),
+                    byte_lines(new),
+                    rules,
                 )
             )
     return b"".join(out)

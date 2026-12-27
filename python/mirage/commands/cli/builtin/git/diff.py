@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import posixpath
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -25,15 +26,15 @@ from mirage.commands.cli.builtin.git.changes import (
     work_entries,
 )
 from mirage.commands.cli.builtin.git.diff_output import (
+    Change,
     DiffFlags,
     changed_entries,
     compare,
     differs,
     filtered,
     limited,
-    parse_diff_flags,
-    prefix_config,
-    renames_enabled,
+    narrowed,
+    read_diff_flags,
     render_changes,
     with_unmerged,
 )
@@ -41,6 +42,8 @@ from mirage.commands.cli.builtin.git.errors import (
     GitError,
     InvalidOptionError,
     NoMergeBaseError,
+    NotARepositoryError,
+    OutsideRepositoryError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.history import walk_operands
@@ -49,19 +52,18 @@ from mirage.commands.cli.builtin.git.index_file import (
     refuse_unresolved,
 )
 from mirage.commands.cli.builtin.git.io import exists
+from mirage.commands.cli.builtin.git.no_index import path_changes
 from mirage.commands.cli.builtin.git.pathspec import (
+    folder_pattern,
     named_file,
     path_base,
     pathspec_patterns,
     pathspec_selects,
+    repo_relative,
     visible_path,
     wildcard,
 )
-from mirage.commands.cli.builtin.git.repo import (
-    Abbreviator,
-    config_bool,
-    config_values,
-)
+from mirage.commands.cli.builtin.git.repo import Abbreviator, config_values
 from mirage.commands.cli.builtin.git.revparse import (
     merge_bases,
     range_commits,
@@ -75,7 +77,11 @@ from mirage.commands.cli.builtin.git.rows import (
     shown_sides,
 )
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.session import opened, require_work_tree
+from mirage.commands.cli.builtin.git.session import (
+    opened,
+    require_work_tree,
+    without_repository,
+)
 from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
@@ -120,6 +126,12 @@ Tree = dict[bytes, tuple[int, bytes]]
 
 # What --check adds to the exit status when it finds an error.
 CHECK_FAILED = 2
+
+NO_INDEX_USAGE = "usage: git diff --no-index [<options>] <path> <path>\n"
+NO_REPOSITORY = (
+    "warning: Not a git repository. Use --no-index to compare two paths "
+    "outside a working tree\n"
+)
 
 
 def _sides(
@@ -207,19 +219,27 @@ async def diff(
         if cached or any(not text.startswith("-") for text in leading):
             raise UsageError("", verb_usage(ctx))
         raise InvalidOptionError(word, verb_usage(ctx))
-    repo, location = await opened(ctx, fl)
-    parsed = parse_diff_flags(
-        fl,
-        default_renames=await renames_enabled(vfs, location),
-        quote_path_fully=await config_bool(
-            vfs, location, b"core", b"quotepath", True
-        ),
-        prefix_settings=await prefix_config(vfs, location),
-    )
+    standing, note = fl.as_bool("no_index"), ""
+    try:
+        repo, location = await opened(ctx, fl)
+    except NotARepositoryError as exc:
+        if exc.gitdir is not None:
+            raise
+        repo, location = await without_repository(ctx, fl)
+        note = "" if standing else NO_REPOSITORY
+        standing = True
+    parsed = await read_diff_flags(vfs, location, fl)
     rules = None
     if parsed.check:
         values = await config_values(vfs, location, b"core", b"whitespace")
         rules = parse_rules(values[-1] if values else None)
+    start = start_point(fl).virtual
+    if standing or _leaves(
+        location, start, split_marked(tuple(texts), ctx.argv)
+    ):
+        return await _path_diff(
+            vfs, repo, location, start, texts, parsed, rules, fl, note
+        )
     warning = b""
     revisions, patterns = await walk_operands(ctx, fl, repo, location, texts)
     state_side: Tree = {}
@@ -244,7 +264,9 @@ async def diff(
         if new is None:
             await require_work_tree(vfs, location)
             state = await read_index(vfs, location.gitdir)
-            after = await work_entries(vfs, repo, location, state, patterns)
+            after = await _work_side(
+                vfs, repo, location, state, replace(parsed, pathspecs=patterns)
+            )
             state_side = shown_entries(repo, staged_entries(state))
             before = state_side if old is None else old
             if old is None and state.conflicts:
@@ -272,6 +294,114 @@ async def diff(
         warning,
         rules,
     )
+
+
+def _leaves(
+    location: RepoLocation,
+    start: str,
+    operands: tuple[tuple[str, ...], tuple[str, ...]],
+) -> bool:
+    """Whether a line names two paths of which one is outside the
+    repository, which git compares as they stand (git 2.50.1).
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        start (str): absolute virtual path git is running in.
+        operands (tuple[tuple[str, ...], tuple[str, ...]]): the words
+            before any ``--`` and the ones after it.
+    """
+    words = operands[0] or operands[1]
+    if len(words) != 2 or all(operands):
+        return False
+    try:
+        for word in words:
+            repo_relative(location, start, word)
+    except OutsideRepositoryError:
+        return True
+    return False
+
+
+async def _path_diff(
+    vfs: Files,
+    repo: BaseRepo,
+    location: RepoLocation,
+    start: str,
+    texts: list[str],
+    parsed: DiffFlags,
+    rules: WhitespaceRules | None,
+    fl: FlagView,
+    note: str,
+) -> tuple[ByteSource | None, IOResult]:
+    """``git diff --no-index``: two paths compared as they stand, exit 1
+    when they differ.
+
+    Args:
+        vfs (Files): the session's files.
+        repo (BaseRepo): the repository whose ids and settings show, one
+            with nothing in it outside any.
+        location (RepoLocation): where that repository is.
+        start (str): absolute virtual path git is running in.
+        texts (list[str]): the operands.
+        parsed (DiffFlags): the output options.
+        rules (WhitespaceRules | None): what --check calls an error; None
+            without it.
+        fl (FlagView): parsed flags.
+        note (str): what a refusal of the operands says first.
+
+    Raises:
+        UsageError: there are not two paths, or the line asks for the index.
+    """
+    for name in ("cached", "staged"):
+        if fl.as_bool(name):
+            refused = f"error: unknown option `{name}'\n"
+            raise UsageError("", refused + NO_INDEX_USAGE)
+    if len(texts) != 2:
+        raise UsageError("", note + NO_INDEX_USAGE)
+    old, new = reversed(texts) if parsed.reversed_sides else texts
+    rows = await path_changes(
+        vfs, repo, start, (old, new), location.prefix or "", parsed.renames
+    )
+    body, status = await asyncio.to_thread(
+        _answered,
+        repo,
+        rows,
+        replace(parsed, relative=""),
+        fl.as_bool("quiet"),
+        True,
+        rules,
+    )
+    return body or None, IOResult(exit_code=status)
+
+
+def _answered(
+    repo: BaseRepo,
+    rows: list[Change],
+    parsed: DiffFlags,
+    quiet: bool,
+    report: bool,
+    rules: WhitespaceRules | None,
+) -> tuple[bytes, int]:
+    """What a comparison prints, and its exit status. Synchronous, for a
+    worker thread: it reads blobs.
+
+    Args:
+        repo (BaseRepo): repository to read.
+        rows (list[Change]): the paired deltas.
+        parsed (DiffFlags): the output options.
+        quiet (bool): print nothing.
+        report (bool): answer 1 when anything differs.
+        rules (WhitespaceRules | None): what --check calls an error; None
+            without it.
+    """
+    kept = filtered(with_unmerged(rows, parsed), parsed)
+    changed = report and differs(repo, kept, parsed, quiet)
+    if quiet:
+        return b"", int(changed)
+    if rules is None or parsed.no_patch:
+        body = render_changes(repo, Abbreviator(repo), rows, parsed)
+        return body, int(changed)
+    body = check_changes(repo, kept, rules, parsed.relative)
+    return body, int(changed) | (CHECK_FAILED if body else 0)
 
 
 def _same_as_index(index: Tree, work: Tree) -> frozenset[bytes]:
@@ -307,33 +437,17 @@ def compared(
     patterns = parsed.pathspecs
     if parsed.reversed_sides:
         sides = sides[1], sides[0]
-    rows = deltas(
-        location,
-        [(limited(sides[0], patterns), limited(sides[1], patterns))],
-    )
+    limits = limited(sides[0], patterns), limited(sides[1], patterns)
+    rows = deltas(location, [narrowed(limits, parsed)])
 
     async def render(shown: list[Delta]) -> ByteSource | None:
         [(old_side, new_side)] = shown_sides(shown, 1)
 
-        def output() -> tuple[bytes, bool]:
-            # The changes rendered, and whether anything differs, which
-            # --exit-code answers with.
-            rows = compare(repo, old_side, new_side, parsed.renames)
-            kept = filtered(with_unmerged(rows, parsed), parsed)
-            if quiet:
-                return b"", differs(repo, kept, parsed, quiet)
-            body = (
-                render_changes(repo, Abbreviator(repo), rows, parsed)
-                if rules is None or parsed.no_patch
-                else check_changes(repo, kept, rules)
-            )
-            return body, report and differs(repo, kept, parsed, quiet)
+        def output() -> tuple[bytes, int]:
+            changes = compare(repo, old_side, new_side, parsed.renames)
+            return _answered(repo, changes, parsed, quiet, report, rules)
 
-        body, changed = await asyncio.to_thread(output)
-        if changed:
-            io.exit_code = 1
-        if rules is not None and body:
-            io.exit_code |= CHECK_FAILED
+        body, io.exit_code = await asyncio.to_thread(output)
         return body or None
 
     io = IOResult(stderr=warning if warning else None, rows=Rows(rows, render))
@@ -374,18 +488,28 @@ async def _path_operands(
         raise UsageError("", verb_usage(ctx))
 
 
-async def _plumbing_flags(
-    fl: FlagView, vfs: Files, location: RepoLocation
-) -> DiffFlags:
-    return parse_diff_flags(
-        fl,
-        default_patch=False,
-        porcelain=False,
-        default_renames=False,
-        quote_path_fully=await config_bool(
-            vfs, location, b"core", b"quotepath", True
-        ),
-        prefix_settings=await prefix_config(vfs, location),
+async def _work_side(
+    vfs: Files,
+    repo: BaseRepo,
+    location: RepoLocation,
+    state: IndexState,
+    flags: DiffFlags,
+) -> Tree:
+    """The working tree as a diff's side, reading only what the pathspecs
+    name or, with none, the folder ``--relative`` shows.
+
+    Args:
+        vfs (Files): the session's files.
+        repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        state (IndexState): the index as read.
+        flags (DiffFlags): the output options, pathspecs included.
+    """
+    patterns = flags.pathspecs
+    if flags.relative and not patterns:
+        patterns = (folder_pattern(posixpath.dirname(flags.relative)),)
+    return await work_entries(
+        vfs, repo, location, state, patterns, flags.submodules
     )
 
 
@@ -483,18 +607,23 @@ async def diff_files(
     words, marked = split_marked(tuple(texts), ctx.argv)
     repo, location = await opened(ctx, fl, work_tree=True)
     await _path_operands(ctx, fl, repo, location, words)
-    parsed = await _plumbing_flags(fl, vfs, location)
     patterns = pathspec_patterns(
         location, start_point(fl).virtual, (*words, *marked)
     )
+    parsed = replace(
+        await read_diff_flags(
+            vfs, location, fl, default_patch=False, porcelain=False
+        ),
+        pathspecs=patterns,
+    )
     state = await read_index(vfs, location.gitdir)
-    after = await work_entries(vfs, repo, location, state, patterns)
+    after = await _work_side(vfs, repo, location, state, parsed)
     before = shown_entries(repo, staged_entries(state))
     unmerged = _unmerged_sides(repo, location, state, patterns, before, after)
     return compared(
         repo,
         location,
-        replace(parsed, pathspecs=patterns, work_tree=True, unmerged=unmerged),
+        replace(parsed, work_tree=True, unmerged=unmerged),
         (before, after),
         fl,
     )
@@ -528,9 +657,14 @@ async def diff_index(
     repo, location = await opened(ctx, fl, work_tree=not cached)
     tree = await asyncio.to_thread(tree_id, repo, words[0])
     await _path_operands(ctx, fl, repo, location, words[1:])
-    parsed = await _plumbing_flags(fl, vfs, location)
     patterns = pathspec_patterns(
         location, path_base(location), (*words[1:], *marked)
+    )
+    parsed = replace(
+        await read_diff_flags(
+            vfs, location, fl, default_patch=False, porcelain=False
+        ),
+        pathspecs=patterns,
     )
     before = await asyncio.to_thread(
         lambda: shown_entries(repo, tree_entries(repo, tree))
@@ -541,11 +675,11 @@ async def diff_index(
         return compared(
             repo,
             location,
-            replace(parsed, pathspecs=patterns),
+            parsed,
             (before, staged),
             fl,
         )
-    after = await work_entries(vfs, repo, location, state, patterns)
+    after = await _work_side(vfs, repo, location, state, parsed)
     if fl.as_bool("m"):
         after = {**staged, **after}
     return compared(
@@ -553,7 +687,6 @@ async def diff_index(
         location,
         replace(
             parsed,
-            pathspecs=patterns,
             work_tree=True,
             same_as_index=_same_as_index(staged, after),
         ),

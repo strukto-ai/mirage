@@ -39,29 +39,20 @@ import {
 import { logged } from './log.ts'
 import { compared } from './diff.ts'
 import {
+  changedEntries,
   commitDeltas,
   commitEntry,
   commitResult,
   commitShown,
-  changedEntries,
   commitSides,
   entries,
-  parseDiffFlags,
-  renamesEnabled,
+  readDiffFlags,
   type DiffFlags,
 } from './diff_output.ts'
 import { exists } from './io.ts'
 import { namedFile, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
-import {
-  Abbreviator,
-  commitFacts,
-  configBool,
-  rawObject,
-  repoArgs,
-  storedItems,
-  type Repo,
-} from './repo.ts'
+import { Abbreviator, commitFacts, rawObject, type Repo, repoArgs, storedItems } from './repo.ts'
 import { opened } from './session.ts'
 import { parentRows, rangeEnds, resolveCommit, resolveObject, treeId } from './revparse.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
@@ -225,14 +216,7 @@ export async function show(
   checkOperands(ctx, texts)
   const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
-  const base = parseDiffFlags(
-    fl,
-    true,
-    'dense-combined',
-    true,
-    await renamesEnabled(repo),
-    await configBool(repo, 'core.quotepath', true),
-  )
+  const base = await readDiffFlags(repo, fl, true, 'dense-combined')
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
@@ -299,14 +283,7 @@ export async function diffTree(
     throw new UsageError('', verbUsage(ctx))
   }
   const repo = await opened(ctx, fl)
-  const parsed = parseDiffFlags(
-    fl,
-    false,
-    'off',
-    false,
-    false,
-    await configBool(repo, 'core.quotepath', true),
-  )
+  const parsed = await readDiffFlags(repo, fl, false, 'off', false)
   const [second, spare] = await secondTree(fl, repo, revisions.slice(1))
   const folder = pathBase(repo.location)
   const pathspecs = pathspecPatterns(repo.location, folder, [...spare, ...paths])
