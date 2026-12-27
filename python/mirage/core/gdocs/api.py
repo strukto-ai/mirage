@@ -42,8 +42,8 @@ class DocsClient:
     async def read_doc(self, doc_id: str) -> bytes:
         """Fetch full document JSON, every tab included.
 
-        Drive renders the document with content under `tabs[]`. Without
-        `includeTabsContent`, Google returns only the first tab in `body`.
+        With `includeTabsContent`, Docs returns content under `tabs[]`.
+        Otherwise it returns only the first tab in `body`.
 
         Args:
             doc_id (str): Google Docs document ID.

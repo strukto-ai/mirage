@@ -36,8 +36,8 @@ export class DocsClient implements DocsApi {
   /**
    * Fetch full document JSON, every tab included.
    *
-   * Drive renders the document with content under `tabs[]`. Without
-   * `includeTabsContent`, Google returns only the first tab in `body`.
+   * With `includeTabsContent`, Docs returns content under `tabs[]`.
+   * Otherwise it returns only the first tab in `body`.
    */
   async readDoc(docId: string): Promise<Uint8Array> {
     const url = `${docsBase(this.tokenManager)}/documents/${docId}`
