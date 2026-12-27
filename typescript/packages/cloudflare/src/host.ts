@@ -53,6 +53,7 @@ import '@struktoai/mirage-core/mount/fsproto'
 import '@struktoai/mirage-core/mount/sftp'
 import type { ServerHost } from '@struktoai/mirage-server/routes'
 import { waitUntil } from 'cloudflare:workers'
+import { DurableSessions } from './sql.ts'
 import { buildVfs, knownVfsNames } from './vfs/registry.ts'
 
 // What a config naming an engine the node and browser hosts register is told on a Worker.
@@ -118,6 +119,9 @@ export class Workspace extends CoreWorkspace {
     const machines = options.machines ?? {}
     ;(Array.isArray(machines) ? machines : Object.values(machines)).forEach(refuseOnWorkers)
     super(mounts, options)
+    const sessions = this.sessionManager.store
+    if (sessions instanceof DurableSessions)
+      this.registry.storedBacking = (id) => sessions.backing(id)
     this.registry.setNetworkWatch(watchNetwork)
     if (this.registry.network !== null) watchNetwork()
     watch()

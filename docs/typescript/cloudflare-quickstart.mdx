@@ -138,16 +138,26 @@ them in SQL: [`SqlVFS`](/typescript/vfs/sql) over a Durable Object's storage
 or a D1 database, and `SqlWorkspaceStateStore` over the same driver for each
 session's directory, variables, functions, jobs and history.
 
-Inside your Durable Object:
+For a stateless Worker, create a RAM workspace per request as in
+[Run a workspace](#run-a-workspace) and close it before returning.
+Collect any yielded cells inside that request. For an agent that calls
+`code_execute` and `code_wait` in separate requests, route the authenticated
+workspace to one Durable Object. Keep the workspace on the object instance
+and reuse it across calls.
+
+Inside your Durable Object, initialize the workspace once per instance.
 
 ```ts
-import { DurableObjectSqlDriver, SqlVFS, SqlWorkspaceStateStore, Workspace } from '@struktoai/mirage-cloudflare'
+import { DurableObjectSqlDriver, MountMode, SqlVFS, SqlWorkspaceStateStore, Workspace } from '@struktoai/mirage-cloudflare'
+import '@struktoai/mirage-cloudflare/monty'
 
 const driver = new DurableObjectSqlDriver(this.ctx.storage)
 const ws = new Workspace(
   { '/work': new SqlVFS(driver) },
   {
     workspaceId: 'w1',
+    mode: MountMode.EXEC,
+    machines: { py: { provider: 'in_process', runtime: 'monty' } },
     store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
     ownsStore: true,
     daemonId: this.ctx.id.toString(),
@@ -162,10 +172,26 @@ Set both options in a Durable Object:
 - **`daemonId`** tells Mirage it is the same object when it wakes up. Without
   it, the object can't take its workspace back.
 
-When the object sleeps:
+With this configuration, Monty's `store()` writes JSON values to the
+object's SQLite storage. Use the same workspace ID, store scope and
+session ID when the object wakes up.
 
-- Files and sessions stored in SQL are kept.
-- Anything in memory is lost, including files in a `RAMVFS` mount.
+```ts
+const session = await ws.session('research')
+await session.tools.codeExecute('monty', "store('page', 4)")
+// In a later request, even after the object restarts.
+const result = await session.tools.codeExecute('monty', "print(load('page'))")
+// result.content[0].text is "4\n"
+```
+
+- Files, shell session state and stored JSON survive eviction. The
+  `max_env` byte limit still applies to the restored values. Closing a
+  session deletes its values. Restoring a snapshot clears them.
+- A running program, its cell ID, pending notifications and unread output
+  live only in the current instance. After a restart, use `load()` in a
+  new program to resume from a saved value.
+- The RAM-only server and D1 do not persist Code Mode values. Use SQL
+  files for data you need to share between sessions.
 
 Use one Durable Object per workspace, so each has its own database. They can
 still share memory: Cloudflare may run several in one isolate, with 128 MB

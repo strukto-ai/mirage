@@ -223,7 +223,9 @@ export class MontyExecution {
     private readonly apiKey: string | null = null,
   ) {
     this.limits = maxMemory === null ? LIMITS : { ...LIMITS, maxMemory }
-    this.shared = shared && url === null
+    // A Durable Object can disappear while it holds the isolate's only
+    // worker. Keep its pool with the runtime so other objects can still run.
+    this.shared = shared && url === null && !sharesThread()
   }
 
   /**

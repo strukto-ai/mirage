@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import { currentRequest, inRequest } from '../../io/web/request.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
 import { MountMode } from '../../types.ts'
@@ -141,6 +142,48 @@ it('keeps the cell on poll timeout or waiter abort and joins termination', async
   }
 })
 
+it('aborts a yielded Worker cell in the request that owns its I/O', async () => {
+  const entered = deferred()
+  const gate = deferred()
+  const monty = new MontyRuntime()
+  monty.externalLookup = {
+    blocked: async () => {
+      entered.resolve()
+      await gate.promise
+      return null
+    },
+  }
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, machines: [monty] })
+  let cancelledInOwner = false
+  try {
+    const first = await inRequest(() =>
+      ws.codeCells.run(
+        ws.defaultSessionId,
+        async () => {
+          const owner = currentRequest()
+          const execution = await ws.shell('python3 -c "await blocked()"', { stream: true })
+          const cancel = execution.cancel.bind(execution)
+          vi.spyOn(execution, 'cancel').mockImplementationOnce(() => {
+            cancelledInOwner = owner !== null && currentRequest() === owner
+            cancel()
+          })
+          return execution
+        },
+        0,
+      ),
+    )
+    const cell = first.cellId
+    if (!cell) throw new Error(first.text)
+    await entered.promise
+    const result = await inRequest(() => ws.tools.codeWait(cell, { terminate: true }))
+    expect(text(result)).toBe('Script terminated\n')
+    expect(cancelledInOwner).toBe(true)
+  } finally {
+    gate.resolve()
+    await ws.close()
+  }
+})
+
 it.each([false, true])(
   'delivers pending output once on termination (abort waiter: %s)',
   async (abort) => {
@@ -192,7 +235,7 @@ it('prevents a reused session from collecting old cells during store deletion', 
   })
   try {
     const owner = await ws.session('owner')
-    const old = await owner.tools.codeExecute('monty', "yield_control()\nprint('old')")
+    const old = await owner.tools.codeExecute('monty', "store('key', 'old')\nyield_control()")
     if (!old.cellId) throw new Error(text(old))
     const closing = ws.closeSession('owner')
     let fresh: ToolResult
@@ -201,7 +244,7 @@ it('prevents a reused session from collecting old cells during store deletion', 
       const replacement = await ws.session('owner')
       expect((await replacement.tools.codeWait(old.cellId)).isError).toBe(true)
       await replacement.vfsMd('/VFS.md')
-      fresh = await replacement.tools.codeExecute('monty', "print('new')", { yieldTimeMs: 0 })
+      fresh = await replacement.tools.codeExecute('monty', "print(load('key'))", { yieldTimeMs: 0 })
     } finally {
       release.resolve()
       await closing
@@ -209,7 +252,7 @@ it('prevents a reused session from collecting old cells during store deletion', 
     if (!fresh.cellId) throw new Error(text(fresh))
     const current = await ws.session('owner')
     expect(current.vfs.isMount('/VFS.md')).toBe(true)
-    expect(text(await current.tools.codeWait(fresh.cellId))).toBe('Script completed\nnew\n')
+    expect(text(await current.tools.codeWait(fresh.cellId))).toBe('Script completed\nNone\n')
   } finally {
     await ws.close()
   }

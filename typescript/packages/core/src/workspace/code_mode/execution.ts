@@ -79,8 +79,15 @@ class CodeCell {
     try {
       const execution = await start(this.control)
       this.execution = execution
-      try {
+      // On Workers an abort from a later request would resume the guest's
+      // pending I/O outside its owner. Only the initiating request cancels.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const checkStop = (): void => {
         if (this.terminating) execution.cancel()
+        else if (this.request !== null) timer = setTimeout(checkStop, 10)
+      }
+      try {
+        checkStop()
         for await (const event of execution.events) {
           this.written += event.data.length
           this.output.append(event.data)
@@ -92,6 +99,7 @@ class CodeCell {
           this.output.append(new TextEncoder().encode(withDecision('', result.decision)))
         }
       } finally {
+        if (timer !== undefined) clearTimeout(timer)
         await execution.close()
       }
     } catch (error) {
@@ -107,11 +115,12 @@ class CodeCell {
   }
 
   async stop(): Promise<void> {
+    const otherRequest = this.request !== null && this.request !== currentRequest()
     if (!this.finished) {
       this.terminating = true
-      this.execution?.cancel()
+      if (!otherRequest) this.execution?.cancel()
     }
-    if (this.request !== currentRequest()) {
+    if (otherRequest) {
       while (!this.finished) await sleep(10)
     } else await this.task
   }

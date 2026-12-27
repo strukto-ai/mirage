@@ -2415,6 +2415,7 @@ export class Workspace {
       await this.sessionManager.close(sessionId, () => {
         // Retire the handles before durable deletion yields and a
         // replacement session can reuse this id.
+        this.registry.stored.delete(sessionId)
         cells = this.codeCells.close(sessionId)
       })
     } finally {
@@ -2423,7 +2424,6 @@ export class Workspace {
         this.toolsChanged()
         this.toolTables.delete(sessionId)
         this.reads.delete(sessionId)
-        this.registry.stored.delete(sessionId)
         await this.documents.releaseSession(sessionId)
         await this.jobTable.closeSession(sessionId)
       }

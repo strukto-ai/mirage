@@ -4403,6 +4403,7 @@ class Workspace:
             # Retire the handles before durable deletion yields and a
             # replacement session can reuse this id.
             nonlocal cells
+            self._registry.stored.pop(session_id, None)
             cells = owned_task(self._code_cells.close(session_id))
 
         try:
@@ -4414,7 +4415,6 @@ class Workspace:
                 self._tools_changed()
                 self._tools.pop(session_id, None)
                 self._reads.pop(session_id, None)
-                self._registry.stored.pop(session_id, None)
                 await self._documents.release_session(session_id)
                 await self.job_table.close_session(session_id)
 

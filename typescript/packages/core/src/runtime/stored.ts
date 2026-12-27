@@ -28,7 +28,24 @@ export class StoredValues {
   private readonly values = new Map<string, string>()
   private held = 0
 
-  constructor(private readonly room: number | null = null) {}
+  constructor(
+    private readonly room: number | null = null,
+    private readonly backing?: {
+      entries(): Iterable<[string, string]>
+      write(key: string, json: string): void
+    },
+  ) {}
+
+  private loaded = false
+
+  private hydrate(): void {
+    if (this.loaded || !this.backing) return
+    for (const [key, json] of this.backing.entries()) {
+      this.values.set(key, json)
+      this.held += entryBytes(key, json)
+    }
+    this.loaded = true
+  }
 
   /**
    * Keep a copy of `value` under `key`. Throws a TypeError for a key that is
@@ -48,10 +65,12 @@ export class StoredValues {
         `Unable to store ${JSON.stringify(key)}. Only plain serializable objects can be stored.`,
       )
     }
+    this.hydrate()
     const held = this.held - this.bytes(key) + entryBytes(key, text)
     if (this.room !== null && held > this.room) {
       throw new RangeError(`store: the stored values would pass ${String(this.room)} bytes`)
     }
+    this.backing?.write(key, text)
     this.values.set(key, text)
     this.held = held
   }
@@ -59,12 +78,14 @@ export class StoredValues {
   /** A copy of what is stored under `key`; null when nothing is. Throws for a key that is not a string. */
   load(key: unknown): JsonValue {
     if (typeof key !== 'string') throw new TypeError('load key must be a string')
+    this.hydrate()
     const text = this.values.get(key)
     return text === undefined ? null : (JSON.parse(text) as JsonValue)
   }
 
   /** Whether a value is stored under `key`. */
   has(key: string): boolean {
+    this.hydrate()
     return this.values.has(key)
   }
 

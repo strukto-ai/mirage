@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
+import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/runtime'
 import { Limit } from '@struktoai/mirage-core/types'
 import { DurableObject } from 'cloudflare:workers'
 import {
+  codeMode,
   ContainerRelay,
   createApp,
   D1SqlDriver,
@@ -23,6 +25,7 @@ import {
   type RelayedContainer,
   type RelayNamespace,
   DurableObjectSqlDriver,
+  inRequest,
   MountMode,
   RAMVFS,
   RedisVFS,
@@ -52,6 +55,12 @@ interface SqlRun {
   // The workspace's sessions, and on `object` its Durable Object.
   readonly id: string
 }
+
+type CellCall =
+  | { action: 'status' | 'release' | 'restart' | 'close' }
+  | { command: string }
+  | { code: string; live?: boolean }
+  | { cell_id: string; yield_time_ms?: number; terminate?: boolean }
 
 // The corpus opens as many sessions a workspace as it does on the server.
 const app = createApp({ maxWorkspaces: 32, maxSessions: 16 })
@@ -212,12 +221,83 @@ async function sqlLines(driver: SqlDriver, run: SqlRun): Promise<Response> {
 
 /**
  * A SQLite-backed Durable Object whose workspace lives in its own storage:
- * in the storage's own tables, or on `paged` in a database inside it, opened
- * for each request and closed, which flushes it, before the answer. That
- * answer's `x-stored-bytes` is what the storage takes once it is flushed.
+ * in the storage's own tables, or on `paged` in a database inside it. SQL
+ * requests reopen the workspace each time. Code Mode keeps the workspace
+ * alive across requests so an agent can collect or cancel its cells.
  */
 export class SqlObject extends DurableObject<Env> {
+  private workspace?: Workspace
+  private release: (() => void) | undefined
+  private readonly progress = new Map<string, string[]>()
+
+  /** One live workspace per object. Only its SQL state survives an object restart. */
+  private openWorkspace(): Workspace {
+    const driver = new DurableObjectSqlDriver(this.ctx.storage)
+    const monty = new MontyRuntime()
+    monty.externalLookup = {
+      blocked: () =>
+        new Promise<null>((resolve) => {
+          this.release = () => {
+            resolve(null)
+          }
+        }),
+    }
+    return new Workspace(
+      { '/s': new SqlVFS(driver) },
+      {
+        mode: MountMode.EXEC,
+        machines: [monty],
+        workspaceId: 'code',
+        store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
+        ownsStore: true,
+        daemonId: this.ctx.id.toString(),
+      },
+    )
+  }
+
+  private async cell(sessionId: string, call: CellCall): Promise<Response> {
+    const ws = (this.workspace ??= this.openWorkspace())
+    if ('action' in call) {
+      if (call.action === 'restart') this.ctx.abort('restart test object')
+      if (call.action === 'release') {
+        this.release?.()
+        this.release = undefined
+      }
+      if (call.action === 'close') {
+        await ws.closeSession(sessionId)
+        this.progress.delete(sessionId)
+      }
+      return Response.json({
+        blocked: !!this.release,
+        progress: this.progress.get(sessionId) ?? [],
+      })
+    }
+    const session = await ws.session(sessionId)
+    if ('command' in call) {
+      const result = await session.shell(call.command)
+      return Response.json({ exit: result.exitCode, stdout: decoder.decode(result.stdout) })
+    }
+    if ('code' in call && call.live) {
+      const messages: string[] = []
+      this.progress.set(sessionId, messages)
+      return Response.json(
+        await session.tools.codeExecute('monty', call.code, {
+          notify: (message) => messages.push(message),
+        }),
+      )
+    }
+    const code = codeMode(session)
+    return Response.json(
+      await ('code' in call ? code.execute({ code: call.code }) : code.wait.execute(call)),
+    )
+  }
+
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/cells/')) {
+      const call = (await request.json()) as CellCall
+      return inRequest(() => this.cell(url.searchParams.get('session') ?? 'agent', call))
+    }
     const run = (await request.json()) as SqlRun
     if (run.on !== 'paged') return sqlLines(new DurableObjectSqlDriver(this.ctx.storage), run)
     const driver = await DurableObjectPagedSqlDriver.open(this.ctx.storage)
@@ -301,6 +381,16 @@ export default {
     if (pathname === '/sftp') return sftpRead()
     if (pathname === '/machines') return Response.json(knownProviders())
     if (pathname === '/add-machine') return addRemoteMonty()
+    if (pathname.startsWith('/cells/')) {
+      const stub = env.SQL_OBJECTS.get(env.SQL_OBJECTS.idFromName(pathname))
+      try {
+        return await stub.fetch(request)
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('restart test object'))
+          return Response.json({ restarted: true })
+        throw error
+      }
+    }
     if (pathname === '/sql') {
       const run = (await request.clone().json()) as SqlRun
       if (run.on === 'd1') return sqlLines(new D1SqlDriver(env.DB), run)

@@ -21,16 +21,14 @@ export { configureLogging, type LogSink } from '@struktoai/mirage-core/utils/log
 export { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 export { SqlVFS, type SqlVFSOptions } from '@struktoai/mirage-core/vfs/sql/sql'
 export { SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
-export {
-  SqlWorkspaceStateStore,
-  type SqlWorkspaceStateStoreOptions,
-} from '@struktoai/mirage-core/workspace/store/sql'
+export type { SqlWorkspaceStateStoreOptions } from '@struktoai/mirage-core/workspace/store/sql'
 export { codeMode } from '@struktoai/mirage-core/workspace/agent/operations'
 export { CodeModeLimits } from '@struktoai/mirage-core/workspace/code_mode/config'
 export { RedisVFS, type RedisVFSOptions } from './vfs/redis/redis.ts'
 export { RedisStore, type RedisStoreOptions } from './vfs/redis/store.ts'
 export type { Connect, SocketLike } from './vfs/redis/resp.ts'
 export {
+  SqlWorkspaceStateStore,
   D1SqlDriver,
   DurableObjectSqlDriver,
   type D1DatabaseLike,

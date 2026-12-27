@@ -361,7 +361,9 @@ export async function runOnMount(
         : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
     if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
       return [null, new IOResult({ exitCode: 2 })]
-    const stored = registry.stored.get(session.sessionId) ?? new StoredValues(registry.maxEnv)
+    const stored =
+      registry.stored.get(session.sessionId) ??
+      new StoredValues(registry.maxEnv, registry.storedBacking?.(session.sessionId))
     registry.stored.set(session.sessionId, stored)
     return await mount.runCommand(
       cmdName,

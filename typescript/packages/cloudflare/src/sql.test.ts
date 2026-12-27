@@ -13,10 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { activateSyncDriver } from '@struktoai/mirage-core/machine/sync/validation'
+import { StoredValues } from '@struktoai/mirage-core/runtime/stored'
 import { describe, expect, it } from 'vitest'
 import { ObjectStorage } from '../tests/object_storage.ts'
 import {
   D1SqlDriver,
+  DurableSessions,
+  SqlWorkspaceStateStore,
   DurableObjectSqlDriver,
   type D1DatabaseLike,
   type DurableObjectStorageLike,
@@ -37,6 +40,42 @@ describe('Cloudflare SQL driver contracts', () => {
     const directDriver = new DurableObjectSqlDriver(confirmable)
     expect('sync' in directDriver).toBe(false)
     await expect(activateSyncDriver('/work', directDriver)).rejects.toThrow('sync() confirmation')
+  })
+
+  it('isolates durable values and charges restored entries before writing', async () => {
+    let storage = new ObjectStorage()
+    const table = (scope: string, workspace: string) => {
+      const driver = new DurableObjectSqlDriver(storage)
+      const sessions = new SqlWorkspaceStateStore(driver, { scope }).sessions(workspace)
+      if (!(sessions instanceof DurableSessions)) throw new Error('expected durable sessions')
+      return sessions
+    }
+    const open = (scope = 'one/', workspace = 'w') =>
+      new StoredValues(9, table(scope, workspace).backing('s'))
+    open().store('x', '🦊')
+    expect(open('two/').load('x')).toBeNull()
+    expect(open('one/', 'other').load('x')).toBeNull()
+    storage = storage.restarted()
+    const after = open()
+    expect(() => {
+      after.store('y', 0)
+    }).toThrow(RangeError)
+    expect(after.load('x')).toBe('🦊')
+    after.store('x', 0)
+    after.store('y', 1)
+    storage.writesLeft = 0
+    expect(() => {
+      after.store('y', 2)
+    }).toThrow('refused a write')
+    expect(after.load('y')).toBe(1)
+    expect(open().load('y')).toBe(1)
+    storage.writesLeft = null
+    await table('one/', 'w').replaceAll(new Map())
+    expect(open().has('x')).toBe(false)
+    open().store('x', null)
+    expect(open().has('x')).toBe(true)
+    await table('one/', 'w').clear()
+    expect(open().has('x')).toBe(false)
   })
 
   it('keeps D1SqlDriver non-exclusive and out of sync activation', async () => {

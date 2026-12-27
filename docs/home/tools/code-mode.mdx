@@ -311,9 +311,15 @@ text(load("prices").reduce((a, b) => a + b, 0))
 ```
 </CodeGroup>
 
-Values stay in the host's memory for one session, up to 2 MiB in all by
-default (`max_env`). Closing the session, restarting the host or restoring a
-snapshot clears them.
+Values belong to one session, up to 2 MiB in all by default (`max_env`).
+Closing the session or restoring a snapshot clears them. They normally
+live in memory and disappear when the host restarts.
+
+A [Cloudflare Durable Object](/typescript/cloudflare-quickstart#keep-files-and-sessions)
+with `SqlWorkspaceStateStore` on its own `DurableObjectSqlDriver` writes
+`store()` values to SQLite. Reopen the same workspace and session to
+`load()` them after an object restart. Running programs, cell IDs and
+unread output still expire with the live workspace.
 
 ## Limits
 

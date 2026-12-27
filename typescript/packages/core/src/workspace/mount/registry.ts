@@ -235,6 +235,8 @@ export class MountRegistry {
    * by session id; a session's go when it closes.
    */
   readonly stored = new Map<string, StoredValues>()
+  /** @internal Synchronous session storage on hosts that provide it. */
+  storedBacking?: (sessionId: string) => ConstructorParameters<typeof StoredValues>[1]
   /** The file changes a machine's kernel may still hold, which a program waits out before it starts there. */
   readonly changes: RecentChanges
   // Whether mounts take the workspace clock as they are placed: false while

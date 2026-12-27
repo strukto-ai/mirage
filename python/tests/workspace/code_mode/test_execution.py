@@ -235,7 +235,7 @@ async def test_reused_session_owns_only_its_cells_and_views_during_close(
     try:
         owner = await ws.session("owner")
         old = await owner.tools.code_execute(
-            "monty", "yield_control()\nprint('old')"
+            "monty", "store('key', 'old')\nyield_control()"
         )
         assert old.cell_id
         target = (
@@ -258,7 +258,7 @@ async def test_reused_session_owns_only_its_cells_and_views_during_close(
             assert (await replacement.tools.code_wait(old.cell_id)).is_error
             await replacement.vfs_md("/VFS.md")
             fresh = await replacement.tools.code_execute(
-                "monty", "print('new')", yield_time_ms=0
+                "monty", "print(load('key'))", yield_time_ms=0
             )
             assert fresh.cell_id
         finally:
@@ -267,7 +267,7 @@ async def test_reused_session_owns_only_its_cells_and_views_during_close(
         assert replacement.vfs.is_mount("/VFS.md")
         assert (
             await replacement.tools.code_wait(fresh.cell_id)
-        ).text == "Script completed\nnew\n"
+        ).text == "Script completed\nNone\n"
     finally:
         await ws.close()
 
