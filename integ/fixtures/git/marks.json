@@ -180,7 +180,8 @@
       "git rm in && git status --short && ls .git/modules",
       "echo x > in/new && git rm in; cat in/.git && git config -f .git/modules/lib/config core.worktree && git -C in status --short",
       "rm .gitmodules && git rm in && git status --short",
-      "git mv in z && git status --short && cat .gitmodules"
+      "git mv in z && git status --short && cat .gitmodules",
+      "mv in/.git store; ln -s ../store in/.git; git rm in; cat store; git --git-dir=.git/modules/lib --work-tree=. log --format=%s; git status --short"
     ]
   },
   {
@@ -275,7 +276,8 @@
       "echo 'gitdir: ../nowhere' > in/deep/.git; git rm in && git status --short",
       "echo x > in/deep/.git; git rm in; git mv in z && cat z/deep/.git",
       "printf '[submodule \"x\"]\\n\\tpath = x\\n' > in/.gitmodules; git rm in; cat in/deep/.git",
-      "git config -f in/.git/modules/deep/config --add core.worktree x && git rm in; git config -f .git/modules/lib/modules/deep/config --get-all core.worktree"
+      "git config -f in/.git/modules/deep/config --add core.worktree x && git rm in; git config -f .git/modules/lib/modules/deep/config --get-all core.worktree",
+      "echo 'gitdir: ../.git' > in/deep/.git; git rm in; ls; git config -f .git/modules/lib/modules/deep/config core.worktree; git status --short"
     ]
   },
   {

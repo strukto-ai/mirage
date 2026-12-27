@@ -17,14 +17,15 @@ import { posixPhrase } from '../../../../errors/posix.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
-import { type FileStat, FileType, type PathSpec } from '../../../../types.ts'
+import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
+import { underPath } from '../../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { Files } from '../../../../workspace/files.ts'
+import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { stageChanges } from './add.ts'
 import { gitlinks, headEntries, workChanges } from './changes.ts'
 import { type ConfigLine, configEdit, configLinesOf, physicalLines } from './config.ts'
 import { GIT_DIR, GITLINK } from './constants.ts'
-import { followGitfile } from './discover.ts'
+import { commonDir, followGitfile } from './discover.ts'
 import { embeddedLocation } from './embedded.ts'
 import {
   BadConfigHeaderError,
@@ -452,21 +453,22 @@ async function absorbInto(
       const name = names.get(path)
       if (name === undefined) throw new GitError(`could not lookup name for submodule '${path}'`)
       home = gitdir.join(`modules/${name}`)
-      checkPlace(home.join('config'))
+      checkPlace(vfs, home.join('config'))
       if (embedded && inner === null)
         throw new GitError(
           `could not open '${path}/${GIT_DIR}' for writing: ${posixPhrase('EISDIR')}`,
         )
-      if (embedded) await refuseEscapes(vfs, own, home)
+      const store = followed(vfs, own)
+      if (embedded) await refuseEscapes(vfs, store, home)
       if (gone !== null) {
-        if (embedded) gone.push(own)
+        if (embedded) gone.push(store)
         else {
           // Where a history of that name is now, if there is one.
           const here = repo.location.gitdir.join(`modules/${name}`)
           inner = { ...repo.location, gitdir: here, commondir: here, worktree: folder }
         }
       } else {
-        if (embedded) await migrate(vfs, own, home, `${above}${path}`, warned)
+        if (embedded) await migrate(vfs, store, home, `${above}${path}`, warned)
         await ensureDir(vfs, home)
         await tie(vfs, folder, home, warned)
         inner = await inside(path, warned, async () => {
@@ -529,7 +531,12 @@ async function astray(vfs: Files, gitfile: PathSpec, shown: string): Promise<boo
   return false
 }
 
-/** Whether a `.git` file leads into one of some folders. */
+/** Where a path leads, every link on the way followed. */
+function followed(vfs: Files, path: PathSpec): PathSpec {
+  return PathSpec.fromStrPath(readerOf(vfs).follow(path.virtual))
+}
+
+/** Whether a `.git` file leads to one of some folders or into it, or has its objects there. */
 async function leadsInto(
   vfs: Files,
   gitfile: PathSpec,
@@ -538,7 +545,8 @@ async function leadsInto(
   if (folders.length === 0) return false
   try {
     const found = await followGitfile(vfs, gitfile)
-    return folders.some((folder) => found.virtual.startsWith(`${folder.virtual}/`))
+    const places = [found, await commonDir(vfs, found)].map((at) => followed(vfs, at).virtual)
+    return folders.some((folder) => places.some((at) => underPath(at, folder.virtual)))
   } catch (err) {
     if (err instanceof InvalidGitFileError || err instanceof NotARepositoryError) return false
     throw err
@@ -567,7 +575,7 @@ async function inside<T>(path: string, warned: string[], work: () => Promise<T>)
  * Move a submodule's `.git` folder to its place in `.git/modules`.
  *
  * @param vfs the session's files
- * @param own the `.git` folder
+ * @param own the `.git` folder, or the one a link leads to
  * @param home its place
  * @param shown the submodule, from the repository the line is about
  * @param warned what the verb says on stderr, added to

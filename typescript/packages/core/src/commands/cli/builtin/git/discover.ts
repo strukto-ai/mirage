@@ -75,7 +75,7 @@ export async function followGitfile(
  * branches live there; only HEAD and the index are the worktree's own. An
  * ordinary checkout has no such file and is its own common directory.
  */
-async function commonDir(vfs: Files, gitdir: PathSpec): Promise<PathSpec> {
+export async function commonDir(vfs: Files, gitdir: PathSpec): Promise<PathSpec> {
   const data = await readOptional(vfs, gitdir.join(COMMON_DIR))
   if (data === null) return gitdir
   const target = decodeText(data).trim()

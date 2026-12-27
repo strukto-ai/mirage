@@ -67,13 +67,17 @@ export function guarded(repo: Repo): boolean {
  * @param relative the repository-relative place
  */
 export function checkRules(location: RepoLocation, relative: string): void {
-  if (location.vfs !== undefined && location.vfs !== null)
-    checkPlace(location.worktree.join(relative))
+  const gate = getAdmission()
+  if (gate !== null && location.vfs !== undefined && location.vfs !== null)
+    gate.check(location.worktree.join(relative).virtual)
 }
 
-/** `checkRules` for a place that need not be in a work tree. */
-export function checkPlace(path: PathSpec): void {
-  getAdmission()?.check(path.virtual)
+/**
+ * Refuse a place as the dispatcher refuses to write it, which is where the links
+ * on the way lead.
+ */
+export function checkPlace(vfs: Files, path: PathSpec): void {
+  getAdmission()?.check(readerOf(vfs).follow(path.virtual))
 }
 
 /**

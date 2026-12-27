@@ -36,7 +36,10 @@ from mirage.commands.cli.builtin.git.config import (
     physical_lines,
 )
 from mirage.commands.cli.builtin.git.constants import GIT_DIR, GITLINK
-from mirage.commands.cli.builtin.git.discover import follow_gitfile
+from mirage.commands.cli.builtin.git.discover import (
+    common_dir,
+    follow_gitfile,
+)
 from mirage.commands.cli.builtin.git.embedded import embedded_location
 from mirage.commands.cli.builtin.git.errors import (
     BadConfigHeaderError,
@@ -86,7 +89,8 @@ from mirage.errors.types import FsCondition
 from mirage.io.types import IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.workspace.files import Files
+from mirage.utils.key_prefix import under_path
+from mirage.workspace.files import Files, reader_of
 
 GITMODULES = ".gitmodules"
 SECTION = "submodule"
@@ -562,17 +566,18 @@ async def _absorb_into(
             if path not in names:
                 raise GitError(f"could not lookup name for submodule '{path}'")
             home = gitdir.join(f"modules/{names[path]}")
-            check_place(home.join("config"))
+            check_place(vfs, home.join("config"))
             if embedded and inner is None:
                 raise GitError(
                     f"could not open '{path}/{GIT_DIR}' for writing: "
                     f"{posix_phrase(FsCondition.EISDIR)}"
                 )
+            store = _followed(vfs, own)
             if embedded:
-                await refuse_escapes(vfs, own, home)
+                await refuse_escapes(vfs, store, home)
             if gone is not None:
                 if embedded:
-                    gone.append(own)
+                    gone.append(store)
                 else:
                     # Where a history of that name is now, if there is one.
                     here = location.gitdir.join(f"modules/{names[path]}")
@@ -581,7 +586,7 @@ async def _absorb_into(
                     )
             else:
                 if embedded:
-                    await _migrate(vfs, own, home, f"{above}{path}", warned)
+                    await _migrate(vfs, store, home, f"{above}{path}", warned)
                 await ensure_dir(vfs, home)
                 await tie(vfs, folder, home, warned)
                 with _inside(path, warned):
@@ -649,10 +654,21 @@ async def _astray(vfs: Files, gitfile: PathSpec, shown: str) -> bool:
     return False
 
 
+def _followed(vfs: Files, path: PathSpec) -> PathSpec:
+    """Where a path leads, every link on the way followed.
+
+    Args:
+        vfs (Files): the session's files.
+        path (PathSpec): the path.
+    """
+    return PathSpec.from_str_path(reader_of(vfs).follow(path.virtual))
+
+
 async def _leads_into(
     vfs: Files, gitfile: PathSpec, folders: Sequence[PathSpec]
 ) -> bool:
-    """Whether a ``.git`` file leads into one of some folders.
+    """Whether a ``.git`` file leads to one of some folders or into it, or
+    has its objects there.
 
     Args:
         vfs (Files): the session's files.
@@ -665,7 +681,11 @@ async def _leads_into(
         found = await follow_gitfile(vfs, gitfile)
     except (InvalidGitFileError, NotARepositoryError):
         return False
-    return any(found.virtual.startswith(f"{f.virtual}/") for f in folders)
+    return any(
+        under_path(_followed(vfs, place).virtual, folder.virtual)
+        for place in (found, await common_dir(vfs, found))
+        for folder in folders
+    )
 
 
 @contextmanager
@@ -691,7 +711,7 @@ async def _migrate(
 
     Args:
         vfs (Files): the session's files.
-        own (PathSpec): the ``.git`` folder.
+        own (PathSpec): the ``.git`` folder, or the one a link leads to.
         home (PathSpec): its place.
         shown (str): the submodule, from the repository the line is about.
         warned (list[str]): what the verb says on stderr, added to.

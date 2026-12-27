@@ -53,6 +53,7 @@ PROFILES = {
             ("inner_pointer", "/repo/z/deep/.git"),
             ("innermost", "/repo/.git/modules/lib/modules/deep/modules/er"),
             ("child_pointer", "/repo/new/in/deep/.git"),
+            ("far", "/repo/far/lib/config"),
         )
     },
 }
@@ -260,12 +261,33 @@ async def test_a_rule_refuses_before_a_history_moves(
     ("given", "session", "refused"),
     [
         # A link that only holds until the history around it has moved.
-        (RENAMED, "inner_config", "lib/modules/deep/config"),
+        (RENAMED, "inner_config", ".git/modules/lib/modules/deep/config"),
         (
             RENAMED.replace("old", "deep")
             + " && rm in/.git/modules/deep/config",
             "inner_config",
-            "lib/modules/deep/config",
+            ".git/modules/lib/modules/deep/config",
+        ),
+        # The same where only the objects are there, through a symlink, and
+        # one to that history itself.
+        (
+            RENAMED + " && mkdir far && "
+            "cp in/.git/modules/old/HEAD in/.git/modules/old/index far && "
+            "echo ../in/.git/modules/old > far/commondir && "
+            "echo 'gitdir: ../../far' > in/deep/.git",
+            "inner_config",
+            ".git/modules/lib/modules/deep/config",
+        ),
+        (
+            RENAMED + " && ln -s .git in/alias && "
+            "echo 'gitdir: ../alias/modules/old' > in/deep/.git",
+            "inner_config",
+            ".git/modules/lib/modules/deep/config",
+        ),
+        (
+            RENAMED + " && echo 'gitdir: ../.git' > in/deep/.git",
+            "inner_config",
+            ".git/modules/lib/modules/deep/config",
         ),
         # A link that leads nowhere, to a history that holds another.
         (
@@ -276,7 +298,13 @@ async def test_a_rule_refuses_before_a_history_moves(
             + RENAMED.replace("old", "deep")
             + " && echo 'gitdir: ../nowhere' > in/deep/.git",
             "innermost",
-            "lib/modules/deep/modules/er/config",
+            ".git/modules/lib/modules/deep/modules/er/config",
+        ),
+        # A symlink above the place.
+        (
+            "mkdir far && ln -s ../far .git/modules",
+            "far",
+            "far/lib/config",
         ),
     ],
 )
@@ -289,7 +317,7 @@ async def test_a_rule_on_a_place_linked_by_name_refuses_as_early(
     assert await shell("git rm -f in", session) == (
         1,
         "",
-        f"git rm: /repo/.git/modules/{refused}: Permission denied\n",
+        f"git rm: /repo/{refused}: Permission denied\n",
     )
     assert await shell.state() == before
 
@@ -299,6 +327,13 @@ async def test_a_rule_on_a_place_linked_by_name_refuses_as_early(
     ("made", "then", "session", "refused"),
     [
         (NAMED, "true", "config", ".git/modules/lib/config"),
+        (
+            NAMED,
+            "ln -s .git alias && "
+            "echo 'gitdir: ../../alias/modules/lib' > box/in/.git",
+            "config",
+            ".git/modules/lib/config",
+        ),
         (
             DEEP,
             "rm box/in/deep/.git && git config -f .git/modules/lib/config "
@@ -386,6 +421,22 @@ async def test_a_submodule_in_a_submodule_keeps_its_history():
         "ls -A; git --git-dir .git/modules/lib/modules/deep --work-tree . "
         "log --format=%s"
     ) == (0, ".git\n.gitmodules\na.txt\nd\n", "")
+
+
+@pytest.mark.asyncio
+async def test_a_history_behind_a_symlink_is_moved_itself():
+    # As git 2.50.1 does, which writes the new .git file through the link.
+    sh = Shell()
+    await sh.made(NAMED, "mv in/.git store && ln -s ../store in/.git")
+    assert await sh("git rm in; git status --short; cat store") == (
+        0,
+        "rm 'in'\nM  .gitmodules\nD  in\n?? store\n"
+        "gitdir: ../.git/modules/lib\n",
+        MIGRATED.replace("in/.git", "store"),
+    )
+    assert await sh(
+        "git --git-dir .git/modules/lib --work-tree . log --format=%s"
+    ) == (0, "s\n", "")
 
 
 @pytest.mark.asyncio

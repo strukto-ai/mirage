@@ -447,8 +447,8 @@ async function admit(
     }
     for (const [below, gitdir] of move.links.places) {
       // Both are written once the folder has moved.
-      checkPlace(landing.join(below === '' ? GIT_DIR : `${below}/${GIT_DIR}`))
-      checkPlace(gitdir.join('config'))
+      checkPlace(vfs, landing.join(below === '' ? GIT_DIR : `${below}/${GIT_DIR}`))
+      checkPlace(vfs, gitdir.join('config'))
     }
   }
   displaced(

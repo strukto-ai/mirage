@@ -571,8 +571,8 @@ async def admit(
                 )
         for below, gitdir in move.links.places:
             # Both are written once the folder has moved.
-            check_place(landing.join(posixpath.join(below, GIT_DIR)))
-            check_place(gitdir.join("config"))
+            check_place(vfs, landing.join(posixpath.join(below, GIT_DIR)))
+            check_place(vfs, gitdir.join("config"))
     displaced(
         location,
         state.entries,

@@ -79,19 +79,22 @@ def check_rules(location: RepoLocation, relative: str) -> None:
         location (RepoLocation): the discovered repository.
         relative (str): the repository-relative place.
     """
-    if location.vfs is not None:
-        check_place(location.worktree.join(relative))
+    gate = current_caller().gate
+    if gate is not None and location.vfs is not None:
+        gate.check(location.worktree.join(relative).virtual)
 
 
-def check_place(path: PathSpec) -> None:
-    """``check_rules`` for a place that need not be in a work tree.
+def check_place(vfs: Files, path: PathSpec) -> None:
+    """Refuse a place as the dispatcher refuses to write it, which is where
+    the links on the way lead.
 
     Args:
+        vfs (Files): the session's files.
         path (PathSpec): absolute virtual path of the place.
     """
     gate = current_caller().gate
     if gate is not None:
-        gate.check(path.virtual)
+        gate.check(reader_of(vfs).follow(path.virtual))
 
 
 def ruled_under(location: RepoLocation, relative: str = "") -> bool:
