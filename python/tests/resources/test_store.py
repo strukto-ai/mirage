@@ -23,7 +23,9 @@ from mirage.resources.memory import MemoryRecords, MemorySealer
 from mirage.resources.store import RecordResourceStore
 from mirage.resources.types import EntryInput, Fields, Policy, TemplateInput
 
-GITHUB = EntryInput("github", "github", {"owner": "x"}, {"token": "t1"})
+DATASET = EntryInput(
+    "hf_datasets", "hf_datasets", {"repo_id": "x"}, {"token": "t1"}
+)
 
 
 class SlowRecords(MemoryRecords):
@@ -62,22 +64,27 @@ class FailingRecords(MemoryRecords):
 @pytest.mark.asyncio
 async def test_a_put_keeps_drops_and_replaces_sealed_fields():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
-    await store.create_entry("vfs", GITHUB)
-    kept = await store.update_entry("vfs", EntryInput("github", "github", {}))
+    await store.create_entry("vfs", DATASET)
+    kept = await store.update_entry(
+        "vfs", EntryInput("hf_datasets", "hf_datasets", {})
+    )
     assert kept.sealed == ["token"]
     pointer = {"token": {"from": "aws", "ref": "r", "key": "k"}}
     moved = await store.update_entry(
-        "vfs", EntryInput("github", "github", pointer)
+        "vfs", EntryInput("hf_datasets", "hf_datasets", pointer)
     )
     assert moved.sealed == []
     await store.update_entry(
-        "vfs", EntryInput("github", "github", {}, {"token": "t2", "k": "v"})
+        "vfs",
+        EntryInput(
+            "hf_datasets", "hf_datasets", {}, {"token": "t2", "k": "v"}
+        ),
     )
     dropped = await store.update_entry(
-        "vfs", EntryInput("github", "github", {}, {"k": None})
+        "vfs", EntryInput("hf_datasets", "hf_datasets", {}, {"k": None})
     )
     assert dropped.sealed == ["token"]
-    assert (await store.reveal_entry("vfs", "github")).sealed == {
+    assert (await store.reveal_entry("vfs", "hf_datasets")).sealed == {
         "token": "t2"
     }
 
@@ -179,12 +186,14 @@ async def test_failed_delete_allows_repair_without_revealing_a_broken_app(
 @pytest.mark.asyncio
 async def test_a_deleted_entry_comes_back_without_its_secret():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
-    await store.create_entry("vfs", GITHUB)
-    await store.delete_entry("vfs", "github")
+    await store.create_entry("vfs", DATASET)
+    await store.delete_entry("vfs", "hf_datasets")
     with pytest.raises(ResourceError) as gone:
-        await store.reveal_entry("vfs", "github")
+        await store.reveal_entry("vfs", "hf_datasets")
     assert gone.value.code == "not_found"
-    again = await store.create_entry("vfs", EntryInput("github", "github", {}))
+    again = await store.create_entry(
+        "vfs", EntryInput("hf_datasets", "hf_datasets", {})
+    )
     assert again.sealed == []
 
 
@@ -192,13 +201,16 @@ async def test_a_deleted_entry_comes_back_without_its_secret():
 async def test_a_failed_record_write_keeps_the_old_secret():
     records = FailingRecords()
     store = RecordResourceStore("t", records, MemorySealer())
-    await store.create_entry("vfs", GITHUB)
+    await store.create_entry("vfs", DATASET)
     records.fail = True
     with pytest.raises(OSError):
         await store.update_entry(
-            "vfs", EntryInput("github", "github", {"token": {"from": "aws"}})
+            "vfs",
+            EntryInput(
+                "hf_datasets", "hf_datasets", {"token": {"from": "aws"}}
+            ),
         )
-    assert (await store.reveal_entry("vfs", "github")).sealed == {
+    assert (await store.reveal_entry("vfs", "hf_datasets")).sealed == {
         "token": "t1"
     }
 
@@ -206,26 +218,26 @@ async def test_a_failed_record_write_keeps_the_old_secret():
 @pytest.mark.asyncio
 async def test_an_entry_name_is_one_across_kinds():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
-    await store.create_entry("vfs", GITHUB)
+    await store.create_entry("vfs", DATASET)
     with pytest.raises(ResourceError) as taken:
-        await store.create_entry("tool", EntryInput("github", "gh", {}))
+        await store.create_entry("tool", EntryInput("hf_datasets", "gh", {}))
     assert taken.value.code == "conflict"
 
 
 @pytest.mark.asyncio
 async def test_a_create_refuses_a_taken_name_and_an_update_a_missing_one():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
-    await store.create_entry("vfs", GITHUB)
+    await store.create_entry("vfs", DATASET)
     await store.create_policy(Policy(name="guard.py", source="pass"))
     for create in (
-        store.create_entry("vfs", GITHUB),
+        store.create_entry("vfs", DATASET),
         store.create_policy(Policy(name="guard.py", source="x")),
     ):
         with pytest.raises(ResourceError) as taken:
             await create
         assert taken.value.code == "conflict"
     for update in (
-        store.update_entry("vfs", EntryInput("nope", "github", {})),
+        store.update_entry("vfs", EntryInput("nope", "hf_datasets", {})),
         store.update_policy(Policy(name="nope.py", source="x")),
     ):
         with pytest.raises(ResourceError) as missing:
@@ -237,11 +249,11 @@ async def test_a_create_refuses_a_taken_name_and_an_update_a_missing_one():
 @pytest.mark.asyncio
 async def test_an_entry_a_template_names_is_deleted_and_the_template_kept():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
-    await store.create_entry("vfs", GITHUB)
-    ref = {"token": {"from": "strukto", "ref": "github", "key": "token"}}
-    config = {"mounts": {"/gh": {"vfs": "github", "config": ref}}}
+    await store.create_entry("vfs", DATASET)
+    ref = {"token": {"from": "strukto", "ref": "hf_datasets", "key": "token"}}
+    config = {"mounts": {"/data": {"vfs": "hf_datasets", "config": ref}}}
     await store.create_template(TemplateInput(name="agent", config=config))
-    await store.delete_entry("vfs", "github")
+    await store.delete_entry("vfs", "hf_datasets")
     assert await store.list_entries("vfs") == []
     assert (await store.get_template("agent")).config == config
 
@@ -265,21 +277,21 @@ async def test_every_call_refuses_a_name_outside_the_rule(name):
 async def test_a_cancelled_put_saves_record_and_secret_together():
     records = SlowRecords()
     store = RecordResourceStore("t", records, MemorySealer())
-    put = asyncio.ensure_future(store.create_entry("vfs", GITHUB))
+    put = asyncio.ensure_future(store.create_entry("vfs", DATASET))
     await records.started.wait()
     put.cancel()
     with pytest.raises(asyncio.CancelledError):
         await put
-    saved = await store.reveal_entry("vfs", "github")
-    assert (saved.fields, saved.sealed) == ({"owner": "x"}, {"token": "t1"})
+    saved = await store.reveal_entry("vfs", "hf_datasets")
+    assert (saved.fields, saved.sealed) == ({"repo_id": "x"}, {"token": "t1"})
 
 
 @pytest.mark.asyncio
 async def test_a_cancelled_delete_removes_record_and_secret_together():
     sealer = SlowSealer()
     store = RecordResourceStore("t", MemoryRecords(), sealer)
-    await store.create_entry("vfs", GITHUB)
-    delete = asyncio.ensure_future(store.delete_entry("vfs", "github"))
+    await store.create_entry("vfs", DATASET)
+    delete = asyncio.ensure_future(store.delete_entry("vfs", "hf_datasets"))
     await sealer.started.wait()
     delete.cancel()
     with pytest.raises(asyncio.CancelledError):

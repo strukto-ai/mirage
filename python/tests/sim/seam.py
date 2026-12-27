@@ -40,12 +40,6 @@ from tests.sim.gdrive import (
     FakeGDrive,
     FakeRenderApi,
 )
-from tests.sim.github import (
-    MOCK_BLOBS,
-    MOCK_DEFAULT_BRANCH,
-    MOCK_TREE,
-    FakeGitHubApi,
-)
 from tests.sim.loop import SimClock, SimLoop
 from tests.sim.rand import exponential
 from tests.sim.slack import USERS, FakeSlack
@@ -97,18 +91,6 @@ SLACK_OPS = frozenset(
     }
 )
 
-GITHUB_OPS = frozenset(
-    {
-        "fetch_default_branch",
-        "fetch_repo_tree",
-        "fetch_head",
-        "fetch_dir_page",
-        "fetch_blob",
-        "search_code",
-        "graphql_data",
-    }
-)
-
 DROPBOX_OPS = frozenset(
     {
         "dropbox:/files/list_folder",
@@ -139,9 +121,7 @@ RAM_CLOCKED = (
     "write",
 )
 
-KNOWN_OPS = (
-    S3_OPS | GDRIVE_OPS | SLACK_OPS | GITHUB_OPS | DROPBOX_OPS | DISCORD_OPS
-)
+KNOWN_OPS = S3_OPS | GDRIVE_OPS | SLACK_OPS | DROPBOX_OPS | DISCORD_OPS
 
 
 class Leg(Enum):
@@ -322,9 +302,6 @@ def _key_of(op: str, kwargs: dict[str, Any]) -> str:
         "folder_ids",
         "guild_id",
         "channel_id",
-        "sha",
-        "ref",
-        "tree_sha",
         "url",
         "path",
         "from_path",
@@ -757,221 +734,6 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
             side_effect=conn.download_stream,
         ),
     ):
-        yield
-
-
-class _GitHubConnection:
-    def __init__(self, network: Network, fake: FakeGitHubApi) -> None:
-        self._network = network
-        self._fake = fake
-
-    async def fetch_default_branch(
-        self, account: Any, owner: str, repo: str
-    ) -> str:
-        async def perform() -> str:
-            return await self._fake.fetch_default_branch(account, owner, repo)
-
-        return await self._network.request(
-            "fetch_default_branch",
-            {"owner": owner, "repo": repo},
-            perform,
-        )
-
-    async def fetch_repo_tree(
-        self, account: Any, owner: str, repo: str, ref: str
-    ) -> tuple[dict[str, Any], bool, Any]:
-        async def perform() -> tuple[dict[str, Any], bool, Any]:
-            return await self._fake.fetch_repo_tree(account, owner, repo, ref)
-
-        return await self._network.request(
-            "fetch_repo_tree",
-            {"owner": owner, "repo": repo, "ref": ref},
-            perform,
-        )
-
-    async def fetch_head(
-        self, account: Any, owner: str, repo: str, ref: str
-    ) -> str | None:
-        async def perform() -> str | None:
-            return await self._fake.fetch_head(account, owner, repo, ref)
-
-        return await self._network.request(
-            "fetch_head",
-            {"owner": owner, "repo": repo, "ref": ref},
-            perform,
-        )
-
-    async def fetch_dir_page(
-        self, account: Any, owner: str, repo: str, tree_sha: str
-    ) -> tuple[list[Any], bool]:
-        async def perform() -> tuple[list[Any], bool]:
-            return await self._fake.fetch_dir_page(
-                account, owner, repo, tree_sha
-            )
-
-        return await self._network.request(
-            "fetch_dir_page",
-            {"owner": owner, "repo": repo, "tree_sha": tree_sha},
-            perform,
-        )
-
-    async def fetch_blob(
-        self, account: Any, owner: str, repo: str, sha: str
-    ) -> bytes:
-        async def perform() -> bytes:
-            return await self._fake.fetch_blob(account, owner, repo, sha)
-
-        return await self._network.request(
-            "fetch_blob",
-            {"owner": owner, "repo": repo, "sha": sha},
-            perform,
-        )
-
-    async def stream_blob(
-        self, account: Any, owner: str, repo: str, sha: str
-    ) -> AsyncIterator[bytes]:
-        data = await self.fetch_blob(account, owner, repo, sha)
-        yield data
-
-    async def graphql_data(
-        self, account: Any, query: str, variables: dict[str, Any]
-    ) -> dict[str, Any]:
-        async def perform() -> dict[str, Any]:
-            return await self._fake.graphql_data(account, query, variables)
-
-        return await self._network.request(
-            "graphql_data",
-            variables,
-            perform,
-        )
-
-    async def search_code(
-        self,
-        account: Any,
-        owner: str,
-        repo: str,
-        query: str,
-        path_filter: str | None = None,
-    ) -> tuple[list[Any], bool]:
-        async def perform() -> tuple[list[Any], bool]:
-            return await self._fake.search_code(
-                account, owner, repo, query, path_filter
-            )
-
-        return await self._network.request(
-            "search_code",
-            {
-                "owner": owner,
-                "repo": repo,
-                "query": query,
-                "path_filter": path_filter,
-            },
-            perform,
-        )
-
-
-@contextmanager
-def route_github(
-    network: Network,
-    tree: dict[str, Any] | FakeGitHubApi | None = None,
-    blobs: dict[str, bytes] | None = None,
-    default_branch: str = "main",
-) -> Iterator[None]:
-    """Route GitHub requests through ``network``.
-
-    Args:
-        network (Network): the gate.
-        tree (dict[str, Any] | FakeGitHubApi | None): mock tree entries,
-            or the FakeGitHubApi to serve.
-        blobs (dict[str, bytes] | None): mock blob sha-to-bytes map.
-        default_branch (str): default branch name.
-    """
-    if isinstance(tree, FakeGitHubApi):
-        fake = tree
-    else:
-        mock_tree = MOCK_TREE if tree is None else tree
-        mock_blobs = MOCK_BLOBS if blobs is None else blobs
-        mock_branch = (
-            MOCK_DEFAULT_BRANCH if default_branch is None else default_branch
-        )
-        fake = FakeGitHubApi(
-            tree=mock_tree, blobs=mock_blobs, default_branch=mock_branch
-        )
-
-    conn = _GitHubConnection(network, fake)
-    with ExitStack() as stack:
-        stack.enter_context(
-            patch(
-                "mirage.core.github.repo.fetch_default_branch",
-                new=conn.fetch_default_branch,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.tree.fetch_repo_tree",
-                new=conn.fetch_repo_tree,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.tree.fetch_head",
-                new=conn.fetch_head,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.fs.stat.fetch_head",
-                new=conn.fetch_head,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.fs.readdir.fetch_head",
-                new=conn.fetch_head,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.tree.fetch_dir_page",
-                new=conn.fetch_dir_page,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.fs.read.fetch_blob",
-                new=conn.fetch_blob,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.fs.read.stream_blob",
-                new=conn.stream_blob,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.transport.stream_blob",
-                new=conn.stream_blob,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.fs.read.graphql_data",
-                new=conn.graphql_data,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.repo.graphql_data",
-                new=conn.graphql_data,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "mirage.core.github.search.search_code",
-                new=conn.search_code,
-            )
-        )
         yield
 
 

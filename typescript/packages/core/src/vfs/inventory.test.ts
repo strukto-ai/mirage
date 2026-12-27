@@ -18,7 +18,6 @@ import { MountEntry } from '../workspace/mount/mount.ts'
 import { BoxVFS } from './box/box.ts'
 import { DropboxVFS } from './dropbox/dropbox.ts'
 import { GoogleDriveVFS } from './gdrive/gdrive.ts'
-import { GitHubVFS } from './github/github.ts'
 import { GmailVFS } from './gmail/gmail.ts'
 import { HistoryViewVFS } from './history/history.ts'
 import { LangfuseVFS } from './langfuse/langfuse.ts'
@@ -109,7 +108,6 @@ const SERVED: [string, { prototype: VFS }, string[]][] = [
       'write',
     ],
   ],
-  ['github', GitHubVFS, ['read', 'readdir', 'stat']],
   ['gmail', GmailVFS, ['read', 'readdir', 'stat']],
   ['history', HistoryViewVFS, ['read', 'readdir', 'stat']],
   ['langfuse', LangfuseVFS, ['read', 'readdir', 'stat']],

@@ -35,7 +35,6 @@ export const FlowDiagram = ({ kind }) => {
   const services = [
     ["S3", "/images/s3-logo.svg"],
     ["Gmail", "/images/gmail-logo.svg"],
-    ["GitHub", "/images/github-logo.svg"],
     ["Notion", "/images/notion-logo.svg"],
     ["Slack", "/images/slack-logo.svg"],
     ["Google Drive", "/images/gdrive-logo.svg"],
@@ -294,7 +293,6 @@ export const FlowDiagram = ({ kind }) => {
         html.dark .routing-diagram .rd-flag { color: #79c0ff; }
         html.dark .routing-diagram .rd-string { color: #a5d6ff; }
         html.dark .routing-diagram .rd-variable { color: #d2a8ff; }
-        html.dark .routing-diagram .rd-invert { filter: invert(1); }
         .routing-diagram .rd-marquee { width: 100%; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
         .routing-diagram .rd-track { display: flex; width: max-content; animation: rd-marquee 70s linear infinite; }
         @keyframes rd-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
@@ -361,7 +359,6 @@ export const FlowDiagram = ({ kind }) => {
                   title={name}
                   width={wide ? 20 : 16}
                   height={wide ? 20 : 16}
-                  className={name === "GitHub" ? "rd-invert" : undefined}
                   style={{ marginRight: wide ? 14 : 11, flex: "none" }}
                 />
               ))}

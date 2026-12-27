@@ -19,7 +19,7 @@ import type { ResolvedSource } from '../secrets/types.ts'
 import { normalizeFields } from '../utils/normalize.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import type { VFS } from './base.ts'
-import { VFSConfigError } from './errors.ts'
+import { UnknownVFSError, VFSConfigError } from './errors.ts'
 import type { RAMVFSOptions } from './ram/ram.ts'
 import * as z from 'zod'
 import { parseConfigWithSchema, refuseUnknownKeys } from './secrets.ts'
@@ -64,11 +64,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { LangfuseVFS } = await import('./langfuse/langfuse.ts')
     const { LangfuseConfig } = await import('./langfuse/config.ts')
     return new LangfuseVFS(parseConfigWithSchema(LangfuseConfig, config))
-  },
-  github: async (config) => {
-    const { GitHubVFS } = await import('./github/github.ts')
-    const { GitHubConfig } = await import('../core/github/config.ts')
-    return new GitHubVFS(parseConfigWithSchema(GitHubConfig, config))
   },
   gdrive: async (config) => {
     const { GoogleDriveVFS } = await import('./gdrive/gdrive.ts')
@@ -251,7 +246,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   machine: async () => (await import('./machine/config.ts')).MachineVFSConfig,
   wandb: async () => (await import('../core/wandb/config.ts')).WandbConfig,
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
-  github: async () => (await import('../core/github/config.ts')).GitHubConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
   onedrive: async () => (await import('../core/onedrive/client.ts')).OneDriveConfig,
   outlook: async () => (await import('../core/outlook/client.ts')).OutlookConfig,
@@ -359,7 +353,7 @@ export async function buildVfsFrom(
     const known = [...new Set([...Object.keys(builtins), ...Object.keys(custom)])].sort(
       compareCodePoints,
     )
-    throw new Error(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
+    throw new UnknownVFSError(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
   }
   return built
 }

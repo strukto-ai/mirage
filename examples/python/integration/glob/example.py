@@ -19,7 +19,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
-from mirage.vfs.github import GitHubConfig, GitHubVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 
 load_dotenv(".env.development")
@@ -35,17 +34,11 @@ gdrive_config = GoogleDriveConfig(
     client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
     refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
 )
-github_config = GitHubConfig(token=os.environ["GITHUB_TOKEN"])
-
-# GitHub fetches the repo tree on first read, so building the mount is an
-# ordinary call like every other one here.
-github_vfs = GitHubVFS(github_config, owner="strukto", repo="mirage")
 
 ws = Workspace(
     {
         "/s3/": S3VFS(s3_config),
         "/gdrive/": GoogleDriveVFS(gdrive_config),
-        "/github/": github_vfs,
     },
     mode=MountMode.READ,
 )
@@ -86,27 +79,6 @@ async def main():
     )
     lines = (await r.stdout_str()).strip().splitlines()
     print(f"grep | head -n 3: {len(lines)} lines")
-
-    print(f"Stats: {ops_summary()}")
-
-    # ── GitHub: rg with search_code optimization ──
-    print("\n=== GITHUB: RG (search_code optimization) ===\n")
-
-    r = await ws.shell("rg -l workspace /github/mirage/workspace/workspace.py")
-    files = (await r.stdout_str()).strip().splitlines()
-    print(f"rg -l workspace (single file): {len(files)} files")
-    if files:
-        print(f"  {files[0]}")
-
-    r = await ws.shell("rg -l import /github/mirage/")
-    if r.stderr:
-        print(f"rg on large dir: {r.stderr.decode().strip()}")
-    else:
-        files = (await r.stdout_str()).strip().splitlines()
-        print(f"rg -l import (large dir): {len(files)} files")
-
-    r = await ws.shell("grep -c def /github/mirage/commands/config.py")
-    print(f"grep -c def config.py: {(await r.stdout_str()).strip()}")
 
     print(f"Stats: {ops_summary()}")
 

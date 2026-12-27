@@ -19,7 +19,10 @@ describe('secretRefs', () => {
   it('counts a keyed pointer and a managed env entry as a saved entry', () => {
     const config = {
       mounts: {
-        '/gh': { vfs: 'github', config: { token: { from: 'strukto', ref: 'gh', key: 'token' } } },
+        '/bases': {
+          vfs: 'airtable',
+          config: { token: { from: 'strukto', ref: 'bases', key: 'token' } },
+        },
       },
       machines: { box: { provider: 'host', env: { from: 'strukto', ref: 'x' } } },
       env: {
@@ -27,6 +30,6 @@ describe('secretRefs', () => {
         PLAIN: { value: 'v', readonly: true },
       },
     }
-    expect(secretRefs(config)).toEqual(['gh', 'ci'])
+    expect(secretRefs(config)).toEqual(['bases', 'ci'])
   })
 })

@@ -151,11 +151,11 @@ def test_yaml_keeps_timestamps_as_text(client, tmp_path):
 
 
 def test_a_get_puts_its_fields_in_the_query_and_a_204_prints_nothing(client):
-    r = _run("/v1/vfs", "--q", "gh", "-X", "get", "--type=github", "--live")
+    r = _run("/v1/vfs", "--q", "gh", "-X", "get", "--type=slack", "--live")
     assert r.exit_code == 0
     assert client.calls[0] == {
         "method": "GET",
-        "path": "/v1/vfs?q=gh&type=github&live=true",
+        "path": "/v1/vfs?q=gh&type=slack&live=true",
         "json": None,
     }
     kept = _run("/v1/workspaces/w/logs?session=s1", "--limit=1", "-X", "GET")

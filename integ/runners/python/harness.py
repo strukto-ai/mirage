@@ -946,14 +946,11 @@ def target_lane(target: dict, services: dict) -> str:
 
     Two targets in one lane are never in flight together. A lane is the
     SERVICE only when that service is declared ``shared``, because those
-    fakes hold one world: github serves every mount the same repository
-    under one token, and trello, discord and linear re-seed themselves
-    from the fixture on connect. Every other service mints a namespace
-    per ``open_target`` -- gws a ``/_run/<id>`` path, s3 a key prefix,
-    gridfs a database, dropbox an account -- so its targets cannot see
-    each other and get a lane of their own. That distinction is the
-    whole speed of this: gws carries five core targets and s3 three, and
-    they are the slow ones.
+    fakes hold one world. Trello, Discord and Linear re-seed themselves
+    from the fixture on connect. Other services isolate each run.
+    GitHub and gws use a ``/_run/<id>`` path, s3 a key prefix, gridfs a
+    database and dropbox an account. Each of their targets can run in
+    its own lane.
 
     Args:
         target (dict): the target manifest entry.

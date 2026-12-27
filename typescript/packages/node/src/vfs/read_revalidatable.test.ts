@@ -32,12 +32,10 @@ import { recordingActive } from '@struktoai/mirage-core/observe/context'
 import { DirListing, type FileStat, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { readdir as boxReaddir } from '@struktoai/mirage-core/core/box/fs/readdir'
-import { readdir as githubReaddir } from '@struktoai/mirage-core/core/github/fs/readdir'
 import { readdir as dropboxReaddir } from '@struktoai/mirage-core/core/dropbox/fs/readdir'
 import type { DropboxVFS } from '@struktoai/mirage-core/vfs/dropbox/dropbox'
 import { readdir as gdriveReaddir } from '@struktoai/mirage-core/core/gdrive/fs/readdir'
 import type { BoxVFS } from '@struktoai/mirage-core/vfs/box/box'
-import type { GitHubVFS } from '@struktoai/mirage-core/vfs/github/github'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import type { GridFSClient } from '../core/gridfs/client.ts'
@@ -77,11 +75,6 @@ import { GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
 import type { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
-import {
-  GitHubRepo,
-  TOKEN as GITHUB_TOKEN,
-  blobSha,
-} from '../../../core/tests/fixtures/github_repo.ts'
 
 interface GridFSDoc {
   _id: { toString(): string }
@@ -392,7 +385,6 @@ type Family =
   | 'onedrive'
   | 'sharepoint'
   | 'hf_buckets'
-  | 'github'
   | 'gdrive'
   | 'dropbox'
   | 'box'
@@ -404,7 +396,6 @@ const HARNESSES: Record<string, Family> = {
   onedrive: 'onedrive',
   sharepoint: 'sharepoint',
   hf_buckets: 'hf_buckets',
-  github: 'github',
   gdrive: 'gdrive',
   dropbox: 'dropbox',
   box: 'box',
@@ -476,10 +467,8 @@ const COMMANDS: Record<Exclude<Row, 'bytes'>, (v: string) => string> = {
 
 const ALL_SHAPES: Shape[] = ['root', 'nested', 'prefixed']
 
-// What each family can run, fixed when the rows are built. github and gdrive
-// have no key_prefix.
+// What each family can run, fixed when the rows are built. gdrive has no key_prefix.
 const FAMILY_SHAPES: Partial<Record<Family, Shape[]>> = {
-  github: ['root', 'nested'],
   gdrive: ['root', 'nested'],
 }
 
@@ -576,7 +565,6 @@ function md5Hex(data: Uint8Array): string {
 
 let boxOrigin: string
 let dropboxOrigin: string
-let githubOrigin: string
 let gwsOrigin: string
 let hfOrigin: string
 let hfHubOrigin: string
@@ -716,45 +704,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(boxVfs.read(p, await handed(p)))
       },
       stat: async (p) => boxVfs.stat(p, await handed(p)),
-    }
-  }
-  if (HARNESSES[name] === 'github') {
-    // The nested key's parent is two or more lowercase letters, the spelling
-    // Octokit rewrites when the point request goes unencoded; the python twin
-    // keeps the same key.
-    const key = shape === 'nested' ? 'docs/a.txt' : 'a.txt'
-    const repo = new GitHubRepo(githubOrigin)
-    runs.push(repo.run)
-    await repo.create({ [key]: data, 'other.txt': DECOY })
-    const vfs = await buildVfs('github', {
-      token: GITHUB_TOKEN,
-      owner: repo.owner,
-      repo: repo.name,
-      ref: 'main',
-      base_url: repo.run.url,
-    })
-    const ghVfs = vfs as GitHubVFS
-    const client = ghVfs.client
-    expect(vfs.readRevalidatable).toBe(true)
-    watchWalks(vfs)
-    // The tree's rows carry each blob sha, so each direct call is handed the
-    // row its parent's listing names, as the mount hands it.
-    const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt(githubReaddir, client, p),
-    })
-    return {
-      vfs,
-      client,
-      key,
-      fetches: () => repo.count('blob'),
-      rewrite: async (next) => {
-        await repo.commit({ [key]: next })
-      },
-      readBytes: async (p) => bytesOf(ghVfs.read(p, await handed(p))),
-      readStream: async function* (p) {
-        yield* chunksOf(ghVfs.read(p, await handed(p)))
-      },
-      stat: async (p) => ghVfs.stat(p, await handed(p)),
     }
   }
   const key = KEYS[shape]
@@ -1133,7 +1082,6 @@ describe('the read-token contract', () => {
     s3 = installS3Mock(undefined, { etagSuffix: SUFFIX })
     boxOrigin = await serve('box')
     dropboxOrigin = await serve('dropbox')
-    githubOrigin = await serve('github')
     gwsOrigin = await serve('gws')
     hfOrigin = await serve('hf')
     hfHubOrigin = await serve('hf-hub')
@@ -1213,9 +1161,8 @@ describe('the read-token contract', () => {
     ])
       for (const shape of shapes) for (const row of rows) expectedA.add(`${family}-${shape}-${row}`)
     for (const n of aliases) for (const row of rows) expectedA.add(`${n}-root-${row}`)
-    for (const family of ['github', 'gdrive'])
-      for (const shape of ['root', 'nested'])
-        for (const row of ['bytes', 'stream']) expectedA.add(`${family}-${shape}-${row}`)
+    for (const shape of ['root', 'nested'])
+      for (const row of ['bytes', 'stream']) expectedA.add(`gdrive-${shape}-${row}`)
     const ids = (cs: Case[]): Set<string> => new Set(cs.map((c) => `${c.name}-${c.shape}-${c.row}`))
     expect(ids(A_CASES)).toEqual(expectedA)
     expect(ids(B_CASES)).toEqual(
@@ -1579,25 +1526,6 @@ describe('the read-token contract', () => {
       const before = await fake.fetches()
       await ws.vfs.read(virtual)
       expect((await fake.fetches()) - before).toBe(1)
-    } finally {
-      await ws.close()
-    }
-  })
-
-  it('the contract goes red on github stamping another kind', async () => {
-    // github forced to stamp an md5 of the bytes while stat reports the blob
-    // sha: both tokens exist and differ. A bytes read, because the override
-    // replaces only what `record` stamps.
-    const fake = await makeFake('github', 'root', SEED)
-    H.stampOverride = md5Hex(SEED)
-    const virtual = '/m/a.txt'
-    const ws = freshWorkspace(fake.vfs)
-    try {
-      await ws.vfs.read(virtual)
-      expect(await ws.cache.isFresh(virtual, md5Hex(SEED))).toBe(true)
-      const stat = await reconcileStat(ws, fake, virtual)
-      expect(stat.fingerprint).toBe(blobSha(SEED))
-      expect(await ws.cache.isFresh(virtual, stat.fingerprint ?? '')).toBe(false)
     } finally {
       await ws.close()
     }

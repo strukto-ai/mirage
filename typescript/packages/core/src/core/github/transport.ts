@@ -15,20 +15,12 @@
 import type { Octokit } from '@octokit/core'
 import type { RequestError } from '@octokit/request-error'
 import type { ApiResponse } from '../api/client.ts'
-import {
-  apiRequest,
-  apiStream,
-  bodyChunks,
-  loweredHeaders,
-  readBytes,
-  stallTimeout,
-  wireHeaders,
-} from '../api/client.ts'
+import { apiRequest, loweredHeaders, readBytes, stallTimeout, wireHeaders } from '../api/client.ts'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ApiError } from '../api/errors.ts'
 import { AppTokens, appMinter, type MintedToken } from '../../auth/github_app.ts'
 import type { GitHubAppAuth } from '../../auth/github_config.ts'
-import { API_BASE, API_VERSION, GRAPHQL_PATH, RAW_MEDIA_TYPE } from './constants.ts'
+import { API_BASE, API_VERSION, GRAPHQL_PATH } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { sortedJson } from '../../utils/sort.ts'
 import { rstripChars } from '../../utils/text.ts'
@@ -71,14 +63,6 @@ export interface GitHubTransport {
     repositoryId: string,
     data: Uint8Array,
   ): Promise<ApiResponse>
-  /** GET a path's raw media type as its bytes arrive. */
-  stream?(path: string): AsyncIterable<Uint8Array>
-  /**
-   * GET a download URL outside the API as its bytes arrive, with no
-   * credential and no API header. A transport without it cannot read a file
-   * through an anonymous account on github.com.
-   */
-  raw?(url: string): AsyncIterable<Uint8Array>
   /**
    * The token calls ride: the configured one, or an App installation's
    * current one, minted when there is none or it is about to expire; null
@@ -298,29 +282,6 @@ export class HttpGitHubTransport implements GitHubTransport {
     }
   }
 
-  async *stream(path: string): AsyncGenerator<Uint8Array, void> {
-    const r = await this.send('GET', path, undefined, undefined, { accept: RAW_MEDIA_TYPE })
-    const body = r.data as ReadableStream<Uint8Array> | null
-    if (body !== null) yield* bodyChunks(body)
-  }
-
-  // A bare GET, outside Octokit: its API version header would make a page's
-  // request one the browser preflights, and the download host answers only
-  // a simple request from any origin.
-  async *raw(url: string): AsyncGenerator<Uint8Array, void> {
-    yield* apiStream(url, {
-      errorOf: (response, body) =>
-        new GitHubApiError(
-          apiMessage(body, response.statusText),
-          response.status,
-          body,
-          response.url || url,
-          loweredHeaders(response.headers),
-        ),
-      ...(this.timeout === undefined ? {} : { timeout: this.timeout }),
-    })
-  }
-
   private async send(
     method: string,
     path: string,
@@ -524,87 +485,4 @@ export async function uploadAttachment(
   )
     throw new GitHubApiError('the server returned no valid asset URL', 0)
   return url
-}
-
-export interface GitHubTreeItem {
-  path: string
-  type: 'blob' | 'tree' | 'commit'
-  sha: string
-  size?: number
-}
-
-export async function fetchBlob(
-  transport: GitHubTransport,
-  owner: string,
-  repo: string,
-  sha: string,
-): Promise<Uint8Array> {
-  const data = (await transport.get(blobPath(owner, repo, sha))) as {
-    content: string
-    encoding: string
-    sha: string
-    size: number
-  }
-  if (data.encoding !== 'base64') {
-    throw new GitHubApiError(`unexpected blob encoding: ${data.encoding}`, 0)
-  }
-  const bin = atob(data.content.replace(/\n/g, ''))
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-
-/**
- * A blob's bytes as they download, in GitHub's raw media type, or whole from
- * a transport that cannot stream.
- */
-export async function* streamBlob(
-  transport: GitHubTransport,
-  owner: string,
-  repo: string,
-  sha: string,
-): AsyncGenerator<Uint8Array, void> {
-  if (transport.stream === undefined) yield await fetchBlob(transport, owner, repo, sha)
-  else yield* transport.stream(blobPath(owner, repo, sha))
-}
-
-function blobPath(owner: string, repo: string, sha: string): string {
-  return `/repos/${owner}/${repo}/git/blobs/${sha}`
-}
-
-/**
- * The download URL of `path` at `commit`, each segment of the path
- * percent-encoded. Mirrors Python's `raw_url`.
- *
- * Args:
- *   base (string): the raw host, such as `RAW_BASE`.
- *   owner (string): the repository's owner.
- *   repo (string): the repository.
- *   commit (string): the commit sha the file is read at.
- *   path (string): the file, repo-relative.
- */
-export function rawUrl(
-  base: string,
-  owner: string,
-  repo: string,
-  commit: string,
-  path: string,
-): string {
-  return `${base}/${owner}/${repo}/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`
-}
-
-/**
- * A file's bytes from its download URL as they arrive, asked with no
- * credential and no API header, as a page asks it. Mirrors Python's
- * `stream_raw`.
- *
- * Throws:
- *   Error: the transport cannot download outside the API.
- */
-export async function* streamRaw(
-  transport: GitHubTransport,
-  url: string,
-): AsyncGenerator<Uint8Array, void> {
-  if (transport.raw === undefined) throw new Error(`this GitHub transport cannot download ${url}`)
-  yield* transport.raw(url)
 }

@@ -25,7 +25,7 @@ from mirage.auth.input import vfs_input
 from mirage.secrets.summary import error_summary
 from mirage.utils.loader import load_attr
 from mirage.vfs.base import VFS
-from mirage.vfs.errors import VFSConfigError
+from mirage.vfs.errors import UnknownVFSError, VFSConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -102,9 +102,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "box": VFSEntry("mirage.vfs.box:BoxVFS", "mirage.vfs.box:BoxConfig"),
     "dropbox": VFSEntry(
         "mirage.vfs.dropbox:DropboxVFS", "mirage.vfs.dropbox:DropboxConfig"
-    ),
-    "github": VFSEntry(
-        "mirage.vfs.github:GitHubVFS", "mirage.vfs.github:GitHubConfig"
     ),
     "wandb": VFSEntry(
         "mirage.vfs.wandb:WandbVFS", "mirage.vfs.wandb:WandbConfig"
@@ -341,11 +338,9 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
     'set_index'`` two frames away in ``install_mounts``. Reverted in
     0.0.6.
 
-    A backend whose setup needs I/O hydrates lazily on first use, the
-    way ``github`` does through ``ensure_tree`` /
-    ``ensure_default_branch``, and never from ``__init__``, which cannot
-    await and so would have to block the caller's event loop. This is a
-    deliberate divergence from the TypeScript ``buildVfs``, which
+    A backend whose setup needs I/O hydrates lazily on first use. Its
+    synchronous constructor must leave the caller's event loop free.
+    This is a deliberate divergence from the TypeScript ``buildVfs``, which
     stays ``Promise<VFS>`` to load backend modules and resolve secrets.
 
     Args:
@@ -359,12 +354,14 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
         VFS: a fresh VFS instance.
 
     Raises:
-        KeyError: ``name`` is neither builtin, registered, a colon
-            reference, nor installed.
+        UnknownVFSError: a ``KeyError`` when ``name`` is neither builtin,
+            registered, a colon reference, nor installed.
     """
     entry = resolve_entry(name)
     if entry is None:
-        raise KeyError(f"unknown VFS {name!r}; known: {known_vfs_names()}")
+        raise UnknownVFSError(
+            f"unknown VFS {name!r}; known: {known_vfs_names()}"
+        )
     vfs_cls = resolve_class(entry.vfs_path)
     cfg_dict = vfs_input(name, dict(config or {}))
     config_ref = entry.config_path

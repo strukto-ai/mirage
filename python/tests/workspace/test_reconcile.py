@@ -218,7 +218,7 @@ async def test_may_serve_cached_serves_a_fingerprinted_live_only_backend():
     """A live-only backend that DOES stamp a fingerprint keeps its cache.
 
     ``supports_snapshot`` is about whether a mount can be snapshotted, not
-    about whether its stat carries a content token; box, dropbox, github,
+    about whether its stat carries a content token; box, dropbox,
     ssh stamps one without setting the flag. Reading the flag here
     threw their verified entries away.
     """
@@ -919,6 +919,19 @@ async def test_listing_gate_trusts_this_commands_own_listing_unchecked():
             await mount.index.set_dir("/m/a", [], version="v1")
             assert await rec.may_serve_listing(mount, "/m/a", "v1") is True
         assert vfs.stats == []
+
+
+@pytest.mark.asyncio
+async def test_listing_gate_skips_the_check_only_for_the_pinned_version():
+    async with _versioned(remote="v2") as (vfs, mount, rec):
+        vfs.listings_pin = "v2"
+        await _store(mount, "/m/a", "v2")
+        await _store(mount, "/m/b", "v1")
+        async with command_scope():
+            assert await rec.may_serve_listing(mount, "/m/a", "v2") is True
+            assert vfs.stats == []
+            assert await rec.may_serve_listing(mount, "/m/b", "v1") is False
+            assert vfs.stats == ["/m"]
 
 
 @pytest.mark.asyncio

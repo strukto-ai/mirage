@@ -29,7 +29,6 @@ import { madeRepo } from '../../../core/tests/fixtures/hub_repo.ts'
 import * as diskUtils from '../core/disk/utils.ts'
 import { DiskVFS } from './disk/disk.ts'
 import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
-import { GitHubRepo, TOKEN } from '../../../core/tests/fixtures/github_repo.ts'
 import { buildVfs, knownVfsNames } from './registry.ts'
 
 vi.mock('../core/disk/utils.ts', async (importOriginal) => {
@@ -63,31 +62,7 @@ interface Harness {
   checks?: number
 }
 
-let githubOrigin: string
 let hfHubOrigin: string
-
-async function githubHarness(): Promise<Harness> {
-  const repo = new GitHubRepo(githubOrigin)
-  await repo.create({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
-  const vfs = await buildVfs('github', {
-    token: TOKEN,
-    owner: repo.owner,
-    repo: repo.name,
-    ref: 'main',
-    base_url: repo.run.url,
-  })
-  const ws = new NodeWorkspace({
-    '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
-  })
-  return {
-    ws,
-    key: '/m',
-    nested: '/m/docs/sub',
-    counts: async () => [await repo.count('dir'), await repo.count('recursive')],
-    change: () => repo.commit({ 'docs/new.txt': 'n\n' }),
-    close: () => repo.run.close(),
-  }
-}
 
 async function hfDatasetsHarness(): Promise<Harness> {
   const repo = await madeRepo(hfHubOrigin, 'datasets')
@@ -175,7 +150,6 @@ async function diskHarness(): Promise<Harness> {
 // the gate's stat and the stored version are one kind of token. Each
 // declaring backend adds its row with its declaration.
 const HARNESSES: Record<string, () => Promise<Harness>> = {
-  github: githubHarness,
   hf_datasets: hfDatasetsHarness,
   disk: diskHarness,
 }
@@ -249,13 +223,12 @@ describe('listing version declarations', () => {
   it('the harness roster is pinned', () => {
     // A literal, not the derived set: the expectation must not move with the
     // spec it checks.
-    expect(Object.keys(HARNESSES).sort()).toEqual(['disk', 'github', 'hf_datasets'])
+    expect(Object.keys(HARNESSES).sort()).toEqual(['disk', 'hf_datasets'])
   })
 })
 
 describe('a declarer checks what its fill stored', () => {
   beforeAll(async () => {
-    githubOrigin = await serve('github')
     hfHubOrigin = await serve('hf-hub')
   })
 

@@ -24,9 +24,7 @@ CONNECTION_PROVIDERS = {
     "discord": ConnectionProvider(
         "token", "discord", mount=("start_time", "end_time")
     ),
-    "github": ConnectionProvider(
-        "token", "gh", mount=("owner", "repo", "ref"), tool=("repo", "branch")
-    ),
+    "github": ConnectionProvider("token", "gh", tool=("repo", "branch")),
     "graphql": ConnectionProvider(
         "token",
         endpoints=("base_url",),

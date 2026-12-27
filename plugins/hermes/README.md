@@ -2,7 +2,7 @@
 
 Runs Hermes' terminal and file tools in a [Mirage](https://github.com/strukto-ai/mirage) workspace. Every command the `terminal` tool runs, and every `read_file`, `write_file`, `patch` and `search_files`, goes to the workspace instead of your computer.
 
-A Mirage workspace mounts services as folders, such as S3, GitHub, Slack or a local directory, under one bash-compatible shell. Mirage runs `cat`, `grep`, pipes and redirects itself, and runs other programs (`python3`, `git`, `node`) on a machine you add to the workspace, such as a Docker container or an E2B sandbox.
+A Mirage workspace mounts services as folders, such as S3, Slack or a local directory, under one bash-compatible shell. Mirage runs `cat`, `grep`, pipes and redirects itself, and runs other programs (`python3`, `git`, `node`) on a machine you add to the workspace, such as a Docker container or an E2B sandbox.
 
 ## Setup
 
@@ -15,7 +15,7 @@ A Mirage workspace mounts services as folders, such as S3, GitHub, Slack or a lo
 1. Put every key the workspace needs in your Hermes profile:
 
    ```bash
-   hermes config set GITHUB_TOKEN ghp_...
+   hermes config set SLACK_BOT_TOKEN xoxb-...
    ```
 
 1. Write the workspace YAML, naming each key as `${NAME}`:
@@ -25,10 +25,10 @@ A Mirage workspace mounts services as folders, such as S3, GitHub, Slack or a lo
    mounts:
      /tmp: { vfs: ram, mode: write }
      /project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
-     /github:
-       vfs: github
+     /slack:
+       vfs: slack
        mode: read
-       config: { token: "${GITHUB_TOKEN}", owner: strukto-ai, repo: mirage }
+       config: { token: "${SLACK_BOT_TOKEN}" }
    ```
 
    Hermes keeps its background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the backend needs both `/tmp` and `processes: workspace`.

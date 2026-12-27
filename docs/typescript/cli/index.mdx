@@ -185,7 +185,7 @@ when they share a token.
 
 - After a CLI changes its service, Mirage drops the cached listings and
   search results of every mount its client may reach, so later reads see the
-  change. `gh` reaches only GitHub mounts on its API base.
+  change.
 - A mount's mode governs only writes into the mount. A read-only Slack mount
   does **not** stop `slack api chat.postMessage`; refuse service actions with a
   command [policy](/home/policy/overview). The service's own permissions still

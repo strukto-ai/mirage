@@ -12,5 +12,5 @@ without CORS needs.
 ```bash
 cd typescript && pnpm --filter @struktoai/mirage-browser build
 cd ../examples/browser && pnpm dev                   # http://localhost:5173/
-pnpm exec tsx vfs/github/main.ts                     # a Node run
+pnpm exec tsx vfs/langfuse/main.ts                   # a Node run
 ```

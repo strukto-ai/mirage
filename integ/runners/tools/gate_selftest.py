@@ -1192,28 +1192,15 @@ def selftest_target_pool() -> None:
         f"gws lanes: {scoped}",
     )
 
-    # GitHub selects and seeds its fixture inside each run's namespace.
-    # A second repository target must be able to run beside the first.
-    twinned = with_manifest(
-        lambda d: d["targets"].append(
-            {
-                **next(t for t in d["targets"] if t["id"] == "github"),
-                "id": "github-twin",
-            }
-        )
-    )
-    _, twin_pool = harness.plan_run(twinned["targets"], services)
-    twin_lanes = [
-        lane
-        for i, lane in twin_pool
-        if twinned["targets"][i]["id"].startswith("github")
+    github = [
+        lane for i, lane in pool if targets[i].get("service") == "github"
     ]
     check(
         "pool: GitHub targets have independent lanes",
-        len(twin_lanes) == 2
-        and len(set(twin_lanes)) == 2
-        and all(lane.startswith("solo:") for lane in twin_lanes),
-        f"lanes: {twin_lanes}",
+        len(github) > 1
+        and len(set(github)) == len(github)
+        and all(lane.startswith("solo:") for lane in github),
+        f"lanes: {github}",
     )
 
     bad_shared = with_manifest(
@@ -2792,19 +2779,19 @@ def selftest_shard() -> None:
         )
         check(
             f"shard ({host}): a renamed instance answers for the fake it builds",
-            "github"
+            "cli-gh"
             in shard.launched(manifest, {"gh-cli": {"sim": "github"}}, host),
-            "github missing",
+            "cli-gh missing",
         )
         check(
             f"shard ({host}): a renamed token answers for no other service",
-            "github"
+            "cli-gh"
             not in shard.launched(
                 manifest,
                 {"github": {"token": "GITHUB_EVENTS_URL"}},
                 host,
             ),
-            "github still launched",
+            "cli-gh still launched",
         )
         fake_load = [
             sum(item.seconds for item in part if shared.intersection(item.ids))

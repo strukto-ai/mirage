@@ -16,6 +16,7 @@ import { OneDriveConfig } from '@struktoai/mirage-core/core/onedrive/client'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import { VFSName } from '@struktoai/mirage-core/types'
+import { UnknownVFSError } from '@struktoai/mirage-core/vfs/errors'
 import { OneDriveVFS } from '@struktoai/mirage-core/vfs/onedrive/onedrive'
 import { parseConfigWithSchema, vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,8 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { describe, expect, it, vi } from 'vitest'
-import { Workspace } from '../workspace.ts'
+import { describe, expect, it } from 'vitest'
 import { buildVfs, CONFIG_SCHEMAS, knownVfsNames, registerVfs } from './registry.ts'
 import { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 
@@ -80,8 +80,8 @@ describe('node VFS registry', () => {
     await expect(buildVfs('ssh', { host: 'h', port: '22' })).rejects.toThrow(
       /^ssh: port: invalid_type$/,
     )
-    await expect(buildVfs('github', { token: [], owner: 'o', repo: 'r' })).rejects.toThrow(
-      /^github: token: invalid_type$/,
+    await expect(buildVfs('airtable', { token: [] })).rejects.toThrow(
+      /^airtable: token: invalid_type$/,
     )
     await expect(
       buildVfs('gridfs', { uri: 'mongodb://localhost', database: 'db', keep_revisions: 'many' }),
@@ -139,44 +139,6 @@ describe('node VFS registry', () => {
     const vfs = await buildVfs('gdrive', { access_token: 'sa-token' })
     const { client } = vfs as unknown as { client: { tokenManager: TokenManager } }
     expect(await client.tokenManager.getToken()).toBe('sa-token')
-  })
-
-  // Node's copy of GitHubVFS was the only one without a prompt, so the file
-  // prompt skipped every node GitHub mount while the browser and python
-  // described theirs.
-  it('describes a github mount in the agent file prompt', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request) => {
-        const url = input instanceof Request ? input.url : String(input)
-        const body = url.includes('/git/trees/')
-          ? { tree: [], truncated: false }
-          : { default_branch: 'main' }
-        return Promise.resolve(
-          new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }),
-        )
-      }),
-    )
-    try {
-      const vfs = await buildVfs('github', {
-        token: 't',
-        owner: 'o',
-        repo: 'r',
-        base_url: 'http://127.0.0.1:1',
-      })
-      const ws = new Workspace({ '/gh': vfs })
-      try {
-        const markdown = await ws.vfsMd()
-        expect(markdown).toContain('| `/gh` | `github`, read |')
-        expect(markdown).toContain(
-          '`grep -r` and `rg` with `-w` or `-x` ask `github` which files may match.',
-        )
-      } finally {
-        await ws.close()
-      }
-    } finally {
-      vi.unstubAllGlobals()
-    }
   })
 
   // The python wire spelling of every field reaches the VFS and the
@@ -264,8 +226,9 @@ describe('node VFS registry', () => {
   })
 
   it('throws on unknown name with helpful message', async () => {
-    await expect(buildVfs('nope', {})).rejects.toThrow(/unknown VFS/)
-    await expect(buildVfs('nope', {})).rejects.toThrow(/known: /)
+    const unknown = buildVfs('nope', {})
+    await expect(unknown).rejects.toThrow(UnknownVFSError)
+    await expect(unknown).rejects.toThrow(/unknown VFS .*known: /)
   })
 
   it('supports registering a custom factory', async () => {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type Auth, GitHubVFS, CLITool, Workspace } from '@struktoai/mirage-node'
+import { type Auth, CLITool, SlackVFS, Workspace } from '@struktoai/mirage-node'
 
 // Register two accounts offline. The demo values never leave the process.
 const reader: Auth = { type: 'token', token: 'demo-read-token' }
@@ -22,11 +22,10 @@ const app: Auth = {
   installation_id: 7890123,
   private_key: 'demo-only',
 }
-const repo = new GitHubVFS({ owner: 'org', repo: 'tools', auth: reader })
-const ws = new Workspace({ '/repo': repo })
+const ws = new Workspace({ '/slack': new SlackVFS({ auth: reader }) })
 try {
   await ws.addTools({ gh: new CLITool('gh', { auth: app }) })
-  console.log(ws.mount('/repo').prefix)
+  console.log(ws.mount('/slack').prefix)
   for (const tool of await ws.tools.list()) console.log(tool.name)
 } finally {
   await ws.close()

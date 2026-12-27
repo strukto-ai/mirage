@@ -17,10 +17,6 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[2] / "mirage"
 
-# Blocking HTTP clients. `urlopen` was the last one in the package: it
-# lived in core/github/_client.py because GitHubVFS.__init__ had to
-# fetch the repo tree and a constructor cannot await. The fetch moved to
-# the async `VFS.build` factory, so nothing needs it any more.
 # aiohttp / httpx.AsyncClient are the supported way to reach a network.
 BLOCKING = {
     "urllib.request": {"urlopen", "urlretrieve"},

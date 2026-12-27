@@ -91,11 +91,6 @@ describe('RAMIndexCacheStore', () => {
     expect((await store.listDir('/repo')).status).toBe(LookupStatus.EXPIRED)
   })
 
-  // The distinction the whole github invalidation rests on: `clear` leaves
-  // a store that reads exactly like one that was never filled, so a backend
-  // whose index *is* its listing reports an empty repository. `invalidate`
-  // keeps the rows and only expires them, so the lookup says EXPIRED and
-  // the backend knows to refetch.
   it('invalidate expires every directory without discarding it', async () => {
     const store = new RAMIndexCacheStore()
     await store.setDir('/a', [['x', mkEntry('1', 'x')]])

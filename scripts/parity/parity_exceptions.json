@@ -7,10 +7,6 @@
     "gdrive": {
       "refreshFn": "TypeScript's delegated-refresh hook for browser PKCE and secret-proxy setups, a callback no YAML block can carry. Python's seam for a caller that owns the OAuth dance is the `access_token` provider callable, which both sides have."
     },
-    "github": {
-      "owner": "Python leaves owner/repo nullable because GitHubVFS also takes them as constructor arguments and raises when neither supplied them; TypeScript has no such escape hatch, so requiring them in the schema is its honest contract. A YAML mount naming neither is refused by both, at different moments.",
-      "repo": "See owner."
-    },
     "gmail": {
       "refreshFn": "TypeScript's delegated-refresh hook for browser PKCE and secret-proxy setups, a callback no YAML block can carry. Python's seam for a caller that owns the OAuth dance is the `access_token` provider callable, which both sides have."
     },

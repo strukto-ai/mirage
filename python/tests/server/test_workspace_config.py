@@ -122,26 +122,26 @@ async def test_yaml_binds_only_the_accounts_supplied_by_each_host(tree):
     path = tree / "workspace.yaml"
     path.write_text("""\
 mounts:
-  /repo:
-    vfs: github
+  /bases:
+    vfs: airtable
     connection: work
-    config: {owner: acme, repo: tools}
+    config: {base_ids: [appExample]}
 tools:
-  gh:
-    source: {cli: gh}
+  airtable:
+    source: {cli: airtable}
     connection: work
     interfaces: {cli: true, mcp: true, code_mode: true}
 """)
     config = load_config(path)
     for token in ("first-host", "second-host"):
-        accounts = {"work": Connection("github", {"token": token})}
+        accounts = {"work": Connection("airtable", {"token": token})}
         ws = await build_workspace_from_config(config, connections=accounts)
         try:
-            mount = ws.mount("/repo").vfs.config
-            tool = ws.clis()["gh"].config
+            mount = ws.mount("/bases").vfs.config
+            tool = ws.clis()["airtable"].config
             assert mount.token.get_secret_value() == token
             assert tool.token.get_secret_value() == token
-            assert mount.repo == "tools" and tool.repo is None
+            assert mount.base_ids == ["appExample"] and tool.base_ids is None
         finally:
             await ws.close()
     with pytest.raises(ValueError, match="unknown connection"):
@@ -160,39 +160,47 @@ async def test_local_connection_is_resolved_once_for_every_consumer(
     credential = "{from: env, key: TOKEN}" if pointer else "${TOKEN}"
     path = tree / "workspace.yaml"
     path.write_text(
-        "connections:\n  work:\n    type: github\n    token: "
+        "connections:\n  work:\n    type: airtable\n    token: "
         + credential
         + """
 mounts:
-  /repo:
+  /bases:
     connection: work
-    config: {owner: acme, repo: tools}
+    config: {base_ids: [appExample]}
 tools:
-  gh:
-    source: {cli: gh}
+  airtable:
+    source: {cli: airtable}
     connection: work
 """
     )
     cfg = load_config(path)
     assert token not in repr(cfg)
     assert "connections" not in cfg.model_dump()
-    assert cfg.mounts["/repo"].vfs is None
+    assert cfg.mounts["/bases"].vfs is None
     with pytest.raises(ValueError, match="both in config and by the host"):
         await build_workspace_from_config(
-            cfg, connections={"work": Connection("github", {"token": "other"})}
+            cfg,
+            connections={"work": Connection("airtable", {"token": "other"})},
         )
     fetch.assert_not_awaited()
     ws = await build_workspace_from_config(cfg)
     try:
-        assert ws.mount("/repo").vfs.config.token.get_secret_value() == token
-        assert ws.clis()["gh"].config.token.get_secret_value() == token
-        await ws.remove_tool("gh")
+        assert ws.mount("/bases").vfs.config.token.get_secret_value() == token
+        assert ws.clis()["airtable"].config.token.get_secret_value() == token
+        await ws.remove_tool("airtable")
         await ws.add_tools(
-            {"new-gh": {"source": {"cli": "gh"}, "connection": "work"}}
+            {
+                "new-airtable": {
+                    "source": {"cli": "airtable"},
+                    "connection": "work",
+                }
+            }
         )
-        assert ws.clis()["new-gh"].config.token.get_secret_value() == token
+        assert (
+            ws.clis()["new-airtable"].config.token.get_secret_value() == token
+        )
         assert fetch.await_count == int(pointer)
-        assert cfg.mounts["/repo"].vfs is None
+        assert cfg.mounts["/bases"].vfs is None
     finally:
         await ws.close()
 

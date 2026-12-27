@@ -23,10 +23,11 @@ and `issue view` on both hosts. The Python, TypeScript and `integ/**` filters
 select the `integ-facets` job for these files. It builds the pinned reference
 and runs conformance before the regular CLI and project batteries.
 
-The `cli-linear`, `cli-trello`, `cli-trello-scoped` and `cli-hf` targets
-install account CLIs with a RAM mount at `/scratch`. The scoped Trello target
-passes `trello_scope.workspace_id` and `trello_scope.board_ids` directly to
-the CLI. The Hub CLI downloads models, datasets and Spaces, while the
+The `cli-gh`, `cli-gh-app`, `cli-linear`, `cli-trello`, `cli-trello-scoped`
+and `cli-hf` targets install account CLIs with a RAM mount at `/scratch`.
+The scoped Trello target passes `trello_scope.workspace_id` and
+`trello_scope.board_ids` directly to the CLI. The Hub CLI downloads models,
+datasets and Spaces, while the
 `hf-hub` VFS target mounts datasets at `/repo` and `/data`. The `hf` target
 tests bucket mounts.
 
@@ -54,9 +55,9 @@ conformance after.
 - `../world/`: the fake services (github, slack, box, dropbox, onedrive, gws,
   mail, gcs, ...), a package of its own that imports nothing from here
   (`world/README.md`). Each stores per run in SQLite through the engine they share
-  (`world/typescript/src/engine/`); its launcher hosts all of them in one
-  process, one pinned port each from `ci/fakes.json`, and announces one
-  `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
+  (`world/typescript/src/engine/`). Its launcher hosts the core battery's
+  fakes in one process, each on a pinned port from `ci/fakes.json`, and
+  announces one `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
   which every start names (`--fixture-root`). Some fakes carry a selftest
   (`pnpm run selftest <name> --fixture-root ../../integ/fixtures` in
   `world/typescript`). Linear issues, comments and relations also run
@@ -792,7 +793,7 @@ and service clients under `core/<service>/` use the same whole-host filters.
 The CLI workflow
 exercises `cli/connections` and `server/workers/connections` through
 `access/cases.json` on both hosts. Its `shared_connection` case binds one
-GitHub credential to a mount and the `gh` tool, checks that a stopped
+GitHub credential to two `gh` installs, checks that a stopped
 workspace protects the credential from deletion, then restarts it and checks
 token redaction.
 Formatting and stream unit tests consolidated under `commands/builtin/utils/`
@@ -837,9 +838,9 @@ not: unit tests, markdown, the python agent adapters, the browser and
 cloudflare packages and the agent adapter packages, and the python layers
 of the backends and account CLIs no runtime case mounts or runs (the python
 VFS registry imports a backend only when one is mounted). The IMAP helper
-at `core/email/imap.py` keeps its runtime coverage. The GitHub-only
-`auth/github_{app,config}.py` modules stay on the drop list with
-`core/github/`. A TypeScript backend stays in, since the core barrel
+at `core/email/imap.py` keeps its runtime coverage. The `gh` CLI's
+`auth/github_{app,config}.py` modules and `core/github/` have explicit
+exclusions. A TypeScript backend stays in, since the core barrel
 imports every VFS, and so do FUSE
 and every command, which the workspace and the command tables import.
 
@@ -928,7 +929,7 @@ suite. Run it locally with `cd integ && pnpm exec tsx hosting/run.ts` after
 building TypeScript; append `python` or `typescript` to select one host.
 
 `integ-cloudflare` runs the corpus's built-in CLI targets on the Cloudflare
-host, including git on RAM, gh and github, gws and the Google mounts, hf,
+host, including git and gh on RAM, gws and the Google mounts, hf,
 himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp
 and tvly. `cloudflare/run.ts` starts their fakes through the launcher (the mcp
 fake as a process of its own), starts the Cloudflare test worker under

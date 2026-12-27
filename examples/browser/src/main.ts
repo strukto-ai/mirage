@@ -15,7 +15,6 @@
 import {
   GCSVFS,
   GoogleDriveVFS,
-  GitHubVFS,
   LangfuseVFS,
   MountMode,
   OCIVFS,
@@ -134,27 +133,6 @@ async function demoLangfuse(ws: Workspace): Promise<void> {
 }
 
 /**
- * GitHub demo. GitHub's REST API supports CORS and uses an Authorization
- * header. The repo's tree is fetched once at VFS
- * creation and cached, so subsequent `ls`/`cat` calls hit it without round
- * trips except for blob fetches when reading file contents.
- */
-async function demoGitHub(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ GitHub (/github/) — direct browser → api.github.com ━━━', 'prompt')
-  await run(ws, 'ls /github/')
-  await run(ws, 'tree -L 1 /github/')
-  for (const name of ['README.md', 'package.json', 'pyproject.toml']) {
-    const res = await ws.shell(`head -n 8 /github/${name}`)
-    if (res.exitCode === 0 && res.stdoutText.trim() !== '') {
-      line(`$ head -n 8 /github/${name}`, 'prompt')
-      line(res.stdoutText.replace(/\s+$/, ''))
-      break
-    }
-  }
-}
-
-/**
  * Google Drive demo. The OAuth2 token endpoint and the Drive, Docs, Sheets and
  * Slides APIs are CORS-enabled, so the browser can call them directly with a
  * refresh_token grant. Note: this exposes
@@ -214,23 +192,6 @@ async function main(): Promise<void> {
     })
   }
 
-  const githubToken = __GITHUB_TOKEN__
-  const githubOwner = __GITHUB_OWNER__
-  const githubRepo = __GITHUB_REPO__
-  const githubEnabled = githubToken !== '' && githubOwner !== '' && githubRepo !== ''
-  if (githubEnabled) {
-    try {
-      mounts['/github/'] = new GitHubVFS({
-        token: githubToken,
-        owner: githubOwner,
-        repo: githubRepo,
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`github: ${msg}`, 'err')
-    }
-  }
-
   const googleClientId = __GOOGLE_CLIENT_ID__
   const googleClientSecret = __GOOGLE_CLIENT_SECRET__
   const googleRefreshToken = __GOOGLE_REFRESH_TOKEN__
@@ -253,14 +214,6 @@ async function main(): Promise<void> {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       line(`langfuse: ${msg}`, 'err')
-    }
-  }
-  if (githubEnabled && mounts['/github/'] !== undefined) {
-    try {
-      await demoGitHub(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`github: ${msg}`, 'err')
     }
   }
   if (gdriveEnabled) {

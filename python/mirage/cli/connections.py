@@ -307,12 +307,6 @@ ONE_OF: dict[str, tuple[str, ...]] = {
     "tool/mcp": ("url", "command"),
     "connection/github": ("token", "app"),
 }
-# The credentials an entry takes at most one of: asked at a terminal, where
-# an empty answer is none, and never required. A github mount with neither
-# reads a public repository.
-AT_MOST_ONE_CREDENTIAL: dict[str, tuple[str, ...]] = {
-    "vfs/github": ("token", "app"),
-}
 # A PEM key spans lines, which a prompt cannot take, so its prompt also
 # reads `@PATH`.
 FILE_PROMPTS = frozenset({"app.private_key"})
@@ -354,13 +348,11 @@ def fill(
     spec: Spec,
     interactive: bool,
     credentials: tuple[str, ...] = (),
-    optional: bool = False,
 ) -> None:
     """Read the sealed values, then the required fields still missing:
     prompted for in interactive mode, else refused, all named at once. An entry
     that takes one of several credentials and names none is asked which
-    one first; an optional one is asked only in a terminal, where an empty
-    answer is none.
+    one first.
 
     Args:
         draft (Draft): the entry.
@@ -369,31 +361,26 @@ def fill(
         interactive (bool): whether the user allows prompts.
         credentials (tuple[str, ...]): the credentials it takes one of,
             if any.
-        optional (bool): whether it may take none of them.
     """
     for key, source in draft.secrets:
         draft.fields[key] = read_secret(key, source, name, interactive)
     given = {k for k, v in draft.fields.items() if v not in (None, "")}
-    unchosen = bool(credentials) and not any(
+    ask = bool(credentials) and not any(
         credential_given(c, given) for c in credentials
     )
     missing = missing_required(spec, given)
     prompt = interactive and sys.stdin.isatty()
-    ask = unchosen and (not optional or prompt)
     if not ask and not missing:
         return
     if not prompt:
         named = [" or ".join(credentials), *missing] if ask else missing
         fail(f"missing required fields: {', '.join(named)}", exit_code=2)
     if ask:
-        choices = (*credentials, "") if optional else credentials
-        none = " (empty for none)" if optional else ""
         choice: str | None = None
-        while choice not in choices:
+        while choice not in credentials:
             choice = str(
                 typer.prompt(
-                    f"Choose {' or '.join(credentials)} for {name}{none}",
-                    default="" if optional else None,
+                    f"Choose {' or '.join(credentials)} for {name}",
                     show_default=False,
                 )
             ).strip()
@@ -402,8 +389,7 @@ def fill(
             for f in spec
             if f.get("group") == choice and f.get("required")
         ]
-        if choice:
-            missing = [*(block or [choice]), *missing]
+        missing = [*(block or [choice]), *missing]
     for key in missing:
         field = next((f for f in spec if f["name"] == key), None)
         hint = " (@PATH reads it from a file)" if key in FILE_PROMPTS else ""
@@ -604,14 +590,12 @@ def kind_app(kind: Kind) -> typer.Typer:
             spec = type_fields(client, kind, draft.type)
             prepare_fields(kind, draft, spec)
             key = f"{kind.name}/{draft.type}"
-            optional = AT_MOST_ONE_CREDENTIAL.get(key)
             fill(
                 draft,
                 draft.name,
                 spec,
                 interactive or not connection,
-                ONE_OF.get(key) or optional or (),
-                optional=optional is not None,
+                ONE_OF.get(key, ()),
             )
             r = client.request(
                 "POST",

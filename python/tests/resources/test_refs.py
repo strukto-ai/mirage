@@ -18,10 +18,14 @@ from mirage.resources.refs import secret_refs
 def test_a_keyed_pointer_and_a_managed_env_entry_name_a_saved_entry():
     config = {
         "mounts": {
-            "/gh": {
-                "vfs": "github",
+            "/bases": {
+                "vfs": "airtable",
                 "config": {
-                    "token": {"from": "strukto", "ref": "gh", "key": "token"}
+                    "token": {
+                        "from": "strukto",
+                        "ref": "bases",
+                        "key": "token",
+                    }
                 },
             }
         },
@@ -33,4 +37,4 @@ def test_a_keyed_pointer_and_a_managed_env_entry_name_a_saved_entry():
             "PLAIN": {"value": "v", "readonly": True},
         },
     }
-    assert secret_refs(config) == ["gh", "ci"]
+    assert secret_refs(config) == ["bases", "ci"]

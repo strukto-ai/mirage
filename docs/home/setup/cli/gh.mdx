@@ -15,17 +15,36 @@ import License from '/snippets/cli/license/gh.mdx'
 </div>
 
 Mirage implements a subset of the [GitHub CLI (`gh`)](https://github.com/cli/cli).
+For a stopped workspace or snapshot that used GitHub as a filesystem,
+see [Replace a GitHub mount](/home/access/cli#replace-a-github-mount).
 
-Create a token in [GitHub setup](/home/setup/github), then register it on an
-existing `ws`.
+## Credentials
 
-Fine-grained tokens need permissions matching the commands used: Issues, Pull
-requests, Actions, Contents, or Administration. `gh api` is endpoint-specific;
-consult GitHub's [fine-grained token permission table](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens).
+Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new).
+Choose the resource owner and select the repositories the agent needs.
+For `gh repo clone`, grant **Contents** read access. Other commands may
+need **Issues**, **Pull requests**, **Actions** or **Administration**.
+For `gh api`, check the endpoint in GitHub's
+[permission table](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens).
+
+Set `GITHUB_TOKEN` in the environment that starts Mirage. If the organization
+requires approval, an admin must approve the token before it can access
+private repositories.
+
+For a GitHub App installation, use a [managed connection](/home/configuration/workspace#managed-connections)
+or pass `auth` to `CLITool` as in the [Python](https://github.com/strukto-ai/mirage/blob/main/examples/python/tools/auth.py)
+and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/auth.ts)
+examples. Supply the PEM private key with real newlines or `\n` escapes.
+Mirage renews installation tokens automatically. Use `repositories` and
+`permissions` in `auth` to narrow the installation's access.
+
+## Register the CLI
 
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
+    mounts:
+      /work: {vfs: ram, mode: write}
     tools:
       gh:
         source: {cli: gh}

@@ -67,11 +67,6 @@ async def test_invalidate_dir_evicts_child_entries(store):
     assert not await store.holds_subtree("/dir")
 
 
-# The distinction the whole github invalidation rests on: `clear` leaves a
-# store that reads exactly like one that was never filled, so a backend
-# whose index *is* its listing reports an empty repository. `invalidate`
-# keeps the rows and only expires them, so the lookup says EXPIRED and the
-# backend knows to refetch.
 @pytest.mark.asyncio
 async def test_invalidate_expires_without_discarding(store):
     entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
