@@ -55,7 +55,7 @@ from mirage.policy.types import (
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
-from mirage.runtime.types import CodeMode, ScriptSource
+from mirage.runtime.types import CodeMode, CodeRuntime, ScriptSource
 from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -749,6 +749,62 @@ print(failed["isError"], failed["content"])
             await ws.unregister_mcp("fruit")
             assert "list_items" not in ws.tools.mcp
             assert (await direct["list_items"].execute({})).is_error
+        finally:
+            await ws.close()
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    ["monty", pytest.param("quickjs", marks=pytest.mark.runtime_assets)],
+)
+@pytest.mark.asyncio
+async def test_named_mcp_source_is_callable_without_direct_mcp(
+    runtime: CodeRuntime,
+) -> None:
+    js = runtime == "quickjs"
+    if (
+        js
+        and not (
+            Path(os.environ.get(QUICKJS_HOME_ENV, "")) / "qjs-wasi.wasm"
+        ).is_file()
+    ):
+        pytest.skip(f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm")
+    async with served_mcp() as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()},
+            mode=MountMode.EXEC,
+            machines=[QuickJsRuntime() if js else MontyRuntime()],
+        )
+        try:
+            await ws.add_tools(
+                {
+                    "fruit": {
+                        "source": {"mcp": mcp.url},
+                        "config": {"auth": mcp.bearer_config()["auth"]},
+                        "interfaces": {"cli": True, "mcp": False},
+                    }
+                }
+            )
+            assert not ws.tools.mcp
+            assert (
+                await ws.shell("fruit list-items")
+            ).stdout == b"apple\nbanana\n"
+            code = (
+                """
+const [hit] = (await tools.tool_search({query: 'list_items', limit: 1})).tools
+text(hit.name)
+text((await tools[hit.name]()).content[0].text)
+"""
+                if js
+                else """
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"])
+print((await tools[hit["name"]]())["content"][0]["text"])
+"""
+            )
+            result = await ws.tools.code_execute(runtime, code)
+            assert result.text == "mcp__fruit__list_items\napple\nbanana\n"
+            assert mcp.started == ["list_items", "list_items"]
         finally:
             await ws.close()
 

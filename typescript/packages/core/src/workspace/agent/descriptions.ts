@@ -399,7 +399,7 @@ ${LIFECYCLE}`
 const CODEX_PYTHON = `Run Python code in Monty to combine tool calls.
 - Each call runs in a fresh interpreter, so import asyncio and json as needed.
 - Use print(value) for output and notify(value) for progress.
-- Use yield_control() to return output early while the script keeps running.
+- Call yield_control() without await to send output while the script continues.
 - Use store(key, value) and load(key) to share JSON across calls.
 - Find tools by source name or keyword with await tool_search(query="...", limit=8).
 - Inspect the returned ["tools"] entries for Python names and input schemas.

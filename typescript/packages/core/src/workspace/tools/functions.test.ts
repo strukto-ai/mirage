@@ -640,6 +640,49 @@ print(failed["isError"], failed["content"])
     }
   }, 30_000)
 
+  for (const runtime of ['monty', 'quickjs'] as const) {
+    const js = runtime === 'quickjs'
+    it.skipIf(js && !process.env.MIRAGE_QUICKJS_HOME)(
+      `calls a named MCP source from ${runtime} without direct MCP`,
+      async () => {
+        const mcp = await servedMcp()
+        const ws = new Workspace(
+          { '/': new RAMVFS() },
+          { mode: MountMode.EXEC, machines: [js ? new QuickJsRuntime() : new MontyRuntime()] },
+        )
+        try {
+          await ws.addTools({
+            fruit: {
+              source: { mcp: mcp.url },
+              config: { auth: bearerConfig(mcp).auth },
+              interfaces: { cli: true, mcp: false },
+            },
+          })
+          expect(ws.tools.mcp.size).toBe(0)
+          expect((await ws.shell('fruit list-items')).stdoutText).toBe('apple\nbanana\n')
+          const code = js
+            ? `
+const [hit] = (await tools.tool_search({query: 'list_items', limit: 1})).tools
+text(hit.name)
+text((await tools[hit.name]()).content[0].text)
+`
+            : `
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"])
+print((await tools[hit["name"]]())["content"][0]["text"])
+`
+          const result = await ws.tools.codeExecute(runtime, code)
+          expect(result.content[0]?.text).toBe('mcp__fruit__list_items\napple\nbanana\n')
+          expect(mcp.started).toEqual(['list_items', 'list_items'])
+        } finally {
+          await ws.close()
+          await mcp.close()
+        }
+      },
+      30_000,
+    )
+  }
+
   it.skipIf(!process.env.MIRAGE_QUICKJS_HOME)(
     'discovers qualified names in QuickJS while another call waits',
     async () => {
