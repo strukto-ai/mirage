@@ -199,7 +199,10 @@ function classify(
   const colon = token.indexOf(':')
   const equals = token.indexOf('=')
   if (colon !== -1 && (equals === -1 || colon < equals)) {
-    headers[token.slice(0, colon)] = token.slice(colon + 1)
+    // ntn 0.21.9 sends its selected version before any inline copy.
+    // Keep that first value without folding two dates into one header.
+    const name = token.slice(0, colon)
+    if (name.toLowerCase() !== 'notion-version') headers[name] = token.slice(colon + 1)
     return
   }
   if (equals !== -1) {

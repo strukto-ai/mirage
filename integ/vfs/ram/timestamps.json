@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "touch_preserves_microseconds_across_the_epoch",
+      "seq": 601094,
+      "targets": [
+        "ram",
+        "redis"
+      ],
+      "command": "touch -d '1969-12-31T23:59:59.999999Z' /data/touch_before && touch -d '2024-12-31T23:59:59.999999Z' /data/touch_after && stat -c '%Y %y' /data/touch_before /data/touch_after && rm /data/touch_before /data/touch_after",
+      "expect": {
+        "exit": 0,
+        "stdout": "-1 1969-12-31 23:59:59.999999000 +0000\n1735689599 2024-12-31 23:59:59.999999000 +0000\n",
+        "stderr": ""
+      },
+      "flags": [
+        "d"
+      ],
+      "note": "RAM and Redis store the modification timestamp as text. Disk exposes milliseconds and the OPFS metadata overlay keeps whole seconds."
+    }
+  ]
+}

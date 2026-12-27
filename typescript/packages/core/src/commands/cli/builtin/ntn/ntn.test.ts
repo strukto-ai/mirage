@@ -592,6 +592,24 @@ describe('ntn verbs', () => {
     ])
   })
 
+  it('api keeps the selected version ahead of inline headers for one request', async () => {
+    const client = notion.client()
+    await notion.run.recordRequests('Notion-Version')
+    await api(client, [], ['v1/users/me', 'notion-version:2022-06-28'], context())
+    await api(
+      client,
+      [],
+      ['v1/users/me', 'Notion-Version:2025-09-03'],
+      context({ flags: { notion_version: '2022-06-28' } }),
+    )
+    await api(client, [], ['v1/users/me'], context())
+    expect(await notion.run.headers('GET', USERS_ME)).toEqual([
+      { 'notion-version': '2025-09-03' },
+      { 'notion-version': '2022-06-28' },
+      { 'notion-version': '2025-09-03' },
+    ])
+  })
+
   it('api sends no inline header when none was given', async () => {
     await notion.run.recordRequests('X-Foo')
     await api(notion.client(), [], ['v1/users/me'], context())
