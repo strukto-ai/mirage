@@ -189,6 +189,7 @@ export function insidePath(root: string, virtual: string): string {
  * process that swaps a directory for a link between this check and the op
  * is beyond it: closing that race needs every op to walk by file descriptor
  * with O_NOFOLLOW (openat2's RESOLVE_BENEATH), which node:fs cannot express.
+ * `rmR`, which would empty all a link leads to, has a way round that.
  *
  * @param root - the mount root on the host.
  * @param spec - the operand, the path any refusal names.

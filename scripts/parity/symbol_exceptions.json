@@ -457,14 +457,6 @@
     "makeDirs": "os.makedirs is Python's own; Node's recursive mkdir answers a reason it has no case for (EROFS) with the ENOENT of a stat of its own."
    }
   },
-  "core/disk/fs/rm": {
-   "python_only": {
-    "_opened": "Python's walk holds its folders open, so a swapped one leads nowhere; node:fs takes paths alone, so TypeScript asks each folder's identity again before a removal in it (unmoved)."
-   },
-   "typescript_only": {
-    "unmoved": "Python's walk holds its folders open, so a swapped one leads nowhere; node:fs takes paths alone, so TypeScript asks each folder's identity again before a removal in it (unmoved)."
-   }
-  },
   "core/disk/utils": {
    "python_only": {
     "_libc": "Python reaches the native realpath on macOS through ctypes, loading libc once; Node's fs.realpath calls the native realpath itself."

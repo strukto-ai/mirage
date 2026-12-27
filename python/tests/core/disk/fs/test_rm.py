@@ -15,6 +15,7 @@
 import asyncio
 import errno
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,28 +49,33 @@ def _names(root: Path) -> list[str]:
 
 
 def _swap(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: str, name: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    folder: str,
+    name: str,
+    call: str = "open",
 ) -> None:
     """Have another process on the host swap a folder for a link to
-    ``outside`` as the walk comes to open ``name``.
+    ``outside`` as the walk comes to ``name``.
 
     Args:
         monkeypatch (pytest.MonkeyPatch): undoes the hook after the test.
         tmp_path (Path): holds the mount, ``outside`` and what is ``moved``.
         folder (str): the folder swapped, below the mount.
-        name (str): the entry whose opening brings the swap about.
+        name (str): the entry whose turn brings the swap about.
+        call (str): the walk's call on it, just before which it comes.
     """
-    real = os.open
+    real = getattr(os, call)
     due = [tmp_path / "mount" / folder]
 
-    def opened(path, flags, mode=0o777, *, dir_fd=None):
+    def staged(path, *args, **kwargs):
         if path == name and due:
             swapped = due.pop()
             swapped.rename(tmp_path / "moved")
             swapped.symlink_to(tmp_path / "outside")
-        return real(path, flags, mode, dir_fd=dir_fd)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "open", opened)
+    monkeypatch.setattr(os, call, staged)
 
 
 # Which entries go, stay and are named: measured on debian:stable-slim
@@ -223,6 +229,27 @@ async def test_a_folder_swapped_on_the_way_to_the_operand_is_refused(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("call", "name"), [("unlink", "f"), ("rmdir", "e")])
+@pytest.mark.parametrize("folder", ["a", "a/d/e"])
+async def test_a_swap_just_before_a_removal_leads_nowhere(
+    tmp_path, monkeypatch, call, name, folder
+):
+    # The folder goes on being the one it was, and its name is a link.
+    kept = ["d", "d/e", "d/e/f"] if folder == "a" else ["f"]
+    _grow(tmp_path, ["mount/a/d/e/f", f"outside/{kept[-1]}"])
+    _swap(monkeypatch, tmp_path, folder, name, call)
+    removal = rm_r(DiskState(tmp_path / "mount"), _spec("a/d"))
+    if folder == "a":
+        await removal
+    else:
+        with pytest.raises(NotADirectoryError) as caught:
+            await removal
+        assert caught.value.filename == "/data/a/d/e"
+    assert _names(tmp_path / "moved") == []
+    assert _names(tmp_path / "outside") == kept
+
+
+@pytest.mark.asyncio
 async def test_a_mount_behind_a_link_is_held_too(tmp_path):
     _grow(tmp_path, ["real/a/d/f", "real/a/g"])
     (tmp_path / "root").symlink_to(tmp_path / "real")
@@ -232,16 +259,38 @@ async def test_a_mount_behind_a_link_is_held_too(tmp_path):
 
 @UNPRIVILEGED
 @pytest.mark.asyncio
-async def test_a_mounts_own_root_goes_by_its_path(tmp_path):
-    _grow(tmp_path, ["root/a", "root/e/f"])
-    (tmp_path / "root/e").chmod(0o555)
-    with pytest.raises(PermissionError) as caught:
-        await rm_r(DiskState(tmp_path / "root"), _spec(""))
-    (tmp_path / "root/e").chmod(0o755)
+async def test_a_mounts_own_root_goes_as_any_folder(tmp_path):
+    _grow(tmp_path, ["in/root/a", "in/root/e/f", "in/root/n/"])
+    for name, mode in (("e", 0o555), ("n", 0)):
+        (tmp_path / "in/root" / name).chmod(mode)
+    # What the root stands in need not be readable, only searchable.
+    (tmp_path / "in").chmod(0o311)
+    client = DiskState(tmp_path / "in/root")
+    try:
+        with pytest.raises(PermissionError) as caught:
+            await rm_r(client, _spec(""))
+        (tmp_path / "in/root/e").chmod(0o755)
+        kept = _names(tmp_path / "in/root")
+        await rm_r(client, _spec(""))
+    finally:
+        (tmp_path / "in").chmod(0o755)
     assert caught.value.filename == "/data/e/f"
-    assert _names(tmp_path) == ["root", "root/e", "root/e/f"]
-    await rm_r(DiskState(tmp_path / "root"), _spec(""))
-    assert _names(tmp_path) == []
+    assert kept == ["e", "e/f"]
+    assert _names(tmp_path) == ["in"]
+
+
+@UNPRIVILEGED
+@pytest.mark.asyncio
+async def test_windows_goes_by_the_path(tmp_path, monkeypatch):
+    _grow(tmp_path, ["d/a", "d/e/f"])
+    (tmp_path / "d/e").chmod(0o555)
+    monkeypatch.setattr(sys, "platform", "win32")
+    with pytest.raises(PermissionError) as caught:
+        await rm_r(DiskState(tmp_path), _spec("d"))
+    monkeypatch.undo()
+    (tmp_path / "d/e").chmod(0o755)
+    assert caught.value.filename == "/data/d/e/f"
+    assert _names(tmp_path) == ["d", "d/e", "d/e/f"]
 
 
 @pytest.mark.asyncio

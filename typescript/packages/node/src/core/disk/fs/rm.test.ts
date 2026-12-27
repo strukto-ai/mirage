@@ -13,9 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type * as FsPromises from 'node:fs/promises'
-import { access, chmod, lstat, mkdir, readdir, rmdir, stat, writeFile } from 'node:fs/promises'
-import { readdirSync, renameSync, symlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { existsSync, readdirSync, renameSync, symlinkSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
@@ -32,6 +42,7 @@ beforeEach(() => {
   ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-rmR-'))
 })
 afterEach(() => {
+  vi.resetAllMocks()
   cleanup()
 })
 
@@ -44,22 +55,8 @@ async function grow(names: readonly string[]): Promise<void> {
   }
 }
 
-function names(): string[] {
-  return (readdirSync(root, { recursive: true }) as string[]).sort()
-}
-
-/** A promise and the call that settles it. */
-function gate(): [Promise<void>, () => void] {
-  let open = (): void => undefined
-  const opened = new Promise<void>((resolve) => {
-    open = resolve
-  })
-  return [
-    opened,
-    () => {
-      open()
-    },
-  ]
+function names(folder = ''): string[] {
+  return (readdirSync(join(root, folder), { recursive: true }) as string[]).sort()
 }
 
 /** Has another process on the host swap a mount's folder for a link to `outside`, once. */
@@ -93,94 +90,105 @@ describe('core/disk/fs/rm.rmR', () => {
     expect(names()).toEqual([])
   })
 
-  it('removes a link in the place of a listed folder as a link', async () => {
-    await grow(['mount/d/a', 'mount/d/e/f', 'outside/f'])
-    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
-    vi.mocked(readdir).mockImplementationOnce(async (host, options) => {
-      const entries = await real.readdir(host, options)
-      swap('d/e')
-      return entries
-    })
-    await rmR(new DiskState(join(root, 'mount')), spec('/d'))
-    expect(names()).toEqual(['mount', 'moved', 'moved/f', 'outside', 'outside/f'])
-  })
-
-  // Where the swap comes, by the call it comes just before or after. A link's
-  // target holds what the folder did, and one file more.
-  it.each([
-    { when: 'before', call: 'lstat', at: 'a/d', swapped: 'a', named: '/a/d' },
-    { when: 'after', call: 'lstat', at: 'a/d', swapped: 'a', named: '/a/d' },
-    { when: 'after', call: 'readdir', at: 'a/d', swapped: 'a', named: '/a/d' },
-    { when: 'before', call: 'readdir', at: 'a/d/e', swapped: 'a/d/e', named: '/a/d/e' },
-    { when: 'after', call: 'readdir', at: 'a/d/e', swapped: 'a/d/e', named: '/a/d/e' },
-    { when: 'after', call: 'readdir', at: 'a/d/e', swapped: 'a', named: '/a/d/e' },
+  // Another process on the host swaps a folder for a link to one that holds the
+  // same, just before or after a call of the walk's: by its time a folder is
+  // reached and goes on being the one it was, or its name is a link. macOS
+  // before 15.4 has no such reach.
+  it.runIf(process.platform === 'linux' || existsSync('/.nofollow/')).each([
+    {
+      when: 'before',
+      call: 'look',
+      at: 'a',
+      swapped: 'a',
+      named: '/a/d',
+      moved: ['d', 'd/e', 'd/e/f'],
+    },
+    { when: 'after', call: 'look', at: 'a', swapped: 'a', named: null, moved: [] },
+    { when: 'after', call: 'look', at: 'd', swapped: 'a', named: null, moved: [] },
+    { when: 'before', call: 'look', at: 'e', swapped: 'a/d/e', named: null, moved: ['f'] },
+    { when: 'after', call: 'look', at: 'e', swapped: 'a/d/e', named: '/a/d/e', moved: [] },
+    { when: 'before', call: 'unlink', at: 'f', swapped: 'a/d/e', named: '/a/d/e', moved: [] },
+    { when: 'before', call: 'unlink', at: 'f', swapped: 'a', named: null, moved: [] },
+    { when: 'before', call: 'rmdir', at: 'e', swapped: 'a/d/e', named: '/a/d/e', moved: [] },
+    { when: 'before', call: 'rmdir', at: 'e', swapped: 'a', named: null, moved: [] },
   ])('$swapped swapped $when the $call of $at leads nowhere', async (row) => {
-    const { when, call, at, swapped, named } = row
-    const below = swapped === 'a' ? 'd/e' : ''
-    const kept = [join('outside', below, 'f'), join('outside', below, 'x')]
-    await grow(['mount/a/d/e/f', ...kept])
+    const kept = row.swapped === 'a' ? ['d', 'd/e', 'd/e/f'] : ['f']
+    await grow(['mount/a/d/e/f', join('outside', kept.at(-1) ?? '')])
     const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
-    const hooked = <T>(host: unknown, run: () => Promise<T>): Promise<T> => {
-      if (String(host) !== join(root, 'mount', at)) return run()
-      if (when === 'before') swap(swapped)
-      return run().finally(() => {
-        if (when === 'after') swap(swapped)
-      })
+    const staged = async <T>(host: unknown, run: () => Promise<T>): Promise<T> => {
+      // The walk alone names an entry by its bytes, not the path check.
+      const due = Buffer.isBuffer(host) && basename(String(host)) === row.at
+      if (due && row.when === 'before') swap(row.swapped)
+      const answer = await run()
+      if (due && row.when === 'after') swap(row.swapped)
+      return answer
     }
-    if (call === 'readdir') {
-      vi.mocked(readdir).mockImplementation((host, options) =>
-        hooked(host, () => real.readdir(host, options)),
-      )
+    if (row.call === 'unlink') {
+      vi.mocked(unlink).mockImplementation((host) => staged(host, () => real.unlink(host)))
+    } else if (row.call === 'rmdir') {
+      vi.mocked(rmdir).mockImplementation((host) => staged(host, () => real.rmdir(host)))
     } else {
+      vi.mocked(open).mockImplementation((host, flags) =>
+        staged(host, () => real.open(host, flags)),
+      )
       vi.mocked(lstat).mockImplementation((host, options) =>
-        // The path check's own looks ask for no bigints.
-        options?.bigint === true
-          ? hooked(host, () => real.lstat(host, options))
-          : real.lstat(host, options),
+        staged(host, () => real.lstat(host, options)),
       )
     }
-    try {
-      const refused = rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
-      await expect(refused).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: named })
-    } finally {
-      vi.mocked(readdir).mockReset()
-      vi.mocked(lstat).mockReset()
-    }
-    expect(names()).toEqual(expect.arrayContaining([...kept, 'moved']))
+    const removal = rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
+    if (row.named === null) await removal
+    else await expect(removal).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: row.named })
+    expect(names('moved')).toEqual(row.moved)
+    expect(names('outside')).toEqual(kept)
   })
 
-  it('never takes a folder for its own on an answer older than its look', async () => {
-    await grow(['mount/d/f', 'mount/d/e/g', 'outside/e/g'])
+  it('names a folder that was away when listed and is back to stay', async () => {
+    await grow(['d/e/f'])
     const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
-    const [asked, answer] = gate()
-    const [looked, look] = gate()
-    // f asks whether d is still d, and is told so only after the swap, once
-    // e has been looked at through the link.
-    vi.mocked(stat).mockImplementation(async (host, options) => {
-      const info = await real.stat(host, options)
-      if (String(host) === join(root, 'mount/d') && options?.bigint === true) {
-        answer()
-        await looked
-        await new Promise(setImmediate)
-      }
-      return info
-    })
-    vi.mocked(lstat).mockImplementation(async (host, options) => {
-      if (String(host) !== join(root, 'mount/d/e')) return real.lstat(host, options)
-      await asked
-      swap('d')
-      const info = await real.lstat(host, options)
-      look()
-      return info
-    })
+    const away = Object.assign(new Error('away'), { code: 'ENOENT' })
+    vi.mocked(readdir)
+      .mockImplementationOnce((host, options) => real.readdir(host, options))
+      .mockRejectedValueOnce(away)
+    const refused = { code: 'ENOTEMPTY', virtualPath: '/d/e' }
+    await expect(rmR(client, spec('/d'))).rejects.toMatchObject(refused)
+    expect(names()).toEqual(['d', 'd/e', 'd/e/f'])
+  })
+
+  // macOS has no such names.
+  it.runIf(process.platform === 'linux')('removes names that are not UTF-8', async () => {
+    await grow(['d/a'])
+    const raw = Buffer.concat([Buffer.from(join(root, 'd/')), Buffer.from([0x62, 0xff])])
+    await mkdir(raw)
+    await writeFile(Buffer.concat([raw, Buffer.from([0x2f, 0xfe])]), '')
+    await rmR(client, spec('/d'))
+    expect(names()).toEqual([])
+  })
+
+  it('removes below a mount root that is a link', async () => {
+    await grow(['real/a/d/f', 'real/a/g'])
+    symlinkSync(join(root, 'real'), join(root, 'mount'))
+    await rmR(new DiskState(join(root, 'mount')), spec('/a/d'))
+    expect(names('real')).toEqual(['a', 'a/g'])
+  })
+
+  it('goes by the names where no path of its own leads to a folder', async () => {
+    // An older macOS, a volume without ids, or a system without /proc.
+    await grow(['d/a', 'd/e/f', 'd/n/', 'x'])
+    vi.mocked(access).mockRejectedValue(Object.assign(new Error('none'), { code: 'ENOENT' }))
+    await rmR(client, spec('/d'))
+    expect(names()).toEqual(['x'])
+  })
+
+  it('goes by the names on Windows', async () => {
+    await grow(['d/a', 'd/e/f', 'd/n/', 'x'])
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32' })
     try {
-      const refused = rmR(new DiskState(join(root, 'mount')), spec('/d'))
-      await expect(refused).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: '/d' })
+      await rmR(client, spec('/d'))
     } finally {
-      vi.mocked(stat).mockReset()
-      vi.mocked(lstat).mockReset()
+      Object.defineProperty(process, 'platform', { value: platform })
     }
-    expect(names()).toContain('outside/e/g')
+    expect(names()).toEqual(['x'])
   })
 })
 
@@ -277,11 +285,18 @@ describe.skipIf(process.getuid?.() === 0)('core/disk/fs/rm.rmR past a refusal', 
       await real.rmdir(host)
       await real.rmdir(host)
     })
-    try {
-      expect(await removed({ 'd/n': 0 }, '/d')).toEqual({ error: null, stays: [] })
-    } finally {
-      vi.mocked(rmdir).mockReset()
-    }
+    expect(await removed({ 'd/n': 0 }, '/d')).toEqual({ error: null, stays: [] })
+  })
+
+  it("removes a mount's own root as any folder", async () => {
+    // What the root stands in need not be readable, only searchable.
+    await grow(['in/root/a', 'in/root/e/f', 'in/root/n/'])
+    client = new DiskState(join(root, 'in/root'))
+    const modes = { 'in/root/e': 0o555, 'in/root/n': 0, in: 0o311 }
+    const { error, stays } = await removed(modes, '/')
+    expect(error?.virtualPath).toBe('/e/f')
+    expect(stays).toEqual(['in', 'in/root', 'in/root/e', 'in/root/e/f'])
+    expect(await removed({ in: 0o311 }, '/')).toEqual({ error: null, stays: ['in'] })
   })
 
   it('answers a refusal once its last removal has ended', async () => {

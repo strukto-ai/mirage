@@ -13,42 +13,66 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiskState } from '../client.ts'
-import type { BigIntStats } from 'node:fs'
-import { lstat, readdir, rm, rmdir, stat, unlink } from 'node:fs/promises'
-import { dirname, sep } from 'node:path'
+import { constants, type Dirent } from 'node:fs'
+import { access, lstat, open, readdir, rm, rmdir, unlink, type FileHandle } from 'node:fs/promises'
+import { basename, dirname, relative, resolve, sep } from 'node:path'
 
 import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
+import { enotdir } from '@struktoai/mirage-core/errors/fs'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import { diskWalkError } from '../errors.ts'
-import { insidePath, resolveInside } from '../utils.ts'
+import { diskError, diskWalkError } from '../errors.ts'
+import { resolveInside } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.disk.fs.rm')
 
 /**
- * Refuses once a folder's path no longer names the folder it did: one another
- * process swapped for a link since leads elsewhere. Asked before each removal
- * in the folder, so a swap can lead astray only those already past it, not
- * all that are left. Python's walk holds its folders open and has no such
- * window; node:fs takes paths alone.
+ * Run `use` on a folder below another, with a path that is the folder itself:
+ * a link another process then puts in the place of its name, or of one above
+ * it, leads nothing in it elsewhere. Each name on the way is entered from the
+ * last and never through a link. node:fs takes paths alone, but Linux has such
+ * a path for a folder held open, and macOS for a folder's ids; macOS looks
+ * those up by name, so a prefix (since 15.4) has it refuse a link that comes in
+ * between. Windows, and a system or volume without them, go by the name.
+ * Mirrors Python's `_opened`.
  *
- * @param folder - the folder's path.
- * @param was - what the path named when the walk came to it.
- * @param named - the path a refusal names.
+ * @param top - the path that reaches the folder it starts from.
+ * @param names - the names on the way, none for `top` itself.
  */
-async function unmoved(
-  folder: string | Buffer,
-  was: BigIntStats | null,
-  named: string | Buffer = folder,
-): Promise<void> {
-  const now = await stat(folder, { bigint: true })
-  if (now.dev === was?.dev && now.ino === was.ino) return
-  throw Object.assign(new Error(`${String(folder)} moved during the removal`), {
-    code: 'ENOTDIR',
-    path: String(named),
-  })
+async function opened<T>(
+  top: Buffer,
+  names: readonly Buffer[],
+  use: (folder: Buffer) => Promise<T>,
+): Promise<T> {
+  const [name, ...below] = names
+  if (name === undefined) return use(top)
+  const at = Buffer.concat([top, Buffer.from(sep), name])
+  let reached = at
+  let handle: FileHandle | null = null
+  try {
+    let own = ''
+    if (process.platform === 'linux') {
+      handle = await open(at, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+      own = `/proc/self/fd/${String(handle.fd)}`
+    } else {
+      const info = await lstat(at, { bigint: true })
+      if (!info.isDirectory()) throw enotdir(String(at))
+      own = `/.nofollow/.vol/${String(info.dev)}/${String(info.ino)}`
+    }
+    if (process.platform !== 'win32') {
+      try {
+        await access(own)
+        reached = Buffer.from(own)
+      } catch (err) {
+        logger.debug?.(`rm: ${String(at)} goes by its name: ${String(err)}`)
+      }
+    }
+    return await opened(reached, below, use)
+  } finally {
+    await handle?.close()
+  }
 }
 
 /**
@@ -61,73 +85,77 @@ async function unmoved(
  * one of them can take a file written after the answer. Mirrors Python's
  * `_remove_tree`.
  *
- * @param host - the entry.
- * @param listed - whether it was listed as a directory. That may be old by
- *   the entry's turn, so it is asked again before the entry is entered.
- * @param reached - refuses once the entry's folder is another (`unmoved`),
- *   asked anew to vouch for what was just looked up in it.
+ * @param folder - the path that reaches the folder it is in (`opened`).
+ * @param host - the entry's own path, which its error names.
+ * @param width - how many folders to empty side by side when it was listed as
+ *   one, else 0. Each is held open with those above it, so the folders in one
+ *   share its width.
  */
 async function removeTree(
-  host: Buffer,
-  listed: boolean,
-  reached: (anew: boolean) => Promise<void>,
-): Promise<unknown> {
+  folder: Buffer,
+  name: Buffer,
+  host: string,
+  width: number,
+): Promise<Error | null> {
+  const at = Buffer.concat([folder, Buffer.from(sep), name])
+  let isDirectory = width > 0
   let unlisted: unknown = null
   try {
-    const info = listed ? await lstat(host, { bigint: true }) : null
-    await reached(listed)
-    if (info?.isDirectory() === true) {
-      const entries = await readdir(host, { withFileTypes: true, encoding: 'buffer' }).catch(
-        (err: unknown) => {
-          unlisted = err
-          return []
-        },
-      )
-      const below = Buffer.concat([host, Buffer.from(sep)])
-      // One answer serves every removal waiting for it: each starts as it comes.
-      let asked: Promise<void> | null = null
-      const inside = (anew: boolean): Promise<void> => {
-        if (asked !== null && !anew) return asked
-        const asking = unmoved(host, info).finally(() => {
-          if (asked === asking) asked = null
+    if (isDirectory) {
+      try {
+        const first = await opened(folder, [name], async (own) => {
+          // A character for each byte of a name, which may be no UTF-8: Bun
+          // tells no types with names as buffers.
+          const entries = await readdir(own, { withFileTypes: true, encoding: 'latin1' })
+          const folders = entries.filter((entry) => entry.isDirectory())
+          const share = Math.max(1, Math.floor(width / folders.length))
+          const remove = (entry: Dirent): Promise<Error | null> => {
+            const bytes = Buffer.from(entry.name, 'latin1')
+            const below = `${host}${sep}${String(bytes)}`
+            return removeTree(own, bytes, below, entry.isDirectory() ? share : 0)
+          }
+          const others = entries.filter((entry) => !entry.isDirectory())
+          const stays = await boundedMap(others, remove, 16)
+          stays.push(...(await boundedMap(folders, remove, width)))
+          return stays.find((err) => err !== null) ?? null
         })
-        asked = asking
-        return asking
+        if (first !== null) return first
+      } catch (err) {
+        const { code } = err as NodeJS.ErrnoException
+        isDirectory = code !== 'ENOTDIR' && code !== 'ELOOP'
+        if (isDirectory && code !== 'ENOENT') unlisted = err
       }
-      const stays = await boundedMap(
-        entries,
-        (entry) => removeTree(Buffer.concat([below, entry.name]), entry.isDirectory(), inside),
-        16,
-      )
-      const first = stays.find((err) => err !== null)
-      if (first !== undefined) return first
-      await reached(false)
-      await rmdir(host)
-    } else if (process.platform === 'win32') {
-      // Windows unlinks no read-only file, and Node's own rm makes it writable.
-      await rm(host, { force: true })
-    } else {
-      await unlink(host)
     }
+    if (isDirectory) await rmdir(at)
+    // Windows unlinks no read-only file, and Node's own rm makes it writable.
+    else if (process.platform === 'win32') await rm(at, { force: true })
+    else await unlink(at)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unlisted ?? err
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return Object.assign((unlisted ?? err) as Error, { path: host })
+    }
   }
   return null
 }
 
 export async function rmR(client: DiskState, path: PathSpec): Promise<void> {
-  const full = insidePath(client.root, path.mountPath)
-  const folder = dirname(full)
-  // Looked at before the path is proved, never after, so it is of what the
-  // proof then finds no link on the way to (`folderInside`).
-  const was = await stat(folder, { bigint: true }).catch((err: unknown) => {
-    logger.debug?.(`rm: no stat for ${folder}: ${String(err)}`)
-    return null
-  })
-  await resolveInside(client.root, path)
+  const full = await resolveInside(client.root, path)
+  const root = resolve(client.root)
+  // From the root down, which may itself be a link, or for a mount's own root
+  // from the folder it stands in.
+  const top = full === root ? dirname(root) : root
+  const above = relative(top, dirname(full)).split(sep)
+  const names = above.filter((name) => name !== '').map((name) => Buffer.from(name))
   const timer = startOp()
   try {
-    const stays = await removeTree(Buffer.from(full), true, () => unmoved(folder, was, full))
+    const stays = await opened(Buffer.from(top), names, (folder) =>
+      removeTree(folder, Buffer.from(basename(full)), full, 16),
+    ).catch((err: unknown) => {
+      // On the way there: a folder gone took the operand with it, and any
+      // other refusal is the operand's.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw diskError(err, path)
+    })
     if (stays !== null) throw diskWalkError(stays, full, path)
   } finally {
     // Also when an entry stayed: the rest of the tree has gone, as on the

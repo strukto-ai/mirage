@@ -94,6 +94,7 @@ const LINES = `
     const lines = [
       'seq 1 5 | sort -r | head -n 2',
       'echo hi > /disk/a; cat /disk/a; ls /disk',
+      'mkdir -p /disk/d/é; echo x > /disk/d/é/f; rm -r /disk/d; ls /disk',
       'echo a > /a; echo b > /b; diff /a /b',
       ...names.flatMap((name) => ['curl -s ' + at(name), 'wget -qO- ' + at(name), 'ask ' + name]),
     ]

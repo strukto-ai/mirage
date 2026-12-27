@@ -16,8 +16,9 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from mirage.concurrency.limiter import run_blocking
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def _opened(top: int, path: str) -> Iterator[int]:
+def _opened(top: int, names: Sequence[str]) -> Iterator[int]:
     """Hold open a directory below an open one.
 
     Each directory on the way is opened from the last and never through a
@@ -40,12 +41,13 @@ def _opened(top: int, path: str) -> Iterator[int]:
 
     Args:
         top (int): the open directory.
-        path (str): the directory's path from it, ``.`` for itself.
+        names (Sequence[str]): the names on the way, none for ``top``
+            itself.
     """
     enter = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     folder = os.dup(top)
     try:
-        for name in path.split(os.sep):
+        for name in names:
             below = os.open(name, enter, dir_fd=folder)
             os.close(folder)
             folder = below
@@ -68,7 +70,7 @@ def _remove_tree(host: str, folder: int | None = None) -> None:
         host (str): the host directory.
         folder (int | None): the directory it stands in, held open, so
             nothing here is reached by a path another process can turn
-            elsewhere; None goes by ``host`` alone.
+            elsewhere; None, where no directory opens, goes by ``host``.
     """
     first: list[OSError] = []
     base, name = os.path.split(host)
@@ -85,8 +87,8 @@ def _remove_tree(host: str, folder: int | None = None) -> None:
                 os.path.islink,
             ):
                 remove = os.unlink if call is os.path.islink else os.rmdir
-                above, entry = os.path.split(path)
-                with _opened(folder, above or ".") as at:
+                *above, entry = path.split(os.sep)
+                with _opened(folder, above) as at:
                     remove(entry, dir_fd=at)
                 return
         except FileNotFoundError:
@@ -111,7 +113,7 @@ def _remove_tree(host: str, folder: int | None = None) -> None:
 
 async def rm_r(client: DiskState, path_spec: PathSpec) -> None:
     p = await resolve_inside(client.root, path_spec)
-    root = os.path.abspath(client.root)
+    root = Path(os.path.abspath(client.root))
     timer = start_op()
 
     def remove() -> None:
@@ -119,18 +121,21 @@ async def rm_r(client: DiskState, path_spec: PathSpec) -> None:
             if os.path.exists(p):
                 os.remove(p)
             return
-        if sys.platform == "win32" or str(p) == root:
-            # Windows opens no directory, and the one above a mount's root
-            # is not the mount's to hold.
+        if sys.platform == "win32":
             _remove_tree(str(p))
             return
-        # The root may itself be a link; nothing below it is followed.
-        top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        # Held from the root down, which may itself be a link, or for a
+        # mount's own root from the directory it stands in, which may be
+        # one that cannot be listed.
+        top = p.parent if p == root else root
+        reach = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+        held = os.open(top, reach | os.O_DIRECTORY)
         try:
-            with _opened(top, os.path.relpath(p.parent, root)) as folder:
+            names = p.parent.relative_to(top).parts
+            with _opened(held, names) as folder:
                 _remove_tree(str(p), folder)
         finally:
-            os.close(top)
+            os.close(held)
 
     try:
         await run_blocking(remove)
