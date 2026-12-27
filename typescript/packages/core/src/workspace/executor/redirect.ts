@@ -1488,10 +1488,7 @@ async function runRedirects(
     // A write of its own that fails leaves the status, unless `set -e` ends the
     // shell there, or telling of it does.
     const ended = await writeFailed()
-    if (session.fatalSignal !== null) {
-      session.fatalSignal = null
-      return SIGPIPE_STATUS
-    }
+    if (session.fatalSignal !== null) return exitAction(SIGPIPE_STATUS)
     return ended === true && fatal === null ? 1 : cleanup.exitCode
   }
   try {

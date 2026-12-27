@@ -2227,6 +2227,7 @@ it.each<[string, string, string]>([
   ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f", '1 0', FULL + FULL],
   ["{ trap 'echo bye; set -e; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ set -e; trap '! echo bye; exit 6' EXIT; } >f", '6 0', FULL],
+  ["{ set -e; trap 'echo a; stat f >/dev/null; set +e; echo bye; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ trap 'echo s$? >&2; exit 6' EXIT; exec 2>&1; } >f", '6 0', ''],
   ["{ trap 'echo s$? >&2' EXIT; echo hi; } 2>&1 >f", `${FULL}s1\n1 0`, ''],
   ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; false; } >f 2>&1", '1 0', ''],
@@ -2279,4 +2280,15 @@ it('a closed stdout keeps nothing written to it', async () => {
   await recorder.emit(Channel.STDERR, encode('kept'))
   expect(recorder.unwritten).toBe(true)
   expect(await recorder.take()).toEqual([[Channel.STDERR, encode('kept')]])
+})
+
+// The message of its action's write meets a pipe nobody reads (bash 5.2).
+it('a job that dies telling of a failed write ends by the signal', async () => {
+  const job = "{ trap 'echo bye; exit 5' EXIT; sleep 1; }"
+  const line = `{ ${job} >&- & sleep 2; jobs >o; } 2>&1 | true; cat o`
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS(), line),
+  )
+  expect(outcome[0]?.[0]).toBe(`[1]+  Broken pipe             ${job} 1>&-\n`)
 })

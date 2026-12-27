@@ -2134,6 +2134,12 @@ CLOSED = ": write error: Bad file descriptor\n"
         ("{ trap 'echo bye; set -e; exit 6' EXIT; } >f", "6 0", FULL),
         ("{ set -e; trap '! echo bye; exit 6' EXIT; } >f", "6 0", FULL),
         (
+            "{ set -e; trap 'echo a; stat f >/dev/null; set +e; echo bye; "
+            "exit 6' EXIT; } >f",
+            "6 0",
+            FULL,
+        ),
+        (
             "{ trap 'echo s$? >&2; exit 6' EXIT; exec 2>&1; } >f",
             "6 0",
             "",
@@ -2219,3 +2225,12 @@ async def test_a_closed_stdout_keeps_nothing_written_to_it():
     await recorder.emit(Channel.STDERR, b"kept")
     assert recorder.unwritten
     assert await recorder.take() == [(Channel.STDERR, b"kept")]
+
+
+def test_a_job_that_dies_telling_of_a_failed_write_ends_by_the_signal():
+    # The message of its action's write meets a pipe nobody reads (bash 5.2).
+    job = "{ trap 'echo bye; exit 5' EXIT; sleep 1; }"
+    [(stdout, _, _)] = shell_lines(
+        f"{{ {job} >&- & sleep 2; jobs >o; }} 2>&1 | true; cat o"
+    )
+    assert stdout == f"[1]+  Broken pipe             {job} 1>&-\n"
