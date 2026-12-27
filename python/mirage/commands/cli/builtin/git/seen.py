@@ -108,8 +108,8 @@ async def refuse_escapes(
     the line is done.
 
     The mount judges what the folder holds, as it does once the folder
-    moves. Anything else that would stop the rename is left to the
-    rename, which git words.
+    moves, so a folder it cannot list stops the line too. A name that is
+    not there is left to the rename, which git words.
 
     Args:
         vfs (Files): the session's files.
@@ -118,12 +118,11 @@ async def refuse_escapes(
 
     Raises:
         PermissionError: a rule, a hide or a policy refuses the move.
+        OSError: the folder could not be listed.
     """
     try:
         await vfs.dispatch("rename", source, dst=destination, admit_only=True)
-    except PermissionError:
-        raise
-    except OSError as exc:
+    except (FileNotFoundError, NotADirectoryError) as exc:
         logger.debug("git: %s cannot move: %s", source.virtual, exc)
 
 

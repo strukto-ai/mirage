@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 from dataclasses import replace
 from pathlib import Path
 
@@ -966,6 +967,33 @@ async def test_a_line_that_would_put_a_file_out_of_sight_moves_none(
     assert before == {
         path: path.read_bytes() for path in history.rglob("*.txt")
     }
+
+
+class UnlistedRAM(RAMVFS):
+    """A RAM mount that fails to list one folder."""
+
+    async def readdir(self, path):
+        if path.virtual == "/repo/box/new":
+            raise OSError(errno.EIO, "Input/output error", path.virtual)
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_a_folder_that_cannot_be_judged_moves_no_file():
+    # Untracked, so that nothing else of the line lists it.
+    hide = {"paths": {"hide": ["/repo/to/box/new/secret.txt"]}}
+    with Workspace({"/repo/": UnlistedRAM()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        ws.create_session("s", profile=hide)
+        await ws.shell(
+            "cd /repo && git init -q && mkdir -p box/new to && "
+            "touch ok.txt box/pub.txt && git add . && touch box/new/file"
+        )
+        got = await ws.shell("git -C /repo mv ok.txt box to", session_id="s")
+        assert got.exit_code == 1
+        assert b"Input/output error" in (got.stderr or b"")
+        left = await ws.shell("ls /repo /repo/to")
+    assert left.stdout == b"/repo:\nbox\nok.txt\nto\n\n/repo/to:\n"
 
 
 @pytest.mark.asyncio

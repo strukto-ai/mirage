@@ -15,7 +15,7 @@
 import git from 'isomorphic-git'
 
 import { getAdmission } from '../../../../context/session_context.ts'
-import { isEacces } from '../../../../errors/fs.ts'
+import { isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
@@ -92,9 +92,9 @@ export function ruledUnder(location: RepoLocation, relative = ''): boolean {
  * a hide its new place, untracked files included, before any of the line is
  * done.
  *
- * The mount judges what the folder holds, as it does once the folder moves.
- * Anything else that would stop the rename is left to the rename, which git
- * words.
+ * The mount judges what the folder holds, as it does once the folder moves, so
+ * a folder it cannot list stops the line too. A name that is not there is left
+ * to the rename, which git words.
  */
 export async function refuseEscapes(
   vfs: Files,
@@ -104,7 +104,7 @@ export async function refuseEscapes(
   try {
     await vfs.dispatch('rename', source, [destination], { admit_only: true })
   } catch (err) {
-    if (isEacces(err)) throw err
+    if (!isMissingPath(err) && !isEnotdir(err)) throw err
     logger.debug?.(`git: ${source.virtual} cannot move`, err)
   }
 }
