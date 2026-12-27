@@ -221,12 +221,15 @@ class IndexState:
             distinguishes a merge in progress from its leftovers.
         version (int): the format version of the file, 2 where there is
             none.
+        held (frozenset[bytes]): the paths the file had an entry for, by
+            which a path is told to be new.
     """
 
     entries: dict[bytes, IndexEntry]
     conflicts: dict[bytes, ConflictedIndexEntry]
     merging: bool
     version: int = 2
+    held: frozenset[bytes] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,10 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ResolveIndexError } from './errors.ts'
-import { isEacces } from '../../../../errors/fs.ts'
+import { eacces, isEacces } from '../../../../errors/fs.ts'
 import {
   ASSUME_UNCHANGED,
-  type IndexRow,
   INTENT_TO_ADD,
   parseIndex,
   renderIndex,
@@ -25,10 +24,12 @@ import {
   stagedRow,
 } from './index_codec.ts'
 import { exists, lstat, readOptional, rewriting, writeFile } from './io.ts'
+import { visiblePath } from './pathspec.ts'
 import { Digest } from '../../../../utils/hash.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
 
 import type { Repo } from './repo.ts'
-import type { ConflictedEntry, IndexEntry, IndexState, StagedEntry } from './types.ts'
+import type { ConflictedEntry, IndexEntry, IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -186,9 +187,42 @@ function folders(path: string): string[] {
 }
 
 /**
- * Replace the staged entries, leaving conflicts alone. A path is not both a file
- * and a folder, so a staged one takes the place of an entry above or below it.
- * The stages of a conflict stay there (git 2.50.1).
+ * The entries that staged paths take the place of.
+ *
+ * A path is not both a file and a folder, so a new one takes the place of an
+ * entry above or below it. One the index held already takes none, and the
+ * stages of a conflict stay (git 2.50.1).
+ *
+ * An entry the session cannot see is not dropped. The new path is refused
+ * instead, and named, since the entry cannot be.
+ *
+ * @param location the discovered repository
+ * @param held the paths the index had an entry for
+ * @param staged the paths it is to have one for
+ */
+export function displaced(
+  location: RepoLocation,
+  held: ReadonlySet<string>,
+  staged: Iterable<string>,
+): Set<string> {
+  const fresh = new Set([...staged].filter((path) => !held.has(path)))
+  const taken: [string, string][] = []
+  for (const path of fresh)
+    for (const folder of folders(path)) if (held.has(folder)) taken.push([folder, path])
+  if (fresh.size > 0)
+    for (const path of held)
+      for (const folder of folders(path)) if (fresh.has(folder)) taken.push([path, folder])
+  const refused = taken
+    .filter(([entry]) => !visiblePath(location, entry))
+    .map(([, path]) => path)
+    .sort(compareCodePoints)[0]
+  if (refused !== undefined) throw eacces(location.worktree.join(refused))
+  return new Set(taken.map(([entry]) => entry))
+}
+
+/**
+ * Replace the staged entries, leaving conflicts alone. The entries new paths
+ * take the place of (`displaced`) go.
  *
  * The times are written zeroed, which git reads as "do not trust them": a
  * mount serves none git could hold a later stat against. `dev` and `ino` keep
@@ -206,13 +240,14 @@ export async function writeIndex(
 ): Promise<void> {
   const gone = new Set([...removed, ...staged.keys()])
   if (gone.size === 0) return
-  const above = new Set([...staged.keys()].flatMap(folders))
-  const replaced = ({ path, stage }: IndexRow): boolean =>
-    stage === 0 && (above.has(path) || folders(path).some((folder) => staged.has(folder)))
   const path = repo.location.gitdir.join('index')
   await rewriting(path, async () => {
-    const [version, held] = parseIndex(await readOptional(repo.vfs, path))
-    const kept = held.filter((row) => !gone.has(row.path) && !replaced(row))
+    const [version, read] = parseIndex(await readOptional(repo.vfs, path))
+    const held = new Set(read.filter((row) => row.stage === 0).map((row) => row.path))
+    const taken = displaced(repo.location, held, staged.keys())
+    const kept = read.filter(
+      (row) => !gone.has(row.path) && !(row.stage === 0 && taken.has(row.path)),
+    )
     const rows = [...kept, ...[...staged].map(([name, entry]) => stagedRow(name, entry))]
     await writeFile(repo.vfs, path, renderIndex(version, rows))
   })

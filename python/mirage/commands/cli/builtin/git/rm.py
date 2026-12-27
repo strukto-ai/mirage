@@ -406,7 +406,7 @@ async def rm(
     for path in selected:
         state.entries.pop(encode_text(path), None)
         state.conflicts.pop(encode_text(path), None)
-    await write_index(vfs, location.gitdir, state)
+    await write_index(vfs, location, state)
     return encode_text(lines) or None, IOResult(
         exit_code=SparsePathsError.exit_code if warned else 0,
         stderr=encode_text(warned) or None,

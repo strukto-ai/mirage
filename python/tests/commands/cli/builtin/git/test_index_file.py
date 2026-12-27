@@ -19,6 +19,7 @@ import pytest
 from dulwich.index import ConflictedIndexEntry, Index, IndexEntry
 
 from mirage.commands.cli.builtin.git.index_file import (
+    displaced,
     read_index,
     unchanged,
     with_fingerprint,
@@ -28,7 +29,7 @@ from mirage.commands.cli.builtin.git.types import IndexState
 from mirage.types import FileStat, FileType
 from tests.commands.cli.builtin.git.conftest import odd_names
 
-from .conftest import GITDIR
+from .conftest import GITDIR, LOCATION
 
 
 @pytest.mark.asyncio
@@ -132,12 +133,27 @@ async def test_a_written_index_ends_with_the_checksum_of_what_is_before_it(
     git_rw, repo_path: Path, entries: dict[bytes, IndexEntry]
 ):
     state = IndexState(entries=entries, conflicts={}, merging=False)
-    await write_index(git_rw.vfs, GITDIR, state)
+    await write_index(git_rw.vfs, LOCATION, state)
     data = (repo_path / ".git" / "index").read_bytes()
     assert data[-20:] == hashlib.sha1(data[:-20]).digest()
     assert list((await read_index(git_rw.vfs, GITDIR)).entries) == list(
         entries
     )
+
+
+@pytest.mark.parametrize(
+    "held, staged, taken",
+    [
+        ([b"d/c", b"d/e/f", b"d.c", b"da"], [b"d"], {b"d/c", b"d/e/f"}),
+        ([b"d", b"a"], [b"d/e/f"], {b"d"}),
+        ([b"d", b"d/c"], [b"d", b"d/c"], set()),
+        ([b"d/c"], [b"d/e"], set()),
+    ],
+)
+def test_a_new_path_takes_the_place_of_an_entry_above_or_below_it(
+    held: list[bytes], staged: list[bytes], taken: set[bytes]
+):
+    assert displaced(LOCATION, held, staged) == taken
 
 
 def _stat(fingerprint: str | None) -> FileStat:

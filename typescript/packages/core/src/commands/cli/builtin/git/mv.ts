@@ -28,13 +28,13 @@ import {
   SparsePathsError,
   UsageError,
 } from './errors.ts'
-import { readIndex, skipWorktree, writeIndex } from './index_file.ts'
+import { displaced, readIndex, skipWorktree, writeIndex } from './index_file.ts'
 import { lstat, removeFile, renamePath } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import { checkRules } from './seen.ts'
 import { opened } from './session.ts'
-import type { RepoLocation, StagedEntry } from './types.ts'
+import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -356,14 +356,33 @@ export async function plan(
 }
 
 /**
+ * Refuse moves that change an entry kept from the session.
+ *
+ * Asked before the first file moves, so a refusal leaves nothing half moved. An
+ * entry moved alone touches no file, so the rules are asked about both its names
+ * here, as the rename of a file asks them. A new name takes the place of no
+ * hidden entry (`displaced`).
+ */
+function admit(location: RepoLocation, state: IndexState, moves: readonly Move[]): void {
+  for (const move of moves)
+    for (const path of move.absent ?? [])
+      for (const name of [path, movedPath(move, path)]) {
+        checkRules(location, name)
+        if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+      }
+  displaced(
+    location,
+    new Set(state.entries.keys()),
+    moves.flatMap((move) => move.paths.map((path) => movedPath(move, path))),
+  )
+}
+
+/**
  * Make one move in the working tree.
  *
  * The mount's own rename, so a directory carries its untracked files along.
  * Under `-f` a file already at the destination goes first, since not every
  * mount renames over one.
- *
- * An entry moved alone touches no file, so the rules are asked about both its
- * names here, as the rename of a file asks them.
  */
 async function apply(
   vfs: Files,
@@ -373,12 +392,7 @@ async function apply(
 ): Promise<void> {
   const source = location.worktree.join(move.source)
   const destination = location.worktree.join(move.destination)
-  const absent = move.absent ?? []
-  for (const name of absent.flatMap((path) => [path, movedPath(move, path)])) {
-    checkRules(location, name)
-    if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
-  }
-  if (!move.directory && absent.length > 0) return
+  if (!move.directory && (move.absent ?? []).length > 0) return
   if (force && !move.directory) await removeFile(vfs, destination)
   try {
     await renamePath(vfs, source, destination)
@@ -446,6 +460,7 @@ export async function mv(
   if (!flags.dryRun) {
     const staged = new Map<string, StagedEntry>()
     const removed: string[] = []
+    admit(repo.location, state, moves)
     for (const move of moves) {
       await apply(vfs, repo.location, move, flags.force)
       for (const path of move.paths) {

@@ -535,7 +535,7 @@ async def switch_to(
         )
     for path in set(before) - set(after):
         state.entries.pop(path, None)
-    await write_index(vfs, location.gitdir, state)
+    await write_index(vfs, location, state)
     return notes
 
 

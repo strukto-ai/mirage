@@ -125,13 +125,25 @@
     "lines": [
       "git restore --staged --source=f e && git status --short",
       "git checkout f -- e && git status --short",
-      "git switch -q f && git status --short"
+      "git switch -q f && git status --short",
+      "git reset f -- e && git status --short",
+      "git reset f -- '[e]' && git status --short",
+      "git reset f -- e ':!e/x' && git status --short"
     ]
   },
   {
     "given": "echo main > b.txt && git commit -qam three && ! git merge -q topic > /dev/null 2>&1 && rm b.txt && mkdir b.txt && echo x > b.txt/x",
     "lines": [
       "git add b.txt/x && git status --short"
+    ]
+  },
+  {
+    "given": "mkdir e && echo x > e/x && git add e && git commit -qm three && git branch f && git rm -rq e && echo f > e && git add e && git commit -qm four && rm e",
+    "lines": [
+      "git reset f -- e/x && git status --short",
+      "git reset f -- 'e*x' && git status --short",
+      "git restore --staged --source=f 'e*x' && git status --short",
+      "git checkout f -- 'e*x' && git status --short"
     ]
   }
 ]

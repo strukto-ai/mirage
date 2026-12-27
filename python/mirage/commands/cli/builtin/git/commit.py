@@ -250,7 +250,7 @@ async def commit(
     else:
         await detach_head(vfs, location.gitdir, written.id)
     if staging:
-        await write_index(vfs, location.gitdir, state)
+        await write_index(vfs, location, state)
     await record(
         vfs,
         location.gitdir,

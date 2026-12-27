@@ -787,6 +787,73 @@ async def test_an_entry_moved_alone_asks_the_rules_as_a_rename_does(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, marks",
+    [
+        ("add box", {}),
+        ("add -N box", {}),
+        ("add -A", {}),
+        ("mv ok.txt box", {}),
+        (
+            "mv --sparse ok.txt box",
+            {"extended_flags": EXTENDED_FLAG_SKIP_WORKTREE},
+        ),
+        ("restore --staged --source=f box", {}),
+        ("checkout f -- box", {}),
+        ("reset f -- box", {}),
+    ],
+)
+async def test_a_new_path_takes_no_hidden_entry_with_it(
+    history: Path, line: str, marks: dict[str, int]
+):
+    # A branch where box is a file, and an index where a hidden entry is
+    # below it still.
+    verb = line.split()[0]
+    file = "echo x > box; " if verb == "add" else ""
+    gone = "rm ok.txt; " if marks else ""
+    setup = (
+        "git switch -qc f; git rm -rq box; echo f > box; git add box; "
+        "git commit -qm f; git switch -q main; rm -r box; "
+    )
+    assert (await shell(history, setup + file + gone + "true"))[::2] == (0, "")
+    if marks:
+        mark(history, **marks)
+    index = history / ".git/index"
+    before = (
+        index.read_bytes(),
+        sorted(path.name for path in history.iterdir()),
+    )
+    assert await shell(history, f"git {line}", "boxed") == (
+        1,
+        "",
+        f"git {verb}: /repo/box: Permission denied\n",
+    )
+    after = index.read_bytes(), sorted(path.name for path in history.iterdir())
+    assert after == before
+    # Without the hide the new path takes the place of both.
+    assert (await shell(history, f"git {line}"))[0] == 0
+    staged = await shell(history, "git ls-files")
+    assert [name for name in staged[1].split() if "box" in name] == ["box"]
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_would_move_a_hidden_entry_moves_no_file(
+    history: Path,
+):
+    mark(history, b"ok.txt", extended_flags=EXTENDED_FLAG_SKIP_WORKTREE)
+    (history / "secret.txt").unlink()
+    line = "mkdir to; git mv --sparse ok.txt secret.txt to"
+    assert await shell(history, line, "sealed") == (
+        1,
+        "",
+        "git mv: /repo/secret.txt: Permission denied\n",
+    )
+    assert (history / "ok.txt").exists() and not list(
+        (history / "to").iterdir()
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("option", ["", " --no-renames"])
 async def test_status_pairs_no_rename_with_a_denied_file(
     history: Path, option: str

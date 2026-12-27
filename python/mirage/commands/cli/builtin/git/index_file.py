@@ -35,7 +35,9 @@ from mirage.commands.cli.builtin.git.io import (
     read_optional,
     write_file,
 )
-from mirage.commands.cli.builtin.git.types import IndexState
+from mirage.commands.cli.builtin.git.pathspec import visible_path
+from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
+from mirage.errors.fs import eacces
 from mirage.shell.bytes import decode_text
 from mirage.types import FileStat, PathSpec
 from mirage.view.types import MountView
@@ -194,7 +196,9 @@ async def read_index(vfs: Files, gitdir: PathSpec) -> IndexState:
             sides.this = entry
         else:
             sides.other = entry
-    return IndexState(entries, conflicts, merging is not None, version)
+    return IndexState(
+        entries, conflicts, merging is not None, version, frozenset(entries)
+    )
 
 
 def _folders(path: bytes) -> list[bytes]:
@@ -210,11 +214,53 @@ def _folders(path: bytes) -> list[bytes]:
     return found
 
 
+def displaced(
+    location: RepoLocation, held: Collection[bytes], staged: Collection[bytes]
+) -> set[bytes]:
+    """The entries that staged paths take the place of.
+
+    A path is not both a file and a folder, so a new one takes the place of
+    an entry above or below it. One the index held already takes none, and
+    the stages of a conflict stay (git 2.50.1).
+
+    An entry the session cannot see is not dropped. The new path is refused
+    instead, and named, since the entry cannot be.
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        held (Collection[bytes]): the paths the index had an entry for.
+        staged (Collection[bytes]): the paths it is to have one for.
+
+    Raises:
+        PermissionError: a new path would take the place of a hidden entry.
+    """
+    new = {path for path in staged if path not in held}
+    if not new:
+        return set()
+    taken = [
+        (folder, path)
+        for path in new
+        for folder in _folders(path)
+        if folder in held
+    ]
+    taken += [
+        (path, folder)
+        for path in held
+        for folder in _folders(path)
+        if folder in new
+    ]
+    refused = [
+        path
+        for entry, path in taken
+        if not visible_path(location, decode_text(entry))
+    ]
+    if refused:
+        raise eacces(location.worktree.join(decode_text(min(refused))))
+    return {entry for entry, _ in taken}
+
+
 async def write_index(
-    vfs: Files,
-    gitdir: PathSpec,
-    state: IndexState,
-    staged: Collection[bytes] = (),
+    vfs: Files, location: RepoLocation, state: IndexState
 ) -> None:
     """Write ``.git/index`` back through the dispatcher.
 
@@ -226,25 +272,20 @@ async def write_index(
     unreadable. What bounds the risk instead is that the index is small
     and written in one call.
 
-    A path is not both a file and a folder, so a staged one takes the place
-    of an entry above or below it. The stages of a conflict stay there (git
-    2.50.1).
+    The entries new paths take the place of (``displaced``) leave the state
+    as well as the file.
 
     Args:
         vfs (Files): the session's files.
-        gitdir (PathSpec): absolute virtual path of this checkout's git
-            directory.
+        location (RepoLocation): the discovered repository.
         state (IndexState): what the index should now say.
-        staged (Collection[bytes]): the paths this puts there.
     """
-    placed = set(staged)
-    above = {folder for path in placed for folder in _folders(path)}
+    for path in displaced(location, state.held, state.entries):
+        state.entries.pop(path, None)
     rows = [
         IndexRow(path, 0, entry)
         for path, entry in state.entries.items()
         if path not in state.conflicts
-        and path not in above
-        and (not placed or placed.isdisjoint(_folders(path)))
     ]
     for path, sides in state.conflicts.items():
         rows.extend(
@@ -255,7 +296,7 @@ async def write_index(
             if entry is not None
         )
     await write_file(
-        vfs, gitdir.join("index"), render_index(state.version, rows)
+        vfs, location.gitdir.join("index"), render_index(state.version, rows)
     )
 
 

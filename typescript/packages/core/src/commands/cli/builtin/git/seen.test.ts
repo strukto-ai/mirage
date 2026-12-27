@@ -532,6 +532,19 @@ describe('an entry with a mark', () => {
     expect(await ws.vfs.read(INDEX)).toEqual(before)
   })
 
+  it('moves no file on a line that would move a denied one too', async () => {
+    const ws = await history()
+    await mark(ws, SKIP_WORKTREE, 'ok.txt')
+    await ws.vfs.unlink('/repo/secret.txt')
+    const line = 'mkdir to; git mv --sparse ok.txt secret.txt to'
+    expect(await shell(ws, line, 'sealed')).toEqual([
+      1,
+      '',
+      'git mv: /repo/secret.txt: Permission denied\n',
+    ])
+    expect(await shell(ws, 'ls ok.txt; ls to')).toEqual([0, 'ok.txt\n', ''])
+  })
+
   it.each(['', ' --no-renames'])('pairs with no denied file in status%s', async (option) => {
     const ws = await history()
     await shell(ws, 'echo new > new.txt; git add -N new.txt; rm ok.txt')
@@ -586,6 +599,46 @@ class StatRAM extends RAMVFS {
     return super.stat(path)
   }
 }
+
+describe('a new path above a hidden entry', () => {
+  it.each([
+    ['add box', 0],
+    ['add -N box', 0],
+    ['add -A', 0],
+    ['mv ok.txt box', 0],
+    ['mv --sparse ok.txt box', SKIP_WORKTREE],
+    ['restore --staged --source=f box', 0],
+    ['checkout f -- box', 0],
+    ['reset f -- box', 0],
+  ])('does not take it along: %s', async (line, marks) => {
+    // A branch where box is a file, and an index where a hidden entry is below
+    // it still.
+    const ws = await history()
+    const verb = line.split(' ')[0] ?? ''
+    const file = verb === 'add' ? 'echo x > box; ' : ''
+    const gone = marks === 0 ? '' : 'rm ok.txt; '
+    const setup =
+      'git switch -qc f; git rm -rq box; echo f > box; git add box; ' +
+      'git commit -qm f; git switch -q master; rm -r box; '
+    expect(await shell(ws, `${setup}${file}${gone}true`)).toEqual([0, '', ''])
+    if (marks !== 0) await mark(ws, marks)
+    const left = async (): Promise<unknown[]> => [
+      await ws.vfs.read(INDEX),
+      await shell(ws, 'ls -A'),
+    ]
+    const before = await left()
+    expect(await shell(ws, `git ${line}`, 'boxed')).toEqual([
+      1,
+      '',
+      `git ${verb}: /repo/box: Permission denied\n`,
+    ])
+    expect(await left()).toEqual(before)
+    // Without the hide the new path takes the place of both.
+    expect((await shell(ws, `git ${line}`))[0]).toBe(0)
+    const [, names] = await shell(ws, 'git ls-files')
+    expect(names.split('\n').filter((name) => name.includes('box'))).toEqual(['box'])
+  })
+})
 
 describe('the options that print a diff', () => {
   it.each([

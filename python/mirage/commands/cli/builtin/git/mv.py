@@ -24,7 +24,11 @@ from mirage.commands.cli.builtin.git.errors import (
     SparsePathsError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.index_file import read_index, write_index
+from mirage.commands.cli.builtin.git.index_file import (
+    displaced,
+    read_index,
+    write_index,
+)
 from mirage.commands.cli.builtin.git.io import (
     lstat,
     remove_file,
@@ -437,6 +441,38 @@ async def plan(
     return moves, outside
 
 
+def admit(
+    location: RepoLocation, state: IndexState, moves: Sequence[Move]
+) -> None:
+    """Refuse moves that change an entry kept from the session.
+
+    Asked before the first file moves, so a refusal leaves nothing half
+    moved. An entry moved alone touches no file, so the rules are asked
+    about both its names here, as the rename of a file asks them. A new
+    name takes the place of no hidden entry (``displaced``).
+
+    Args:
+        location (RepoLocation): the discovered repository.
+        state (IndexState): the index as read.
+        moves (Sequence[Move]): the moves planned.
+    """
+    for move in moves:
+        for path in move.absent:
+            for name in (path, moved_path(move, path)):
+                check_rules(location, name)
+                if not visible_path(location, name):
+                    raise eacces(location.worktree.join(name))
+    displaced(
+        location,
+        state.entries,
+        [
+            encode_text(moved_path(move, path))
+            for move in moves
+            for path in move.paths
+        ],
+    )
+
+
 async def apply(
     vfs: Files,
     location: RepoLocation,
@@ -452,9 +488,6 @@ async def apply(
     lets ``status`` read the result as a rename rather than a delete
     beside an add.
 
-    An entry moved alone touches no file, so the rules are asked about both
-    its names here, as the rename of a file asks them.
-
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
@@ -465,11 +498,6 @@ async def apply(
     """
     source = location.worktree.join(move.source)
     destination = location.worktree.join(move.destination)
-    for path in move.absent:
-        for name in (path, moved_path(move, path)):
-            check_rules(location, name)
-            if not visible_path(location, name):
-                raise eacces(location.worktree.join(name))
     if move.directory or not move.absent:
         if force and not move.directory:
             await remove_file(vfs, destination)
@@ -551,17 +579,9 @@ async def mv(
             f"Renaming {move.source} to {move.destination}" for move in moves
         )
     if not flags.dry_run:
+        admit(location, state, moves)
         for move in moves:
             await apply(vfs, location, state, move, flags.force)
-        await write_index(
-            vfs,
-            location.gitdir,
-            state,
-            [
-                encode_text(moved_path(move, path))
-                for move in moves
-                for path in move.paths
-            ],
-        )
+        await write_index(vfs, location, state)
     out = encode_text("".join(f"{line}\n" for line in lines))
     return out or None, IOResult(stderr=told)

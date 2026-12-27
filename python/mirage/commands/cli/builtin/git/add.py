@@ -666,9 +666,7 @@ async def add(
     except GitError as exc:
         exc.warned = warned
         raise
-    await write_index(
-        vfs, location.gitdir, state, [encode_text(path) for path in stage]
-    )
+    await write_index(vfs, location, state)
     embedded = [
         path
         for path in sorted(stage)

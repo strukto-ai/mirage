@@ -236,7 +236,7 @@ async def reset(
         decoded(state.entries),
         UNTRACKED_NO,
     )
-    await write_index(vfs, location.gitdir, state)
+    await write_index(vfs, location, state)
     unstaged = await work_changes(
         vfs,
         location.worktree,
