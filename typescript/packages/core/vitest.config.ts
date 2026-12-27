@@ -27,6 +27,8 @@ export default defineConfig({
     // A pyodide worker thread's wasm wrappers abort no fork (v8_flags.ts).
     execArgv: V8_FLAGS,
     globalSetup: ['tests/fixtures/simworld_server_setup.ts'],
+    // As in vitest.rest.config.ts: a slow runner takes tests past vitest's 5 s.
+    testTimeout: 15_000,
     // The first fake request can wait up to a minute for a cold launcher.
     hookTimeout: 65_000,
     // vitest's default leaves one CPU to its main process, which only
