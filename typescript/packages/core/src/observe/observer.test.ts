@@ -1735,6 +1735,33 @@ it('links a process to each it read from', async () => {
   ])
 })
 
+it('preserves VFS results and spans if the observer cannot append', async () => {
+  const spans = exported()
+  const observe = new RAMObserverStore()
+  vi.spyOn(observe, 'append').mockRejectedValue(new Error('secret-store-path'))
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE, observe })
+  const debug = vi.fn()
+  const stopLog = onLog('mirage.workspace.files', 'debug', debug)
+  try {
+    await ws.vfs.write('/data/a.txt', 'hello')
+    expect(await ws.vfs.exists('/data/a.txt')).toBe(true)
+    expect(await ws.vfs.isFile('/data/a.txt')).toBe(true)
+    expect(await ws.vfs.isDir('/data')).toBe(true)
+    const stream = await ws.vfs.read('/data/a.txt', { stream: true })
+    let got = ''
+    for await (const chunk of stream) got += new TextDecoder().decode(chunk)
+    expect(got).toBe('hello')
+  } finally {
+    stopLog()
+    trace.disable()
+    await ws.close()
+  }
+  expect(spans.filter((s) => s.name === 'vfs.write')).toHaveLength(1)
+  expect(spans.filter((s) => s.name === 'vfs.read')).toHaveLength(1)
+  expect(debug).toHaveBeenCalledWith('failed to record VFS operation')
+  expect(debug.mock.calls.flat().join(' ')).not.toContain('secret-store-path')
+})
+
 // A call the caller makes to a mount itself is a `vfs.<call>` span of its own;
 // a typed line is a `shell` span whose calls to mounts send none.
 it('sends a call made through vfs as a span, and none for a line', async () => {

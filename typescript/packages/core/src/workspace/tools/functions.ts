@@ -1530,12 +1530,17 @@ export function boundFunctions(
   const visible = () => visibleFunctions(registry, session, functions)
   const found = python || !codex ? definitions : search
   calls.tool_search = (given) =>
-    operationSpan('tool.call', toolAttributes('tool_search', session.sessionId), (span) => {
-      toolInput(span, given)
-      const answer = found(visible(), given)
-      toolOutput(span, answer)
-      return Promise.resolve(answer)
-    })
+    operationSpan(
+      'tool.call',
+      toolAttributes('tool_search', session.sessionId),
+      (span) => {
+        toolInput(span, given)
+        const answer = found(visible(), given)
+        toolOutput(span, answer)
+        return Promise.resolve(answer)
+      },
+      registry.observer,
+    )
   if (!codex) return { functions: calls }
   return { functions: calls, catalog: () => (python ? listing : catalog)(visible()) }
 }
@@ -1547,27 +1552,32 @@ function bound(
   session: SessionState,
 ): FunctionCall {
   return (given, signal) =>
-    operationSpan('tool.call', toolAttributes(one, session.sessionId), async (span) => {
-      toolInput(span, given)
-      let answer: JsonValue
-      if (!one.operation) {
-        answer = await callFunction(one, given, shell, registry.codeMode, signal)
-      } else {
-        const result = await callStructured(registry, session, one, given, signal)
-        if (registry.codeMode === 'codex') {
-          answer = { isError: false, ...result }
+    operationSpan(
+      'tool.call',
+      toolAttributes(one, session.sessionId),
+      async (span) => {
+        toolInput(span, given)
+        let answer: JsonValue
+        if (!one.operation) {
+          answer = await callFunction(one, given, shell, registry.codeMode, signal)
         } else {
-          if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
-          answer =
-            one.mcpTool && result.structuredContent !== undefined
-              ? result.structuredContent
-              : parsed(mcpText(result))
+          const result = await callStructured(registry, session, one, given, signal)
+          if (registry.codeMode === 'codex') {
+            answer = { isError: false, ...result }
+          } else {
+            if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
+            answer =
+              one.mcpTool && result.structuredContent !== undefined
+                ? result.structuredContent
+                : parsed(mcpText(result))
+          }
         }
-      }
-      if (registry.codeMode === 'codex' && isRecord(answer) && answer.isError === true) {
-        failOperation(span)
-      }
-      toolOutput(span, answer)
-      return answer
-    })
+        if (registry.codeMode === 'codex' && isRecord(answer) && answer.isError === true) {
+          failOperation(span)
+        }
+        toolOutput(span, answer)
+        return answer
+      },
+      registry.observer,
+    )
 }

@@ -360,10 +360,8 @@ def builtin(
     async def call(
         self: "MirageToolOperations", *args: P.args, **kwargs: P.kwargs
     ) -> ToolResult:
-        return await operation_result(
-            "tool.call",
-            tool_attributes(name, self._session.session_id),
-            lambda: method(self, *args, **kwargs),
+        return await self._trace_builtin(
+            name, lambda: method(self, *args, **kwargs)
         )
 
     return call
@@ -492,6 +490,19 @@ class MirageToolOperations:
         if self._own is not None:
             return self._own
         return await self._session._reads()
+
+    async def _trace_builtin(
+        self, name: str, run: Callable[[], Awaitable[ToolResult]]
+    ) -> ToolResult:
+        """Trace a builtin, including its streaming MCP implementation.
+
+        Args:
+            name (str): The builtin's fixed name.
+            run (Callable): The session's implementation.
+        """
+        return await operation_result(
+            "tool.call", tool_attributes(name, self._session.session_id), run
+        )
 
     @builtin
     async def shell(self, command: str) -> ToolResult:

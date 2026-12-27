@@ -77,6 +77,11 @@ program's output streams into the mount.
 
 This S3 bucket has an Elasticsearch index keyed by object path.
 Implement `filesContaining` to query one word at a time for `grep -rw` and `rg -w`.
+Install the Elasticsearch client and OpenTelemetry API alongside the Mirage packages.
+
+```sh
+npm install @elastic/elasticsearch @opentelemetry/api
+```
 
 ```ts
 import { Client } from '@elastic/elasticsearch'

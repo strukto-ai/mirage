@@ -19,6 +19,7 @@ import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
 import { finishRecord, freshRecorder, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
+import { getLogger } from '../utils/log.ts'
 import { asyncContextIsolatesTasks, callersOwn, serving } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
 import { FileType, type MountMode, PathSpec } from '../types.ts'
@@ -35,6 +36,8 @@ import {
 } from '../context/session_context.ts'
 import type { FollowOperands, OpKwargs, SessionAccess, SessionBind } from '../view/types.ts'
 import { NamespaceReader } from './dispatcher/reader.ts'
+
+const logger = getLogger('mirage.workspace.files')
 
 interface ReadOptions {
   raw?: boolean
@@ -478,20 +481,14 @@ export class Files {
       if (!isolated) {
         if (!fallback || !report.completed || source === null) return
         const rec = finishRecord(op, ran, source, bytes, timer)
-        this.recorded.add([rec])
-        if (this.sink !== null) await this.sink(rec, this.sessionFor(seen))
-        return
+        return this.handOver([rec], seen)
       }
       if (fallback && mine.length === 0 && report.completed && source !== null) {
         callsAs(caller, record)(op, ran, source, bytes, timer)
       }
       enclosing?.push(...mine)
       if (own === null || own.records.length === 0) return
-      const records = own.records.splice(0)
-      this.recorded.add(records)
-      if (this.sink === null) return
-      const session = this.sessionFor(seen)
-      for (const rec of records) await this.sink(rec, session)
+      return this.handOver(own.records.splice(0), seen)
     }
     let result: unknown
     try {
@@ -526,6 +523,19 @@ export class Files {
     }
     await settle(result)
     return result
+  }
+
+  private async handOver(records: OpRecord[], seen: string | null): Promise<void> {
+    this.recorded.add(records)
+    if (this.sink === null) return
+    const session = this.sessionFor(seen)
+    for (const rec of records) {
+      try {
+        await this.sink(rec, session)
+      } catch {
+        logger.debug?.('failed to record VFS operation')
+      }
+    }
   }
 
   /** The session id a record carries: the one the op ran as, else this

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, TypedDict, overload
@@ -47,6 +48,8 @@ from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.path import owner_prefix
 from mirage.view.types import FollowOperands, SessionBind
 from mirage.workspace.dispatcher.reader import NamespaceReader
+
+logger = logging.getLogger(__name__)
 
 
 def _payload_bytes(result: Any, kwargs: dict[str, Any]) -> int:
@@ -564,7 +567,10 @@ class Files:
             session = self._session_for(seen)
             with serving():
                 for rec in records:
-                    await self._observer.log_op(rec, session)
+                    try:
+                        await self._observer.log_op(rec, session)
+                    except Exception:
+                        logger.debug("failed to record VFS operation")
 
     def _session_for(self, seen: list[str]) -> str:
         """The session id a record carries: the one the op ran as, else

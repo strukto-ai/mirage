@@ -494,9 +494,11 @@ class Observer:
             cwd (str | None): Session cwd at log time.
             parent (str | None): The line that made the call.
         """
-        await self._log(LogEntry.from_op_record(rec, session, cwd, parent))
-        if parent is None:
-            _call_span(self._workspace_id, self._machine, rec, session)
+        try:
+            await self._log(LogEntry.from_op_record(rec, session, cwd, parent))
+        finally:
+            if parent is None:
+                _call_span(self._workspace_id, self._machine, rec, session)
 
     async def log_command(
         self,

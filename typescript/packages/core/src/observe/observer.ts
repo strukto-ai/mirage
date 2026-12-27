@@ -141,16 +141,17 @@ function startLine(
   command: string,
   cwd: string | undefined,
   start: number,
+  redact: boolean,
 ): Span {
   const attributes: Attributes = {
     'mirage.line.id': line,
     'mirage.session.id': session,
-    'mirage.command': privateOperation() ? '<redacted>' : command,
+    'mirage.command': redact ? '<redacted>' : command,
     'mirage.timestamp': start,
   }
   if (workspaceId !== undefined) attributes['mirage.workspace.id'] = workspaceId
   if (machine !== undefined) attributes['host.name'] = machine
-  if (cwd !== undefined && !privateOperation()) attributes['mirage.cwd'] = cwd
+  if (cwd !== undefined && !redact) attributes['mirage.cwd'] = cwd
   const span = tracer().startSpan('shell', { startTime: start, attributes })
   // A no-op tracer echoes its parent's context without opening a span.
   const parent = trace.getSpanContext(context.active())
@@ -194,17 +195,18 @@ export function underLineSpan<T>(span: Span | EntrySpan | undefined, fn: () => T
  * send no spans. Mirrors Python's `_end_line`.
  */
 function endLine(
-  line: Span,
+  entry: LineSpan,
   span: [number, number],
   result?: [number, Uint8Array, Uint8Array],
 ): void {
+  const line = entry.span
   line.setAttribute('mirage.duration_ms', span[1] - span[0])
   if (result === undefined) {
     failOperation(line)
   } else {
     const [exitCode, stdout, stderr] = result
     line.setAttribute('mirage.exit_code', exitCode)
-    if (traceContent() && !privateOperation()) {
+    if (traceContent() && !entry.redact) {
       const limit = traceContentMaxBytes()
       line.setAttribute('mirage.stdout', tracedOutput(stdout, limit))
       line.setAttribute('mirage.stderr', tracedOutput(stderr, limit))
@@ -226,6 +228,7 @@ function callSpan(
   machine: string | undefined,
   rec: OpRecord,
   session: string,
+  redact: boolean,
 ): void {
   if (!traceContent()) return
   const attributes: Attributes = {
@@ -234,7 +237,7 @@ function callSpan(
     'mirage.vfs.timestamp': rec.timestamp,
     'mirage.vfs.duration_ms': rec.durationMs,
   }
-  if (!privateOperation()) attributes['mirage.vfs.path'] = rec.path
+  if (!redact) attributes['mirage.vfs.path'] = rec.path
   if (session !== '') attributes['mirage.session.id'] = session
   if (workspaceId !== undefined) attributes['mirage.workspace.id'] = workspaceId
   if (machine !== undefined) attributes['host.name'] = machine
@@ -300,6 +303,7 @@ interface LineSpan {
   timestamp: number
   began: number
   span: Span
+  redact: boolean
   ending: boolean
 }
 
@@ -411,8 +415,12 @@ export class Observer {
    * commands' own work and send none.
    */
   async logOp(rec: OpRecord, session: string, cwd?: string, parent?: string): Promise<void> {
-    await this.log(LogEntry.fromOpRecord(rec, session, cwd, parent))
-    if (parent === undefined) callSpan(this.workspaceId, this.machine, rec, session)
+    try {
+      await this.log(LogEntry.fromOpRecord(rec, session, cwd, parent))
+    } finally {
+      if (parent === undefined)
+        callSpan(this.workspaceId, this.machine, rec, session, privateOperation(this))
+    }
   }
 
   /**
@@ -426,6 +434,7 @@ export class Observer {
     if (this.started.has(line)) return
     init.id = line
     const began = this.clock.monotonic()
+    const redact = privateOperation(this)
     const span = startLine(
       this.workspaceId,
       this.machine,
@@ -434,8 +443,9 @@ export class Observer {
       command,
       cwd,
       init.timestamp,
+      redact,
     )
-    this.started.set(line, { timestamp: init.timestamp, began, span, ending: false })
+    this.started.set(line, { timestamp: init.timestamp, began, span, redact, ending: false })
     this.lineSpans.set(line, span.spanContext())
     for (const oldest of this.lineSpans.keys()) {
       if (this.lineSpans.size <= HISTORY_MAX_RECORDS) break
@@ -455,7 +465,7 @@ export class Observer {
       if (key !== line && !key.startsWith(`${line}.`)) continue
       this.started.delete(key)
       const elapsed = Math.round((this.clock.monotonic() - entry.began) * 1000)
-      endLine(entry.span, [entry.timestamp, entry.timestamp + elapsed])
+      endLine(entry, [entry.timestamp, entry.timestamp + elapsed])
     }
   }
 
@@ -478,7 +488,7 @@ export class Observer {
     const span = this.processSpan(record)
     if (record.exit !== null) span.setAttribute('process.exit.code', record.exit)
     if (record.signal !== null) span.setAttribute('mirage.signal', record.signal)
-    if (record.error !== null && !privateOperation())
+    if (record.error !== null && !privateOperation(this))
       span.setAttribute('mirage.error', record.error)
     const inputs: [string, number][] = record.stdin == null ? [] : [['stdin', record.stdin]]
     for (const [fd, pid] of Object.entries(record.fd ?? {})) inputs.push([`/dev/fd/${fd}`, pid])
@@ -626,7 +636,7 @@ export class Observer {
       'mirage.workspace.id': record.id.workspaceId,
       'mirage.session.id': record.sessionId,
     }
-    if (!privateOperation()) {
+    if (!privateOperation(this)) {
       attributes['process.command_line'] = record.command
       attributes['mirage.cwd'] = record.cwd.virtual
     }
@@ -658,7 +668,7 @@ export class Observer {
       'mirage.workspace.id': record.id.workspaceId,
       'mirage.session.id': record.sessionId,
     }
-    if (!privateOperation()) {
+    if (!privateOperation(this)) {
       attributes['mirage.command'] = record.command
       attributes['mirage.cwd'] = record.cwd
     }
@@ -770,7 +780,8 @@ export class Observer {
       const [first] = lines
       const chunk = lines.length === 1 && first !== undefined ? first : concat(lines)
       await this._store.append(`/${day}/${file}`, chunk)
-      for (const rec of standalone) callSpan(this.workspaceId, this.machine, rec, session)
+      for (const rec of standalone)
+        callSpan(this.workspaceId, this.machine, rec, session, privateOperation(this))
       lines.length = 0
       standalone.length = 0
       size = 0
@@ -857,7 +868,7 @@ export class Observer {
         started.span.setAttribute('mirage.vfs.calls', opRecords.length)
         started.span.setAttribute('mirage.vfs.bytes', transferred)
       }
-      endLine(started.span, [started.timestamp, started.timestamp + took], [io.exitCode, out, err])
+      endLine(started, [started.timestamp, started.timestamp + took], [io.exitCode, out, err])
     }
   }
 

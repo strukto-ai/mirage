@@ -93,8 +93,8 @@ class DaemonToolOperations(McpToolOperations):
         self._jobs = jobs
         self._session_id = session_id
 
-    async def shell(
-        self, command: str, progress: OutputProgress | None = None
+    async def _run_shell(
+        self, command: str, progress: OutputProgress | None
     ) -> ToolResult:
         """Run a command line as a job of the daemon.
 

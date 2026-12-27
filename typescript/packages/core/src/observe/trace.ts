@@ -13,14 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { context, trace, SpanStatusCode, type Attributes, type Span } from '@opentelemetry/api'
-import { createAsyncContext } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
 import { TRACER_NAME } from './constants.ts'
 
-const privateScope = createAsyncContext<boolean>()
+// A browser's live frames are shared by all tasks. Use the workspace's
+// observer as the owner: two workspaces can have identical public ids.
+export const privateScope = {
+  sessions: new WeakMap<WeakKey, WeakKey>(),
+  active: createAsyncContext<WeakKey | null>(),
+}
 
 /** A nested line in this operation may contain generated code or tool arguments. */
-export function privateOperation(): boolean {
-  return privateScope.getStore() === true
+export function privateOperation(observer?: WeakKey): boolean {
+  if (asyncContextIsolatesTasks || observer === undefined)
+    return privateScope.active.getStore() !== undefined
+  return privateScope.active.liveStores().some((owner) => owner === null || owner === observer)
 }
 
 /** Record a failure without quoting input or exception text. */
@@ -34,6 +41,7 @@ export async function operationSpan<T>(
   name: string,
   attributes: Attributes,
   run: (span: Span) => Promise<T>,
+  observer?: WeakKey | null,
 ): Promise<T> {
   const span = trace.getTracer(TRACER_NAME).startSpan(name, { attributes })
   const active = trace.setSpan(context.active(), span)
@@ -41,7 +49,11 @@ export async function operationSpan<T>(
     name === 'code.execute' || (name === 'tool.call' && attributes['mirage.tool.name'] !== 'shell')
   const invoke = () => context.with(active, run, undefined, span)
   try {
-    return await (guarded ? privateScope.run(true, invoke) : invoke())
+    if (!guarded) return await invoke()
+    return await privateScope.active.run(
+      asyncContextIsolatesTasks ? null : (observer ?? null),
+      invoke,
+    )
   } catch (error) {
     failOperation(span)
     throw error

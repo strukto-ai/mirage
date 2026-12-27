@@ -564,8 +564,11 @@ The operation spans omit code, tool argument values, query text, response
 bodies, URLs, credentials and exception messages. Nested shell and process
 spans inside Code Mode and non-shell tools omit command text, working
 directories, output and errors. Their file spans omit paths. An explicit
-`shell` invocation still records the command you supply. The workspace's
-own command history and any instrumentation you add have separate settings.
+`shell` invocation normally records the command you supply. In browsers
+without task isolation, Mirage also redacts shell content when a private
+tool or Code Mode run overlaps it in the same workspace. Other workspaces
+keep their own capture behavior. The workspace's command history and any
+instrumentation you add have separate settings.
 
 ## Spans
 

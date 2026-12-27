@@ -1813,6 +1813,38 @@ async def test_a_process_links_to_each_it_read_from(monkeypatch):
     ]
 
 
+@pytest.mark.asyncio
+async def test_failed_observer_append_preserves_vfs_results_and_spans(
+    monkeypatch, caplog, tmp_path
+):
+    exporter = _exported(monkeypatch)
+    root = tmp_path / "secret-store-path"
+    root.touch()
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        observe=DiskObserverStore(str(root)),
+    )
+    try:
+        with caplog.at_level(logging.DEBUG, logger="mirage.workspace.files"):
+            await ws.vfs.write("/data/a.txt", b"hello")
+            assert await ws.vfs.exists("/data/a.txt")
+            assert await ws.vfs.is_file("/data/a.txt")
+            assert await ws.vfs.is_dir("/data")
+            stream = await ws.vfs.read("/data/a.txt", stream=True)
+            assert b"".join([chunk async for chunk in stream]) == b"hello"
+    finally:
+        await ws.close()
+    names = [s.name for s in exporter.get_finished_spans()]
+    assert names.count("vfs.write") == names.count("vfs.read") == 1
+    assert any(
+        r.levelno == logging.DEBUG
+        and r.message == "failed to record VFS operation"
+        for r in caplog.records
+    )
+    assert root.name not in caplog.text
+
+
 # A call the caller makes to a mount itself is a `vfs.<call>` span of its
 # own; a typed line is a `shell` span whose calls to mounts send none.
 @pytest.mark.asyncio

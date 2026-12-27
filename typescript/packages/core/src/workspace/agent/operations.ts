@@ -22,7 +22,7 @@ import {
   toolOutput,
 } from '../tools/functions.ts'
 import { materialize } from '../../io/types.ts'
-import { failOperation, operationSpan } from '../../observe/trace.ts'
+import { failOperation, operationSpan, privateScope } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -250,20 +250,26 @@ export function writes(session: SessionState, mounts: readonly MountEntry[]): bo
 
 /** Count a tool's returned error as a failure even without an exception. */
 function operationResult<T extends ToolResult | WorkspaceMediaRead>(
+  session: SessionLike,
   name: 'tool.call' | 'code.execute',
   attributes: Record<string, string | number | boolean>,
   run: () => Promise<T>,
   args?: Readonly<Record<string, unknown>>,
 ): Promise<T> {
-  return operationSpan(name, attributes, async (span) => {
-    if (args !== undefined) toolInput(span, args)
-    const result = await run()
-    if ('isError' in result && result.isError) failOperation(span)
-    if ('content' in result && result.content.length === 1 && result.content[0]) {
-      toolOutput(span, result.content[0].text)
-    }
-    return result
-  })
+  return operationSpan(
+    name,
+    attributes,
+    async (span) => {
+      if (args !== undefined) toolInput(span, args)
+      const result = await run()
+      if ('isError' in result && result.isError) failOperation(span)
+      if ('content' in result && result.content.length === 1 && result.content[0]) {
+        toolOutput(span, result.content[0].text)
+      }
+      return result
+    },
+    privateScope.sessions.get(session),
+  )
 }
 
 /** Trace the method shared by direct and named calls to a builtin. */
@@ -272,7 +278,7 @@ function builtin<T extends ToolResult | WorkspaceMediaRead>(
   name: string,
   run: () => Promise<T>,
 ): Promise<T> {
-  return operationResult('tool.call', toolAttributes(name, session.sessionId), run)
+  return operationResult(session, 'tool.call', toolAttributes(name, session.sessionId), run)
 }
 
 /**
@@ -390,9 +396,14 @@ export class MirageToolOperations {
     return signal === undefined ? {} : { signal }
   }
 
+  /** Trace a builtin, including its streaming MCP implementation. */
+  protected traceBuiltin(name: string, run: () => Promise<ToolResult>): Promise<ToolResult> {
+    return builtin(this.session, name, run)
+  }
+
   /** Run a line in the session's shell; `signal` aborts it, as in-app. */
   async shell(command: string, signal?: AbortSignal): Promise<ToolResult> {
-    return builtin(this.session, 'shell', async () =>
+    return this.traceBuiltin('shell', async () =>
       ioResult(await this.session.shell(command, this.lineOptions(signal))),
     )
   }
@@ -437,6 +448,7 @@ export class MirageToolOperations {
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     return operationResult(
+      this.session,
       'tool.call',
       toolAttributes(current, this.session.sessionId),
       () => this.mcpResult(current, args, signal),
@@ -590,7 +602,7 @@ export class MirageToolOperations {
           ? { 'mirage.runtime': runtime }
           : {}),
       }
-      return operationResult('code.execute', attributes, () =>
+      return operationResult(this.session, 'code.execute', attributes, () =>
         this.runCode(runtime, code, sandboxes, signal),
       )
     }
@@ -864,7 +876,7 @@ export class MirageToolOperations {
   }
 
   async ls(path: string, signal?: AbortSignal): Promise<ToolResult> {
-    return builtin(this.session, 'ls', async () =>
+    return this.traceBuiltin('ls', async () =>
       ioResult(await this.session.shell(`ls ${singleQuote(path)}`, this.lineOptions(signal))),
     )
   }
@@ -900,7 +912,7 @@ export class MirageToolOperations {
     if (options.context !== undefined) words.push('-C', String(options.context))
     if (options.include !== undefined) words.push(singleQuote(`--include=${options.include}`))
     words.push('-e', singleQuote(pattern), singleQuote(path))
-    return builtin(this.session, 'grep', async () => {
+    return this.traceBuiltin('grep', async () => {
       const io = await this.session.shell(words.join(' '), this.lineOptions(signal))
       const result = textResult(ioToStr(io))
       if (io.exitCode > 1) result.isError = true
