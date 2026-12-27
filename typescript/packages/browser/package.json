@@ -58,7 +58,6 @@
     "typecheck": "node ../../node_modules/typescript7/bin/tsc --noEmit"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.0.0",
     "@struktoai/mirage-core": "workspace:*",
     "yaml": "^2.6.0"
   },

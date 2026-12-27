@@ -104,11 +104,8 @@ describe('symlinks (namespace-backed)', () => {
 
   it('ln into a synthesized tree is not an occupied name', async () => {
     // A directory an API tree invents is not evidence the name is taken.
-    // Those trees answer for a path nobody created: a postgres schema
-    // directory lists tables/ and views/ before anything asks whether
-    // the schema is there, and a grouping mount stats every path under a
-    // live collection as a directory. Refusing on either reading denied
-    // the ordinary case of adding a link inside a mounted tree.
+    // A grouping mount may report a directory for every path under a
+    // live collection. An agent can still add a link inside that tree.
     const ram = new RAMVFS()
     const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
     const stat = vi.spyOn(ram, 'stat').mockImplementation((path) =>

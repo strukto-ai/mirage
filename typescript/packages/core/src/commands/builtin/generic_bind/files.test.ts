@@ -185,8 +185,7 @@ describe('commandFiles', () => {
   })
 })
 
-// Listings for a missing name: children for any name (a postgres schema), a
-// driver error, and a refusal.
+// Simulate a missing name with synthetic children, a driver error or a refusal.
 const fabricated = (p: PathSpec) =>
   Promise.resolve(stripSlash(p.virtual) === '' ? ['/real.txt'] : [`${p.virtual}/tables`])
 const driver = () => Promise.reject(new Error("Table 'nope.txt' was not found"))

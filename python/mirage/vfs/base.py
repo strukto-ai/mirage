@@ -42,7 +42,6 @@ from mirage.types import (
     FileType,
     ListingVersion,
     PathSpec,
-    SearchQuery,
     Target,
 )
 from mirage.vfs.call import vfs_call
@@ -133,8 +132,7 @@ class VFS:
     # content, i.e. FileStat.size is None only for directories. True for
     # byte stores that keep a length in their metadata (ram, disk, redis,
     # s3, gridfs); False for mounts that render content on read, where
-    # the size is unknowable until the bytes exist (slack, gmail, notion,
-    # postgres rows.jsonl).
+    # the size is unknown until the bytes exist (slack, gmail, notion).
     #
     # The FUSE path does not need this: direct_io + attr_timeout=0 +
     # hydrate-on-open make size-unknown files read correctly anyway. FSKit
@@ -930,40 +928,6 @@ class VFS:
             mtime (str | None): modification time.
         """
         raise enotsup(self.name, "setattr", path)
-
-    @vfs_call(effect=Effect.READ, subtree=True)
-    async def search(
-        self,
-        path: PathSpec,
-        query: SearchQuery,
-    ) -> list[tuple[str, str]] | None:
-        """Search the resource under ``path``; None declines, [] is none.
-
-        One ``(path, record)`` pair per hit: the hit's virtual path, which
-        the dispatcher drops the hit for when the session hides it, and
-        the record the ``search`` CLI prints, a header line naming
-        the path (``path:score`` where the store ranks) and then the
-        hit's text. Errors and incomplete results are raised, never
-        answered as a miss.
-
-        Args:
-            path (PathSpec): the scope.
-            query (SearchQuery): the query and its options.
-        """
-        raise enotsup(self.name, "search", path)
-
-    async def search_many(
-        self,
-        paths: list[PathSpec],
-        query: SearchQuery,
-    ) -> list[tuple[str, str]] | None:
-        """Search several scopes as one ranked query.
-
-        Args:
-            paths (list[PathSpec]): the scopes.
-            query (SearchQuery): the query and its options.
-        """
-        raise enotsup(self.name, "search", paths[0] if paths else "")
 
     async def batch_read(
         self, paths: list[PathSpec], limit: int

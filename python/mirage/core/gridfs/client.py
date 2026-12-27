@@ -12,25 +12,55 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import Iterable
 from typing import Any
 
-from bson.codec_options import CodecOptions
+from bson.codec_options import CodecOptions, DatetimeConversion
+from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
+from mirage.core.api.base import BackendClient
 from mirage.core.api.responses import FoundPaths, ResponseCache
-from mirage.core.mongodb.client import MongoPool
 from mirage.vfs.gridfs.config import GridFSConfig
+from mirage.vfs.secrets import reveal_secret
 
 
-class GridFSClient(MongoPool):
+class GridFSClient(BackendClient):
     def __init__(self, config: GridFSConfig) -> None:
-        super().__init__(config.uri, config.timeout)
         self.config = config
         self.found = FoundPaths()
+        self._drivers: dict[
+            asyncio.AbstractEventLoop | None, AsyncMongoClient[dict[str, Any]]
+        ] = {}
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
         return (self.found,)
+
+    @property
+    def driver(self) -> AsyncMongoClient[dict[str, Any]]:
+        """Reuse a MongoDB driver within the event loop it binds to."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        client = self._drivers.get(loop)
+        if client is None:
+            timeout_ms = self.config.timeout * 1000
+            client = AsyncMongoClient(
+                reveal_secret(self.config.uri),
+                connectTimeoutMS=timeout_ms,
+                socketTimeoutMS=timeout_ms,
+                datetime_conversion=DatetimeConversion.DATETIME,
+            )
+            self._drivers[loop] = client
+        return client
+
+    async def close(self) -> None:
+        clients = list(self._drivers.values())
+        self._drivers.clear()
+        for client in clients:
+            await client.close()
 
     def db(self) -> AsyncDatabase[dict[str, Any]]:
         # A date without its zone would read as the host's local time.

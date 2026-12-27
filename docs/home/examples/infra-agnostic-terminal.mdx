@@ -15,16 +15,25 @@ support agent's terminal from services a team might already run.
 
 | Part | Backend |
 | --- | --- |
-| Data the agent reads | <img noZoom src="/images/postgres-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />Postgres, tables as files at `/db` |
+| Data the agent reads | <img noZoom src="/images/s3-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />Order exports in Amazon S3 at `/exports` |
 | Notes the agent writes | <img noZoom src="/images/sqlite-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />SQLite, through the `sql` virtual filesystem at `/notes` |
 | Sessions and background jobs | <img noZoom src="/images/redis-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />Redis |
 | Every command it runs | <img noZoom src="/images/langfuse-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />Langfuse, as OpenTelemetry traces |
 
 ## Setup
 
-The workspace mounts Postgres read-only at `/db` and a SQLite database at
-`/notes`, and keeps its sessions and jobs in Redis. The agent's process sends
-a trace for each line to Langfuse.
+The workspace mounts an [S3 bucket](/home/setup/s3) read-only at `/exports`
+and a SQLite database at `/notes`. It keeps sessions and jobs in Redis.
+The agent's process sends a trace for each line to Langfuse.
+
+The example reads `orders.jsonl` at the root of the bucket. Each line
+contains one order.
+
+```text orders.jsonl
+{"customer_id":1,"status":"refunded"}
+{"customer_id":2,"status":"shipped"}
+{"customer_id":3,"status":"refunded"}
+```
 
 <AccordionGroup>
   <Accordion title="workspace.yaml">
@@ -33,11 +42,14 @@ a trace for each line to Langfuse.
     mode: write
 
     mounts:
-      /db:
-        vfs: postgres
+      /exports:
+        vfs: s3
         mode: read
         config:
-          dsn: {from: env, key: DATABASE_URL}
+          bucket: ${AWS_S3_BUCKET}
+          region: ${AWS_DEFAULT_REGION}
+          aws_access_key_id: ${AWS_ACCESS_KEY_ID}
+          aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
       /notes:
         vfs: sql
         config:
@@ -113,8 +125,8 @@ a trace for each line to Langfuse.
         from mirage.config import load_config, resolve_secrets
 
         FIRST = [
-            "ls /db/public/tables",
-            "jq -r 'select(.status == \"refunded\") | .customer_id' /db/public/tables/orders/rows.jsonl | sort -u > /notes/refunds.txt",
+            "ls /exports",
+            "jq -r 'select(.status == \"refunded\") | .customer_id' /exports/orders.jsonl | sort -u > /notes/refunds.txt",
             "cd /notes && export TICKET=4821",
         ]
         SECOND = ["pwd", "echo $TICKET", "cat refunds.txt"]
@@ -144,8 +156,8 @@ a trace for each line to Langfuse.
         import { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile } from '@struktoai/mirage-node'
 
         const first = [
-          'ls /db/public/tables',
-          `jq -r 'select(.status == "refunded") | .customer_id' /db/public/tables/orders/rows.jsonl | sort -u > /notes/refunds.txt`,
+          'ls /exports',
+          `jq -r 'select(.status == "refunded") | .customer_id' /exports/orders.jsonl | sort -u > /notes/refunds.txt`,
           'cd /notes && export TICKET=4821',
         ]
         const second = ['pwd', 'echo $TICKET', 'cat refunds.txt']
@@ -170,18 +182,16 @@ a trace for each line to Langfuse.
   </Accordion>
 </AccordionGroup>
 
-## Files from Postgres and SQLite
+## Files from S3 and SQLite
 
-[Postgres](/python/vfs/postgres) shows each table as a folder with its
-`schema.json` and its rows as `rows.jsonl`. [SQL](/home/setup/sql) keeps the
-files written under `/notes` in a SQLite database. The first process reads the
-refunded orders from Postgres and writes their customers to SQLite:
+The first process reads the order export from S3 and saves the unique
+customer IDs for refunded orders. The [SQL mount](/home/setup/sql) keeps
+`/notes/refunds.txt` in the SQLite database.
 
 ```bash
-ls /db/public/tables
-# customers
-# orders
-jq -r 'select(.status == "refunded") | .customer_id' /db/public/tables/orders/rows.jsonl | sort -u > /notes/refunds.txt
+ls /exports
+# orders.jsonl
+jq -r 'select(.status == "refunded") | .customer_id' /exports/orders.jsonl | sort -u > /notes/refunds.txt
 cd /notes && export TICKET=4821
 ```
 

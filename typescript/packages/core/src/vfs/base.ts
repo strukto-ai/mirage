@@ -28,7 +28,6 @@ import type {
   FileStat,
   MetadataFields,
   PathSpec,
-  SearchQuery,
   SetAttrFields,
 } from '../types.ts'
 import { CapacityState, Effect, FileType, ListingVersion, Target } from '../types.ts'
@@ -185,7 +184,7 @@ export class VFS<A extends BackendClient = BackendClient> {
    * directories. True for byte stores that keep a length in their
    * metadata (ram, disk, redis, s3, gridfs); false for mounts that
    * render content on read, where the size is unknowable until the bytes
-   * exist (slack, gmail, notion, postgres rows.jsonl).
+   * exist (slack, gmail, notion).
    *
    * FUSE does not need this: direct_io + attrTimeout '0' + hydrate-on-open
    * make size-unknown files read correctly anyway. FSKit has no direct_io
@@ -863,32 +862,6 @@ export class VFS<A extends BackendClient = BackendClient> {
     _handed?: Handed,
   ): Promise<Record<string, number | string>> {
     return Promise.reject(enotsup(this.name, 'setattr', path))
-  }
-
-  /**
-   * Search the resource under `path`; null declines, [] is none. One
-   * `[path, record]` pair per hit: the hit's virtual path, which the
-   * dispatcher drops the hit for when the session hides it, and the record
-   * the `search` CLI prints, a header line naming the path (`path:score`
-   * where the store ranks) and then the hit's text. Errors and incomplete
-   * results reject, never answered as a miss.
-   */
-  @vfsCall({ effect: Effect.READ, subtree: true })
-  search(
-    path: PathSpec,
-    _query: SearchQuery,
-    _handed?: Handed,
-  ): Promise<[string, string][] | null> {
-    return Promise.reject(enotsup(this.name, 'search', path))
-  }
-
-  /** Search several scopes as one ranked query. */
-  searchMany(
-    paths: PathSpec[],
-    _query: SearchQuery,
-    _handed?: Handed,
-  ): Promise<[string, string][] | null> {
-    return Promise.reject(enotsup(this.name, 'search', paths[0] ?? ''))
   }
 
   /**

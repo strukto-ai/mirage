@@ -163,9 +163,7 @@ describe('hierarchy makeReaddir', () => {
   })
 
   it('drops dot-prefixed names from listings', async () => {
-    // The classifier refuses every dot-leading segment, so a listing must
-    // not advertise one (a quoted postgres schema can be named ".foo"; every
-    // other op would report it absent).
+    // Exclude hidden names because the classifier rejects them on lookup.
     const hiddenRooms: Lister<FakeClient> = async (client, match) => {
       const rooms = rowsOf((await listRooms(client, match)) ?? [])
       return [new FileStat({ name: '.secret', type: FileType.DIRECTORY }), ...rooms]

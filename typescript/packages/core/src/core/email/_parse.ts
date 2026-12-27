@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { Buffer } from 'buffer'
 import { missingPeer } from '../../utils/optional_peer.ts'
 import type {
   AddressObject,

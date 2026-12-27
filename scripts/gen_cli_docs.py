@@ -247,7 +247,6 @@ LICENSES = {
     ),
     "pdfinfo": Licensing(BEHAVIOR_ONLY, (POPPLER, PDF_OXIDE)),
     "pdftotext": Licensing(BEHAVIOR_ONLY, (POPPLER, PDF_OXIDE)),
-    "search": Licensing("None; Mirage's own command"),
     "slack": Licensing(
         "Apache-2.0",
         (
@@ -326,7 +325,6 @@ SUMMARIES = {
         "Extract a PDF's text in reading order, by layout or in drawing "
         "order, page by page"
     ),
-    "search": ("Rank the points of a Qdrant mount for a query"),
     "slack": (
         "Read and send messages; manage reactions and pins; find members "
         "and search"
@@ -340,7 +338,6 @@ SUMMARIES = {
         "research with Tavily"
     ),
 }
-UNLISTED = frozenset({"search"})
 GROUPS = (
     ("Files", ("officecli", "pdftotext", "pdfinfo")),
     ("Developer", ("ast-grep", "gh", "git", "hf")),
@@ -529,7 +526,7 @@ def catalog(language: str) -> str:
     Args:
         language (str): The documentation section containing the links.
     """
-    listed = set(BUILTIN_CLI_SPECS) - UNLISTED
+    listed = set(BUILTIN_CLI_SPECS)
     grouped = [name for _, names in GROUPS for name in names]
     if sorted(grouped) != sorted(listed):
         raise SystemExit(
@@ -615,7 +612,7 @@ def main() -> int:
             "new",
             "new-reference",
         }
-        listed = set(BUILTIN_CLI_SPECS) - UNLISTED
+        listed = set(BUILTIN_CLI_SPECS)
         if documented != listed:
             raise SystemExit(
                 f"{language} CLI pages disagree with the registry: "
@@ -625,7 +622,7 @@ def main() -> int:
     pages[ROOT / "docs/home/setup/clis.mdx"] = [
         (catalog("home/setup"), commands_block)
     ]
-    for name in sorted(set(BUILTIN_CLI_SPECS) - UNLISTED):
+    for name in sorted(BUILTIN_CLI_SPECS):
         reference_page = (
             f"import Reference from '/snippets/cli/{name}.mdx'",
             "<Reference />",
@@ -666,7 +663,7 @@ def main() -> int:
             stale.append(str(path.relative_to(ROOT)))
             if not args.check:
                 path.write_text(updated)
-    for name in sorted(set(BUILTIN_CLI_SPECS) - UNLISTED):
+    for name in sorted(BUILTIN_CLI_SPECS):
         snippet = ROOT / "docs/snippets/cli" / f"{name}.mdx"
         found = re.findall(r"^## (.+)$", snippet.read_text(), re.M)
         if found != SECTIONS:

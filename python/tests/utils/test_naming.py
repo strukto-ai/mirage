@@ -21,12 +21,7 @@ from mirage.utils.naming import (
     make_id_name,
     parse_id_name,
 )
-from mirage.utils.sanitize import (
-    ESCAPE_LEAD,
-    NAME_MAX_BYTES,
-    SAFE_SLASH,
-    byte_length,
-)
+from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
 
 CJK = "会議の記録" * 40
 SLACK_ID = "C01ABCDEFGH"
@@ -103,9 +98,9 @@ def test_fit_id_name_leaves_no_trailing_underscore_from_the_cut():
         (("readme",), "readme__F1"),
         (("a.tar.gz",), "a.tar__F1.gz"),
         (("photo.",), "photo.__F1"),
-        ((".bashrc",), f"{ESCAPE_LEAD}.bashrc__F1"),
-        (("Q3/Q4 plan.pdf",), f"Q3{SAFE_SLASH}Q4 plan__F1.pdf"),
-        (("release 1.2/notes",), f"release 1.2{SAFE_SLASH}notes__F1"),
+        ((".bashrc",), "⁄.bashrc__F1"),
+        (("Q3/Q4 plan.pdf",), "Q3∕Q4 plan__F1.pdf"),
+        (("release 1.2/notes",), "release 1.2∕notes__F1"),
         (("", "design doc.docx"), "design doc__F1.docx"),
         ((None, ""), "file__F1"),
         ((), "file__F1"),

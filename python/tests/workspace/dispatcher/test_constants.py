@@ -75,7 +75,6 @@ def test_the_op_classes_follow_the_declarations():
         "rm_r",
         "dir_copy",
         "read_tree",
-        "search",
         "files_containing",
         "search_files",
         "walk_tree",
@@ -83,7 +82,6 @@ def test_the_op_classes_follow_the_declarations():
     assert NATIVE_WALK_OPS == SUBTREE_OPS - {"rename"} | {"copy"}
     assert HIDE_FILTERED_OPS == {
         "read_tree",
-        "search",
         "files_containing",
         "search_files",
     }

@@ -15,7 +15,6 @@
     "  example.json",
     "  example.jsonl",
     "  example.pdf",
-    "  qdrant.json",
     "",
     "--- open() + read ---",
     {
@@ -35,7 +34,7 @@
     "  matches getsize: True",
     "",
     "--- os.walk() ---",
-    "  /data: 0 dirs, 4 files",
+    "  /data: 0 dirs, 3 files",
     "",
     "--- read-only mount ---",
     "  os.remove: EROFS",
@@ -44,6 +43,6 @@
     "--- the backend's own host paths ---",
     "  host copy readable: True",
     "",
-    "Stats: 13 ops, 15533 bytes transferred"
+    "Stats: 12 ops, 15533 bytes transferred"
   ]
 }

@@ -118,7 +118,6 @@ import {
   ReadPolicy,
   type ReadSpec,
   fileSearchQueryArg,
-  type SearchQuery,
   type SetAttrFields,
   WritePolicy,
   Effect,
@@ -1251,8 +1250,6 @@ export class MountEntry {
             return batches === null ? null : untilAborted(batches)
           },
         ]
-      case 'search':
-        return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
       case 'search_files':
         return [
           (scope, args, kw) =>
@@ -3296,22 +3293,6 @@ export class MountEntry {
     const width = this.vfs.local ? 1 : Math.max(1, this.vfs.concurrentReads)
     await Promise.all(Array.from({ length: Math.min(width, scopes.length) }, readRest))
     return read
-  }
-
-  /**
-   * Rank several scopes on this mount as one query. For the dispatcher, once it has walked, followed and
-   * admitted each scope as it does a `search`'s one. Mirrors Python's
-   * `search_many`.
-   */
-  async searchMany(
-    paths: readonly string[],
-    query: SearchQuery,
-  ): Promise<[string, string][] | null> {
-    const scopes = paths.map((p) => this.scope(p))
-    return this.use(async () => {
-      for (const scope of scopes) this.requireSpelled('search', scope)
-      return this.framed(() => this.vfs.searchMany(scopes, query))
-    })
   }
 }
 

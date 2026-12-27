@@ -28,8 +28,8 @@ call: [`pre_command`](/home/policy/command) judges it and
 | `write` | whether it writes |
 | `result` | `post_vfs`: what came back |
 
-Every call a VFS marks reaches both methods, `read_tree`, `search` and `copy`
-too. Every `ctx` also carries the [session fields](/home/policy/policies#context).
+Both methods see every call a VFS marks, including `read_tree` and `copy`.
+Every `ctx` also carries the [session fields](/home/policy/policies#context).
 
 ## pre_vfs
 

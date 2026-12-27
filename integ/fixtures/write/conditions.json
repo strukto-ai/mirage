@@ -74,7 +74,6 @@
     "minio": [
       "put"
     ],
-    "mongodb": [],
     "nextcloud": [],
     "notion": [],
     "oci": [
@@ -85,8 +84,6 @@
     "onedrive": [],
     "opfs": [],
     "outlook": [],
-    "postgres": [],
-    "qdrant": [],
     "qingstor": [
       "put",
       "copy",
@@ -254,7 +251,6 @@
           "match"
         ]
       },
-      "mongodb": {},
       "nextcloud": {},
       "notion": {},
       "oci": {
@@ -273,8 +269,6 @@
       "onedrive": {},
       "opfs": {},
       "outlook": {},
-      "postgres": {},
-      "qdrant": {},
       "qingstor": {
         "put": [
           "absent",

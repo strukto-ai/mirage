@@ -12,15 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.types import JsonValue
-
 _HEX_LETTERS = frozenset("abcdef")
 # The letters a JSON escape ends with: ``\b \f \n \r \t``, and the hex
 # digit closing a ``\u00XX`` control character. Each can run into the word
 # after it, so ``\nice`` holds "nice" where the message holds "ice".
 _ESCAPE_LETTERS = frozenset("abcdefnrt")
-# The largest rendered file whose text a listing entry keeps (``kept_text``).
-KEPT_TEXT_MAX = 8192
 
 
 def record_queries(
@@ -62,16 +58,3 @@ def record_queries(
     if not rest:
         return None
     return [text, rest] if whole_word else [rest]
-
-
-def kept_text(rendered: bytes) -> dict[str, JsonValue]:
-    """A listing entry's ``extra`` keeping its file's rendered text,
-    lowercased, so grep can check the file without reading it; empty past
-    ``KEPT_TEXT_MAX`` bytes, where the file is read as usual.
-
-    Args:
-        rendered (bytes): the file as a read renders it.
-    """
-    if len(rendered) > KEPT_TEXT_MAX:
-        return {}
-    return {"text": rendered.decode().lower()}

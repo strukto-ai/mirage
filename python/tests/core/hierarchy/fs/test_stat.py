@@ -22,19 +22,11 @@ from mirage.types import ContentType, FileStat, FileType, PathSpec
 from tests.core.hierarchy.conftest import (
     FakeClient,
     detect_scope,
-    room_guard,
     spec,
 )
 
-
-def _room_extra(match: ScopeMatch) -> dict[str, str]:
-    return {"room": match.slots["room"]}
-
-
 STAT = make_stat(
-    detect_scope,
-    guards={"room": room_guard},
-    extras={"room": _room_extra},
+    detect_scope, extras={"rooms": lambda match: {"kind": match.kind}}
 )
 
 
@@ -43,20 +35,19 @@ def test_root_and_static_dirs_answer_without_probing(client):
     st = asyncio.run(STAT(client, spec("/rooms")))
     assert st.type == FileType.DIRECTORY
     assert st.name == "rooms"
+    assert st.extra == {"kind": "rooms"}
     assert client.calls == []
 
 
-def test_a_listed_row_answers_without_its_guard(client):
+def test_a_listed_row_answers_without_probing(client):
     row = FileStat(name="red", type=FileType.DIRECTORY, extra={"room": "red"})
     assert asyncio.run(STAT(client, spec("/rooms/red"), row)) is row
     assert client.calls == []
 
 
-def test_a_guarded_dir_no_listing_names_carries_extras(client):
-    st = asyncio.run(STAT(client, spec("/rooms/red")))
-    assert st.type == FileType.DIRECTORY
-    assert st.extra == {"room": "red"}
-    assert client.calls == ["guard:red"]
+def test_a_probed_directory_missing_from_the_listing_is_enoent(client):
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(STAT(client, spec("/rooms/red")))
 
 
 def test_a_probed_leaf_no_listing_names_is_enoent(client):

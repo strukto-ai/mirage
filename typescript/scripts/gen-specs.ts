@@ -348,15 +348,8 @@ function sortedStringify(value: unknown): string {
 // workspace YAML and snapshots go through. `command_vfs_names` is what the
 // spec tree already knew: every VFS registering at least one builtin
 // command. A name in the second but not the first registers commands yet
-// cannot be mounted by name, which is how qdrant stayed
-// unconstructible in typescript while appearing in every command's `_meta`.
-//
-// `capabilities` carries the values behind those names. Registry membership
-// only says a backend can be built; how it behaves is a second
-// hand-maintained surface that drifted just as quietly — Python served
-// ten-minute-stale listings of a live postgres schema because its
-// `index_ttl` kept the 600 s default where typescript pinned 0, and box's
-// `du` was defined on one side and absent on the other.
+// cannot be mounted by name. The capabilities table also checks runtime
+// defaults such as index_ttl.
 function factsPayload(facts: LineFacts): Record<string, unknown> {
   return {
     follows: facts.follows,

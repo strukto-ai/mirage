@@ -652,14 +652,14 @@ inventory. These jobs keep the full Cloudflare corpus; the local default
 still runs every supported target.
 
 `runtime/parallel.sh` overlaps the Python and TypeScript JSON drivers inside
-each existing runtime job. It waits for both even after a failure, then runs
-TypeScript's `backend/mongodb`, whose database Python also drops and seeds,
-and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
-The runtime filter covers the driver and `integ/scripts/**`. The gate selftest
-checks its overlap, exact suite coverage, database and mount serialization,
-duplicate launch detection and failure propagation.
+each runtime job. It waits for both even after a failure, then runs
+`sandbox/mounts` one host at a time because the suite mounts fixed paths
+in their shared Docker container. The runtime filter covers the driver
+and `integ/scripts/**`. The gate selftest checks its overlap, exact suite
+coverage, mount serialization, duplicate launch detection and failure
+propagation.
 `integ-runtime` splits the suites across ten legs (`a` through `j`) by measured
-suite time. Leg `j` takes the unclaimed suites and starts MongoDB. MinIO and
+suite time. Leg `j` takes the unclaimed suites. MinIO and
 the Docker and SSH sandbox services start during Python and Node setup on
 the legs that need them. The CLI driver starts `sandbox/mounts` first when
 selected. Leg `h` runs one Python CLI lane and three TypeScript CLI lanes.
@@ -713,14 +713,13 @@ needs both outputs.
 flowchart LR
     PY["python/**<br/>minus server, cli, agents, environments"] --> battery & hosting
     SRV["python/mirage/server"] --> hosting
-    TSX["typescript/**<br/>core · node · browser"] --> ts & battery & hosting & cloudflare & database
-    QJS["Shared Git option and usage tables and QuickJS guest script in the Python package"] --> ts & battery & hosting & cloudflare & database & runtime
+    TSX["typescript/**<br/>core · node · browser"] --> ts & battery & hosting & cloudflare
+    QJS["Shared Git option and usage tables and QuickJS guest script in the Python package"] --> ts & battery & hosting & cloudflare & runtime
     SRVTS["server package"] --> ts & hosting & cloudflare
     CFP["cloudflare package"] --> cloudflare
     IN["integ/** and world/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
-    RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & database & runtime
-    RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & database & runtime
-    DB["mongodb · postgres · qdrant<br/>Python layers including row rendering, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
+    RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & runtime
+    RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & runtime
     OB["langfuse layers<br/>integ/vfs/observability, the seed,<br/>integ/runners, targets.json"] --> observability
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
@@ -729,7 +728,7 @@ flowchart LR
     ts --> J2["integ-ts (1)<br/>full Nextcloud contract and CLI conformance"]
     battery --> J3["integ-shared-py (5) · integ-shared-ts (4)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud, Drive9 and S3,<br/>then the facets and the turbofan facets"]
-    hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lifecycle · policy<br/>database: mongodb · postgres · qdrant on both hosts"]
+    hosting --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lifecycle · policy"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
@@ -745,7 +744,7 @@ flowchart LR
 
 The same wiring from the side of a change. Every library file under
 `python/` sets `battery` and `hosting`, every core, node or browser file under
-`typescript/` sets `ts`, `battery`, `hosting`, `cloudflare` and `database`, and
+`typescript/` sets `ts`, `battery`, `hosting` and `cloudflare`, and
 every shared file under `integ/` sets `ts`, `battery`, `hosting` and
 `cloudflare`. This includes the Git `grep` and `ls_files` modules: either host
 change selects the shared Git disk/RAM corpus through these broad filters.
@@ -814,21 +813,20 @@ and run `pnpm exec tsx slack_conformance.ts`.
 
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
-| Changed                                                                                                                                                                     | Also sets                                           |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
-| `integ/runtime/`, `integ/tools/{code_mode,functions,mcp_stdio,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                     | runtime                                             |
-| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
-| `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
-| the python mongodb, postgres and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                               | database                                            |
-| the langfuse layers in either language; `integ/vfs/observability/`; the Langfuse seed and Compose file                                                                      | observability                                       |
-| `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
-| the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
-| generated document core, command and VFS modules and `workspace/documentation/` in either language                                                                          | fuse                                                |
-| `vfs/capacity`, the `core/ram/fs` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                             | fuse                                                |
-| Discord core and VFS modules, including message types, and dispatcher, policy and runtime handle modules in either language                                                 | fuse                                                |
-| `rust/`, the shared command streams including colrm and envsubst, date formatter, JSON validation, Lance SQL and jq both hosts run (`rust/python/` skips ts and cloudflare) | ts, battery, hosting, cloudflare, database, runtime |
-| `test_integ.yml`                                                                                                                                                            | every filter                                        |
+| Changed                                                                                                                                                                     | Also sets                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| python or typescript source, except the runtime drop list below                                                                                                             | runtime                                   |
+| `integ/runtime/`, `integ/tools/{code_mode,functions,mcp_stdio,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                     | runtime                                   |
+| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                   |
+| `integ/package.json`                                                                                                                                                        | runtime, fuse                             |
+| the langfuse layers in either language; `integ/vfs/observability/`; the Langfuse seed and Compose file                                                                      | observability                             |
+| `integ/runners/`, `integ/targets.json`                                                                                                                                      | observability                             |
+| the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                      |
+| generated document core, command and VFS modules and `workspace/documentation/` in either language                                                                          | fuse                                      |
+| `vfs/capacity`, the `core/ram/fs` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                             | fuse                                      |
+| Discord core and VFS modules, including message types, and dispatcher, policy and runtime handle modules in either language                                                 | fuse                                      |
+| `rust/`, the shared command streams including colrm and envsubst, date formatter, JSON validation, Lance SQL and jq both hosts run (`rust/python/` skips ts and cloudflare) | ts, battery, hosting, cloudflare, runtime |
+| `test_integ.yml`                                                                                                                                                            | every filter                              |
 
 Besides the README and `typescript/scripts/` exclusions above, the filters
 subtract only what the map above names (unit tests, the agent adapter
@@ -869,11 +867,6 @@ The mirrored `server/mcp/progress` modules also belong to those filters; the
 access corpus checks progress over HTTP SSE and the CLI's stdio relay.
 The `server/e2b/routing` modules use the server filters shown above, with
 `hosting` on both hosts and `ts` and `cloudflare` for the TypeScript package.
-
-Qdrant's shared query shapes (`core/qdrant/types.py` and `types.ts`) are
-covered by the Python backend glob and the broad TypeScript filter, so
-changes to those types also select the database battery, which runs in
-`integ-hosting`.
 
 S3's `core/s3/types` and `vfs/s3/storage_id`, Nextcloud's `core/nextcloud/search/xml`
 and the `vfs/types` find options also select the whole-host jobs.
@@ -934,9 +927,8 @@ duration or throughput estimate is not the assertion. The normal `python/**`,
 suite. Run it locally with `cd integ && pnpm exec tsx hosting/run.ts` after
 building TypeScript; append `python` or `typescript` to select one host.
 
-`integ-cloudflare` runs the corpus's targets for every built-in CLI but
-`search`, whose Qdrant server only the database battery starts, on the
-Cloudflare host: git on RAM, gh and github, gws and the Google mounts, hf,
+`integ-cloudflare` runs the corpus's built-in CLI targets on the Cloudflare
+host, including git on RAM, gh and github, gws and the Google mounts, hf,
 himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp
 and tvly. `cloudflare/run.ts` starts their fakes through the launcher (the mcp
 fake as a process of its own), starts the Cloudflare test worker under
@@ -1141,7 +1133,7 @@ retains `No such file or directory`.
 (cd world/typescript && pnpm run world launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures)
 # export the NAME_URL lines it prints, then:
 ./python/.venv/bin/python integ/runners/python/main.py --facet core --strict \
-  --allow-skip nextcloud,notion,postgres,qdrant
+  --allow-skip nextcloud,notion,tidb_filesystem
 ```
 
 The core facet also needs redis and mongo on their default ports (CI uses a

@@ -139,17 +139,6 @@ def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
         raise ValueError(
             "runtime suites are not an exhaustive disjoint partition"
         )
-    mongo = re.search(r"^      mongodb:\n((?:^ {8,}.*\n)+)", block, re.M)
-    mongo_image = re.search(
-        r"^        image: \$\{\{ matrix\.leg == '([^']+)' && '[^']+' \|\| '' \}\}$",
-        mongo[1] if mongo else "",
-        re.M,
-    )
-    if not mongo_image or mongo_image[1] != remainder:
-        raise ValueError(f"MongoDB service must start only on leg {remainder}")
-    if "backend/mongodb" not in parts[remainder]:
-        raise ValueError(f"backend/mongodb must run on leg {remainder}")
-
     gate = text.partition("\n  gate:\n")[2]
     gate_step = gate.partition(
         "      - name: Require every selected matrix leg to complete with success\n",
@@ -216,7 +205,7 @@ def selftest(
     prefix += "names=(" + " ".join(names) + ")\n"
     prefix += (
         "minio_suites=(unused)\ngdrive_suites=(write/pwrite)\nwasi_suites=(unused)\n"
-        "box_suites=(unused)\nssh_suites=(unused)\nmongo_suites=(backend/mongodb)\n"
+        "box_suites=(unused)\nssh_suites=(unused)\n"
         "relay_suites=(monty_remote/remote)\n"
     )
     base = {
@@ -233,7 +222,6 @@ def selftest(
             ("a", {"LEG_A_SUITES": "path/cwd path/cwd"}, None),
             ("a", {"LEG_A_SUITES": "path path/cwd"}, None),
             ("a", {"LEG_A_SUITES": selectors["b"]}, None),
-            ("a", {"LEG_A_SUITES": selectors["a"] + " backend/mongodb"}, None),
             (
                 remainder,
                 {

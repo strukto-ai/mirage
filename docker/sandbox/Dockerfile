@@ -22,7 +22,7 @@
 #
 # Narrow the extras to just the backends you mount for a leaner image:
 #   docker build -f docker/sandbox/Dockerfile --target fuse \
-#     --build-arg MIRAGE_EXTRAS=s3,postgres -t mirage-fuse-lean .
+#     --build-arg MIRAGE_EXTRAS=s3,gridfs -t mirage-fuse-lean .
 # Or extend this image as a base: FROM mirage-python-fuse, then
 # pip install any additional extra.
 

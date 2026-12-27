@@ -134,16 +134,6 @@ const REGISTRY: Record<string, VFSFactory> = {
     const { DiscordConfig } = await import('./discord/config.ts')
     return new DiscordVFS(parseConfigWithSchema(DiscordConfig, config))
   },
-  postgres: async (config) => {
-    const { PostgresVFS } = await import('./postgres/postgres.ts')
-    const { PostgresConfig } = await import('@struktoai/mirage-core/vfs/postgres/config')
-    return new PostgresVFS(parseConfigWithSchema(PostgresConfig, config))
-  },
-  mongodb: async (config) => {
-    const { MongoDBVFS } = await import('./mongodb/mongodb.ts')
-    const { MongoDBConfig } = await import('@struktoai/mirage-core/vfs/mongodb/config')
-    return new MongoDBVFS(parseConfigWithSchema(MongoDBConfig, config))
-  },
   redis: async (config) => {
     refuseUnknownKeys(config, [
       'url',

@@ -22,13 +22,12 @@ python_driver='
   if [ "${#suites[@]}" -gt 0 ]; then
     ./python/.venv/bin/python integ/runtime/run.py "${suites[@]}"
   fi'
-# MongoDB reseeds a shared database, and sandbox mounts go one host at
-# a time. Defer those suites until Python exits.
+# The TypeScript run of sandbox/mounts waits for Python to finish.
 typescript_driver='
   suites=()
   for suite in $SUITES; do
     case "$suite" in
-      backend/mongodb|sandbox/mounts) ;;
+      sandbox/mounts) ;;
       *) suites+=("$suite") ;;
     esac
   done
@@ -73,14 +72,8 @@ case "${1:-}" in
     for suite in $SUITES; do
       if [ "$suite" = sandbox/mounts ]; then
         ./python/.venv/bin/python integ/runtime/run.py "$suite" || status=1
+        (cd integ && pnpm exec tsx runtime/run.ts "$suite") || status=1
       fi
-    done
-    for suite in $SUITES; do
-      case "$suite" in
-        backend/mongodb|sandbox/mounts)
-          (cd integ && pnpm exec tsx runtime/run.ts "$suite") || status=1
-          ;;
-      esac
     done
     exit "$status"
     ;;

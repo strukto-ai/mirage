@@ -41,37 +41,23 @@ export type WindowedReader<A extends BackendClient> = (
   window: ReadWindow,
 ) => Promise<Uint8Array>
 
-/** Proves the matched entity exists before its answer runs. */
-export type Guard<A extends BackendClient> = (
-  client: A,
-  match: ScopeMatch,
-  virtual: string,
-) => Promise<void>
-
 /**
- * Build a call only some file kinds answer: classify, guard, dispatch, null
- * for the rest.
+ * Dispatch a call to the file kinds that support it.
  *
- * The line calls (`firstLines`, `lastLines`, `lineCount`, `follow`) are
- * answered for a backend's data files (a table's rows, a collection's
- * documents) and not for its metadata files (a schema, a database.json),
- * which the caller reads the usual way. The table names the data kinds once,
- * so no answer repeats the check. Each answer is called as
- * `answer(client, match, path, ...args)`, after `guard`. Mirrors
- * `per_kind` in `mirage/core/hierarchy/fs/read.py`.
+ * Airtable can fetch the first lines of a records file directly. For
+ * metadata files this returns null so the caller can read the file normally.
+ * Mirrors `per_kind` in `mirage/core/hierarchy/fs/read.py`.
  */
 export function perKind<A extends BackendClient, Args extends unknown[], T>(
   detect: DetectFn,
   answers: Readonly<
     Record<string, (client: A, match: ScopeMatch, path: PathSpec, ...args: Args) => Promise<T>>
   >,
-  options: { guard?: Guard<A> } = {},
 ): (client: A, path: PathSpec, ...args: Args) => Promise<T | null> {
   return async (client, path, ...args) => {
     const match = detect(path)
     const answer = answers[match.kind]
     if (answer === undefined) return null
-    if (options.guard !== undefined) await options.guard(client, match, path.virtual)
     return answer(client, match, path, ...args)
   }
 }
@@ -90,10 +76,8 @@ export function makeRead<A extends BackendClient>(
   readers: Readonly<Record<string, Reader<A>>>,
   options: {
     /**
-     * Readers for kinds whose content is windowed at the source (postgres rows
-     * take a row limit/offset the backend pushes into the query); they receive
-     * the caller's window, which every plain reader ignores, matching a
-     * filesystem read that has no row notion.
+     * Readers that accept a row limit and offset, such as Airtable records
+     * and views.
      */
     windowed?: Readonly<Record<string, WindowedReader<A>>>
     /**

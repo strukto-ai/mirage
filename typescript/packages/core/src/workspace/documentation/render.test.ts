@@ -14,7 +14,6 @@
 
 import { describe, expect, it } from 'vitest'
 import { NTN } from '../../commands/cli/builtin/ntn/index.ts'
-import { SEARCH } from '../../commands/cli/builtin/search/index.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { command } from '../../commands/config.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
@@ -26,7 +25,6 @@ import { norm } from '../../utils/path.ts'
 import { VFS } from '../../vfs/base.ts'
 import { methodName } from '../../vfs/call.ts'
 import { NotionVFS } from '../../vfs/direct/notion.ts'
-import { QdrantVFS } from '../../vfs/qdrant/qdrant.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -39,7 +37,7 @@ const LIMITS = '## Limitations of Unix Commands for VFS'
 
 const POST = command({
   name: 'post',
-  vfs: 'qdrant',
+  vfs: 'notion',
   spec: new CommandSpec(),
   fn: () => [null, new IOResult()],
   write: true,
@@ -64,8 +62,8 @@ function row(markdown: string, section: string, path: string): string {
   return (body.split(`| \`${path}\` | `)[1] ?? '').split(' |\n')[0] ?? ''
 }
 
-function qdrant(): QdrantVFS {
-  return new QdrantVFS({ collection: 'c' })
+function notion(): NotionVFS {
+  return new NotionVFS({ apiKey: 'k' })
 }
 
 const ACCOUNT = new CLI({
@@ -303,9 +301,10 @@ describe('vfsMd', () => {
 
   // Twin of test_vfs_md_leaves_out_a_cli_over_the_mount.
   it('leaves out a CLI over the mount', async () => {
-    const ws = new Workspace({ '/kb': [qdrant(), MountMode.READ] })
-    ws.registerCli('search', SEARCH)
-    expect(await ws.vfsMd()).not.toContain('search')
+    const ws = new Workspace({ '/kb': [new RAMVFS(), MountMode.READ] })
+    ws.registerCli('notes', NOTES)
+    expect(await ws.vfsMd()).not.toContain('notes')
+    expect(await ws.skillMd()).toContain('notes')
   })
 
   it('names no command the profile denies', async () => {
@@ -328,9 +327,9 @@ describe('vfsMd', () => {
   })
 
   it('reads read where no command changes files', async () => {
-    const ws = new Workspace({ '/kb': [qdrant(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    const ws = new Workspace({ '/kb': [notion(), MountMode.WRITE] }, { mode: MountMode.WRITE })
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `qdrant`, read |')
+    expect(markdown).toContain('| `/kb` | `notion`, read |')
     expect(row(markdown, LIMITS, '/kb')).toMatch(/^Read only: no command changes files\./)
   })
 
@@ -373,7 +372,7 @@ describe('vfsMd', () => {
     ['work', 'ntn', '`work pages get <page-id>`'],
     ['w{prefix}$&', 'ntn', '`w{prefix}$& pages get <page-id>`'],
   ])('names a companion CLI only as installed (%s as %s)', async (head, program, note) => {
-    const ws = new Workspace({ '/notion': [new NotionVFS({ apiKey: 'k' }), MountMode.READ] })
+    const ws = new Workspace({ '/notion': [notion(), MountMode.READ] })
     if (head !== null && program === 'ntn') ws.registerCli(head, NTN, { apiKey: 'k' })
     if (head !== null && program === 'mcp') {
       ws.registerCli(head, buildCli({ title: 'Notion', tools: [issueTool(0)] }), {
@@ -506,23 +505,23 @@ describe('vfsMd', () => {
   })
 
   it("counts a writer of the mount's own", async () => {
-    const ws = new Workspace({ '/kb': [qdrant(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    const ws = new Workspace({ '/kb': [notion(), MountMode.WRITE] }, { mode: MountMode.WRITE })
     ws.mount('/kb').registerCommands(POST)
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `qdrant`, write |')
+    expect(markdown).toContain('| `/kb` | `notion`, write |')
     expect(row(markdown, SUPPORTED, '/kb')).toContain('`post`')
     expect(row(markdown, LIMITS, '/kb')).toMatch(/^No Unix command changes files\./)
   })
 
   it('names no writer of a read-only mount', async () => {
-    const ws = new Workspace({ '/kb': [qdrant(), MountMode.READ] })
+    const ws = new Workspace({ '/kb': [notion(), MountMode.READ] })
     ws.mount('/kb').registerCommands(POST)
     expect(row(await ws.vfsMd(), SUPPORTED, '/kb')).not.toContain('`post`')
   })
 
   it('reads a tree leaf by leaf', async () => {
     const ws = new Workspace(
-      { '/kb': [qdrant(), MountMode.WRITE] },
+      { '/kb': [notion(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -534,7 +533,7 @@ describe('vfsMd', () => {
     )
     ws.mount('/kb').registerCommands([NOTES])
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `qdrant`, read |')
+    expect(markdown).toContain('| `/kb` | `notion`, read |')
     expect(row(markdown, SUPPORTED, '/kb')).toContain('`notes`')
   })
 

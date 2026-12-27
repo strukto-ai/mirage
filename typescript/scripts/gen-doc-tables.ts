@@ -121,9 +121,8 @@ const PEER_FEATURES: readonly { feature: string; packages: readonly string[]; ne
     packages: ['redis'],
     needs: '`RedisVFS`, the Redis file and index cache stores, and the Redis session store.',
   },
-  { feature: 'Postgres', packages: ['pg'], needs: '`PostgresVFS`.' },
-  { feature: 'MongoDB', packages: ['mongodb'], needs: '`MongoDBVFS` and `GridFSVFS`.' },
-  { feature: 'Qdrant', packages: ['@qdrant/js-client-rest'], needs: '`QdrantVFS`.' },
+  { feature: 'Postgres', packages: ['pg'], needs: '`PostgresSqlDriver` for SQL storage.' },
+  { feature: 'GridFS', packages: ['mongodb'], needs: '`GridFSVFS`.' },
   {
     feature: 'SSH',
     packages: ['ssh2'],

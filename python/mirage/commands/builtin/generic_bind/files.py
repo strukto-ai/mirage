@@ -1301,19 +1301,11 @@ def _is_namespace_dir(ctx: Context, path: PathSpec) -> bool:
     read command reported it missing while stat, file, ls, du, find and
     tree all called it a directory.
 
-    The names the namespace owes the path, not a dispatched stat. Both
-    answer for a mount parent, but a dispatched stat also answers from a
-    backend's own listing, and a backend that answers a path it does not
-    hold with entries rather than a miss turns every such path into a
-    directory: postgres reads any first segment as a schema and lists
-    ``tables`` and ``views`` under it, so ``cat /pg/nope.txt`` refused a
-    directory that is not there. The namespace cannot over-claim that
-    way, because it derives a segment only from a mount prefix or a link
-    path it actually holds, and it is the same authority
-    ``namespace_listing`` gates on, so the listing and this refusal
-    cannot disagree. It is hide-filtered for free, which is what keeps
-    the parent of a mount the session may not be told about reading as
-    absence.
+    A backend can synthesize children for a path that does not exist,
+    so a dispatched stat can mistake a missing file for a directory.
+    The namespace derives each child from a visible mount or link.
+    Using the same names as ``namespace_listing`` keeps this check
+    consistent with the listing and respects hidden mounts.
 
     Args:
         ctx (Context): the invocation's context, for its files.

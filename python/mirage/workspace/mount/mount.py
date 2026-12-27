@@ -163,7 +163,6 @@ from mirage.types import (
     Producer,
     ReadPolicy,
     ReadSpec,
-    SearchQuery,
     WalkProbe,
     WritePolicy,
     _file_search_query_arg,
@@ -3535,26 +3534,6 @@ class MountEntry:
                 lambda: self.vfs.copy_from(
                     source.vfs, source._scope(src), self._scope(dst)
                 ),
-            )
-
-    async def search_many(
-        self, paths: list[str], query: SearchQuery
-    ) -> list[tuple[str, str]] | None:
-        """Rank several scopes on this mount as one query.
-
-        For the dispatcher, once it has walked, followed and admitted
-        each scope as it does a ``search``'s one.
-
-        Args:
-            paths (list[str]): the scopes, as virtual paths.
-            query (SearchQuery): the query and its options.
-        """
-        scopes = [self._scope(p) for p in paths]
-        async with self.use():
-            for scope in scopes:
-                self.require_spelled("search", scope, {})
-            return await self._framed(
-                lambda: self.vfs.search_many(scopes, query),
             )
 
     async def read_many(

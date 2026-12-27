@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { Buffer } from 'buffer'
 import { DEFAULT_TIMEOUT } from '../../../../core/api/constants.ts'
 import { judgeSocket } from '../../../../io/web/network.ts'
 import { missingPeer } from '../../../../utils/optional_peer.ts'

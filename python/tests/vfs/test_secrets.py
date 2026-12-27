@@ -123,8 +123,7 @@ async def _hook(text: str) -> list[float]:
 
 
 def test_a_hook_callable_redacts_instead_of_crashing():
-    # box's refresh_fn and qdrant's embed carry no SecretStr in their
-    # type, and still have no serialized form.
+    # Hooks such as Box's refresh_fn have no serialized form.
     data = redacted_config_dump(HookConfig(hook=_hook))
     assert data == {"hook": REDACTED_SECRET, "host": "h"}
     assert revealed_config_dump(HookConfig(hook=_hook))["hook"] == (

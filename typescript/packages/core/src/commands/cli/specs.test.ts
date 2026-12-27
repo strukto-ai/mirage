@@ -42,7 +42,6 @@ const ENTRIES = [
   ['office', 'office'],
   ['pdfinfo', 'pdf'],
   ['pdftotext', 'pdf'],
-  ['search', 'search'],
   ['slack', 'slack'],
   ['trello', 'trello'],
   ['tvly', 'tvly'],
@@ -105,7 +104,7 @@ describe('cli spec registry', () => {
   })
 
   it('an unknown key names the known specs', () => {
-    expect(() => cliSpecFor('spectest4')).toThrow(/known: /)
+    expect(() => cliSpecFor('search')).toThrow("unknown cli 'search' (known: ")
   })
 })
 

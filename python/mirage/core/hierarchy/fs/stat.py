@@ -15,7 +15,7 @@
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from mirage.core.hierarchy.fs.readdir import ExtraFn, Guard
+from mirage.core.hierarchy.fs.readdir import ExtraFn
 from mirage.core.hierarchy.probe import A
 from mirage.core.hierarchy.scope import ROOT, DetectFn, ScopeMatch
 from mirage.errors.fs import enoent
@@ -81,24 +81,17 @@ def entry_stat(
 def make_stat(
     detect: DetectFn,
     *,
-    guards: Mapping[str, Guard[A]] | None = None,
     extras: Mapping[str, ExtraFn] | None = None,
     overrides: Mapping[str, StatHook[A]] | None = None,
 ) -> Callable[..., Awaitable[FileStat]]:
     """Build a hierarchy stat: the listed row, or a shape the kind holds.
 
-    A path its parent's listing names answers with that row, which the
-    mount hands in (``entry``). A kind whose existence the API answers
-    directly has a guard instead, and one that exists by construction
-    (the top-level directories) needs no proof; both answer the shape
-    their scope gives them. An override replaces the whole answer for a
-    kind with a bespoke stat, handed what is at the path and at its
-    parent.
+    Return the row from the parent listing when available. A scope
+    that exists by construction can answer from its shape alone. An
+    override can supply a custom stat using the path and its parent.
 
     Args:
         detect (DetectFn): the backend's scope classifier.
-        guards (Mapping[str, Guard]): per-kind existence checks for a
-            path no listing names.
         extras (Mapping[str, ExtraFn]): per-kind ``FileStat.extra``
             payloads derived from the slots.
         overrides (Mapping[str, StatHook]): per-kind full replacements.
@@ -122,10 +115,7 @@ def make_stat(
             return await override(client, match, path, entry, parent)
         if entry is not None:
             return entry
-        guard = guards.get(match.kind) if guards is not None else None
-        if guard is not None:
-            await guard(client, match, virtual)
-        elif scope.probed:
+        if scope.probed:
             raise enoent(virtual)
         name = path.vfs_path.strip("/").split("/")[-1]
         extra_fn = extras.get(match.kind) if extras is not None else None

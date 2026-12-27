@@ -41,29 +41,29 @@ async def test_a_plain_field_keeps_its_type_and_a_sealed_one_is_read():
     await store.create_entry(
         "vfs",
         EntryInput(
-            name="db",
-            type="postgres",
-            fields={"schemas": ["public", "analytics"]},
-            sealed={"password": "pw"},
+            name="bases",
+            type="airtable",
+            fields={"base_ids": ["appOne", "appTwo"]},
+            sealed={"token": "pat"},
         ),
     )
-    schemas = {"from": "strukto", "ref": "db", "key": "schemas"}
-    password = {"from": "strukto", "ref": "db", "key": "password"}
+    base_ids = {"from": "strukto", "ref": "bases", "key": "base_ids"}
+    token = {"from": "strukto", "ref": "bases", "key": "token"}
     written = {
         "mounts": {
-            "/db": {
-                "vfs": "postgres",
-                "config": {"schemas": schemas, "password": password},
+            "/bases": {
+                "vfs": "airtable",
+                "config": {"base_ids": base_ids, "token": token},
             }
         }
     }
-    config = await with_entries(store, written, ["db"])
-    mount = config.mounts["/db"].config
-    assert mount["schemas"] == ["public", "analytics"]
-    assert SecretRef.model_validate(mount["password"]).key == "password"
+    config = await with_entries(store, written, ["bases"])
+    mount = config.mounts["/bases"].config
+    assert mount["base_ids"] == ["appOne", "appTwo"]
+    assert SecretRef.model_validate(mount["token"]).key == "token"
     assert config.secrets is not None
-    opened = {"schemas": '["public","analytics"]', "password": "pw"}
-    assert config.secrets["strukto"].config == {"entries": {"db": opened}}
+    opened = {"base_ids": '["appOne","appTwo"]', "token": "pat"}
+    assert config.secrets["strukto"].config == {"entries": {"bases": opened}}
 
 
 @pytest.mark.asyncio

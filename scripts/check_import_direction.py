@@ -69,7 +69,6 @@ CLI_SERVICES: dict[str, tuple[str, ...]] = {
     "ntn": ("notion",),
     "office": (),
     "pdf": (),
-    "search": (),
     "slack": ("slack",),
     "trello": ("trello",),
     "tvly": ("tavily",),
@@ -1356,7 +1355,7 @@ def _selftest_cycles() -> int:
     guarded = python_type_checking(
         {
             a: "if TYPE_CHECKING:\n    from .b import B",
-            b: "if TYPE_CHECKING:\n    from qdrant_client import models",
+            b: "if TYPE_CHECKING:\n    from pymongo import MongoClient",
             barrel: "if TYPE_CHECKING:\n    from .a import A",
             nested: "if TYPE_CHECKING:\n    try:\n        from mirage.x import X\n"
             "    except ImportError:\n        pass",

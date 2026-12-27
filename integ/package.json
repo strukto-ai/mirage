@@ -31,7 +31,6 @@
     "@aws-sdk/s3-request-presigner": "^3.1116.0",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@pydantic/monty": "1.7.0",
-    "@qdrant/js-client-rest": "^1.18.0",
     "@struktoai/mirage-browser": "workspace:*",
     "@struktoai/mirage-core": "workspace:*",
     "@struktoai/mirage-node": "workspace:*",
@@ -39,7 +38,6 @@
     "@struktoai/mirage-server": "workspace:*",
     "graphql": "16.11.0",
     "mongodb": "^7.8.0",
-    "pg": "^8.0.0",
     "ssh2": "^1.16.0"
   },
   "devDependencies": {

@@ -324,10 +324,10 @@ REDACTION_CASES = [
         ["LF-SECRET-LEAK"],
     ),
     (
-        "mirage.vfs.mongodb",
-        "MongoDBVFS",
-        "MongoDBConfig",
-        dict(uri="mongodb://user:pwd@h:27017/db"),
+        "mirage.vfs.gridfs",
+        "GridFSVFS",
+        "GridFSConfig",
+        dict(uri="mongodb://user:pwd@h:27017/db", database="db"),
         ["mongodb://user:pwd@h:27017/db"],
     ),
 ]
@@ -379,39 +379,26 @@ def test_ssh_no_redaction_no_override():
     assert state["config"]["username"] == "me"
 
 
-# ── database-backed VFS, built through the registry ──────────────
-
-# The matrix above names classes directly; this one goes through
-# build_vfs, the path a mount actually takes, so a backend that is
-# registry-mountable but carries no state is caught. `secret` is stated
-# outright rather than sniffed: postgres and mongodb bury the password
-# inside a DSN, so no string-shape heuristic finds it. Twin of the
-# TypeScript sweep in packages/node/src/vfs/state_round_trip.test.ts.
-DB_STATE_CASES = [
+# Build through the registry to check snapshot redaction with a secret in
+# a connection URI and with optional credentials left unset.
+REGISTRY_STATE_CASES = [
     (
-        "postgres",
-        dict(dsn="postgresql://u:PGSECRET@localhost:5432/db"),
-        "PGSECRET",
-    ),
-    (
-        "mongodb",
-        dict(uri="mongodb://u:MONGOSECRET@localhost:27017/db"),
+        "gridfs",
+        dict(uri="mongodb://u:MONGOSECRET@localhost:27017/db", database="db"),
         "MONGOSECRET",
     ),
-    ("qdrant", dict(collection="c", api_key="QDRANTSECRET"), "QDRANTSECRET"),
-    # No credential at all. `_walk_config_dump` skips a None secret, so the
-    # field stays null rather than becoming "<REDACTED>" — a planted marker
-    # would claim a credential had been dropped from a snapshot that never
-    # held one. The TypeScript redactors mirror this.
-    ("qdrant", dict(collection="c"), None),
+    ("ssh", dict(host="example.com", username="me"), None),
 ]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name,config,secret",
-    DB_STATE_CASES,
-    ids=[f"{c[0]}-{'secret' if c[2] else 'nocreds'}" for c in DB_STATE_CASES],
+    REGISTRY_STATE_CASES,
+    ids=[
+        f"{c[0]}-{'secret' if c[2] else 'nocreds'}"
+        for c in REGISTRY_STATE_CASES
+    ],
 )
 async def test_registry_vfs_state_masks_credential(name, config, secret):
     from mirage.vfs.registry import build_vfs
@@ -434,8 +421,7 @@ async def test_registry_vfs_state_masks_credential(name, config, secret):
         # An absent secret stays absent. `_walk_config_dump` skips None, so
         # the field is null rather than "<REDACTED>", and load does not
         # demand a fresh config for a snapshot that never held a credential.
-        if "api_key" in state["config"]:
-            assert state["config"]["api_key"] is None
+        assert state["config"].get("password") is None
 
     p.load_state(state)
     await p.close()

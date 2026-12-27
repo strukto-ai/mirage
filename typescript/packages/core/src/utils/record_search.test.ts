@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { KEPT_TEXT_MAX, keptText, recordQueries } from './record_search.ts'
+import { recordQueries } from './record_search.ts'
 
 const KEYS = new Set(['subject', 'body_text', 'flags', 'true', 'seen'])
 
@@ -45,11 +45,4 @@ describe('recordQueries', () => {
   ])('%j (whole word %s) searches %j', (text, wholeWord, queries) => {
     expect(recordQueries(text, KEYS, wholeWord)).toEqual(queries)
   })
-})
-
-it('keeps lowercased text up to the cap', () => {
-  const enc = new TextEncoder()
-  expect(keptText(enc.encode('{"Name":"Ada"}'))).toEqual({ text: '{"name":"ada"}' })
-  expect(keptText(new Uint8Array(KEPT_TEXT_MAX + 1))).toEqual({})
-  expect(keptText(new Uint8Array([0xef, 0xbb, 0xbf, 0x48, 0x69]))).toEqual({ text: '\ufeffhi' })
 })

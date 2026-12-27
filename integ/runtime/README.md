@@ -34,7 +34,7 @@ Code Mode) live with the other tool cases in
 | [`routing/`](routing/)                 | topic   | how a line reaches a runtime                                                                      |
 | [`policy/`](policy/)                   | topic   | route policy, hooks and output limits                                                             |
 | [`config/`](config/)                   | topic   | runtime names, config fields and captures that are refused                                        |
-| [`backend/`](backend/)                 | topic   | guest reads and writes on real redis, S3 and MongoDB                                              |
+| [`backend/`](backend/)                 | topic   | guest reads and writes on real Redis and S3                                                       |
 | [`facade/`](facade/)                   | topic   | the SDK file API (`ws.vfs`)                                                                       |
 | [`monty/`](monty/)                     | runtime | Monty's invocation, argv, streams, policy and Python surface                                      |
 | [`monty_remote/`](monty_remote/)       | runtime | Monty on a remote server: mounts, env, a timeout, an unreachable server                           |
@@ -141,7 +141,6 @@ separated); CI's `integ-sandboxes` job runs `sandbox` with
 | `MIRAGE_QUICKJS_HOME`                        | quickjs on the python host                          |
 | `S3_ENDPOINT`                                | `s3` variants and `backend/` on the typescript host |
 | `REDIS_URL`                                  | `redis` variants and `backend/redis.json`           |
-| `MONGODB_URI`                                | `backend/mongodb.json`                              |
 | `MIRAGE_INTEG_DOCKER_CONTAINER`              | docker                                              |
 | `MIRAGE_INTEG_DOCKER_SECOND_CONTAINER`       | `sandbox/captures.json`: a pid two machines share   |
 | `MIRAGE_INTEG_SSH_HOST`, `_USERNAME`, `_KEY` | ssh, and the `ssh` variants                         |

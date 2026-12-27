@@ -32,27 +32,28 @@ describe('withEntries', () => {
   it('keeps a plain field its type and reads a sealed one from the source', async () => {
     const store = memoryResourceStore()
     await store.createEntry('vfs', {
-      name: 'db',
-      type: 'postgres',
-      fields: { schemas: ['public', 'analytics'] },
-      sealed: { password: 'pw' },
+      name: 'bases',
+      type: 'airtable',
+      fields: { base_ids: ['appOne', 'appTwo'] },
+      sealed: { token: 'pat' },
     })
-    const password = { from: 'strukto', ref: 'db', key: 'password' }
+    const baseIds = { from: 'strukto', ref: 'bases', key: 'base_ids' }
+    const token = { from: 'strukto', ref: 'bases', key: 'token' }
     const written = {
       mounts: {
-        '/db': {
-          vfs: 'postgres',
-          config: { schemas: { from: 'strukto', ref: 'db', key: 'schemas' }, password },
+        '/bases': {
+          vfs: 'airtable',
+          config: { base_ids: baseIds, token },
         },
       },
     }
-    const cfg = await withEntries(store, written, ['db'])
-    const mount = (cfg.mounts as Record<string, { config: Record<string, unknown> }>)['/db']
-    expect(mount?.config.schemas).toEqual(['public', 'analytics'])
-    expect(mount?.config.password).toEqual(password)
+    const cfg = await withEntries(store, written, ['bases'])
+    const mount = (cfg.mounts as Record<string, { config: Record<string, unknown> }>)['/bases']
+    expect(mount?.config.base_ids).toEqual(['appOne', 'appTwo'])
+    expect(mount?.config.token).toEqual(token)
     expect(cfg.secrets?.strukto).toEqual({
       source: 'strukto',
-      config: { entries: { db: { schemas: '["public","analytics"]', password: 'pw' } } },
+      config: { entries: { bases: { base_ids: '["appOne","appTwo"]', token: 'pat' } } },
     })
   })
 })

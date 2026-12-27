@@ -307,11 +307,7 @@ def check_capabilities(
 ) -> list[str]:
     """Per-VFS behavior values: TTLs, caching, snapshot support.
 
-    Registry membership says a backend can be built; these say what it
-    does once mounted, and they are just as hand-maintained. Python kept
-    the 600 s ``index_ttl`` default for postgres and mongodb where
-    typescript pins 0, so a python mount could serve a ten-minute-stale
-    listing of a live schema while its typescript twin was exact.
+    Compare defaults that affect behavior after a backend is mounted.
 
     Args:
         loaded (dict[str, dict[str, Any]]): the three VFS trees.
@@ -494,12 +490,8 @@ def check_vfs_names(
 ) -> list[str]:
     """Registry membership, the surface the command specs cannot see.
 
-    A VFS's ``_meta`` entries say it registers commands; nothing said
-    it could be *built* by name. The two sets have drifted — python once had no
-    ``sharepoint`` factory and the typescript registries no ``qdrant`` one
-    — while every command spec stayed identical,
-    because registering a command and being constructible are different
-    tables.
+    The registry and the command tables are maintained independently.
+    Check that each VFS with registered commands can be built by name.
 
     Args:
         loaded (dict[str, dict[str, Any]]): the three VFS trees.

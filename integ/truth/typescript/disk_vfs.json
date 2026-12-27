@@ -19,7 +19,6 @@
     "  example.json",
     "  example.jsonl",
     "  example.pdf",
-    "  qdrant.json",
     "",
     "--- fs.promises.readFile(\"/data/example.json\", \"utf-8\") ---",
     {

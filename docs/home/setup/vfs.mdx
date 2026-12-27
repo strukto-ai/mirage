@@ -2,11 +2,11 @@
 title: "Virtual Filesystem for AI Agents"
 sidebarTitle: Overview
 icon: grid-2
-description: "Mount S3, Slack, PostgreSQL, Google Drive and more as folders agents read with ls, cat, grep and find, and set each mount's capacity and write behavior."
+description: "Mount S3, Slack, Redis, Google Drive and more as folders agents read with ls, cat, grep and find, and set each mount's capacity and write behavior."
 ---
 
 Each data source is a VFS mounted under its own folder: S3 under `/s3`, Slack
-under `/slack`, PostgreSQL under `/pg`. An agent reads them all with `ls`,
+under `/slack`, Redis under `/redis`. An agent reads them all with `ls`,
 `cat`, `grep` and `find`. [RAM](/home/setup/ram) needs no credentials, so
 start there.
 
@@ -82,11 +82,9 @@ grep -rw refund /slack/channels/
 
 ## Supported VFS
 
-In a browser, [Redis](/typescript/vfs/redis#browser) needs an HTTP endpoint,
-[PostgreSQL](/typescript/vfs/postgres) Neon and
-[MongoDB](/typescript/vfs/mongodb) an HTTP bridge. On
-[Cloudflare](/typescript/cloudflare-quickstart), Qdrant, PostgreSQL and Email
-need their client packages installed.
+In a browser, [Redis](/typescript/vfs/redis#browser) needs an HTTP endpoint.
+On [Cloudflare](/typescript/cloudflare-quickstart), install the client
+packages for [Email](/typescript/vfs/email).
 
 ### Local
 
@@ -135,8 +133,6 @@ need their client packages installed.
 
 | VFS | Python | Node.js | Browser | Cloudflare |
 | --- | :-: | :-: | :-: | :-: |
-| <img noZoom src="/images/postgres-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[PostgreSQL](/home/setup/postgres) | ✓ | ✓ | ✓ | ✓ |
-| <img noZoom src="/images/mongodb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[MongoDB](/home/setup/mongodb) | ✓ | ✓ | ✓ |  |
 | <img noZoom src="/images/mongodb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[GridFS](/home/setup/gridfs) | ✓ | ✓ |  |  |
 | <img noZoom src="/images/redis-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Redis](/home/setup/redis) | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="database" size={14} /> [SQL](/home/setup/sql) | ✓ | ✓ |  | ✓ |
@@ -146,7 +142,6 @@ need their client packages installed.
 
 | VFS | Python | Node.js | Browser | Cloudflare |
 | --- | :-: | :-: | :-: | :-: |
-| <img noZoom src="/images/qdrant-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Qdrant](/home/setup/qdrant) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Hugging Face Datasets](/home/setup/hf_datasets) | ✓ | ✓ |  | ✓ |
 
 ### Developer

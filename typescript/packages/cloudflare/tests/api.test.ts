@@ -690,28 +690,7 @@ describe('the server API in workerd', () => {
     }
   })
 
-  // A live Postgres the worker reaches over a TCP socket, as pg does in workerd.
-  it.skipIf(process.env.MIRAGE_CLOUDFLARE_POSTGRES_DSN === undefined)(
-    'mounts Postgres through pg over a socket',
-    async () => {
-      const created = await call('POST', '/v1/workspaces', {
-        id: 'pg',
-        config: {
-          mounts: {
-            '/': { vfs: 'ram' },
-            '/pg': { vfs: 'postgres', config: { dsn: process.env.MIRAGE_CLOUDFLARE_POSTGRES_DSN } },
-          },
-        },
-      })
-      expect(created.status).toBe(201)
-      expect((await shell('pg', 'ls /pg/public/tables')).stdout).toContain('notes')
-      expect((await shell('pg', 'cat /pg/public/tables/notes/rows.jsonl')).stdout).toContain(
-        'hi from pg',
-      )
-    },
-  )
-
-  it("holds a database's and a mail server's sockets to the network rule", async () => {
+  it("holds a mail server's sockets to the network rule", async () => {
     const account = {
       imap_host: 'mail.test',
       smtp_host: 'mail.test',
@@ -723,11 +702,10 @@ describe('the server API in workerd', () => {
       config: {
         mounts: {
           '/': { vfs: 'ram' },
-          '/pg': { vfs: 'postgres', config: { dsn: 'postgres://u:p@db.test:5432/x' } },
           '/mail': { vfs: 'email', config: account },
         },
         tools: { himalaya: { source: { cli: 'himalaya' }, config: account } },
-        network: { denied_domains: ['db.test', 'mail.test'] },
+        network: { denied_domains: ['mail.test'] },
       },
     })
     expect(created.status).toBe(201)
@@ -741,7 +719,6 @@ describe('the server API in workerd', () => {
       expect(exit_code).not.toBe(0)
       return `${stdout}${stderr}`
     }
-    expect(await refused('ls /pg/public/tables')).toContain('Permission denied')
     expect(await refused('ls /mail')).toContain('Permission denied')
     expect(
       await refused("printf 'To: a@b.test\\nSubject: s\\n\\nhi\\n' | himalaya message send"),

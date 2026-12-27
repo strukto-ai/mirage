@@ -15,10 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
-import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { Codec, DATE, JSON_NAME } from '../codec.ts'
-import type { ExtraFn, Guard } from './readdir.ts'
 import { Slot, Scope, makeDetectScope } from '../scope.ts'
 import { entryStat, makeStat, type StatHook } from './stat.ts'
 
@@ -42,12 +40,6 @@ const SCOPES: readonly Scope[] = [
 
 const detectScope = makeDetectScope(SCOPES)
 
-const TREE: Record<string, string[]> = {
-  rooms: ['red', 'blue'],
-  red: ['a.json', 'b.json'],
-  blue: [],
-}
-
 class FakeClient extends BackendClient {
   readonly calls: string[] = []
 }
@@ -61,18 +53,8 @@ function spec(mountPath: string): PathSpec {
   })
 }
 
-const roomGuard: Guard<FakeClient> = (client, match, virtual) => {
-  const room = match.slots.room ?? ''
-  client.calls.push(`guard:${room}`)
-  if (!(TREE.rooms ?? []).includes(room)) return Promise.reject(enoent(virtual))
-  return Promise.resolve()
-}
-
-const roomExtra: ExtraFn = (match) => ({ room: match.slots.room ?? '' })
-
 const STAT = makeStat<FakeClient>(detectScope, {
-  guards: { room: roomGuard },
-  extras: { room: roomExtra },
+  extras: { rooms: (match) => ({ kind: match.kind }) },
 })
 
 describe('hierarchy makeStat', () => {
@@ -82,22 +64,21 @@ describe('hierarchy makeStat', () => {
     const st = await STAT(client, spec('/rooms'))
     expect(st.type).toBe(FileType.DIRECTORY)
     expect(st.name).toBe('rooms')
+    expect(st.extra).toEqual({ kind: 'rooms' })
     expect(client.calls).toEqual([])
   })
 
-  it('answers a listed row without its guard', async () => {
+  it('answers a listed row without probing', async () => {
     const client = new FakeClient()
     const row = new FileStat({ name: 'red', type: FileType.DIRECTORY, extra: { room: 'red' } })
     expect(await STAT(client, spec('/rooms/red'), row)).toBe(row)
     expect(client.calls).toEqual([])
   })
 
-  it('carries extras on a guarded dir no listing names', async () => {
-    const client = new FakeClient()
-    const st = await STAT(client, spec('/rooms/red'))
-    expect(st.type).toBe(FileType.DIRECTORY)
-    expect(st.extra).toEqual({ room: 'red' })
-    expect(client.calls).toEqual(['guard:red'])
+  it('is ENOENT for a probed directory missing from the listing', async () => {
+    await expect(STAT(new FakeClient(), spec('/rooms/red'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
   })
 
   it('is ENOENT for a probed leaf no listing names', async () => {

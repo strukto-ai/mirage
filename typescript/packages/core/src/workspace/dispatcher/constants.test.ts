@@ -69,7 +69,6 @@ describe('dispatcher op sets', () => {
       'read_tree',
       'rename',
       'rm_r',
-      'search',
       'search_files',
       'walk_tree',
     ]
@@ -77,11 +76,6 @@ describe('dispatcher op sets', () => {
     expect(sorted(NATIVE_WALK_OPS)).toEqual(
       [...subtree.filter((name) => name !== 'rename'), 'copy'].sort(),
     )
-    expect(sorted(HIDE_FILTERED_OPS)).toEqual([
-      'files_containing',
-      'read_tree',
-      'search',
-      'search_files',
-    ])
+    expect(sorted(HIDE_FILTERED_OPS)).toEqual(['files_containing', 'read_tree', 'search_files'])
   })
 })

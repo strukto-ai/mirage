@@ -1400,13 +1400,9 @@ async def test_ln_refuses_a_name_a_file_already_holds():
 
 @pytest.mark.asyncio
 async def test_ln_into_a_synthesized_tree_is_not_an_occupied_name():
-    """A directory an API tree invents is not evidence the name is taken.
-
-    Those trees answer for a path nobody has created: a postgres schema
-    directory lists ``tables/`` and ``views/`` before anything asks
-    whether the schema is there, and a grouping mount stats every path
-    under a live collection as a directory. Refusing on either reading
-    denied the ordinary case of adding a link inside a mounted tree.
+    """A backend can return a directory for every stat and fixed
+    children for every listing. A link may still take a name absent
+    from its parent's listing.
     """
     ws = _ws()
     mount = ws._registry.try_mount_for("/data")

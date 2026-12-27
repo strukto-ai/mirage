@@ -105,9 +105,7 @@ def test_leaf_and_invalid_paths_refuse(client):
 
 
 def test_dot_prefixed_names_are_dropped_from_listings(client):
-    # The classifier refuses every dot-leading segment, so a listing
-    # must not advertise one (a quoted postgres schema can be named
-    # ".foo"; every other op would report it absent).
+    # Exclude hidden names because the classifier rejects them on lookup.
     async def hidden_rooms(a, match):
         rooms = await list_rooms(a, match)
         return [replace(rooms[0], name=".secret"), *rooms]

@@ -18,7 +18,6 @@ import pytest
 
 from mirage.agents.hermes.constants import (
     KEYED_MACHINES,
-    MONGO_VFS,
     OAUTH_VFS,
 )
 from mirage.agents.hermes.credentials import (
@@ -39,8 +38,6 @@ PROFILE = {
     "KEY": "k",
     "SECRET": "s",
     "TOKEN": "t",
-    "DSN": "postgresql://u:p@h/d",
-    "BARE_DSN": "postgresql://u@h/d",
 }
 BASE = "processes: workspace\nmounts:\n  /tmp: {vfs: ram, mode: write}\n"
 
@@ -177,14 +174,6 @@ REFUSED = {
         "{oauth: {client_id: c, client_secret: '${SECRET}'}}}\n",
         "fetch the OAuth token",
     ),
-    "postgres with no password": (
-        "  /p: {vfs: postgres, config: {dsn: 'postgresql://u@h/d'}}\n",
-        "pgpass",
-    ),
-    "a postgres pointer with no password": (
-        "  /p: {vfs: postgres, config: {dsn: {from: env, key: BARE_DSN}}}\n",
-        "pgpass",
-    ),
     "a session profile's dotenv entry": (
         "profiles:\n  dev:\n    env:\n      T: {from: dotenv, key: T}\n",
         "profiles.dev.env.T",
@@ -213,9 +202,9 @@ REFUSED = {
         "machines:\n  p: {provider: in_process, runtime: 'pkg.mod:Runtime'}\n",
         "machines.p",
     ),
-    "a mongodb aws login": (
-        "  /m: {vfs: mongodb, config: "
-        "{uri: 'mongodb://h/?authMechanism=MONGODB-AWS'}}\n",
+    "a GridFS AWS login": (
+        "  /m: {vfs: gridfs, config: "
+        "{database: files, uri: 'mongodb://h/?authMechanism=MONGODB-AWS'}}\n",
         "MONGODB-AWS",
     ),
     "an ssh machine": (
@@ -259,12 +248,6 @@ ALLOWED = {
     "aws_access_key_id: '${KEY}', aws_secret_access_key: '${SECRET}'}\n",
     "a google access token": "  /g: {vfs: gdrive, config: "
     "{access_token: '${TOKEN}'}}\n",
-    "postgres with a password": "  /p: {vfs: postgres, config: "
-    "{dsn: 'postgresql://u:${SECRET}@h/d'}}\n",
-    "postgres with a password in the query": "  /p: {vfs: postgres, "
-    "config: {dsn: 'postgresql://u@h/d?password=${SECRET}'}}\n",
-    "a postgres pointer with a password": "  /p: {vfs: postgres, config: "
-    "{dsn: {from: env, key: DSN}}}\n",
     "an e2b machine with a key": "machines:\n  e: {provider: e2b, "
     "api_key: '${KEY}'}\n",
     "a built-in CLI": "tools:\n  gh: {source: {cli: gh}, "
@@ -303,7 +286,6 @@ UNCHECKED_VFS = {
     "notion",
     "onedrive",
     "outlook",
-    "qdrant",
     "ram",
     "redis",
     "sharepoint",
@@ -327,7 +309,7 @@ UNJUDGED = (
 
 @NEEDS_S3
 def test_every_backend_has_been_judged():
-    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "mcp"}
+    judged = {*OAUTH_VFS, "gridfs", "ssh", "mcp"}
     judged |= {name for name in REGISTRY if _s3_shaped(name)}
     assert set(REGISTRY) - judged == UNCHECKED_VFS, UNJUDGED
 

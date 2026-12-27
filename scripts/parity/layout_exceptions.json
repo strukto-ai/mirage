@@ -56,9 +56,6 @@
     "slash": "What Python's standard library already provides: Leading and trailing slash trimming; Python spells it str.strip('/').",
     "sort": "What Python's standard library already provides: Code-point string order; Python's str comparison is code-point order, where JavaScript's default compares UTF-16 code units.",
     "text": "What Python's standard library already provides: Trailing newline trimming; Python spells it str.rstrip('\\n')."
-   },
-   "python_only": {
-    "json_canonical": "Folds integral floats in pymongo/asyncpg rows to int so json.dumps prints 1, not 1.0. JavaScript has one number type and JSON.stringify already prints 1."
    }
   },
   "agents/openai_agents": {
@@ -83,28 +80,6 @@
    "typescript_only": {
     "read_client": "One read's SDK client over the HTTP connections its mount's reads share (openReadConnections in client.ts): the JavaScript SDK takes its HTTP handler apart from its client, so TypeScript shares only that and builds the client per read. aiobotocore ties connections to a client, so Python keeps a whole client per loop in `session`.",
     "client_browser": "The browser transport: S3 commands become fetches against the caller's presigned URLs (presignedUrlProvider, itself excused in parity_exceptions.json). Python has no browser runtime."
-   }
-  },
-  "core/mongodb": {
-   "typescript_only": {
-    "_driver": "The driver seam core's mongodb code talks to, so node's native driver and the browser's http_driver plug into one implementation. Python has one driver (pymongo's AsyncMongoClient), which its core calls directly."
-   }
-  },
-  "core/postgres": {
-   "typescript_only": {
-    "_driver": "The driver seam core's postgres code talks to, so node's pg and the browser's neon_driver plug into one implementation. Python has one driver (asyncpg), which its core calls directly."
-   }
-  },
-  "vfs/mongodb": {
-   "typescript_only": {
-    "http_driver": "The browser's mongodb driver, over the caller's HTTP proxy (see core/mongodb/_driver). Python has no browser runtime.",
-    "store": "Node's MongoDriver over the npm mongodb driver, plugged into core/mongodb/_driver (already excused). Python's core/mongodb/client.py opens pymongo's AsyncMongoClient itself."
-   }
-  },
-  "vfs/postgres": {
-   "typescript_only": {
-    "neon_driver": "The browser's postgres driver, over Neon's serverless HTTP endpoint (see core/postgres/_driver). Python has no browser runtime.",
-    "store": "Node's PgDriver over npm pg, plugged into core/postgres/_driver (already excused). Python's core/postgres/client.py opens asyncpg itself."
    }
   },
   ".": {

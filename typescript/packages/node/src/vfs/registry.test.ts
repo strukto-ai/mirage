@@ -83,9 +83,9 @@ describe('node VFS registry', () => {
     await expect(buildVfs('github', { token: [], owner: 'o', repo: 'r' })).rejects.toThrow(
       /^github: token: invalid_type$/,
     )
-    await expect(buildVfs('postgres', { dsn: 'd', max_read_rows: 'many' })).rejects.toThrow(
-      /^postgres: maxReadRows: invalid_type$/,
-    )
+    await expect(
+      buildVfs('gridfs', { uri: 'mongodb://localhost', database: 'db', keep_revisions: 'many' }),
+    ).rejects.toThrow(/^gridfs: keepRevisions: invalid_type$/)
     // A Google mount naming no credential is refused here, not on its first
     // read; the model-level check reports as `config`, as python's does.
     await expect(buildVfs('gdrive', { api_base: 'http://127.0.0.1:1' })).rejects.toThrow(
@@ -230,24 +230,14 @@ describe('node VFS registry', () => {
     expect(vfsStateRequiresOverride(oneDrive.getState())).toBe(true)
   })
 
-  it('builds MongoDB with uri', async () => {
-    const r = await buildVfs('mongodb', { uri: 'mongodb://localhost' })
-    expect(r.name).toBe('mongodb')
-  })
-
-  it('builds Postgres with dsn', async () => {
-    const r = await buildVfs('postgres', {
-      dsn: 'postgres://localhost/db',
-    })
-    expect(r.name).toBe('postgres')
-  })
-
-  it('Postgres: accepts snake_case max_read_rows → maxReadRows', async () => {
-    const r = (await buildVfs('postgres', {
-      dsn: 'postgres://localhost/db',
-      max_read_rows: 50,
-    })) as unknown as { config: { maxReadRows: number } }
-    expect(r.config.maxReadRows).toBe(50)
+  it('builds GridFS and accepts snake_case keep_revisions', async () => {
+    const r = (await buildVfs('gridfs', {
+      uri: 'mongodb://localhost',
+      database: 'db',
+      keep_revisions: 5,
+    })) as unknown as { name: string; config: { keepRevisions: number } }
+    expect(r.name).toBe('gridfs')
+    expect(r.config.keepRevisions).toBe(5)
   })
 
   it('builds Notion with api key', async () => {

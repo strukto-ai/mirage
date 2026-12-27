@@ -490,9 +490,8 @@ def _visible_answer(
 
     What the walk the read stands in for would see, since every call it
     makes reads a hidden path as absent: a ``read_tree`` answer keeps the
-    entries left visible, keyed below ``path``; ``files_containing``
-    keeps the files left visible; ``search`` keeps the records whose
-    path is visible.
+    visible entries keyed below ``path``, and ``files_containing`` keeps
+    the visible files.
 
     Args:
         name (str): the op, one of ``HIDE_FILTERED_OPS``.
@@ -507,9 +506,7 @@ def _visible_answer(
             for key, st in result.items()
             if path_visible(vis, f"{base}/{key}")
         }
-    if name == "files_containing":
-        return [hit for hit in result if path_visible(vis, hit.virtual)]
-    return [hit for hit in result if path_visible(vis, hit[0])]
+    return [hit for hit in result if path_visible(vis, hit.virtual)]
 
 
 def _guards_walks(vfs: VFS, limit: int) -> bool:
@@ -2153,12 +2150,6 @@ class Dispatcher:
                 kwargs.pop("hold", True),
             )
             return batch, IOResult()
-        scopes = kwargs.pop("scopes", ()) if name == "search" else ()
-        if scopes:
-            hits = await self._search_together(
-                [path, *scopes], caller, report, kwargs
-            )
-            return hits, IOResult()
         await self._prepare(caller)
         # With no walk guard on any mount, no path reaches one to ask.
         if name == "before_full_walk" and not any(
@@ -2336,7 +2327,7 @@ class Dispatcher:
         if await self._declines(call):
             if across is not None:
                 raise exdev(call.path)
-            if call.name in ("search", "files_containing", "search_files"):
+            if call.name in ("files_containing", "search_files"):
                 return None, IOResult()
             raise walk_declined(str(mount.vfs.name), call.name, call.path)
         mark = declared(type(mount.vfs), name) or CALLS.get(name)
@@ -3461,86 +3452,6 @@ class Dispatcher:
             self._observe_reads(call, mount, delivered=delivered)
         finally:
             await close_quietly(source)
-
-    async def _search_together(
-        self,
-        scopes: list[PathSpec],
-        caller: Caller,
-        report: OpReport | None,
-        kwargs: dict[str, Any],
-    ) -> list[tuple[str, str]] | None:
-        """Rank several scopes as one query, as a store's ``search_many``
-        does.
-
-        One call answers for them all where one mount serves every scope
-        and its VFS ranks a batch, past the same checks each scope's own
-        search meets: each is walked and followed, a path rule or a coded
-        pre_vfs policy reaching below any of them declines the batch
-        (None), and every hit the session hides is dropped. Otherwise, and
-        while a post_vfs policy speaks for the session (it judges each
-        scope's answer on its own), each scope is searched on its own and
-        the hits joined in scope order, as they are where the caller's
-        unit holds a file below a scope, which its own search declines.
-
-        Args:
-            scopes (list[PathSpec]): the scopes, as the caller named them.
-            caller (Caller): who makes the search.
-            report (OpReport | None): the caller's report.
-            kwargs (dict[str, Any]): the search's own arguments.
-        """
-        await self._prepare(caller)
-        calls: list[_Call] = []
-        for typed in scopes:
-            call = await self._walk(
-                "search", typed, dict(kwargs), caller.rule_gate, report, caller
-            )
-            self._follow(call)
-            calls.append(call)
-        mount = self._namespace.try_mount_for(calls[0].path.virtual)
-        stage = caller.stage
-        if (
-            mount is None
-            or not mount.vfs.supports("search_many")
-            or any(
-                self._namespace.try_mount_for(call.path.virtual) is not mount
-                for call in calls
-            )
-            or (
-                stage is not None
-                and any(stage.under(call.path.virtual) for call in calls)
-            )
-            or await self._namespace.registry.policies.wants_for(
-                "post_vfs", _session_id(caller)
-            )
-        ):
-            hits: list[tuple[str, str]] = []
-            for typed in scopes:
-                answer, _ = await self._dispatch(
-                    "search", typed, caller, report=report, **kwargs
-                )
-                if answer is None:
-                    return None
-                hits.extend(answer)
-            return hits
-        for call in calls:
-            if await self._declines(call):
-                return None
-        mark = declared(type(mount.vfs), "search") or CALLS["search"]
-        boundary = self._boundary(mount, caller)
-        for call in calls:
-            boundary = await self._admit(call, mount, mark)
-        await mount.ensure_ready()
-        result = await mount.search_many(
-            [call.path.virtual for call in calls], **kwargs
-        )
-        _served(report, result)
-        if result is not None:
-            result = [
-                hit
-                for hit in result
-                if path_visible(caller.visibility, hit[0])
-            ]
-        return await boundary.complete(mark, calls[0].path, False, result)
 
     async def _batch_read(
         self,
@@ -6268,9 +6179,8 @@ class Dispatcher:
             result = self._tree_rows(
                 call, self._with_links(call.path, result, call.vis)
             )
-        # A tree read keys its entries below the path; a search names each
-        # hit itself, and a store can rank a hit from outside the scope (a
-        # whole table, a filter it ignores), so every hit is checked.
+        # A tree read keys its entries below the path. files_containing
+        # names each hit by its own path, so check every hit.
         if (
             call.name in HIDE_FILTERED_OPS
             and call.name != "search_files"
@@ -7019,17 +6929,11 @@ class Dispatcher:
         namespace goes first: a link, and a directory that exists only
         because a mount or a link sits below it, are structure no
         backend can see, and a mount root is the deployment's own
-        configuration. Then the backend's row, which settles a file. A
-        directory row settles nothing, because an API tree synthesizes
-        its directories: a postgres schema lists ``tables/`` and
-        ``views/`` before anything has asked whether that schema is
-        there, and a grouping mount stats every path under a live
-        collection as a directory. So a directory is proven the way the
-        hierarchy kit itself proves one, by appearing in its parent's
-        listing, which is also the only way a prefix store can answer
-        for a directory that is nothing but a set of keys. Cannot reuse
-        ``resolve_path_stat``: that dispatches, and the dispatcher is what
-        dispatch is inside of.
+        configuration. The backend's stat can prove a file exists. An
+        API can synthesize a directory for any matching path, so check
+        for the name in its parent's listing. A prefix store can also
+        prove a directory this way even if it holds only keys below it.
+        Calling ``resolve_path_stat`` here would reenter the dispatcher.
 
         The parent's listing comes back beside the answer, None when no
         probe reached it or it gave none, because a listing with entries

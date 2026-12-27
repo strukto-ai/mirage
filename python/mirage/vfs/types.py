@@ -1,8 +1,8 @@
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
-from typing import Any, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
-from mirage.types import FileStat, MetadataFields, PathSpec, SearchQuery
+from mirage.types import FileStat, MetadataFields
 
 # An async generator can stream directly. A factory can decline before
 # opening a cursor, including after an asynchronous capability check.
@@ -63,45 +63,3 @@ class MountCommand(Protocol):
 
     @property
     def spec(self) -> MountCommandSpec: ...
-
-
-class SearchOp(Protocol):
-    """Search a resource; None declines, [] means no results.
-
-    One ``(path, record)`` pair per hit: the hit's virtual path and the
-    text record the ``search`` CLI prints. Errors and incomplete
-    results must be reported, never treated as misses.
-    """
-
-    def __call__(
-        self,
-        client: Any,
-        path: PathSpec,
-        query: SearchQuery,
-        /,
-    ) -> Awaitable[list[tuple[str, str]] | None]: ...
-
-
-class SearchManyOp(Protocol):
-    """Search several scopes as one ranked query."""
-
-    def __call__(
-        self,
-        client: Any,
-        paths: list[PathSpec],
-        query: SearchQuery,
-        /,
-    ) -> Awaitable[list[tuple[str, str]] | None]: ...
-
-
-@dataclass(frozen=True, kw_only=True)
-class SearchOps:
-    """Optional resource search, what the ``search`` CLI asks.
-
-    Args:
-        search (SearchOp): the resource's single-scope search callback.
-        search_many (SearchManyOp): the batch ranking.
-    """
-
-    search: SearchOp
-    search_many: SearchManyOp

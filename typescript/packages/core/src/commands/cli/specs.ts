@@ -88,7 +88,6 @@ export function cliSpecFor(name: string): CLI {
       officecli: 'office',
       pdfinfo: 'pdf',
       pdftotext: 'pdf',
-      search: 'search',
       slack: 'slack',
       trello: 'trello',
       tvly: 'tvly',

@@ -70,8 +70,8 @@ def test_generic_hands_back_the_shared_command():
 
 
 def test_generic_for_a_backend_registers_a_copy_for_it():
-    ls = generic("ls", vfs="qdrant")
-    assert (ls.name, ls.vfs) == ("ls", "qdrant")
+    ls = generic("ls", vfs="airtable")
+    assert (ls.name, ls.vfs) == ("ls", "airtable")
     assert ls is not generic("ls")
     assert ls.spec == generic("ls").spec
 

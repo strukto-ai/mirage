@@ -15,11 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   byteLength,
-  ESCAPE_LEAD,
-  isBlank,
   NAME_MAX_BYTES,
   pathSafeName,
-  SAFE_SLASH,
   sanitizeLabel,
   sanitizeName,
   truncateBytes,
@@ -183,47 +180,27 @@ describe('sanitizeLabel', () => {
   })
 })
 
-describe('SAFE_SLASH', () => {
-  it('is the one character pathSafeName renders a slash as', () => {
-    // Every backend that renders an API name as a path segment emits it,
-    // and the codec that inverts the rendering imports it from here rather
-    // than copying the literal.
-    expect(SAFE_SLASH).toBe('\u2215')
-    expect(pathSafeName('a/b')).toBe(`a${SAFE_SLASH}b`)
-  })
-})
-
-describe('ESCAPE_LEAD', () => {
-  it('leads a dot-led name so it stays listable and openable', () => {
-    // The hierarchy classifies a dot-led segment as hidden: it is dropped
-    // from every listing and refused as a path. A name that starts with a
-    // dot therefore carries the escape lead, which the segment codec reads
-    // as "the next character is literal".
-    expect(ESCAPE_LEAD).toBe('\u2044')
-    expect(pathSafeName('.env')).toBe(`${ESCAPE_LEAD}.env`)
-    expect(pathSafeName('..')).toBe(`${ESCAPE_LEAD}..`)
-    expect(pathSafeName('./x')).toBe(`${ESCAPE_LEAD}.${SAFE_SLASH}x`)
+describe('pathSafeName', () => {
+  it('escapes slashes and leading dots', () => {
+    expect(pathSafeName('a/b')).toBe('a∕b')
+    expect(pathSafeName('.env')).toBe('⁄.env')
+    expect(pathSafeName('..')).toBe('⁄..')
+    expect(pathSafeName('./x')).toBe('⁄.∕x')
     expect(pathSafeName('a.b')).toBe('a.b')
     expect(pathSafeName(' ')).toBe('unknown')
   })
 })
 
-describe('isBlank', () => {
-  it('is the White_Space property in both languages', () => {
-    // `trim` also strips U+FEFF and leaves U+0085, and python's `str.strip`
-    // also strips U+001C..U+001F, so the same value was blank in one runtime
-    // and spelled in the other. Blank is Unicode's White_Space property,
-    // spelled out once here and read by every name sanitizer and the codec.
+describe('Unicode White_Space', () => {
+  it('defines a blank name for all sanitizers', () => {
     for (const blank of ['', ' ', '\t\n', '\u0085', '\u00a0', '\u2028', '\u3000']) {
-      expect(isBlank(blank)).toBe(true)
       expect(pathSafeName(blank)).toBe('unknown')
       expect(sanitizeName(blank)).toBe('unknown')
       expect(sanitizeLabel(blank, { fallback: 'X', maxLen: 10 })).toBe('X')
     }
     for (const spelled of ['\u001c', '\u001f', '\ufeff', 'a', ' a ']) {
-      expect(isBlank(spelled)).toBe(false)
+      expect(pathSafeName(spelled)).toBe(spelled)
     }
-    expect(pathSafeName('\ufeff')).toBe('\ufeff')
   })
 
   it('is the class the unsafe-character sweep reads too', () => {
@@ -258,5 +235,5 @@ it('treats a lone surrogate as unsafe in a name and keeps it in a path', () => {
   expect(sanitizeName('\ud800abc')).toBe('abc')
   expect(sanitizeLabel('\udc80', { fallback: 'X', maxLen: 10 })).toBe('X')
   expect(pathSafeName('.x\udc80')).toBe('⁄.x\udc80')
-  expect(isBlank('\udc80')).toBe(false)
+  expect(pathSafeName('\udc80')).toBe('\udc80')
 })

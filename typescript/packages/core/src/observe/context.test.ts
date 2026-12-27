@@ -112,7 +112,7 @@ describe('recordingScope / record / setMountContext', () => {
           record('read', '/s3/c.txt', 's3', 1, startOp())
         }, null)
         await setMountContext(async () => {
-          record('read', '/db/d.txt', 'postgres', 1, startOp())
+          record('read', '/db/d.txt', 'sql', 1, startOp())
         }, 'db-id')
         record('read', '/s3/e.txt', 's3', 1, startOp())
       }, 's3-id'),

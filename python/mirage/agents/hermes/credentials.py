@@ -16,14 +16,13 @@ import logging
 from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict
 
 from mirage.agents.hermes.constants import (
     AWS_MECHANISM,
     KEYED_MACHINES,
-    MONGO_VFS,
     OAUTH_CLIS,
     OAUTH_VFS,
     OUTSIDE,
@@ -296,7 +295,7 @@ def through_hermes(
     def filled(pointer: dict[str, Any]) -> str:
         return secrets[pointer["key"]]
 
-    # Judged with each key in place, so a dsn read through a pointer counts.
+    # Judged with each key in place, so a URI read through a pointer counts.
     refusals = ambient_refusals(
         config.model_copy(update=_rewritten(config, filled))
     )
@@ -367,14 +366,7 @@ def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
         return f"{label}: Mirage would refresh the OAuth token itself"
     if config.get("oauth"):
         return f"{label}: Mirage would fetch the OAuth token itself"
-    if vfs == "postgres":
-        dsn = urlsplit(str(config.get("dsn", "")))
-        if dsn.password is None and "password" not in parse_qs(dsn.query):
-            return (
-                f"{label}: a dsn with no password reads PGPASSWORD "
-                "or ~/.pgpass"
-            )
-    if vfs in MONGO_VFS:
+    if vfs == "gridfs":
         uri = urlsplit(str(config.get("uri", "")))
         if AWS_MECHANISM in uri.query.upper() and uri.password is None:
             return f"{label}: MONGODB-AWS with no key reads ~/.aws"

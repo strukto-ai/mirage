@@ -79,7 +79,6 @@ HELD_WRITE_OPS = frozenset(
 HELD_DECLINED_OPS = READ_SHORTCUT_OPS | {
     "read_tree",
     "walk_tree",
-    "search",
     "files_containing",
     "search_files",
 }
@@ -163,7 +162,7 @@ NATIVE_WALK_OPS = SUBTREE_OPS - {"rename"} | COPY_OPS
 # declining, which leaves what the walk would see, since a hidden path
 # reads as absent everywhere.
 HIDE_FILTERED_OPS = frozenset(
-    {"read_tree", "search", "files_containing", "search_files"}
+    {"read_tree", "files_containing", "search_files"}
 )
 
 # Ops that open the regular file they name with O_CREAT, which answers

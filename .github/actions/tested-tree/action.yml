@@ -22,9 +22,6 @@ outputs:
   cloudflare:
     description: "`tested` when a green pull request run covered it on this tree."
     value: ${{ steps.tested.outputs.cloudflare }}
-  database:
-    description: "`tested` when a green pull request run covered it on this tree."
-    value: ${{ steps.tested.outputs.database }}
   fuse:
     description: "`tested` when a green pull request run covered it on this tree."
     value: ${{ steps.tested.outputs.fuse }}

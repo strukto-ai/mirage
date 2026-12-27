@@ -100,7 +100,6 @@ SERVED = {
     },
     "history": {"read", "readdir", "stat"},
     "langfuse": {"read", "readdir", "stat"},
-    "mongodb": {"read", "readdir", "stat"},
     "nextcloud": {
         "append",
         "create",
@@ -131,8 +130,6 @@ SERVED = {
         "unlink",
         "write",
     },
-    "postgres": {"read", "readdir", "stat"},
-    "qdrant": {"read", "readdir", "stat"},
     "ram": {
         "append",
         "create",

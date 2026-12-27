@@ -42,7 +42,6 @@ from typing import Any
 GROUPS = (
     "battery",
     "cloudflare",
-    "database",
     "fuse",
     "hit",
     "hosting",

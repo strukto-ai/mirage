@@ -56,8 +56,6 @@ ReadFn = Callable[..., Awaitable[bytes]]
 
 T = TypeVar("T")
 
-Guard = Callable[[A, ScopeMatch, str], Awaitable[None]]
-
 
 def make_read(
     detect: DetectFn,
@@ -76,11 +74,8 @@ def make_read(
     Args:
         detect (DetectFn): the backend's scope classifier.
         readers (Mapping[str, Reader]): one reader per leaf kind.
-        windowed (Mapping[str, WindowedReader]): readers for kinds whose
-            content is windowed at the source (postgres rows take a row
-            limit/offset the backend pushes into the query); they receive
-            the caller's ``limit``/``offset``, which every plain reader
-            ignores, matching a filesystem read that has no row notion.
+        windowed (Mapping[str, WindowedReader]): readers that accept a
+            row limit and offset, such as Airtable records and views.
         parented (bool): every read first proves the file's parent
             directory exists, by the row its listing names, so a
             container the listing refuses reads as absent exactly as
@@ -139,25 +134,17 @@ def make_read(
 def per_kind(
     detect: DetectFn,
     answers: Mapping[str, Callable[..., Awaitable[T]]],
-    *,
-    guard: Guard[A] | None = None,
 ) -> Callable[..., Awaitable[T | None]]:
-    """Build a call only some file kinds answer: classify, guard,
-    dispatch, None for the rest.
+    """Dispatch a call to the file kinds that support it.
 
-    The line calls (``first_lines``, ``last_lines``, ``line_count``,
-    ``follow``) are answered for a backend's data files (a table's
-    rows, a collection's documents) and not for its metadata files (a
-    schema, a database.json), which the caller reads the usual way. The
-    table names the data kinds once, so no answer repeats the check.
+    For example, Airtable can fetch the first lines of a records file
+    directly. For metadata files this returns None so the caller can
+    read the file normally.
 
     Args:
         detect (DetectFn): the backend's scope classifier.
         answers (Mapping[str, Callable]): one answer per data kind,
             called as ``answer(client, match, path, *args)``.
-        guard (Guard | None): proves the matched entity exists before
-            its answer runs, called as ``guard(client, match,
-            virtual)``.
     """
 
     async def call(
@@ -167,8 +154,6 @@ def per_kind(
         answer = answers.get(match.kind)
         if answer is None:
             return None
-        if guard is not None:
-            await guard(client, match, path.virtual)
         return await answer(client, match, path, *args, **kwargs)
 
     return call

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { Buffer } from 'buffer'
 import type { EmailClient } from '../../../../core/email/client.ts'
 import { listFolderEntries } from '../../../../core/email/transport.ts'
 import { ChainedError } from './printer.ts'

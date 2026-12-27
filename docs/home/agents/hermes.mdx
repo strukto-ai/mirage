@@ -300,8 +300,7 @@ These work once the YAML holds the key:
 | An `e2b`, `daytona` or `boxd` machine | `api_key` |
 | An `ssh` mount or machine | `private_key` and `ssh_config: false`, and no `identity_file` |
 | A `kubernetes` machine | `server` and a static `token`, such as a ServiceAccount's, and no `context` |
-| A `postgres` dsn | a password |
-| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri |
+| A `gridfs` URI using `MONGODB-AWS` | an access key in the URI |
 | A policy program's `env` | `${NAME}`, not a key pointer |
 
 These do not work:

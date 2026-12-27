@@ -90,7 +90,6 @@ const REAL_STORES: ReadonlySet<string> = new Set([
   'disk',
   'gdrive',
   'machine',
-  'mongodb',
   'redis',
   's3',
   'ssh',

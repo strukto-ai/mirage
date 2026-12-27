@@ -22,7 +22,6 @@ import { GoogleDriveVFS } from './gdrive/gdrive.ts'
 import { MachineVFS } from './machine/machine.ts'
 import { NotionVFS } from './notion/notion.ts'
 import { OneDriveVFS } from './onedrive/onedrive.ts'
-import { PostgresVFS } from './postgres/postgres.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RedisVFS } from './redis/redis.ts'
 import { S3VFS } from './s3/s3.ts'
@@ -56,10 +55,7 @@ const NATIVE: [string, () => VFS][] = [
   ['tidb_filesystem', () => new TiDBFilesystemVFS()],
 ]
 
-const SLICED: [string, () => VFS][] = [
-  ['notion', () => new NotionVFS()],
-  ['postgres', () => new PostgresVFS()],
-]
+const SLICED: [string, () => VFS][] = [['notion', () => new NotionVFS()]]
 
 describe('native read range roster', () => {
   it.each(NATIVE)('%s reads its own window', (_name, build) => {

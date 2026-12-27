@@ -43,10 +43,9 @@ export function mutationLock<T>(cache: FileCacheMixin, fn: () => Promise<T>): Pr
 /**
  * Latest backend fingerprint a read recorded for `path`.
  *
- * Reads only: a write's own record labels the bytes it sent. Backends stamp a
- * read record with the content
- * identifier they returned (S3 ETag, OneDrive cTag, Postgres sha256).
- * Threading it into the cache entry lets a `fresh` mount's `isFresh`
+ * A write's record describes the bytes it sent. Only a read can give the
+ * cache the identifier of the bytes it received, such as an S3 ETag or
+ * a OneDrive cTag. Saving that token lets a `fresh` mount's `isFresh`
  * compare like with like. null means the bytes carry no token, and the
  * entry then stores none: an unverifiable copy is dropped and re-read,
  * which is what a fabricated one produced anyway on every backend whose

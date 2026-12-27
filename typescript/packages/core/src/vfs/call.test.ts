@@ -103,7 +103,6 @@ const BUILT_INS = {
   rename: [Effect.RENAME, Target.ANY, false, true],
   rm_r: [Effect.REMOVE, Target.DIR, false, true],
   rmdir: [Effect.REMOVE, Target.DIR, false, false],
-  search: [Effect.READ, Target.ANY, false, true],
   search_files: [Effect.READ, Target.DIR, false, true],
   setattr: [Effect.ATTR, Target.ANY, false, false],
   stat: [Effect.METADATA, Target.ANY, false, false],

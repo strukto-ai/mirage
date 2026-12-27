@@ -29,7 +29,6 @@ export {
   OFFICECLI,
   PDFINFO,
   PDFTOTEXT,
-  SEARCH,
   SLACK,
   TRELLO,
   TVLY,
@@ -132,15 +131,11 @@ export type { HfDatasetsConfig } from '@struktoai/mirage-core/vfs/hf_datasets/co
 export { HfDatasetsVFS } from '@struktoai/mirage-core/vfs/hf_datasets/hf_datasets'
 export { MinIOConfig } from '@struktoai/mirage-core/vfs/minio/config'
 export { MinIOVFS } from '@struktoai/mirage-core/vfs/minio/minio'
-export { MongoDBVFS, type MongoDBVFSOptions } from './vfs/mongodb/mongodb.ts'
-export { MongoDBStore } from './vfs/mongodb/store.ts'
 export type { NextcloudConfig } from './vfs/nextcloud/config.ts'
 export { NextcloudVFS } from './vfs/nextcloud/nextcloud.ts'
 export { NotionVFS } from '@struktoai/mirage-core/vfs/direct/notion'
 export { OCIConfig } from '@struktoai/mirage-core/vfs/oci/config'
 export { OCIVFS } from '@struktoai/mirage-core/vfs/oci/oci'
-export { PostgresVFS, type PostgresVFSOptions } from '@struktoai/mirage-core/vfs/direct/postgres'
-export { PostgresStore } from '@struktoai/mirage-core/vfs/postgres/store'
 export { QingStorConfig } from '@struktoai/mirage-core/vfs/qingstor/config'
 export { QingStorVFS } from '@struktoai/mirage-core/vfs/qingstor/qingstor'
 export { R2Config } from '@struktoai/mirage-core/vfs/r2/config'

@@ -3225,25 +3225,9 @@ describe('a whole write keeps its bytes', () => {
 // keeps the count it is handed. Twin of Python's SearchedRAM.
 class SearchedRAM extends RAMVFS {
   readonly counted: (number | null)[] = []
-  readonly batches: string[][] = []
 
   override filesContaining(path: PathSpec): Promise<PathSpec[] | null> {
     return Promise.resolve([...this.store.files.keys()].map((key) => mountedPath(path, key)))
-  }
-
-  override search(path: PathSpec): Promise<[string, string][] | null> {
-    return Promise.resolve(
-      [...this.store.files.keys()].map((key): [string, string] => {
-        const hit = mountedPath(path, key).virtual
-        return [hit, `${hit}\nabout ${key}`]
-      }),
-    )
-  }
-
-  override searchMany(paths: PathSpec[]): Promise<[string, string][] | null> {
-    this.batches.push(paths.map((path) => path.virtual))
-    const [first] = paths
-    return first === undefined ? Promise.resolve([]) : this.search(first)
   }
 
   override beforeFullWalk(_path: PathSpec, files: number | null): Promise<void> {
@@ -3362,8 +3346,7 @@ describe('a hide filters a one-call read', () => {
 
   // Twin of test_a_hide_drops_its_files_from_a_search.
   it('drops the hidden files from a search', async () => {
-    const vfs = searched()
-    const ws = new Workspace({ '/ram': vfs })
+    const ws = new Workspace({ '/ram': searched() })
     try {
       await setCurrentSession(secretHidden(), async () => {
         const hits = (await ws.dispatch('files_containing', '/ram/d', ['a'], {
@@ -3371,82 +3354,9 @@ describe('a hide filters a one-call read', () => {
           ignore_case: false,
         })) as PathSpec[]
         expect(hits.map((hit) => hit.virtual)).toEqual(['/ram/d/a.txt'])
-        for (const [scope, scopes] of [
-          ['/ram/d', []],
-          ['/ram/d/a.txt', []],
-          ['/ram/d/a.txt', [PathSpec.fromStrPath('/ram/d')]],
-        ] as const) {
-          const records = await ws.dispatch('search', scope, [{ query: 'a', options: {} }], {
-            scopes,
-          })
-          expect(records).toEqual([['/ram/d/a.txt', '/ram/d/a.txt\nabout /d/a.txt']])
-        }
-        expect(vfs.batches).toEqual([['/ram/d/a.txt', '/ram/d']])
       })
     } finally {
       await ws.close()
-    }
-  })
-
-  // Twin of test_scopes_over_a_held_file_are_searched_one_by_one.
-  it('searches scopes over a held file one by one', async () => {
-    // A unit's held file is in no store's index: the scope over it declines
-    // as its own search does, so the caller reads instead, and the store's
-    // batch never answers without it.
-    const vfs = searched()
-    const ws = new Workspace({ '/ram': [vfs, MountMode.WRITE] }, { write: 'staged' })
-    try {
-      const stage = ws.registry.openStage()
-      if (stage === null) throw new Error('no stage')
-      await bindCaller({ ...currentCaller(), stage }, async () => {
-        await ws.dispatch('write', '/ram/d/new.txt', [ENC.encode('a\n')])
-        const records = await ws.dispatch('search', '/ram/d/a.txt', [{ query: 'a', options: {} }], {
-          scopes: [PathSpec.fromStrPath('/ram/d')],
-        })
-        expect([records, vfs.batches]).toEqual([null, []])
-      })
-    } finally {
-      await ws.close()
-    }
-  })
-
-  // Twin of test_scopes_on_two_mounts_are_searched_one_by_one.
-  it('searches scopes on two mounts one by one', async () => {
-    const one = searched()
-    const two = searched()
-    const ws = new Workspace({ '/one': one, '/two': two })
-    try {
-      const records = (await ws.dispatch('search', '/one/d', [{ query: 'a', options: {} }], {
-        scopes: [PathSpec.fromStrPath('/two/d')],
-      })) as [string, string][]
-      expect(records.map(([hit]) => hit)).toEqual([
-        '/one/d/a.txt',
-        '/one/d/secret/b.txt',
-        '/two/d/a.txt',
-        '/two/d/secret/b.txt',
-      ])
-      expect([one.batches, two.batches]).toEqual([[], []])
-    } finally {
-      await ws.close()
-    }
-    // A postVfs policy judges each scope's answer, so the scopes of one mount
-    // are searched one by one too.
-    const done: string[] = []
-    const seen: Policy = {
-      postVfs: (ctx: VfsResultContext) => {
-        if (ctx.call.name === 'search') done.push(ctx.path.virtual)
-        return null
-      },
-    }
-    const vfs = searched()
-    const judged = new Workspace({ '/ram': vfs }, { policies: [seen] })
-    try {
-      await judged.dispatch('search', '/ram/d/a.txt', [{ query: 'a', options: {} }], {
-        scopes: [PathSpec.fromStrPath('/ram/d/secret')],
-      })
-      expect([vfs.batches, done]).toEqual([[], ['/ram/d/a.txt', '/ram/d/secret']])
-    } finally {
-      await judged.close()
     }
   })
 
@@ -3834,25 +3744,6 @@ describe('a hide filters a one-call read', () => {
     try {
       await setCurrentSession(secretHidden(), () => ws.dispatch('before_full_walk', '/ram/d'))
       expect(vfs.counted).toEqual([1])
-    } finally {
-      await ws.close()
-    }
-  })
-
-  // Twin of test_a_hide_drops_a_hit_whose_name_reads_like_a_score.
-  it('drops a hit whose name reads like a score', async () => {
-    const vfs = searched()
-    vfs.store.files.set('/d/n:12', new TextEncoder().encode('n\n'))
-    const ws = new Workspace({ '/ram': vfs })
-    const session = new SessionState({
-      sessionId: 'agent',
-      visibility: { paths: { paths: ['/ram/d/n:12'] } },
-    })
-    try {
-      const records = (await setCurrentSession(session, () =>
-        ws.dispatch('search', '/ram/d', [{ query: 'n', options: {} }]),
-      )) as [string, string][]
-      expect(records.map(([hit]) => hit)).not.toContain('/ram/d/n:12')
     } finally {
       await ws.close()
     }

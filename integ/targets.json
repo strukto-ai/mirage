@@ -121,14 +121,6 @@
       ],
       "shared": true
     },
-    "mongodb": {
-      "python": [
-        "MONGODB_URI"
-      ],
-      "typescript": [
-        "MONGODB_URI"
-      ]
-    },
     "nextcloud": {
       "python": [
         "NEXTCLOUD_URL"
@@ -159,22 +151,6 @@
       ],
       "typescript": [
         "OUTLOOK_URL"
-      ]
-    },
-    "postgres": {
-      "python": [
-        "POSTGRES_DSN"
-      ],
-      "typescript": [
-        "POSTGRES_DSN"
-      ]
-    },
-    "qdrant": {
-      "python": [
-        "QDRANT_HOST"
-      ],
-      "typescript": [
-        "QDRANT_HOST"
       ]
     },
     "redis": {
@@ -1579,164 +1555,6 @@
           "drive": "shared",
           "prefix": "team/reports/res",
           "fixture": "columnar/v1"
-        }
-      ]
-    },
-    {
-      "id": "postgres",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "postgres",
-      "mounts": [
-        {
-          "path": "/pg",
-          "vfs": "postgres",
-          "backend": "postgres",
-          "mode": "read",
-          "config": {
-            "schemas": [
-              "public"
-            ]
-          }
-        },
-        {
-          "path": "/pg-limited",
-          "vfs": "postgres",
-          "backend": "postgres",
-          "mode": "read",
-          "config": {
-            "schemas": [
-              "public"
-            ],
-            "max_read_rows": 3
-          }
-        },
-        {
-          "path": "/pg-contract",
-          "vfs": "postgres",
-          "backend": "postgres",
-          "mode": "read",
-          "config": {
-            "schemas": [
-              "contract"
-            ]
-          }
-        },
-        {
-          "path": "/pg-contract-limited",
-          "vfs": "postgres",
-          "backend": "postgres",
-          "mode": "read",
-          "config": {
-            "schemas": [
-              "contract"
-            ],
-            "max_read_rows": 3
-          }
-        },
-        {
-          "path": "/pg-bytes",
-          "vfs": "postgres",
-          "backend": "postgres",
-          "mode": "read",
-          "config": {
-            "schemas": [
-              "byte_budget"
-            ],
-            "max_read_bytes": 64
-          }
-        }
-      ]
-    },
-    {
-      "id": "mongodb",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "mongodb",
-      "mounts": [
-        {
-          "path": "/mongodb",
-          "vfs": "mongodb",
-          "backend": "mongodb",
-          "mode": "read"
-        },
-        {
-          "path": "/mongo-limited",
-          "vfs": "mongodb",
-          "backend": "mongodb",
-          "mode": "read",
-          "config": {
-            "max_doc_limit": 3
-          }
-        },
-        {
-          "path": "/mongo-denied",
-          "vfs": "mongodb",
-          "backend": "mongodb",
-          "mode": "read",
-          "config": {
-            "databases": [
-              "excluded"
-            ]
-          }
-        },
-        {
-          "path": "/mongo-bson",
-          "vfs": "mongodb",
-          "backend": "mongodb",
-          "mode": "read",
-          "config": {
-            "databases": [
-              "mirage_integ_bson"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "qdrant",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "clis": [
-        "search"
-      ],
-      "service": "qdrant",
-      "mounts": [
-        {
-          "path": "/db",
-          "vfs": "qdrant",
-          "backend": "qdrant",
-          "mode": "read"
-        },
-        {
-          "path": "/ranked",
-          "vfs": "qdrant",
-          "backend": "qdrant",
-          "mode": "read",
-          "embed": true
-        }
-      ]
-    },
-    {
-      "id": "qdrant-window",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "qdrant",
-      "facet": "window",
-      "mounts": [
-        {
-          "path": "/db",
-          "vfs": "qdrant",
-          "backend": "qdrant",
-          "mode": "read"
         }
       ]
     },

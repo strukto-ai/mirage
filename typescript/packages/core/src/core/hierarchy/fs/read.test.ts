@@ -15,14 +15,12 @@
 import { describe, expect, it } from 'vitest'
 import { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
-import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { Codec, DATE, JSON_NAME } from '../codec.ts'
 import {
   makeRead,
   makeReadRange,
   perKind,
-  type Guard,
   type RangedReader,
   type Reader,
   type WindowedReader,
@@ -183,30 +181,14 @@ const noteLines = (_client: FakeClient, match: ScopeMatch, _path: PathSpec, n: n
   Promise.resolve(ENCODER.encode(`${match.slots.note ?? ''}:${String(n)}`))
 
 describe('hierarchy perKind', () => {
-  it('answers its kinds after the guard', async () => {
-    const guarded: string[] = []
-    const guard: Guard<FakeClient> = (_client, _match, virtual) => {
-      guarded.push(virtual)
-      return Promise.resolve()
-    }
-    const first = perKind(detectScope, { note: noteLines }, { guard })
+  const first = perKind(detectScope, { note: noteLines })
+
+  it('forwards arguments for a supported kind', async () => {
     const out = await first(new FakeClient(), spec('/rooms/red/a.json'), 3)
     expect(DECODER.decode(out ?? new Uint8Array())).toBe('a:3')
-    expect(guarded).toEqual(['/h/rooms/red/a.json'])
   })
 
-  it('is null for any other kind without the guard', async () => {
-    const guard: Guard<FakeClient> = () =>
-      Promise.reject(new Error('no guard for a kind with no answer'))
-    const first = perKind(detectScope, { note: noteLines }, { guard })
+  it('is null for any other kind', async () => {
     expect(await first(new FakeClient(), spec('/rooms/red'), 3)).toBeNull()
-  })
-
-  it('raises what the guard raises', async () => {
-    const guard: Guard<FakeClient> = (_client, _match, virtual) => Promise.reject(enoent(virtual))
-    const first = perKind(detectScope, { note: noteLines }, { guard })
-    await expect(first(new FakeClient(), spec('/rooms/red/a.json'), 3)).rejects.toMatchObject({
-      code: 'ENOENT',
-    })
   })
 })

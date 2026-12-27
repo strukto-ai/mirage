@@ -435,7 +435,7 @@ class CapacityState(StrEnum):
     provider that exposes a storage quota, or a store's capacity).
     ELASTIC: the backend has no fixed size (object stores like S3 grow
     without a quota). NA: the backend has no filesystem-capacity concept
-    (a message/table surface like Slack or Postgres). UNKNOWN: bounded but
+    (a message or table view like Slack or Airtable). UNKNOWN: bounded but
     not cheaply measurable, or simply not reported yet. df renders real
     numbers for QUOTA and a literal ``-`` for the rest — never a
     fabricated total.
@@ -515,20 +515,6 @@ class PrimitiveMove:
 MoveStrategy: TypeAlias = NativeMove | PrimitiveMove
 
 
-@dataclass(frozen=True, slots=True)
-class SearchQuery:
-    """A resource query and its backend-specific arguments.
-
-    Args:
-        query (str): the search text, interpreted by the resource.
-        options (Mapping[str, JsonValue]): filters, limits, or namespaced
-            integration options. The backend validates the keys it supports.
-    """
-
-    query: str
-    options: Mapping[str, JsonValue] = field(default_factory=dict)
-
-
 class Effect(StrEnum):
     """What a dispatchable VFS function does to the mount.
 
@@ -565,7 +551,7 @@ class VfsCall(NamedTuple):
     / ``post_vfs`` method sees of the call.
 
     Args:
-        name (str): the function's name (``read``, ``search``, ...).
+        name (str): the function's name (``read``, ``stat``, ...).
         effect (Effect): what the call does to the mount.
         target (Target): the kind of entry its path names.
         creates (bool): a WRITE that makes a missing file, as open(2)
@@ -1152,9 +1138,7 @@ class VFSName(StrEnum):
     SLACK = "slack"
     DISCORD = "discord"
     GMAIL = "gmail"
-    MONGODB = "mongodb"
     GRIDFS = "gridfs"
-    POSTGRES = "postgres"
     NOTION = "notion"
     LANGFUSE = "langfuse"
     MCP = "mcp"
@@ -1185,7 +1169,6 @@ class VFSName(StrEnum):
     ONEDRIVE = "onedrive"
     OUTLOOK = "outlook"
     DROPBOX = "dropbox"
-    QDRANT = "qdrant"
     SHAREPOINT = "sharepoint"
     BOX = "box"
     AIRTABLE = "airtable"

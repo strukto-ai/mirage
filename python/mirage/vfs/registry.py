@@ -125,12 +125,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "airtable": VFSEntry(
         "mirage.vfs.airtable:AirtableVFS", "mirage.vfs.airtable:AirtableConfig"
     ),
-    "mongodb": VFSEntry(
-        "mirage.vfs.mongodb:MongoDBVFS", "mirage.vfs.mongodb:MongoDBConfig"
-    ),
-    "postgres": VFSEntry(
-        "mirage.vfs.postgres:PostgresVFS", "mirage.vfs.postgres:PostgresConfig"
-    ),
     "notion": VFSEntry(
         "mirage.vfs.notion:NotionVFS", "mirage.vfs.notion:NotionConfig"
     ),
@@ -157,9 +151,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "nextcloud": VFSEntry(
         "mirage.vfs.nextcloud:NextcloudVFS",
         "mirage.vfs.nextcloud:NextcloudConfig",
-    ),
-    "qdrant": VFSEntry(
-        "mirage.vfs.qdrant:QdrantVFS", "mirage.vfs.qdrant:QdrantConfig"
     ),
 }
 
