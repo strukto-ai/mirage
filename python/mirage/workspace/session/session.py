@@ -943,6 +943,16 @@ class SessionState:
             wait=task is None or not task.cancelling()
         )
 
+    @property
+    def errexit_holds(self) -> bool:
+        """Whether a command that fails now ends the shell: ``set -e`` is
+        on, and the command is in no test and after no ``!``."""
+        return (
+            bool(self.shell_options.get("errexit"))
+            and not self.errexit_immune
+            and not self.errexit_ignored
+        )
+
     def catch_signal(self, signal: int, pid: int) -> bool | None:
         """How this shell answers ``signal`` sent to ``pid``: True when it
         keeps it for its action, which runs once the running command ends

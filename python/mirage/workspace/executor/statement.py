@@ -232,10 +232,8 @@ def errexit_acts(node: TSNodeLike, status: int, session: SessionState) -> bool:
     """
     acts = (
         status != 0
-        and bool(session.shell_options.get("errexit"))
         and node.type not in ERREXIT_EXEMPT_TYPES
-        and not session.errexit_immune
-        and not session.errexit_ignored
+        and session.errexit_holds
     )
     if acts:
         session.errexit_exiting = True

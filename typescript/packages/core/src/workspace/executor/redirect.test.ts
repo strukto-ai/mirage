@@ -2213,7 +2213,8 @@ const FULL = 'bash: line 1: f: Disk quota exceeded\n'
 const SHUT = ': write error: Bad file descriptor\n'
 
 // A write of the command's that failed is told of, and fails the command,
-// before its EXIT action runs; one of the action's own leaves the status.
+// before its EXIT action runs; one of the action's own leaves the status,
+// unless `set -e` held as it was made.
 // Pinned on bash 5.2, `>/dev/full` for the store that refuses the bytes.
 it.each<[string, string, string]>([
   ["{ trap 'echo s$? >&2' EXIT; echo hi; } >f", '1 0', `${FULL}s1\n`],
@@ -2222,6 +2223,12 @@ it.each<[string, string, string]>([
   ["{ trap 'echo bye' EXIT; } >f", '0 0', FULL],
   ["{ trap 'echo bye' EXIT; echo hi; } >f", '1 0', FULL + FULL],
   ["{ set -e; trap 'echo bye; exit 6' EXIT; } >f", '1 0', FULL],
+  ["{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", '1 0', FULL],
+  ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f", '1 0', FULL + FULL],
+  ["{ trap 'echo bye; set -e; exit 6' EXIT; } >f", '6 0', FULL],
+  ["{ set -e; trap '! echo bye; exit 6' EXIT; } >f", '6 0', FULL],
+  ["{ trap 'echo s$? >&2; exit 6' EXIT; exec 2>&1; } >f", '6 0', ''],
+  ["{ trap 'echo s$? >&2' EXIT; echo hi; } 2>&1 >f", `${FULL}s1\n1 0`, ''],
   ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; false; } >f 2>&1", '1 0', ''],
   ["{ set -e; trap 'echo bye' EXIT; kill $BASHPID; sleep 1; } >f", '143 0', FULL],
   ['{ exec printf hey; } >f', '1 0', FULL],
@@ -2229,6 +2236,8 @@ it.each<[string, string, string]>([
   ["{ trap 'echo s$? >&2' EXIT; echo hi; } >&-", '1 0', `{${SHUT}s1\n`],
   ["{ trap 'exit 5' EXIT; echo hi; } >&-", '5 0', `{${SHUT}`],
   ["{ trap 'echo bye' EXIT; } >&-", '0 0', `{${SHUT}`],
+  ["{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >&-", '1 0', `{${SHUT}`],
+  ["{ trap 'echo bye; set -e; exit 6' EXIT; } >&-", '6 0', `{${SHUT}`],
   ['{ exec echo hi; } >&-', '1 0', `echo${SHUT}`],
 ])("an EXIT action finds how its command's writes ended: %s", async (line, out, err) => {
   const { outcome } = await simulate(
@@ -2236,4 +2245,38 @@ it.each<[string, string, string]>([
     shellLines(() => new RAMVFS({ capacity: 2 }), `${line} | cat; echo "\${PIPESTATUS[*]}"`),
   )
   expect(outcome[0]?.slice(0, 2)).toEqual([`${out}\n`, err])
+})
+
+// The failure is told to a pipe nobody reads, so SIGPIPE ends the shell, once
+// its action ran; one that ignores PIPE goes on (bash 5.2).
+it.each<[string, string, string]>([
+  ['', '>f', 's1\n141\n'],
+  ['', '>&-', 's1\n141\n'],
+  ["trap '' PIPE; ", '>f', 's1\n5\n'],
+  ["trap '' PIPE; ", '>&-', 's1\n5\n'],
+])(
+  "an EXIT action runs when its command's failure meets a closed pipe: %s%s",
+  async (shell, closed, said) => {
+    const line =
+      `${shell}{ { trap 'echo s$? >o; exit 5' EXIT; sleep 1; echo too much; } ${closed} | cat; ` +
+      'echo ${PIPESTATUS[0]} >>o; } 2>&1 | true; cat o'
+    const { outcome } = await simulate(
+      1,
+      shellLines(() => new RAMVFS({ capacity: 8 }), line),
+    )
+    expect(outcome[0]?.slice(0, 2)).toEqual([said, ''])
+  },
+)
+
+it('a closed stdout keeps nothing written to it', async () => {
+  const session = new SessionState({ sessionId: 't' })
+  const dispatch = vi.fn() as unknown as DispatchFn
+  const recorder = new PipeRecorder(dispatch, session, new Map(), new Map(), null, true)
+  recorder.shut = true
+  await recorder.emit(Channel.STDOUT, new Uint8Array())
+  expect(recorder.unwritten).toBe(false)
+  await recorder.emit(Channel.STDOUT, encode('lost'))
+  await recorder.emit(Channel.STDERR, encode('kept'))
+  expect(recorder.unwritten).toBe(true)
+  expect(await recorder.take()).toEqual([[Channel.STDERR, encode('kept')]])
 })

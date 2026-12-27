@@ -964,11 +964,7 @@ async def _unreadable_line(
         call_stack (CallStack | None): the running frames; None for a
             line no shell read.
     """
-    if (
-        effective_session.shell_options.get("errexit")
-        and not effective_session.errexit_immune
-        and not effective_session.errexit_ignored
-    ):
+    if effective_session.errexit_holds:
         # Where `set -e` acts, bash prints a refusal's first line
         # alone and ends the shell with 2.
         message = await unreadable.materialize_stderr()

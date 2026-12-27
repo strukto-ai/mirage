@@ -13,14 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../io/types.ts'
-import { Channel } from './console/types.ts'
 import { FD_BOTH, FD_CLOSE } from './constants.ts'
 import {
   badDescriptorLine,
   descriptorOf,
   namedDescriptor,
-  Recorder,
   unsupportedDescriptor,
 } from './descriptors.ts'
 import { getRedirects } from './helpers.ts'
@@ -125,18 +122,4 @@ describe('descriptor paths', () => {
     ).toEqual([new Redirect({ fd: 0, target: 0, kind: RedirectKind.DUP_INPUT })])
     expect(namedDescriptor(new Redirect({ fd: 1, target: '/tmp/f' }), none)).toBeNull()
   })
-})
-
-it('a recorder forgets one channel and records on', async () => {
-  const recorder = new Recorder()
-  const encoder = new TextEncoder()
-  await recorder.emit(Channel.STDERR, encoder.encode('a'))
-  await recorder.emit(Channel.STDOUT, encoder.encode('lost'))
-  expect(recorder.drop(Channel.STDOUT)).toBe(true)
-  expect(recorder.drop(Channel.STDOUT)).toBe(false)
-  await recorder.emit(Channel.STDERR, encoder.encode('bc'))
-  const taken = await recorder.take()
-  expect(new Set(taken.map(([key]) => key))).toEqual(new Set([Channel.STDERR]))
-  const parts = await Promise.all(taken.map(([, data]) => materialize(data)))
-  expect(parts.map((part) => new TextDecoder().decode(part)).join('')).toBe('abc')
 })

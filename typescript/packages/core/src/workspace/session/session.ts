@@ -1303,6 +1303,14 @@ export class SessionState {
   }
 
   /**
+   * Whether a command that fails now ends the shell: `set -e` is on, and the
+   * command is in no test and after no `!`. Mirrors Python's errexit_holds.
+   */
+  get errexitHolds(): boolean {
+    return this.shellOptions.errexit === true && !this.errexitImmune && !this.errexitIgnored
+  }
+
+  /**
    * How this shell answers `signal` sent to `pid`: true when it keeps it for
    * its action, which runs once the running command ends and cuts a `wait`
    * short; false when it ignores it (`trap '' TERM`); null when it leaves it

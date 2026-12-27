@@ -81,12 +81,7 @@ export async function ignoringErrexit<T>(session: SessionState, fn: () => Promis
 /** Whether `set -e` ends the shell after this statement, marking the shell
  * as ending when it does. */
 export function errexitActs(node: TSNodeLike, status: number, session: SessionState): boolean {
-  const acts =
-    status !== 0 &&
-    session.shellOptions.errexit === true &&
-    !ERREXIT_EXEMPT_TYPES.has(node.type) &&
-    !session.errexitImmune &&
-    !session.errexitIgnored
+  const acts = status !== 0 && !ERREXIT_EXEMPT_TYPES.has(node.type) && session.errexitHolds
   if (acts) session.errexitExiting = true
   return acts
 }

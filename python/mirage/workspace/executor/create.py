@@ -409,6 +409,10 @@ class FileWriters:
         self.session = session
         # The first write that failed, and the file it was on.
         self.failure: tuple[FileDescription, Exception] | None = None
+        # Whether one failed that was made where `set -e` ends the shell,
+        # and the files written there since the last ``settle``.
+        self.ended_shell = False
+        self._strict: set[int] = set()
         self._files: dict[int, FileDescription] = {}
         self._open: set[int] = set()
         self._taken: set[int] = set()
@@ -491,6 +495,8 @@ class FileWriters:
             data (bytes): the bytes.
         """
         key = id(file)
+        if self.session.errexit_holds:
+            self._strict.add(key)
         async with self._turn:
             if key not in self._open:
                 return False
@@ -526,6 +532,7 @@ class FileWriters:
         async with self._turn:
             for key in list(self._streams):
                 await self._commit(key)
+            self._strict.clear()
 
     async def finish(self) -> None:
         """Commit what went into each file and let it go; a file the level
@@ -655,6 +662,7 @@ class FileWriters:
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
         self._broken[key] = exc
+        self.ended_shell = self.ended_shell or key in self._strict
         if self.failure is None:
             self.failure = self._files[key], exc
 
