@@ -23,9 +23,14 @@ from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import LinearClient
-from mirage.core.linear.transport import get_issue, issue_update
+from mirage.core.linear.transport import (
+    get_issue,
+    issue_update,
+    list_team_labels,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+from mirage.utils.records import as_object, require_id, string_of
 
 
 async def update(
@@ -55,22 +60,22 @@ async def update(
                 f"--{option.replace('_', '-')} cannot be combined with "
                 f"--{clear.replace('_', '-')}"
             )
-    team_id = ""
-    existing = []
+    current = {}
     if fl.as_str("state") or fl.as_str("project") or labels or add or remove:
         current = await get_issue(client, issue_id)
-        team_id = (current.get("team") or {}).get("id") or ""
-        existing = [row["id"] for row in current["labels"]["nodes"]]
+    team_id = string_of(as_object(current.get("team")), "id")
     fields = await issue_fields(client, fl, team_id)
     if add or remove:
+        nodes = as_object(current.get("labels")).get("nodes")
+        if not isinstance(nodes, list):
+            raise ValueError("issue returned no labels")
+        existing = dict.fromkeys(require_id(as_object(row)) for row in nodes)
+        available = await list_team_labels(client, team_id)
         for name in add:
-            existing.append(await resolve_label_id(client, team_id, name))
-        drop = {
-            await resolve_label_id(client, team_id, name) for name in remove
-        }
-        fields["labelIds"] = [
-            label for label in dict.fromkeys(existing) if label not in drop
-        ]
+            existing[resolve_label_id(available, name)] = None
+        for name in remove:
+            existing.pop(resolve_label_id(available, name), None)
+        fields["labelIds"] = list(existing)
     if fl.as_bool("unassign"):
         fields["assigneeId"] = None
     if fl.as_bool("clear_project"):

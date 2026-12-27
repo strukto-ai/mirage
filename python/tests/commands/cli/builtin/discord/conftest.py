@@ -12,6 +12,32 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from tests.fixtures.discord_guild import discord_guild
+import json
 
-__all__ = ["discord_guild"]
+from mirage.commands.cli.builtin.discord import DISCORD
+from mirage.commands.config import Context
+from mirage.commands.spec.types import FlagValue
+from mirage.io.types import ByteSource, materialize
+from mirage.types import JsonValue
+from tests.fixtures.discord_guild import (
+    DAY,
+    GENERAL,
+    DiscordGuild,
+    discord_guild,
+)
+
+__all__ = ["discord_guild", "hello_id", "json_output", "leaf_context"]
+
+
+def leaf_context(leaf: str, **flags: FlagValue) -> Context:
+    spec = next(s for s in DISCORD.spec.subcommands if s.name == leaf)
+    return Context(flags=flags, spec=spec)
+
+
+async def json_output(out: ByteSource | None) -> JsonValue:
+    return json.loads(await materialize(out))
+
+
+async def hello_id(guild: DiscordGuild) -> str:
+    hello, _ = await guild.day(GENERAL, DAY)
+    return hello["id"]

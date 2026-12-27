@@ -34,7 +34,7 @@ import {
 } from '../../../../core/hf_hub/constants.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { deletionsFor, filterRepoPaths, repoFiles } from './selection.ts'
-import { repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
+import { pullRequestResult, repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
 import { refuseVariadic } from './download.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
@@ -196,14 +196,15 @@ export async function uploadCmd(
     }
   }
   const repoType = repoTypeOf(fl)
-  // Upstream creates the repository if it is missing and ignores --private
-  // when it already exists, so the flag picks the visibility of one this line
-  // brings into being rather than changing an existing repository's.
-  await createRepo(client, repoId, {
-    repoType,
-    private: fl.asBool('private'),
-    existOk: true,
-  })
+  const createPr = fl.asBool('create_pr')
+  // A contributor can propose a change without permission to create repos.
+  if (!createPr) {
+    await createRepo(client, repoId, {
+      repoType,
+      private: fl.asBool('private'),
+      existOk: true,
+    })
+  }
   const hub = hubFor(client, repoId, repoType, fl.asStr('revision'))
   // For a folder the --delete patterns match the repo's files under
   // `path_in_repo`, and a file this commit re-adds is not deleted first. A
@@ -222,8 +223,9 @@ export async function uploadCmd(
     deletions: doomed,
     message: message === undefined || message === '' ? DEFAULT_COMMIT_MESSAGE : message,
     description: fl.asStr('commit_description', ''),
-    createPr: fl.asBool('create_pr'),
+    createPr,
   })
+  if (createPr) return pullRequestResult(reply, warnings)
   if (reply === undefined) warnings += EMPTY_COMMIT_WARNING
   const home = repoUrl(hub.endpoint, hub.repoType, repoId)
   const url = rstripSlash(`${home}/tree/${hub.revision}/${base}`)

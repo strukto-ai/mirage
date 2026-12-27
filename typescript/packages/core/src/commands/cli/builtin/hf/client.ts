@@ -17,7 +17,8 @@ import { IOResult } from '../../../../io/types.ts'
 import { yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
-import { API_SEGMENTS } from '../../../../core/hf_hub/constants.ts'
+import { API_SEGMENTS, EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
+import { HfHubError } from '../../../../core/hf_hub/transport.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const DEFAULT_REPO_TYPE = 'model'
@@ -78,6 +79,18 @@ export function textOut(text: string, stderr = ''): [ByteSource, IOResult] {
     yieldBytes(encodeText(text)),
     new IOResult(stderr === '' ? {} : { stderr: encodeText(stderr) }),
   ]
+}
+
+export function pullRequestResult(
+  reply: Record<string, unknown> | undefined,
+  warnings = '',
+): [ByteSource, IOResult] {
+  if (reply === undefined) return textOut('', warnings + EMPTY_COMMIT_WARNING)
+  const url = reply.pullRequestUrl
+  if (typeof url !== 'string' || url.trim() === '') {
+    throw new HfHubError('Hub response did not confirm a pull request', 0, 'InvalidResponse')
+  }
+  return textOut(`${url}\n`, warnings)
 }
 
 /**

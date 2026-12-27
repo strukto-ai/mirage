@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
+import { hubFor } from '@struktoai/mirage-core/core/hf_hub/client'
 import { handle } from '../../../tests/core/hf_hub/_test_util.ts'
 import { COMMIT_CHUNK } from '@struktoai/mirage-core/core/hf_hub/constants'
 import {
@@ -37,22 +38,27 @@ const bytes = (text: string) => new TextEncoder().encode(text)
 let post: MockInstance<typeof client.hubPost>
 let ndjson: MockInstance<typeof client.hubPostNdjson>
 beforeEach(() => {
-  post = vi.spyOn(client, 'hubPost').mockResolvedValue({ files: [] })
+  post = vi.spyOn(client, 'hubPost')
   ndjson = vi.spyOn(client, 'hubPostNdjson').mockResolvedValue({})
 })
 afterEach(() => vi.restoreAllMocks())
 
-describe('commitUrl', () => {
-  it('targets the mount revision', () => {
-    expect(commitUrl(handle())).toContain('/api/models/acme/widget/commit/main')
-    expect(commitUrl(handle(), 'dev')).toContain('/commit/dev')
-  })
+it('defaults the commit URL to main', () => {
+  expect(commitUrl(handle())).toContain('/api/models/acme/widget/commit/main')
+})
 
-  it('encodes a revision holding a slash', () => {
-    // Unencoded, `feature/foo` names revision `feature` and a subtree, so
-    // the commit lands somewhere else or not at all.
-    expect(commitUrl(handle(), 'feature/foo')).toContain('/commit/feature%2Ffoo')
-  })
+it.each([
+  ['dev', 'dev'],
+  ['feature/foo', 'feature%2Ffoo'],
+])('uses the same revision for preupload and commit (%s)', async (revision, segment) => {
+  const repo = hubFor(handle().account, 'acme/widget', 'dataset', revision)
+  post.mockResolvedValue({ files: [{ path: 'a.txt', uploadMode: 'regular', shouldIgnore: false }] })
+  await commit(repo, { additions: [{ path: 'a.txt', data: bytes('hi') }], createPr: true })
+  expect(post.mock.calls[0]?.[3]).toEqual({ create_pr: '1' })
+  expect(ndjson.mock.calls[0]?.[3]).toEqual({ create_pr: '1' })
+  const base = `${repo.endpoint}/api/datasets/acme/widget`
+  expect(post.mock.calls[0]?.[1]).toBe(`${base}/preupload/${segment}`)
+  expect(ndjson.mock.calls[0]?.[1]).toBe(`${base}/commit/${segment}`)
 })
 
 describe('payload', () => {
@@ -78,17 +84,18 @@ describe('payload', () => {
     })
   })
 
-  it('carries a parent commit only when given', () => {
-    const withParent = lines(payload([], [], 'm', '', 'abc'))[0]?.value as Record<string, unknown>
-    expect(withParent.parentCommit).toBe('abc')
-    const without = lines(payload([], [], 'm'))[0]?.value as Record<string, unknown>
-    expect(without.parentCommit).toBeUndefined()
+  it('ends every operation with a newline', () => {
+    const raw = payload([{ path: 'a', data: bytes('x') }], ['b'], 'm')
+    expect(raw.at(-1)).toBe(10)
+    expect(lines(raw)).toHaveLength(3)
   })
 })
 
 describe('preupload', () => {
   it('sends a sample, not the content', async () => {
-    post.mockResolvedValue({ files: [{ path: 'a.txt', uploadMode: 'regular' }] })
+    post.mockResolvedValue({
+      files: [{ path: 'a.txt', uploadMode: 'regular', shouldIgnore: false }],
+    })
     const modes = await preupload(handle(), [
       { path: 'a.txt', data: new Uint8Array(2000).fill(120) },
     ])
@@ -109,6 +116,15 @@ describe('preupload', () => {
       data: bytes('x'),
     }))
     additions.push({ path, data: bytes(content) })
+    for (const chunk of [additions.slice(0, -1), additions.slice(-1)]) {
+      post.mockResolvedValueOnce({
+        files: chunk.map((file) => ({
+          path: file.path,
+          uploadMode: 'regular',
+          shouldIgnore: false,
+        })),
+      })
+    }
     await preupload(handle(), additions)
     expect(post).toHaveBeenCalledTimes(2)
     for (const [, , body] of post.mock.calls) {
@@ -124,10 +140,42 @@ describe('preupload', () => {
 })
 
 describe('commit', () => {
+  it.each([
+    null,
+    { files: {} },
+    { files: [] },
+    { files: [null] },
+    ...['a', 'unrequested'].map((extra) => ({
+      files: ['a', extra].map((path) => ({ path, uploadMode: 'regular', shouldIgnore: false })),
+    })),
+    { files: [{ path: 'a', shouldIgnore: false }] },
+    { files: [{ path: 'a', uploadMode: 'regular' }] },
+    { files: [{ path: 'a', uploadMode: 'regular', shouldIgnore: 'false' }] },
+  ])('never commits after an invalid preupload reply %j', async (reply) => {
+    post.mockResolvedValue(reply)
+    await expect(
+      commit(handle(), {
+        additions: [{ path: 'a', data: bytes('hi') }],
+        deletions: ['old'],
+      }),
+    ).rejects.toThrow(/preupload/)
+    expect(ndjson).not.toHaveBeenCalled()
+  })
+
+  it('skips an ignored Xet file', async () => {
+    post.mockResolvedValue({
+      files: [{ path: 'a', uploadMode: 'xet', shouldIgnore: true, oid: null }],
+    })
+    await expect(
+      commit(handle(), { additions: [{ path: 'a', data: bytes('hi') }] }),
+    ).resolves.toBeUndefined()
+    expect(ndjson).not.toHaveBeenCalled()
+  })
+
   it('refuses a file the Hub wants through LFS', async () => {
     // Committing it anyway would reference content the Hub never received:
     // the file would appear in the tree and every read of it would fail.
-    post.mockResolvedValue({ files: [{ path: 'big.bin', uploadMode: 'lfs' }] })
+    post.mockResolvedValue({ files: [{ path: 'big.bin', uploadMode: 'lfs', shouldIgnore: false }] })
     await expect(
       commit(handle(), { additions: [{ path: 'big.bin', data: bytes('x') }] }),
     ).rejects.toBeInstanceOf(LfsRequiredError)
@@ -135,12 +183,15 @@ describe('commit', () => {
   })
 
   it('posts ndjson for a regular file', async () => {
-    post.mockResolvedValue({ files: [{ path: 'a.txt', uploadMode: 'regular' }] })
+    post.mockResolvedValue({
+      files: [{ path: 'a.txt', uploadMode: 'regular', shouldIgnore: false }],
+    })
     ndjson.mockResolvedValue({ commitOid: 'abc' })
     const result = await commit(handle(), {
       additions: [{ path: 'a.txt', data: bytes('hi') }],
     })
     expect(result).toEqual({ commitOid: 'abc' })
+    expect(post.mock.calls[0]?.[3]).toBeUndefined()
     expect(ndjson.mock.calls[0]?.[3]).toBeUndefined()
   })
 
@@ -166,7 +217,7 @@ describe('unchanged uploads', () => {
     ],
   ] as const)('skips a commit for identical %s content', async (mode, data, oid) => {
     post.mockResolvedValue({
-      files: [{ path: 'same', uploadMode: mode, oid }],
+      files: [{ path: 'same', uploadMode: mode, shouldIgnore: false, oid }],
     })
     expect(await commit(handle(), { additions: [{ path: 'same', data }] })).toBeUndefined()
     expect(ndjson).not.toHaveBeenCalled()
@@ -185,11 +236,16 @@ describe('unchanged uploads', () => {
   ])('keeps only changed operations ($paths)', async ({ paths, expected }) => {
     post.mockResolvedValue({
       files: [
-        { path: 'same', uploadMode: 'regular', oid: '32f95c0d1244a78b2be1bab8de17906fabb2c4a8' },
-        { path: 'changed', uploadMode: 'regular', oid: 'old' },
-        { path: 'new', uploadMode: 'regular' },
+        {
+          path: 'same',
+          uploadMode: 'regular',
+          shouldIgnore: false,
+          oid: '32f95c0d1244a78b2be1bab8de17906fabb2c4a8',
+        },
+        { path: 'changed', uploadMode: 'regular', shouldIgnore: false, oid: 'old' },
+        { path: 'new', uploadMode: 'regular', shouldIgnore: false },
         { path: 'ignored', uploadMode: 'lfs', shouldIgnore: true },
-      ],
+      ].filter(({ path }) => paths.includes(path)),
     })
     await commit(handle(), {
       additions: paths.map((path) => ({ path, data: bytes('hi') })),

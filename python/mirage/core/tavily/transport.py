@@ -26,7 +26,7 @@ from typing import Any
 
 import aiohttp
 
-from mirage.core.api.client import ReadMode, api_request, api_stream
+from mirage.core.api.client import api_request, api_stream
 from mirage.core.api.errors import ApiError
 from mirage.core.render.json import number_text, stringify
 from mirage.core.tavily.client import TavilyClient
@@ -140,9 +140,8 @@ async def tavily_request(
     *,
     timeout: float | None = None,
     client_name: str | None = None,
-    read: ReadMode = "json",
 ) -> Any:
-    """One Tavily call; every tvly verb sends through it.
+    """Send a Tavily request and read the JSON response.
 
     Args:
         client (TavilyClient): the account's config and pool.
@@ -154,8 +153,6 @@ async def tavily_request(
             install's stall limit sends the call on a session of its own
             that waits that long, so the pool's limit never cuts it short.
         client_name (str | None): sent as ``X-Client-Name``.
-        read (ReadMode): "json" for an answer, "text" for a stream read
-            whole.
 
     Raises:
         TavilyAPIError: the API refused the call.
@@ -174,12 +171,11 @@ async def tavily_request(
                 error_of=_error_of,
                 headers=_headers(client, client_name),
                 json_body=body if method != "GET" else None,
-                read=read,
                 session=client.pool if budget_fits else None,
                 timeout=stall,
             )
     except (TimeoutError, aiohttp.ClientError) as exc:
-        raise _unanswered(exc, timeout) from exc
+        raise _unanswered(exc, stall if timeout is None else timeout) from exc
 
 
 async def tavily_stream(
@@ -215,15 +211,16 @@ async def tavily_stream(
             async for chunk in chunks:
                 yield chunk
     except (TimeoutError, aiohttp.ClientError) as exc:
-        raise _unanswered(exc, None) from exc
+        raise _unanswered(exc, client.config.timeout) from exc
 
 
 def _unanswered(
-    exc: TimeoutError | aiohttp.ClientError, timeout: float | None
+    exc: TimeoutError | aiohttp.ClientError, timeout: float
 ) -> TavilyUnanswered:
     if isinstance(exc, TimeoutError):
-        seconds = number_text(timeout) if timeout is not None else "0"
-        return TavilyUnanswered(f"Request timed out after {seconds} seconds.")
+        return TavilyUnanswered(
+            f"Request timed out after {number_text(timeout)} seconds."
+        )
     return TavilyUnanswered(
         "An unexpected error occurred while making the request. "
         f"Error: {_unanswered_text(exc)}"

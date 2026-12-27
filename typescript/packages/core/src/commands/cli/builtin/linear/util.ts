@@ -29,7 +29,7 @@ import { materialize, type ByteSource } from '../../../../io/types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import type { Context } from '../../../config.ts'
 import { enoent } from '../../../../errors/fs.ts'
-import { asObject, records, stringOf } from '../../../../utils/records.ts'
+import { asObject, records, requireId, stringOf } from '../../../../utils/records.ts'
 import { rstripNewlines } from '../../../../utils/text.ts'
 
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/
@@ -47,19 +47,18 @@ export async function resolveIssue(client: LinearClient, token: string): Promise
  * A workflow state from its name, its ID or its type, in any case; a type such
  * as `started` is the first state of that type.
  */
-export async function resolveStateId(
+async function resolveStateId(
   client: LinearClient,
   teamId: string,
   stateName: string,
 ): Promise<string> {
-  const teams = await filteredTeams(client)
-  for (const team of teams) {
+  const wanted = stateName.toLowerCase()
+  for (const team of await filteredTeams(client)) {
     if (team.id !== teamId) continue
     const states = records(asObject(team.states).nodes)
     for (const key of ['name', 'id', 'type']) {
-      const wanted = stateName.toLowerCase()
       const found = states.find((state) => stringOf(state, key).toLowerCase() === wanted)
-      if (found !== undefined) return stringOf(found, 'id')
+      if (found !== undefined) return requireId(found)
     }
   }
   throw enoent(stateName)
@@ -70,7 +69,7 @@ export async function allUsers(client: LinearClient): Promise<Record<string, unk
   const users = new Map<string, Record<string, unknown>>()
   for (const team of await filteredTeams(client)) {
     for (const user of await listTeamMembers(client.transport, stringOf(team, 'id'))) {
-      const id = stringOf(user, 'id')
+      const id = requireId(user)
       if (!users.has(id)) users.set(id, user)
     }
   }
@@ -83,9 +82,11 @@ export async function findUser(
   who: string,
 ): Promise<Record<string, unknown>> {
   if (who === 'me' || who === '@me') return getViewer(client.transport)
+  if (who === '') throw enoent(who)
+  const wanted = who.toLowerCase()
   const names = ['email', 'name', 'displayName', 'id']
   const found = (await allUsers(client)).find((user) =>
-    names.some((key) => stringOf(user, key).toLowerCase() === who.toLowerCase()),
+    names.some((key) => stringOf(user, key).toLowerCase() === wanted),
   )
   if (found === undefined) throw enoent(who)
   return found
@@ -94,7 +95,7 @@ export async function findUser(
 async function assigneeId(client: LinearClient, who: string): Promise<string> {
   if (UUID_RE.test(who)) return who
   if (who.includes('@') && who !== '@me') return resolveUserId(client.transport, who)
-  return stringOf(await findUser(client, who), 'id')
+  return requireId(await findUser(client, who))
 }
 
 /**
@@ -124,10 +125,8 @@ export async function issueFields(
   if (state) fields.stateId = await resolveStateId(client, teamId, state)
   const labels = fl.asList('label')
   if (labels.length > 0) {
-    fields.labelIds = []
-    for (const name of labels) {
-      fields.labelIds.push(await resolveLabelId(client, teamId, name))
-    }
+    const available = await listTeamLabels(client.transport, teamId)
+    fields.labelIds = labels.map((name) => resolveLabelId(available, name))
   }
   const dueDate = fl.asStr('due_date')
   if (dueDate) fields.dueDate = dueDate
@@ -136,13 +135,9 @@ export async function issueFields(
   return fields
 }
 
-export async function resolveLabelId(
-  client: LinearClient,
-  teamId: string,
-  name: string,
-): Promise<string> {
-  for (const label of await listTeamLabels(client.transport, teamId)) {
-    if (label.id === name || label.name === name) return stringOf(label, 'id')
+export function resolveLabelId(labels: readonly Record<string, unknown>[], name: string): string {
+  for (const label of labels) {
+    if (label.id === name || label.name === name) return requireId(label)
   }
   throw enoent(name)
 }

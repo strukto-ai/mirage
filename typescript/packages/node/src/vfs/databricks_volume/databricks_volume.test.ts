@@ -14,7 +14,6 @@
 
 import { VFSName } from '@struktoai/mirage-core/types'
 import { parseConfigWithSchema, redactedConfigDump } from '@struktoai/mirage-core/vfs/secrets'
-import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../../workspace.ts'
@@ -72,13 +71,12 @@ describe('config normalization', () => {
 })
 
 describe('DatabricksVolumeVFS', () => {
-  it('creates with explicit credentials and exposes commands and writes', async () => {
+  it('redacts explicit credentials and supports writes', async () => {
     const vfs = await DatabricksVolumeVFS.create(
       parseConfigWithSchema(DatabricksVolumeConfig, BASE_CONFIG),
     )
     expect(vfs.name).toBe(VFSName.DATABRICKS_VOLUME)
     expect(vfs.cachesReads).toBe(true)
-    expect(backendCommands(vfs)).toEqual([])
     expect(vfs.supports('write')).toBe(true)
     const state = await vfs.getState()
     expect(state.config.token).toBe('<REDACTED>')

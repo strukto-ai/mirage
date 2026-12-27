@@ -141,11 +141,7 @@ repos:
         name: Type check (integ)
         entry: bash -c 'cd integ && node ../typescript/node_modules/typescript7/bin/tsc -p tsconfig.check.json'
         language: system
-        # Every directory tsconfig.check.json includes, not a hand-kept
-        # list: the list had already fallen five fakes behind
-        # tsconfig.check.json, so editing one of those skipped the hook that
-        # type checks it.
-        files: ^integ/(runtime/(run\.ts|microsandbox/.*\.ts)|fuse/discord\.ts|server/.*\.ts|hosting/.*\.ts|cloudflare/.*\.ts|access/.*\.ts|events/.*\.ts|wandb/.*\.ts|runners/typescript/request_budget\.ts|slack_atlas\.ts|airtable_atlas\.ts|scripts/capture_airtable_atlas\.ts|tsconfig(\.check)?\.json)$
+        files: ^integ/(.*\.m?ts|tsconfig(\.check)?\.json)$
         pass_filenames: false
       - id: world-format
         name: Format (world)

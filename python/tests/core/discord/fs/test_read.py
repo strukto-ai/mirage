@@ -28,6 +28,9 @@ from mirage.core.discord.fs.read import (
     read_range,
     read_stream,
 )
+from mirage.core.discord.fs.read import (
+    read as read_entry,
+)
 from mirage.core.discord.fs.readdir import readdir
 from mirage.core.discord.history import snowflake_at
 from mirage.core.render.json import jsonl_bytes
@@ -45,6 +48,7 @@ from tests.fixtures.discord_guild import (
     DAY,
     GENERAL,
     GUILD_DIR,
+    MEMBERS,
     MESSAGES,
     PAGE,
     DiscordGuild,
@@ -216,6 +220,30 @@ async def test_read_member_json(client):
     data = await read(client, spec(f"/{GUILD_DIR}/members/alice__311.json"))
     payload = json.loads(data)
     assert payload["user"]["id"] == ALICE
+
+
+@pytest.mark.parametrize("user_id", [None, "", 311, "399"])
+async def test_member_needs_a_listed_user_id(discord_guild, client, user_id):
+    path = spec(f"/{GUILD_DIR}/members/alice__311.json")
+    entry = FileStat(
+        name="alice__311.json",
+        type=FileType.FILE,
+        extra={"user_id": user_id},
+    )
+    with pytest.raises(FileNotFoundError):
+        await read_entry(client, path, entry)
+    assert await discord_guild.count(MEMBERS) == int(user_id == "399")
+
+
+async def test_invalid_attachment_urls_are_absent(client):
+    path = spec(f"/{CHANNEL}/{DAY}/files/kept__A1.txt")
+    entry = FileStat(
+        name="kept__A1.txt",
+        type=FileType.FILE,
+        extra={"url": 1, "proxy_url": True},
+    )
+    with pytest.raises(FileNotFoundError):
+        await read_entry(client, path, entry)
 
 
 async def test_read_blob_pushes_the_range_to_the_source(discord_guild, client):

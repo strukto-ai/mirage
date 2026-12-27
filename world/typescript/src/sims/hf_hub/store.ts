@@ -33,6 +33,7 @@ const BLOB =
 
 interface CommitRow {
   sha: string
+  parent: string
   message: string
   description: string
   createdAt: string
@@ -167,23 +168,33 @@ export async function deleteRepo(
   )
 }
 
-// Newest first.
-export async function commitsOf(db: Db, tenant: string, repo: string): Promise<CommitRow[]> {
-  return all<CommitRow>(
+// Only ancestors of this head belong to its history, newest first.
+export async function commitsOf(
+  db: Db,
+  tenant: string,
+  repo: string,
+  head: string,
+): Promise<CommitRow[]> {
+  const rows = all<CommitRow>(
     db,
-    'SELECT sha, message, description, createdAt FROM HfCommit WHERE tenant = ? AND repo = ? ' +
-      'ORDER BY seq DESC',
+    'SELECT sha, parent, message, description, createdAt FROM HfCommit WHERE tenant = ? AND repo = ?',
     tenant,
     repo,
   )
+  const bySha = new Map(rows.map((row) => [row.sha, row]))
+  const history: CommitRow[] = []
+  for (let row = bySha.get(head); row !== undefined; row = bySha.get(row.parent)) {
+    history.push(row)
+    bySha.delete(row.sha)
+  }
+  return history
 }
 
 /**
  * Resolve a revision to a commit sha.
  *
- * Three spellings resolve, in the Hub's own order: a branch name, a tag name,
- * and a bare sha. Null means the revision does not exist, which the caller
- * must report as RevisionNotFound rather than as an empty tree.
+ * A branch, tag, pull request ref or bare sha. Null means the revision
+ * does not exist, which the caller must report as RevisionNotFound.
  */
 export async function resolveRevision(
   db: Db,
@@ -191,7 +202,7 @@ export async function resolveRevision(
   repo: string,
   revision: string,
 ): Promise<string | null> {
-  for (const refType of ['branch', 'tag']) {
+  for (const refType of ['branch', 'tag', 'pr']) {
     const ref = await refAt(db, tenant, repo, refType, revision)
     if (ref !== null) return ref.sha
   }
@@ -341,14 +352,14 @@ export async function commitChanges(
   db: Db,
   tenant: string,
   repo: string,
-  branch: string,
+  target: { name: string; parent: string },
   changes: Change[],
   message: string,
   description: string,
   now: string,
   minter: Minter,
 ): Promise<string> {
-  const parent = (await resolveRevision(db, tenant, repo, branch)) ?? ''
+  const { parent } = target
   const sha = mintSha(minter)
   exec(
     db,
@@ -420,8 +431,8 @@ export async function commitChanges(
       'ON CONFLICT (tenant, repo, refType, name) DO UPDATE SET sha = excluded.sha',
     tenant,
     repo,
-    'branch',
-    branch,
+    target.name.startsWith('refs/pr/') ? 'pr' : 'branch',
+    target.name,
     sha,
   )
   return sha

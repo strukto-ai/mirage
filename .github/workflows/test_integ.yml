@@ -945,8 +945,6 @@ jobs:
 
       - name: Run notion integ (TS, mock server, JSON harness)
         working-directory: integ
-        env:
-          NOTION_ENABLED: "1"
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target notion --strict
 
       - name: Run notion MCP/REST parity check (TS)
@@ -1456,8 +1454,6 @@ jobs:
 
       - name: Run notion integ (mock server, JSON harness)
         if: ${{ !cancelled() }}
-        env:
-          NOTION_ENABLED: "1"
         run: ./python/.venv/bin/python integ/runners/python/main.py --target notion --strict
 
       - name: Wait for Nextcloud and tune it for the battery
@@ -3035,7 +3031,6 @@ jobs:
           for i in $(seq 1 30); do grep -q "NOTION_URL=" /tmp/notion.log && break; sleep 1; done
           cat /tmp/notion.log
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
-          echo "NOTION_ENABLED=1" >> "$GITHUB_ENV"
 
       # Every facet in turn, each in its own log group. A failing facet does
       # not stop the ones after it, and each host's step reports whatever the

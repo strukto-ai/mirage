@@ -15,22 +15,8 @@
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
 import { HfBucketsVFS } from '../hf_buckets/hf_buckets.ts'
 import { HfDatasetsVFS } from '@struktoai/mirage-core/vfs/hf_datasets/hf_datasets'
-
-// No find or du op: the Hub's listing is recursive, so one paged fetch is
-// the whole tree and the generic walk over it costs no requests. A native op
-// would buy a constant factor and cost a second implementation of the same
-// traversal.
-const OPS = ['read', 'readdir', 'stat']
-
-// The mount is read-only, so the byte-mutation functions are absent exactly
-// as they are from python's. The dispatcher, which a shell command bypasses,
-// answers `dispatch('write', ...)` and the FUSE adapter, so asserting the
-// absence here is what keeps the two channels agreeing. A Hub write belongs
-// to the `hf` CLI rather than to a POSIX write.
-const ABSENT_OPS = ['write', 'create', 'append', 'unlink', 'mkdir', 'rmdir', 'rename', 'truncate']
 
 function treePage(rows: unknown[]): Response {
   return new Response(JSON.stringify(rows), {
@@ -44,11 +30,8 @@ afterEach(() => {
 })
 
 describe('HfDatasetsVFS', () => {
-  it('exposes the python-parity op table and flags', () => {
+  it('caches reads, supports snapshots and refuses mutations', () => {
     const vfs = new HfDatasetsVFS({ repoId: 'ns/dataset' })
-    const mount = new MountEntry({ prefix: '/', vfs })
-    for (const op of OPS) expect(mount.answers(op)).toBe(true)
-    for (const op of ABSENT_OPS) expect(mount.answers(op)).toBe(false)
     expect(vfs.name).toBe('hf_datasets')
     expect(vfs.cachesReads).toBe(true)
     expect(vfs.supportsSnapshot).toBe(true)

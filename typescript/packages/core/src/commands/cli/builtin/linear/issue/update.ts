@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { LinearClient } from '../../../../../core/linear/client.ts'
-import { asObject, records, stringOf } from '../../../../../utils/records.ts'
-import { getIssue, issueUpdate } from '../../../../../core/linear/transport.ts'
+import { asObject, requireId, stringOf } from '../../../../../utils/records.ts'
+import { getIssue, issueUpdate, listTeamLabels } from '../../../../../core/linear/transport.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -47,8 +47,7 @@ export async function update(
         `--${option.replaceAll('_', '-')} cannot be combined with --${clear.replaceAll('_', '-')}`,
       )
   }
-  let teamId = ''
-  const existing = new Set<string>()
+  let current: Record<string, unknown> = {}
   if (
     fl.asStr('state') ||
     fl.asStr('project') ||
@@ -56,14 +55,17 @@ export async function update(
     add.length > 0 ||
     remove.length > 0
   ) {
-    const current = await getIssue(client.transport, issueId)
-    teamId = stringOf(asObject(current.team), 'id')
-    for (const row of records(asObject(current.labels).nodes)) existing.add(stringOf(row, 'id'))
+    current = await getIssue(client.transport, issueId)
   }
+  const teamId = stringOf(asObject(current.team), 'id')
   const fields = await issueFields(client, fl, teamId)
   if (add.length > 0 || remove.length > 0) {
-    for (const name of add) existing.add(await resolveLabelId(client, teamId, name))
-    for (const name of remove) existing.delete(await resolveLabelId(client, teamId, name))
+    const nodes = asObject(current.labels).nodes
+    if (!Array.isArray(nodes)) throw new Error('issue returned no labels')
+    const existing = new Set(nodes.map((row) => requireId(asObject(row))))
+    const available = await listTeamLabels(client.transport, teamId)
+    for (const name of add) existing.add(resolveLabelId(available, name))
+    for (const name of remove) existing.delete(resolveLabelId(available, name))
     fields.labelIds = [...existing]
   }
   if (fl.asBool('unassign')) fields.assigneeId = null

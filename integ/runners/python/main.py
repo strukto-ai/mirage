@@ -511,10 +511,8 @@ async def main() -> None:
     parser.add_argument("--exclude-case", action="append", default=[])
     parser.add_argument("--slice", default="1/1", metavar="K/N")
     parser.add_argument("--inventory", action="store_true")
-    # A facet can be split across CI jobs (core's databases and vector
-    # stores run in integ-database/integ-data), so a job names the
-    # services it knowingly does not provision. Anything skipping outside
-    # this list is a broken job, which is the whole point of --strict.
+    # A job names services covered separately, such as Notion and Nextcloud.
+    # Any other missing service fails the run under --strict.
     parser.add_argument("--allow-skip", dest="allow_skip", default="")
     # How many targets may be in flight. One is the plain loop below, which
     # stays the default so a local run is sequential and debuggable and so

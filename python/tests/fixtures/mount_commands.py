@@ -17,33 +17,12 @@ import pkgutil
 from collections.abc import Mapping, Sequence
 
 import mirage.commands.builtin as builtin
-import mirage.commands.config as command_config
-from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
 from mirage.commands.config import Command, Context
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
-from mirage.vfs.base import VFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
-from mirage.workspace.mount.backends import backend_commands
-
-
-def mount_commands(vfs: VFS) -> list[Command]:
-    """The command a mount of ``vfs`` runs for each name, filetype aside:
-    the VFS's own where it has one, else the generic every mount shares.
-
-    Args:
-        vfs (VFS): the VFS.
-    """
-    served = {rc.name: rc for rc in GENERIC_COMMANDS}
-    for rc in [
-        *backend_commands(vfs),
-        *command_config.registered_commands(vfs.commands()),
-    ]:
-        if rc.filetype is None:
-            served[rc.name] = rc
-    return list(served.values())
 
 
 def command_files(ws: Workspace) -> Files:

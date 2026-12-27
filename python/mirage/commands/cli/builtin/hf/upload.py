@@ -19,6 +19,7 @@ import posixpath
 from operator import attrgetter
 
 from mirage.commands.cli.builtin.hf.client import (
+    pull_request_result,
     repo_type_of,
     require_operands,
     require_token,
@@ -218,17 +219,16 @@ async def upload_cmd(
         if patterns and not from_dir
     )
     repo_type = repo_type_of(fl)
-    # Upstream creates the repository if it is missing and ignores
-    # --private when it already exists, so the flag picks the visibility
-    # of one this line brings into being rather than changing an
-    # existing repository's.
-    await create_repo(
-        client,
-        repo_id,
-        repo_type,
-        private=bool(fl.as_bool("private")),
-        exist_ok=True,
-    )
+    create_pr = bool(fl.as_bool("create_pr"))
+    # A contributor can propose a change without permission to create repos.
+    if not create_pr:
+        await create_repo(
+            client,
+            repo_id,
+            repo_type,
+            private=bool(fl.as_bool("private")),
+            exist_ok=True,
+        )
     hub = hub_for(client, repo_id, repo_type, fl.as_str("revision"))
     # For a folder the --delete patterns match the repo's files under
     # `path_in_repo`, and a file this commit re-adds is not deleted
@@ -252,8 +252,10 @@ async def upload_cmd(
         deletions=doomed,
         message=fl.as_str("commit_message") or DEFAULT_COMMIT_MESSAGE,
         description=fl.as_str("commit_description", ""),
-        create_pr=bool(fl.as_bool("create_pr")),
+        create_pr=create_pr,
     )
+    if create_pr:
+        return pull_request_result(reply, warnings)
     if reply is None:
         warnings += EMPTY_COMMIT_WARNING
     home = repo_url(hub.endpoint, hub.repo_type, repo_id)

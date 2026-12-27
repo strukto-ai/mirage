@@ -18,6 +18,7 @@ import {
   createRepo,
   createTag,
   deleteTag,
+  listTags,
   splitRepoId,
 } from '@struktoai/mirage-core/core/hf_hub/admin'
 import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
@@ -63,6 +64,25 @@ describe('createRepo', () => {
 })
 
 describe('tags', () => {
+  it('reads tag names from refs in order', async () => {
+    const get = vi.spyOn(client, 'hubGet').mockResolvedValue({
+      branches: [{ name: 'main' }],
+      tags: [{ name: 'v1' }, null, { name: 12 }, { name: 'v2' }],
+    })
+    await expect(listTags(ACCOUNT, 'a/b')).resolves.toEqual(['v1', 'v2'])
+    expect(get.mock.calls[0]?.[1]).toBe(`${API_BASE}/api/models/a/b/refs`)
+    get.mockRestore()
+  })
+
+  it.each([null, { branches: [{ name: 'main' }], tags: [] }])(
+    'returns no tags for %j',
+    async (reply) => {
+      const get = vi.spyOn(client, 'hubGet').mockResolvedValue(reply)
+      await expect(listTags(ACCOUNT, 'a/b')).resolves.toEqual([])
+      get.mockRestore()
+    },
+  )
+
   it('targets the revision when creating', async () => {
     const post = vi.spyOn(client, 'hubPost').mockResolvedValue({})
     await createTag(ACCOUNT, 'a/b', 'v1', 'model', 'abc123', 'note')
@@ -72,10 +92,9 @@ describe('tags', () => {
   })
 
   it('deletes by tag name', async () => {
-    const req = vi.spyOn(client, 'hubRequest').mockResolvedValue(undefined as never)
+    const req = vi.spyOn(client, 'hubDelete').mockResolvedValue(undefined)
     await deleteTag(ACCOUNT, 'a/b', 'v1')
-    expect(req.mock.calls[0]?.[1]).toBe('DELETE')
-    expect(String(req.mock.calls[0]?.[2])).toMatch(/\/tag\/v1$/)
+    expect(String(req.mock.calls[0]?.[1])).toMatch(/\/api\/models\/a\/b\/tag\/v1$/)
     req.mockRestore()
   })
 })
@@ -89,9 +108,9 @@ describe('revisions holding a slash', () => {
   })
 
   it('encodes the tag being deleted', async () => {
-    const req = vi.spyOn(client, 'hubRequest').mockResolvedValue(undefined as never)
+    const req = vi.spyOn(client, 'hubDelete').mockResolvedValue(undefined)
     await deleteTag(ACCOUNT, 'a/b', 'release/v1')
-    expect(String(req.mock.calls[0]?.[2])).toMatch(/\/tag\/release%2Fv1$/)
+    expect(String(req.mock.calls[0]?.[1])).toMatch(/\/tag\/release%2Fv1$/)
     req.mockRestore()
   })
 })

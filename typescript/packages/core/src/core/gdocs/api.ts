@@ -36,11 +36,8 @@ export class DocsClient implements DocsApi {
   /**
    * Fetch full document JSON, every tab included.
    *
-   * `documents.get` fills the singleton fields from the first tab and leaves
-   * `tabs` empty unless asked otherwise, so without `includeTabsContent` a
-   * multi-tab document renders as tab 1 and the rest are absent rather than
-   * truncated. Asking for it moves the content under `tabs[]` and leaves
-   * `body` empty, which is the shape the VFS prompt documents.
+   * Drive renders the document with content under `tabs[]`. Without
+   * `includeTabsContent`, Google returns only the first tab in `body`.
    */
   async readDoc(docId: string): Promise<Uint8Array> {
     const url = `${docsBase(this.tokenManager)}/documents/${docId}`

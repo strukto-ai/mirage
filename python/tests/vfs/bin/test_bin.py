@@ -22,19 +22,16 @@ from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.registry import MountRegistry
 from tests.fixtures.machine import ScriptedMachine, failed
-from tests.fixtures.mount_commands import mount_commands
-from tests.fixtures.vfs_io import DISPATCH_OPS, served
+from tests.fixtures.vfs_io import DISPATCH_OPS
 
 
 def test_view_registers_reads_and_refuses_every_write_op():
     vfs = BinViewVFS(lambda: ["ls"], lambda n: "ls" if n == "ls" else None)
-    names = {cmd.name for cmd in mount_commands(vfs)}
-    # Every generic command registers, the writers included: `gzip -c`
-    # reads the view like any reader, and a line that writes is refused
-    # at the op the view does not have.
-    assert {"cat", "ls", "stat", "gzip", "rm", "cp"} <= names
-    assert served(vfs) == set(DISPATCH_OPS)
+    mount = MountRegistry().mount("/bin/", vfs)
+    assert {"cat", "ls", "stat", "gzip", "rm", "cp"} <= mount.commands().keys()
+    assert all(mount.answers(op) for op in DISPATCH_OPS)
 
 
 @pytest.mark.asyncio

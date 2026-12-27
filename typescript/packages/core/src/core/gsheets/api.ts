@@ -17,9 +17,6 @@ import { compactJsonBytes } from '../render/json.ts'
 import { lossyText } from '../../shell/bytes.ts'
 
 const GRID_DATA_PARAM = 'true'
-// The fields vfs/gsheets/prompt.ts documents. Without a mask every cell also
-// carries userEnteredFormat and effectiveFormat and every grid its row and
-// column metadata, which outweigh the values many times over.
 const SPREADSHEET_FIELDS =
   'spreadsheetId,spreadsheetUrl,properties,namedRanges,' +
   'sheets(properties,data(startRow,startColumn,' +
@@ -45,9 +42,8 @@ export class SheetsClient implements SheetsApi {
   /**
    * Fetch spreadsheet JSON, cell values included and formats left out.
    *
-   * The `fields` mask selects cell data and takes precedence over
-   * `includeGridData`. The native JSON keeps the structure the VFS prompt
-   * documents. Use `gws sheets spreadsheets get` for formatting.
+   * Drive uses the `fields` mask to keep cell values and omit bulky formatting
+   * and grid metadata. Use `gws sheets spreadsheets get` for formatting.
    */
   async readSpreadsheet(spreadsheetId: string): Promise<Uint8Array> {
     const url = `${sheetsBase(this.tokenManager)}/spreadsheets/${spreadsheetId}`

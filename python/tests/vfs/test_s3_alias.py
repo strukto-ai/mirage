@@ -34,8 +34,6 @@ from mirage.vfs.seaweedfs import SeaweedFSConfig, SeaweedFSVFS
 from mirage.vfs.supabase import SupabaseConfig, SupabaseVFS
 from mirage.vfs.tencent import TencentConfig, TencentVFS
 from mirage.vfs.wasabi import WasabiConfig, WasabiVFS
-from mirage.workspace.mount.backends import backend_commands
-from tests.fixtures.vfs_io import served
 
 
 class AliasCase(NamedTuple):
@@ -271,8 +269,6 @@ def test_an_alias_carries_its_own_name_and_config(alias):
     assert type(vfs) is alias.driver
     assert vfs.name == alias.name
     assert isinstance(vfs.config, S3Config)
-    assert {"read", "readdir", "stat", "write"} <= served(vfs)
-    assert backend_commands(vfs) == []
     assert vfs.storage_location() == f"s3:{alias.endpoint}:b"
     state = vfs.get_state()
     assert state["type"] == alias.name

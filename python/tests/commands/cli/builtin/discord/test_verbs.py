@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
+from dataclasses import replace
 
 import pytest
 
+from mirage import Workspace
 from mirage.commands.cli.builtin.discord import (
-    DISCORD,
     delete_verb,
     edit,
     members,
@@ -28,82 +28,56 @@ from mirage.commands.cli.builtin.discord import (
     server_info,
     thread_create,
 )
-from mirage.commands.config import Context
-from mirage.commands.spec.types import FlagValue
-from mirage.io.types import materialize
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
 from tests.fixtures.discord_guild import (
-    DAY,
     GENERAL,
     GUILD,
     MESSAGES,
     SEARCH,
 )
 
-
-def _ctx(leaf: str, **flags: FlagValue) -> Context:
-    spec = next(s for s in DISCORD.spec.subcommands if s.name == leaf)
-    return Context(flags=flags, spec=spec)
-
-
-async def _json(out):
-    return json.loads(await materialize(out))
-
-
-async def _hello(guild) -> str:
-    [hello, _] = await guild.day(GENERAL, DAY)
-    return hello["id"]
+from .conftest import hello_id, json_output, leaf_context
 
 
 @pytest.mark.asyncio
 async def test_send_forwards_reply_to(discord_guild):
-    hello = await _hello(discord_guild)
+    hello = await hello_id(discord_guild)
     await send(
         discord_guild.client(),
         [],
         [],
-        _ctx("send", channel=GENERAL, text="hi", reply_to=hello),
+        leaf_context("send", channel=GENERAL, text="hi", reply_to=hello),
     )
     assert await discord_guild.run.bodies("POST", MESSAGES) == [
         {"content": "hi", "message_reference": {"message_id": hello}}
     ]
 
 
-class _Files:
-    async def read(self, path: PathSpec) -> bytes:
-        if path.virtual != "/tmp/reply.wav":
-            raise FileNotFoundError(2, "No such file", path.virtual)
-        return b"RIFF"
-
-
 @pytest.mark.asyncio
 async def test_send_attaches_the_workspace_file(discord_guild):
-    spec = next(s for s in DISCORD.spec.subcommands if s.name == "send")
-    ctx = Context(
-        flags={
-            "channel": GENERAL,
-            "text": "",
-            "file": PathSpec.from_str_path("/tmp/reply.wav"),
-        },
-        spec=spec,
-        vfs=_Files(),
-    )
-    out, _io = await send(discord_guild.client(), [], [], ctx)
-    sent = await _json(out)
+    with Workspace({"/tmp": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        path = PathSpec.from_str_path("/tmp/reply.wav")
+        await ws.vfs.write(path, b"RIFF")
+        ctx = leaf_context("send", channel=GENERAL, text="", file=path)
+        out, _io = await send(
+            discord_guild.client(), [], [], replace(ctx, vfs=ws.vfs)
+        )
+        sent = await json_output(out)
     [attached] = (await discord_guild.message(GENERAL, sent["id"]))[
         "attachments"
     ]
     assert attached["filename"] == "reply.wav"
-    path = attached["url"].split("/attachments/", 1)[1].split("?", 1)[0]
-    assert await discord_guild.run.read(f"/attachments/{path}") == b"RIFF"
+    key = attached["url"].split("/attachments/", 1)[1].split("?", 1)[0]
+    assert await discord_guild.run.read(f"/attachments/{key}") == b"RIFF"
 
 
 @pytest.mark.asyncio
 async def test_read_defaults_limit(discord_guild):
     out, _io = await read(
-        discord_guild.client(), [], [], _ctx("read", channel=GENERAL)
+        discord_guild.client(), [], [], leaf_context("read", channel=GENERAL)
     )
-    assert [m["content"] for m in await _json(out)] == [
+    assert [m["content"] for m in await json_output(out)] == [
         "hello",
         "files",
         "morning",
@@ -121,13 +95,16 @@ async def test_edit_and_delete(discord_guild):
         client,
         [],
         [],
-        _ctx("edit", channel=GENERAL, message=mine["id"], text="new"),
+        leaf_context("edit", channel=GENERAL, message=mine["id"], text="new"),
     )
-    assert (await _json(out))["content"] == "new"
+    assert (await json_output(out))["content"] == "new"
     out, _io = await delete_verb(
-        client, [], [], _ctx("delete", channel=GENERAL, message=mine["id"])
+        client,
+        [],
+        [],
+        leaf_context("delete", channel=GENERAL, message=mine["id"]),
     )
-    assert (await _json(out))["ok"] is True
+    assert (await json_output(out))["ok"] is True
     gone = f"/api/v10/channels/{GENERAL}/messages/{mine['id']}"
     async with discord_guild.run.http.get(discord_guild.run.url + gone) as r:
         assert r.status == 404
@@ -139,38 +116,43 @@ async def test_search_forwards_channel_filter(discord_guild):
         discord_guild.client(),
         [],
         [],
-        _ctx("search", guild=GUILD, query="o", channel=GENERAL),
+        leaf_context("search", guild=GUILD, query="o", channel=GENERAL),
     )
     [params] = await discord_guild.run.params("GET", SEARCH)
     assert (params["content"], params["channel_id"]) == ("o", GENERAL)
     # random's chatter matches too, outside the channel asked for.
-    assert [m["content"] for m in await _json(out)] == ["hello", "morning"]
+    assert [m["content"] for m in await json_output(out)] == [
+        "hello",
+        "morning",
+    ]
 
 
 @pytest.mark.asyncio
 async def test_thread_create_and_poll(discord_guild):
-    hello = await _hello(discord_guild)
+    hello = await hello_id(discord_guild)
     client = discord_guild.client()
     out, _io = await thread_create(
         client,
         [],
         [],
-        _ctx("thread-create", channel=GENERAL, name="topic", message=hello),
+        leaf_context(
+            "thread-create", channel=GENERAL, name="topic", message=hello
+        ),
     )
-    thread = await _json(out)
+    thread = await json_output(out)
     assert (thread["name"], thread["parent_id"]) == ("topic", GENERAL)
     out, _io = await poll(
         client,
         [],
         [],
-        _ctx(
+        leaf_context(
             "poll",
             channel=GENERAL,
             question="Lunch?",
             answer=["Pizza", "Sushi"],
         ),
     )
-    sent = (await _json(out))["poll"]
+    sent = (await json_output(out))["poll"]
     assert [a["poll_media"]["text"] for a in sent["answers"]] == [
         "Pizza",
         "Sushi",
@@ -182,17 +164,19 @@ async def test_thread_create_and_poll(discord_guild):
 @pytest.mark.asyncio
 async def test_members_and_server_info(discord_guild):
     client = discord_guild.client()
-    out, _io = await members(client, [], [], _ctx("members", guild=GUILD))
-    assert [m["user"]["username"] for m in await _json(out)] == [
+    out, _io = await members(
+        client, [], [], leaf_context("members", guild=GUILD)
+    )
+    assert [m["user"]["username"] for m in await json_output(out)] == [
         "alice",
         "bob",
         "mirage-bot",
     ]
     out, _io = await members(
-        client, [], [], _ctx("members", guild=GUILD, query="al")
+        client, [], [], leaf_context("members", guild=GUILD, query="al")
     )
-    assert [m["user"]["username"] for m in await _json(out)] == ["alice"]
+    assert [m["user"]["username"] for m in await json_output(out)] == ["alice"]
     out, _io = await server_info(
-        client, [], [], _ctx("server-info", guild=GUILD)
+        client, [], [], leaf_context("server-info", guild=GUILD)
     )
-    assert (await _json(out))["id"] == GUILD
+    assert (await json_output(out))["id"] == GUILD

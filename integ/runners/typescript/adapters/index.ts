@@ -30,7 +30,13 @@ import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
 import { TiDBFilesystemConfig } from '@struktoai/mirage-core/vfs/tidb_filesystem/config'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
-import type { Auth, ReadSpec, RedisCacheConfig, WorkspaceOptions } from '@struktoai/mirage-node'
+import type {
+  Auth,
+  MountSpec,
+  ReadSpec,
+  RedisCacheConfig,
+  WorkspaceOptions,
+} from '@struktoai/mirage-node'
 import {
   AIRTABLE,
   AirtableVFS,
@@ -134,9 +140,7 @@ export interface Open {
   // Arm faults on this run's fake, adding the first mount's account as
   // `_tenant` for services that isolate by bearer token.
   faults?: string
-  shadow?: () => ExecWorkspace
-  mutate?: (path: string, content: Uint8Array) => Promise<void>
-  remove?: (path: string) => Promise<void>
+  shadow?: () => Workspace
 }
 
 export interface OpenConsistency extends Open {
@@ -155,7 +159,7 @@ export interface OpenOptions {
   capacity?: Record<string, number | string>
 }
 
-type MountMap = ConstructorParameters<typeof Workspace>[0]
+type MountMap = Record<string, MountSpec>
 
 // What a target's workspace opens with. The corpus pins what the real tools
 // print, and they run under no workspace cap, so max_memory is lifted; the
@@ -173,8 +177,8 @@ const WORKSPACE_OPTIONS = {
 }
 
 interface OpenedWorkspaces {
-  ws: ExecWorkspace
-  shadow: () => ExecWorkspace
+  ws: Workspace & ExecWorkspace
+  shadow: () => Workspace
   closeAll: () => Promise<void>
 }
 
@@ -207,9 +211,7 @@ export function applyMountRead(mounts: MountMap, mountRead: Record<string, ReadS
   return out
 }
 
-function isMountPair(
-  entry: MountMap[string],
-): entry is Extract<MountMap[string], readonly unknown[]> {
+function isMountPair(entry: MountSpec): entry is Extract<MountSpec, readonly unknown[]> {
   return Array.isArray(entry)
 }
 
@@ -228,7 +230,7 @@ function openWorkspaces(
 ): OpenedWorkspaces {
   const opened: Workspace[] = []
   const write = options?.write
-  const make = (read?: ReadSpec, mountRead?: Record<string, ReadSpec>): ExecWorkspace => {
+  const make = (read?: ReadSpec, mountRead?: Record<string, ReadSpec>): Workspace => {
     const mounts = mountRead !== undefined ? applyMountRead(build(), mountRead) : build()
     const ws = new Workspace(mounts, {
       ...WORKSPACE_OPTIONS,
@@ -237,10 +239,10 @@ function openWorkspaces(
       ...(manualClock ? { clock: new ManualClock() } : {}),
     })
     opened.push(ws)
-    return ws as unknown as ExecWorkspace
+    return ws
   }
   return {
-    ws: make(options?.read, options?.mountRead),
+    ws: make(options?.read, options?.mountRead) as Workspace & ExecWorkspace,
     shadow: () => make(),
     closeAll: async (): Promise<void> => {
       for (const ws of opened) await ws.close()
@@ -384,6 +386,14 @@ async function installHubSpot(ws: Workspace): ReturnType<typeof startFake> {
   return server
 }
 
+/** Supply the {http} URL curl and wget use alongside the target's RAM mounts. */
+async function startHttp(): ReturnType<typeof startFake> {
+  const { httpSim } = await import('../../../../world/typescript/src/sims/http/sim.ts')
+  const server = await startFake(httpSim, { fixtureRoot: join(integRoot(), 'fixtures') })
+  process.env.HTTP_ENDPOINT = server.endpoint
+  return server
+}
+
 // Where a target declares jobs: {type: 'redis'}, its job lists and
 // consoles ride REDIS_URL under this open's own key prefix and every
 // other plane stays in memory. Only the ram opener consults this
@@ -518,11 +528,16 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   const trello = target.service === 'trello' ? await installTrello(ws, target) : undefined
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
   const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
+  const http = target.service === 'http' ? await startHttp() : null
   const faults = github ?? linear ?? trello ?? hubspot?.endpoint
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await tavily?.close()
     await hubspot?.close()
+    if (http !== null) {
+      delete process.env.HTTP_ENDPOINT
+      await http.close()
+    }
     // Battery keys must not accumulate in the shared redis db.
     await store?.execution(ws.workspaceId).clear()
     await store?.close()
@@ -690,7 +705,7 @@ async function openGridfs(target: Target, options?: OpenOptions): Promise<Open> 
         uri,
         database,
         bucket: String(m.bucket),
-        keyPrefix: m.prefix,
+        ...(m.prefix !== undefined ? { keyPrefix: m.prefix } : {}),
       })
     }
     return mounts
@@ -1029,7 +1044,7 @@ async function openHf(target: Target, options?: OpenOptions): Promise<Open> {
         bucket: `integ/${String(m.bucket)}`,
         token,
         endpoint,
-        keyPrefix: m.prefix,
+        ...(m.prefix !== undefined ? { keyPrefix: m.prefix } : {}),
       })
     }
     return mounts
@@ -1072,47 +1087,11 @@ async function openHfHub(target: Target, options?: OpenOptions): Promise<Open> {
   // The CLI rides the workspace the cases run in; the shadow is only ever
   // mutated through, so registering it there too would be dead weight.
   if (target.clis?.includes('hf') === true) {
-    ;(opened.ws as unknown as Workspace).registerCli('hf', HF, { token, endpoint })
-  }
-  // A Hub repo mount is read-only (a write is a commit, the `hf` CLI's verb),
-  // so a scenario's out-of-band change is a commit through the backend's own
-  // client, against the same repository the read side mounts.
-  const mutate = async (path: string, content: Uint8Array): Promise<void> => {
-    // The most specific mount owns the path, as the workspace resolves it, so a
-    // nested mount listed after its parent still gets its own commits.
-    const m = target.mounts
-      .filter((x) => path === x.path || path.startsWith(`${rstripSlash(x.path)}/`))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (m === undefined || m.vfs === 'ram') throw new Error(`hf-hub cannot commit ${path}`)
-    const vfs = hubMount(m)
-    const rel = path.slice(rstripSlash(m.path).length)
-    try {
-      await hubCommit(vfs.client, {
-        additions: [{ path: vfs.client.repoPath(rel), data: content }],
-      })
-    } finally {
-      await vfs.close()
-    }
-  }
-  // A deletion is a commit too, one naming the file it removes.
-  const remove = async (path: string): Promise<void> => {
-    const m = target.mounts
-      .filter((x) => path === x.path || path.startsWith(`${rstripSlash(x.path)}/`))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (m === undefined || m.vfs === 'ram') throw new Error(`hf-hub cannot delete ${path}`)
-    const vfs = hubMount(m)
-    const rel = path.slice(rstripSlash(m.path).length)
-    try {
-      await hubCommit(vfs.client, { deletions: [vfs.client.repoPath(rel)] })
-    } finally {
-      await vfs.close()
-    }
+    opened.ws.registerCli('hf', HF, { token, endpoint })
   }
   return {
     ws: opened.ws,
     shadow: opened.shadow,
-    mutate,
-    remove,
     cleanup: opened.closeAll,
     faults: `${endpoint}?_tenant=${token}`,
   }
@@ -1167,7 +1146,7 @@ async function boxUpload(
   token: string,
   folderId: string,
   name: string,
-  content: Uint8Array,
+  content: Uint8Array<ArrayBuffer>,
 ): Promise<void> {
   const form = new FormData()
   form.set('attributes', JSON.stringify({ name, parent: { id: folderId } }))
@@ -1436,7 +1415,7 @@ async function openSharePoint(target: Target, options?: OpenOptions): Promise<Op
         accessToken: token,
         graphBaseUrl: base,
         site: 'Main',
-        drive: mount.drive,
+        ...(mount.drive !== undefined ? { drive: mount.drive } : {}),
         ...(mount.prefix !== undefined ? { keyPrefix: mount.prefix } : {}),
       })
     }
@@ -1624,12 +1603,13 @@ async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
           apiBase: base,
         })
       else {
+        const folderId = folderIds[m.path]
         const vfs = new GoogleDriveVFS({
           clientId: 'integ',
           clientSecret: 'integ',
           refreshToken: GWS_TOKEN,
           apiBase: base,
-          folderId: folderIds[m.path],
+          ...(folderId !== undefined ? { folderId } : {}),
         })
         mounts[m.path] =
           m.mode === 'read'
@@ -1646,9 +1626,9 @@ async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
   // configuration where the CLI and the mount are the same folder. The shadow
   // gets it too, so a scenario can edit a file the way another client would.
   const scope = target.cli_scope
-  const install = (ws: ExecWorkspace): ExecWorkspace => {
+  const install = (ws: Workspace): Workspace => {
     if (target.clis?.includes('gws') !== true) return ws
-    ;(ws as unknown as Workspace).registerCli('gws', GWS, {
+    ws.registerCli('gws', GWS, {
       client_id: 'integ',
       client_secret: 'integ',
       refresh_token: GWS_TOKEN,
@@ -1658,10 +1638,12 @@ async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
     return ws
   }
   install(opened.ws)
-  const cleanup = async (): Promise<void> => {
-    await opened.closeAll()
+  return {
+    ws: opened.ws,
+    shadow: () => install(opened.shadow()),
+    cleanup: opened.closeAll,
+    faults: base,
   }
-  return { ws: opened.ws, shadow: () => install(opened.shadow()), cleanup, faults: base }
 }
 
 // The fake Slack Web API server is external and shared across both hosts;
@@ -1912,70 +1894,49 @@ const ARG_ERROR_VFS: Record<string, () => VFS | Promise<VFS>> = {
   slack: () => new SlackVFS({ token: 'x' }),
 }
 
-// The fixture web server curl and wget fetch from. Exported through
-// HTTP_ENDPOINT rather than a mount, because the cases name it as a URL in the
-// command text (the {http} token) instead of a path. Starting it in-process
-// means --facet http needs no CI setup and no python interpreter.
-async function openHttp(target: Target): Promise<Open> {
-  // Imported here rather than at the top of the file, because this module is
-  // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { httpSim } = await import('../../../../world/typescript/src/sims/http/sim.ts')
-  const server = await startFake(httpSim, { fixtureRoot: join(integRoot(), 'fixtures') })
-  process.env.HTTP_ENDPOINT = server.endpoint
-  const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
-  for (const m of target.mounts) {
-    const vfs = new RAMVFS()
-    mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    await server.close()
-    delete process.env.HTTP_ENDPOINT
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
 async function openArgError(target: Target): Promise<Open> {
   const mounts: Record<string, VFS | [VFS, MountMode]> = {}
   for (const m of target.mounts) {
-    const vfs = await ARG_ERROR_VFS[m.backend]()
+    const build = ARG_ERROR_VFS[m.backend]
+    if (build === undefined) throw new Error(`${target.id}: unknown arg_error backend ${m.backend}`)
+    const vfs = await build()
     mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs
   }
   const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
-export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) => Promise<Open>> = {
-  ram: openRam,
-  disk: openDisk,
-  sql: openSql,
-  redis: openRedis,
-  opfs: openOpfs,
-  s3: openS3,
-  databricks_volume: openDatabricksVolume,
-  nextcloud: openNextcloud,
-  tidb_filesystem: openTiDBFilesystem,
-  gridfs: openGridfs,
-  gdrive: openGws,
-  gmail: openGws,
-  email: openEmail,
-  hf: openHf,
-  hf_datasets: openHfHub,
-  box: openBox,
-  dropbox: openDropbox,
-  onedrive: openOneDrive,
-  outlook: openOutlook,
-  sharepoint: openSharePoint,
-  airtable: openAirtable,
-  notion: openNotion,
-  slack: openSlack,
-  discord: openDiscord,
-  langfuse: openLangfuse,
-  mcp: openMcpMount,
-  arg_error: openArgError,
-  http_fixture: openHttp,
-}
+type Adapter = (target: Target, options?: OpenOptions) => Promise<Open>
+
+export const ADAPTERS = new Map<string, Adapter>([
+  ['ram', openRam],
+  ['disk', openDisk],
+  ['sql', openSql],
+  ['redis', openRedis],
+  ['opfs', openOpfs],
+  ['s3', openS3],
+  ['databricks_volume', openDatabricksVolume],
+  ['nextcloud', openNextcloud],
+  ['tidb_filesystem', openTiDBFilesystem],
+  ['gridfs', openGridfs],
+  ['gdrive', openGws],
+  ['gmail', openGws],
+  ['email', openEmail],
+  ['hf', openHf],
+  ['hf_datasets', openHfHub],
+  ['box', openBox],
+  ['dropbox', openDropbox],
+  ['onedrive', openOneDrive],
+  ['outlook', openOutlook],
+  ['sharepoint', openSharePoint],
+  ['airtable', openAirtable],
+  ['notion', openNotion],
+  ['slack', openSlack],
+  ['discord', openDiscord],
+  ['langfuse', openLangfuse],
+  ['mcp', openMcpMount],
+  ['arg_error', openArgError],
+])
 
 /**
  * Open a target for a consistency scenario: a workspace under the requested
@@ -2000,7 +1961,9 @@ export async function openConsistency(
   if (unknown.length > 0) {
     throw new Error(`${target.id}: mount_read names no mount: ${unknown.join(', ')}`)
   }
-  const adapter = ADAPTERS[target.mounts[0].vfs]
+  const first = target.mounts[0]
+  if (first === undefined) throw new Error(`${target.id}: no mounts`)
+  const adapter = ADAPTERS.get(first.vfs)
   if (adapter === undefined) return null
   const opened = await adapter(target, { read, mountRead, write })
   if (opened.shadow === undefined) {
@@ -2008,8 +1971,8 @@ export async function openConsistency(
     return null
   }
   const shadow = opened.shadow()
-  const onShadow = async (command: string, stdin?: Uint8Array): Promise<void> => {
-    const result = await shadow.shell(command, stdin === undefined ? {} : { stdin })
+  const mutateLine = async (command: string): Promise<void> => {
+    const result = await shadow.shell(command)
     await shadow.cache.clear()
     if (result.exitCode !== 0) {
       throw new Error(`${command}: ${new TextDecoder().decode(result.stderr)}`)
@@ -2022,20 +1985,29 @@ export async function openConsistency(
     await shadow.dispatch('write', path, [content])
     await shadow.cache.clear()
   }
-  // A mount that cannot take a write (a Hub repo, where a change is a commit)
-  // brings its own out-of-band change; every other one writes through the
-  // shadow's dispatcher. A file an account CLI edits by id (a Google Doc through
-  // gws) has no bytes to write, so its scenario names the line the shadow
-  // runs: the same line on the read side would drop that side's own caches.
-  // No fallback for a delete: a write is a fair stand-in for a write, but
-  // nothing stands in for a delete, so a target without one fails its case.
+  // Dataset mounts are read-only. Both edits and deletions go through
+  // the shadow mount's Hub client, without touching the read side's cache.
+  const commit = async (path: string, content: Uint8Array | null): Promise<void> => {
+    const { prefix, vfs } = shadow.mount(path)
+    if (!(vfs instanceof HfDatasetsVFS)) {
+      throw new Error(`hf-hub cannot ${content === null ? 'delete' : 'commit'} ${path}`)
+    }
+    const repoPath = vfs.client.repoPath(path.slice(rstripSlash(prefix).length))
+    await hubCommit(
+      vfs.client,
+      content === null
+        ? { deletions: [repoPath] }
+        : { additions: [{ path: repoPath, data: content }] },
+    )
+  }
+  const hub = target.service === 'hf-hub'
   const refuse = (path: string): Promise<void> =>
     Promise.reject(new Error(`${target.id}: no delete mutator for ${path}`))
   return {
     ws: opened.ws,
-    mutate: opened.mutate ?? writeOut,
-    remove: opened.remove ?? refuse,
-    mutateLine: (command) => onShadow(command),
+    mutate: hub ? commit : writeOut,
+    remove: hub ? (path) => commit(path, null) : refuse,
+    mutateLine,
     cleanup: opened.cleanup,
   }
 }

@@ -17,6 +17,7 @@ import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { UnknownVFSError } from '@struktoai/mirage-core/vfs/errors'
+import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { OneDriveVFS } from '@struktoai/mirage-core/vfs/onedrive/onedrive'
 import { parseConfigWithSchema, vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -28,13 +29,9 @@ import { describe, expect, it } from 'vitest'
 import { buildVfs, CONFIG_SCHEMAS, knownVfsNames, registerVfs } from './registry.ts'
 import { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 
-// Captured before any test calls register(), which is the public hook for
-// custom VFS and legitimately adds names with no VFSName.
+// Custom registrations need no VFSName.
 const BUILTIN_VFS_NAMES = knownVfsNames()
 
-// The committed dump scripts/check_spec_parity.py diffs against Python. This
-// used to be nine hand-written `toContain` spot-checks, which could not
-// notice a VFS with no factory at all.
 describe('node VFS registry', () => {
   // The Google VFS used to redeclare core's GoogleConfig
   // without apiBase and hand-pick TokenManager fields, so a mount pointed
@@ -217,20 +214,27 @@ describe('node VFS registry', () => {
     expect(r.name).toBe('s3')
   })
 
-  it('throws on unknown name with helpful message', async () => {
-    const unknown = buildVfs('nope', {})
-    await expect(unknown).rejects.toThrow(UnknownVFSError)
-    await expect(unknown).rejects.toThrow(/unknown VFS .*known: /)
-  })
+  it.each(['nope', 'constructor', 'toString', '__proto__'])(
+    'rejects unregistered %s',
+    async (name) => {
+      const unknown = buildVfs(name)
+      await expect(unknown).rejects.toThrow(UnknownVFSError)
+      await expect(unknown).rejects.toThrow(/unknown VFS .*known: /)
+    },
+  )
 
-  it('supports registering a custom factory', async () => {
-    registerVfs('mock-fs', async () => {
-      const { RAMVFS } = await import('@struktoai/mirage-core/vfs/ram/ram')
-      return new RAMVFS()
-    })
-    expect(knownVfsNames()).toContain('mock-fs')
-    const r = await buildVfs('mock-fs', {})
-    expect(r.name).toBe('ram')
+  it('allows a plugin to replace its own factory but never a builtin', async () => {
+    const first = new RAMVFS()
+    const second = new RAMVFS()
+    const name = 'valueOf'
+    registerVfs(name, () => Promise.resolve(first))
+    expect(await buildVfs(name)).toBe(first)
+    registerVfs(name, () => Promise.resolve(second))
+    expect(await buildVfs(name)).toBe(second)
+    expect(knownVfsNames().filter((key) => key === name)).toEqual([name])
+    expect(() => {
+      registerVfs('ram', () => Promise.resolve(first))
+    }).toThrow('shadows a builtin')
   })
 
   it('S3: accepts Python YAML snake_case keys', async () => {
@@ -356,35 +360,13 @@ describe('hf VFS in registry', () => {
   })
 })
 
-describe('VFSName coverage', () => {
-  // Names that are deliberately not buildable from the node registry.
-  const BROWSER_ONLY = new Set(['opfs'])
-  // `history` and `bin` are internal view mounts, never named in user config.
-  const INTERNAL = new Set(['history', 'bin'])
-
-  it('every VFS name is buildable or explicitly exempt', () => {
-    // This is the guard a hardcoded entry count cannot give: adding a backend
-    // to VFSName without a registry factory fails here, naming it.
-    const known = new Set(BUILTIN_VFS_NAMES)
-    const unreachable = Object.values(VFSName).filter(
-      (name) => !known.has(name) && !BROWSER_ONLY.has(name) && !INTERNAL.has(name),
-    )
-    expect(unreachable).toEqual([])
-  })
-
-  // The other half of the exemption: a name that is exempt yet buildable
-  // hides nothing and says something false, and the filter above cannot
-  // notice, since it only ever subtracts.
-  it('exempts only names the registry cannot build', () => {
-    const known = new Set(BUILTIN_VFS_NAMES)
-    const exempt = [...BROWSER_ONLY, ...INTERNAL]
-    expect(exempt.filter((name) => known.has(name))).toEqual([])
-  })
-
-  it('every built-in registry factory has a VFSName', () => {
-    const names = new Set<string>(Object.values(VFSName))
-    expect(BUILTIN_VFS_NAMES.filter((n) => !names.has(n))).toEqual([])
-  })
+it('registers every public Node VFS name exactly once', () => {
+  const internal = ['history', 'bin']
+  const browser = ['opfs']
+  const names = Object.values(VFSName).filter(
+    (name) => !internal.includes(name) && !browser.includes(name),
+  )
+  expect(BUILTIN_VFS_NAMES).toEqual(names.sort(compareCodePoints))
 })
 
 // A colon reference names a class rather than a registry key, so it is
@@ -489,8 +471,10 @@ describe('buildVfs colon reference', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('still reports an unknown bare name as unknown', async () => {
-    await expect(buildVfs('nope')).rejects.toThrow('unknown VFS')
+  it('uses a registered name before trying a module reference', async () => {
+    const plugin = new RAMVFS()
+    registerVfs('notes:files', () => Promise.resolve(plugin))
+    expect(await buildVfs('notes:files')).toBe(plugin)
   })
 })
 
@@ -505,14 +489,10 @@ describe('the write-condition table covers the registry', () => {
     ),
   ) as { vfs: Record<string, string[]>; browser_only: string[] }
 
-  // Captured before any test registers a backend of its own.
-  const names = knownVfsNames()
-
   it('has a row for every registered VFS and none that is stale', () => {
-    expect(names.length).toBeGreaterThan(0)
     // The browser registers a backend of its own (opfs); its twin checks it.
     const rows = Object.keys(fixture.vfs).filter((n) => !fixture.browser_only.includes(n))
-    expect(new Set(rows)).toEqual(new Set(names))
+    expect(new Set(rows)).toEqual(new Set(BUILTIN_VFS_NAMES))
   })
 })
 

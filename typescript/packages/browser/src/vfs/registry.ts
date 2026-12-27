@@ -12,12 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
-  buildVfsFrom,
+  createVfsRegistry,
   REGISTRY as CORE_REGISTRY,
   type VFSFactory,
 } from '@struktoai/mirage-core/vfs/registry'
@@ -168,26 +165,4 @@ const REGISTRY: Record<string, VFSFactory> = {
 
 export type { VFSFactory }
 
-const CUSTOM: Record<string, VFSFactory> = {}
-
-export function knownVfsNames(): string[] {
-  return [...new Set([...Object.keys(REGISTRY), ...Object.keys(CUSTOM)])].sort(compareCodePoints)
-}
-
-/**
- * Register a custom VFS factory under `name`. Builtin names cannot
- * be shadowed; re-registering a custom name replaces it. Mirrors
- * Python's `register_vfs` and the Node counterpart.
- */
-export function registerVfs(name: string, factory: VFSFactory): void {
-  if (name in REGISTRY) throw new Error(`cannot register '${name}': shadows a builtin`)
-  CUSTOM[name] = factory
-}
-
-export async function buildVfs(
-  name: string,
-  config: Record<string, unknown> = {},
-  sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<VFS> {
-  return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources)
-}
+export const { buildVfs, knownVfsNames, registerVfs } = createVfsRegistry(REGISTRY)

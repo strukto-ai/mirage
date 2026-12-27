@@ -14,11 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { ScriptedMachine, failed } from '../../../tests/fixtures/machine.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
-import { Command } from '../../commands/config.ts'
 import { DirListing, type FileStat, MountMode, PathSpec } from '../../types.ts'
-import { backendCommands } from '../../workspace/mount/backends.ts'
-import { MountEntry } from '../../workspace/mount/mount.ts'
+import { MountRegistry } from '../../workspace/mount/registry.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { declared } from '../call.ts'
 import { WRITE_EFFECTS } from '../constants.ts'
@@ -34,18 +31,9 @@ describe('BinViewVFS', () => {
       () => ['ls'],
       (name) => (name === 'ls' ? 'ls' : null),
     )
-    const names = new Set(
-      [...GENERIC_COMMANDS, ...backendCommands(vfs), ...vfs.commands()].flatMap((cmd) =>
-        cmd instanceof Command ? [cmd.name] : [],
-      ),
-    )
-    // Every generic command registers, the writers included: `gzip -c`
-    // reads the view like any reader, and a line that writes is refused
-    // at the op the view does not have.
-    for (const name of ['cat', 'ls', 'stat', 'gzip', 'rm', 'cp']) {
-      expect(names.has(name)).toBe(true)
-    }
-    const mount = new MountEntry({ prefix: '/', vfs })
+    const mount = new MountRegistry({}, MountMode.READ).mount('/bin/', vfs)
+    const names = Object.keys(mount.commands())
+    expect(names).toEqual(expect.arrayContaining(['cat', 'ls', 'stat', 'gzip', 'rm', 'cp']))
     for (const name of ['read', 'readdir', 'stat']) expect(mount.answers(name)).toBe(true)
     for (const name of [
       'write',

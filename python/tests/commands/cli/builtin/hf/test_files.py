@@ -18,6 +18,8 @@ import pytest
 
 from mirage.commands.cli.builtin.hf.files import delete_cmd
 from mirage.commands.errors import UsageError
+from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
@@ -67,6 +69,31 @@ async def test_a_delete_matching_nothing_makes_no_commit(
         b"No files have been modified since last commit. "
         b"Skipping to prevent empty commit.\n"
     )
+
+
+@pytest.mark.asyncio
+@patch(f"{FILES}.fetch_repo_tree", return_value=TREE)
+async def test_empty_proposal_only_warns(mock_tree):
+    out, io = await delete_cmd(
+        *leaf_args(texts=("acme/w", "nothing*"), flags={"create_pr": True})
+    )
+    assert await materialize(out) == b""
+    assert await materialize(io.stderr) == EMPTY_COMMIT_WARNING.encode()
+
+
+@pytest.mark.asyncio
+@patch(
+    f"{FILES}.commit",
+    return_value={"commitUrl": "https://hub/acme/w/commit/1"},
+)
+@patch(f"{FILES}.fetch_repo_tree", return_value=TREE)
+async def test_commit_alone_does_not_confirm_a_proposal(
+    mock_tree, mock_commit
+):
+    with pytest.raises(HfHubError, match="did not confirm a pull request"):
+        await delete_cmd(
+            *leaf_args(texts=("acme/w", "a.txt"), flags={"create_pr": True})
+        )
 
 
 @pytest.mark.asyncio

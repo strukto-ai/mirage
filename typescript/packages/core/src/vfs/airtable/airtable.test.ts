@@ -12,9 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { backendCommands } from '../../workspace/mount/backends.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
-import { Command } from '../../commands/config.ts'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { AirtableAccount, TOKEN } from '../../../tests/fixtures/airtable_account.ts'
@@ -53,18 +50,6 @@ describe('AirtableVFS', () => {
     expect(mount.cachesReads).toBe(false)
     expect(mount.sizesAlwaysKnown).toBe(false)
     expect(mount.supportsSnapshot).toBe(false)
-  })
-
-  it('exposes a read-only file surface', () => {
-    const names = new Set(
-      [...GENERIC_COMMANDS, ...backendCommands(vfs()), ...vfs().commands()].flatMap((c) =>
-        c instanceof Command ? [c.name] : [],
-      ),
-    )
-    for (const name of ['cat', 'ls', 'find', 'grep', 'head', 'jq', 'wc']) {
-      expect(names.has(name)).toBe(true)
-    }
-    expect(vfs().supports('write')).toBe(false)
   })
 
   it('redacts the token from its state', () => {

@@ -25,12 +25,14 @@ from mirage.core.hf_hub.constants import (
     PREUPLOAD_SAMPLE_BYTES,
 )
 from mirage.core.hf_hub.transport import (
+    HfHubError,
     api_url,
     hub_post,
     hub_post_ndjson,
     rev_segment,
 )
 from mirage.types import JsonValue
+from mirage.utils.records import as_object
 
 # The upload modes the Hub's preupload endpoint answers with. "regular"
 # is a git blob and rides inline in the commit; the other two are
@@ -55,9 +57,9 @@ class Addition:
 class UploadInfo:
     """The Hub's upload mode, ignore decision and existing content hash."""
 
-    mode: str = REGULAR
-    oid: str | None = None
-    ignore: bool = False
+    mode: str
+    oid: str | None
+    ignore: bool
 
 
 def content_oid(data: bytes, mode: str) -> str:
@@ -83,30 +85,24 @@ class LfsRequiredError(RuntimeError):
     """
 
 
-def commit_url(client: HfHubClient, revision: str | None = None) -> str:
-    """The commit endpoint for one revision.
+def commit_url(client: HfHubClient) -> str:
+    """The commit endpoint for the selected repository and revision.
 
     Args:
-        client (HfHubClient): the mount's client.
-        revision (str | None): the revision to commit onto; the mount's
-            own when omitted.
-
-    Returns:
-        str: the absolute URL.
+        client (HfHubClient): repository handle.
     """
-    rev = revision or client.revision
     return api_url(
         client.endpoint,
         client.repo_type,
         client.repo_id,
-        f"/commit/{rev_segment(rev)}",
+        f"/commit/{rev_segment(client.revision)}",
     )
 
 
 async def preupload(
     client: HfHubClient,
     additions: list[Addition],
-    revision: str | None = None,
+    params: dict[str, str] | None = None,
 ) -> dict[str, UploadInfo]:
     """Ask the Hub how each file must be uploaded and what it replaces.
 
@@ -116,21 +112,20 @@ async def preupload(
     why a sample rather than the content is sent.
 
     Args:
-        client (HfHubClient): the mount's client.
+        client (HfHubClient): repository handle.
         additions (list[Addition]): the files about to be committed.
-        revision (str | None): the revision being committed onto.
+        params (dict[str, str] | None): the commit's query parameters.
 
     Returns:
         dict[str, UploadInfo]: path -> preupload metadata.
     """
     if not additions:
         return {}
-    rev = revision or client.revision
     url = api_url(
         client.endpoint,
         client.repo_type,
         client.repo_id,
-        f"/preupload/{rev_segment(rev)}",
+        f"/preupload/{rev_segment(client.revision)}",
     )
     gitignore = next(
         (add.data.decode() for add in additions if add.path == ".gitignore"),
@@ -153,16 +148,31 @@ async def preupload(
         }
         if gitignore is not None:
             body["gitIgnore"] = gitignore
-        data = await hub_post(client.account, url, body)
-        rows = data.get("files") if isinstance(data, dict) else None
-        for row in rows if isinstance(rows, list) else []:
-            if isinstance(row, dict):
-                oid = row.get("oid")
-                info[str(row.get("path", ""))] = UploadInfo(
-                    mode=str(row.get("uploadMode", REGULAR)),
-                    oid=oid if isinstance(oid, str) else None,
-                    ignore=row.get("shouldIgnore") is True,
+        data = await hub_post(client.account, url, body, params)
+        rows = as_object(data).get("files")
+        if not isinstance(rows, list):
+            raise HfHubError(
+                "preupload answered no file list", 0, "InvalidResponse"
+            )
+        requested = {add.path for add in chunk}
+        for row in rows:
+            item = as_object(row)
+            path = item.get("path")
+            mode = item.get("uploadMode")
+            ignore = item.get("shouldIgnore")
+            oid = item.get("oid")
+            if (
+                not isinstance(path, str)
+                or path not in requested
+                or path in info
+                or mode not in (REGULAR, "lfs", "xet")
+                or not isinstance(ignore, bool)
+                or (oid is not None and not isinstance(oid, str))
+            ):
+                raise HfHubError(
+                    "invalid preupload file", 0, "InvalidResponse"
                 )
+            info[path] = UploadInfo(mode, oid, ignore)
     return info
 
 
@@ -171,7 +181,6 @@ def payload(
     deletions: list[str],
     message: str,
     description: str = "",
-    parent: str = "",
 ) -> bytes:
     """Serialize one commit as newline-delimited JSON.
 
@@ -184,15 +193,11 @@ def payload(
         deletions (list[str]): file paths to remove.
         message (str): the commit summary.
         description (str): the commit body.
-        parent (str): the commit this one must apply onto, for
-            optimistic concurrency; omitted when empty.
 
     Returns:
         bytes: the ndjson body.
     """
-    header: dict[str, Any] = {"summary": message, "description": description}
-    if parent:
-        header["parentCommit"] = parent
+    header = {"summary": message, "description": description}
     lines: list[dict[str, Any]] = [{"key": "header", "value": header}]
     for add in additions:
         lines.append(
@@ -217,7 +222,6 @@ async def commit(
     message: str = DEFAULT_COMMIT_MESSAGE,
     description: str = "",
     create_pr: bool = False,
-    revision: str | None = None,
 ) -> dict[str, Any] | None:
     """Apply one commit to the repository.
 
@@ -226,13 +230,12 @@ async def commit(
     referenced by a commit whose content never arrived.
 
     Args:
-        client (HfHubClient): the mount's client.
+        client (HfHubClient): repository handle.
         additions (list[Addition] | None): files to add or replace.
         deletions (list[str] | None): file paths to remove.
         message (str): the commit summary.
         description (str): the commit body.
         create_pr (bool): open a pull request instead of pushing.
-        revision (str | None): the revision to commit onto.
 
     Returns:
         dict[str, Any] | None: the Hub's response, or None when no files changed.
@@ -240,11 +243,16 @@ async def commit(
     Raises:
         LfsRequiredError: a file must go through the LFS/Xet upload path.
     """
-    info = await preupload(client, additions or [], revision)
+    params = {"create_pr": "1"} if create_pr else None
+    info = await preupload(client, additions or [], params)
     adds: list[Addition] = []
     heavy: list[str] = []
     for add in additions or []:
-        remote = info.get(add.path, UploadInfo())
+        remote = info.get(add.path)
+        if remote is None:
+            raise HfHubError(
+                "incomplete preupload response", 0, "InvalidResponse"
+            )
         mode = remote.mode if add.data else REGULAR
         if remote.ignore or remote.oid == content_oid(add.data, mode):
             continue
@@ -254,14 +262,13 @@ async def commit(
     heavy.sort()
     if heavy:
         raise LfsRequiredError(
-            f"{client.repo_id}: the Hub requires an LFS upload for "
-            f"{', '.join(heavy)}; write it with `hf upload` instead"
+            f"{client.repo_id}: the Hub requires LFS or Xet for "
+            f"{', '.join(heavy)}. Use the official Hugging Face CLI outside Mirage."
         )
     if not adds and not deletions:
         return None
     body = payload(adds, deletions or [], message, description)
-    params = {"create_pr": "1"} if create_pr else None
     data = await hub_post_ndjson(
-        client.account, commit_url(client, revision), body, params
+        client.account, commit_url(client), body, params
     )
     return data if isinstance(data, dict) else {}

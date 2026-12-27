@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.hf.client import (
+    pull_request_result,
     repo_type_of,
     require_operands,
     require_token,
@@ -53,14 +54,17 @@ async def delete_cmd(
     stderr = ""
     hub = hub_for(client, repo_id, repo_type_of(fl), fl.as_str("revision"))
     deletions = deletions_for(repo_files(await fetch_repo_tree(hub)), patterns)
+    create_pr = bool(fl.as_bool("create_pr"))
     reply = await commit(
         hub,
         deletions=deletions,
         message=fl.as_str("commit_message")
         or f"Delete files {' '.join(patterns)} with mirage",
         description=fl.as_str("commit_description", ""),
-        create_pr=bool(fl.as_bool("create_pr")),
+        create_pr=create_pr,
     )
+    if create_pr:
+        return pull_request_result(reply)
     if reply is None:
         home = repo_url(hub.endpoint, hub.repo_type, repo_id)
         url = f"{home}/commit/{await head_commit(hub)}"

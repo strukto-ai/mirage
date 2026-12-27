@@ -40,6 +40,7 @@ from mirage.core.time_range import (
 from mirage.errors.fs import enoent
 from mirage.io.cooperative import chunks
 from mirage.types import FileStat, PathSpec
+from mirage.utils.records import as_object, first_text, string_of
 
 
 async def _read_chat(
@@ -62,13 +63,13 @@ async def _read_member(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    if entry is None:
+    user_id = string_of(entry.extra, "user_id") if entry is not None else ""
+    if not user_id:
         raise enoent(path.virtual)
     members = await list_members(client, match.slots["guild_id"])
-    for m in members:
-        user = m.get("user", {})
-        if user.get("id") == entry.extra.get("user_id"):
-            return compact_json_bytes(m)
+    for member in members:
+        if as_object(member.get("user")).get("id") == user_id:
+            return compact_json_bytes(member)
     raise enoent(path.virtual)
 
 
@@ -76,9 +77,11 @@ async def _blob_url(
     client: DiscordClient, path: PathSpec, entry: FileStat | None
 ) -> str:
     await guard_day(client, detect_scope(path), path.virtual)
-    if entry is None:
-        raise enoent(path.virtual)
-    url = entry.extra.get("url") or entry.extra.get("proxy_url") or ""
+    url = (
+        first_text(entry.extra, "url", "proxy_url")
+        if entry is not None
+        else ""
+    )
     if not url:
         raise enoent(path.virtual)
     return url

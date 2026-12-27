@@ -389,16 +389,22 @@ async def lease_peer(prefix: str) -> None:
 
 
 async def main() -> None:
-    role = sys.argv[1]
-    prefix = sys.argv[2]
+    if len(sys.argv) < 3 or not sys.argv[1] or not sys.argv[2]:
+        raise SystemExit("expected a role and a store prefix")
+    role, prefix = sys.argv[1:3]
     if role == "write":
         await write(prefix)
     elif role == "read":
         await read(prefix)
-    elif role == "hammer":
-        await hammer(prefix, int(sys.argv[3]))
-    elif role == "cas-verify":
-        await cas_verify(prefix, int(sys.argv[3]))
+    elif role in ("hammer", "cas-verify"):
+        count = sys.argv[3] if len(sys.argv) > 3 else ""
+        rounds = int(count) if count.isascii() and count.isdecimal() else 0
+        if not 1 <= rounds <= 2**53 - 1:
+            raise SystemExit("expected a positive round count")
+        if role == "hammer":
+            await hammer(prefix, rounds)
+        else:
+            await cas_verify(prefix, rounds)
     elif role == "lease-own":
         await lease_own(prefix)
     elif role == "lease-peer":

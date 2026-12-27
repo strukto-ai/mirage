@@ -18,7 +18,7 @@
 import type { TavilyClient } from './client.ts'
 import { callerSignal } from '../../context/session_context.ts'
 import type { JsonValue } from '../../types.ts'
-import { apiRequest, apiStream, type ReadMode } from '../api/client.ts'
+import { apiRequest, apiStream } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import { numberText } from '../render/json.ts'
 import { isRecord } from '../../utils/records.ts'
@@ -107,13 +107,13 @@ function unansweredText(error: TypeError): string {
   return String(error.cause instanceof Error ? error.cause : error)
 }
 
-/** One Tavily call; every tvly verb sends through it. */
+/** Send a Tavily request and read the JSON response. */
 export async function tavilyRequest(
   client: TavilyClient,
   method: string,
   endpoint: string,
   body?: JsonValue,
-  options: { timeout?: number; clientName?: string | undefined; read?: ReadMode } = {},
+  options: { timeout?: number; clientName?: string | undefined } = {},
 ): Promise<unknown> {
   const base = (client.config.baseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '')
   const budget = options.timeout === undefined ? undefined : Math.trunc(options.timeout * 1000)
@@ -134,7 +134,6 @@ export async function tavilyRequest(
       errorOf,
       headers: headers(client, options.clientName),
       ...(method !== 'GET' && body !== undefined ? { json: body } : {}),
-      read: options.read ?? 'json',
       timeout:
         options.timeout !== undefined && Number.isFinite(options.timeout)
           ? Math.max(stall, options.timeout)
@@ -142,7 +141,7 @@ export async function tavilyRequest(
       signal,
     })
   } catch (err) {
-    throw unanswered(err, deadline?.aborted === true, options.timeout, caller)
+    throw unanswered(err, deadline?.aborted === true, options.timeout ?? stall, caller)
   }
 }
 
@@ -155,16 +154,17 @@ export async function* tavilyStream(
 ): AsyncGenerator<Uint8Array, void> {
   const base = (client.config.baseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '')
   const caller = callerSignal()
+  const stall = client.config.timeout ?? DEFAULT_TIMEOUT
   try {
     yield* apiStream(`${base}/${endpoint}`, {
       errorOf,
       method: 'POST',
       json: body,
       headers: headers(client, options.clientName),
-      timeout: client.config.timeout ?? DEFAULT_TIMEOUT,
+      timeout: stall,
     })
   } catch (err) {
-    throw unanswered(err, false, undefined, caller)
+    throw unanswered(err, false, stall, caller)
   }
 }
 
@@ -175,12 +175,11 @@ export async function* tavilyStream(
 function unanswered(
   err: unknown,
   timedOut: boolean,
-  timeout: number | undefined,
+  timeout: number,
   caller: AbortSignal | undefined,
 ): unknown {
   if (timedOut || (err instanceof Error && err.name === 'TimeoutError')) {
-    const seconds = timeout === undefined ? '0' : numberText(timeout)
-    return new TavilyUnanswered(`Request timed out after ${seconds} seconds.`)
+    return new TavilyUnanswered(`Request timed out after ${numberText(timeout)} seconds.`)
   }
   if (err instanceof TypeError && caller?.aborted !== true) {
     return new TavilyUnanswered(

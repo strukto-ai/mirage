@@ -21,9 +21,6 @@ from mirage.core.render.json import compact_json_bytes
 from mirage.shell.bytes import lossy_text
 
 GRID_DATA_PARAM = "true"
-# The fields vfs/gsheets/prompt.py documents. Without a mask every cell
-# also carries userEnteredFormat and effectiveFormat and every grid its
-# row and column metadata, which outweigh the values many times over.
 SPREADSHEET_FIELDS = (
     "spreadsheetId,spreadsheetUrl,properties,namedRanges,"
     "sheets(properties,data(startRow,startColumn,"
@@ -54,9 +51,9 @@ class SheetsClient:
     async def read_spreadsheet(self, spreadsheet_id: str) -> bytes:
         """Fetch spreadsheet JSON, cell values included and formats left out.
 
-        The `fields` mask selects cell data and takes precedence over
-        `includeGridData`. The native JSON keeps the structure the VFS
-        prompt documents. Use `gws sheets spreadsheets get` for formatting.
+        Drive uses the `fields` mask to keep cell values and omit bulky
+        formatting and grid metadata. Use `gws sheets spreadsheets get`
+        for formatting.
 
         Args:
             spreadsheet_id (str): Google Sheets spreadsheet ID.

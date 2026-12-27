@@ -18,6 +18,7 @@ import type { Handed } from '../../../vfs/types.ts'
 import { dayChannelId, followedDay, guardDay, readDays } from '../../time_range.ts'
 import type { DiscordClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
+import { firstText, stringOf } from '../../../utils/records.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead, makeReadRange, perKind } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
@@ -51,10 +52,11 @@ async function readMember(
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
-  if (entry === null) throw enoent(path)
+  const userId = entry === null ? '' : stringOf(entry.extra, 'user_id')
+  if (!userId) throw enoent(path)
   const members = await listMembers(client, match.slots.guild_id ?? '')
-  for (const m of members) {
-    if (m.user?.id === entry.extra.user_id) return compactJsonBytes(m)
+  for (const member of members) {
+    if (member.user?.id === userId) return compactJsonBytes(member)
   }
   throw enoent(path)
 }
@@ -65,11 +67,7 @@ async function blobUrl(
   entry: FileStat | null,
 ): Promise<string> {
   await guardDay(client, detectScope(path), path.virtual)
-  if (entry === null) throw enoent(path)
-  const extra = entry.extra
-  const direct = typeof extra.url === 'string' ? extra.url : ''
-  const proxy = typeof extra.proxy_url === 'string' ? extra.proxy_url : ''
-  const url = direct !== '' ? direct : proxy
+  const url = entry === null ? '' : firstText(entry.extra, 'url', 'proxy_url')
   if (url === '') throw enoent(path)
   return url
 }

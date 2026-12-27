@@ -747,11 +747,24 @@ async function commit(ctx: Ctx): Promise<Reply> {
     }
     return hubError(400, 'BadRequest', `Unknown commit operation: ${str(row.key)}`)
   }
+  const parent = await resolveRevision(ctx.sql, ctx.tenant, key, revision)
+  const { kind, namespace, name } = found.repo
+  const home = repoUrl(origin(ctx), kind, namespace, name)
+  let ref = revision
+  let pullRequestUrl: string | undefined
+  if (truthy(ctx.query.get('create_pr'))) {
+    if (parent === null) return revisionNotFound(revision)
+    const names = new Set((await refsOf(ctx.sql, ctx.tenant, key)).map((row) => row.name))
+    let number = 1
+    while (names.has(`refs/pr/${String(number)}`)) number++
+    ref = `refs/pr/${String(number)}`
+    pullRequestUrl = `${home}/discussions/${String(number)}`
+  }
   const sha = await commitChanges(
     ctx.sql,
     ctx.tenant,
     key,
-    revision,
+    { name: ref, parent: parent ?? '' },
     changes,
     message,
     description,
@@ -763,7 +776,8 @@ async function commit(ctx: Ctx): Promise<Reply> {
     body: {
       success: true,
       commitOid: sha,
-      commitUrl: `${origin(ctx)}/${found.repo.namespace}/${found.repo.name}/commit/${sha}`,
+      commitUrl: `${home}/commit/${sha}`,
+      ...(pullRequestUrl === undefined ? {} : { pullRequestUrl }),
     },
   }
 }
@@ -981,10 +995,9 @@ async function commits(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const revision = ctx.params.rev ?? DEFAULT_REVISION
-  if ((await resolveRevision(ctx.sql, ctx.tenant, found.key, revision)) === null) {
-    return revisionNotFound(revision)
-  }
-  const rows = await commitsOf(ctx.sql, ctx.tenant, found.key)
+  const head = await resolveRevision(ctx.sql, ctx.tenant, found.key, revision)
+  if (head === null) return revisionNotFound(revision)
+  const rows = await commitsOf(ctx.sql, ctx.tenant, found.key, head)
   return {
     status: 200,
     body: rows.map((c) => ({

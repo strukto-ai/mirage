@@ -224,14 +224,20 @@ describe('discord verbs', () => {
 
   it('react PUTs the encoded emoji', async () => {
     const id = await hello()
-    await react(
-      guild.client(),
-      [],
-      [],
-      leafContext('react', { channel: GENERAL, message: id, emoji: 'x' }),
+    const [out] = unwrap(
+      await react(
+        guild.client(),
+        [],
+        [],
+        leafContext('react', { channel: GENERAL, message: id, emoji: '\u{1f44d}' }),
+      ),
     )
+    expect(json(out)).toEqual({ ok: true })
     expect(await guild.run.requests()).toEqual([
-      `PUT /api/v10/channels/${GENERAL}/messages/${id}/reactions/x/@me`,
+      `PUT /api/v10/channels/${GENERAL}/messages/${id}/reactions/%F0%9F%91%8D/@me`,
+    ])
+    expect((await guild.message(GENERAL, id)).reactions).toMatchObject([
+      { emoji: { name: '\u{1f44d}' } },
     ])
   })
 
@@ -323,16 +329,8 @@ describe('discord verbs', () => {
     try {
       const path = PathSpec.fromStrPath('/tmp/reply.wav')
       await ws.vfs.write(path, new TextEncoder().encode('RIFF'))
-      const spec = DISCORD.spec.subcommands.find((s) => s.name === 'send')
-      if (spec === undefined) throw new Error('no discord send')
-      const [out] = unwrap(
-        await send(
-          guild.client(),
-          [],
-          [],
-          context({ flags: { channel: GENERAL, text: '', file: path }, spec, vfs: ws.vfs }),
-        ),
-      )
+      const ctx = leafContext('send', { channel: GENERAL, text: '', file: path })
+      const [out] = unwrap(await send(guild.client(), [], [], { ...ctx, vfs: ws.vfs }))
       const sent = json(out) as { id: string }
       const attached = (await guild.message(GENERAL, sent.id)).attachments as {
         filename: string

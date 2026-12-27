@@ -20,7 +20,6 @@ from mirage.io.types import IOResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.fixtures.mount_commands import mount_commands
 
 
 def _register(ws, fn):
@@ -95,10 +94,3 @@ def test_workspace_user_command_overrides_builtin():
         return (await result.stdout_str()).strip()
 
     assert asyncio.run(_run()) == "custom-stat"
-
-
-def test_backend_commands_method_returns_commands():
-    backend = RAMVFS()
-    cmds = mount_commands(backend)
-    assert len(cmds) > 0
-    assert all(c.vfs is None for c in cmds)

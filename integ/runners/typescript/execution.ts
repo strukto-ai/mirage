@@ -165,6 +165,7 @@ export interface ExecWorkspace {
   ): Promise<unknown>
   cache: { clear(): Promise<void> }
   mounts(): readonly { indexStore: { clear(): Promise<void> } }[]
+  ensureSessionsLoaded(): Promise<void>
   createSession(
     sessionId: string,
     options: { profile?: string | SessionProfile; permissions?: SessionProfile },

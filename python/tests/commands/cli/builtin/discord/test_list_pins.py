@@ -12,37 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 import pytest
 
-from mirage.commands.cli.builtin.discord import DISCORD
 from mirage.commands.cli.builtin.discord.list_pins import list_pins
-from mirage.commands.config import Context
-from mirage.io.types import materialize
-from mirage.types import JsonValue
-from tests.fixtures.discord_guild import DAY, GENERAL
+from tests.fixtures.discord_guild import GENERAL
 
-
-async def _out(result) -> JsonValue:
-    out, _ = result
-    return json.loads(await materialize(out))
-
-
-def _spec(leaf: str):
-    return next(s for s in DISCORD.spec.subcommands if s.name == leaf)
+from .conftest import hello_id, json_output, leaf_context
 
 
 @pytest.mark.asyncio
 async def test_passes_the_flags_to_the_service(discord_guild):
-    [hello, _] = await discord_guild.day(GENERAL, DAY)
-    pin = f"/api/v10/channels/{GENERAL}/messages/pins/{hello['id']}"
+    hello = await hello_id(discord_guild)
+    pin = f"/api/v10/channels/{GENERAL}/messages/pins/{hello}"
     await discord_guild.run.call("PUT", pin)
-    out = await list_pins(
+    out, _io = await list_pins(
         discord_guild.client(),
         [],
         [],
-        Context(flags={"channel": GENERAL}, spec=_spec("list-pins")),
+        leaf_context("list-pins", channel=GENERAL),
     )
-    pins = await _out(out)
-    assert [p["message"]["id"] for p in pins] == [hello["id"]]
+    pins = await json_output(out)
+    assert [p["message"]["id"] for p in pins] == [hello]

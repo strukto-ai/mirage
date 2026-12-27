@@ -34,6 +34,20 @@ class VFSEntry(NamedTuple):
     vfs_path: str | type
     config_path: str | type | None
 
+    def config_class(self, vfs_cls: type | None = None) -> type | None:
+        """Resolve the registered config, falling back to the backend's own.
+
+        Args:
+            vfs_cls (type | None): the already loaded class, so a script
+                backend runs only once during construction.
+        """
+        ref = self.config_path
+        if ref is None:
+            if vfs_cls is None:
+                vfs_cls = resolve_class(self.vfs_path)
+            ref = getattr(vfs_cls, "CONFIG_CLS", None)
+        return None if ref is None else resolve_class(ref)
+
 
 REGISTRY: dict[str, VFSEntry] = {
     "ram": VFSEntry("mirage.vfs.ram:RAMVFS", None),
@@ -245,26 +259,7 @@ def resolve_entry(name: str) -> VFSEntry | None:
 
 
 def _vfs_defect(built: VFS) -> str | None:
-    """The reason a colon-referenced class cannot serve as a VFS.
-
-    A sentence rather than a bool, because a colon reference loads
-    whatever the module exports and "did not build a VFS" does not
-    tell the author what is wrong. Only that rung is checked: a builtin
-    is known good, and ``register_vfs`` is called by the embedding
-    program rather than by a line an agent types.
-
-    The subclass check is the contract, not a structural one, because
-    that is what mounting enforces:
-    ``workspace/workspace/mounts.py::check_vfs`` refuses anything
-    failing ``isinstance(VFS, VFS)``. A structural check
-    here would accept a class that supplies every member and then watch
-    it be rejected two steps later, which is the opposite of what this
-    guard is for. Deliberately unlike the TypeScript twin, which does
-    check members: a script file there may load its own copy of the
-    package, so an ``instanceof`` would refuse a class that extends
-    ``VFS`` in every sense but module identity. Here ``VFS``
-    supplies every member, so a subclass cannot be missing one and
-    there is nothing left to check but the name.
+    """Validate a directly loaded class using the same contract as mounting.
 
     Args:
         built (VFS): the instance the referenced class produced.
@@ -326,17 +321,6 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
     ``mirage.vfs`` entry points from installed packages. See
     :func:`resolve_entry`.
 
-    **Synchronous on purpose. Do not make this async.** It is the config loader
-    every caller who describes a mount as data comes through: the YAML
-    loader (:meth:`mirage.config.WorkspaceConfig.to_workspace_kwargs`),
-    the daemon's create/load routes, ``clone``, and every embedder
-    reaching it through the ``mirage`` root. 0.0.5 made it async to let one
-    backend fetch over the network at build time; that broke every
-    out-of-tree caller, and because nothing validated the return value
-    the failure surfaced as ``'coroutine' object has no attribute
-    'set_index'`` two frames away in ``install_mounts``. Reverted in
-    0.0.6.
-
     A backend whose setup needs I/O hydrates lazily on first use. Its
     synchronous constructor must leave the caller's event loop free.
     This is a deliberate divergence from the TypeScript ``buildVfs``, which
@@ -363,11 +347,9 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
         )
     vfs_cls = resolve_class(entry.vfs_path)
     cfg_dict = vfs_input(name, dict(config or {}))
-    config_ref = entry.config_path
-    if config_ref is None:
-        config_ref = getattr(vfs_cls, "CONFIG_CLS", None)
     try:
-        if config_ref is None:
+        config_cls = entry.config_class(vfs_cls)
+        if config_cls is None:
             unknown = unknown_kwargs(vfs_cls, cfg_dict)
             if unknown:
                 # pydantic's code for a key no field takes, as a typed
@@ -379,7 +361,6 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
                 )
             built = vfs_cls(**cfg_dict)
         else:
-            config_cls = resolve_class(config_ref)
             built = vfs_cls(config_cls(**cfg_dict))
     except ValidationError as exc:
         # A mount config is where a fetched credential lands, and the

@@ -27,6 +27,7 @@ from mirage.core.tavily.transport import (
     TavilyKeylessLimit,
     TavilyUnanswered,
     tavily_request,
+    tavily_stream,
 )
 
 BASE = "https://api.tavily.com"
@@ -68,6 +69,7 @@ async def test_a_keyless_call_says_so_instead_of_sending_a_key():
     [
         ({"detail": {"error": "Invalid API key"}}, "Invalid API key"),
         ({"error": {"message": "slow down"}}, "slow down"),
+        ({"error": {"code": "busy", "message": "offline"}}, "offline"),
         ({"oops": 1}, '500 Error: {"oops":1}'),
     ],
 )
@@ -78,7 +80,27 @@ async def test_a_refusal_carries_the_message_the_sdk_reads(body, message):
             with pytest.raises(TavilyAPIError) as raised:
                 await tavily_request(client, "POST", "search", {})
     assert str(raised.value) == message
+    assert not isinstance(raised.value, TavilyKeylessLimit)
     assert raised.value.status == 500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stream,timeout,seconds",
+    [(False, None, 17), (True, None, 17), (False, 2.5, 2.5)],
+)
+async def test_timeout_names_the_effective_budget(stream, timeout, seconds):
+    async with TavilyClient(TavilyConfig(timeout=17)) as client:
+        with aioresponses() as m:
+            m.post(SEARCH, exception=TimeoutError())
+            with pytest.raises(TavilyUnanswered) as raised:
+                if stream:
+                    await anext(tavily_stream(client, "search", {}))
+                else:
+                    await tavily_request(
+                        client, "POST", "search", {}, timeout=timeout
+                    )
+    assert str(raised.value) == f"Request timed out after {seconds} seconds."
 
 
 @pytest.mark.asyncio

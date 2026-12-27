@@ -208,20 +208,27 @@ describe('read members branch', () => {
     })
   })
 
-  it('throws ENOENT when no member matches the handed user id', async () => {
-    const stranger = new FileStat({
-      name: 'carol__399.json',
+  it.each([null, '', 311, '399'])('refuses an invalid or stale member id %s', async (id) => {
+    const entry = new FileStat({
+      name: 'alice__311.json',
       type: FileType.FILE,
-      extra: { user_id: '399' },
+      extra: { user_id: id },
     })
-    await expect(
-      read(
-        guild.client(),
-        spec('/mnt/discord/My Server__111/members/carol__399.json', '/mnt/discord'),
-        stranger,
-      ),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(guild.client(), spec(MEMBER, '/mnt/discord'), entry)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(await guild.count(MEMBERS)).toBe(id === '399' ? 1 : 0)
   })
+})
+
+it('treats invalid attachment URLs as absent', async () => {
+  const path = spec(`${CHANNEL}/${DATE}/files/kept__A1.txt`, '/mnt/discord')
+  const entry = new FileStat({
+    name: 'kept__A1.txt',
+    type: FileType.FILE,
+    extra: { url: 1, proxy_url: true },
+  })
+  await expect(read(guild.client(), path, entry)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 describe('read unknown', () => {

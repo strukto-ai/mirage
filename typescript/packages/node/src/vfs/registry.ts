@@ -12,12 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { type VFS, VFS_BRAND } from '@struktoai/mirage-core/vfs/base'
 import {
-  buildVfsFrom,
+  createVfsRegistry,
   CONFIG_SCHEMAS as CORE_CONFIG_SCHEMAS,
   type ConfigSchemaLoader,
   DIRECT_REGISTRY,
@@ -101,28 +99,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   nextcloud: async () => (await import('./nextcloud/config.ts')).NextcloudConfig,
 }
 
-const CUSTOM: Record<string, VFSFactory> = {}
-
-/**
- * Look up every constructible name: builtins plus whatever `register()`
- * has added.
- */
-export function knownVfsNames(): string[] {
-  return [...new Set([...Object.keys(REGISTRY), ...Object.keys(CUSTOM)])].sort(compareCodePoints)
-}
-
-/**
- * Register a custom VFS factory under `name`. Builtin names cannot
- * be shadowed; re-registering a custom name replaces it. Mirrors
- * Python's `mirage.vfs.registry.register_vfs`, which keeps
- * builtins in REGISTRY and custom entries in a separate _CUSTOM dict so
- * a plugin cannot replace the builtin `s3` factory.
- */
-export function registerVfs(name: string, factory: VFSFactory): void {
-  if (name in REGISTRY) throw new Error(`cannot register '${name}': shadows a builtin`)
-  CUSTOM[name] = factory
-}
-
 /**
  * The reason a loaded export cannot serve as a VFS, or null when it
  * can.
@@ -165,23 +141,6 @@ async function buildFromRef(ref: string, config: Record<string, unknown>): Promi
   return built as VFS
 }
 
-/**
- * Build a VFS instance by registry name, or from a colon reference
- * naming a class directly (`./wiki.mjs:WikiVFS`, or the package
- * specifier `my-pkg/backends:WikiVFS`).
- *
- * Builtins win over custom registrations, and both win over a reference,
- * so a name can never be reinterpreted as code. Throws if the name is
- * neither. Mirrors the ladder in Python's `_resolve_entry`, minus its
- * entry-point rung: Node has no equivalent of `importlib.metadata`, so a
- * package ships a VFS here by exporting it and being named.
- */
-export async function buildVfs(
-  name: string,
-  config: Record<string, unknown> = {},
-  sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<VFS> {
-  return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources, (unknown, resolved) =>
-    unknown.includes(':') ? buildFromRef(unknown, resolved) : Promise.resolve(null),
-  )
-}
+export const { buildVfs, knownVfsNames, registerVfs } = createVfsRegistry(REGISTRY, {
+  buildFromRef,
+})

@@ -814,6 +814,160 @@
         "stdout": "",
         "stderr": "Error: '--format' and '--format' are mutually exclusive.\n"
       }
+    },
+    {
+      "id": "hf_upload_pr_refused_at_preupload",
+      "seq": 19128374,
+      "targets": [
+        "cli-hf"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/api/:kind/:ns/:name/preupload/:rev",
+          "path": "/api/models/integ/repo-cli/preupload/main",
+          "status": 403,
+          "headers": {
+            "X-Error-Message": "Authorization error"
+          },
+          "body": {
+            "error": "Authorization error"
+          }
+        }
+      ],
+      "command": "printf draft > /scratch/proposed.txt && hf upload integ/repo-cli /scratch/proposed.txt proposed.txt --create-pr",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hf upload: Hub refused the pull request (403). Check that pull requests are enabled and the token has discussion.write for this repository.\n",
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/models/integ/repo-cli/preupload/main",
+            "query": {
+              "create_pr": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "hf_upload_pr_reports_the_proposal",
+      "seq": 19128375,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "printf draft > /scratch/proposed.txt && hf upload integ/repo-cli /scratch/proposed.txt proposed.txt --create-pr",
+      "expect": {
+        "exit": 0,
+        "stdout": "http://127.0.0.1:5086/integ/repo-cli/discussions/1\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/models/integ/repo-cli/preupload/main",
+            "query": {
+              "create_pr": "1"
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/api/models/integ/repo-cli/commit/main",
+            "query": {
+              "create_pr": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "hf_upload_pr_does_not_change_main",
+      "seq": 19128376,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli proposed.txt --revision refs/pr/1 --local-dir /scratch/proposal --quiet >/dev/null && cat /scratch/proposal/proposed.txt && ! hf download integ/repo-cli proposed.txt --revision main --local-dir /scratch/base --quiet >/dev/null 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "draft",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_delete_pr_refused_at_commit",
+      "seq": 19128377,
+      "targets": [
+        "cli-hf"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/api/:kind/:ns/:name/commit/:rev",
+          "path": "/api/models/integ/repo-cli/commit/main",
+          "status": 403,
+          "body": {
+            "error": "Authorization error"
+          }
+        }
+      ],
+      "command": "hf repos delete-files integ/repo-cli one_byte.txt --create-pr",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hf repos delete-files: Hub refused the pull request (403). Check that pull requests are enabled and the token has discussion.write for this repository.\n"
+      }
+    },
+    {
+      "id": "hf_delete_pr_preserves_main",
+      "seq": 19128378,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos delete-files integ/repo-cli one_byte.txt --create-pr && hf download integ/repo-cli one_byte.txt --local-dir /scratch/unmerged --quiet >/dev/null && test -f /scratch/unmerged/one_byte.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "http://127.0.0.1:5086/integ/repo-cli/discussions/2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_upload_refuses_out_of_band_files_before_commit",
+      "seq": 19128379,
+      "targets": [
+        "cli-hf"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/api/:kind/:ns/:name/preupload/:rev",
+          "path": "/api/models/integ/repo-cli/preupload/main",
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "path": "model.bin",
+                "uploadMode": "lfs",
+                "shouldIgnore": false
+              }
+            ]
+          }
+        }
+      ],
+      "command": "printf binary > /scratch/model.bin && hf upload integ/repo-cli /scratch/model.bin --create-pr",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hf upload: integ/repo-cli: the Hub requires LFS or Xet for model.bin. Use the official Hugging Face CLI outside Mirage.\n",
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/api/models/integ/repo-cli/preupload/main",
+            "query": {
+              "create_pr": "1"
+            }
+          }
+        ]
+      }
     }
   ]
 }

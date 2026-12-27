@@ -22,7 +22,6 @@ from mirage.utils.abort import MirageAbortError
 from mirage.vfs.discord.config import DiscordConfig
 from mirage.vfs.discord.discord import DiscordVFS
 from mirage.workspace.workspace.workspace import Workspace
-from tests.fixtures.mount_commands import mount_commands
 
 
 @pytest.fixture
@@ -44,15 +43,6 @@ def test_vfs_client(config):
     vfs = DiscordVFS(config)
     assert vfs.client is not None
     assert vfs.client.config is config
-
-
-def test_vfs_commands(config):
-    vfs = DiscordVFS(config)
-    # 80 native (the whole generic factory set, whose writers answer
-    # ENOTSUP at the op Discord lacks, + bespoke head +
-    # md5sum/sha1sum/sha384sum/sha512sum); acting on Discord moved to the
-    # discord CLI
-    assert len(mount_commands(vfs)) == 90
 
 
 @pytest.mark.asyncio

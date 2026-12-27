@@ -12,40 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 import pytest
 
-from mirage.commands.cli.builtin.discord import DISCORD
 from mirage.commands.cli.builtin.discord.unpin_message import unpin_message
-from mirage.commands.config import Context
-from mirage.io.types import materialize
-from mirage.types import JsonValue
-from tests.fixtures.discord_guild import DAY, GENERAL
+from tests.fixtures.discord_guild import GENERAL
 
-
-async def _out(result) -> JsonValue:
-    out, _ = result
-    return json.loads(await materialize(out))
-
-
-def _spec(leaf: str):
-    return next(s for s in DISCORD.spec.subcommands if s.name == leaf)
+from .conftest import hello_id, json_output, leaf_context
 
 
 @pytest.mark.asyncio
 async def test_passes_the_flags_to_the_service(discord_guild):
-    [hello, _] = await discord_guild.day(GENERAL, DAY)
-    pin = f"/api/v10/channels/{GENERAL}/messages/pins/{hello['id']}"
+    hello = await hello_id(discord_guild)
+    pin = f"/api/v10/channels/{GENERAL}/messages/pins/{hello}"
     await discord_guild.run.call("PUT", pin)
-    flags = {"channel": GENERAL, "message": hello["id"]}
-    out = await unpin_message(
+    out, _io = await unpin_message(
         discord_guild.client(),
         [],
         [],
-        Context(flags=flags, spec=_spec("unpin-message")),
+        leaf_context("unpin-message", channel=GENERAL, message=hello),
     )
-    assert await _out(out) == {"ok": True}
-    assert (await discord_guild.message(GENERAL, hello["id"]))[
-        "pinned"
-    ] is False
+    assert await json_output(out) == {"ok": True}
+    assert (await discord_guild.message(GENERAL, hello))["pinned"] is False

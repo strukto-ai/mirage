@@ -25,12 +25,12 @@ import {
   etagValue,
   hubBytes,
   hubBytesTagged,
+  hubDelete,
   hubFetch,
   hubGet,
   hubHeaders,
   hubPost,
   hubPostNdjson,
-  hubRequest,
   hubStream,
   resolveUrl,
   revSegment,
@@ -103,8 +103,10 @@ describe('errorOf', () => {
     expect((err as HfHubError).status).toBe(404)
   })
 
-  it('falls back to the body', () => {
-    const err = errorOf(new Response('boom', { status: 500 }), '  boom  ')
+  it.each([undefined, ''])('falls back to the body for a %j header', (header) => {
+    const headers = new Headers()
+    if (header !== undefined) headers.set('X-Error-Message', header)
+    const err = errorOf(new Response('boom', { status: 500, headers }), '  boom  ')
     expect(err.message).toBe('boom')
     expect((err as HfHubError).status).toBe(500)
   })
@@ -153,18 +155,41 @@ describe('etagValue', () => {
 })
 
 describe('the download wire', () => {
-  const seen: { range?: string; contentType?: string }[] = []
+  const seen: { range?: string; contentType?: string; method?: string; body?: string }[] = []
   let body = new TextEncoder().encode('0123456789')
   let ignoreRange = false
   let server: Server
   let base = ''
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
+    const refusal = /^\/refuse\/(\d+)/.exec(req.url ?? '')
+    if (refusal !== null) {
+      req.resume()
+      res.writeHead(Number(refusal[1]), {
+        'X-Error-Code': 'Denied',
+        'X-Error-Message': 'Access denied',
+      })
+      res.end()
+      return
+    }
     if (req.url === '/resolve') {
       // The first hop's ETag differs from the bytes', as the live Hub's does
       // (x-linked-etag names the LFS sha); only the final one is the token.
       res.writeHead(302, { Location: '/cdn', ETag: '"first-hop"' })
       res.end()
+      return
+    }
+    if (req.url === '/tag') {
+      let data = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk: string) => {
+        data += chunk
+      })
+      req.on('end', () => {
+        seen.push({ method: req.method ?? '', body: data })
+        res.writeHead(204)
+        res.end()
+      })
       return
     }
     if (req.url === '/post') {
@@ -251,6 +276,29 @@ describe('the download wire', () => {
     expect(chunks).toEqual([])
     expect(calls).toBe(1)
   })
+
+  it('hubDelete sends no body', async () => {
+    await hubDelete(anonymous(), `${base}/tag`)
+    expect(seen).toEqual([{ method: 'DELETE', body: '' }])
+  })
+
+  it('hubBytes fetches the full file', async () => {
+    expect(await hubBytes(anonymous(), `${base}/resolve`)).toEqual(body)
+    expect(seen).toEqual([{ range: '' }])
+  })
+
+  it.each([
+    [403, { create_pr: '1' }, 'discussion.write'],
+    [403, undefined, 'Access denied'],
+    [401, { create_pr: '1' }, 'Access denied'],
+  ] as const)(
+    'advises on pull request scopes only for a PR refusal (%i, %j)',
+    async (status, params, hint) => {
+      const request = hubPost(anonymous(), `${base}/refuse/${String(status)}`, {}, params)
+      await expect(request).rejects.toThrow(hint)
+      await expect(request).rejects.toMatchObject({ status, errorCode: 'Denied' })
+    },
+  )
 
   it('hubPost sends a JSON content type', async () => {
     // The live Hub answers a paths-info body without it with 400.
@@ -380,7 +428,7 @@ describe('a transport failure', () => {
     ['hubPostNdjson', () => hubPostNdjson(anonymous(), 'http://127.0.0.1:1/x', new Uint8Array())],
     ['hubBytes', () => hubBytes(anonymous(), 'http://127.0.0.1:1/x')],
     ['hubBytesTagged', () => hubBytesTagged(anonymous(), 'http://127.0.0.1:1/x')],
-    ['hubRequest', () => hubRequest(anonymous(), 'DELETE', 'http://127.0.0.1:1/x', null)],
+    ['hubDelete', () => hubDelete(anonymous(), 'http://127.0.0.1:1/x')],
     ['hubStream', () => drained()],
   ] as [string, () => Promise<unknown>][])('is a connection error from %s', async (_name, call) => {
     const err = await rejected(call)
@@ -402,7 +450,7 @@ describe('a transport failure', () => {
       () => hubPostNdjson(anonymous(), 'http://127.0.0.1:1/x', new Uint8Array()),
       1,
     ],
-    ['hubRequest', () => hubRequest(anonymous(), 'DELETE', 'http://127.0.0.1:1/x', null), 1],
+    ['hubDelete', () => hubDelete(anonymous(), 'http://127.0.0.1:1/x'), 1],
   ] as [string, () => Promise<unknown>, number][])(
     'is resent for a read, never a write: %s',
     async (_name, call, sent) => {

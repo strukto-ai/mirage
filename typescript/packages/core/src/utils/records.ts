@@ -47,8 +47,11 @@ export function stringOf(record: Readonly<Record<string, unknown>>, key: string)
   return pickString(record, key) ?? ''
 }
 
-/** First nonempty string, for labels whose empty spelling means absent. */
-export function firstText(record: JsonObject, ...keys: readonly string[]): string {
+/** First nonempty string in field order. */
+export function firstText(
+  record: Readonly<Record<string, unknown>>,
+  ...keys: readonly string[]
+): string {
   for (const key of keys) {
     const value = record[key]
     if (typeof value === 'string' && value !== '') return value

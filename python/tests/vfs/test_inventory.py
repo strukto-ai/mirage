@@ -12,205 +12,47 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+from pathlib import Path
+
 import pytest
 
-from mirage.vfs.base import VFS
+from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
+from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
+from mirage.observe.observer import Observer
 from mirage.vfs.history import HistoryViewVFS
-from mirage.vfs.registry import resolve_class, resolve_entry
-from tests.fixtures.vfs_io import served, vfs_over
+from mirage.vfs.registry import REGISTRY, build_vfs
+from mirage.workspace.mount.registry import MountRegistry
+from tests.fixtures.vfs_io import DISPATCH_OPS, served
 
-# Every backend's op surface as the dispatcher sees it, pinned when the op
-# tables became VFS methods. A diff here is a lost or gained op unless the
-# change is deliberate.
-
-SERVED = {
-    "databricks_volume": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "discord": {"read", "readdir", "stat"},
-    "disk": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "setattr",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "dropbox": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "email": {"read", "readdir", "stat"},
-    "gdrive": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "setattr",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "gmail": {"read", "readdir", "stat"},
-    "hf_buckets": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "history": {"read", "readdir", "stat"},
-    "langfuse": {"read", "readdir", "stat"},
-    "nextcloud": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "setattr",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "notion": {"read", "readdir", "stat"},
-    "onedrive": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "ram": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "setattr",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "redis": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "setattr",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "s3": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "sharepoint": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-    "slack": {"read", "readdir", "stat"},
-    "tidb_filesystem": {
-        "append",
-        "create",
-        "mkdir",
-        "pwrite",
-        "read",
-        "readdir",
-        "rename",
-        "rmdir",
-        "stat",
-        "truncate",
-        "unlink",
-        "write",
-    },
-}
+FIXTURE = Path(__file__).parents[3] / "integ/fixtures/vfs/operations.json"
+CASES = [
+    (name, config, set(group["ops"]))
+    for group in json.loads(FIXTURE.read_text())
+    for name, config in group["mounts"].items()
+]
 
 
-def _vfs(name: str) -> VFS:
-    entry = resolve_entry(name)
-    cls = HistoryViewVFS if entry is None else resolve_class(entry.vfs_path)
-    return vfs_over(cls, None)
+def test_inventory_matches_the_registry():
+    assert sorted(name for name, _, _ in CASES) == sorted(REGISTRY)
 
 
-@pytest.mark.parametrize("name", sorted(SERVED))
-def test_served_ops(name):
-    assert served(_vfs(name)) == SERVED[name]
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,config,expected", CASES, ids=[name for name, _, _ in CASES]
+)
+async def test_registered_mount(name, config, expected):
+    vfs = build_vfs(name, config)
+    try:
+        assert type(vfs).name == vfs.name == name
+        mount = MountRegistry().mount("/data/", vfs)
+        assert {op for op in DISPATCH_OPS if mount.answers(op)} == expected
+        assert mount.commands() == {
+            cmd.name: [] for cmd in (*GENERIC_COMMANDS, *GENERAL_COMMANDS)
+        }
+    finally:
+        await vfs.close()
+
+
+def test_history_serves_reads_only():
+    assert served(HistoryViewVFS(Observer())) == {"read", "readdir", "stat"}

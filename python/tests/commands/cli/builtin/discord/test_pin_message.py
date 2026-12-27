@@ -12,38 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 import pytest
 
-from mirage.commands.cli.builtin.discord import DISCORD
 from mirage.commands.cli.builtin.discord.pin_message import pin_message
-from mirage.commands.config import Context
-from mirage.io.types import materialize
-from mirage.types import JsonValue
-from tests.fixtures.discord_guild import DAY, GENERAL
+from tests.fixtures.discord_guild import GENERAL
 
-
-async def _out(result) -> JsonValue:
-    out, _ = result
-    return json.loads(await materialize(out))
-
-
-def _spec(leaf: str):
-    return next(s for s in DISCORD.spec.subcommands if s.name == leaf)
+from .conftest import hello_id, json_output, leaf_context
 
 
 @pytest.mark.asyncio
 async def test_passes_the_flags_to_the_service(discord_guild):
-    [hello, _] = await discord_guild.day(GENERAL, DAY)
-    flags = {"channel": GENERAL, "message": hello["id"]}
-    out = await pin_message(
+    hello = await hello_id(discord_guild)
+    out, _io = await pin_message(
         discord_guild.client(),
         [],
         [],
-        Context(flags=flags, spec=_spec("pin-message")),
+        leaf_context("pin-message", channel=GENERAL, message=hello),
     )
-    assert await _out(out) == {"ok": True}
-    assert (await discord_guild.message(GENERAL, hello["id"]))[
-        "pinned"
-    ] is True
+    assert await json_output(out) == {"ok": True}
+    assert (await discord_guild.message(GENERAL, hello))["pinned"] is True

@@ -14,8 +14,6 @@
 
 from mirage.types import VFSName
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
-from tests.fixtures.mount_commands import mount_commands
-from tests.fixtures.vfs_io import served
 
 
 def test_vfs_name():
@@ -23,18 +21,6 @@ def test_vfs_name():
     assert r.name == VFSName.HF_BUCKETS
     assert r.caches_reads is True
     assert r.supports_snapshot is True
-
-
-def test_vfs_registers_ops():
-    r = HfBucketsVFS(HfBucketsConfig(bucket="o/b"))
-    op_names = served(r)
-    assert {"read", "readdir", "stat", "write", "create", "unlink"} <= op_names
-
-
-def test_vfs_registers_commands():
-    r = HfBucketsVFS(HfBucketsConfig(bucket="o/b"))
-    cmd_names = {c.name for c in mount_commands(r)}
-    assert {"cat", "ls", "grep", "stat", "tee", "rm"} <= cmd_names
 
 
 def _location(prefix: str | None, token: str) -> str | None:

@@ -1,0 +1,63 @@
+[
+  {
+    "ops": ["read", "readdir", "stat"],
+    "mounts": {
+      "airtable": {"token": "test"},
+      "discord": {"token": "test"},
+      "email": {"imap_host": "imap.example.org", "smtp_host": "smtp.example.org", "username": "test", "password": "test"},
+      "gmail": {"access_token": "test"},
+      "hf_datasets": {"repo_id": "org/data"},
+      "langfuse": {"public_key": "pk", "secret_key": "sk"},
+      "mcp": {"url": "https://example.org/mcp"},
+      "notion": {"api_key": "test"},
+      "outlook": {"access_token": "test"},
+      "slack": {"token": "test"},
+      "wandb": {"entities": ["team"], "api_key": "test"}
+    }
+  },
+  {
+    "ops": ["append", "create", "mkdir", "pwrite", "read", "readdir", "rename", "rmdir", "stat", "truncate", "unlink", "write"],
+    "mounts": {
+      "aliyun": {"bucket": "data", "region": "cn-hangzhou"},
+      "backblaze": {"bucket": "data", "region": "us-west-004"},
+      "box": {"access_token": "test"},
+      "ceph": {"bucket": "data", "endpoint_url": "https://example.org"},
+      "databricks_volume": {"catalog": "main", "schema": "public", "volume": "files", "host": "https://example.org", "token": "test"},
+      "digitalocean": {"bucket": "data", "region": "nyc3"},
+      "dropbox": {"access_token": "test"},
+      "gcs": {"bucket": "data"},
+      "gridfs": {"uri": "mongodb://127.0.0.1", "database": "test"},
+      "minio": {"bucket": "data", "endpoint_url": "https://example.org"},
+      "oci": {"bucket": "data", "region": "us-phoenix-1", "namespace": "test"},
+      "onedrive": {"access_token": "test"},
+      "qingstor": {"bucket": "data", "region": "pek3a"},
+      "r2": {"bucket": "data", "account_id": "test"},
+      "s3": {"bucket": "data"},
+      "scaleway": {"bucket": "data", "region": "fr-par"},
+      "seaweedfs": {"bucket": "data", "endpoint_url": "https://example.org"},
+      "sharepoint": {"access_token": "test"},
+      "supabase": {"bucket": "data", "project_ref": "test", "region": "us-east-1"},
+      "tencent": {"bucket": "data", "region": "ap-beijing"},
+      "tidb_filesystem": {"host": "https://example.org", "token": "test"},
+      "wasabi": {"bucket": "data"}
+    }
+  },
+  {
+    "ops": ["append", "create", "mkdir", "pwrite", "read", "readdir", "rename", "rmdir", "setattr", "stat", "truncate", "unlink", "write"],
+    "mounts": {
+      "disk": {"root": "."},
+      "gdrive": {"access_token": "test"},
+      "machine": {},
+      "nextcloud": {"url": "https://example.org/dav/", "username": "test", "password": "test"},
+      "ram": {},
+      "redis": {},
+      "sql": {}
+    }
+  },
+  {
+    "ops": ["append", "create", "mkdir", "pwrite", "read", "readdir", "stat", "truncate", "unlink", "write"],
+    "mounts": {
+      "hf_buckets": {"bucket": "org/data"}
+    }
+  }
+]
