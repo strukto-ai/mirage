@@ -1,4 +1,8 @@
-use super::apply::{is_tried, search};
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+use super::apply::{MatchBudget, candidates, is_tried, loosely_same};
 use crate::host::Host;
 
 const POEM: &str = "roses are red\nviolets are blue\nsugar is sweet\n";
@@ -23,6 +27,17 @@ fn file(host: &Host, name: &str) -> Option<String> {
     host.files
         .get(name)
         .map(|data| String::from_utf8_lossy(data).into_owned())
+}
+
+fn poll_match<T>(comparison: impl Future<Output = T>, limit: usize) -> (T, usize) {
+    let mut comparison = pin!(comparison);
+    let mut cx = Context::from_waker(Waker::noop());
+    for pending in 0..=limit {
+        if let Poll::Ready(result) = comparison.as_mut().poll(&mut cx) {
+            return (result, pending);
+        }
+    }
+    panic!("matching did not finish after {limit} pauses");
 }
 
 #[test]
@@ -320,11 +335,7 @@ fn the_search_knows_every_line_it_reaches() {
         for expected in -6..12 {
             for used in 0..8 {
                 for last in -3..12 {
-                    let mut reached = Vec::new();
-                    search(expected, used, first, last, |at| {
-                        reached.push(at);
-                        false
-                    });
+                    let reached: Vec<_> = candidates(expected, used, first, last).collect();
                     assert_eq!(
                         reached,
                         reference(expected, used, first, last),
@@ -353,6 +364,135 @@ fn the_search_knows_every_line_it_reaches() {
             (0..=5).contains(&at),
             "lower bounded at={at}"
         );
+    }
+}
+
+#[test]
+fn equally_distant_matches_keep_later_first_order_across_pauses() {
+    let middle = "idle\n".repeat(4095);
+    let original = format!("old\n{middle}old\n");
+    let diff = "--- f\n+++ f\n@@ -2049 +2049 @@\n-old\n+new\n";
+    let mut host = Host::with(&[("f", &original)], diff);
+    host.chunk = Some(64 * 1024);
+
+    let (status, out, err) = patch(&mut host, r#"{"force":true}"#);
+    assert_eq!(status, 0);
+    assert_eq!(
+        out,
+        "patching file f\nHunk #1 succeeded at 4097 (offset 2048 lines).\n"
+    );
+    assert!(err.is_empty());
+    assert_eq!(file(&host, "f"), Some(format!("old\n{middle}new\n")));
+    assert_eq!(file(&host, "f.orig"), Some(original));
+    assert!((32..64).contains(&host.drains), "{} drains", host.drains);
+}
+
+#[test]
+fn a_long_miss_rejects_or_finds_the_reverse_across_pauses() {
+    let filler = "idle\n".repeat(4095);
+    let diff = "--- f\n+++ f\n@@ -1 +1 @@\n-missing\n+replacement\n";
+    let mut host = Host::with(&[("f", &filler)], diff);
+    host.chunk = Some(64 * 1024);
+
+    let (status, out, err) = patch(&mut host, r#"{"force":true}"#);
+    assert_eq!(status, 1);
+    assert_eq!(
+        out,
+        "patching file f\nHunk #1 FAILED at 1.\n1 out of 1 hunk FAILED -- saving rejects to file f.rej\n"
+    );
+    assert!(err.is_empty());
+    assert_eq!(file(&host, "f").as_deref(), Some(filler.as_str()));
+    assert_eq!(file(&host, "f.rej").as_deref(), Some(diff));
+    assert!((32..64).contains(&host.drains), "{} drains", host.drains);
+
+    let original = format!("{filler}replacement\n");
+    let mut host = Host::with(&[("f", &original)], diff);
+    host.chunk = Some(64 * 1024);
+    let (status, out, err) = patch(&mut host, r#"{"batch":true}"#);
+    assert_eq!(status, 0);
+    assert_eq!(
+        out,
+        "patching file f\nReversed (or previously applied) patch detected!  Assuming -R.\nHunk #1 succeeded at 4096 (offset 4095 lines).\n"
+    );
+    assert!(err.is_empty());
+    assert_eq!(file(&host, "f"), Some(format!("{filler}missing\n")));
+    assert_eq!(file(&host, "f.rej"), None);
+    assert!((96..128).contains(&host.drains), "{} drains", host.drains);
+}
+
+#[test]
+fn repeated_exact_context_reaches_a_turn_even_with_a_frozen_clock() {
+    let line = format!("{}\n", "x".repeat(249));
+    let original = line.repeat(8192);
+    let context = format!(" {line}").repeat(48);
+    let diff = format!("--- f\n+++ f\n@@ -1,97 +1,97 @@\n{context}-missing\n+new\n{context}");
+    let mut host = Host::with(&[("f", &original)], &diff);
+    host.chunk = Some(original.len());
+    let (status, _, err) = patch(&mut host, r#"{"force":true}"#);
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(host.drains >= 4 * 4096, "{} drains", host.drains);
+    assert_eq!(file(&host, "f"), Some(original));
+}
+
+#[test]
+fn a_long_exact_comparison_resumes_within_one_candidate() {
+    let prefix = "x".repeat(512 * 1024);
+    let diff = format!("--- f\n+++ f\n@@ -1 +1 @@\n-{prefix}X\n+new\n");
+    for (end, want_status) in [("X", 0), ("Y", 1)] {
+        let original = format!("{prefix}{end}\n");
+        let mut host = Host::with(&[("f", &original)], &diff);
+        host.chunk = Some(1024 * 1024);
+        let (status, _, err) = patch(&mut host, r#"{"force":true}"#);
+        assert_eq!(status, want_status);
+        assert!(err.is_empty());
+        assert!((256..288).contains(&host.drains), "{} drains", host.drains);
+        let want = if want_status == 0 { "new\n" } else { &original };
+        assert_eq!(file(&host, "f").as_deref(), Some(want));
+    }
+}
+
+#[test]
+fn loose_matching_preserves_blank_runs_and_trailing_blanks() {
+    for (left, right, equal) in [
+        ("", " \t\r\n", true),
+        ("\t a\t b\r\n", " a b", true),
+        ("a b ", "a\t\tb\n", true),
+        ("a\t\tb\n", "a b ", true),
+        ("a\tb", "ab", false),
+        ("a  b", "a ", false),
+        ("a\u{b}", "a ", false),
+        ("a\u{c}", "a\t", false),
+    ] {
+        let mut work = MatchBudget::default();
+        assert_eq!(
+            poll_match(
+                loosely_same(left.as_bytes(), right.as_bytes(), &mut work),
+                0
+            ),
+            (equal, 0),
+            "{left:?} and {right:?}"
+        );
+    }
+}
+
+#[test]
+fn loose_matching_pauses_inside_long_runs_on_either_side() {
+    let blanks = "\t".repeat(8 * 1024 * 1024);
+    let long = format!("prefix {blanks}tail\n");
+    let trailing = format!("prefix {blanks}");
+    for (left, right, equal) in [
+        (long.as_str(), "prefix tail\n", true),
+        ("prefix nope\n", long.as_str(), false),
+        ("prefix", trailing.as_str(), true),
+    ] {
+        let mut work = MatchBudget::default();
+        let (same, pending) = poll_match(
+            loosely_same(left.as_bytes(), right.as_bytes(), &mut work),
+            22_000,
+        );
+        assert_eq!(same, equal);
+        assert!(pending >= 4 * 4096, "{pending} pauses");
     }
 }
 
@@ -734,25 +874,14 @@ fn a_huge_fuzz_costs_no_more_than_the_context_it_can_drop() {
 
 #[test]
 fn a_huge_hunk_line_number_does_not_hang_search() {
-    let mut upper_probes = Vec::new();
     assert_eq!(
-        search(1 << 48, 0, 0, 5, |at| {
-            upper_probes.push(at);
-            false
-        }),
-        None
+        candidates(1 << 48, 0, 0, 5).collect::<Vec<_>>(),
+        [5, 4, 3, 2, 1, 0]
     );
-    assert_eq!(upper_probes, vec![5, 4, 3, 2, 1, 0]);
-
-    let mut lower_probes = Vec::new();
     assert_eq!(
-        search(-(1 << 48), 2, 0, 5, |at| {
-            lower_probes.push(at);
-            false
-        }),
-        None
+        candidates(-(1 << 48), 2, 0, 5).collect::<Vec<_>>(),
+        [2, 0, 1, 3, 4, 5]
     );
-    assert_eq!(lower_probes, vec![2, 0, 1, 3, 4, 5]);
 }
 
 /// What a run gives: its status, stdout and stderr, the file `f` after it
