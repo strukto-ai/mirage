@@ -3,6 +3,7 @@ import type { Context } from '../../config.ts'
 import { ByteSpool, setSpoolFactory } from '../../../io/spool.ts'
 import { turn, YieldBudget } from '../../../io/yield_budget.ts'
 import { OpenStream } from '../../../rs/stream.ts'
+import { onLog } from '../../../test-utils.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -113,6 +114,34 @@ it.each([
     expect(DEC.decode((await ws.shell('echo ok')).stdout)).toBe('ok\n')
   } finally {
     await ws.close()
+  }
+})
+
+it('preserves a diagnostic write error when cleanup fails', async () => {
+  const ctx = {
+    flags: {},
+    cwd: PathSpec.fromStrPath('/'),
+    stdin: new TextEncoder().encode('invalid\n'),
+  } as Context
+  const unused = () => Promise.reject(new Error('unexpected file access'))
+  const changes = { mkdir: unused, unlink: unused, rmdir: unused }
+  const failure = new Error('diagnostic write failed')
+  const debug = vi.fn()
+  const stop = onLog('mirage.commands.builtin.generic.patch', 'debug', debug)
+  const append = vi.spyOn(ByteSpool.prototype, 'append').mockRejectedValueOnce(failure)
+  const close = vi
+    .spyOn(ByteSpool.prototype, 'close')
+    .mockRejectedValueOnce(new Error('private scratch path'))
+  try {
+    await expect(patchGeneric([], ctx, unused, unused, unused, changes, unused)).rejects.toBe(
+      failure,
+    )
+    expect(close).toHaveBeenCalledOnce()
+    expect(debug).toHaveBeenCalledExactlyOnceWith('patch: failed to close diagnostics')
+  } finally {
+    close.mockRestore()
+    append.mockRestore()
+    stop()
   }
 })
 

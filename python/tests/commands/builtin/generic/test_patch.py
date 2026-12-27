@@ -1,7 +1,11 @@
 import asyncio
+import logging
+from unittest.mock import AsyncMock
 
 import pytest
 
+from mirage.commands.builtin.generic.patch import patch_generic
+from mirage.commands.config import Context
 from mirage.io import yield_budget
 from mirage.io.spool import ByteSpool
 from mirage.rs.stream import OpenStream
@@ -77,6 +81,33 @@ async def test_cancel_patch_during_matching(monkeypatch, kind, write):
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_patch_preserves_diagnostic_write_error(monkeypatch, caplog):
+    failure = OSError("diagnostic write failed")
+    close = AsyncMock(side_effect=OSError("private scratch path"))
+    monkeypatch.setattr(ByteSpool, "append", AsyncMock(side_effect=failure))
+    monkeypatch.setattr(ByteSpool, "close", close)
+    unused = AsyncMock(side_effect=AssertionError("unexpected file access"))
+    name = "mirage.commands.builtin.generic.patch"
+    with caplog.at_level(logging.DEBUG, logger=name):
+        with pytest.raises(OSError) as caught:
+            await patch_generic(
+                [],
+                Context(stdin=b"invalid\n"),
+                unused,
+                unused,
+                unused,
+                {},
+                unused,
+            )
+    assert caught.value is failure
+    close.assert_awaited_once()
+    assert (name, logging.DEBUG, "patch: failed to close diagnostics") in (
+        caplog.record_tuples
+    )
+    assert "private scratch path" not in caplog.text
 
 
 @pytest.mark.asyncio

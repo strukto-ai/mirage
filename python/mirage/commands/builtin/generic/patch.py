@@ -505,20 +505,11 @@ async def patch_generic(
             exit_code=engine.status(), stderr=stderr
         )
     except BaseException as error:
-        # An ordinary failure lands the command's held writes. Keep an
-        # abort visible even if closing the diagnostic store also fails.
-        cancelling = isinstance(
-            error, (asyncio.CancelledError, MirageAbortError)
-        )
         try:
             await files.errors.close()
         except Exception:
-            if not cancelling and not aborted():
-                raise
-            logger.debug(
-                "patch: failed to close diagnostics during cancellation"
-            )
-        if cancelling:
+            logger.debug("patch: failed to close diagnostics")
+        if isinstance(error, (asyncio.CancelledError, MirageAbortError)):
             raise
         # A cancelled final flush closes its own store inside output().
         task = asyncio.current_task()
