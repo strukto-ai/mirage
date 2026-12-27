@@ -108,6 +108,11 @@ it.each([
     `[2]+  Done                    sleep 1\nin\n${RUNNING}` +
       '[1]-  Running                 sleep 100 &\n[2]+  Done                    sleep 1\n',
   ],
+  [
+    'sleep 100 & sleep 1 & sleep 2',
+    'f() { cat "$1"; }; echo "$(jobs %2; f <(sleep 1; jobs) | cat)"',
+    `[2]+  Done                    sleep 1\n${RUNNING}`,
+  ],
 ])('a child shell marks what it lists for itself: %s, %s', async (started, line, said) => {
   const { outcome } = await simulate(
     1,

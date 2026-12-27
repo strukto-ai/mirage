@@ -325,6 +325,12 @@ class JobTable:
         table._plane = self._plane
         if parent is not None:
             table._shown = dict(parent._shown)
+            # A shell with no job of its own only hands on its caller's
+            # list, so its child reads that itself: a pipeline stage lets
+            # go of it while a `<( )` in its words may still run.
+            if parent.parent is not None and not any(parent._jobs.values()):
+                table.parent = parent.parent
+                table._forgotten = set(parent._forgotten)
         return table
 
     def forget_ended(self, session_id: str, last_pid: int | None) -> None:
@@ -336,7 +342,7 @@ class JobTable:
             session_id (str): the session whose jobs they are.
             last_pid (int | None): the caller's ``$!``.
         """
-        self._forgotten = {
+        self._forgotten |= {
             job.console_name
             for job in self._inherited(session_id)
             if job.state == JobState.EXITED

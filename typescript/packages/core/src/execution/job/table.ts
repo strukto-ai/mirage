@@ -258,7 +258,16 @@ export class JobTable {
   child(parent: JobTable | null = null): JobTable {
     const table = new JobTable(null, this.processes, parent, this.clock, this.daemon)
     table.plane = this.plane
-    if (parent !== null) table.shown = new Map(parent.shown)
+    if (parent !== null) {
+      table.shown = new Map(parent.shown)
+      // A shell with no job of its own only hands on its caller's list, so its
+      // child reads that itself: a pipeline stage lets go of it while a `<( )`
+      // in its words may still run.
+      if (parent.parent !== null && [...parent.jobs.values()].every((jobs) => jobs.size === 0)) {
+        table.parent = parent.parent
+        table.forgotten = parent.forgotten
+      }
+    }
     return table
   }
 
@@ -268,11 +277,12 @@ export class JobTable {
    * shell does. One a signal ended stays.
    */
   forgetEnded(sessionId: string, lastPid: number | null): void {
-    this.forgotten = new Set(
-      this.inherited(sessionId)
+    this.forgotten = new Set([
+      ...this.forgotten,
+      ...this.inherited(sessionId)
         .filter((job) => job.state === 'exited' && job.endedBy === null && job.lastPid !== lastPid)
         .map((job) => job.consoleName),
-    )
+    ])
   }
 
   /** The caller's jobs a `$( )` still lists. */
