@@ -18,7 +18,7 @@ import { text } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
-import { MountMode, MCPTool, Workspace, codeMode } from '@struktoai/mirage-node'
+import { CodeModeLimits, MountMode, MCPTool, Workspace, codeMode } from '@struktoai/mirage-node'
 import * as z from 'zod'
 
 function weatherServer() {
@@ -104,6 +104,7 @@ async function main() {
     {},
     {
       mode: MountMode.EXEC,
+      codeModeLimits: new CodeModeLimits({ maxCalls: 2 }),
       machines: { js: { provider: 'in_process', runtime: 'quickjs', home } },
     },
   )

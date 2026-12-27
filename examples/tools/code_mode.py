@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from mcp.server import MCPServer
 
-from mirage import MountMode, Workspace, code_mode
+from mirage import CodeModeLimits, MountMode, Workspace, code_mode
 from mirage.runtime.python.monty import MontyRuntime
 
 DEEPWIKI = "https://mcp.deepwiki.com/mcp"
@@ -90,7 +90,12 @@ print("\\n".join(body.splitlines()[:5]))
 
 
 async def main() -> None:
-    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    ws = Workspace(
+        {},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode_limits=CodeModeLimits(max_calls=2),
+    )
     try:
         async with serve(weather) as url:
             await ws.add_tools(
