@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+
 import pytest
 
 from mirage.commands.cli.builtin.git.errors import (
@@ -20,6 +22,7 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.revparse import (
     object_at,
+    parent_rows,
     resolve_commit,
     resolve_object,
     split_operators,
@@ -139,6 +142,22 @@ async def test_unknown_ref_is_gits_fatal(workspace):
     repo = await open_mounted(workspace)
     with pytest.raises(AmbiguousArgumentError):
         resolve_commit(repo, "nosuchref")
+
+
+@pytest.mark.asyncio
+async def test_parents_of_what_is_no_commit_are_a_debug_line(
+    workspace, caplog
+):
+    repo = await open_mounted(workspace)
+    with caplog.at_level(logging.DEBUG):
+        assert parent_rows(repo, "nosuch^!") is None
+    records = [
+        (record.name, record.levelno, "'nosuch'" in record.getMessage())
+        for record in caplog.records
+        if record.name.endswith("git.revparse")
+    ]
+    name = "mirage.commands.cli.builtin.git.revparse"
+    assert records == [(name, logging.DEBUG, True)]
 
 
 @pytest.mark.asyncio

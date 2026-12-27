@@ -108,6 +108,8 @@ async def test_a_raw_byte_is_never_found_inside_a_character():
         (["foo", r"\bbar"], "perl", False, "foobar", [(0, 3), (3, 6)]),
         ([r"foo|\bbar"], "extended", False, "foobar", [(0, 3), (3, 6)]),
         (["é", r"\w"], "perl", False, "éé_", [(0, 1), (1, 2), (2, 3)]),
+        (["é", "(?<!.)b"], "perl", False, "éb", [(0, 1), (1, 2)]),
+        (["é", "(?<=.)b|^b"], "perl", False, "éb", [(0, 1)]),
         ([" +"], "extended", True, "a-  b", []),
         (["(ab){2}-?"], "perl", True, "abab-ab", []),
         (["a", "é"], "extended", True, "aéé", [(0, 1), (1, 2), (2, 3)]),
@@ -119,6 +121,7 @@ async def test_git_searches_a_line_by_its_own_rules(
 ):
     regex = LineRegex(patterns, syntax, utf8=True, word=word, git=True)
     assert await regex.extents(line) == want
+    assert await regex.first(line) == next(iter(want), None)
     assert await regex.matches(line) is bool(want)
 
 

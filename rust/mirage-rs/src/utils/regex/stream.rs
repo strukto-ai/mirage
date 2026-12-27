@@ -52,7 +52,8 @@ enum Config {
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Operation {
-    /// The leftmost-longest match at or after `at` and its groups.
+    /// The leftmost-longest match at or after `at` and its groups; of a line,
+    /// its first match alone.
     Search,
     /// Whether the line, or a POSIX expression's subject, matches.
     Test,
@@ -93,15 +94,24 @@ enum Matcher {
 /// The patterns of one line search: a list as one matcher, but one each for
 /// git's -P patterns and those of its -w.
 struct Lines {
-    regexes: Vec<Regex>,
+    parts: Vec<Part>,
     git: bool,
     /// git's -w, which grep's matcher has in it.
     word: bool,
-    /// What each of them answered last: its next match, None for no more. One
-    /// yet to be asked has no answer.
-    next: Vec<Option<Option<(usize, usize)>>>,
-    /// Where the pattern being asked is to look on from.
+    /// Where the part being asked is to look on from.
     from: usize,
+}
+
+/// One matcher of a line search.
+struct Part {
+    regex: Regex,
+    /// git's -P pattern, until a search past a line's start compiles `inside`.
+    source: Option<(Vec<u8>, GrepOptions)>,
+    /// That pattern for what is left of a line.
+    inside: Option<Regex>,
+    /// What it answered last: its next match, None for no more. One yet to be
+    /// asked has no answer.
+    next: Option<Option<(usize, usize)>>,
 }
 
 /// The characters of git's words, which are ASCII's under any locale (2.56.1).
@@ -116,27 +126,69 @@ fn is_word(hay: &[u8], at: usize, to: usize, (start, end): (usize, usize)) -> bo
     start < end && free(start == at, start.wrapping_sub(1)) && free(end == to, end)
 }
 
-impl Lines {
-    /// The leftmost match of `regex` in the line `hay[..to]` at or after `at`.
-    /// git searches only what is left of the line (2.50.1): a NUL hides the
-    /// rest from a look back, and keeps `^` to the line's own start.
+impl Part {
+    fn new(regex: Regex, source: Option<(Vec<u8>, GrepOptions)>) -> Self {
+        Self {
+            regex,
+            source,
+            inside: None,
+            next: None,
+        }
+    }
+
+    /// The leftmost match in the line `hay[..to]` at or after `at`. Under `git`
+    /// only what is left of the line there is searched, and `^` holds at the
+    /// line's own start alone (2.50.1).
     fn found(
+        &mut self,
         git: bool,
-        regex: &mut Regex,
         hay: &mut [u8],
         at: usize,
         to: usize,
         budget: &mut u64,
     ) -> Step<Option<(usize, usize)>> {
-        let Some(before) = at.checked_sub(1).filter(|_| git) else {
-            return regex.extent(hay, 0, at, to, budget);
-        };
-        let hidden = std::mem::replace(&mut hay[before], 0);
-        let found = regex.extent(hay, before, at, to, budget);
-        hay[before] = hidden;
+        if at == 0 || !git {
+            return self.regex.extent(hay, 0, at, to, budget);
+        }
+        if let Some((pattern, options)) = self.source.take() {
+            let options = GrepOptions {
+                inside: true,
+                ..options
+            };
+            let rest = Regex::compile_lines(&[pattern], &options, Dialect::Posix, Lookup::None);
+            self.inside = rest.ok().map(|compiled| compiled.regex);
+        }
+        if let Some(inside) = &mut self.inside {
+            let found = inside.extent(&hay[at..], 0, 0, to - at, budget);
+            return found.map(|found| found.map(|(start, end)| (at + start, at + end)));
+        }
+        // A basic or extended pattern sees of the byte before `at` only that it
+        // is in no word and ends no line.
+        let hidden = std::mem::replace(&mut hay[at - 1], 0);
+        let found = self.regex.extent(hay, at - 1, at, to, budget);
+        hay[at - 1] = hidden;
         found
     }
 
+    fn exceeded(&mut self) -> bool {
+        self.regex.exceeded() || self.inside.as_mut().is_some_and(Regex::exceeded)
+    }
+
+    /// Whether its answer can hang on the text before a match's end.
+    fn looks_back(&self) -> bool {
+        self.inside.as_ref().unwrap_or(&self.regex).looks_back()
+    }
+
+    fn forget(&mut self) {
+        self.next = None;
+        self.regex.forget();
+        if let Some(inside) = &mut self.inside {
+            inside.forget();
+        }
+    }
+}
+
+impl Lines {
     /// Whether any of them matches the line `hay[..to]`.
     fn matches(
         &mut self,
@@ -148,21 +200,21 @@ impl Lines {
             let found = self.extent(hay, 0, to, budget)?;
             return Ok(found.map(|found| found.is_some()));
         }
-        for (regex, next) in self.regexes.iter_mut().zip(&mut self.next) {
-            if next.is_some() {
+        for part in &mut self.parts {
+            if part.next.is_some() {
                 continue;
             }
-            let hit = match regex.matches(hay, 0, to, budget) {
+            let hit = match part.regex.matches(hay, 0, to, budget) {
                 Step::Done(hit) => hit,
                 Step::Paused => return Ok(Step::Paused),
             };
-            if regex.exceeded() {
+            if part.exceeded() {
                 return Err(StreamError::new(EXCEEDED));
             }
             if hit {
                 return Ok(Step::Done(true));
             }
-            *next = Some(None);
+            part.next = Some(None);
         }
         Ok(Step::Done(false))
     }
@@ -178,41 +230,48 @@ impl Lines {
         to: usize,
         budget: &mut u64,
     ) -> Result<Step<Option<(usize, usize)>>, StreamError> {
-        for (regex, next) in self.regexes.iter_mut().zip(&mut self.next) {
-            if next.is_some_and(|found| found.is_none_or(|(start, _)| start >= at)) {
+        for part in &mut self.parts {
+            if part
+                .next
+                .is_some_and(|found| found.is_none_or(|(start, _)| start >= at))
+            {
                 continue;
             }
             let mut from = self.from.max(at);
-            let mut answer = None;
-            while from <= to {
-                let found = match Self::found(self.git, regex, hay, from, to, budget) {
+            let answer = loop {
+                while from > at && from < to && in_word(hay[from - 1]) {
+                    if *budget == 0 {
+                        self.from = from;
+                        return Ok(Step::Paused);
+                    }
+                    *budget -= 1;
+                    from += 1;
+                }
+                let found = match part.found(self.git, hay, from, to, budget) {
                     Step::Done(found) => found,
                     Step::Paused => {
                         self.from = from;
                         return Ok(Step::Paused);
                     }
                 };
-                if regex.exceeded() {
+                if part.exceeded() {
                     return Err(StreamError::new(EXCEEDED));
                 }
-                answer = found.filter(|&found| !self.word || is_word(hay, at, to, found));
-                let Some((start, _)) = found.filter(|_| answer.is_none()) else {
-                    break;
+                let Some(found) = found else {
+                    break None;
                 };
-                from = start + 1;
-                while from < to && in_word(hay[from - 1]) {
-                    from += 1;
+                if !self.word || is_word(hay, at, to, found) {
+                    break Some(found);
                 }
-                *budget = budget.saturating_sub((from - start) as u64);
-                if *budget == 0 {
-                    self.from = from;
-                    return Ok(Step::Paused);
+                from = found.0 + 1;
+                if from > to {
+                    break None;
                 }
-            }
+            };
             self.from = 0;
-            *next = Some(answer);
+            part.next = Some(answer);
         }
-        let found = self.next.iter().copied().flatten().flatten();
+        let found = self.parts.iter().filter_map(|part| part.next.flatten());
         Ok(Step::Done(
             found.min_by_key(|&(start, end)| (start, Reverse(end))),
         ))
@@ -221,23 +280,22 @@ impl Lines {
     /// Under git the text before a match's end is gone: ask again each pattern
     /// whose answer could hang on it.
     fn cut(&mut self) {
-        for (regex, next) in self.regexes.iter().zip(&mut self.next) {
-            if self.git && (self.word || regex.looks_back()) {
-                *next = None;
+        for part in &mut self.parts {
+            if self.git && (self.word || part.looks_back()) {
+                part.next = None;
             }
         }
     }
 
     fn unit_len(&self, hay: &[u8], pos: usize, to: usize) -> usize {
-        self.regexes
+        self.parts
             .first()
-            .map_or(1, |regex| regex.unit_len(hay, pos, to))
+            .map_or(1, |part| part.regex.unit_len(hay, pos, to))
     }
 
     fn forget(&mut self) {
         self.from = 0;
-        self.next.fill(None);
-        self.regexes.iter_mut().for_each(Regex::forget);
+        self.parts.iter_mut().for_each(Part::forget);
     }
 }
 
@@ -304,17 +362,19 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 line,
                 terminator: b'\n',
                 extents: true,
+                inside: false,
             };
             let dialect = if git { Dialect::Posix } else { Dialect::Grep };
             let each = git && (word || syntax == Syntax::Perl);
             let size = if each { 1 } else { patterns.len().max(1) };
-            let mut regexes = Vec::new();
+            let mut parts = Vec::new();
             let mut warnings = Vec::new();
             let mut needles = Some(Vec::new());
             for list in patterns.chunks(size) {
                 let compiled = Regex::compile_lines(list, &options, dialect, Lookup::Containing)
                     .map_err(|refused| StreamError::refusal(&refused.words(&origins), 1))?;
-                regexes.push(compiled.regex);
+                let source = (git && syntax == Syntax::Perl).then(|| (list[0].clone(), options));
+                parts.push(Part::new(compiled.regex, source));
                 warnings.extend(compiled.warnings);
                 needles = needles
                     .zip(compiled.needles)
@@ -322,8 +382,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             }
             Matcher::Lines {
                 lines: Lines {
-                    next: vec![None; regexes.len()],
-                    regexes,
+                    parts,
                     git,
                     word: git && word,
                     from: 0,
@@ -396,6 +455,13 @@ impl RegexStream {
                 let to = hay.len() - 1;
                 match lines.matches(hay, to, budget)? {
                     Step::Done(hit) => out.push(u8::from(hit)),
+                    Step::Paused => return Ok(Step::Paused),
+                }
+            }
+            (Matcher::Lines { lines, .. }, Operation::Search) => {
+                let to = hay.len() - 1;
+                match lines.extent(hay, 0, to, budget)? {
+                    Step::Done(found) => put_spans(out, &found.map(Some).into_iter().collect()),
                     Step::Paused => return Ok(Step::Paused),
                 }
             }
@@ -609,6 +675,84 @@ mod tests {
         }
         let mut grep = open(br#"{"mode":"lines","syntax":"perl","patterns":["\\b\\w"]}"#).unwrap();
         assert_eq!(words(&ask(grep.as_mut(), request, b"foo")), [0, 1]);
+    }
+
+    // Each answer is git 2.50.1's.
+    #[test]
+    fn what_is_left_of_a_line_starts_where_the_last_match_ended() {
+        let extents = |patterns: &[&str], line: &str| {
+            let config = serde_json::json!({
+                "mode": "lines", "git": true, "syntax": "perl", "utf8": true, "patterns": patterns,
+            });
+            let mut stream = open(config.to_string().as_bytes()).unwrap();
+            let found = ask(stream.as_mut(), r#"{"op":"extents"}"#, line.as_bytes());
+            words(&found).len() / 2
+        };
+        for (behind, found) in [
+            (r"(?<=\x00)b", 1),
+            (r"(?<!\x00)b", 2),
+            (r"(?<=.)b", 1),
+            (r"(?<=\W)b", 1),
+            (r"(?<!.)b", 2),
+            (r"\Ab", 2),
+            (r"\Gb", 2),
+            (r"^b", 1),
+            (r"(?m)^b", 1),
+            (r"(?<=^)b", 1),
+            (r"(?<!^)b", 2),
+            (r"\bb", 2),
+        ] {
+            assert_eq!(extents(&["a", behind], "ab"), found, "{behind}");
+        }
+        for (pattern, found) in [
+            (r"\Aa", 3),
+            (r"^a", 1),
+            (r"(?<!a)a", 3),
+            (r"(?!\A)a", 1),
+            (r"(?<!\A)a", 1),
+            (r"(?:^|(?<=x))a|\Aa", 3),
+        ] {
+            assert_eq!(extents(&[pattern], "aaa"), found, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_line_s_first_match_is_found_without_the_rest() {
+        let mut stream = open(
+            br#"{"mode":"lines","git":true,"syntax":"perl","patterns":["x|ok|(a+)+\\1$","b"]}"#,
+        )
+        .unwrap();
+        let line = [b"ok ".as_slice(), &[b'a'; 40], b"b"].concat();
+        let first = ask(stream.as_mut(), r#"{"op":"search"}"#, &line);
+        assert_eq!(words(&first), [0, 2]);
+        assert_eq!(ask(stream.as_mut(), r#"{"op":"test"}"#, &line), [1]);
+        stream.begin(br#"{"op":"extents"}"#).unwrap();
+        let mut out = Vec::new();
+        stream.feed(&line, &mut out).unwrap();
+        let err = stream.finish(&mut out).err().unwrap();
+        assert_eq!(err.message, EXCEEDED);
+        assert!(ask(stream.as_mut(), r#"{"op":"search"}"#, b"none").is_empty());
+    }
+
+    #[test]
+    fn a_long_word_is_passed_over_in_steps() {
+        let mut stream = open(
+            br#"{"mode":"lines","git":true,"word":true,"syntax":"extended","patterns":["a"]}"#,
+        )
+        .unwrap();
+        let line = [vec![b'a'; 3 * STEPS as usize], b" a".to_vec()].concat();
+        stream.begin(br#"{"op":"extents"}"#).unwrap();
+        let mut out = Vec::new();
+        stream.feed(&line, &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        let mut drains = 0;
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+            drains += 1;
+        }
+        assert!(drains >= 3, "{drains}");
+        let end = line.len() as u32;
+        assert_eq!(words(&out), [end - 1, end]);
     }
 
     #[test]

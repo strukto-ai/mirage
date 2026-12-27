@@ -28,7 +28,6 @@ import {
 } from './errors.ts'
 import { GIT_DIR } from './constants.ts'
 import { statOf } from './io.ts'
-import { absoluteOperand } from './pathspec.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
@@ -104,10 +103,11 @@ async function unopened(vfs: Files, start: string, word: string): Promise<FsCond
   const last = folders.pop() ?? ''
   let at = word.startsWith('/') ? '/' : ''
   for (const folder of folders.filter((step) => step !== '')) {
-    at += `${folder}/`
-    const info = await statOf(vfs, PathSpec.fromStrPath(absoluteOperand(start, at)))
+    at += folder
+    const info = await statOf(vfs, PathSpec.fromStrPath(at, undefined, start))
     if (info === null) return 'ENOENT'
     if (info.type !== FileType.DIRECTORY) return 'ENOTDIR'
+    at += '/'
   }
   return name !== word || last === '.' || last === '..' ? 'EISDIR' : null
 }
@@ -127,7 +127,7 @@ async function writeOutput(ctx: Context, typed: string, data: Uint8Array): Promi
   }
   const refused = await unopened(vfs, start, word)
   if (refused !== null) throw new UnwritableOutputError(word, posixPhrase(refused))
-  const target = PathSpec.fromStrPath(absoluteOperand(start, word))
+  const target = PathSpec.fromStrPath(word, undefined, start)
   try {
     await vfs.write(target, data)
   } catch (err) {

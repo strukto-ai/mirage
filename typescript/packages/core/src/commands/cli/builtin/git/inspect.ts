@@ -45,6 +45,7 @@ import {
   UsageError,
 } from './errors.ts'
 import {
+  bareOption,
   decorations,
   type LogFlags,
   type Walk,
@@ -62,7 +63,6 @@ import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
 import { loadMailmap } from './mailmap.ts'
-import { absoluteOperand } from './pathspec.ts'
 import {
   expandSelector,
   mergeBases,
@@ -565,7 +565,7 @@ export async function revList(
   const parsed = parseFlags(fl, ctx.env, ctx.signal)
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   // A line naming only paths has no revision either (git 2.47.3).
-  if (!namesRevisions(words)) throw new UsageError('', verbUsage(ctx))
+  if (!namesRevisions(words) || bareOption(fl) !== null) throw new UsageError('', verbUsage(ctx))
   return listed(repo, { ...parsed, pathspecs }, fl, words)
 }
 
@@ -988,7 +988,7 @@ async function showRevision(out: RevParseOutput, word: string): Promise<boolean>
 
 /** Act on one word of a rev-parse line; returns what stops the line, if anything. */
 async function existsFrom(out: RevParseOutput, word: string): Promise<boolean> {
-  return exists(out.repo.vfs, PathSpec.fromStrPath(absoluteOperand(out.place.start, word)))
+  return exists(out.repo.vfs, PathSpec.fromStrPath(word, undefined, out.place.start))
 }
 
 function refIds(table: ReadonlyMap<string, string>): ReadonlyMap<string, string> {

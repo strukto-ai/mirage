@@ -26,6 +26,7 @@ from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
 from mirage.commands.cli.builtin.git.dates import show_date
 from mirage.commands.cli.builtin.git.errors import (
     BadRevisionError,
+    UnrecognizedArgumentError,
     UnresolvedRevisionError,
 )
 from mirage.commands.cli.builtin.git.format import (
@@ -35,8 +36,10 @@ from mirage.commands.cli.builtin.git.format import (
     reads_commit,
 )
 from mirage.commands.cli.builtin.git.history import (
+    DO_WALK,
     LogFlags,
     Walk,
+    bare_option,
     decorations,
     displayed,
     parse_flags,
@@ -57,6 +60,7 @@ from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
 from mirage.commands.cli.builtin.git.refs import (
     ALL_REFS,
     REFS_DIR,
+    other_heads,
     read_head,
     valid_ref_name,
 )
@@ -375,6 +379,9 @@ async def shown_reflogs(
             folder = location.commondir.join(LOGS_DIR, REFS_DIR)
             found += sorted((await _every_log(vfs, folder, REFS_DIR)).items())
             found.append((HEAD, await _log_of(vfs, location, HEAD)))
+            for name, gitdir, _ in await other_heads(vfs, location, repo.refs):
+                log = gitdir.join(LOGS_DIR, HEAD)
+                found.append((name, await read_optional(vfs, log)))
         elif named := await asyncio.to_thread(_log_start, repo, word):
             ref, start = named
             ref = ref or (await read_head(vfs, location.gitdir)).ref or HEAD
@@ -434,6 +441,8 @@ async def reflog(
     parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
+    if (bare := bare_option(fl)) is not None:
+        raise UnrecognizedArgumentError(bare)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty
     )
@@ -449,6 +458,8 @@ async def reflog(
         or not (widths or parsed.pretty.kind == "raw"),
         pretty=parsed.pretty if formats else LogFormat("oneline"),
     )
+    # A log is no walk, whatever its count says.
+    names = [word for word in words if word != DO_WALK]
     return await shown_reflogs(
-        vfs, fl, repo, location, words or (HEAD,), parsed
+        vfs, fl, repo, location, names or (HEAD,), parsed
     )

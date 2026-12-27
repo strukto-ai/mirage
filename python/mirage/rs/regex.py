@@ -439,6 +439,22 @@ class LineRegex:
         except StreamRefusal as exc:
             raise SearchLimit(exc.message, []) from exc
 
+    async def first(self, line: str) -> Span | None:
+        """The leftmost match in the line, found without the rest of it.
+
+        Args:
+            line (str): the line as a byte view.
+
+        Raises:
+            SearchLimit: a -P search gave up at PCRE2's match limit.
+        """
+        subject = from_byte_view(line, self.utf8)
+        try:
+            found = await self._streams.ask({"op": "search"}, subject)
+        except StreamRefusal as exc:
+            raise SearchLimit(exc.message, []) from exc
+        return next(iter(_spans(line, len(subject), found)), None)
+
     async def extents(self, line: str) -> list[Span]:
         """Each match grep -o prints from the line.
 

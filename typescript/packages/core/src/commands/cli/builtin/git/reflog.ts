@@ -16,10 +16,12 @@ import { showDate } from './dates.ts'
 import { shortenRef } from './ref_fields.ts'
 import { readsCommit, type ReflogEntry } from './format.ts'
 import { logDiffFlags, printed, printsDiff } from './log.ts'
-import { ALL_REFS, loadRefs, readHead, REFS_DIR, validRefName } from './refs.ts'
+import { ALL_REFS, loadRefs, otherHeads, readHead, REFS_DIR, validRefName } from './refs.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import {
+  bareOption,
+  DO_WALK,
   decorations,
   displayed,
   type LogFlags,
@@ -27,7 +29,7 @@ import {
   reflogSteps,
   walkOperands,
 } from './history.ts'
-import { BadRevisionError, UnresolvedRevisionError } from './errors.ts'
+import { BadRevisionError, UnrecognizedArgumentError, UnresolvedRevisionError } from './errors.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { configValues, type Repo } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -311,7 +313,8 @@ export async function shownReflogs(
 ): Promise<CommandFnResult> {
   const { vfs, location } = repo
   const dated = fl.raw('date') === undefined ? null : parsed.date
-  const known = new Set((await loadRefs(vfs, location.gitdir, location.commondir)).keys())
+  const refs = await loadRefs(vfs, location.gitdir, location.commondir)
+  const known = new Set(refs.keys())
   const logs: ReflogEntry[][] = []
   for (const word of words) {
     const found: [string, Uint8Array | null][] = []
@@ -321,6 +324,8 @@ export async function shownReflogs(
       const every = await everyLog(vfs, folder, REFS_DIR)
       found.push(...every.sort(([a], [b]) => compareCodePoints(a, b)))
       found.push([HEAD, await logOf(vfs, location, HEAD)])
+      for (const [name, gitdir] of await otherHeads(vfs, location, refs))
+        found.push([name, await readOptional(vfs, gitdir.join(LOGS_DIR, HEAD))])
     } else {
       const named = await logStart(repo, word)
       if (named === null) continue
@@ -370,10 +375,14 @@ export async function reflog(
   const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
+  const bare = bareOption(fl)
+  if (bare !== null) throw new UnrecognizedArgumentError(bare)
   const [mailmap, useMailmap, decorate] = await displayed(repo, fl, flags.pretty)
   const widths = fl.occurrences('abbrev_commit', 'no_abbrev_commit', 'oneline')
   const formats = fl.occurrences('oneline', 'pretty', 'format')
-  return shownReflogs(fl, repo, words.length ? words : [HEAD], {
+  // A log is no walk, whatever its count says.
+  const names = words.filter((word) => word !== DO_WALK)
+  return shownReflogs(fl, repo, names.length ? names : [HEAD], {
     ...flags,
     pathspecs,
     mailmap,

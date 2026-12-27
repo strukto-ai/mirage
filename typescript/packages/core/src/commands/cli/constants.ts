@@ -97,10 +97,6 @@ export const GIT_WALK_VALUES = new Set([
   '--skip',
   '--until',
 ])
-// The options a walk knows only with their value joined on (--x=value): bare,
-// each is one it does not have. shortlog reads two more that way.
-export const GIT_JOINED_VALUES = new Set(['--max-parents', '--min-parents'])
-export const SHORTLOG_JOINED_VALUES = new Set([...GIT_JOINED_VALUES, '--exclude', '--glob'])
 
 // The synopsis lines git's usage block opens with, keyed like
 // GIT_LONG_OPTIONS ('' is the bare `git`). git's own lines, pinned on git

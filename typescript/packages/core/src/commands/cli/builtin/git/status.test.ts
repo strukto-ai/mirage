@@ -624,6 +624,8 @@ for p in u/private/s ig/deep/d ig/a v/a; do echo 1 > $p; done
       0,
       '?? v/\n!! ig/\n',
     ],
+    ['status --short --ignore-submodules -- v/a sub', 0, '?? v/a\n'],
+    ["status --short --ignore-submodules -- ':(exclude,glob)**/private/**'", 0, '?? v/\n'],
   ]
   for (const [line, code, told] of asked) {
     const got = await ws.shell(`git -C /repo ${line}`, { sessionId: 'shut' })

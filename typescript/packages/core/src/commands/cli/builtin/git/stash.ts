@@ -1,4 +1,4 @@
-import { displayed, parseFlags } from './history.ts'
+import { bareOption, displayed, parseFlags } from './history.ts'
 import type { LogFormat } from './format.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -57,6 +57,8 @@ export async function stashList(
   if (!data?.length) return [new Uint8Array(), new IOResult()]
   for (const revision of texts)
     if (revision.startsWith('-')) throw new UnrecognizedArgumentError(revision)
+  const bare = bareOption(fl)
+  if (bare !== null) throw new UnrecognizedArgumentError(bare)
   const [mailmap, useMailmap, decorate] = await displayed(repo, fl, flags.pretty)
   const formats = fl.occurrences('oneline', 'pretty', 'format')
   // git runs this log from the top of the work tree.

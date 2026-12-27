@@ -11,7 +11,11 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import LogFormat
-from mirage.commands.cli.builtin.git.history import displayed, parse_flags
+from mirage.commands.cli.builtin.git.history import (
+    bare_option,
+    displayed,
+    parse_flags,
+)
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.reflog import shown_reflogs
 from mirage.commands.cli.builtin.git.revparse import (
@@ -79,6 +83,8 @@ async def stash_list(
     for revision in texts:
         if revision.startswith("-"):
             raise UnrecognizedArgumentError(revision)
+    if (bare := bare_option(fl)) is not None:
+        raise UnrecognizedArgumentError(bare)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty
     )

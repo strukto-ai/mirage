@@ -438,11 +438,15 @@ LOG_OPTIONS = (
     Argument(
         "--max-parents",
         type="int",
+        nargs="?",
+        attached_only=True,
         help="Show only commits with at most this many parents",
     ),
     Argument(
         "--min-parents",
         type="int",
+        nargs="?",
+        attached_only=True,
         help="Show only commits with at least this many parents",
     ),
     Argument("--merges", action="store_true", help="Show only merge commits"),
@@ -643,18 +647,14 @@ MAILMAP_OPTIONS = (
     ),
 )
 
-SHOW_OPTIONS = (
+# What ``log`` and ``show`` take alike.
+HISTORY_OPTIONS = (
+    *LOG_OPTIONS,
     *MAILMAP_OPTIONS,
-    Argument(
-        "--oneline",
-        action="store_true",
-        help="One abbreviated line per commit",
-    ),
+    *ABBREV_OPTIONS,
+    *ABBREV_COMMIT_OPTIONS,
     *DIFF_OPTIONS,
-    *MERGE_OPTIONS,
-    DATE_OPTION,
-    PRETTY_OPTION,
-    FORMAT_OPTION,
+    REVISION,
 )
 
 # git's ref-filter options, which `branch` and `tag` share. The four
@@ -2046,12 +2046,34 @@ GIT = CLI(
                 description="Summarize commit history",
                 arguments=(
                     *COLOR_OPTIONS,
-                    *(opt for opt in LOG_OPTIONS if "-n" not in opt.names),
+                    *(
+                        opt
+                        for opt in LOG_OPTIONS
+                        if not {"-n", "--glob", "--exclude"} & {*opt.names}
+                    ),
                     Argument(
                         "--max-count",
                         type="int",
                         numeric_shorthand=True,
                         help="Limit the number of commits",
+                    ),
+                    # shortlog reads these two only with a value joined on.
+                    Argument(
+                        "--glob",
+                        action="append",
+                        nargs="?",
+                        attached_only=True,
+                        metavar="pattern",
+                        help="Start from every ref that matches",
+                    ),
+                    Argument(
+                        "--exclude",
+                        action="append",
+                        nargs="?",
+                        attached_only=True,
+                        metavar="pattern",
+                        help="Leave refs that match out of the next --all, "
+                        "--branches, --tags, --remotes or --glob",
                     ),
                     Argument(
                         "-s",
@@ -2275,7 +2297,17 @@ GIT = CLI(
                 name="diff-tree",
                 description="Compare a commit with its parent, or two trees",
                 arguments=(
-                    *SHOW_OPTIONS,
+                    *MAILMAP_OPTIONS,
+                    Argument(
+                        "--oneline",
+                        action="store_true",
+                        help="One abbreviated line per commit",
+                    ),
+                    *DIFF_OPTIONS,
+                    *MERGE_OPTIONS,
+                    DATE_OPTION,
+                    PRETTY_OPTION,
+                    FORMAT_OPTION,
                     *DIFF_RESULT_OPTIONS,
                     Argument(
                         "--no-commit-id",
@@ -2537,25 +2569,12 @@ GIT = CLI(
             CommandSpec(
                 name="log",
                 description="Show commit logs",
-                arguments=(
-                    *LOG_OPTIONS,
-                    *MAILMAP_OPTIONS,
-                    *ABBREV_OPTIONS,
-                    *ABBREV_COMMIT_OPTIONS,
-                    *DIFF_OPTIONS,
-                    REVISION,
-                ),
+                arguments=HISTORY_OPTIONS,
             ),
             CommandSpec(
                 name="show",
                 description="Show a commit and its diff",
-                arguments=(
-                    *SHOW_OPTIONS,
-                    *ABBREV_OPTIONS,
-                    *ABBREV_COMMIT_OPTIONS,
-                    *DECORATE_OPTIONS,
-                    REVISION,
-                ),
+                arguments=HISTORY_OPTIONS,
             ),
             CommandSpec(
                 name="diff",

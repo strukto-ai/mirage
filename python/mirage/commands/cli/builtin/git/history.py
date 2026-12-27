@@ -570,6 +570,24 @@ def parse_flags(
     )
 
 
+# The options a walk reads only with a value joined on (``--x=value``); of
+# these ``log`` and its kin take ``--glob`` and ``--exclude`` either way.
+JOINED_OPTIONS = ("max_parents", "min_parents", "glob", "exclude")
+
+
+def bare_option(fl: FlagView) -> str | None:
+    """The first of ``JOINED_OPTIONS`` a line gives no value, which makes it
+    one the walk does not have; None for none. git reads the word after it
+    as an operand, and says so of the option last (git 2.50.1).
+
+    Args:
+        fl (FlagView): the verb's flags.
+    """
+    typed = fl.occurrences(*JOINED_OPTIONS)
+    bare = (name for name, value in typed if value is True)
+    return next(("--" + name.replace("_", "-") for name in bare), None)
+
+
 # The ``--diff-merges`` values that diff a merge against its parents, one
 # by one or the first alone.
 PARENT_DIFFS = frozenset(("on", "1", "m", "separate", "first-parent"))
@@ -585,7 +603,8 @@ async def walk_operands(
 ) -> tuple[tuple[str, ...], tuple[PathPattern, ...]]:
     """A walk's revisions, each option of ``PLACED_OPTIONS`` where it was
     typed among them, and the pathspecs the walk is limited to; see
-    ``_operands``.
+    ``_operands``. A count stands there as ``--do-walk``, which it also is
+    but for ``shortlog`` (git 2.50.1).
 
     Args:
         ctx (Context): the line's context, carrying its argv.
@@ -620,9 +639,12 @@ async def walk_operands(
     if late is not None:
         raise LateOptionError(late)
     words = list(revisions)
-    typed = fl.occurrences(OPERAND, *PLACED_OPTIONS)
+    count = () if permuted else ("max_count",)
+    typed = fl.occurrences(OPERAND, *PLACED_OPTIONS, *count)
     for at, (name, value) in enumerate(typed):
-        if name != OPERAND and value is not False:
+        if name == "max_count":
+            words.insert(at, DO_WALK)
+        elif name != OPERAND and value is not False:
             option = "--" + name.replace("_", "-")
             words.insert(at, option if value is True else f"{option}={value}")
     return (
@@ -851,12 +873,44 @@ def _resolved_refs(
         yield name, sha
 
 
+def listed_tips(
+    repo: BaseRepo, word: str, excludes: Sequence[str]
+) -> list[tuple[str, str, bytes]]:
+    """What the refs an option lists point at, in name order: each ref as
+    the option spells it, its full name and the id. ``--all`` goes on to
+    HEAD, then to the HEADs of the repository's other checkouts
+    (git 2.50.1).
+
+    Args:
+        repo (BaseRepo): repository whose refs to enumerate.
+        word (str): the option as typed.
+        excludes (Sequence[str]): the ``--exclude`` patterns before it.
+    """
+    refs = [decode_text(ref) for ref in sorted(repo.refs.allkeys())]
+    chosen = listed_refs(refs, word, excludes) or []
+    every = word == ALL_REFS
+    if every and not excluded_ref(HEAD, excludes):
+        chosen.append((HEAD, HEAD))
+    held = dict(_resolved_refs(repo, (encode_text(ref) for _, ref in chosen)))
+    tips = [
+        (short, ref, held[encode_text(ref)])
+        for short, ref in chosen
+        if encode_text(ref) in held
+    ]
+    if every and isinstance(repo, Repo):
+        others = other_heads(repo.dispatch, repo.location, repo.refs)
+        tips.extend(
+            (name, name, sha)
+            for name, _, sha in run_async_from_sync(others, repo.loop)
+            if not excluded_ref(name, excludes)
+        )
+    return tips
+
+
 def _ref_commits(
     repo: BaseRepo, word: str, excludes: Sequence[str]
 ) -> list[Commit]:
-    """Every commit the refs an option lists point at, tags peeled, in
-    name order. ``--all`` goes on to HEAD, then to the HEADs of the
-    repository's other checkouts (git 2.50.1).
+    """Every commit the refs an option lists point at, tags peeled.
 
     Args:
         repo (BaseRepo): repository whose refs to enumerate.
@@ -866,24 +920,8 @@ def _ref_commits(
     Raises:
         GitError: a ref names an object the repository lacks.
     """
-    refs = [decode_text(ref) for ref in sorted(repo.refs.allkeys())]
-    chosen = [name for _, name in listed_refs(refs, word, excludes) or ()]
-    every = word == ALL_REFS
-    if every and not excluded_ref(HEAD, excludes):
-        chosen.append(HEAD)
-    named = [
-        (decode_text(name), sha)
-        for name, sha in _resolved_refs(repo, map(encode_text, chosen))
-    ]
-    if every and isinstance(repo, Repo):
-        others = other_heads(repo.dispatch, repo.location, repo.refs)
-        named.extend(
-            (name, sha)
-            for name, sha in run_async_from_sync(others, repo.loop)
-            if not excluded_ref(name, excludes)
-        )
     commits: list[Commit] = []
-    for name, sha in named:
+    for _, name, sha in listed_tips(repo, word, excludes):
         try:
             commit = peel_to_commit(repo, sha)
         except KeyError as exc:

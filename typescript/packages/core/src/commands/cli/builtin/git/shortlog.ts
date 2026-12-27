@@ -7,7 +7,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { ShortlogOptionError } from './errors.ts'
 import { subject } from './format.ts'
-import { parseFlags, select, walkEnds, walkOperands } from './history.ts'
+import { bareOption, parseFlags, select, walkEnds, walkOperands } from './history.ts'
 import { opened } from './session.ts'
 import { optionOperand, verbUsage } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -20,7 +20,7 @@ export async function shortlog(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
-  const word = optionOperand(ctx, texts)
+  const word = optionOperand(ctx, texts) ?? bareOption(fl)
   if (word !== null) throw new ShortlogOptionError(word, verbUsage(ctx))
   const repo = await opened(ctx, fl)
   const mailmap = await loadMailmap(repo.vfs, repo.location)

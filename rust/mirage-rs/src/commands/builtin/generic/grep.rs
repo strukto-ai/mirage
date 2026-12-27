@@ -484,6 +484,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         line: config.line,
         terminator,
         extents: config.only_matching,
+        inside: false,
     };
     let compiled = Regex::compile_search(&config.patterns, &options, config.lookup)
         .map_err(|refused| StreamError::refusal(&refused.words(&config.origins), 2))?;

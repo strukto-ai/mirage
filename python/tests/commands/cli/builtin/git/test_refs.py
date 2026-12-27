@@ -142,11 +142,13 @@ echo 'ref: refs/heads/main' > branch/HEAD && echo x > broken/HEAD &&
 echo 'ref: refs/heads/new' > unborn/HEAD &&
 rm headless/HEAD pruned/gitdir
 """
-    main = ("main-worktree/HEAD", DETACHED_SHA.encode())
-    a = ("worktrees/a/HEAD", DETACHED_SHA.encode())
+    worktrees = GITDIR.join("worktrees")
+    detached = DETACHED_SHA.encode()
+    main = ("main-worktree/HEAD", GITDIR, detached)
+    a = ("worktrees/a/HEAD", worktrees.join("a"), detached)
     rest = [
-        ("worktrees/b/HEAD", DETACHED_SHA.encode()),
-        ("worktrees/branch/HEAD", BRANCH_SHA),
+        ("worktrees/b/HEAD", worktrees.join("b"), detached),
+        ("worktrees/branch/HEAD", worktrees.join("branch"), BRANCH_SHA),
     ]
     table = DictRefsContainer({Ref(b"refs/heads/main"): BRANCH_SHA})
     linked = replace(LOCATION, gitdir=GITDIR.join("worktrees/a"))

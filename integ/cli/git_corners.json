@@ -7,7 +7,7 @@
     {
       "id": "git_corner_setup",
       "seq": 17700400,
-      "command": "(git init -q -b main /repo/corner && cd /repo/corner && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && mkdir 'a*' ab u ig v u/private && echo 1 | tee 'a*/x.txt' ab/x.txt file > /dev/null && echo caret > 'file^!' && printf 'abc\\nabcdef\\nababa\\n' > perl.txt && printf 'foobar\\nabab-ab\\naéé\\ncafé_1 ٣3\\na-  b\\n' > words.txt && echo ig/ > .gitignore && echo 'M <m@example.com> <a@example.com>' > .mailmap && git add . && git commit -qm one && echo 2 >> file && git commit -qam two && printf 'tree %s\\nparent %s\\nauthor A <a@example.com> 4102444800 +0000\\ncommitter A <a@example.com> 4102444800 +0000\\n\\nelsewhere\\n' $(git rev-parse 'HEAD^{tree}' HEAD) | git hash-object -t commit -w --stdin > .git/refs/heads/other && mkdir -p .git/worktrees/linked && echo 'ref: refs/heads/other' > .git/worktrees/linked/HEAD && echo ../.. > .git/worktrees/linked/commondir && echo /elsewhere/.git > .git/worktrees/linked/gitdir && echo 2 | tee 'a*/x.txt' ab/x.txt ig/a ig/b u/private/s v/a > /dev/null)",
+      "command": "(git init -q -b main /repo/corner && cd /repo/corner && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && mkdir 'a*' ab u ig v u/private && echo 1 | tee 'a*/x.txt' ab/x.txt file > /dev/null && echo caret > 'file^!' && printf 'abc\\nabcdef\\nababa\\n' > perl.txt && printf 'foobar\\nabab-ab\\naéé\\ncafé_1 ٣3\\na-  b\\n' > words.txt && echo ig/ > .gitignore && echo 'M <m@example.com> <a@example.com>' > .mailmap && git add . && git commit -qm one && echo 2 >> file && git commit -qam two && printf 'tree %s\\nparent %s\\nauthor A <a@example.com> 4102444800 +0000\\ncommitter A <a@example.com> 4102444800 +0000\\n\\nelsewhere\\n' $(git rev-parse 'HEAD^{tree}' HEAD) | git hash-object -t commit -w --stdin > .git/refs/heads/other && mkdir -p .git/worktrees/linked && echo 'ref: refs/heads/other' > .git/worktrees/linked/HEAD && echo ../.. > .git/worktrees/linked/commondir && echo /elsewhere/.git > .git/worktrees/linked/gitdir && mkdir .git/worktrees/linked/logs && printf '%s %s A <a@example.com> 4102444800 +0000\tcheckout: moved\n' 0000000000000000000000000000000000000000 $(cat .git/refs/heads/other) > .git/worktrees/linked/logs/HEAD && echo 2 | tee 'a*/x.txt' ab/x.txt ig/a ig/b u/private/s v/a > /dev/null)",
       "expect": {
         "exit": 0,
         "stdout": "",
@@ -47,10 +47,10 @@
     {
       "id": "git_corner_a_search_sees_what_is_left_of_a_line",
       "seq": 17700404,
-      "command": "(cd /repo/corner && set -f && export LC_ALL=C.UTF-8 && for line in 'grep -Pho -e foo -e \\bbar' 'grep -Pho \\b\\w' 'grep -Pho (?<=o)b|o'; do echo \"$line:\"; git $line -- words.txt; echo $?; done)",
+      "command": "(cd /repo/corner && set -f && export LC_ALL=C.UTF-8 && for line in 'grep -Pho -e foo -e \\bbar' 'grep -Pho \\b\\w' 'grep -Pho (?<=o)b|o' 'grep -Pho -e a -e (?<=.)b' 'grep -Pho -e a -e (?<!.)b' 'grep -Pho -e a -e ^b'; do echo \"$line:\"; git $line -- words.txt; echo $?; done)",
       "expect": {
         "exit": 0,
-        "stdout": "grep -Pho -e foo -e \\bbar:\nfoo\nbar\n0\ngrep -Pho \\b\\w:\nf\no\no\nb\na\nr\na\nb\na\nb\na\nb\na\né\né\nc\na\nf\né\n_\n1\n٣\n3\na\nb\n0\ngrep -Pho (?<=o)b|o:\no\no\n0\n",
+        "stdout": "grep -Pho -e foo -e \\bbar:\nfoo\nbar\n0\ngrep -Pho \\b\\w:\nf\no\no\nb\na\nr\na\nb\na\nb\na\nb\na\né\né\nc\na\nf\né\n_\n1\n٣\n3\na\nb\n0\ngrep -Pho (?<=o)b|o:\no\no\n0\ngrep -Pho -e a -e (?<=.)b:\nb\na\na\na\na\na\na\na\nb\n0\ngrep -Pho -e a -e (?<!.)b:\na\na\nb\na\nb\na\nb\na\na\na\n0\ngrep -Pho -e a -e ^b:\na\na\na\na\na\na\na\n0\n",
         "stderr": ""
       }
     },
@@ -77,10 +77,10 @@
     {
       "id": "git_corner_a_branch_only_a_worktree_is_on",
       "seq": 17700407,
-      "command": "(cd /repo/corner && for line in 'log --all --format=%s' 'log --exclude=refs/heads/other --all --format=%s' 'log --exclude=refs/heads/other --exclude=worktrees/linked/HEAD --all --format=%s'; do echo \"$line:\"; git $line; echo $?; done)",
+      "command": "(cd /repo/corner && for line in 'log --all --format=%s' 'log --exclude=refs/heads/other --all --format=%s' 'log --exclude=refs/heads/other --exclude=worktrees/linked/HEAD --all --format=%s' 'reflog --all -1 --format=%gd|%gD|%gs' 'reflog --all --since=4102444000 --format=%gd|%s'; do echo \"$line:\"; git $line; echo $?; done)",
       "expect": {
         "exit": 0,
-        "stdout": "log --all --format=%s:\nelsewhere\ntwo\none\n0\nlog --exclude=refs/heads/other --all --format=%s:\nelsewhere\ntwo\none\n0\nlog --exclude=refs/heads/other --exclude=worktrees/linked/HEAD --all --format=%s:\ntwo\none\n0\n",
+        "stdout": "log --all --format=%s:\nelsewhere\ntwo\none\n0\nlog --exclude=refs/heads/other --all --format=%s:\nelsewhere\ntwo\none\n0\nlog --exclude=refs/heads/other --exclude=worktrees/linked/HEAD --all --format=%s:\ntwo\none\n0\nreflog --all -1 --format=%gd|%gD|%gs:\nworktrees/linked/HEAD@{0}|worktrees/linked/HEAD@{0}|checkout: moved\n0\nreflog --all --since=4102444000 --format=%gd|%s:\nworktrees/linked/HEAD@{0}|elsewhere\n0\n",
         "stderr": ""
       }
     },
@@ -95,8 +95,38 @@
       }
     },
     {
-      "id": "git_corner_output_names_a_file_from_the_top",
+      "id": "git_corner_an_option_typed_without_its_value",
       "seq": 17700409,
+      "command": "(cd /repo/corner && for line in 'log --max-parents 1' 'log --max-parents HEAD' 'log --max-parents=0 --min-parents file' 'reflog --max-parents nosuch' 'rev-list --min-parents 1 HEAD'; do echo \"$line:\"; git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --max-parents 1:\n128\nlog --max-parents HEAD:\n128\nlog --max-parents=0 --min-parents file:\n128\nreflog --max-parents nosuch:\n128\nrev-list --min-parents 1 HEAD:\n128\n",
+        "stderr": "fatal: ambiguous argument '1': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: unrecognized argument: --max-parents\nfatal: unrecognized argument: --min-parents\nfatal: ambiguous argument 'nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: ambiguous argument '1': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+      }
+    },
+    {
+      "id": "git_corner_show_takes_the_options_of_log",
+      "seq": 17700410,
+      "command": "(cd /repo/corner && for line in 'show -s --format=%s --all' 'show -s --format=%s --branches=ma* HEAD:file' 'show -s --format=%s --skip=1 HEAD HEAD~1' 'show -s --format=%s -n 2 HEAD:file HEAD' 'show -s --format=%s --no-walk HEAD~1 HEAD' 'show -s --format=%s --grep=one HEAD HEAD~1' 'show --format=%s --name-only --max-parents=0 HEAD HEAD~1'; do echo \"$line:\"; git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "show -s --format=%s --all:\ntwo\nelsewhere\n0\nshow -s --format=%s --branches=ma* HEAD:file:\ntwo\n1\n2\n0\nshow -s --format=%s --skip=1 HEAD HEAD~1:\none\n0\nshow -s --format=%s -n 2 HEAD:file HEAD:\ntwo\none\n0\nshow -s --format=%s --no-walk HEAD~1 HEAD:\none\ntwo\n0\nshow -s --format=%s --grep=one HEAD HEAD~1:\none\n0\nshow --format=%s --name-only --max-parents=0 HEAD HEAD~1:\none\n\n.gitignore\n.mailmap\na*/x.txt\nab/x.txt\nfile\nfile^!\nperl.txt\nwords.txt\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_corner_a_link_is_followed_before_the_dots_after_it",
+      "seq": 17700411,
+      "command": "(cd /repo/corner/v && mkdir -p ../o/deep && ln -s ../o/deep link && git log -1 --format=%s --output=link/../saved && cat ../o/saved && git diff --no-index link/../saved ../file; echo $?; for line in 'log --format=%s link/../saved' 'log --format=%s link/../file' 'rev-parse link/../saved'; do echo \"$line:\"; git $line; echo $?; done; rm -r ../o link)",
+      "expect": {
+        "exit": 0,
+        "stdout": "two\ndiff --git a/link/../saved b/../file\nindex f719efd..1191247 100644\n--- a/link/../saved\n+++ b/../file\n@@ -1 +1,2 @@\n-two\n+1\n+2\n1\nlog --format=%s link/../saved:\n0\nlog --format=%s link/../file:\n128\nrev-parse link/../saved:\nlink/../saved\n0\n",
+        "stderr": "fatal: ambiguous argument 'link/../file': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+      }
+    },
+    {
+      "id": "git_corner_output_names_a_file_from_the_top",
+      "seq": 17700412,
       "command": "(cd /repo/corner/v && for file in nosuch/saved a/saved a/saved/deep ../nosuch/../saved; do git log --output=$file; echo $?; done; cat a; git log -1 --format=%s --output=../saved && cat ../saved && rm ../saved)",
       "expect": {
         "exit": 0,
@@ -106,7 +136,7 @@
     },
     {
       "id": "git_corner_cleanup",
-      "seq": 17700410,
+      "seq": 17700413,
       "command": "rm -r /repo/corner",
       "expect": {
         "exit": 0,

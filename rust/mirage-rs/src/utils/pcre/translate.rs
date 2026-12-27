@@ -110,6 +110,9 @@ pub(crate) struct Mode {
     pub(crate) whole_line: bool,
     /// The subject is one line, with no newline in it.
     pub(crate) one_line: bool,
+    /// The subject starts inside its line (PCRE2_NOTBOL): `^` holds nowhere
+    /// in it, while `\A` still does at its start.
+    pub(crate) inside: bool,
 }
 
 /// The fancy-regex source, whether the whole pattern folds case, and an
@@ -687,6 +690,11 @@ impl Translator {
                 self.atom(piece, (1, Some(1)), Item::Type, 1);
                 Ok(())
             }
+            '^' if self.mode.inside => {
+                self.pos += 1;
+                self.assertion_as(NEVER, Some(Hir::fail()));
+                Ok(())
+            }
             '^' => {
                 self.pos += 1;
                 let (text, look) = match (self.flags.m, self.mode.crlf) {
@@ -774,10 +782,15 @@ impl Translator {
 
     /// An assertion, and the look-around that says the same where one does.
     fn assertion(&mut self, text: impl Into<String>, look: Option<Look>) {
-        self.exact &= look.is_some();
-        let hir = look.map_or_else(Hir::empty, Hir::look);
+        self.assertion_as(text, look.map(Hir::look));
+    }
+
+    /// An assertion, and the expression that says the same where one does.
+    fn assertion_as(&mut self, text: impl Into<String>, hir: Option<Hir>) {
+        self.exact &= hir.is_some();
         self.size += 1;
-        self.out.push(Piece::assertion(text, hir));
+        self.out
+            .push(Piece::assertion(text, hir.unwrap_or_else(Hir::empty)));
         self.atom_start = None;
         self.repeatable = false;
     }

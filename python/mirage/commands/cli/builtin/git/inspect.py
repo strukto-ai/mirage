@@ -44,6 +44,7 @@ from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
     LogFlags,
     Walk,
+    bare_option,
     decorations,
     in_print_order,
     names_revisions,
@@ -59,7 +60,6 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.mailmap import load_mailmap
 from mirage.commands.cli.builtin.git.objects import abbrev_for
-from mirage.commands.cli.builtin.git.pathspec import absolute_operand
 from mirage.commands.cli.builtin.git.ref_fields import (
     shorten_ref,
 )
@@ -883,7 +883,7 @@ async def rev_list(
     repo, location = await opened(ctx, fl)
     flags = parse_flags(fl, ctx.env)
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
-    if not names_revisions(words):
+    if not names_revisions(words) or bare_option(fl) is not None:
         raise UsageError("", verb_usage(ctx))
     walking = replace(flags, pathspecs=patterns)
     if re.search(r"%[ac][NE]", flags.pretty.template or ""):
@@ -1380,8 +1380,7 @@ async def _rev_parse_operand(
 
 async def _exists_from(out: _RevParseOutput, word: str) -> bool:
     return await exists(
-        out.vfs,
-        PathSpec.from_str_path(absolute_operand(out.place.start, word)),
+        out.vfs, PathSpec.from_str_path(word, cwd=out.place.start)
     )
 
 

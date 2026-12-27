@@ -272,29 +272,59 @@ def parse_flags(
     )
 
 
-async def _matches(line: str, flags: GrepFlags) -> list[Span]:
-    """Where the patterns match a line: each fragment under -o, and otherwise
-    the leftmost match alone.
+async def _within[T](search: Awaitable[T]) -> T:
+    """Run a search of the shared matcher.
 
     Args:
-        line (str): the line as a byte view.
-        flags (GrepFlags): compiled matching and presentation options.
+        search (Awaitable[T]): the search.
 
     Raises:
         PatternLimitError: a -P search gave up at PCRE2's match limit.
     """
+    try:
+        return await search
+    except SearchLimit as exc:
+        raise PatternLimitError from exc
+
+
+async def _selects(line: str, flags: GrepFlags) -> bool:
+    """Whether a line matches. git asks every pattern for its first match and
+    looks no further, and under -v stops at a pattern that matches (measured
+    on 2.50.1 without color, which it searches the rest of a line for).
+
+    Args:
+        line (str): the line as a byte view.
+        flags (GrepFlags): compiled matching and presentation options.
+    """
+    if flags.fragments and flags.invert:
+        return await _within(flags.fragments.matches(line))
     if flags.fragments:
-        try:
-            return await flags.fragments.extents(line)
-        except SearchLimit as exc:
-            raise PatternLimitError from exc
+        return await _within(flags.fragments.first(line)) is not None
+    for pattern in flags.patterns:
+        if await pattern.matches(line):
+            return True
+    return False
+
+
+async def _matches(line: str, flags: GrepFlags) -> list[Span]:
+    """Where the patterns match a line whose places -o or --column prints:
+    each fragment under -o, and otherwise the leftmost match alone.
+
+    Args:
+        line (str): the line as a byte view.
+        flags (GrepFlags): compiled matching and presentation options.
+    """
+    if flags.fragments and flags.only:
+        return await _within(flags.fragments.extents(line))
     best: Span | None = None
+    if flags.fragments:
+        best = await _within(flags.fragments.first(line))
     for pattern in flags.patterns:
         hit = await pattern.search(line)
         span = hit[0] if hit else None
         if span and (best is None or span[0] < best[0]):
             best = span
-            if not flags.column or best[0] == 0:
+            if best[0] == 0:
                 break
     return [best] if best else []
 
@@ -336,10 +366,8 @@ async def searched(
     budget = YieldBudget()
     count = number = last = after = offset = 0
     previous = pending = 0
-    single = (
-        flags.patterns[0]
-        if len(flags.patterns) == 1 and not (flags.only or flags.column)
-        else None
+    placed = (flags.only or flags.column) and not (
+        binary or flags.quiet or flags.listing or flags.count
     )
     needle = (
         flags.needles[0]
@@ -358,11 +386,9 @@ async def searched(
         await budget.run()
         line = byte_view(raw, flags.utf8)
         candidate = needle is None or needle in raw
-        spans = (
-            await _matches(line, flags) if candidate and not single else None
-        )
-        hit = candidate and (
-            await single.search(line) is not None if single else bool(spans)
+        spans = await _matches(line, flags) if candidate and placed else []
+        hit = bool(spans) or (
+            candidate and not placed and await _selects(line, flags)
         )
         selected = count != flags.limit and hit != flags.invert
         if not selected and number > after:
@@ -409,7 +435,7 @@ async def searched(
             column = 1 + len(from_byte_view(line[:start], flags.utf8))
         if flags.only:
             end = 0
-            for start, stop in spans or ():
+            for start, stop in spans:
                 if start == stop:
                     continue
                 fragment = from_byte_view(line[start:stop], flags.utf8)

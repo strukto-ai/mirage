@@ -417,6 +417,8 @@ async def test_a_tag_or_a_ref_naming_a_hidden_blob_names_nothing(
     for line in (
         "git cat-file blob atag",
         "git show atag",
+        "git show -s --tags",
+        "git show -s --all",
         "git for-each-ref --format='%(raw)' refs/tags/raw",
         "git for-each-ref --format='%(*raw)' refs/tags/atag",
     ):

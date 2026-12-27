@@ -23,18 +23,31 @@ import { concat } from '../../../../utils/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
+import {
+  AmbiguousArgumentError,
+  GitError,
+  UnrecognizedArgumentError,
+  UsageError,
+} from './errors.ts'
 import type { Decorations } from './format.ts'
 import {
+  bareOption,
   decorations,
   displayed,
+  DO_WALK,
+  inPrintOrder,
+  listedTips,
+  type LogFlags,
+  namesRevisions,
+  NO_WALK,
+  NOT_OPTION,
   parseFlags,
-  select,
   unwarned,
   UNSORTED,
+  type Walk,
   walkEnds,
   walkOperands,
-  type LogFlags,
+  walked,
 } from './history.ts'
 import { logged } from './log.ts'
 import { compared } from './diff.ts'
@@ -54,7 +67,15 @@ import { namedFile, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
 import { Abbreviator, commitFacts, rawObject, type Repo, repoArgs, storedItems } from './repo.ts'
 import { opened } from './session.ts'
-import { parentRows, rangeEnds, resolveCommit, resolveObject, treeId } from './revparse.ts'
+import { EXCLUDE_OPTION } from './refs.ts'
+import {
+  NEGATION,
+  parentRows,
+  rangeEnds,
+  resolveCommit,
+  resolveObject,
+  treeId,
+} from './revparse.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
 import { decoded, located, placeNamed, shownItems } from './seen.ts'
 import {
@@ -104,21 +125,51 @@ async function tagBlock(repo: Repo, oid: string, flags: LogFlags): Promise<[stri
 }
 
 /**
- * Each object a line shows, under its name, HEAD when it names none. A tree it
+ * The revisions one word shows, less the ones it hides: the ends of a range, or
+ * what a parent shorthand stands for.
+ *
+ * @param repo repository to read
+ * @param word the revision as typed
+ */
+async function shownNames(repo: Repo, word: string): Promise<string[]> {
+  if (word.startsWith(NEGATION)) return []
+  const ends = rangeEnds(word)
+  if (ends !== null) return ends[2] ? [ends[0], ends[1]] : [ends[1]]
+  const parents = await parentRows(repo, word)
+  if (parents === null) return [word]
+  return parents.filter(([, , hidden]) => !hidden).map(([name]) => name)
+}
+
+/**
+ * Each object a line shows, under its name, HEAD when it names none. What a ref an
+ * option lists points at is left out where the session cannot see it. A tree it
  * lists is read here, so an entry git refuses refuses the line before anything
  * prints; a tag's tree the session cannot see is left to `render` to skip.
  * Mirrors Python's `_named_objects`.
  *
  * @param repo repository to read
- * @param words the revisions as typed, none of which hides anything
+ * @param words the words, as `walkOperands` gives them
  */
 async function namedObjects(repo: Repo, words: readonly string[]): Promise<[string, GitObject][]> {
   const objects: [string, GitObject][] = []
-  for (const word of words.length ? words : [HEAD]) {
-    const parents = await parentRows(repo, word)
-    // An `A...B` with no merge base is both its ends.
-    const names = rangeEnds(word)?.slice(0, 2) ?? parents?.map(([name]) => name) ?? [word]
-    for (const name of names as string[]) objects.push([name, await resolveObject(repo, name)])
+  let excludes: string[] = []
+  let negated = false
+  for (const word of namesRevisions(words) ? words : [HEAD]) {
+    const option = word.split('=', 1)[0] ?? ''
+    if (word === NOT_OPTION) negated = !negated
+    else if (option === EXCLUDE_OPTION) excludes.push(word.slice(option.length + 1))
+    else if (negated || option === NO_WALK || option === DO_WALK) continue
+    else if (word.startsWith('--')) {
+      for (const [name, , oid] of await listedTips(repo, word, excludes)) {
+        const { type } = await rawObject(repo, oid)
+        const obj = await located(repo, { oid, type })
+        if (obj !== null) objects.push([name, obj])
+      }
+      excludes = []
+    } else {
+      for (const name of await shownNames(repo, word))
+        objects.push([name, await resolveObject(repo, name)])
+    }
   }
   for (const [, obj] of objects) {
     let target = obj
@@ -140,6 +191,7 @@ async function render(
   diff: DiffFlags,
   sides: ReadonlyMap<string, readonly Side[]>,
   decor: Decorations | null,
+  walk: Walk,
 ): Promise<Uint8Array> {
   const terminated = TERMINATED_KINDS.includes(parsed.pretty.kind)
   const parts: Uint8Array[] = []
@@ -171,21 +223,28 @@ async function render(
       shownOne = true
       continue
     }
-    const against = sides.get(target.oid)
-    if (against === undefined || shownCommits.has(target.oid)) continue
-    shownCommits.add(target.oid)
-    const entry = await commitEntry(
-      repo,
-      ids,
-      await commitFacts(repo, target.oid),
-      parsed,
-      diff,
-      against,
-      decor,
-      diff.summary && !diff.noPatch && parsed.pretty.kind !== 'oneline',
-    )
-    parts.push(encodeText(`${shownOne && !terminated ? diff.terminator : ''}${entry}`))
-    shownOne = true
+    const named = await commitFacts(repo, target.oid)
+    // Its `--boundary` commits follow it.
+    const edge = walk.boundary.filter((at) => named.parents.includes(at.oid))
+    for (const commit of [named, ...edge]) {
+      const against = sides.get(commit.oid)
+      if (against === undefined || shownCommits.has(commit.oid)) continue
+      shownCommits.add(commit.oid)
+      const entry = await commitEntry(
+        repo,
+        ids,
+        commit,
+        parsed,
+        diff,
+        against,
+        decor,
+        diff.summary && !diff.noPatch && parsed.pretty.kind !== 'oneline',
+        null,
+        walk.marks.get(commit.oid),
+      )
+      parts.push(encodeText(`${shownOne && !terminated ? diff.terminator : ''}${entry}`))
+      shownOne = true
+    }
   }
   return concat(parts)
 }
@@ -201,10 +260,10 @@ async function render(
  * (oneline, tformat); a blob takes none and counts for none. Pinned against git
  * 2.50.1.
  *
- * The operands are read as `log` reads its own: paths limit the diff and leave
- * out a commit that changes none of them, and a range, or anything else that
- * hides a commit, makes the whole line a walk that prints as `log` would, trees,
- * blobs and tags left out (git 2.50.1).
+ * The line is read as `log` reads its own: paths limit the diff and leave out a
+ * commit that changes none of them, as a filter leaves out one it does not match,
+ * and a range, a count or `--do-walk` makes the whole line a walk that prints as
+ * `log` would, trees, blobs and tags left out (git 2.50.1).
  */
 export async function show(
   _client: ConfigClient,
@@ -218,16 +277,19 @@ export async function show(
   const repo = await opened(ctx, fl)
   const base = await readDiffFlags(repo, fl, true, 'dense-combined')
   const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
+  const bare = bareOption(fl)
+  if (bare !== null) throw new UnrecognizedArgumentError(bare)
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
-  const diff = { ...base, pathspecs }
+  const diff = { ...base, pathspecs, pickaxe: parsed.pickaxe }
   const ends = await walkEnds(repo, words, UNSORTED)
   if (ends.noWalk === null) return logged(repo, ends, parsed, diff)
   const objects = await unwarned(repo, () => namedObjects(repo, words))
   const decor = await decorations(repo, parsed.decorate)
-  const [rows, spans] = await commitDeltas(repo, await select(repo, ends, parsed, diff), diff)
+  const walk = await walked(repo, { ...ends, noWalk: UNSORTED }, parsed, diff)
+  const [rows, spans] = await commitDeltas(repo, inPrintOrder(walk, parsed), diff)
   const draw = (shown: Delta[]): Promise<ByteSource> =>
-    render(repo, objects, parsed, diff, commitShown(shown, spans), decor)
+    render(repo, objects, parsed, diff, commitShown(shown, spans), decor, walk)
   return [null, new IOResult({ rows: { items: rows, render: draw } })]
 }
 

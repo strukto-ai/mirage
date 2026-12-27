@@ -28,9 +28,9 @@ import {
   leftOut,
   leftWhole,
   mayHold,
+  maySkip,
   namedWhole,
   pathspecSelects,
-  rootOf,
   stemOf,
   under,
 } from './pathspec.ts'
@@ -72,6 +72,47 @@ function trackedDirectories(tracked: ReadonlySet<string>): Set<string> {
   return directories
 }
 
+/**
+ * The files one walk has come to on each mount, held to the mount's `walkLimit`.
+ *
+ * @param vfs the session's files
+ * @param place what holds the files, for the refusal
+ */
+export class FileCount {
+  private readonly mounts: MountView | undefined
+  private readonly counted = new Map<string, number>()
+
+  constructor(
+    vfs: Files,
+    private readonly place = 'the work tree',
+  ) {
+    this.mounts = mountView(vfs, true)
+  }
+
+  /**
+   * How many more files the walk may come to on the mount serving a path, null for
+   * any number.
+   */
+  left(path: PathSpec): number | null {
+    const limit = this.mounts?.walkLimit?.(path.virtual) ?? -1
+    const spent = this.counted.get(this.mounts?.rootOf(path.virtual) ?? '/') ?? 0
+    return limit < 0 ? null : Math.max(limit - spent, 0)
+  }
+
+  /**
+   * Count one file against the mount serving it.
+   *
+   * @throws WorkTreeLimitError the mount's `walkLimit` is spent
+   */
+  add(path: PathSpec): void {
+    if (this.mounts?.walkLimit === undefined) return
+    if (this.left(path) === 0)
+      throw new WorkTreeLimitError(this.mounts.walkLimit(path.virtual), this.place)
+    const root = this.mounts.rootOf(path.virtual)
+    this.counted.set(root, (this.counted.get(root) ?? 0) + 1)
+  }
+}
+
 /** One walk of the working tree, carrying what the walk needs. */
 class Scanner {
   readonly found: WorkTree = {
@@ -82,13 +123,11 @@ class Scanner {
     repos: [],
   }
   private readonly directories: Set<string>
-  private readonly mounts: MountView | undefined
-  private readonly counted = new Map<string, number>()
+  private readonly files: FileCount
   private readonly readTree: ReadTree
   private readonly treeReaddir: WalkCall<string[]>
   private readonly treeLstat: WalkCall<FileStat>
   private readonly named: ReadonlySet<string>
-  private readonly holes: readonly string[]
 
   constructor(
     private readonly vfs: Files,
@@ -107,8 +146,7 @@ class Scanner {
     this.named = new Set(
       patterns.filter((item) => item.exclude !== true).map((item) => stemOf(item.path)),
     )
-    this.holes = patterns.filter((item) => item.exclude === true).map(rootOf)
-    this.mounts = mountView(vfs, true)
+    this.files = new FileCount(vfs)
     const links = linkView(vfs)
     this.readTree = dispatchedReadTree(
       vfs.dispatch,
@@ -131,14 +169,7 @@ class Scanner {
    * spells costs nothing, as a file handed to grep does.
    */
   private count(relative: string): void {
-    if (this.named.has(relative)) return
-    if (this.mounts?.walkLimit === undefined) return
-    const virtual = this.absolute(relative).virtual
-    const limit = this.mounts.walkLimit(virtual)
-    const root = this.mounts.rootOf(virtual)
-    const seen = this.counted.get(root) ?? 0
-    if (limit >= 0 && seen >= limit) throw new WorkTreeLimitError(limit)
-    this.counted.set(root, seen + 1)
+    if (!this.named.has(relative)) this.files.add(this.absolute(relative))
   }
 
   /** The virtual path a repository-relative path names. */
@@ -157,23 +188,19 @@ class Scanner {
     bound?: number,
   ): Promise<Map<string, FileStat> | null> {
     if (level) return this.readTree(path, undefined, true)
-    const limit = this.mounts?.walkLimit?.(path.virtual) ?? -1
-    if (limit < 0) return this.readTree(path, bound)
-    const spent = this.counted.get(this.mounts?.rootOf(path.virtual) ?? '/') ?? 0
-    const left = Math.max(limit - spent, 0) + 1
-    return this.readTree(path, bound === undefined ? left : Math.min(left, bound))
+    const left = this.files.left(path)
+    if (left === null) return this.readTree(path, bound)
+    return this.readTree(path, bound === undefined ? left + 1 : Math.min(left + 1, bound))
   }
 
   /**
    * Whether the walk reads a directory's whole subtree, which a mount's
    * `readTree` may then answer in one call: any below the work tree's root,
    * whose own subtree holds the git directory the walk skips, that a pathspec
-   * names and that holds nothing an exclusion spells.
+   * names and below which no exclusion leaves out a folder.
    */
   private whole(relative: string): boolean {
-    return (
-      relative !== '' && this.takes(relative) && !this.holes.some((hole) => under(hole, relative))
-    )
+    return relative !== '' && this.takes(relative) && !maySkip(relative, this.patterns)
   }
 
   /**

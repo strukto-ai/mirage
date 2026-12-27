@@ -377,6 +377,8 @@ describe('what a session is shown of history', () => {
     for (const line of [
       'git cat-file blob atag',
       'git show atag',
+      'git show -s --tags',
+      'git show -s --all',
       "git for-each-ref --format='%(raw)' refs/tags/raw",
       "git for-each-ref --format='%(*raw)' refs/tags/atag",
     ]) {

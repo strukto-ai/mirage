@@ -97,7 +97,7 @@ export function opensMagic(text: string): boolean {
 export function namedFile(location: RepoLocation, start: string, word: string): PathSpec {
   const magic = word.startsWith(MAGIC) ? LETTERS[word.charAt(1)] : undefined
   if (magic === TOP) return location.worktree.join(word.slice(2))
-  return PathSpec.fromStrPath(absoluteOperand(start, magic === EXCLUDE ? word.slice(2) : word))
+  return PathSpec.fromStrPath(magic === EXCLUDE ? word.slice(2) : word, undefined, start)
 }
 
 /**
@@ -405,7 +405,7 @@ export function patternRoots(patterns: readonly PathPattern[]): string[] | null 
  * The path a pathspec spells, or the directory above its first wildcard; empty
  * for the whole tree.
  */
-export function rootOf(pattern: PathPattern): string {
+function rootOf(pattern: PathPattern): string {
   let stem = stemOf(pattern.path)
   if (pattern.icase === true) stem = stemOf(stem.slice(0, pattern.exact ?? 0))
   const fixed = pattern.literal === true ? stem.length : literalLength(stem, pattern.exact ?? 0)
@@ -429,6 +429,19 @@ export function mayHold(path: string, patterns: readonly PathPattern[]): boolean
 /** Whether an exclusion leaves out all a directory may hold, which a walk then never reads. */
 export function leftWhole(directory: string, patterns: readonly PathPattern[]): boolean {
   return patterns.some((item) => item.exclude === true && holds(directory, item))
+}
+
+/**
+ * Whether an exclusion may leave out a folder below a directory whole, so that a
+ * walk lists it a folder at a time. One that ends in a wildcard other than `*`, as
+ * `*.md` does, is taken to name files.
+ */
+export function maySkip(directory: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => {
+    if (item.exclude !== true || !reaches(directory, item)) return false
+    const last = stemOf(item.path).split(SLASH).pop() ?? ''
+    return item.literal === true || last.endsWith('*') || !WILDCARD.test(last)
+  })
 }
 
 /** Whether a pathspec names a path, or may name something below it. */

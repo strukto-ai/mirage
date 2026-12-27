@@ -182,6 +182,7 @@ async function selectedRows(
   rows: readonly StatusRow[],
   showIgnored: boolean,
   patterns: readonly PathPattern[],
+  ignored: string,
 ): Promise<StatusRow[]> {
   // An ignored directory is listed for a file in it that a pathspec names.
   const kept = rows.filter(
@@ -193,7 +194,15 @@ async function selectedRows(
   const names = rows.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   let files: string[] = []
   if (opensDirectories(names, patterns)) {
-    const [every] = await collect(repo, vfs, UNTRACKED_ALL, showIgnored, patterns)
+    const [every] = await collect(
+      repo,
+      vfs,
+      UNTRACKED_ALL,
+      showIgnored,
+      patterns,
+      undefined,
+      ignored,
+    )
     files = every.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   }
   return [
@@ -235,6 +244,10 @@ export async function status(
   const showStash = await chosen(repo, fl, 'show_stash', 'no_show_stash', 'showStash', false)
   const aheadBehind = await chosen(repo, fl, 'ahead_behind', 'no_ahead_behind', 'aheadBehind', true)
   const threshold = await renameThreshold(repo, fl)
+  const ignored = ignoredSubmodules(
+    fl,
+    parsed.untracked === UNTRACKED_NO ? IGNORE_UNTRACKED : IGNORE_NONE,
+  )
   const [collected, state, noCommits] = await collect(
     repo,
     vfs,
@@ -242,10 +255,10 @@ export async function status(
     parsed.ignored,
     patterns,
     new Map(),
-    ignoredSubmodules(fl, parsed.untracked === UNTRACKED_NO ? IGNORE_UNTRACKED : IGNORE_NONE),
+    ignored,
   )
   const rows = patterns.length
-    ? await selectedRows(repo, vfs, collected, parsed.ignored, patterns)
+    ? await selectedRows(repo, vfs, collected, parsed.ignored, patterns, ignored)
     : collected
   const fully = await configBool(repo, 'core.quotepath', true)
   const prefix = parsed.porcelain ? '' : await relativePrefix(repo, start)

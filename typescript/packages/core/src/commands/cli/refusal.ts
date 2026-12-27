@@ -27,7 +27,6 @@ import {
   CLAP_EXIT,
   CLICK_EXIT,
   GIT_LONG_OPTIONS,
-  GIT_JOINED_VALUES,
   GIT_WALK_VALUES,
   GIT_WALKERS,
   GIT_SYNOPSES,
@@ -36,7 +35,6 @@ import {
   HELP_EXIT,
   POPPLER_EXIT,
   USAGE_EXIT,
-  SHORTLOG_JOINED_VALUES,
 } from './constants.ts'
 import {
   popplerHelp,
@@ -333,18 +331,6 @@ export function gitOptionRefusal(word: string, path: string, spec: CommandSpec):
     return ['', `error: ${noun} \`${last.replace(/^-+/, '')}' requires a value\n`]
   }
   return ['', `error: unknown ${noun} \`${word.replace(/^-+/, '')}'\n${usage}`]
-}
-
-/**
- * A walk's answer to an option it does not have: one line for `log` and its kin, the
- * usage block alone for `rev-list`, and both for `shortlog`, which keeps the dashes
- * (git 2.50.1). The stderr and the exit code.
- */
-function gitWalkRefusal(word: string, path: string, spec: CommandSpec): [Uint8Array, number] {
-  if (path !== 'rev-list' && path !== 'shortlog')
-    return [encodeText(`fatal: unrecognized argument: ${word}\n`), 128]
-  const line = path === 'shortlog' ? `error: unknown option \`${word}'\n` : ''
-  return [encodeText(line + gitUsage(path, spec)), USAGE_EXIT]
 }
 
 /**
@@ -1031,11 +1017,8 @@ export function leafRefusal(
   }
   const needy = parsed.needsValueOptions[0]
   if (kind === 'needs_value' && needy !== undefined) {
-    if (needy === 'n' && ['log', 'reflog', 'rev-list'].includes(path))
+    if (needy === 'n' && ['log', 'reflog', 'rev-list', 'show'].includes(path))
       return [encodeText('error: -n requires an argument\n'), 128, null]
-    const joined = path === 'shortlog' ? SHORTLOG_JOINED_VALUES : GIT_JOINED_VALUES
-    if (joined.has(needy) && GIT_WALKERS.includes(path))
-      return [...gitWalkRefusal(needy, path, spec), null]
     if (GIT_WALK_VALUES.has(needy) && GIT_WALKERS.includes(path))
       return [encodeText(`fatal: Option '${needy}' requires a value\n`), 128, null]
     const named = needy.startsWith(LONG_PREFIX)

@@ -18,7 +18,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 
-import { MountMode } from '../../../../types.ts'
+import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
+import { Limit, MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { tells } from '../../../../../tests/fixtures/git_lines.ts'
@@ -38,6 +39,7 @@ seq 1 30 > a/old && seq 1 30 > b/new && echo f > a/x && echo g > b/x &&
 echo 1 > a/k/f && echo 1 > b/k && printf 'x \n' > b/ws &&
 printf 'x\n' > a/ws && echo q > 'a/q"t' && ln -s old a/l && ln -s new b/l &&
 printf '\0\1' > a/bin && printf '\0\2' > b/bin && echo t > t && ln -s a la &&
+ln -s a/k lk &&
 echo o > ../out/f && printf 'o \n' > ../out/g
 `
 const LINES = [
@@ -59,6 +61,10 @@ const LINES = [
   ['r', 'diff --no-index --exit-code a/x a/x'],
   ['r', 'diff --no-index -R /dev/null t'],
   ['r', 'diff --no-index a nosuch'],
+  ['r', 'diff --no-index lk/../x b/x'],
+  ['r/b', 'diff --no-index x ../lk/../x'],
+  ['r', 'diff --no-index --name-status lk/.. b'],
+  ['r', 'diff --no-index lk/../t b/x'],
   ['r/a', 'diff --no-index --relative ./x ../b/x'],
   ['r/a', 'diff ../../out/f x'],
   ['r/a', 'diff --name-only -- ../../out/f ../../out/g'],
@@ -89,6 +95,27 @@ it('compares two paths as git compares them', async () => {
     await ws.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it.each<[string, number, boolean]>([
+  ['a b', 3, true],
+  ['a b', 4, false],
+  ['a/x b/x', 0, false],
+])('compares %s under a walk_limit of %i, refused: %s', async (line, limit, refused) => {
+  const limits = { [ALL_COMMANDS]: new Limit({ walkLimit: limit }) }
+  const ws = new Workspace(
+    { '/w': [new RAMVFS(), MountMode.WRITE, limits] },
+    { mode: MountMode.WRITE },
+  )
+  ws.registerCli('git', GIT)
+  await ws.shell(
+    'cd /w && mkdir -p a/k b/k && for f in a/x a/k/f; do echo 1 > $f; done && ' +
+      'for f in b/x b/k/f; do echo 2 > $f; done',
+  )
+  const got = await ws.shell(`cd /w && git diff --no-index --quiet ${line}`)
+  const told = `fatal: more than ${String(limit)} files in the folders (walk_limit)\n`
+  expect([got.exitCode, got.stderrText]).toEqual(refused ? [128, told] : [1, ''])
+  await ws.close()
 })
 
 it('names a path that is not there as it is typed', async () => {

@@ -384,9 +384,10 @@ async def load_refs(
 
 async def other_heads(
     vfs: Files, location: RepoLocation, table: RefsContainer
-) -> list[tuple[str, bytes]]:
-    """The commits a repository's other checkouts are at, each with git's
-    name for that HEAD; none for one on a branch with no commit yet.
+) -> list[tuple[str, PathSpec, bytes]]:
+    """The HEADs of a repository's other checkouts: git's name for each, its
+    git directory and the commit it is at; none for one on a branch with no
+    commit yet.
 
     The main checkout's is first, then the linked worktrees' by name,
     which git takes in the order the file system lists them (2.50.1).
@@ -400,7 +401,7 @@ async def other_heads(
     root = location.commondir.join(WORKTREES)
     for name in sorted(entry_name(e) for e in await read_names(vfs, root)):
         linked = root.join(name)
-        if await read_optional(vfs, linked.join(GITDIR_FILE)) is not None:
+        if await read_optional(vfs, linked.join(GITDIR_FILE)):
             checkouts.append((f"{WORKTREES}/{name}", linked))
     heads = []
     for name, gitdir in checkouts:
@@ -411,7 +412,7 @@ async def other_heads(
             branch = value.removeprefix(SYMREF_PREFIX).strip()
             value = await raw_ref(vfs, gitdir, table, branch)
         if value is not None and HEX_ID.fullmatch(value):
-            heads.append((f"{name}/{HEAD_FILE}", value.encode()))
+            heads.append((f"{name}/{HEAD_FILE}", gitdir, value.encode()))
     return heads
 
 

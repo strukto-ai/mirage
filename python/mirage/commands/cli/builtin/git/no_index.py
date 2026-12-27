@@ -39,8 +39,8 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.objects import VfsObjectStore
 from mirage.commands.cli.builtin.git.patch import DEV_NULL
-from mirage.commands.cli.builtin.git.pathspec import absolute_operand
 from mirage.commands.cli.builtin.git.tree import TreeEntry
+from mirage.commands.cli.builtin.git.worktree import FileCount
 from mirage.errors.fs import fs_strerror
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, FileType, PathSpec
@@ -53,7 +53,7 @@ End = tuple[str, FileStat]
 
 
 def _place(start: str, word: str) -> PathSpec:
-    return PathSpec.from_str_path(absolute_operand(start, word))
+    return PathSpec.from_str_path(word, cwd=start)
 
 
 async def _standing(vfs: Files, start: str, word: str) -> End:
@@ -125,16 +125,25 @@ async def _operands(
 
 
 async def _pairs(
-    vfs: Files, start: str, old: End | None, new: End | None
+    vfs: Files,
+    start: str,
+    count: FileCount,
+    old: End | None,
+    new: End | None,
 ) -> list[tuple[End | None, End | None]]:
     """Every file at two ends beside the one of its name at the other, in
-    the order of the names, folder by folder.
+    the order of the names, folder by folder, each one in a folder
+    counted.
 
     Args:
         vfs (Files): the session's files.
         start (str): absolute virtual path git is running in.
+        count (FileCount): the files the folders have held so far.
         old (End | None): the old end, None for nothing.
         new (End | None): the new end, None for nothing.
+
+    Raises:
+        WorkTreeLimitError: a mount's ``walk_limit`` is spent.
     """
     left, right = _folder_of(old), _folder_of(new)
     files = (None if left else old), (None if right else new)
@@ -154,7 +163,10 @@ async def _pairs(
             else None
             for folder, names in zip((left, right), listed, strict=True)
         ]
-        found += await _pairs(vfs, start, ends[0], ends[1])
+        for end in ends:
+            if end is not None and _folder_of(end) is None:
+                count.add(_place(start, end[0]))
+        found += await _pairs(vfs, start, count, ends[0], ends[1])
     return found
 
 
@@ -252,10 +264,12 @@ async def path_changes(
 
     Raises:
         InaccessiblePathError: nothing stands at one of the paths.
+        WorkTreeLimitError: a mount's ``walk_limit`` is spent.
     """
     rows: list[Change] = []
     ends = await _operands(vfs, start, words)
-    for before, after in await _pairs(vfs, start, *ends):
+    count = FileCount(vfs, "the folders")
+    for before, after in await _pairs(vfs, start, count, *ends):
         old = await _entry_of(vfs, start, repo, before)
         new = await _entry_of(vfs, start, repo, after)
         if old == new:
