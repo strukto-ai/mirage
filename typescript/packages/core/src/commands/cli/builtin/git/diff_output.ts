@@ -460,11 +460,18 @@ export function shownPath(path: string, relative = ''): string {
 
 /**
  * The sides whose ids a raw row prints. A file read where it stands has none git
- * knows of.
+ * knows of, unless looking for renames `hashed` it.
  */
-function rawSides(row: Change, flags: DiffFlags): readonly [TreeEntry | null, TreeEntry | null] {
+function rawSides(
+  row: Change,
+  flags: DiffFlags,
+  hashed: boolean,
+): readonly [TreeEntry | null, TreeEntry | null] {
   if (row.names !== undefined && row.status !== 'R') return [null, null]
-  const known = flags.workTree !== true || flags.sameAsIndex?.has(row.path) === true
+  const known =
+    flags.workTree !== true ||
+    flags.sameAsIndex?.has(row.path) === true ||
+    (hashed && ['A', 'D', 'R'].includes(row.status))
   const old = known || flags.reversedSides !== true ? row.old : null
   const fresh = known || flags.reversedSides === true ? row.new : null
   return [old, row.status === UNMERGED ? null : fresh]
@@ -528,6 +535,9 @@ export async function renderChanges(
   input: Change[],
   flags: DiffFlags,
 ): Promise<string> {
+  const letters = new Set(input.map((row) => row.status))
+  const hashed =
+    flags.renames !== null && (letters.has('R') || (letters.has('A') && letters.has('D')))
   const rows = filtered(withUnmerged(input, flags), flags)
   if (flags.noPatch) return ''
   const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
@@ -562,7 +572,7 @@ export async function renderChanges(
       continue
     }
     if (flags.raw) {
-      const [old, fresh] = rawSides(row, flags)
+      const [old, fresh] = rawSides(row, flags, hashed)
       output.push(
         `:${mode(row.old)} ${mode(row.new)} ${shortOid(old, width, ids.cut)} ${shortOid(fresh, width, ids.cut)} ${status}${field}${paths}`,
       )

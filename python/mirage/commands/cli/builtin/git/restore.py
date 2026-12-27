@@ -34,7 +34,11 @@ from mirage.commands.cli.builtin.git.errors import (
     UnreadableTreeError,
     UnresolvableSourceError,
 )
-from mirage.commands.cli.builtin.git.index_file import read_index, write_index
+from mirage.commands.cli.builtin.git.index_file import (
+    intent_to_add,
+    read_index,
+    write_index,
+)
 from mirage.commands.cli.builtin.git.io import (
     LeadingDirs,
     blocking_ancestor,
@@ -88,7 +92,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.errors.types import InvalidNameError
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -369,6 +373,13 @@ async def restore_paths(
         | decoded(visible_entries(location, tree))
         | decoded(visible_entries(location, state.conflicts))
     )
+    # A skip-worktree entry is matched only by a source that has other
+    # content for it (git 2.50.1).
+    names -= {
+        decode_text(path)
+        for path, entry in state.entries.items()
+        if entry.skip_worktree and tree.get(path, held[path]) == held[path]
+    }
     # git drops the paths it rejects before matching the operands.
     patterns = pathspec_patterns(location, start, operands)
     selected: set[str] = set()
@@ -445,8 +456,13 @@ async def restore_paths(
         await refuse_ruled(vfs, location, replacing, dropped)
     if staged:
         for name in present:
-            mode, sha = tree[encode_text(name)]
-            state.entries[encode_text(name)] = restored(ObjectID(sha), mode)
+            key = encode_text(name)
+            mode, sha = tree[key]
+            # An entry that says so already keeps its marks.
+            if held.get(key) != (mode, sha) or intent_to_add(
+                state.entries[key]
+            ):
+                state.entries[key] = restored(ObjectID(sha), mode)
         for name in absent:
             state.entries.pop(encode_text(name), None)
         # A restored path is no longer unmerged, and saying so is

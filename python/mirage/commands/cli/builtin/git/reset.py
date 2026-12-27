@@ -14,7 +14,7 @@
 
 import asyncio
 
-from dulwich.index import IndexEntry
+from dulwich.index import EXTENDED_FLAG_SKIP_WORKTREE, IndexEntry
 from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
@@ -137,7 +137,9 @@ def _recorded(repo: BaseRepo, source: str | None) -> Tree:
     return tree_entries(repo, resolve_tree(repo, source))
 
 
-def restored(sha: ObjectID, mode: int) -> IndexEntry:
+def restored(
+    sha: ObjectID, mode: int, held: IndexEntry | None = None
+) -> IndexEntry:
     """An index entry putting a path back to what HEAD records.
 
     The stat fields are zeroed for the same reason staging zeroes them:
@@ -148,7 +150,10 @@ def restored(sha: ObjectID, mode: int) -> IndexEntry:
     Args:
         sha (bytes): the blob id HEAD holds for the path.
         mode (int): the mode HEAD holds for it.
+        held (IndexEntry | None): the entry it takes the place of, which
+            passes on a skip-worktree mark and no other (git 2.50.1).
     """
+    marks = 0 if held is None else held.extended_flags
     return IndexEntry(
         ctime=0,
         mtime=0,
@@ -159,6 +164,7 @@ def restored(sha: ObjectID, mode: int) -> IndexEntry:
         gid=0,
         size=0,
         sha=sha,
+        extended_flags=marks & EXTENDED_FLAG_SKIP_WORKTREE,
     )
 
 
@@ -178,6 +184,8 @@ async def reset(
     A pathspec limits the reset to those paths, which is how a single
     file is unstaged, and lets a revision before it say what they are
     put back to.
+
+    An entry that says so already is left as it is, marks and all.
 
     Args:
         client (BackendClient): git reaches no service.
@@ -212,14 +220,14 @@ async def reset(
         if recorded is None:
             state.entries.pop(key, None)
             continue
-        # git checks only an entry the reset changes.
-        changes = held is None or (held.mode, held.sha) != recorded
-        if changes and not valid_path(name, recorded[0]):
+        if held is not None and (held.mode, held.sha) == recorded:
+            continue
+        if not valid_path(name, recorded[0]):
             raise InvalidPathError(
                 [name],
                 (GitError(f"make_cache_entry failed for path '{name}'"),),
             )
-        state.entries[key] = restored(ObjectID(recorded[1]), recorded[0])
+        state.entries[key] = restored(ObjectID(recorded[1]), recorded[0], held)
     # The tree is walked before the index is written, so a work tree past
     # its walk_limit leaves the index as it was.
     found = await scan(

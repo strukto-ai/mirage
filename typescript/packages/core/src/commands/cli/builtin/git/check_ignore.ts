@@ -19,7 +19,6 @@ import type { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { stagedEntries } from './changes.ts'
 import { EmptyPathspecError, GitError, UsageError } from './errors.ts'
 import {
   GITIGNORE,
@@ -111,7 +110,7 @@ function pathOf(location: RepoLocation, start: string, word: string): string {
 /** Every indexed path and every directory above one. */
 function tracked(state: IndexState): Set<string> {
   const seen = new Set<string>()
-  for (const path of [...stagedEntries(state).keys(), ...state.conflicts.keys()]) {
+  for (const path of [...state.entries.keys(), ...state.conflicts.keys()]) {
     let name = path
     while (name !== '' && !seen.has(name)) {
       seen.add(name)

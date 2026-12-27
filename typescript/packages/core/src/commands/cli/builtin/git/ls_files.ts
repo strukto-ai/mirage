@@ -26,10 +26,11 @@ import {
   UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
-import { readIndex } from './index_file.ts'
+import { ASSUME_UNCHANGED } from './index_codec.ts'
+import { readIndex, skipWorktree } from './index_file.ts'
 import { GITIGNORE, IgnoreStack, INFO_EXCLUDE } from './ignore.ts'
 import { abbrevWidth } from './format.ts'
-import { readOptional } from './io.ts'
+import { lstat, readOptional } from './io.ts'
 import {
   visiblePath,
   stemOf,
@@ -61,6 +62,7 @@ import { UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL, scan } from './worktree.
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const TAG_CACHED = 'H'
+const TAG_SKIPPED = 'S'
 const TAG_UNMERGED = 'M'
 const TAG_REMOVED = 'R'
 const TAG_MODIFIED = 'C'
@@ -231,6 +233,12 @@ export async function lsFiles(
       keepEmpty,
     )
     changes = await workChanges(repo, vfs, repo.location.worktree, state.entries, found)
+    for (const [path, entry] of state.entries) {
+      // Only what stands there goes unread for an assume-unchanged entry:
+      // whether anything does is still looked at.
+      if (((entry.marks ?? 0) & ASSUME_UNCHANGED) === 0 || skipWorktree(entry)) continue
+      if ((await lstat(vfs, repo.location.worktree.join(path))) === null) changes.set(path, DELETED)
+    }
     if (others) {
       let untracked = found.untracked
       if (!ignored) {
@@ -288,13 +296,16 @@ export async function lsFiles(
     if (ignored && cached && !excluded.has(entry.path)) continue
     const code = changes.get(entry.path)
     const short = entry.oid.slice(0, lengths.get(entry.oid) ?? entry.oid.length)
+    const listed = skipWorktree(entry) ? TAG_SKIPPED : TAG_CACHED
+    const lowered = fl.asBool('v') && ((entry.marks ?? 0) & ASSUME_UNCHANGED) !== 0
     const selections: [boolean, string][] = [
-      [cached || unmerged, entry.stage > 0 ? TAG_UNMERGED : TAG_CACHED],
+      [cached || unmerged, entry.stage > 0 ? TAG_UNMERGED : listed],
       [deleted && code === DELETED, TAG_REMOVED],
       [modified && code !== undefined, TAG_MODIFIED],
     ]
-    for (const [selected, letter] of selections) {
+    for (const [selected, tag] of selections) {
       if (!selected || (deduplicate && printedPaths.has(entry.path))) continue
+      const letter = lowered ? tag.toLowerCase() : tag
       if (!chosen(entry.path)) break
       printedPaths.add(entry.path)
       const label = labelOf(entry.path)

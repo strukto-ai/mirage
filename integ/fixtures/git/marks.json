@@ -1,0 +1,94 @@
+[
+  {
+    "given": "echo new > new.txt && git add -N new.txt && git update-index --index-version 4",
+    "lines": [
+      "git add new.txt && git status --short",
+      "git add -N . && git add -Nv new.txt && git status --short",
+      "git commit -m x",
+      "git commit -qam x && git show --stat --format=",
+      "git reset a.txt",
+      "git reset && git status --short",
+      "git restore --staged . && git status --short",
+      "git restore new.txt && cat new.txt && git status --short",
+      "git checkout HEAD -- . && cat new.txt",
+      "git rm new.txt",
+      "git rm --cached new.txt && ls",
+      "git mv new.txt d && ls d && git status --short",
+      "git switch topic && git status --short",
+      "mv a.txt moved.txt && git add -N moved.txt && git status && git diff --raw && git status --short --no-renames"
+    ]
+  },
+  {
+    "given": "echo new > new.txt && git add -N new.txt && rm new.txt",
+    "lines": [
+      "git status && git diff && git diff HEAD",
+      "git commit -am x",
+      "git rm new.txt",
+      "git add -Av",
+      "git switch topic && git status --short"
+    ]
+  },
+  {
+    "given": "echo edited > a.txt && rm b.txt && mkdir b.txt && echo x > b.txt/x",
+    "lines": [
+      "git add -N . && git status --short",
+      "git add -Nv a.txt b.txt/x",
+      "chmod +x b.txt/x && ln -s a.txt l && git add -N b.txt/x l && git diff",
+      "git add -Nu && git status --short",
+      "git add -N nosuch",
+      "git add b.txt/x && git status --short"
+    ]
+  },
+  {
+    "given": "git update-index --skip-worktree a.txt d/c.txt && echo edited > a.txt && rm d/c.txt && git update-index --index-version 4",
+    "lines": [
+      "git status && git ls-files -t && git diff HEAD",
+      "echo n > n && git add . && git add -u && git status --short",
+      "git add a.txt b.txt 2>/dev/null",
+      "git add -u d/c.txt 2>/dev/null",
+      "git add --sparse a.txt && git status --short",
+      "git add --sparse d/c.txt",
+      "echo edited > b.txt && git commit -qam x && git show --stat --format=",
+      "git reset topic -- . && git status --short",
+      "git restore . && git restore --staged --worktree --source=topic . && ls d",
+      "git checkout HEAD -- a.txt",
+      "git rm -r . && ls",
+      "git rm a.txt b.txt 2>/dev/null",
+      "git rm --ignore-unmatch a.txt",
+      "git rm --sparse d/c.txt",
+      "git rm --sparse a.txt",
+      "git mv d/c.txt x.txt 2>/dev/null",
+      "mkdir e && git mv -k d/c.txt b.txt e 2>/dev/null && git status --short",
+      "git mv --sparse d/c.txt x.txt && ls",
+      "git mv b.txt d && git status --short",
+      "git switch topic && cat a.txt d/c.txt"
+    ]
+  },
+  {
+    "given": "git update-index --assume-unchanged a.txt d/c.txt && echo edited > a.txt",
+    "lines": [
+      "git status && git ls-files -v && git diff HEAD",
+      "rm d/c.txt && git status --short && git ls-files -d && git ls-files -vm",
+      "git add . && git commit -qam x",
+      "git reset && git restore a.txt && cat a.txt",
+      "git reset topic -- d && git status --short",
+      "git rm a.txt",
+      "git mv a.txt x.txt && git status --short",
+      "git switch topic && cat d/c.txt",
+      "echo edited > d/c.txt && git switch topic",
+      "rm d/c.txt && git switch topic && cat d/c.txt"
+    ]
+  },
+  {
+    "given": "git init -q in && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -C in commit -q --allow-empty -m x",
+    "lines": [
+      "git add -N in 2>/dev/null && git add -N in && git status && git diff",
+      "git add -N in 2>/dev/null && git add in && git status --short",
+      "git add -N in 2>/dev/null && git ls-files -m && git reset a.txt && git switch topic",
+      "git add -N in 2>/dev/null && rm -r -f in && git status --short && git diff && git diff HEAD && git ls-files -d",
+      "git add -N in 2>/dev/null && mv in out && git add -N out 2>/dev/null && git status --short --no-renames && git diff --name-status",
+      "git add -N in 2>/dev/null && rm -r -f in && echo file > in && git status --short && git diff",
+      "git add -N in 2>/dev/null && rm -r -f in/.git && git status --short && git diff --name-status && git ls-files -d"
+    ]
+  }
+]

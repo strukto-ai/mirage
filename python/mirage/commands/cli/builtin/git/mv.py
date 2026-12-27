@@ -21,6 +21,7 @@ from mirage.commands.cli.builtin.git.errors import (
     MoveRefusedError,
     NotADirectoryDestinationError,
     RenameFailedError,
+    SparsePathsError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index, write_index
@@ -33,6 +34,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
     repo_relative,
     under,
+    visible_entries,
     visible_path,
 )
 from mirage.commands.cli.builtin.git.session import opened
@@ -64,6 +66,9 @@ SOURCE_DIRECTORY_EMPTY = "source directory is empty"
 NOT_UNDER_VERSION_CONTROL = "not under version control"
 MULTIPLE_SOURCES = "multiple sources for the same target"
 CONFLICTED = "conflicted"
+# Not wording but a case of its own: a skip-worktree file that is not there,
+# which git answers with advice.
+SKIPPED = "skipped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,12 +82,15 @@ class MvFlags:
         dry_run (bool): ``-n``, report what would move and move nothing.
         verbose (bool): ``-v``, print one line per move; implied by
             ``-n``.
+        sparse (bool): ``--sparse``, move skip-worktree entries whose file
+            is not there.
     """
 
     force: bool
     skip: bool
     dry_run: bool
     verbose: bool
+    sparse: bool = False
 
 
 def parse_flags(fl: FlagView) -> MvFlags:
@@ -97,6 +105,7 @@ def parse_flags(fl: FlagView) -> MvFlags:
         skip=fl.as_bool("k"),
         dry_run=dry_run,
         verbose=fl.as_bool("verbose") or dry_run,
+        sparse=fl.as_bool("sparse"),
     )
 
 
@@ -113,12 +122,15 @@ class Move:
             source itself for a file, everything under it for a
             directory.
         directory (bool): whether the source is a directory.
+        absent (bool): whether no file stands there, so only the index
+            moves.
     """
 
     source: str
     destination: str
     paths: tuple[str, ...]
     directory: bool
+    absent: bool = False
 
 
 def moved_path(move: Move, path: str) -> str:
@@ -212,7 +224,8 @@ async def check(
     destination: str,
     tracked: set[str],
     conflicted: set[str],
-    force: bool,
+    skipped: set[str],
+    flags: MvFlags,
 ) -> tuple[str | None, tuple[str, ...], bool]:
     """Whether one source can move, in git's own order of refusals.
 
@@ -230,19 +243,20 @@ async def check(
         tracked (set[str]): repository-relative paths the index holds,
             unmerged ones included.
         conflicted (set[str]): of those, the ones left unmerged.
-        force (bool): whether ``-f`` was given.
+        skipped (set[str]): the ones with a skip-worktree entry.
+        flags (MvFlags): the parsed flags.
 
     Returns:
         tuple: the refusal wording or None, the tracked paths that move,
         and whether the source is a directory.
     """
     info = await lstat(vfs, location.worktree.join(source))
-    if info is None:
-        return BAD_SOURCE, (), False
+    if info is None and not (source in skipped and flags.sparse):
+        return SKIPPED if source in skipped else BAD_SOURCE, (), False
     if destination == source or destination.startswith(f"{source}/"):
         return INTO_ITSELF, (), False
     landing = location.worktree.join(destination)
-    if info.type is FileType.DIRECTORY:
+    if info is not None and info.type is FileType.DIRECTORY:
         inside = tuple(sorted(path for path in tracked if under(path, source)))
         # Renaming a directory moves every child; filtering the index alone
         # would leave hidden children tracked at paths that no longer exist.
@@ -264,7 +278,9 @@ async def check(
     if source in conflicted:
         return CONFLICTED, (source,), False
     target = await lstat(vfs, landing)
-    if target is not None and (not force or target.type is FileType.DIRECTORY):
+    if target is not None and (
+        not flags.force or target.type is FileType.DIRECTORY
+    ):
         return DESTINATION_EXISTS, (), False
     return None, (source,), False
 
@@ -302,13 +318,17 @@ async def plan(
     operands: Sequence[str],
     tracked: set[str],
     conflicted: set[str],
+    skipped: set[str],
     flags: MvFlags,
-) -> list[Move]:
+) -> tuple[list[Move], list[str]]:
     """Decide every move before making any, which is git's order too.
 
     The last operand is the destination. With several sources it has to
     be a directory that exists; with one, an existing directory takes
     the source under its own name and anything else is the new name.
+
+    Returns the moves, then the skip-worktree paths whose file is not
+    there, which git moves only with ``--sparse``.
 
     Args:
         vfs (Files): the session's files.
@@ -318,6 +338,7 @@ async def plan(
         tracked (set[str]): repository-relative paths the index holds,
             unmerged ones included.
         conflicted (set[str]): of those, the ones left unmerged.
+        skipped (set[str]): the ones with a skip-worktree entry.
         flags (MvFlags): the parsed flags.
     """
     destination = repo_relative(location, start, operands[-1])
@@ -328,6 +349,7 @@ async def plan(
     if len(operands) > 2 and not into:
         raise NotADirectoryDestinationError(destination)
     moves: list[Move] = []
+    outside: list[str] = []
     claimed: set[str] = set()
     for operand in operands[:-1]:
         source = repo_relative(location, start, operand)
@@ -343,9 +365,20 @@ async def plan(
             landing,
             tracked,
             conflicted,
-            flags.force,
+            skipped,
+            flags,
         )
-        move = Move(source, landing, paths, directory)
+        absent = [
+            path
+            for path in (paths or (source,))
+            if path in skipped
+            and await lstat(vfs, location.worktree.join(path)) is None
+        ]
+        if reason in (None, SKIPPED) and not flags.sparse:
+            outside += absent
+        if reason == SKIPPED:
+            continue
+        move = Move(source, landing, paths, directory, source in absent)
         named = (source, landing)
         if reason == CONFLICTED:
             # git names the unmerged path, which for a directory is one
@@ -389,7 +422,7 @@ async def plan(
     overlap = overlapping(moves)
     if overlap is not None:
         raise MoveOverlapError(overlap[0], overlap[1])
-    return moves
+    return moves, outside
 
 
 async def apply(
@@ -417,10 +450,11 @@ async def apply(
     """
     source = location.worktree.join(move.source)
     destination = location.worktree.join(move.destination)
-    if force and not move.directory:
+    if force and not move.directory and not move.absent:
         await remove_file(vfs, destination)
     try:
-        await rename_path(vfs, source, destination)
+        if not move.absent:
+            await rename_path(vfs, source, destination)
     except MISS_ERRORS as exc:
         raise RenameFailedError(move.source) from exc
     for path in move.paths:
@@ -466,15 +500,26 @@ async def mv(
     # built from the entries alone would call it untracked and let
     # a directory holding one move with its stages left behind.
     tracked = decoded(state.entries) | conflicted
-    moves = await plan(
+    moves, outside = await plan(
         vfs,
         location,
         start_point(fl).virtual,
         texts,
         tracked,
         conflicted,
+        decoded(
+            path
+            for path, entry in visible_entries(location, state.entries).items()
+            if entry.skip_worktree
+        ),
         flags,
     )
+    told = None
+    if outside:
+        refused = SparsePathsError(outside)
+        if not flags.skip:
+            raise refused
+        told = encode_text(f"{refused}\n")
     lines: list[str] = []
     if flags.dry_run:
         lines.extend(
@@ -489,6 +534,5 @@ async def mv(
         for move in moves:
             await apply(vfs, location, state, move, flags.force)
         await write_index(vfs, location.gitdir, state)
-    if not lines:
-        return None, IOResult()
-    return encode_text("".join(f"{line}\n" for line in lines)), IOResult()
+    out = encode_text("".join(f"{line}\n" for line in lines))
+    return out or None, IOResult(stderr=told)

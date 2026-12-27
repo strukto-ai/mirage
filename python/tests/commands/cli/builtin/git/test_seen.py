@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from dulwich import porcelain
+from dulwich.index import EXTENDED_FLAG_SKIP_WORKTREE
 from dulwich.objects import ObjectID, Tree
 from dulwich.repo import Repo
 
@@ -25,6 +26,10 @@ from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.cat_file import typed_bytes
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.discover import discover
+from mirage.commands.cli.builtin.git.index_codec import (
+    parse_index,
+    render_index,
+)
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.seen import (
     located,
@@ -708,6 +713,30 @@ async def test_a_hidden_name_reads_as_an_absent_one(history: Path, line: str):
     other = await shell(history, absent, "veiled")
     named = out.replace("secret.txt", "nosuch.t")
     assert (code, named, err.replace("secret.txt", "nosuch.t")) == other
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_file_left_out_of_the_work_tree_reads_as_an_absent_one(
+    history: Path,
+):
+    # git's advice about a skip-worktree entry would say the index has it.
+    index = history / ".git/index"
+    version, rows = parse_index(index.read_bytes())
+    left_out = [
+        row._replace(
+            entry=replace(
+                row.entry, extended_flags=EXTENDED_FLAG_SKIP_WORKTREE
+            )
+        )
+        for row in rows
+    ]
+    index.write_bytes(render_index(version, left_out))
+    (history / "secret.txt").unlink()
+    assert await shell(history, "git mv secret.txt x", "veiled") == (
+        128,
+        "",
+        "fatal: bad source, source=secret.txt, destination=x\n",
+    )
 
 
 @pytest.mark.asyncio

@@ -158,8 +158,8 @@ def build_commit(
     """
     store = repo.object_store
     blobs = [
-        (path, entry.sha, entry.mode)
-        for path, entry in sorted(state.entries.items())
+        (path, ObjectID(sha), mode)
+        for path, (mode, sha) in sorted(staged_entries(state).items())
     ]
     tree = commit_tree(store, blobs)
     commit = Commit()
@@ -227,15 +227,11 @@ async def commit(
     head = await read_head(vfs, location.gitdir)
     before = await asyncio.to_thread(head_entries, repo)
     after = staged_entries(state)
-    if (
-        before is not None
-        and before == after
-        and not fl.as_bool("allow_empty")
-    ):
+    if (before or {}) == after and not fl.as_bool("allow_empty"):
         # Printed on stdout, where the status report it stands in
         # for would have gone, and exits 1.
         report_of = await report_rows(
-            vfs, repo, location, head, start_point(fl).virtual
+            vfs, repo, location, head, start_point(fl).virtual, state
         )
         return None, IOResult(exit_code=1, rows=report_of)
     parents = [] if before is None else [repo.refs[HEAD_REF]]

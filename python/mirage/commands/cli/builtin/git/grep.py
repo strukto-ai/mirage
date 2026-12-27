@@ -25,7 +25,11 @@ from mirage.commands.cli.builtin.git.errors import (
     WorkTreeLimitError,
 )
 from mirage.commands.cli.builtin.git.ignore import GITIGNORE, IgnoreStack
-from mirage.commands.cli.builtin.git.index_file import read_index
+from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
+    intent_to_add,
+    read_index,
+)
 from mirage.commands.cli.builtin.git.io import (
     exists,
     is_directory,
@@ -586,12 +590,20 @@ async def grep(
         folder_pattern(prefix),
     )
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
+    # The files git takes to be what the index has, whose blob it searches.
+    settled: set[bytes] = set()
     if not sources:
         state = await read_index(vfs, location.gitdir)
+        # ``--cached`` leaves out what ``add -N`` put there, and the work
+        # tree's search a skip-worktree file, there or not (git 2.50.1).
         entries: Tree = {
             path: (entry.mode, entry.sha)
             for path, entry in state.entries.items()
+            if untracked
+            or not (intent_to_add(entry) if cached else entry.skip_worktree)
         }
+        if not untracked:
+            settled = {p for p in entries if assumed(state.entries[p])}
         if not cached:
             for path, conflict in state.conflicts.items():
                 for entry in (
@@ -674,14 +686,15 @@ async def grep(
             ):
                 continue
             target = location.worktree.join(relative)
+            stored = bool(revision) or cached or path in settled
             # A file the search rules out is never read, so it counts for
             # nothing.
-            if misses is not None and not revision and await misses(target):
+            if misses is not None and not stored and await misses(target):
                 continue
             try:
                 # A blob is read from the repository, a working-tree file
                 # from the mount serving it, and each mount counts its own.
-                count.add(location.gitdir if revision or cached else target)
+                count.add(location.gitdir if stored else target)
             except WorkTreeLimitError as exc:
                 # Past the limit the search stops, and what it found so far
                 # stands, as git keeps what it printed before a fatal.
@@ -693,7 +706,7 @@ async def grep(
                     ),
                 )
             data: bytes | None
-            if revision or cached:
+            if stored:
                 data = await asyncio.to_thread(blob_data, repo, (mode, oid))
             else:
                 if await is_link(vfs, target):

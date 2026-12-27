@@ -14,7 +14,7 @@
 
 import { pathChanges } from './no_index.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { headEntries, stagedEntries, workEntries } from './changes.ts'
+import { headEntries, indexEntries, stagedEntries, workEntries } from './changes.ts'
 import { readIndex, refuseUnresolved } from './index_file.ts'
 import { commitEntries, treeEntries, type TreeEntry } from './tree.ts'
 import {
@@ -190,7 +190,7 @@ export async function diff(
       await requireWorkTree(vfs, repo.location)
       const state = await readIndex(repo, repo.vfs)
       after = await workSide(repo, vfs, state, { ...parsed, pathspecs })
-      indexSide = shownEntries(repo, stagedEntries(state))
+      indexSide = shownEntries(repo, indexEntries(state, after))
       before = old ?? indexSide
       if (old === null && state.conflicts.size > 0) {
         parsed.unmerged = unmergedSides(repo, state, pathspecs, before, after)
@@ -411,7 +411,7 @@ export async function diffFiles(
   const parsed = { ...(await readDiffFlags(repo, fl, false, 'off', false)), pathspecs }
   const state = await readIndex(repo, repo.vfs)
   const after = await workSide(repo, vfs, state, parsed)
-  const before = new Map(shownEntries(repo, stagedEntries(state)))
+  const before = new Map(shownEntries(repo, indexEntries(state, after)))
   const unmerged = unmergedSides(repo, state, pathspecs, before, after)
   return compared(repo, { ...parsed, workTree: true, unmerged }, [before, after], fl)
 }
@@ -419,7 +419,8 @@ export async function diffFiles(
 /**
  * `git diff-index`: compare a tree with the working tree, or with the index. A
  * file staged and left alone reports the staged id; only one that differs from
- * the index reports the all-zero id.
+ * the index reports the all-zero id. With `--cached` a path `add -N` put there
+ * shows too, as an added empty file, where `git diff` leaves it out (git 2.50.1).
  */
 export async function diffIndex(
   _client: ConfigClient,
@@ -444,9 +445,9 @@ export async function diffIndex(
   const parsed = { ...(await readDiffFlags(repo, fl, false, 'off', false)), pathspecs }
   const before = shownEntries(repo, await treeEntries(repo, tree))
   const state = await readIndex(repo, repo.vfs)
-  const staged = shownEntries(repo, stagedEntries(state))
-  if (cached) return compared(repo, parsed, [before, staged], fl)
+  if (cached) return compared(repo, parsed, [before, shownEntries(repo, indexEntries(state))], fl)
   const worked = await workSide(repo, vfs, state, parsed)
+  const staged = shownEntries(repo, indexEntries(state, worked))
   const after = fl.asBool('m') ? new Map([...staged, ...worked]) : worked
   return compared(
     repo,

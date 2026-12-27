@@ -47,7 +47,7 @@ import {
 } from './errors.ts'
 import { GITLINK_MODE, HEAD } from './constants.ts'
 import { subject } from './format.ts'
-import { readIndex, refuseUnresolved, writeIndex, withFingerprint } from './index_file.ts'
+import { assumed, readIndex, refuseUnresolved, writeIndex, withFingerprint } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -80,7 +80,7 @@ import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
 import { restorePaths, sourceTree } from './restore.ts'
 import { restored } from './reset.ts'
 import { commitEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
-import type { HeadRef, IndexEntry, ReadOnlyRefusal, StagedEntry, Track } from './types.ts'
+import type { HeadRef, IndexEntry, ReadOnlyRefusal, StagedEntry, Track, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, splitMarked, startPoint as lineStart, requireVfs } from './util.ts'
 import { GITIGNORE } from './ignore.ts'
@@ -298,7 +298,7 @@ function lostDirectories(
  * entry keeps the mount's fingerprint, so the next status and checkout know it
  * unchanged without reading it back. `refreshed` holds entries the caller's
  * comparison found unchanged and refreshed, kept where the move leaves the
- * path's entry as it was.
+ * path's entry as it was, and `held` the index as it stands.
  */
 export async function switchTo(
   repo: Repo,
@@ -306,6 +306,7 @@ export async function switchTo(
   before: ReadonlyMap<string, TreeEntry>,
   after: ReadonlyMap<string, TreeEntry>,
   refreshed: ReadonlyMap<string, StagedEntry> = new Map(),
+  held: ReadonlyMap<string, IndexEntry> = new Map(),
 ): Promise<string[]> {
   const changed = written(before, after)
   // Every path git refuses to check out is named before anything is written.
@@ -352,7 +353,7 @@ export async function switchTo(
   for (const path of [...changed.keys()].sort(compareCodePoints)) {
     const entry = changed.get(path)
     if (entry === undefined) continue
-    const kept = restored(entry.oid, Number.parseInt(entry.mode, 8))
+    const kept = restored(entry.oid, Number.parseInt(entry.mode, 8), held.get(path))
     if (entry.mode === GITLINK_MODE) {
       await keepGitlink(vfs, repo.location.worktree.join(path), dirs)
       staged.set(path, kept)
@@ -408,7 +409,7 @@ export async function switchTo(
   for (const [path, size] of sizes) {
     const entry = changed.get(path)
     if (entry === undefined) continue
-    const kept = restored(entry.oid, Number.parseInt(entry.mode, 8))
+    const kept = restored(entry.oid, Number.parseInt(entry.mode, 8), held.get(path))
     const info = stats.get(path) ?? null
     // A file that stats other than what was written is not the blob, so its
     // entry keeps nothing to trust.
@@ -666,9 +667,23 @@ async function carryAcross(
   // Both kinds of uncommitted change count: an edit in the working tree, and
   // one already staged. Leaving the staged ones out is what silently threw
   // them away. The index column wins where a path has both, which is how git's
-  // own short status reads a row and how it letters this list.
-  const carried = new Map([...unstaged, ...stageLetters(before, seen)])
-  const dirty = new Set(carried.keys())
+  // own short status reads a row and how it letters this list, except that a
+  // file that is gone is deleted: named where HEAD has it, unless the move
+  // brings it back or drops it (git 2.50.1).
+  const staged = stageLetters(before, seen)
+  const carried = new Map([...unstaged, ...staged])
+  for (const [path, letter] of unstaged) {
+    if (letter !== DELETED) continue
+    carried.delete(path)
+    const old = before.get(path)
+    const now = after.get(path)
+    if (old !== undefined && old.oid === now?.oid && old.mode === now.mode)
+      carried.set(path, DELETED)
+  }
+  const dirty = new Set([
+    ...staged.keys(),
+    ...(await inTheWay(vfs, repo, before, after, seen, found, unstaged)),
+  ])
   const writing = written(before, after)
   const blocked = [
     ...new Set([
@@ -683,7 +698,43 @@ async function carryAcross(
   if (blocked.length > 0 || clobbered.length > 0 || lost.length > 0) {
     throw new CheckoutConflictError(blocked, clobbered, lost)
   }
-  return [carried, await switchTo(repo, vfs, before, after, refreshed)]
+  return [carried, await switchTo(repo, vfs, before, after, refreshed, seen)]
+}
+
+/**
+ * The paths whose uncommitted change in the working tree a move could lose.
+ *
+ * A file that is gone has nothing to lose: git writes the one the target
+ * records, or leaves it gone. An entry git takes as it is counts as any other
+ * where the move changes it (git 2.50.1).
+ *
+ * @param entries the index as it stands
+ * @param found what the walk of the working tree found
+ * @param unstaged what the working tree changed
+ */
+async function inTheWay(
+  vfs: Files,
+  repo: Repo,
+  before: ReadonlyMap<string, TreeEntry>,
+  after: ReadonlyMap<string, TreeEntry>,
+  entries: ReadonlyMap<string, IndexEntry>,
+  found: WorkTree,
+  unstaged: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  const { worktree } = repo.location
+  const moved = new Set(conflicts(before, after, new Set(entries.keys())))
+  const looked = new Map(
+    [...entries]
+      .filter(([path, entry]) => assumed(entry) && moved.has(path))
+      .map(([path, entry]) => [path, { ...entry, marks: 0 }]),
+  )
+  const marked = await workChanges(repo, vfs, worktree, looked, found)
+  const paths: string[] = []
+  for (const [path, letter] of [...unstaged, ...marked]) {
+    if (!moved.has(path)) continue
+    if (letter !== DELETED || (await lstat(vfs, worktree.join(path))) !== null) paths.push(path)
+  }
+  return paths
 }
 
 /**

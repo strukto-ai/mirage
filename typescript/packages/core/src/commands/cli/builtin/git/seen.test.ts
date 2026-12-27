@@ -25,6 +25,7 @@ import { typedBytes } from './cat_file.ts'
 import { GITLINK_MODE, TREE_MODE } from './constants.ts'
 import { discover } from './discover.ts'
 import { GIT } from './index.ts'
+import { parseIndex, renderIndex } from './index_codec.ts'
 import { ensureDir, readOptional } from './io.ts'
 import { openRepo, repoArgs, type Repo } from './repo.ts'
 import { located, placeOf, readable, shownEntries } from './seen.ts'
@@ -508,6 +509,20 @@ describe('the options that print a diff', () => {
     const absent = (text: string): string => text.replaceAll('secret.txt', 'nosuch.t')
     const [code, out, err] = await shell(ws, line, 'veiled')
     expect([code, absent(out), absent(err)]).toEqual(await shell(ws, absent(line), 'veiled'))
+  })
+
+  it('read a hidden file left out of the work tree as an absent one', async () => {
+    // git's advice about a skip-worktree entry would say the index has it.
+    const ws = await history()
+    const [version, rows] = parseIndex(await ws.vfs.read('/repo/.git/index'))
+    const leftOut = rows.map((row) => ({ ...row, extended: 0x4000 }))
+    await ws.vfs.write('/repo/.git/index', renderIndex(version, leftOut))
+    await ws.vfs.unlink('/repo/secret.txt')
+    expect(await shell(ws, 'git mv secret.txt x', 'veiled')).toEqual([
+      128,
+      '',
+      'fatal: bad source, source=secret.txt, destination=x\n',
+    ])
   })
 
   it('refuse a denied file in a compared folder', async () => {

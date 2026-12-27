@@ -640,18 +640,23 @@ def shown_path(path: bytes, relative: str) -> str:
 
 
 def _raw_sides(
-    row: Change, flags: DiffFlags
+    row: Change, flags: DiffFlags, hashed: bool
 ) -> tuple[TreeEntry | None, TreeEntry | None]:
     """The sides whose ids a raw row prints. A file read where it stands
-    has none git knows of.
+    has none git knows of, unless looking for renames hashed it.
 
     Args:
         row (Change): the paired delta.
         flags (DiffFlags): the parsed invocation.
+        hashed (bool): whether a rename was looked for.
     """
     if row.names is not None and row.status != "R":
         return None, None
-    known = not flags.work_tree or row.path in flags.same_as_index
+    known = (
+        not flags.work_tree
+        or row.path in flags.same_as_index
+        or (hashed and row.status in ("A", "D", "R"))
+    )
     old = row.old if known or not flags.reversed_sides else None
     new = row.new if known or flags.reversed_sides else None
     return old, None if row.status == UNMERGED else new
@@ -726,6 +731,10 @@ def render_changes(
         rows (list[Change]): the paired tree deltas.
         flags (DiffFlags): the parsed invocation.
     """
+    letters = {row.status for row in rows}
+    hashed = flags.renames is not None and (
+        "R" in letters or {"A", "D"} <= letters
+    )
     rows = filtered(with_unmerged(rows, flags), flags)
     if flags.no_patch:
         return b""
@@ -777,7 +786,7 @@ def render_changes(
             lines.append(status + field + paths)
             continue
         if flags.raw:
-            old, new = _raw_sides(row, flags)
+            old, new = _raw_sides(row, flags, hashed)
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
                 f"{short_oid(old, width, ids.cut)} "

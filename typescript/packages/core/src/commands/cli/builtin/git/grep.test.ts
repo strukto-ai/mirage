@@ -18,6 +18,7 @@ import { Limit, MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
+import { ASSUME_UNCHANGED, parseIndex, renderIndex, rowEntry, stagedRow } from './index_codec.ts'
 import { TOPIC, tells } from '../../../../../tests/fixtures/git_lines.ts'
 
 const STOPPED = 'fatal: stopped after 2 files (walk_limit); narrow the pathspec\n'
@@ -53,9 +54,11 @@ describe('git grep past the walk limit', () => {
 // Twin of test_a_work_tree_counts_against_the_mount_serving_it.
 describe('git grep over a work tree on another mount', () => {
   it.each([
-    ['', 'a.txt:one\n128\n', STOPPED],
-    ['--cached ', 'a.txt:one\nc.txt:three\n0\n', ''],
-  ])('git grep %s-e e', async (flag, out, err) => {
+    ['', false, 'a.txt:one\n128\n', STOPPED],
+    ['--cached ', false, 'a.txt:one\nc.txt:three\n0\n', ''],
+    // git reads an assume-unchanged file from the repository.
+    ['', true, 'a.txt:one\nc.txt:three\n0\n', ''],
+  ])('git grep %s-e e, assumed unchanged: %s', async (flag, marked, out, err) => {
     const ws = new Workspace(
       {
         '/meta': [new RAMVFS(), MountMode.WRITE, { [ALL_COMMANDS]: new Limit({ walkLimit: -1 }) }],
@@ -70,6 +73,13 @@ describe('git grep over a work tree on another mount', () => {
         'git init -q /meta && echo one > /data/a.txt && echo two > /data/b.txt && ' +
           `echo three > /data/c.txt && ${git} add a.txt b.txt c.txt`,
       )
+      if (marked) {
+        const [version, rows] = parseIndex(await ws.vfs.read('/meta/.git/index'))
+        const valid = rows.map((row) =>
+          stagedRow(row.path, { ...rowEntry(row), marks: ASSUME_UNCHANGED }),
+        )
+        await ws.vfs.write('/meta/.git/index', renderIndex(version, valid))
+      }
       const result = await ws.shell(`${git} grep ${flag}-e e; echo $?`)
       expect([result.stdoutText, new TextDecoder().decode(result.stderr)]).toEqual([out, err])
     } finally {

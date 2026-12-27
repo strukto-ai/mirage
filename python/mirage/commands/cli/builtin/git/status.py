@@ -43,6 +43,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
 from mirage.commands.cli.builtin.git.ref_list import detached_line
 from mirage.commands.cli.builtin.git.refs import read_head
 from mirage.commands.cli.builtin.git.render import (
+    INITIAL_COMMIT,
     branch_line,
     gitlink_letters,
     long_format,
@@ -57,6 +58,7 @@ from mirage.commands.cli.builtin.git.repo import (
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import (
     HeadRef,
+    IndexState,
     PathPattern,
     RepoLocation,
 )
@@ -227,6 +229,7 @@ async def report_rows(
     location: RepoLocation,
     head: HeadRef,
     start: str,
+    state: IndexState,
 ) -> Rows[StatusRow]:
     """The default status report, as rows and their renderer.
 
@@ -241,9 +244,11 @@ async def report_rows(
         head (HeadRef): what HEAD points at.
         start (str): absolute virtual path git is running in, which the
             report's paths are relative to.
+        state (IndexState): the index the commit would have recorded, which
+            ``-a`` may have staged past the file.
     """
-    rows, state, no_commits = await collect(
-        vfs, repo, location, UNTRACKED_NORMAL, embedded={}
+    rows, _, no_commits = await collect(
+        vfs, repo, location, UNTRACKED_NORMAL, embedded={}, state=state
     )
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     detached = (
@@ -263,6 +268,7 @@ async def report_rows(
             False,
             fully,
             upstream,
+            unborn=INITIAL_COMMIT,
         )
         return encode_text(body)
 

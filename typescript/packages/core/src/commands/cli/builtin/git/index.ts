@@ -487,6 +487,11 @@ const STATUS_OPTIONS = [
 
 const PATHSPEC = new Argument('text', { metavar: '', nargs: '*' })
 
+const SPARSE_OPTION = new Argument('--sparse', {
+  action: 'store_true',
+  help: 'Allow paths outside of a sparse checkout',
+})
+
 const ADD_OPTIONS = [
   new Argument(['-A', '--all'], { action: 'store_true', help: 'Stage every change' }),
   new Argument(['-u', '--update'], {
@@ -501,6 +506,11 @@ const ADD_OPTIONS = [
     action: 'store_true',
     help: 'Name each path as it is added or removed',
   }),
+  new Argument(['-N', '--intent-to-add'], {
+    action: 'store_true',
+    help: 'Record that a path will be added, without its content',
+  }),
+  SPARSE_OPTION,
 ]
 
 const COMMIT_OPTIONS = [
@@ -555,6 +565,7 @@ const RM_OPTIONS = [
     action: 'store_true',
     help: 'Exit with a zero status even if nothing matched',
   }),
+  SPARSE_OPTION,
 ]
 
 const MV_OPTIONS = [
@@ -565,6 +576,7 @@ const MV_OPTIONS = [
   new Argument('-k', { action: 'store_true', help: 'Skip move/rename errors' }),
   new Argument(['-n', '--dry-run'], { action: 'store_true', help: 'Dry run' }),
   new Argument(['-v', '--verbose'], { action: 'store_true', help: 'Be verbose' }),
+  SPARSE_OPTION,
 ]
 
 // git's ref-filter options, which `branch` and `tag` share. The four commit
@@ -1066,7 +1078,10 @@ export const GIT = new CLI({
             help: 'Show only unmerged entries',
           }),
           new Argument('-t', { action: 'store_true', help: 'Prefix each row with its status' }),
-          new Argument('-v', { action: 'store_true', help: 'Same as -t' }),
+          new Argument('-v', {
+            action: 'store_true',
+            help: '-t, in lower case for assume-unchanged files',
+          }),
           new Argument('-f', { action: 'store_true', help: 'Same as -t' }),
           new Argument('--directory', {
             action: 'store_true',

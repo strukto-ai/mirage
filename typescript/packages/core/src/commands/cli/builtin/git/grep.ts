@@ -32,7 +32,7 @@ import {
   UsageError,
   WorkTreeLimitError,
 } from './errors.ts'
-import { readIndex } from './index_file.ts'
+import { assumed, intentToAdd, readIndex, skipWorktree } from './index_file.ts'
 import { exists, isDirectory, isLink, readOptional } from './io.ts'
 import { GITIGNORE, IgnoreStack } from './ignore.ts'
 import {
@@ -437,14 +437,18 @@ export async function grep(
   const specs = pathspecPatterns(repo.location, base, paths, prefix)
   if (!specs.length) specs.push(folderPattern(prefix))
   const fully = await configBool(repo, 'core.quotepath', true)
+  // The files git takes to be what the index has, whose blob it searches.
+  const settled = new Set<string>()
   if (!sources.length) {
     const state = await readIndex(repo, repo.vfs)
-    const entries = new Map(
-      [...state.entries].map(([path, entry]) => [
-        path,
-        { mode: entry.mode.toString(8), oid: entry.oid },
-      ]),
-    )
+    const entries = new Map<string, TreeEntry>()
+    for (const [path, entry] of state.entries) {
+      // `--cached` leaves out what `add -N` put there, and the work tree's
+      // search a skip-worktree file, there or not (git 2.50.1).
+      if (!untracked && (cached ? intentToAdd(entry) : skipWorktree(entry))) continue
+      entries.set(path, { mode: entry.mode.toString(8), oid: entry.oid })
+      if (!untracked && assumed(entry)) settled.add(path)
+    }
     if (!cached) {
       for (const [path, conflict] of state.conflicts) {
         for (const entry of [conflict.this, conflict.other, conflict.ancestor]) {
@@ -519,12 +523,13 @@ export async function grep(
       )
         continue
       const target = repo.location.worktree.join(path)
+      const stored = revision !== '' || cached || settled.has(path)
       // A file the search rules out is never read, so it counts for nothing.
-      if (misses !== null && !revision && (await misses(target))) continue
+      if (misses !== null && !stored && (await misses(target))) continue
       try {
         // A blob is read from the repository, a working-tree file from the
         // mount serving it, and each mount counts its own.
-        count.add(revision || cached ? repo.location.gitdir : target)
+        count.add(stored ? repo.location.gitdir : target)
       } catch (err) {
         if (!(err instanceof WorkTreeLimitError)) throw err
         // Past the limit the search stops, and what it found so far
@@ -540,7 +545,7 @@ export async function grep(
         ]
       }
       let data: Uint8Array | null
-      if (revision || cached) data = await blobData(repo, entry)
+      if (stored) data = await blobData(repo, entry)
       else {
         if (await isLink(repo.vfs, target)) continue
         data = await readOptional(repo.vfs, target)

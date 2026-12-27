@@ -57,6 +57,7 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.format import oneline
 from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
     read_index,
     refuse_unresolved,
     with_fingerprint,
@@ -130,6 +131,7 @@ from mirage.commands.cli.builtin.git.types import (
     HeadRef,
     RepoLocation,
     Track,
+    WorkTree,
 )
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
@@ -507,7 +509,7 @@ async def switch_to(
         stats = {path: found.files.get(decode_text(path)) for path in sizes}
     for path, size in sizes.items():
         mode, sha = after[path]
-        entry = restored(ObjectID(sha), mode)
+        entry = restored(ObjectID(sha), mode, state.entries.get(path))
         info = stats[path]
         # A file that stats other than what was written is not the blob,
         # so its entry keeps nothing to trust.
@@ -529,7 +531,7 @@ async def switch_to(
     for path in changed:
         mode, sha = after[path]
         state.entries[path] = written.get(path) or restored(
-            ObjectID(sha), mode
+            ObjectID(sha), mode, state.entries.get(path)
         )
     for path in set(before) - set(after):
         state.entries.pop(path, None)
@@ -809,9 +811,19 @@ async def _carry_across(
     # tree, and one already staged. Leaving the staged ones out is
     # what silently threw them away. The index column wins where a path
     # has both, which is how git's own short status reads a row and how
-    # it letters this list.
+    # it letters this list, except that a file that is gone is deleted:
+    # named where HEAD has it, unless the move brings it back or drops it
+    # (git 2.50.1).
     carried = dict(unstaged) | staged
-    dirty = set(carried)
+    for name, letter in unstaged.items():
+        if letter == DELETED:
+            del carried[name]
+            recorded = before.get(encode_text(name))
+            if recorded and recorded == after.get(encode_text(name)):
+                carried[name] = DELETED
+    dirty = set(staged) | await _in_the_way(
+        vfs, location, before, after, seen, found, unstaged
+    )
     writing = _written(before, after)
     blocked = sorted(
         set(_conflicts(before, after, dirty))
@@ -826,6 +838,49 @@ async def _carry_across(
     return carried, await switch_to(
         vfs, repo, location, before, after, refreshed
     )
+
+
+async def _in_the_way(
+    vfs: Files,
+    location: RepoLocation,
+    before: Tree,
+    after: Tree,
+    entries: dict[bytes, IndexEntry],
+    found: WorkTree,
+    unstaged: dict[str, str],
+) -> set[str]:
+    """The paths whose uncommitted change in the working tree a move could
+    lose.
+
+    A file that is gone has nothing to lose: git writes the one the target
+    records, or leaves it gone. An entry git takes as it is counts as any
+    other where the move changes it (git 2.50.1).
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        before (Tree): the tree HEAD records.
+        after (Tree): the tree being switched to.
+        entries (dict[bytes, IndexEntry]): the index as it stands.
+        found (WorkTree): what the walk of the working tree found.
+        unstaged (dict[str, str]): what the working tree changed.
+    """
+    moved = {path for path in entries if before.get(path) != after.get(path)}
+    looked = {
+        path: replace(entries[path], flags=0, extended_flags=0)
+        for path in moved
+        if assumed(entries[path])
+    }
+    marked = await work_changes(vfs, location.worktree, looked, found)
+    return {
+        name
+        for name, letter in (unstaged | marked).items()
+        if encode_text(name) in moved
+        and (
+            letter != DELETED
+            or await lstat(vfs, location.worktree.join(name)) is not None
+        )
+    }
 
 
 async def tracking_report(

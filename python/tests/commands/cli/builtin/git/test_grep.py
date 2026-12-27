@@ -12,11 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from dulwich.index import FLAG_VALID
 
 from mirage.commands.cli.builtin.git import GIT
+from mirage.commands.cli.builtin.git.index_codec import (
+    parse_index,
+    render_index,
+)
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import Limit, MountMode
 from mirage.vfs.disk import DiskVFS
@@ -57,14 +63,16 @@ async def test_a_search_past_the_walk_limit_stops_with_a_fatal(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "flag, answer",
+    "flag, marked, answer",
     [
-        ("", ("a.txt:one\n128\n", STOPPED.decode())),
-        ("--cached ", ("a.txt:one\nc.txt:three\n0\n", "")),
+        ("", False, ("a.txt:one\n128\n", STOPPED.decode())),
+        ("--cached ", False, ("a.txt:one\nc.txt:three\n0\n", "")),
+        # git reads an assume-unchanged file from the repository.
+        ("", True, ("a.txt:one\nc.txt:three\n0\n", "")),
     ],
 )
 async def test_a_work_tree_counts_against_the_mount_serving_it(
-    flag: str, answer: tuple[str, str]
+    flag: str, marked: bool, answer: tuple[str, str]
 ):
     with Workspace(
         {
@@ -88,6 +96,19 @@ async def test_a_work_tree_counts_against_the_mount_serving_it(
             "echo two > /data/b.txt && echo three > /data/c.txt && "
             f"{git} add a.txt b.txt c.txt"
         )
+        if marked:
+            version, rows = parse_index(await ws.vfs.read("/meta/.git/index"))
+            valid = [
+                row._replace(
+                    entry=replace(
+                        row.entry, flags=row.entry.flags | FLAG_VALID
+                    )
+                )
+                for row in rows
+            ]
+            await ws.vfs.write(
+                "/meta/.git/index", render_index(version, valid)
+            )
         result = await ws.shell(f"{git} grep {flag}-e e; echo $?")
         assert (await result.stdout_str(), await result.stderr_str()) == answer
 

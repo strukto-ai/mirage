@@ -15,6 +15,7 @@
 import asyncio
 import posixpath
 
+from dulwich.index import FLAG_VALID
 from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
@@ -38,7 +39,7 @@ from mirage.commands.cli.builtin.git.ignore import (
     IgnoreStack,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
-from mirage.commands.cli.builtin.git.io import read_optional
+from mirage.commands.cli.builtin.git.io import lstat, read_optional
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
     LITERAL,
@@ -89,6 +90,7 @@ from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
 TAG_CACHED = "H"
+TAG_SKIPPED = "S"
 TAG_UNMERGED = "M"
 TAG_REMOVED = "R"
 TAG_MODIFIED = "C"
@@ -296,6 +298,13 @@ async def ls_files(
         changes = await work_changes(
             vfs, location.worktree, state.entries, found
         )
+        for path, entry in state.entries.items():
+            # Only what stands there goes unread for an assume-unchanged
+            # entry: whether anything does is still looked at.
+            if entry.flags & FLAG_VALID and not entry.skip_worktree:
+                name = decode_text(path)
+                if await lstat(vfs, location.worktree.join(name)) is None:
+                    changes[name] = DELETED
         if others:
             untracked = found.untracked
             if not ignored:
@@ -366,14 +375,17 @@ async def ls_files(
         code = changes.get(name)
         hexid = entry.sha.decode()
         short = hexid[: lengths.get(hexid, len(hexid))]
+        listed = TAG_SKIPPED if entry.skip_worktree else TAG_CACHED
         selections = (
-            (cached or unmerged, TAG_UNMERGED if number else TAG_CACHED),
+            (cached or unmerged, TAG_UNMERGED if number else listed),
             (deleted and code == DELETED, TAG_REMOVED),
             (modified and code is not None, TAG_MODIFIED),
         )
         for wanted, letter in selections:
             if not wanted or (deduplicate and path in printed_paths):
                 continue
+            if fl.as_bool("v") and entry.flags & FLAG_VALID:
+                letter = letter.lower()
             if not chosen(name):
                 break
             printed_paths.add(path)

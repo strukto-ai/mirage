@@ -38,6 +38,32 @@
     "serviceAccountToken": "The token lookup both TypeScript runtimes share; Python's onepassword_client does it inline."
    }
   },
+  "commands/cli/builtin/git/index_codec": {
+   "python_only": {
+    "_stamp": "dulwich keeps an entry's times, as a pair or as one number; TypeScript copies a row's fixed bytes."
+   },
+   "typescript_only": {
+    "ASSUME_UNCHANGED": "dulwich.index declares it, as FLAG_VALID.",
+    "SKIP_WORKTREE": "dulwich.index declares it, as EXTENDED_FLAG_SKIP_WORKTREE.",
+    "INTENT_TO_ADD": "dulwich.index declares it, as EXTENDED_FLAG_INTEND_TO_ADD.",
+    "EXTENDED_BIT": "dulwich.index declares it, as FLAG_EXTENDED.",
+    "STAGE_MASK": "dulwich.index declares it, as FLAG_STAGEMASK.",
+    "STAGE_SHIFT": "dulwich.index declares it, as FLAG_STAGESHIFT.",
+    "NAME_MASK": "dulwich.index declares it, as FLAG_NAMEMASK.",
+    "AT": "Python's struct lays the row out; TypeScript reads and writes it through a DataView.",
+    "rowEntry": "Python's struct lays the row out; TypeScript reads and writes it through a DataView.",
+    "stagedRow": "Python's struct lays the row out; TypeScript reads and writes it through a DataView.",
+    "KIND_MASK": "Python stages one of the modes git records; TypeScript cuts any mode down to one here.",
+    "REGULAR_KIND": "Python stages one of the modes git records; TypeScript cuts any mode down to one here.",
+    "ANY_EXECUTE": "Python stages one of the modes git records; TypeScript cuts any mode down to one here.",
+    "indexMode": "Python stages one of the modes git records; TypeScript cuts any mode down to one here."
+   }
+  },
+  "commands/cli/builtin/git/index_file": {
+   "typescript_only": {
+    "skipWorktree": "dulwich's IndexEntry has it as a property."
+   }
+  },
   "commands/cli/builtin/git/refs": {
    "python_only": {
     "RefTable": "dulwich resolves every ref through one container whose follow raises on a circling chain, so Python overrides it there; TypeScript wraps its resolve in refOid."

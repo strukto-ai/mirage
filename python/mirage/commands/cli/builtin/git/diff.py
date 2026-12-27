@@ -22,6 +22,7 @@ from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.changes import (
     head_entries,
+    index_entries,
     staged_entries,
     work_entries,
 )
@@ -267,7 +268,7 @@ async def diff(
             after = await _work_side(
                 vfs, repo, location, state, replace(parsed, pathspecs=patterns)
             )
-            state_side = shown_entries(repo, staged_entries(state))
+            state_side = shown_entries(repo, index_entries(state, after))
             before = state_side if old is None else old
             if old is None and state.conflicts:
                 parsed = replace(
@@ -616,7 +617,7 @@ async def diff_files(
     )
     state = await read_index(vfs, location.gitdir)
     after = await _work_side(vfs, repo, location, state, parsed)
-    before = shown_entries(repo, staged_entries(state))
+    before = shown_entries(repo, index_entries(state, after))
     unmerged = _unmerged_sides(repo, location, state, patterns, before, after)
     return compared(
         repo,
@@ -636,7 +637,9 @@ async def diff_index(
     """Compare a tree with the working tree, or with the index.
 
     A file staged and left alone reports the staged id; only one that
-    differs from the index reports the all-zero id.
+    differs from the index reports the all-zero id. With ``--cached`` a
+    path ``add -N`` put there shows too, as an added empty file, where
+    ``git diff`` leaves it out (git 2.50.1).
 
     Args:
         client (BackendClient): git reaches no service.
@@ -668,16 +671,16 @@ async def diff_index(
         lambda: shown_entries(repo, tree_entries(repo, tree))
     )
     state = await read_index(vfs, location.gitdir)
-    staged = shown_entries(repo, staged_entries(state))
     if cached:
         return compared(
             repo,
             location,
             parsed,
-            (before, staged),
+            (before, shown_entries(repo, index_entries(state))),
             fl,
         )
     after = await _work_side(vfs, repo, location, state, parsed)
+    staged = shown_entries(repo, index_entries(state, after))
     if fl.as_bool("m"):
         after = {**staged, **after}
     return compared(

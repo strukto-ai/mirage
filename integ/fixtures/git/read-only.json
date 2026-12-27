@@ -768,5 +768,20 @@
   "grep -EP 'on(?=e)' main",
   "grep -PF 'o.' main",
   "grep -FP 'o.' main",
-  "grep --column -P 'e' main -- docs"
+  "grep --column -P 'e' main -- docs",
+  "status",
+  "ls-files -v",
+  "ls-files -vm",
+  "ls-files -d",
+  "diff --raw",
+  "diff -- planned.txt dropped.txt",
+  "diff HEAD --name-status",
+  "diff-files",
+  "diff-index HEAD",
+  "diff-index --cached HEAD",
+  "diff-index -m HEAD",
+  "grep -l e",
+  "grep --cached -l e",
+  "grep --untracked -l unseen",
+  "describe --dirty --always"
 ]

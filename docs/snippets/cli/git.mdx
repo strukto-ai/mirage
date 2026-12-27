@@ -103,7 +103,7 @@ git -C /repo commit -am 'Remove greeting'
 
 | Command | Behavior |
 | --- | --- |
-| `add` | `-A` stages all changes, `-u` tracked changes, `-f` allows ignored paths |
+| `add` | `-A` stages all changes, `-u` tracked changes, `-f` allows ignored paths; `-N` records a new path without its content |
 | `reset` | Mixed reset from HEAD, optionally limited by paths; no revision operand or hard reset |
 | `restore` | Worktree by default, `--staged` for the index, `-SW` for both; `--source` accepts a tree-ish |
 | `rm` | Refuses uncommitted changes unless `-f`; `--cached` keeps working files; `-r` allows directories |
@@ -175,6 +175,10 @@ repositories. No repository operation opens a host path behind the VFS.
 - Host templates, hooks, editors and Git's initial-branch advisory are absent.
   Per-worktree `config.worktree` is not read. With conflicting `core.bare` and
   `core.worktree`, Mirage keeps the repository bare without Git's warning.
+- Index versions 2, 3 and 4 are read and written with the marks entries carry:
+  intent-to-add, skip-worktree and assume-unchanged. The patterns of a sparse
+  checkout are not applied: a branch move writes files they leave out, and an
+  edit to such a file is not reported. A split or sparse index is refused.
 - Working-tree replacements preserve executable modes and symlink semantics.
   They do not follow a symlink out of a directory being replaced. Nested mounts
   block removals or replacements that would consume their contents; destinations

@@ -33,10 +33,17 @@ import { GitError } from './errors.ts'
 import { readOptional } from './io.ts'
 import { detachedLine } from './ref_list.ts'
 import { readHead } from './refs.ts'
-import { branchLine, gitlinkLetters, longFormat, relativeEntries, shortFormat } from './render.ts'
+import {
+  branchLine,
+  gitlinkLetters,
+  INITIAL_COMMIT,
+  longFormat,
+  relativeEntries,
+  shortFormat,
+} from './render.ts'
 import { configValues, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import type { PathPattern, HeadRef } from './types.ts'
+import type { PathPattern, HeadRef, IndexState } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, maybeBool, startPoint, requireVfs } from './util.ts'
 import {
@@ -146,15 +153,27 @@ async function relativePrefix(repo: Repo, start: string): Promise<string> {
  *
  * Split out so `commit` can print it when it has nothing to commit: git shows
  * the whole status there rather than a one-line refusal, and two renderings of
- * the same thing would drift. Its paths are relative to `start`, where git runs.
+ * the same thing would drift. Its paths are relative to `start`, where git runs,
+ * and `state` is the index the commit would have recorded, which `-a` may have
+ * staged past the file.
  */
 export async function reportRows(
   repo: Repo,
   vfs: Files,
   head: HeadRef,
   start: string,
+  state: IndexState,
 ): Promise<Rows<StatusRow>> {
-  const [rows, state, noCommits] = await collect(repo, vfs, UNTRACKED_NORMAL, false, [], new Map())
+  const [rows, , noCommits] = await collect(
+    repo,
+    vfs,
+    UNTRACKED_NORMAL,
+    false,
+    [],
+    new Map(),
+    IGNORE_NONE,
+    state,
+  )
   const fully = await configBool(repo, 'core.quotepath', true)
   const detached = head.branch !== null ? '' : await detachedLine(repo, head)
   const upstream = await branchUpstream(repo, head, noCommits)
@@ -170,6 +189,8 @@ export async function reportRows(
         false,
         fully,
         upstream,
+        true,
+        INITIAL_COMMIT,
       ),
     )
   return { items: rows, render }

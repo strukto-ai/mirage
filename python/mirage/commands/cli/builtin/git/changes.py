@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from stat import S_IFMT, S_IFREG, S_IXUSR
 
@@ -45,6 +45,8 @@ from mirage.commands.cli.builtin.git.errors import (
     UnhashableFileError,
 )
 from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
+    intent_to_add,
     read_index,
     still_stats,
     unchanged,
@@ -110,8 +112,8 @@ CONFLICT_CODES = {
     (False, False, True): "UA",
 }
 
-# One staged verdict: its letter, the path it was renamed from, and how
-# similar the two are (0 when it is no rename).
+# One verdict of either column: its letter, the path it was renamed from, and
+# how similar the two are (0 when it is no rename).
 StagedRow = tuple[str, str | None, int]
 
 
@@ -298,7 +300,8 @@ def staged_letters(
     Conflicted paths are excluded rather than compared. An unmerged path
     holds no ordinary index entry, so comparing it against HEAD's tree
     would find the path on one side only and call it deleted, which is
-    the opposite of what is happening to it.
+    the opposite of what is happening to it. A path ``add -N`` put there
+    is no part of a commit, so it reads as one the index does not hold.
 
     Args:
         head (dict | None): HEAD's tree, or None before the first commit.
@@ -311,6 +314,11 @@ def staged_letters(
             ``pair_renames`` takes.
     """
     tree = head or {}
+    entries = {
+        path: entry
+        for path, entry in entries.items()
+        if not intent_to_add(entry)
+    }
     staged: dict[str, str] = {}
     shas: dict[str, bytes] = {}
     kinds: dict[str, int] = {}
@@ -604,6 +612,10 @@ async def work_changes(
     which keeps a branch switch from being refused over a file that was
     never missing.
 
+    An entry git takes as it is (``assumed``) reads unchanged, whatever
+    stands there. One ``add -N`` made reads added while anything stands
+    there, a repository of its own too, whose HEAD is all a diff shows.
+
     With ``refreshed``, a file that had to be read and matched its entry
     gets an entry keeping its fingerprint there, as git refreshes a stat
     it had to look behind; a caller that writes the index keeps them, so
@@ -625,7 +637,24 @@ async def work_changes(
     changes: dict[str, str] = {}
     mounts = mount_view(vfs)
     for path, entry in entries.items():
+        if assumed(entry):
+            continue
         name = decode_text(path)
+        if intent_to_add(entry):
+            linked = entry.mode == GITLINK
+            if linked and ignored == IGNORE_ALL:
+                continue
+            there = name in found.files or (
+                linked and await lstat(vfs, worktree.join(name)) is not None
+            )
+            changes[name] = ADDED if there else DELETED
+            if linked and embedded is not None and name in found.repos:
+                change = await _embedded_change(
+                    vfs, worktree, name, entry.sha, IGNORE_DIRTY
+                )
+                if change is not None:
+                    embedded[name] = replace(change, note="")
+            continue
         if entry.mode == GITLINK:
             if embedded is None or ignored == IGNORE_ALL:
                 continue
@@ -680,14 +709,69 @@ def _gitlinks(state: IndexState) -> frozenset[str]:
 
 
 def staged_entries(state: IndexState) -> Tree:
-    """The index as entries, path to (mode, id), conflict stages left out.
+    """What a commit would record, path to (mode, id): the index without
+    its conflict stages and what ``add -N`` put there.
 
     Args:
         state (IndexState): the index as read.
     """
     return {
-        path: (entry.mode, entry.sha) for path, entry in state.entries.items()
+        path: (entry.mode, entry.sha)
+        for path, entry in state.entries.items()
+        if not intent_to_add(entry)
     }
+
+
+def index_entries(state: IndexState, work: Container[bytes] = ()) -> Tree:
+    """The index as the side the work tree is compared with.
+
+    An ``add -N`` entry stands for nothing there, so its file reads as
+    added. With the file gone git shows the entry itself, an empty blob,
+    as deleted (git 2.50.1).
+
+    Args:
+        state (IndexState): the index as read.
+        work (Container[bytes]): the paths the work tree holds, none for
+            the index alone.
+    """
+    return {
+        path: (entry.mode, entry.sha)
+        for path, entry in state.entries.items()
+        if path not in work or assumed(entry) or not intent_to_add(entry)
+    }
+
+
+async def _hashed(
+    vfs: Files,
+    repo: BaseRepo,
+    location: RepoLocation,
+    name: str,
+    info: FileStat,
+) -> TreeEntry:
+    """A working-tree file as an entry, its blob held in the store for this
+    invocation only, as git writes nothing to compare one.
+
+    Args:
+        vfs (Files): the session's files.
+        repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        name (str): repository-relative path.
+        info (FileStat): what the walk found there.
+
+    Raises:
+        UnhashableFileError: the file cannot be read.
+    """
+    try:
+        data = await entry_bytes(vfs, location.worktree.join(name), info)
+    except PermissionError as exc:
+        raise UnhashableFileError(
+            name, fs_strerror(exc) or "Permission denied"
+        ) from exc
+    blob = Blob.from_string(data)
+    store = repo.object_store
+    assert isinstance(store, VfsObjectStore)
+    store.hold(blob)
+    return entry_mode(info), blob.id
 
 
 async def work_entries(
@@ -701,12 +785,10 @@ async def work_entries(
     """The working tree as entries, for the side ``git diff`` compares.
 
     The index stands for every file the walk found unchanged; a modified
-    file is hashed and its blob held in the store for this invocation
-    only, as git writes nothing on a diff. Untracked files are not part
-    of it. A path the index holds only as conflict stages is the file
-    standing there, if any: what a revision is compared with, while the
-    index side leaves it out (git shows a combined diff there, which is
-    not offered).
+    file is hashed. Untracked files are not part of it. A path the index
+    holds only as conflict stages is the file standing there, if any: what
+    a revision is compared with, while the index side leaves it out (git
+    shows a combined diff there, which is not offered).
 
     The sides are noted as ``shown_entries`` notes a tree's, so a blob
     an allowed file holds reads there whatever else stores those bytes.
@@ -740,9 +822,7 @@ async def work_entries(
     changes = await work_changes(
         vfs, location.worktree, state.entries, found, embedded, ignored
     )
-    entries = staged_entries(state)
-    store = repo.object_store
-    assert isinstance(store, VfsObjectStore)
+    entries = index_entries(state)
     for path in [*state.entries, *state.conflicts]:
         name = decode_text(path)
         # A gitlink reads as the commit its repository has out, marked
@@ -762,23 +842,53 @@ async def work_entries(
         if code is None:
             continue
         if info is None:
-            del entries[path]
+            # An added folder that holds no commit stays as the index has it.
+            if code != ADDED:
+                entries.pop(path, None)
             continue
-        try:
-            data = await entry_bytes(vfs, location.worktree.join(name), info)
-        except PermissionError as exc:
-            raise UnhashableFileError(
-                name, fs_strerror(exc) or "Permission denied"
-            ) from exc
-        blob = Blob.from_string(data)
-        store.hold(blob)
-        entries[path] = (entry_mode(info), blob.id)
+        entries[path] = await _hashed(vfs, repo, location, name, info)
     return shown_entries(repo, entries)
+
+
+async def _work_ends(
+    vfs: Files,
+    repo: BaseRepo,
+    location: RepoLocation,
+    state: IndexState,
+    found: WorkTree,
+    unstaged: dict[str, str],
+) -> dict[str, tuple[int, bytes]]:
+    """The file-type bits and blob id of each path the work tree added and
+    each it lost, which a rename there pairs by. None unless it did both,
+    which takes an ``add -N``: any other new file is untracked. A gitlink
+    pairs with nothing, since what ``add -N`` records is no commit.
+
+    Args:
+        vfs (Files): the session's files.
+        repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        state (IndexState): the index as read.
+        found (WorkTree): what the walk of the working tree found.
+        unstaged (dict[str, str]): what the work tree changed.
+    """
+    ends: dict[str, tuple[int, bytes]] = {}
+    if not {ADDED, DELETED} <= set(unstaged.values()):
+        return ends
+    for name, letter in unstaged.items():
+        entry = state.entries[encode_text(name)]
+        mode, sha = entry.mode, bytes(entry.sha)
+        if letter == ADDED and name in found.files:
+            mode, sha = await _hashed(
+                vfs, repo, location, name, found.files[name]
+            )
+        if mode != GITLINK:
+            ends[name] = S_IFMT(mode), sha
+    return ends
 
 
 def merge(
     staged: dict[str, StagedRow],
-    unstaged: dict[str, str],
+    unstaged: dict[str, StagedRow],
     conflicts: dict[str, str],
     untracked: list[str],
 ) -> list[StatusEntry]:
@@ -795,7 +905,8 @@ def merge(
 
     Args:
         staged (dict[str, StagedRow]): HEAD against the index.
-        unstaged (dict[str, str]): the index against the working tree.
+        unstaged (dict[str, StagedRow]): the index against the working
+            tree.
         conflicts (dict[str, str]): unmerged paths and their codes.
         untracked (list[str]): paths the working tree holds and the
             index does not.
@@ -804,12 +915,11 @@ def merge(
     for path in sorted(set(staged) | set(unstaged) | set(conflicts)):
         code = conflicts.get(path)
         if code is not None:
-            rows.append(StatusEntry(path, code[0], code[1]))
+            rows.append(StatusEntry(path, code[0], code[1], unmerged=True))
             continue
-        letter, origin, _score = staged.get(path, (UNCHANGED, None, 0))
-        rows.append(
-            StatusEntry(path, letter, unstaged.get(path, UNCHANGED), origin)
-        )
+        letter, origin, _ = staged.get(path, (UNCHANGED, None, 0))
+        tree, moved, _ = unstaged.get(path, (UNCHANGED, None, 0))
+        rows.append(StatusEntry(path, letter, tree, origin or moved))
     for path in sorted(untracked):
         rows.append(StatusEntry(path, UNTRACKED, UNTRACKED))
     return rows
@@ -835,6 +945,8 @@ class StatusRow:
         unmerged (bool): whether the two letters are a conflict code.
         embedded (str | None): what changed in the repository a gitlink
             records, as ``EmbeddedChange.note``.
+        tree_end (tuple[int, bytes] | None): ``end`` for the working
+            tree's own add or delete.
     """
 
     path: PathSpec
@@ -844,6 +956,7 @@ class StatusRow:
     end: tuple[int, bytes] | None = None
     unmerged: bool = False
     embedded: str | None = None
+    tree_end: tuple[int, bytes] | None = None
 
 
 def _untracked(row: StatusRow) -> bool:
@@ -873,8 +986,6 @@ def assembled(
             pair none.
     """
     staged: dict[str, str] = {}
-    shas: dict[str, bytes] = {}
-    kinds: dict[str, int] = {}
     unstaged: dict[str, str] = {}
     conflicts: dict[str, str] = {}
     untracked: list[str] = []
@@ -891,16 +1002,25 @@ def assembled(
                 staged[row.name] = row.index_status
             if row.tree_status != UNCHANGED:
                 unstaged[row.name] = row.tree_status
-            if row.end is not None:
-                kinds[row.name], shas[row.name] = row.end
+
+    def paired(
+        letters: dict[str, str], ends: dict[str, tuple[int, bytes]]
+    ) -> dict[str, StagedRow]:
+        if threshold is None:
+            return {path: (code, None, 0) for path, code in letters.items()}
+        shas = {path: sha for path, (_, sha) in ends.items()}
+        kinds = {path: kind for path, (kind, _) in ends.items()}
+        return pair_renames(store, letters, shas, kinds, threshold)
+
     notes = {row.name: row.embedded for row in shown if row.embedded}
     rows = [
         replace(row, embedded=notes[row.path]) if row.path in notes else row
         for row in merge(
-            pair_renames(store, staged, shas, kinds, threshold)
-            if threshold is not None
-            else {path: (letter, None, 0) for path, letter in staged.items()},
-            unstaged,
+            paired(staged, {row.name: row.end for row in shown if row.end}),
+            paired(
+                unstaged,
+                {row.name: row.tree_end for row in shown if row.tree_end},
+            ),
             conflicts,
             untracked,
         )
@@ -920,6 +1040,7 @@ async def collect(
     patterns: Sequence[PathPattern] = (),
     embedded: dict[str, EmbeddedChange] | None = None,
     ignored: str = IGNORE_NONE,
+    state: IndexState | None = None,
 ) -> tuple[list[StatusRow], IndexState, bool]:
     """Everything ``status`` reports, in one pass over the three sources.
 
@@ -938,8 +1059,9 @@ async def collect(
         ignored (str): what ``--ignore-submodules`` leaves out. Without
             the option, untracked files that are not reported are not in a
             gitlink's repository either (git 2.47.3).
+        state (IndexState | None): the index, None to read the file.
     """
-    state = await read_index(vfs, location.gitdir)
+    state = state or await read_index(vfs, location.gitdir)
     # HEAD's tree is read on a worker thread: it fetches objects through a
     # store that goes over the dispatcher, which a blocking read on the
     # loop that has to serve it would never get.
@@ -975,6 +1097,7 @@ async def collect(
         for raw in submodule_paths(head or {}, staged_entries(state)):
             staged.pop(decode_text(raw), None)
     conflicts = conflict_codes(state.conflicts)
+    ends = await _work_ends(vfs, repo, location, state, found, unstaged)
 
     # The verdicts name a path as text with its undecodable bytes
     # replaced; a row names the path itself, which is what a hide is
@@ -1006,6 +1129,7 @@ async def collect(
                 if embedded is not None and name in embedded
                 else None
             ),
+            tree_end=ends.get(name),
         )
         for name in sorted(set(staged) | set(unstaged))
     )

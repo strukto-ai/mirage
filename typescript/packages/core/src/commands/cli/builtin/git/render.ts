@@ -17,7 +17,6 @@ import type { StatusEntry, Upstream } from './types.ts'
 
 const UNCHANGED = ' '
 const UNTRACKED = '?'
-const UNMERGED_COLUMN = 'U'
 
 // Width of the label column, which git fixes per section rather than measuring:
 // wide enough for the longest label the section can print ("typechange:" among
@@ -35,8 +34,10 @@ const STAGED_LABELS: Record<string, string> = {
 }
 
 const WORK_LABELS: Record<string, string> = {
+  A: 'new file:',
   M: 'modified:',
   D: 'deleted:',
+  R: 'renamed:',
   T: 'typechange:',
 }
 
@@ -69,6 +70,8 @@ export const DETACHED_AT = 'HEAD detached at '
 export const DETACHED_FROM = 'HEAD detached from '
 export const NO_BRANCH = 'Not currently on any branch.'
 const NO_COMMITS = 'No commits yet'
+// What `commit` says in its place, when it prints the report.
+export const INITIAL_COMMIT = 'Initial commit'
 const BRANCH_MARK = '## '
 const NO_COMMITS_BRANCH = 'No commits yet on '
 
@@ -263,15 +266,23 @@ function labelled(label: string, path: string, width: number): string {
   return `\t${label.padEnd(width)}${path}`
 }
 
+/**
+ * The path of an entry line, after the one it was renamed from. `letter` is the
+ * section's own column of the row.
+ */
+function changedPath(row: StatusEntry, letter: string, fully: boolean): string {
+  const path = quotePath(row.path, false, fully)
+  if (letter !== 'R' || row.original === null) return path
+  return `${quotePath(row.original, false, fully)} -> ${path}`
+}
+
 /** The entry lines of the "Changes to be committed" section. */
 function stagedEntries(rows: readonly StatusEntry[], fully: boolean): string[] {
   const lines: string[] = []
   for (const row of rows) {
-    if ([UNCHANGED, UNTRACKED, UNMERGED_COLUMN, '!'].includes(row.indexStatus)) continue
+    if (row.unmerged === true || [UNCHANGED, UNTRACKED, '!'].includes(row.indexStatus)) continue
     const label = STAGED_LABELS[row.indexStatus] ?? 'modified:'
-    let path = quotePath(row.path, false, fully)
-    if (row.original !== null) path = `${quotePath(row.original, false, fully)} -> ${path}`
-    lines.push(labelled(label, path, LABEL_WIDTH))
+    lines.push(labelled(label, changedPath(row, row.indexStatus, fully), LABEL_WIDTH))
   }
   return lines
 }
@@ -280,11 +291,9 @@ function stagedEntries(rows: readonly StatusEntry[], fully: boolean): string[] {
 function workEntries(rows: readonly StatusEntry[], fully: boolean): string[] {
   const lines: string[] = []
   for (const row of rows) {
-    if (row.indexStatus === UNMERGED_COLUMN) continue
-    if (row.treeStatus === UNCHANGED || row.treeStatus === UNTRACKED || row.treeStatus === '!')
-      continue
+    if (row.unmerged === true || [UNCHANGED, UNTRACKED, '!'].includes(row.treeStatus)) continue
     const label = WORK_LABELS[row.treeStatus] ?? 'modified:'
-    const path = quotePath(row.path, false, fully)
+    const path = changedPath(row, row.treeStatus, fully)
     lines.push(
       labelled(label, row.embedded === undefined ? path : `${path} (${row.embedded})`, LABEL_WIDTH),
     )
@@ -297,7 +306,7 @@ function unmergedEntries(rows: readonly StatusEntry[], fully: boolean): string[]
   const lines: string[] = []
   for (const row of rows) {
     const label = CONFLICT_LABELS[`${row.indexStatus}${row.treeStatus}`]
-    if (label === undefined) continue
+    if (row.unmerged !== true || label === undefined) continue
     lines.push(labelled(label, quotePath(row.path, false, fully), CONFLICT_WIDTH))
   }
   return lines
@@ -343,6 +352,7 @@ function trailer(
  * @param noCommits whether HEAD resolves to nothing yet
  * @param merging whether a merge is in progress
  * @param hideUntracked whether `-uno` suppressed the scan
+ * @param unborn what a branch with no commit is told as
  */
 export function longFormat(
   rows: readonly StatusEntry[],
@@ -354,6 +364,7 @@ export function longFormat(
   fully = true,
   upstream: Upstream | null = null,
   aheadBehind = true,
+  unborn = NO_COMMITS,
 ): string {
   const staged = stagedEntries(rows, fully)
   const unmerged = unmergedEntries(rows, fully)
@@ -361,7 +372,7 @@ export function longFormat(
   const untracked = untrackedEntries(rows, fully)
   const lines: string[] = [branch !== null ? `${ON_BRANCH}${branch}` : detached]
   if (upstream !== null) lines.push(...trackingLines(upstream, aheadBehind), '')
-  if (noCommits) lines.push('', NO_COMMITS, '')
+  if (noCommits) lines.push('', unborn, '')
   if (merging) {
     lines.push(...(unmerged.length > 0 ? CONFLICT_HEADER : RESOLVED_HEADER), '')
   }
