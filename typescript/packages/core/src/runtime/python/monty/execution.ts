@@ -264,14 +264,21 @@ export class MontyExecution {
     const shared = sharesThread()
     try {
       // A pipe's producer may need the last worker in this pool.
-      let stdin: Uint8Array | null
+      let stdin: Uint8Array | null | typeof INTERRUPTED = null
       try {
-        stdin =
-          program.stdin === null ? null : await materialize(program.stdin, interruption.stop.signal)
+        if (program.stdin !== null) {
+          // The signal can interrupt a pull, but the producer's return()
+          // may never settle. The race also observes a late read failure.
+          stdin = await Promise.race([
+            materialize(program.stdin, interruption.stop.signal),
+            interruption.promise,
+          ])
+        }
       } catch (error) {
         if (interruption.stop.signal.aborted) return this.interrupted(interruption, ctx)
         throw error
       }
+      if (stdin === INTERRUPTED) return this.interrupted(interruption, ctx)
       const due = shared ? boundDeadline() : null
       const left = due === null ? null : Math.max(due.at - performance.now(), 1) / 1000
       const binds = left !== null && left <= SHARED_THREAD_SECONDS
@@ -304,7 +311,7 @@ export class MontyExecution {
       }
       const workerPid = session.workerPid
       const letGo = holdWorker(workerPid)
-      const prints = new Prints(output, errors)
+      const prints = new Prints(output, errors, workerPid)
       try {
         // The prints are handed on inside the race, so a deadline or a kill
         // still stops a run whose reader holds its last writes back. The
@@ -549,9 +556,6 @@ export class MontyExecution {
     atDeadline: boolean,
   ): Promise<[number, string] | null> {
     const module = await this.loadModule()
-    // Read before the turn starts: a session reports no pid while one is in
-    // flight.
-    const workerPid = session.workerPid
     const options: Record<string, unknown> = {
       // argv[0] is the program's own name when the caller has one (a
       // CLI install's head word), else the interpreter's placeholder.
@@ -559,17 +563,7 @@ export class MontyExecution {
       // with no operand, so an empty prog is an answer.
       inputs: { argv: [program.prog ?? DEFAULT_PROG, ...program.args], stdin },
       cwd: ctx.cwd.virtual,
-      // Monty goes on printing whatever its callback throws, so the write
-      // that passes the memory room stops the worker here.
-      printCallback: (stream: StreamName, text: string): void => {
-        try {
-          prints.write(stream, text)
-        } catch (caught) {
-          if (!(caught instanceof MemoryExhausted)) throw caught
-          logger.debug?.(`monty: worker ${String(workerPid)} printed past the memory room`)
-          killWorker(workerPid)
-        }
-      },
+      printCallback: prints.write,
       os: fs.handle,
       ...(Object.keys(externalLookup).length > 0 ? { externalLookup: { ...externalLookup } } : {}),
     }
@@ -611,8 +605,8 @@ export class MontyExecution {
  * behind the one before it; the first that fails stops the rest, and
  * `end` reports it. A reader that falls behind holds nothing back, so what
  * is chained counts against the memory room of the workspace the run began
- * in, as any object a command builds does: the write that passes it throws
- * and stops the rest.
+ * in, as any object a command builds does: the write that passes it stops
+ * the worker and drops the rest.
  */
 class Prints {
   private readonly sinks: Record<StreamName, OutputFn>
@@ -622,14 +616,19 @@ class Prints {
   private stopped = false
   private held = 0
   size = 0
-  /** What the write that passed the memory room threw, null while the chain has fitted. */
+  /** The error to report if queued writes exceeded the memory room. */
   exhausted: MemoryExhausted | null = null
 
   /**
    * @param output where stdout goes.
    * @param errors where stderr goes.
+   * @param workerPid the local worker, absent on shared-thread hosts.
    */
-  constructor(output: OutputFn, errors: OutputFn) {
+  constructor(
+    output: OutputFn,
+    errors: OutputFn,
+    private readonly workerPid: number | undefined,
+  ) {
     this.sinks = { stdout: output, stderr: errors }
   }
 
@@ -638,12 +637,16 @@ class Prints {
     const sink = this.sinks[stream]
     const data = ENC.encode(text)
     this.held += data.length
-    this.size += data.length
     if (this.budget !== null && this.held > this.budget.room()) {
       this.exhausted = new MemoryExhausted()
       this.stopped = true
-      throw this.exhausted
+      // A print callback's exception is ignored and a notification's
+      // can be caught by the guest. Stop the worker for either.
+      logger.debug?.(`monty: worker ${String(this.workerPid)} printed past the memory room`)
+      killWorker(this.workerPid)
+      return
     }
+    this.size += data.length
     this.writing = this.writing
       .then(async () => {
         if (this.failure !== null || this.stopped) return

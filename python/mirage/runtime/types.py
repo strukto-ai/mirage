@@ -32,19 +32,21 @@ CodeControl: TypeAlias = Callable[
 ]
 
 
-class CallBudget(Protocol):
-    """A program's host-call accounting, shared by the language bridges."""
-
-    def admit(self, name: str, size: int, pending: int) -> None: ...
-
-    def reply(self, name: str, size: int) -> None: ...
-
-
 # One function a program may call: its one arguments object in, its
 # answer out.
 FunctionCall: TypeAlias = Callable[
     [Mapping[str, JsonValue]], Awaitable[JsonValue]
 ]
+
+
+class CallBudget(Protocol):
+    """A program's host-call accounting, shared by the language bridges."""
+
+    def admit(self, name: str, size: int, pending: int) -> None: ...
+
+    async def invoke(
+        self, name: str, call: FunctionCall, given: Mapping[str, JsonValue]
+    ) -> JsonValue: ...
 
 
 class RuntimeIdentity(Protocol):

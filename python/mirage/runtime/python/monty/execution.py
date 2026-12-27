@@ -434,26 +434,13 @@ class MontyExecution:
                 # report exit 124 and leave the worker spinning forever,
                 # and pool teardown would block on it uninterruptibly.
                 worker_pid = session.worker_pid
+                prints.worker_pid = worker_pid
                 let_go = hold_worker(worker_pid)
-
-                def printed(stream: str, text: str) -> None:
-                    # Monty goes on printing whatever its callback
-                    # raises, so the write that passes the memory room
-                    # stops the worker here.
-                    try:
-                        prints(stream, text)
-                    except MemoryExhausted:
-                        logger.debug(
-                            "monty worker %s printed past the memory room",
-                            worker_pid,
-                        )
-                        _kill_worker(worker_pid)
-
                 try:
                     await session.feed_run(
                         program.code,
                         inputs=inputs,
-                        print_callback=printed,
+                        print_callback=prints,
                         cwd=start,
                         os=fs,
                         external_lookup=(
@@ -557,7 +544,7 @@ class _Prints:
     drops the rest, and ``end`` reports it. A reader that falls behind
     holds nothing back, so what is queued counts against the memory room
     of the workspace the run began in, as any object a command builds
-    does: the write that passes it raises and drops the rest. ``stop``
+    does: the write that passes it stops the worker and drops the rest. ``stop``
     cancels that task when the run is cancelled, so no write outlives
     the run, however many are queued.
 
@@ -566,8 +553,9 @@ class _Prints:
         errors (OutputFn): where stderr goes.
 
     Attributes:
-        exhausted (MemoryExhausted | None): what the write that passed
-            the memory room raised, None while the queue has fitted.
+        worker_pid (int | None): the local worker, once checked out.
+        exhausted (MemoryExhausted | None): the error to report if the
+            queue exceeded the memory room.
     """
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
@@ -575,6 +563,7 @@ class _Prints:
         self._queued: deque[tuple[OutputFn, bytes]] = deque()
         self._held = 0
         self.size = 0
+        self.worker_pid: int | None = None
         self._budget = memory_budget()
         self.exhausted: MemoryExhausted | None = None
         self._writing: asyncio.Task[None] | None = None
@@ -592,7 +581,13 @@ class _Prints:
         if self._budget is not None and self._held > self._budget.room():
             self.exhausted = MemoryExhausted()
             self._drop()
-            raise self.exhausted
+            # A print callback's exception is ignored and a notification's
+            # can be caught by the guest. Stop the worker for either.
+            logger.debug(
+                "monty worker %s printed past the memory room", self.worker_pid
+            )
+            _kill_worker(self.worker_pid)
+            return
         self.size += len(data)
         self._queued.append((sink, data))
         if self._writing is None or self._writing.done():

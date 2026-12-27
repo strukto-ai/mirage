@@ -18,10 +18,33 @@ from pathlib import Path
 import pytest
 
 from mirage import CodeModeLimits, MountMode, Workspace, code_mode
+from mirage.commands.cli.types import CLI
+from mirage.commands.spec.types import CommandSpec
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import ScriptSource
 from mirage.workspace.code_mode.limits import ProgramBudget
+
+RUNTIMES = pytest.mark.parametrize(
+    "runtime",
+    [
+        "monty",
+        pytest.param(
+            "quickjs",
+            marks=[
+                pytest.mark.runtime_assets,
+                pytest.mark.skipif(
+                    not (
+                        Path(os.environ.get(QUICKJS_HOME_ENV, ""))
+                        / "qjs-wasi.wasm"
+                    ).is_file(),
+                    reason=f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm",
+                ),
+            ],
+        ),
+    ],
+)
 
 
 def test_program_budget_charges_only_accepted_calls_and_delivered_values():
@@ -59,19 +82,9 @@ def test_program_budget_charges_only_accepted_calls_and_delivered_values():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "runtime",
-    ["monty", pytest.param("quickjs", marks=pytest.mark.runtime_assets)],
-)
+@RUNTIMES
 async def test_workspace_budget_and_caught_errors_reach_agent(runtime):
     js = runtime == "quickjs"
-    if (
-        js
-        and not (
-            Path(os.environ.get(QUICKJS_HOME_ENV, "")) / "qjs-wasi.wasm"
-        ).is_file()
-    ):
-        pytest.skip(f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm")
     program = (
         """try {
   for (let i=0; i<2; i++) await tools.tool_search({ query: 'π' })
@@ -128,3 +141,56 @@ except RuntimeError:
                 assert result.text == ""
         finally:
             await ws.close()
+
+
+@pytest.mark.asyncio
+@RUNTIMES
+async def test_failed_cli_replies_share_program_budget(runtime):
+    js = runtime == "quickjs"
+    ws = Workspace(
+        {},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime(), QuickJsRuntime()]
+        if js
+        else [MontyRuntime()],
+        code_mode="claude_code",
+        code_mode_limits={
+            "max_calls": 3,
+            "max_response_bytes": 4,
+            "max_total_response_bytes": 4,
+        },
+    )
+    try:
+        ws.register_cli(
+            "fail",
+            CLI(
+                spec=CommandSpec(name="fail"),
+                script=ScriptSource("raise SystemExit(argv[1])"),
+            ),
+        )
+        code = (
+            """for (const message of ['x'.repeat(128), 'π', 'π', 'π']) {
+  try { await tools.mcp__fail__fail({args: [message]}) }
+  catch (error) { log(error.message) }
+}"""
+            if js
+            else """for message in ['x' * 128, 'π', 'π', 'π']:
+    try:
+        await tools['mcp__fail__fail'](args=[message])
+    except RuntimeError as error:
+        print(error)"""
+        )
+        result = await code_mode(ws, runtime).execute({"code": code})
+        assert not result.is_error
+        assert "x" * 128 not in result.text
+        assert result.text.splitlines() == [
+            "mcp__fail__fail: RESPONSE_BYTES_EXCEEDED (130 > 4). Call ran "
+            "but its response was withheld. Verify writes before retrying.",
+            "π",
+            "mcp__fail__fail: TOTAL_RESPONSE_BYTES_EXCEEDED (8 > 4). Call ran "
+            "but its response was withheld. Verify writes before retrying.",
+            "mcp__fail__fail: TOTAL_CALLS_EXCEEDED (4 > 3). Call never started. "
+            "Continue remaining work in a new execution.",
+        ]
+    finally:
+        await ws.close()

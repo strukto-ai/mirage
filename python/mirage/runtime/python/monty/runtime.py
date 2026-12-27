@@ -228,10 +228,10 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
                     )
                 pending.add(task)
                 await fs.before_call()
-                value = await placement.functions[name](arguments)
+                call = placement.functions[name]
                 if budget is not None:
-                    budget.reply(name, len(ecma_json_text(value).encode()))
-                return value
+                    return await budget.invoke(name, call, arguments)
+                return await call(arguments)
 
             try:
                 return await called(dispatch, *given, **named)

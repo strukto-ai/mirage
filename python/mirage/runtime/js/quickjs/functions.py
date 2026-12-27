@@ -198,9 +198,11 @@ class FunctionCalls:
         given: Mapping[str, JsonValue],
     ) -> bytes | None:
         try:
-            value = await call(given)
-            if self._budget is not None:
-                self._budget.reply(name, len(ecma_json_text(value).encode()))
+            value = (
+                await self._budget.invoke(name, call, given)
+                if self._budget is not None
+                else await call(given)
+            )
             reply: Reply = {"value": value}
         except FunctionError as error:
             reply = {"error": {"name": "McpToolError", "message": str(error)}}

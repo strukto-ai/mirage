@@ -26,7 +26,12 @@ export type CodeControl = (kind: 'yield' | 'notify' | 'limit', text: string) => 
 
 export interface CallBudget {
   admit(name: string, size: number, pending: number): void
-  reply(name: string, size: number): void
+  invoke(
+    name: string,
+    call: FunctionCall,
+    given: Readonly<Record<string, JsonValue>>,
+    signal: AbortSignal,
+  ): Promise<JsonValue>
 }
 
 /** One function a program may call: its one arguments object in, its answer out. */

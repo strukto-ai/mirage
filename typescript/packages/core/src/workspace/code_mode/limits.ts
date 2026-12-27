@@ -13,8 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FunctionError } from '../../runtime/errors.ts'
-import type { CodeControl } from '../../runtime/types.ts'
+import type { CodeControl, FunctionCall } from '../../runtime/types.ts'
+import type { JsonValue } from '../../types.ts'
 import type { CodeModeLimits } from './config.ts'
+
+const ENC = new TextEncoder()
 
 /** Account for accepted calls and returned UTF-8 JSON in one program. */
 export class ProgramBudget {
@@ -73,6 +76,24 @@ export class ProgramBudget {
       )
     this.calls++
     this.requests += size
+  }
+
+  async invoke(
+    name: string,
+    call: FunctionCall,
+    given: Readonly<Record<string, JsonValue>>,
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
+    let value: JsonValue
+    try {
+      value = await call(given, signal)
+    } catch (error) {
+      if (error instanceof FunctionError)
+        this.reply(name, ENC.encode(JSON.stringify(error.message)).length)
+      throw error
+    }
+    this.reply(name, ENC.encode(JSON.stringify(value)).length)
+    return value
   }
 
   reply(name: string, size: number): void {

@@ -167,8 +167,9 @@ export class FunctionCalls {
   ): Promise<Uint8Array | null> {
     let reply: Reply
     try {
-      const value = await fn(given, this.controller.signal)
-      this.budget?.reply(name, ENC.encode(JSON.stringify(value)).length)
+      const value = this.budget
+        ? await this.budget.invoke(name, fn, given, this.controller.signal)
+        : await fn(given, this.controller.signal)
       reply = { value }
     } catch (error) {
       if (!(error instanceof FunctionError)) throw error

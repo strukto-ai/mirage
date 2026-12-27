@@ -331,11 +331,13 @@ async def test_a_write_that_fails_drops_the_rest_and_end_reports_it():
 
 # A reader that falls behind holds nothing back, so the prints it has
 # not taken count against the workspace's memory room: the write that
-# passes it raises and the rest are dropped, the held one included.
+# passes it stops the worker and the rest are dropped, the held one included.
 @pytest.mark.asyncio
-async def test_a_write_past_the_memory_room_raises_and_drops_the_rest():
+async def test_a_write_past_the_memory_room_stops_the_worker_once(monkeypatch):
     entered = asyncio.Event()
     taken: list[bytes] = []
+    killed: list[int | None] = []
+    monkeypatch.setattr(monty_execution, "_kill_worker", killed.append)
 
     async def output(data: bytes) -> None:
         taken.append(data)
@@ -344,18 +346,19 @@ async def test_a_write_past_the_memory_room_raises_and_drops_the_rest():
 
     async def fill() -> monty_execution._Prints:
         prints = monty_execution._Prints(output, _no_errors)
+        prints.worker_pid = 42
         prints("stdout", "a" * 40)
         await entered.wait()
         prints("stdout", "b" * 60)
         assert prints.exhausted is None
-        with pytest.raises(MemoryExhausted):
-            prints("stdout", "c")
+        prints("stdout", "c")
         return prints
 
     prints = await run_with_memory(MemoryBudget(100, lambda: 0), fill())
     assert isinstance(prints.exhausted, MemoryExhausted)
     prints("stdout", "late")
     await asyncio.wait_for(prints.stop(), 30)
+    assert killed == [42]
     assert taken == [b"a" * 40]
 
 
@@ -385,7 +388,8 @@ async def test_prints_a_sink_has_taken_leave_the_memory_room():
 # stopped, so a program that never ends does, and the write its sink
 # still holds is not waited for.
 @pytest.mark.asyncio
-async def test_a_run_printing_past_the_memory_room_ends_out_of_memory():
+@pytest.mark.parametrize("writer", ["print", "notify"])
+async def test_a_run_printing_past_the_memory_room_ends_out_of_memory(writer):
     execution = MontyExecution()
     taken: list[bytes] = []
     said: list[bytes] = []
@@ -397,13 +401,24 @@ async def test_a_run_printing_past_the_memory_room_ends_out_of_memory():
     async def errors(data: bytes) -> None:
         said.append(data)
 
-    code = 'while True:\n    print("x" * 100000)\n'
+    code = (
+        "while True:\n"
+        "    try:\n"
+        f'        {writer}("x" * 100000)\n'
+        "    except Exception:\n"
+        "        pass\n"
+    )
     try:
         result = await asyncio.wait_for(
             run_with_memory(
                 MemoryBudget(8 << 20, lambda: 0),
                 execution.run(
-                    Program(code=code), None, MontyFs(None, {}), output, errors
+                    Program(code=code),
+                    None,
+                    MontyFs(None, {}),
+                    output,
+                    errors,
+                    control=lambda *_: True,
                 ),
             ),
             30,

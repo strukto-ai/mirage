@@ -12,10 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Mapping
 from typing import Never
 
+from mirage.core.render.json import ecma_json_text
 from mirage.runtime.errors import FunctionError
-from mirage.runtime.types import CodeControl
+from mirage.runtime.types import CodeControl, FunctionCall
+from mirage.types import JsonValue
 from mirage.workspace.code_mode.config import CodeModeLimits
 
 
@@ -76,6 +79,17 @@ class ProgramBudget:
             )
         self._calls += 1
         self._requests += size
+
+    async def invoke(
+        self, name: str, call: FunctionCall, given: Mapping[str, JsonValue]
+    ) -> JsonValue:
+        try:
+            value = await call(given)
+        except FunctionError as error:
+            self.reply(name, len(ecma_json_text(str(error)).encode()))
+            raise
+        self.reply(name, len(ecma_json_text(value).encode()))
+        return value
 
     def reply(self, name: str, size: int) -> None:
         limits = self._limits

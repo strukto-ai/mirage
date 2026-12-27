@@ -13,8 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { CLI } from '../../commands/cli/types.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
+import { ScriptSource } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { codeMode } from '../agent/operations.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -66,6 +69,51 @@ it('charges only accepted calls and delivered values', () => {
 
 for (const runtime of ['monty', 'quickjs'] as const) {
   const js = runtime === 'quickjs'
+  it.skipIf(js && !process.env.MIRAGE_QUICKJS_HOME)(
+    `charges failed CLI responses against the ${runtime} program budget`,
+    async () => {
+      const ws = new Workspace(
+        {},
+        {
+          mode: MountMode.EXEC,
+          machines: js ? [new MontyRuntime(), new QuickJsRuntime()] : [new MontyRuntime()],
+          codeMode: 'claude_code',
+          codeModeLimits: { maxCalls: 3, maxResponseBytes: 4, maxTotalResponseBytes: 4 },
+        },
+      )
+      try {
+        ws.registerCli(
+          'fail',
+          new CLI({
+            spec: new CommandSpec({ name: 'fail' }),
+            script: new ScriptSource('raise SystemExit(argv[1])'),
+          }),
+        )
+        const code = js
+          ? `for (const message of ['x'.repeat(128), 'π', 'π', 'π']) {
+  try { await tools.mcp__fail__fail({args: [message]}) }
+  catch (error) { log(error.message) }
+}`
+          : `for message in ['x' * 128, 'π', 'π', 'π']:
+    try:
+        await tools['mcp__fail__fail'](args=[message])
+    except RuntimeError as error:
+        print(error)`
+        const result = await codeMode(ws, runtime).execute({ code })
+        expect(result.isError).toBeFalsy()
+        const text = result.content.map((item) => item.text).join('')
+        expect(text).not.toContain('x'.repeat(128))
+        expect(text.trimEnd().split('\n')).toEqual([
+          'mcp__fail__fail: RESPONSE_BYTES_EXCEEDED (130 > 4). Call ran but its response was withheld. Verify writes before retrying.',
+          'π',
+          'mcp__fail__fail: TOTAL_RESPONSE_BYTES_EXCEEDED (8 > 4). Call ran but its response was withheld. Verify writes before retrying.',
+          'mcp__fail__fail: TOTAL_CALLS_EXCEEDED (4 > 3). Call never started. Continue remaining work in a new execution.',
+        ])
+      } finally {
+        await ws.close()
+      }
+    },
+  )
   it.skipIf(js && !process.env.MIRAGE_QUICKJS_HOME)(
     `reports caught ${runtime} errors and applies workspace budgets`,
     async () => {

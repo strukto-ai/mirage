@@ -47,21 +47,24 @@
     if (typeof value === 'number') return Number.isFinite(value)
     if (typeof value !== 'object' || inside.includes(value)) return false
     const within = [...inside, value]
-    if (strict && (Object.getOwnPropertySymbols(value).length || typeof value.toJSON === 'function'))
-      return false
-    if (Array.isArray(value)) {
-      if (strict && Object.keys(value).length !== value.length) return false
-      for (let i = 0; i < value.length; i++) {
-        if (!Object.hasOwn(value, i) || !plain(value[i], within, strict)) return false
-      }
-      return true
+    const array = Array.isArray(value)
+    if (!array) {
+      const proto = Object.getPrototypeOf(value)
+      if (proto !== Object.prototype && proto !== null) return false
     }
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return false
-    return Object.keys(value).every((key) => {
+    if (!strict) {
+      if (array) return value.every((item) => plain(item, within))
+      return Object.values(value).every((item) => item === undefined || plain(item, within))
+    }
+    if ('toJSON' in value && !Object.hasOwn(value, 'toJSON')) return false
+    const keys = Reflect.ownKeys(value)
+    if (array && keys.length !== value.length + 1) return false
+    return keys.every((key, index) => {
+      if (typeof key !== 'string') return false
+      if (array && key === 'length') return true
+      if (array && key !== String(index)) return false
       const item = Object.getOwnPropertyDescriptor(value, key)
-      if (strict && !('value' in item)) return false
-      return (!strict && value[key] === undefined) || plain(value[key], within, strict)
+      return item?.enumerable && Object.hasOwn(item, 'value') && plain(item.value, within, true)
     })
   }
 

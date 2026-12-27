@@ -93,6 +93,14 @@
             "stdout": "10\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -m -e 'let reads = 0; const getter = {enumerable: true, get() { return ++reads === 1 ? \"sam\" : \"kim\" }}; const bad = [Object.defineProperty({}, \"limit\", {value: 0}), Object.defineProperty({}, \"toJSON\", getter), {query: Object.defineProperty([], 0, getter)}, {query: Object.defineProperty([], \"extra\", {value: 1})}]; for (const given of bad) { try { await tools.tool_search(given) } catch (e) { text(e instanceof TypeError) } } text(reads)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "true\ntrue\ntrue\ntrue\n0\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -458,6 +466,14 @@
           "expect": {
             "exit": 0,
             "stdout": "true\ntrue\ntrue\ntrue\ntrue\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'store(\"v\", {a: undefined, b: Array(1)}); text(load(\"v\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"b\":[null]}\n",
             "stderr": ""
           }
         },

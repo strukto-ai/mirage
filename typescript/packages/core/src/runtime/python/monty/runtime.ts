@@ -238,9 +238,9 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
                   active++
                   try {
                     await fs.beforeCall()
-                    const value = await fn(given, signal)
-                    budget?.reply(name, ENC.encode(JSON.stringify(value)).length)
-                    return value
+                    return budget
+                      ? await budget.invoke(name, fn, given, signal)
+                      : await fn(given, signal)
                   } finally {
                     active--
                   }
