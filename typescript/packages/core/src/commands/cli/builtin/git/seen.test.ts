@@ -159,6 +159,10 @@ class OnePlaceGate implements EntryGate {
     return true
   }
 
+  checkMoved(): string[] {
+    return []
+  }
+
   refusal(virtual: string): string | null {
     return virtual === this.refused ? 'sealed' : null
   }

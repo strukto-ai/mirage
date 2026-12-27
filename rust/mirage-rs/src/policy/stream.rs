@@ -102,6 +102,13 @@ enum Request {
         path: Text,
         granted: Vec<usize>,
     },
+    IoMoved {
+        walked: Vec<Walked>,
+        src: Text,
+        dst: Text,
+        names: Vec<Text>,
+        granted: Vec<usize>,
+    },
     Compile {
         profile: Profile,
     },
@@ -230,6 +237,16 @@ impl Policy {
             } => {
                 in_range(&walked, &granted, rules.tree_count(), rules.rules().len())?;
                 reply(out, rules.io_refusal(&walked, &path, &granted))
+            }
+            Request::IoMoved {
+                walked,
+                src,
+                dst,
+                names,
+                granted,
+            } => {
+                in_range(&walked, &granted, rules.tree_count(), rules.rules().len())?;
+                reply(out, rules.io_moved(&walked, &src, &dst, &names, &granted))
             }
             Request::Compile { profile } => reply(out, compile_profile(&profile)),
             Request::Restrict { base, inline } => reply(

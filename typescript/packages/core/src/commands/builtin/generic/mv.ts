@@ -635,10 +635,13 @@ export async function mvGeneric(
     }
     // The reveal guard answers before the backup so a refused move
     // cannot leave the destination renamed aside; only a directory
-    // source has anything below it to re-anchor, so a file passes.
+    // source has anything below it to re-anchor, so a file passes. The
+    // dispatcher is asked then too: only it judges what is in it.
     if (guard !== undefined && srcIsDir) {
       try {
         guard(src, target)
+        if (copies !== undefined && !across && backupDisplaces(flags.backup))
+          await copies.dispatch('rename', src, [target], { admit_only: true })
       } catch (err) {
         if (!isFsError(err)) throw err
         errors.push(moveError(src, target, strerrorOf(err)))

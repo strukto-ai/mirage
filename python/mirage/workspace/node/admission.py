@@ -52,6 +52,7 @@ from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.decisions import call_of
 from mirage.policy.match import (
     Outcome,
+    io_moved,
     io_reach,
     io_refusal,
     naming_rules,
@@ -247,6 +248,31 @@ class Admitted:
         if self.rules is None:
             return None
         return io_refusal(self.rules, self.named(), virtual, self.granted)
+
+    def check_moved(
+        self, src: str, dst: str, names: Sequence[str] = ("",)
+    ) -> list[str]:
+        """Raise ``PolicyDenied`` when a rule in force covers a name in a
+        moved folder at one end of the move only (``io_moved``); return
+        the names below which one still could.
+
+        Args:
+            src (str): absolute virtual path of the folder.
+            dst (str): absolute virtual path it moves to.
+            names (Sequence[str]): names in it; an empty one is the
+                folder itself.
+        """
+        if self.rules is None:
+            return []
+        kept, below = io_moved(
+            self.rules, self.named(), src, dst, names, self.granted
+        )
+        if kept is not None:
+            virtual, reason = kept
+            raise policy_denied(
+                Deny(reason, policy=PermissionsPolicy.__name__), virtual
+            )
+        return below
 
 
 def _seen(

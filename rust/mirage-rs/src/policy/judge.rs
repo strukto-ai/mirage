@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::profile::anchored;
 use super::tree::{Branch, CompiledTree, Line, Node, Placed, Verdict, rank, resolve};
-use super::visibility::norm_abs;
+use super::visibility::{child, norm_abs};
 use super::{
     CommandFacts, FlagFact, Matched, Outcome, PathFact, Reading, Subject, Text, Visibility,
     VisibilityMatcher, classify_paths,
@@ -44,6 +44,23 @@ pub struct RuleLeaf {
 pub struct Walked {
     pub tree: usize,
     pub branches: Vec<Branch>,
+}
+
+/// What a folder's move does to names in it: the first that must stay,
+/// and, by index, those with something below them still to judge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Moved {
+    pub kept: Option<Kept>,
+    pub below: Vec<usize>,
+}
+
+/// A name a rule keeps where it is, by index, and whether the rule covers
+/// it at the new place rather than the old.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    pub name: usize,
+    pub landing: bool,
+    pub rule: usize,
 }
 
 /// The answer for one line: the strictest decision over every tree that
@@ -396,6 +413,87 @@ impl AdmissionMatcher {
             Outcome::Ask => asks.into_iter().find(|id| !granted.contains(id)),
             Outcome::Allow => None,
         }
+    }
+
+    /// Judge the names in a folder the line moves from `src` to `dst`, each
+    /// at both places, as one more path of the line. A name goes where the
+    /// line may touch it at both, or where every rule that could refuse it
+    /// covers both or neither: a rule left behind would no longer hold, for
+    /// this command or another it also names. An empty name is the folder.
+    pub fn io_moved(
+        &self,
+        walked: &[Walked],
+        src: &[u32],
+        dst: &[u32],
+        names: &[Text],
+        granted: &[usize],
+    ) -> Moved {
+        let (src, dst) = (norm_abs(src), norm_abs(dst));
+        let mut below = Vec::new();
+        for (name, part) in names.iter().enumerate() {
+            let (old, new) = (child(&src, part), child(&dst, part));
+            if let Some((landing, rule)) = self.kept(walked, &old, &new, granted) {
+                let kept = Some(Kept {
+                    name,
+                    landing,
+                    rule,
+                });
+                return Moved { kept, below };
+            }
+            if self.tells_apart(walked, &old, &new) {
+                below.push(name);
+            }
+        }
+        Moved { kept: None, below }
+    }
+
+    /// The rule that keeps a path from moving, and whether it covers the
+    /// new one.
+    fn kept(
+        &self,
+        walked: &[Walked],
+        old: &[u32],
+        new: &[u32],
+        granted: &[usize],
+    ) -> Option<(bool, usize)> {
+        let here = self.io_refusal(walked, old, granted);
+        let there = self.io_refusal(walked, new, granted);
+        match (here, there) {
+            (None, None) => None,
+            (Some(rule), None) => Some((false, rule)),
+            (None, Some(rule)) => Some((true, rule)),
+            (Some(_), Some(_)) => walked.iter().find_map(|w| {
+                let mount = self.trees.get(w.tree).and_then(|s| s.mount.as_ref());
+                let holds = |id: usize, path: &[u32]| {
+                    mount.is_none_or(|m| under(path, m)) && self.covers(id, path)
+                };
+                Self::walked_ids(std::slice::from_ref(w))
+                    .filter(|id| match self.rules[*id].decision {
+                        Outcome::Allow => false,
+                        Outcome::Ask => !granted.contains(id),
+                        Outcome::Deny => true,
+                    })
+                    .find(|&id| holds(id, old) != holds(id, new))
+                    .map(|id| (holds(id, new), id))
+            }),
+        }
+    }
+
+    /// Whether a rule the line's walk holds could cover a name below `old`
+    /// and not the same name below `new`, or the reverse.
+    fn tells_apart(&self, walked: &[Walked], old: &[u32], new: &[u32]) -> bool {
+        walked.iter().any(|w| {
+            let mount = self.trees.get(w.tree).and_then(|s| s.mount.as_ref());
+            Self::walked_ids(std::slice::from_ref(w)).any(|id| {
+                match self.scopes.get(id).and_then(Option::as_ref) {
+                    Some(scope) => scope.tells_apart(old, new),
+                    None => mount.is_some_and(|m| {
+                        under(old, m) != under(new, m)
+                            || (!under(old, m) && (under(m, old) || under(m, new)))
+                    }),
+                }
+            })
+        })
     }
 
     /// Whether a session can run a command at all: no tree that applies
@@ -833,6 +931,69 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(m.io_refusal(&walked, &entry, &[first, second]), None);
         assert_eq!(m.io_refusal(&walked, &text("/data/x"), &[first]), None);
+    }
+
+    #[test]
+    fn a_moved_name_goes_where_its_rules_hold_at_both_ends() {
+        let m = matcher(
+            json!({
+                "*": [
+                    {"decision": "deny", "paths": ["/r/box/key.txt", "/r/new/in/closed"]},
+                    {"decision": "deny", "paths": ["*.env"]},
+                ],
+                "python3": {"decision": "deny", "paths": ["*.txt"]},
+                "mv": {"decision": "allow", "paths": ["/r/box/key.txt"]},
+                "cp": {"decision": "ask", "paths": ["/r/box/asked"]},
+            }),
+            &[],
+        );
+        let moved = |command: &str, names: &[&str], granted: &[usize]| {
+            m.io_moved(
+                &m.naming(&[text(command)], None, true),
+                &text("/r/box"),
+                &text("/r/new/"),
+                &names.iter().map(|name| text(name)).collect::<Vec<_>>(),
+                granted,
+            )
+        };
+        let kept = |command: &str, name: &str| {
+            moved(command, &[name], &[])
+                .kept
+                .map(|kept| (kept.landing, m.rules()[kept.rule].paths[0].clone()))
+        };
+        assert_eq!(moved("ls", &["", "in", "a.env", "b"], &[]).below, [0, 1]);
+        assert_eq!(moved("ls", &["b", "key.txt"], &[]).kept.unwrap().name, 1);
+        assert_eq!(kept("ls", "key.txt"), Some((false, text("/r/box/key.txt"))));
+        assert_eq!(
+            kept("ls", "in/closed"),
+            Some((true, text("/r/box/key.txt")))
+        );
+        assert_eq!(kept("ls", "in/a.env"), None);
+        // Refused at both ends, by a rule of its own and by one it leaves.
+        assert_eq!(
+            kept("python3", "key.txt"),
+            Some((false, text("/r/box/key.txt")))
+        );
+        assert_eq!(kept("python3", "b.txt"), None);
+        assert_eq!(kept("mv", "key.txt"), None);
+        let ask = moved("cp", &["asked"], &[]).kept.unwrap();
+        assert_eq!(m.rules()[ask.rule].decision, Ask);
+        assert_eq!(moved("cp", &["asked"], &[ask.rule]).kept, None);
+    }
+
+    #[test]
+    fn a_mount_trees_leaf_with_no_paths_tells_its_mount_apart() {
+        let m = matcher(json!({}), &[("/r/m", json!({"mv": "deny"}))]);
+        let walked = m.naming(&[text("mv")], None, true);
+        let below = |src: &str, dst: &str| {
+            m.io_moved(&walked, &text(src), &text(dst), &[vec![]], &[])
+                .below
+                .len()
+        };
+        assert_eq!(below("/r", "/s"), 1);
+        assert_eq!(below("/s", "/r"), 1);
+        assert_eq!(below("/r/m/a", "/r/m/b"), 0);
+        assert_eq!(below("/r/a", "/r/b"), 0);
     }
 
     #[test]

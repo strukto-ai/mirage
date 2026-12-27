@@ -46,7 +46,7 @@ import {
 } from '../../policy/index.ts'
 import { callOf } from '../../policy/decisions.ts'
 import { redirectRuling } from '../../policy/match/decide.ts'
-import { ioReach, ioRefusal, namingRules, notAllowed } from '../../policy/match/rule.ts'
+import { ioMoved, ioReach, ioRefusal, namingRules, notAllowed } from '../../policy/match/rule.ts'
 import { commandRoute, settled } from '../../policy/policies.ts'
 import { type CommandNode, CommandWord, type EntryGate } from '../../policy/types.ts'
 import type { Encoded } from '../../rs/policy.ts'
@@ -219,6 +219,19 @@ export class Admitted implements EntryGate {
     if (this.judged.has(norm(virtual))) return null
     if (this.rules === null) return null
     return ioRefusal(this.rules, this.named(), virtual, this.granted)
+  }
+
+  // Throw `PolicyDenied` when a rule in force covers a name in a moved
+  // folder at one end of the move only (`ioMoved`); return the names below
+  // which one still could.
+  checkMoved(src: string, dst: string, names: readonly string[] = ['']): string[] {
+    if (this.rules === null) return []
+    const { kept, below } = ioMoved(this.rules, this.named(), src, dst, names, this.granted)
+    if (kept !== null) {
+      const deny = { kind: 'deny', reason: kept.reason, policy: PermissionsPolicy.name } as const
+      throw policyDenied(deny, kept.virtual)
+    }
+    return below
   }
 }
 

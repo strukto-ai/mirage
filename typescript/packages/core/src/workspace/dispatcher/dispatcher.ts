@@ -177,7 +177,12 @@ import { mountKey, underPath } from '../../utils/key_prefix.ts'
 import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '../../utils/path.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
-import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
+import {
+  entryName,
+  type RemnantChannel,
+  removeRemnants,
+  visibleBelow,
+} from '../../utils/remnants.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { VFS } from '../../vfs/base.ts'
@@ -1487,7 +1492,8 @@ export class Dispatcher {
     // what the backend holds now, past the file cache, a read of what the file
     // cache alone holds, and a stat of what the backend holds now, past the
     // mount's index.
-    const admitOnly = (name === 'write' || name === 'stat') && kwargs?.admit_only === true
+    const admitOnly =
+      (name === 'write' || name === 'stat' || name === 'rename') && kwargs?.admit_only === true
     if (admitOnly) {
       kwargs = { ...kwargs }
       delete kwargs.admit_only
@@ -1630,7 +1636,7 @@ export class Dispatcher {
     call.reuseProbe = call.fresh && reuseProbe === true
     call.reuseListing = call.fresh && reuseListing === true
     call.seat = name === 'write' ? seat : null
-    await this.refuseRename(call)
+    if (!admitOnly) await this.refuseRename(call)
     if (report) report.path = call.path.virtual
     if (retained !== undefined) {
       return [await this.judgeHeld(call, retained as Uint8Array | FileStat), new IOResult()]
@@ -1647,9 +1653,11 @@ export class Dispatcher {
       }
       const owner = this.namespace.tryMountFor(call.path.virtual)
       if (owner === null) throw enoent(call.path)
-      const writeCall = CALLS.get('write')
-      if (writeCall === undefined) throw new Error('missing write call definition')
-      await this.admit(call, this.boundary(owner), writeCall)
+      const mark = CALLS.get(name)
+      if (mark === undefined) throw new Error(`missing ${name} call definition`)
+      if (name === 'rename') await this.refuseCrossMount(call, owner)
+      await this.admit(call, this.boundary(owner), mark)
+      await this.refuseEscapes(call, owner)
       memoryAnswered(report)
       return [null, new IOResult()]
     }
@@ -3391,6 +3399,46 @@ export class Dispatcher {
   }
 
   /**
+   * Refuse a rename that takes an entry of the folder out from under a path
+   * rule, or puts one under a rule.
+   *
+   * The walk judged the folder's own two names, and everything in the folder
+   * changes its name with it. So each entry is judged by both of its names
+   * too (`EntryGate.checkMoved`), from a listing the backend answers now:
+   * what a cached one leaves out would move unasked. A rename asks under its
+   * names' hold, so what a rename ahead of it put there is seen; a file
+   * another job writes there after the listing still goes along. A folder is
+   * listed only while a rule could tell its two places apart, and an entry
+   * the session cannot see is passed over, since a refusal would name it.
+   * Mirrors Python's Dispatcher._refuse_escapes.
+   */
+  private async refuseEscapes(call: Call, mount: MountEntry): Promise<void> {
+    const { ruleGate: gate, dst } = call
+    if (call.name !== 'rename' || gate === null || dst === null) return
+    if (gate.checkMoved(call.path.virtual, dst.virtual).length === 0) return
+    await this.changed(call.path.virtual, FileChangeKind.UNKNOWN, null, { times: false })
+    const mounts = this.namespace.mountPrefixes()
+    const pending = [[rstripSlash(call.path.virtual), rstripSlash(dst.virtual)] as const]
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const [folder, landing] = next
+      let entries: string[]
+      try {
+        entries = (await mount.call('readdir', folder)) as string[]
+      } catch (err) {
+        if (!isMissingPath(err) && !isEnotdir(err)) throw err
+        logger.debug?.(`no folder to judge at ${folder}`, err)
+        continue
+      }
+      const merged = mergeReaddir(call.vis, entries, mounts, this.namespace, folder)
+      const names = visibleEntries(merged, folder, call.vis).map(entryName)
+      for (const name of gate.checkMoved(folder, landing, names)) {
+        const child = PathSpec.fromStrPath(`${folder}/${name}`)
+        if (await isDirectory(mount, child)) pending.push([child.virtual, `${landing}/${name}`])
+      }
+    }
+  }
+
+  /**
    * Follow the final name, unless the op acts on the name itself.
    *
    * `nofollow` is the caller's AT_SYMLINK_NOFOLLOW: an op that acts on a
@@ -4302,6 +4350,7 @@ export class Dispatcher {
           onCall: (storeCall: Promise<unknown>) => void,
           holds: readonly KeyHold[],
         ): Promise<unknown> => {
+          await this.refuseEscapes(call, mount)
           lost = activeLost()
           before = await this.cachedBefore(call, mount)
           if (

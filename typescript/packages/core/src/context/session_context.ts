@@ -921,7 +921,8 @@ export function setAdmission<T>(gate: EntryGate, fn: () => Promise<T>): Promise<
  * as granted only when every live gate carries it (a once-grant nodded
  * for one line must not authorize another's dispatcher), and a path as
  * judged only when every live gate names it. `scopes` is true when any
- * live gate scopes, keeping walks off the unfiltered native fast paths.
+ * live gate scopes, keeping walks off the unfiltered native fast paths, and
+ * `checkMoved` looks below what any of them would.
  */
 export function getAdmission(): EntryGate | null {
   const gates = liveCallers().flatMap((caller) => (caller.gate === null ? [] : [caller.gate]))
@@ -943,6 +944,9 @@ export function getAdmission(): EntryGate | null {
         if (reason !== null) return reason
       }
       return null
+    },
+    checkMoved(src: string, dst: string, names?: readonly string[]): string[] {
+      return [...new Set(gates.flatMap((gate) => gate.checkMoved(src, dst, names)))]
     },
   }
 }

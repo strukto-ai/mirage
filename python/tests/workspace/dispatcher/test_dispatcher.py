@@ -85,6 +85,7 @@ from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.policy.mixin import SessionScopedMixin
 from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Namespace
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     DirListing,
     Effect,
@@ -2509,6 +2510,258 @@ async def test_a_commands_unlink_of_a_link_is_judged_on_the_link_entry():
         )
         assert referent.asked == ["/data/flink"]
         assert await _text(ws, "/data/real/secret") == b"s\n"
+    finally:
+        await ws.close()
+
+
+def _deny(*paths: str, decision: str = "deny") -> dict[str, Any]:
+    return {"decision": decision, "reason": "kept", "paths": list(paths)}
+
+
+async def _ruled(
+    rules: dict[str, Any],
+    vfs: VFS | Mount | None = None,
+    hide: tuple[str, ...] = (),
+    write: str | None = None,
+) -> Workspace:
+    """A workspace holding a folder ``/r/box``, whose session ``s`` runs
+    under command rules.
+
+    Args:
+        rules (dict[str, Any]): the session's ``commands``.
+        vfs (VFS | Mount | None): what ``/r`` mounts; None for RAM.
+        hide (tuple[str, ...]): the paths hidden from the session.
+        write (str | None): the workspace's write policy.
+    """
+    ws = Workspace(
+        {"/r": vfs or RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        profiles={"s": {"commands": rules, "paths": {"hide": list(hide)}}},
+        **({} if write is None else {"write": write}),
+    )
+    made = await ws.shell(
+        "mkdir -p /r/box/in /r/empty /r/full && cd /r/box && echo k > key && "
+        "echo d > in/deep && ln -s in link && echo o > /r/full/key"
+    )
+    assert made.exit_code == 0, made.stderr
+    ws.create_session("s", profile="s")
+    return ws
+
+
+async def _tree(ws: Workspace) -> bytes | None:
+    found = await ws.shell("find /r | sort; cat /r/box/key /r/full/key")
+    assert found.exit_code == 0, found.stderr
+    return found.stdout
+
+
+RENAME = "python3 -c \"import os; os.rename('/r/box', '/r/new')\""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "rules"),
+    [
+        (RENAME, {"*": _deny("/r/box/key")}),
+        (RENAME, {"*": _deny("/r/box/key", decision="ask")}),
+        (RENAME, {"*": _deny("/r/box/*")}),
+        (RENAME, {"*": _deny("/r/box/in")}),
+        (RENAME, {"*": _deny("/r/box/in/deep")}),
+        (RENAME, {"*": _deny("/r/box/link")}),
+        (RENAME, {"*": _deny("/r/new/key")}),
+        (RENAME, {"*": _deny("/r/new/in/deep")}),
+        (RENAME, {"python3": _deny("*key"), "*": _deny("/r/box/key")}),
+        ("mv /r/box /r/new", {"*": _deny("/r/new/key")}),
+        ("mv /r/box /r/empty", {"*": _deny("/r/empty/box/key")}),
+        ("mv -T /r/box /r/empty", {"*": _deny("/r/empty/key")}),
+        ("mv -b -T /r/empty /r/full", {"*": _deny("/r/full/key")}),
+        ("mv -b -T /r/box /r/full", {"*": _deny("/r/full/in/deep")}),
+        ("mv --exchange -T /r/empty /r/full", {"*": _deny("/r/full/key")}),
+        ("mv --exchange -T /r/box /r/full", {"*": _deny("/r/full/in")}),
+    ],
+)
+async def test_a_moved_folder_takes_no_name_past_a_rule(line, rules):
+    # A rule names the file, a rename the folder over it: the file must
+    # neither leave the name the rule holds at nor land on it.
+    ws = await _ruled(rules)
+    try:
+        before = await _tree(ws)
+        moved = await ws.shell(line, session_id="s")
+        assert moved.exit_code == 1
+        assert b"Permission denied" in (moved.stderr or b"")
+        assert moved.decision is not None and moved.decision.reason == "kept"
+        assert await _tree(ws) == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"*": _deny("*key")},
+        {"*": _deny("/r/*key")},
+        {"*": _deny("/r/*/key")},
+        {"*": _deny("/r/box2/key", "/r/box/absent", "/r/new/absent")},
+        {"*": _deny("/r/box/key"), "python3": "allow"},
+        {"*": _deny("/r/box/key", "/r/new/key")},
+    ],
+)
+async def test_a_folder_moves_where_its_rules_hold_at_both_ends(rules):
+    ws = await _ruled(rules)
+    try:
+        moved = await ws.shell(RENAME, session_id="s")
+        assert (moved.exit_code, moved.stderr) == (0, None)
+        found = await ws.shell("cat /r/new/key /r/new/link/deep")
+        assert found.stdout == b"k\nd\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_moved_folder_says_nothing_of_a_hidden_entry_a_rule_covers():
+    # Hidden at both names, so no refusal may say it is there.
+    ws = await _ruled({"*": _deny("/r/box/key")}, hide=("*key",))
+    try:
+        moved = await ws.shell(RENAME, session_id="s")
+        assert (moved.exit_code, moved.stderr) == (0, None)
+        assert (await ws.shell("ls /r/new", session_id="s")).stdout == (
+            b"in\nlink\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_moved_folder_counts_what_its_line_has_not_landed_yet():
+    ws = await _ruled({"*": _deny("/r/new/key")}, write="staged")
+    try:
+        moved = await ws.shell(
+            "mkdir /r/b2; echo mine > /r/b2/key; mv /r/b2 /r/new; ls /r/b2",
+            session_id="s",
+        )
+        assert moved.stdout == b"key\n"
+        assert moved.stderr == (
+            b"mv: cannot move '/r/b2' to '/r/new': Permission denied\n"
+        )
+    finally:
+        await ws.close()
+
+
+class _WatchedRAM(RAMVFS):
+    """A RAM mount that notes the folders it lists, and can hold a rename
+    until it is told to make it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed: list[str] = []
+        self.renaming = asyncio.Event()
+        self.go = asyncio.Event()
+        self.go.set()
+
+    async def readdir(self, path):
+        self.listed.append(path.virtual)
+        return await super().readdir(path)
+
+    async def rename(self, src, dst):
+        self.renaming.set()
+        await self.go.wait()
+        await super().rename(src, dst)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rules", "listed"),
+    [
+        ({}, []),
+        ({"*": _deny("/r/elsewhere/key", "*.pem", "/r/*.pem")}, []),
+        ({"*": _deny("/r/**/keys/*", "/r/*/absent")}, []),
+        ({"*": _deny("/r/new/absent")}, ["/r/box"]),
+        ({"*": _deny("/r/new/in/absent")}, ["/r/box", "/r/box/in"]),
+    ],
+)
+async def test_a_rename_lists_only_what_a_rule_could_tell_apart(rules, listed):
+    vfs = _WatchedRAM()
+    ws = await _ruled(rules, vfs)
+    try:
+        vfs.listed.clear()
+        moved = await ws.shell(RENAME, session_id="s")
+        assert (moved.exit_code, moved.stderr) == (0, None)
+        assert vfs.listed == listed
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rename_is_judged_on_what_its_folder_holds_now():
+    # A file put there since the session last listed the folder would move
+    # with it, so the backend is asked again.
+    vfs = RAMVFS()
+    ws = await _ruled(
+        {"*": _deny("/r/box/late")}, Mount(vfs, index=IndexConfig(ttl=600))
+    )
+    try:
+        assert (await ws.shell("ls /r/box", session_id="s")).stdout == (
+            b"in\nkey\nlink\n"
+        )
+        vfs._store.files["/box/late"] = b"late\n"
+        moved = await ws.shell(RENAME, session_id="s")
+        assert moved.exit_code == 1
+        assert vfs._store.files["/box/late"] == b"late\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_moves_to_a_name_a_rule_reaches_below():
+    # A folder of that name could hold what the rule closes, a file cannot.
+    ws = await _ruled({"*": _deny("/r/new/absent")})
+    try:
+        moved = await ws.shell("mv /r/box/key /r/new", session_id="s")
+        assert (moved.exit_code, moved.stderr) == (0, None)
+        assert (await ws.shell("cat /r/new")).stdout == b"k\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rename_waits_for_the_one_ahead_before_it_is_judged():
+    # The first move is still landing ``key`` in ``/r/empty`` when the
+    # second asks for ``/r/empty``: judged before its turn, it would find
+    # the folder empty.
+    vfs = _WatchedRAM()
+    ws = await _ruled({"*": _deny("/r/new/key")}, vfs)
+    ws.create_session("t", profile="s")
+    try:
+        vfs.go.clear()
+        first = asyncio.create_task(
+            ws.shell("mv -T /r/box /r/empty", session_id="s")
+        )
+        await vfs.renaming.wait()
+        second = asyncio.create_task(
+            ws.shell("mv /r/empty /r/new", session_id="t")
+        )
+        for _ in range(200):
+            await asyncio.sleep(0)
+        vfs.go.set()
+        assert (await first).exit_code == 0
+        assert (await second).exit_code == 1
+        assert (await ws.shell("cat /r/empty/key")).stdout == b"k\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rename_only_asked_about_is_not_made_or_recorded():
+    ws = await _ruled({})
+    try:
+        before = await _tree(ws)
+        recorded = len(ws.vfs.records)
+        await ws.vfs.dispatch(
+            "rename", _path("/r/box"), dst=_path("/r/new"), admit_only=True
+        )
+        assert len(ws.vfs.records) == recorded
+        assert await _tree(ws) == before
     finally:
         await ws.close()
 

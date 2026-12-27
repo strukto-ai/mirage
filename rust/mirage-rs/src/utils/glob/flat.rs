@@ -77,6 +77,31 @@ impl Flat {
             .collect()
     }
 
+    /// Each token a match could take next once it has read `subject`, and
+    /// last whether it could end there.
+    pub(super) fn reached(&self, subject: &[u32]) -> Vec<bool> {
+        let mut now = vec![false; self.tokens.len() + 1];
+        now[0] = true;
+        self.past_stars(&mut now);
+        for &cp in subject {
+            let mut next = vec![false; now.len()];
+            for (at, token) in self.tokens.iter().enumerate() {
+                if now[at] && token.accepts(cp, self.nocase) {
+                    next[at + usize::from(!matches!(token, Token::Star))] = true;
+                }
+            }
+            self.past_stars(&mut next);
+            now = next;
+        }
+        now
+    }
+
+    fn past_stars(&self, at: &mut [bool]) {
+        for (index, token) in self.tokens.iter().enumerate() {
+            at[index + 1] |= at[index] && matches!(token, Token::Star);
+        }
+    }
+
     /// Whether `subject` matches whole; `period` keeps every wildcard off
     /// its first character.
     pub(super) fn matches(&self, subject: &[u32], period: bool) -> bool {

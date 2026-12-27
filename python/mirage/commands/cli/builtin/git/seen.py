@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import posixpath
 from collections.abc import Iterator, Mapping
 from typing import TypeVar
@@ -31,15 +32,16 @@ from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import TREE
 from mirage.commands.cli.builtin.git.errors import EmptyTreeNameError
 from mirage.commands.cli.builtin.git.index_file import read_index
-from mirage.commands.cli.builtin.git.io import lstat, read_names
 from mirage.commands.cli.builtin.git.pathspec import visible_path
 from mirage.commands.cli.builtin.git.repo import Repo
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.context.session_context import current_caller
+from mirage.policy.errors import PolicyDenied
 from mirage.shell.bytes import decode_text
-from mirage.types import FileType, PathSpec
-from mirage.utils.remnants import entry_name
+from mirage.types import PathSpec
 from mirage.workspace.files import Files, reader_of
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 Entry = tuple[int, bytes]
@@ -103,10 +105,11 @@ async def refuse_escapes(
     vfs: Files, source: PathSpec, destination: PathSpec
 ) -> None:
     """Refuse a folder's move where a rule covers a name in it at one end
-    only, untracked files included.
+    only, untracked files included, before any of the line is done.
 
-    A file whose rule holds at both ends (``*.env``) is as well kept where
-    it lands, so the folder goes, as it does for ``mv``.
+    The mount judges what the folder holds, as it does once the folder
+    moves. Anything else that would stop the rename is left to the
+    rename, which git words.
 
     Args:
         vfs (Files): the session's files.
@@ -114,25 +117,14 @@ async def refuse_escapes(
         destination (PathSpec): absolute virtual path it moves to.
 
     Raises:
-        PolicyDenied: a rule refuses one of the names.
+        PolicyDenied: a rule or a policy refuses the move.
     """
-    gate = current_caller().gate
-    if gate is None or not (
-        gate.scopes(source.virtual) or gate.scopes(destination.virtual)
-    ):
-        return
-    for entry in await read_names(vfs, source):
-        name = entry_name(entry)
-        if not name:
-            continue
-        child, landing = source.join(name), destination.join(name)
-        kept = gate.refusal(child.virtual) is not None
-        if kept != (gate.refusal(landing.virtual) is not None):
-            gate.check(child.virtual)
-            gate.check(landing.virtual)
-        info = await lstat(vfs, child)
-        if info is not None and info.type is FileType.DIRECTORY:
-            await refuse_escapes(vfs, child, landing)
+    try:
+        await vfs.dispatch("rename", source, dst=destination, admit_only=True)
+    except PolicyDenied:
+        raise
+    except OSError as exc:
+        logger.debug("git: %s cannot move: %s", source.virtual, exc)
 
 
 def permitted(location: RepoLocation, relative: str) -> bool:

@@ -1552,3 +1552,19 @@ class EntryGate(Protocol):
             virtual (str): absolute virtual path of the entry.
         """
         ...
+
+    def check_moved(
+        self, src: str, dst: str, names: Sequence[str] = ("",)
+    ) -> list[str]:
+        """Raise when a rule in force covers a name in a moved folder at
+        one end of the move only, so the move would take the name out
+        from under the rule or put it there; return the names with
+        something below them a rule could still cover so.
+
+        Args:
+            src (str): absolute virtual path of the folder.
+            dst (str): absolute virtual path it moves to.
+            names (Sequence[str]): names in it; an empty one is the
+                folder itself.
+        """
+        ...

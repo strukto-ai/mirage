@@ -53,6 +53,24 @@ fn strict_under(path: &[u32], root: &[u32]) -> bool {
     path != root && under(path, root)
 }
 
+/// What every path in a folder starts with.
+fn inside(folder: &[u32]) -> Text {
+    let mut path = folder.to_vec();
+    if path.last() != Some(&SLASH) {
+        path.push(SLASH);
+    }
+    path
+}
+
+/// The path of a name in a folder, an empty name the folder's own.
+pub(crate) fn child(folder: &[u32], name: &[u32]) -> Text {
+    if name.is_empty() {
+        folder.to_vec()
+    } else {
+        [&inside(folder), name].concat()
+    }
+}
+
 fn pattern_head(pattern: &[u32]) -> Text {
     let norm = norm_abs(pattern);
     let fixed: Vec<&[u32]> = norm
@@ -105,6 +123,16 @@ impl Pattern {
             prefix.extend_from_slice(part);
             self.matcher.matches(&prefix)
         })
+    }
+
+    /// Whether the pattern could cover a name below one of two paths and
+    /// not the same name below the other, neither covered itself.
+    fn tells_apart(&self, src: &[u32], dst: &[u32]) -> bool {
+        // One with no slash goes by a name alone, so it follows it anywhere.
+        self.head.is_some() && {
+            let old = self.matcher.reached(&inside(src));
+            old.is_none() || old != self.matcher.reached(&inside(dst))
+        }
     }
 }
 
@@ -255,6 +283,26 @@ impl VisibilityMatcher {
             .map(|entry| &entry.path)
             .chain(self.patterns.iter().filter_map(|entry| entry.head.as_ref()))
             .any(|head| head == &norm || (ancestors && under(head, &norm)))
+    }
+
+    /// Whether the entries could cover a name below `src` and not the same
+    /// name below `dst`, or the reverse. An entry over a path covers all that
+    /// is below it.
+    pub fn tells_apart(&self, src: &[u32], dst: &[u32]) -> bool {
+        let covered = self.hide_depth(src).is_some();
+        if covered != self.hide_depth(dst).is_some() {
+            return true;
+        }
+        let (src, dst) = (norm_abs(src), norm_abs(dst));
+        !covered
+            && (self
+                .exact
+                .iter()
+                .any(|entry| under(&entry.path, &src) || under(&entry.path, &dst))
+                || self
+                    .patterns
+                    .iter()
+                    .any(|entry| entry.tells_apart(&src, &dst)))
     }
 
     pub fn hides_intersect(&self, path: &[u32]) -> bool {
@@ -731,6 +779,94 @@ mod tests {
         assert!(
             matcher(&["/repo/*/secret"], &[]).move_reveals(&text("/repo/sub"), &text("/public"))
         );
+    }
+
+    #[test]
+    fn a_move_is_told_apart_where_an_entry_covers_one_end_only() {
+        let (src, dst) = (text("/repo/box"), text("/repo/new"));
+        let apart = |hides: &[&str]| {
+            let vis = matcher(hides, &[]);
+            let told = vis.tells_apart(&src, &dst);
+            assert_eq!(told, vis.tells_apart(&dst, &src), "{hides:?}");
+            told
+        };
+        for one_end in [
+            "/repo/box/secret",
+            "/repo/new/a/b",
+            "/repo/box/*.txt",
+            "/repo/new/**",
+            "/repo/box",
+            "/repo/*b*.txt",
+            "/repo/[a-m]*/key",
+        ] {
+            assert!(apart(&[one_end]), "{one_end}");
+        }
+        for both_or_neither in [
+            "*.env",
+            "/repo/*.env",
+            "/repo/*.t?t",
+            "/repo/*/key",
+            "/repo/**/keys/*",
+            "/repo/?*",
+            "/repo",
+            "/repo/box2/x",
+            "/out/*",
+        ] {
+            assert!(!apart(&[both_or_neither]), "{both_or_neither}");
+        }
+        assert!(!apart(&["/repo/box", "/repo/new"]));
+        assert!(matcher(&["/repo/*.env"], &[]).tells_apart(&src, &text("/out/box")));
+        assert!(!matcher(&[], &[]).tells_apart(&src, &dst));
+    }
+
+    /// Entries of every kind around the folders of `MOVES`.
+    const ENTRIES: &str = "/ /r /r/a /r/a/c /r/a/c/d /r/b /r/b/c /r/b/c/d *d c /r/*d /r/*/c \
+                           /r/a/* /r/b/**/d /r/?/c/* /*/a /r/[ab]/*";
+    const MOVES: [(&str, &str); 4] = [
+        ("/r/a", "/r/b"),
+        ("/r/a/c", "/r/b/x"),
+        ("/r/a", "/r/b/c"),
+        ("/r/a/c", "/s"),
+    ];
+
+    /// Every two of `ENTRIES`.
+    fn entry_pairs() -> impl Iterator<Item = [&'static str; 2]> {
+        let entries = || ENTRIES.split(' ');
+        entries()
+            .enumerate()
+            .flat_map(move |(at, one)| entries().take(at + 1).map(move |two| [one, two]))
+    }
+
+    /// Paths a folder holds, up to three names deep.
+    fn held() -> Vec<String> {
+        let names = ["c", "d", "x"];
+        let mut held = names.map(String::from).to_vec();
+        for at in 0..12 {
+            for name in names {
+                held.push(format!("{}/{name}", held[at]));
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_move_not_told_apart_is_covered_alike_all_the_way_down() {
+        let (held, mut alike) = (held(), 0);
+        for pair in entry_pairs() {
+            let vis = matcher(&pair, &[]);
+            let covers = |path: String| vis.hide_depth(&text(&path)).is_some();
+            for (src, dst) in MOVES {
+                if vis.tells_apart(&text(src), &text(dst)) {
+                    continue;
+                }
+                alike += 1;
+                for name in &held {
+                    let ends = [src, dst].map(|folder| covers(format!("{folder}/{name}")));
+                    assert_eq!(ends[0], ends[1], "{pair:?} {src} {dst} {name}");
+                }
+            }
+        }
+        assert!(alike > 100, "{alike}");
     }
 
     #[test]

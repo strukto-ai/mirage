@@ -23,6 +23,7 @@ from mirage.policy.match.reads import (
     watches,
 )
 from mirage.policy.match.rule import (
+    io_moved,
     io_reach,
     io_refusal,
     naming_rules,
@@ -41,6 +42,7 @@ __all__ = [
     "decide",
     "redirect_ruling",
     "has_rules",
+    "io_moved",
     "io_reach",
     "io_refusal",
     "line_tokens",

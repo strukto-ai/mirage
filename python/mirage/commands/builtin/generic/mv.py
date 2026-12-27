@@ -788,10 +788,19 @@ async def mv_generic(
                 continue
         # The reveal guard answers before the backup so a refused move
         # cannot leave the destination renamed aside; only a directory
-        # source has anything below it to re-anchor, so a file passes.
+        # source has anything below it to re-anchor, so a file passes. The
+        # dispatcher is asked then too: only it judges what is in it.
         if guard is not None and src_is_dir:
             try:
                 guard(src, target)
+                if (
+                    copies is not None
+                    and isinstance(move, NativeMove)
+                    and backup_displaces(flags.backup)
+                ):
+                    await copies.dispatch(
+                        "rename", src, dst=target, admit_only=True
+                    )
             except FS_ERRORS as exc:
                 errors.append(_move_error(src, target, strerror_of(exc)))
                 continue

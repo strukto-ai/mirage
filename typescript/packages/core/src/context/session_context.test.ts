@@ -414,6 +414,7 @@ describe('the admission binding', () => {
       judged: new Set<string>(),
       check: () => undefined,
       refusal: () => null,
+      checkMoved: () => [],
     })
     expect(getAdmission()).toBeNull()
     const outer = gate(true)

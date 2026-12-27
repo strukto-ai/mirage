@@ -17,6 +17,7 @@ import { WordKind } from '../../commands/spec/types.ts'
 import { units } from '../../rs/document.ts'
 import { admissionMatcher, Encoded, ruleTable } from '../../rs/policy.ts'
 import type { Matched, PathSpec } from '../../types.ts'
+import { rstripSlash } from '../../utils/slash.ts'
 import { DEFAULT_DENY_REASON } from '../constants.ts'
 import { sameRule } from '../decisions.ts'
 import {
@@ -190,6 +191,46 @@ export function ioRefusal(
   const rule = ruleTable(rules)[id]
   if (rule === undefined) throw new Error('Invalid policy rule reply')
   return reasonOf(rule, null)
+}
+
+/**
+ * What a folder's move means for the names in it, each judged at its old
+ * place and its new one as `ioRefusal` judges an entry.
+ *
+ * A name goes where the command may touch it at both, or where every rule
+ * covers both or neither: `*.env` still holds where the file lands, a rule
+ * on `/repo/box/.env` does not. An empty name is the folder. `kept` is the
+ * first path a rule covers at one end only, with that rule's reason, null
+ * when there is none; `below` are the names below which a rule could still
+ * do so.
+ */
+export function ioMoved(
+  rules: AdmissionRules | null,
+  named: Encoded | null,
+  src: string,
+  dst: string,
+  names: readonly string[],
+  granted: readonly CommandRule[],
+): { kept: { virtual: string; reason: string } | null; below: string[] } {
+  if (rules === null || named === null) return { kept: null, below: [] }
+  const { kept, below } = admissionMatcher(rules).ask('io_moved', {
+    walked: named,
+    src: units(src),
+    dst: units(dst),
+    names: names.map(units),
+    granted: grantedIndices(rules, granted),
+  }) as {
+    kept: { name: number; landing: boolean; rule: number } | null
+    below: readonly number[]
+  }
+  if (kept === null) return { kept: null, below: below.map((at) => names[at] ?? '') }
+  const rule = ruleTable(rules)[kept.rule]
+  if (rule === undefined) throw new Error('Invalid policy rule reply')
+  const folder = rstripSlash(kept.landing ? dst : src)
+  return {
+    kept: { virtual: `${folder}/${names[kept.name] ?? ''}`, reason: reasonOf(rule, null) },
+    below: [],
+  }
 }
 
 /**
