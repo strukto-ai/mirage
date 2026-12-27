@@ -96,7 +96,7 @@ describe('the MCP endpoint over HTTP', () => {
       { name: 'code_execute', arguments: { code: "notify('ready')\nprint(42)" } },
       { onprogress },
     )
-    expect(result.content).toEqual([{ type: 'text', text: '42\n' }])
+    expect(result.content).toEqual([{ type: 'text', text: '[Notification] ready\n42\n' }])
     expect(updates).toEqual(['[Notification] ready'])
     const started = await client.callTool(
       { name: 'code_execute', arguments: { code: "notify('after')", yield_time_ms: 0 } },

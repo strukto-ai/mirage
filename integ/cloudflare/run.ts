@@ -22,6 +22,9 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   bindMount,
   compare,
@@ -600,6 +603,69 @@ function cloudflareWorkspace(base: string, id: string): ExecWorkspace {
   } as unknown as ExecWorkspace
 }
 
+/** A remote agent reaches the demo server only through the Worker's Monty sandbox. */
+async function checkCodeMode(base: string): Promise<void> {
+  const id = `integ-code-${runId()}`
+  const headers = { Authorization: `Bearer ${TOKEN}` }
+  const config = {
+    mounts: {},
+    mode: 'exec',
+    machines: { py: { provider: 'in_process', runtime: 'monty' } },
+    tools: {
+      demo: {
+        source: { mcp: env('MCP_URL') },
+        interfaces: { cli: false, mcp: false, code_mode: true },
+        config: { auth: { type: 'bearer', token: 'integ-token' } },
+      },
+    },
+  }
+  const created = await cloudflareFetch(`${base}/v1/workspaces`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, config }),
+  })
+  assert.equal(created.status, 201, await created.text())
+  const client = new Client({ name: 'mirage-integ', version: '1' })
+  try {
+    const url = new URL(`${base}/v1/workspaces/${id}/mcp`)
+    const transport = new StreamableHTTPClientTransport(url, { requestInit: { headers } })
+    await client.connect(transport as Transport)
+    const { tools } = await client.listTools()
+    assert(!tools.some((tool) => tool.name.startsWith('mcp__demo__')))
+    const code = [
+      "matches = await tool_search(query='list_items')",
+      "name = matches['tools'][0]['name']",
+      'notify(name)',
+      'yield_control()',
+      'reply = await tools[name]()',
+      "notify('catalog loaded')",
+      "print(reply['content'][0]['text'])",
+    ].join('\n')
+    const previews: string[] = []
+    const started = await client.callTool(
+      { name: 'code_execute', arguments: { code } },
+      undefined,
+      {
+        onprogress: ({ message }) => previews.push(message ?? ''),
+      },
+    )
+    const cell = (started.structuredContent as { cell_id?: string } | undefined)?.cell_id
+    assert(cell, JSON.stringify(started))
+    assert.deepEqual(previews, ['[Notification] mcp__demo__list_items'])
+    assert.deepEqual(started.content, [
+      { type: 'text', text: `Script running with cell ID ${cell}\n${previews[0]}\n` },
+    ])
+    const done = await client.callTool({ name: 'code_wait', arguments: { cell_id: cell } })
+    assert.deepEqual(done.content, [
+      { type: 'text', text: 'Script completed\n[Notification] catalog loaded\napple\nbanana\n' },
+    ])
+    assert.equal(done.structuredContent, undefined)
+  } finally {
+    await client.close()
+    await cloudflareWorkspace(base, id).close()
+  }
+}
+
 /** The fakes' launcher, its announced URLs put in this process's env. */
 async function startFakes(dir: string): Promise<ChildProcess> {
   const config = join(dir, 'fakes.json')
@@ -941,6 +1007,10 @@ async function main(): Promise<void> {
   // and each target opens a run of its own there.
   const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
+      if (target.id === 'cli-mcp') {
+        await checkCodeMode(base)
+        console.log('ok cloudflare MCP Code Mode')
+      }
       const { simulator, ...config } = await OPENERS[target.service ?? '']!(target)
       // A session's inline permissions document rides in as a profile of its
       // own, the one way the API names what a session runs under.

@@ -736,7 +736,7 @@ it('ends code progress at yield and buffers later notifications', async () => {
     )
     const cell = started.structuredContent as { cell_id: string }
     expect(cell.cell_id).toBeTruthy()
-    expect(firstText(started.content)).not.toContain('[Notification]')
+    expect(firstText(started.content)).toContain('[Notification] first\n')
     release()
     const result = await client.callTool({
       name: 'code_wait',

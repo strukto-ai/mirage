@@ -114,7 +114,7 @@ async def test_code_progress_is_flushed_on_the_request_loop(tmp_path):
                 progress_callback=progress,
                 meta={"progress_token": "code-http"},
             )
-            assert result.content[0].text == "42\n"
+            assert result.content[0].text == "[Notification] ready\n42\n"
             assert updates == ["[Notification] ready"]
             started = await client.call_tool(
                 "code_execute",

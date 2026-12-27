@@ -27,6 +27,7 @@ from typing import Any
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import current_caller
+from mirage.core.render.json import ecma_json_text
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import memory_budget, memory_room
 from mirage.io.types import materialize
@@ -40,7 +41,7 @@ from mirage.runtime.python.monty.constants import (
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
 from mirage.runtime.types import CodeControl, OutputFn, Program, RunResult
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +290,18 @@ class MontyExecution:
         module = load_monty_module()
         prints = _Prints(output, errors)
         if control is not None:
+
+            def notify(value: JsonValue) -> None:
+                message = (
+                    value if isinstance(value, str) else ecma_json_text(value)
+                )
+                if not message.strip():
+                    raise TypeError("notify expects non-empty text")
+                if control("notify", message):
+                    prints("stdout", f"[Notification] {message}\n")
+
             external_lookup = {
+                "notify": notify,
                 **(external_lookup or {}),
                 "yield_control": lambda: control("yield", str(prints.size)),
             }

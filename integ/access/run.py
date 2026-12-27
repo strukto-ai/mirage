@@ -38,6 +38,9 @@ tables must match), every CLI command ran on both hosts when ``dev`` is
 among them (the two CLIs' commands must match), and the ops table
 matches the adapters and the overview's matrix.
 
+Set ``MIRAGE_QUICKJS_HOME`` to the directory holding qjs-wasi.wasm to run
+the MCP progress cases in QuickJS as well as Monty.
+
 ``--deployment`` picks deployments, one per CI leg. ``--access`` and
 ``--host`` narrow a run further and skip the route and command gates;
 ``--host-jobs 2`` overlaps both hosts and ``--suite-jobs N`` runs N suites
@@ -49,6 +52,7 @@ import argparse
 import asyncio
 import base64
 import json
+import os
 import re
 import secrets
 import shlex
@@ -199,7 +203,10 @@ def compare(
 
 def runnable(suite: dict[str, Any], access: str) -> dict[str, Any]:
     cases = [
-        c for c in suite["cases"] if access in c.get("accesses", ACCESSES)
+        c
+        for c in suite["cases"]
+        if access in c.get("accesses", ACCESSES)
+        and ("requires_env" not in c or os.getenv(c["requires_env"]))
     ]
     return {**suite, "cases": cases}
 

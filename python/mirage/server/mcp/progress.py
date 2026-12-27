@@ -1,5 +1,6 @@
 import asyncio
 import codecs
+import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
@@ -15,6 +16,8 @@ from mirage.workspace.agent.operations import (
 )
 from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.workspace import Session, Workspace
+
+logger = logging.getLogger(__name__)
 
 LIMIT = 2048
 INTERVAL = 0.25
@@ -110,7 +113,14 @@ class OutputProgress:
                 notification = self._notify(
                     self._progress, f"[{stream}] {text}"
                 )
-                await on_loop(notification, self._loop)
+                try:
+                    await on_loop(notification, self._loop)
+                except Exception:
+                    if stream != "Notification":
+                        raise
+                    self._closed = True
+                    self._pending[stream] = ""
+                    logger.debug("code progress delivery failed")
 
     async def close(self) -> None:
         self._closed = True
@@ -170,10 +180,11 @@ class McpToolOperations(MirageToolOperations):
         self._mcp_session_id = session_id
 
     async def code(
-        self, arguments: Mapping[str, Any], progress: OutputProgress
+        self, name: str, arguments: Mapping[str, Any], progress: OutputProgress
     ) -> ToolResult:
         try:
-            result = await self._execute_code(arguments, None, progress.notify)
+            tools = self._with_code_progress(progress.notify)
+            result = await tools.call(name, arguments)
             await progress.finish()
             return result
         finally:

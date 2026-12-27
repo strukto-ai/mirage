@@ -2519,6 +2519,38 @@ class Mcp:
     def __init__(self, server: Server, scratch: Path) -> None:
         self.server = server
 
+    async def provision(
+        self, suite: dict[str, Any], wid: str, config: dict[str, Any]
+    ) -> None:
+        """Use another workspace as a local MCP server for gated tool calls."""
+        if suite.get("demo_mcp"):
+            demo = f"{wid}-demo"
+            await self.server.provision(
+                {}, demo, {"mounts": {"/": {"vfs": "ram", "mode": "write"}}}
+            )
+            url = f"{self.server.d.url}/v1/workspaces/{demo}/mcp"
+            auth = {"type": "bearer", "token": self.server.d.bearer()}
+            tools = {
+                "demo": {
+                    "source": {"mcp": url},
+                    "interfaces": {
+                        "cli": False,
+                        "mcp": False,
+                        "code_mode": True,
+                    },
+                    "config": {"auth": auth},
+                }
+            }
+            machines = dict(config["machines"])
+            if home := os.getenv("MIRAGE_QUICKJS_HOME"):
+                machines["js"] = {
+                    "provider": "in_process",
+                    "runtime": "quickjs",
+                    "home": home,
+                }
+            config = {**config, "tools": tools, "machines": machines}
+        await self.server.provision(suite, wid, config)
+
     def client(self, wid: str, session: str | None, op: str) -> Any:
         query = {"session_id": session} if session else {}
         if op in ALL_CALLS:
@@ -2535,7 +2567,7 @@ class Mcp:
         self, suite: dict[str, Any], prefix: str, config: dict[str, Any]
     ) -> list[Answer]:
         wid = prefix.rstrip("-")
-        await self.server.provision(suite, wid, config)
+        await self.provision(suite, wid, config)
         session = (suite.get("session") or {}).get("id")
         http, client = self.client(wid, session, suite["op"])
         async with http, client:
@@ -2566,7 +2598,7 @@ class McpStdio(Mcp):
         self, suite: dict[str, Any], prefix: str, config: dict[str, Any]
     ) -> list[Answer]:
         wid = prefix.rstrip("-")
-        await self.server.provision(suite, wid, config)
+        await self.provision(suite, wid, config)
         session = (suite.get("session") or {}).get("id")
         argv = self.server.cli(
             "mcp",
@@ -2689,17 +2721,35 @@ async def mcp_case(
         return {"text": await server.outcome(wid)}
     else:
         raise ValueError(op)
-    if step.get("progress"):
-        result = await mcp_progress(server, client, wid, tool, arguments, step)
-    else:
-        result = await client.call_tool(tool, arguments)
+    result = await mcp_call(server, client, wid, tool, arguments, step)
+    if "wait" in step:
+        assert not result.is_error and result.structured_content, result
+        cell = result.structured_content["cell_id"]
+        assert cell
+        header = f"Script running with cell ID {cell}\n"
+        assert result.content[0].text.startswith(header), result
+        initial = result.content[0].text.removeprefix(header)
+        wait = step["wait"]
+        args = {"cell_id": cell, **wait.get("arguments", {})}
+        result = await mcp_call(server, client, wid, "code_wait", args, wait)
+        assert not result.structured_content, result
+        stale = await client.call_tool("code_wait", {"cell_id": cell})
+        assert (
+            stale.is_error
+            and stale.content[0].text == "code_wait: cell not found\n"
+        ), stale
+        return {
+            "initial": initial,
+            "text": result.content[0].text,
+            "is_error": bool(result.is_error),
+        }
     return {
         "text": result.content[0].text if result.content else "",
         "is_error": bool(result.is_error),
     }
 
 
-async def mcp_progress(
+async def mcp_call(
     server: Server,
     client: Any,
     wid: str,
@@ -2707,7 +2757,7 @@ async def mcp_progress(
     arguments: dict[str, Any],
     step: dict[str, Any],
 ) -> Any:
-    """Require streamed progress before releasing a waiting shell line.
+    """Call a tool, optionally coordinating progress with a waiting line or cell.
 
     Args:
         server (Server): the HTTP server for the independent VFS gate.
@@ -2717,6 +2767,20 @@ async def mcp_progress(
         arguments (dict[str, Any]): the tool's arguments.
         step (dict[str, Any]): the expected previews and optional gate.
     """
+    target = wid if tool == "shell" else f"{wid}-demo"
+    if marker := step.get("after"):
+        async with asyncio.timeout(STREAM_WAIT):
+            while not await server.exists(target, marker):
+                pass
+    if gate := step.get("terminate_gate"):
+        try:
+            return await asyncio.wait_for(
+                client.call_tool(tool, arguments), STREAM_WAIT
+            )
+        finally:
+            await server.write_file(target, gate)
+    if not step.get("progress"):
+        return await client.call_tool(tool, arguments)
     updates: list[tuple[float, float | None, str | None]] = []
     first = asyncio.Event()
 
@@ -2729,20 +2793,42 @@ async def mcp_progress(
     pending = asyncio.create_task(
         client.call_tool(tool, arguments, progress_callback=progress)
     )
+    pending.add_done_callback(lambda _: first.set())
     try:
+        if start := step.get("wait_gate"):
+            # Probe with an empty poll while the demo holds the cell.
+            # Only release it once the token-bearing waiter is active.
+            async with asyncio.timeout(STREAM_WAIT), server.client() as http:
+                while not pending.done():
+                    reply = await http.post(
+                        f"/v1/workspaces/{wid}/tools/code_wait",
+                        json={
+                            "cell_id": arguments["cell_id"],
+                            "yield_time_ms": 0,
+                        },
+                    )
+                    reply.raise_for_status()
+                    poll = reply.json()
+                    if poll["is_error"]:
+                        assert (
+                            poll["text"]
+                            == "code_wait: cell already has an active waiter\n"
+                        ), poll
+                        break
+                    assert poll["cell_id"] == arguments["cell_id"], poll
+            assert not pending.done(), pending.result()
+            await server.write_file(target, start)
         if gate := step.get("progress_gate"):
-            await asyncio.wait_for(first.wait(), STREAM_WAIT)
-            assert not pending.done(), (
-                "progress arrived after command completion"
-            )
-            async with server.client() as http:
-                reply = await http.post(
-                    f"/v1/workspaces/{wid}/vfs/write",
-                    json={"path": gate, "data": "cmVhZHk="},
+            try:
+                await asyncio.wait_for(first.wait(), STREAM_WAIT)
+                assert not pending.done(), (
+                    "expected progress before command completion",
+                    pending.result(),
                 )
-                reply.raise_for_status()
+            finally:
+                await server.write_file(target, gate)
         result = await asyncio.wait_for(pending, STREAM_WAIT)
-        assert updates, (
+        assert updates or step.get("progress_equals") == "", (
             "the MCP call supplied a progress token but received no previews"
         )
         messages = ""
@@ -2750,13 +2836,18 @@ async def mcp_progress(
         for value, total, message in updates:
             assert total is None
             assert message is not None
-            assert message.startswith(("[stdout] ", "[stderr] "))
+            if tool == "shell":
+                assert message.startswith(("[stdout] ", "[stderr] "))
+            else:
+                assert message.startswith("[Notification] ")
             assert len(message) <= 2200
             assert value > previous
             previous = value
             messages += message
         for preview in step.get("progress_contains", []):
             assert preview in messages, (preview, messages)
+        if "progress_equals" in step:
+            assert messages == step["progress_equals"], messages
         return result
     finally:
         if not pending.done():

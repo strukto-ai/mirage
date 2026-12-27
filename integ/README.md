@@ -935,7 +935,12 @@ and tvly. `cloudflare/run.ts` starts their fakes through the launcher (the mcp
 fake as a process of its own), starts the Cloudflare test worker under
 `wrangler dev`, builds each target's mounts and CLIs as a config the way the
 node adapters build instances, and sends every line over the server API,
-checked against the same goldens. A case's `session_profiles` are
+checked against the same goldens. The `cli-mcp` target also opens a separate
+workspace that exposes the demo server only through Code Mode. An MCP client
+calls `code_execute` and `code_wait` on the Worker and checks discovery, a
+live progress preview and the output retained across a yield. Run this
+target with `cd integ && pnpm exec tsx cloudflare/run.ts cli-mcp`.
+A case's `session_profiles` are
 put on its sessions over the API. What needs more than the shell stays on the
 node battery: stat checks, faults, decisions, fresh reads and capacity are
 skipped and

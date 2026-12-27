@@ -591,7 +591,7 @@ export function createMirageMcpServer(
           }
           let progress: OutputProgress | undefined
           if (
-            (name === 'shell' || name === 'code_execute') &&
+            (name === 'shell' || name === 'code_execute' || name === 'code_wait') &&
             operations instanceof McpToolOperations
           ) {
             const token = ctx.mcpReq._meta?.progressToken
@@ -609,7 +609,7 @@ export function createMirageMcpServer(
           }
           const { cellId, ...result } =
             progress && operations instanceof McpToolOperations
-              ? await operations.code(given, progress, ctx.mcpReq.signal)
+              ? await operations.code(name, given, progress, ctx.mcpReq.signal)
               : await operations.call(name, given, ctx.mcpReq.signal)
           return cellId === undefined
             ? result

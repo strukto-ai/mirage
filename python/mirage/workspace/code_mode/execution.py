@@ -45,12 +45,11 @@ class CodeCell:
         self,
         session_id: str,
         notify: Callable[[str], None] | None,
-        notify_until_yield: bool,
     ) -> None:
         self.session_id = session_id
         self.id = uuid4().hex
         self.notify = notify
-        self.notify_until_yield = notify_until_yield
+        self.progress: Callable[[str], None] | None = None
         self.execution: ShellExecution | None = None
         self.output = CellOutput()
         self.written = 0
@@ -64,18 +63,18 @@ class CodeCell:
         self.failure: Exception | None = None
         self.task: asyncio.Task[None]
 
-    def control(self, kind: str, text: str) -> None:
+    def control(self, kind: str, text: str) -> bool | None:
         if kind == "limit":
             self.output.warnings.append(text)
         elif kind == "notify":
             if self.notify is not None:
                 self.notify(text)
-            else:
-                self.output.append(f"[Notification] {text}\n".encode())
+            if self.progress is not None:
+                self.progress(text)
+            return self.notify is None
         elif self.waiting and not self.explicit and not self.terminating:
             self.explicit = True
-            if self.notify_until_yield:
-                self.notify = None
+            self.progress = None
             if text:
                 self.boundary = max(
                     0, self.output.size + int(text) - self.written
@@ -84,6 +83,7 @@ class CodeCell:
                     self.ready.set()
             else:
                 asyncio.get_running_loop().call_soon(self.ready.set)
+        return None
 
     async def drain(
         self, start: Callable[[CodeControl], Awaitable[ShellExecution]]
@@ -133,8 +133,10 @@ class CodeCell:
         *,
         initial: bool,
         terminate: bool = False,
+        progress: Callable[[str], None] | None = None,
     ) -> Observation:
         self.waiting = True
+        self.progress = progress
         try:
             if terminate:
                 await self.stop()
@@ -170,8 +172,7 @@ class CodeCell:
                 text = f"Script {status}\n{text}"
             return Observation(text, self.failed)
         finally:
-            if self.notify_until_yield:
-                self.notify = None
+            self.progress = None
             self.waiting = False
             self.explicit = False
             self.boundary = None
@@ -191,7 +192,7 @@ class CodeCells:
         yield_time_ms: int | None,
         max_output_tokens: int | None,
         notify: Callable[[str], None] | None,
-        notify_until_yield: bool = False,
+        progress: Callable[[str], None] | None = None,
     ) -> Observation:
         if (
             sum(c.session_id == session_id for c in self._cells.values())
@@ -201,12 +202,15 @@ class CodeCells:
                 "code_execute: collect or terminate an existing cell first\n",
                 True,
             )
-        cell = CodeCell(session_id, notify, notify_until_yield)
+        cell = CodeCell(session_id, notify)
         self._cells[cell.id] = cell
         cell.task = owned_task(cell.drain(start))
         try:
             result = await cell.observe(
-                yield_time_ms, max_output_tokens, initial=True
+                yield_time_ms,
+                max_output_tokens,
+                initial=True,
+                progress=progress,
             )
         except BaseException:
             self._cells.pop(cell.id, None)
@@ -223,6 +227,7 @@ class CodeCells:
         yield_time_ms: int | None,
         max_tokens: int | None,
         terminate: bool,
+        progress: Callable[[str], None] | None = None,
     ) -> Observation:
         cell = self._cells.get(cell_id)
         if cell is None or cell.session_id != session_id:
@@ -236,7 +241,11 @@ class CodeCells:
             )
         try:
             result = await cell.observe(
-                yield_time_ms, max_tokens, initial=False, terminate=terminate
+                yield_time_ms,
+                max_tokens,
+                initial=False,
+                terminate=terminate,
+                progress=progress,
             )
         except Exception:
             self._cells.pop(cell_id, None)

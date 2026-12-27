@@ -32,7 +32,10 @@ it('charges only accepted calls and delivered values', () => {
       maxTotalRequestBytes: 5,
       maxTotalResponseBytes: 6,
     }),
-    (kind) => notes.push(kind),
+    (kind) => {
+      notes.push(kind)
+      return undefined
+    },
   )
   for (let i = 0; i < 2; i++)
     expect(() => {

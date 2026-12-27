@@ -247,7 +247,7 @@ export class MontyExecution {
     externalLookup?: (
       signal: AbortSignal,
       fs: MontyFs,
-      printed: () => number,
+      prints: Pick<Prints, 'size' | 'write'>,
     ) => Readonly<Record<string, unknown>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
@@ -320,7 +320,7 @@ export class MontyExecution {
           ctx,
           fs,
           prints,
-          externalLookup?.(stop.signal, fs, () => prints.size) ?? {},
+          externalLookup?.(stop.signal, fs, prints) ?? {},
           binds,
         )
           .finally(() => {

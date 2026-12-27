@@ -492,11 +492,19 @@ export class MirageToolOperations {
     }
   }
 
-  protected async executeCode(
+  private codeProgress?: (text: string) => void
+
+  /** Bind previews to one call without sharing its listener with other requests. */
+  protected withCodeProgress(progress: (text: string) => void): MirageToolOperations {
+    const tools = new MirageToolOperations(this.session)
+    tools.codeProgress = progress
+    return tools
+  }
+
+  private async executeCode(
     args: Readonly<Record<string, unknown>>,
     pinned?: CodeRuntime,
     signal?: AbortSignal,
-    progress?: (text: string) => void,
   ): Promise<ToolResult> {
     if (!isRecord(args) || typeof args.code !== 'string')
       return errorResult('code_execute: code must be a string\n')
@@ -515,7 +523,6 @@ export class MirageToolOperations {
     return this.codeExecute(pinned ?? (args.runtime as CodeRuntime | undefined), args.code, {
       yieldTimeMs: args.yield_time_ms as number | undefined,
       maxOutputTokens: args.max_output_tokens as number | undefined,
-      ...(progress === undefined ? {} : { notify: progress, notifyUntilYield: true }),
       signal,
     })
   }
@@ -573,6 +580,7 @@ export class MirageToolOperations {
         maxTokens,
         terminate,
         signal,
+        this.codeProgress,
       ),
     )
   }
@@ -606,8 +614,6 @@ export class MirageToolOperations {
           yieldTimeMs?: number | undefined
           maxOutputTokens?: number | undefined
           notify?: (text: string) => void
-          /** Detach a request-scoped callback on yield and buffer later notifications. */
-          notifyUntilYield?: boolean
           signal?: AbortSignal | undefined
         } = {},
   ): Promise<ToolResult> {
@@ -623,7 +629,7 @@ export class MirageToolOperations {
         `code_execute: runtime '${runtime}' is not one of this workspace's: ${listed}\n`,
       )
     }
-    const { yieldTimeMs, maxOutputTokens, notify, notifyUntilYield, signal } =
+    const { yieldTimeMs, maxOutputTokens, notify, signal } =
       'aborted' in options ? { signal: options } : options
     let source
     try {
@@ -653,7 +659,7 @@ export class MirageToolOperations {
         source.maxOutputTokens,
         notify,
         signal,
-        notifyUntilYield,
+        this.codeProgress,
       ),
     )
   }

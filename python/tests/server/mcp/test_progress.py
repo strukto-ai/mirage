@@ -1,18 +1,60 @@
 import asyncio
+import logging
 
 import pytest
 
+from mirage import MountMode, Workspace
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.progress import (
     INTERVAL,
     LIMIT,
+    McpToolOperations,
     OutputProgress,
     collect_execution,
 )
 from mirage.shell.console.types import Channel
 from mirage.utils.abort import MirageAbortError
 from mirage.workspace.shell_execution import ShellExecution
+
+
+@pytest.mark.asyncio
+async def test_failed_code_preview_keeps_the_cell_and_its_result(caplog):
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    tools = McpToolOperations(ws)
+    sent = []
+
+    async def disconnected(value, message):
+        sent.append((value, message))
+        raise OSError("private-marker")
+
+    try:
+        with caplog.at_level(
+            logging.DEBUG, logger="mirage.server.mcp.progress"
+        ):
+            first = await tools.code(
+                "code_execute",
+                {
+                    "code": "notify('before')\nyield_control()\n"
+                    "notify('after')\nprint(42)"
+                },
+                OutputProgress(disconnected),
+            )
+        assert first.cell_id
+        assert first.text.endswith("[Notification] before\n")
+        assert sent == [(1, "[Notification] before")]
+        assert (
+            "mirage.server.mcp.progress",
+            logging.DEBUG,
+            "code progress delivery failed",
+        ) in caplog.record_tuples
+        assert "private-marker" not in caplog.text
+        last = await tools.code_wait(first.cell_id)
+        assert last.text == "Script completed\n[Notification] after\n42\n"
+        assert (await tools.code_wait(first.cell_id)).is_error
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

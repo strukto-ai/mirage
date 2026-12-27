@@ -701,7 +701,7 @@ async def test_code_progress_ends_at_yield_and_buffers_later_notifications():
                 meta={"progress_token": "code-test"},
             )
             assert started.structured_content is not None
-            assert "[Notification]" not in started.content[0].text
+            assert started.content[0].text.endswith("[Notification] first\n")
             release.set()
             result = await client.call_tool(
                 "code_wait", {"cell_id": started.structured_content["cell_id"]}

@@ -79,8 +79,10 @@
       ask(['yield'])
     })
     define('notify', function notify(value) {
-      const reply = ask(['notify', shown(value)])
+      const message = shown(value)
+      const reply = ask(['notify', message])
       if (reply.error) throw thrown(reply, undefined, notify)
+      if (reply.print) std.out.puts('[Notification] ' + message + '\n')
     })
     // Fetch declarations only on first access, never in the program's argv.
     let catalog

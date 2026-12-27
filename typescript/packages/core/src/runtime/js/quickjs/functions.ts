@@ -110,7 +110,7 @@ export class FunctionCalls {
     }
     if (kind === 'notify' && rest.length === 1 && typeof rest[0] === 'string') {
       if (!rest[0].trim()) return failed('TypeError', 'notify expects non-empty text')
-      this.control?.('notify', rest[0])
+      if (this.control?.('notify', rest[0])) return ENC.encode('{"print":true}')
       return ENC.encode('{}')
     }
     if (kind === 'catalog' && !rest.length) return valued(this.catalog?.() ?? [])

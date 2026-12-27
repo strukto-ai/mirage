@@ -198,6 +198,31 @@
    ]
   },
   {
+   "id": "code_progress",
+   "op": "tool",
+   "demo_mcp": true,
+   "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
+   "cases": [
+    {"id": "keeps_notifications_without_a_listener", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "notify('ready α')\nprint(42)"}}, "expect": {"text": "[Notification] ready α\n42\n", "is_error": false}},
+    {"id": "live_monty_notifications_on_execute_and_wait", "accesses": ["mcp", "mcp_stdio"], "input": {
+     "tool": "code_execute",
+     "arguments": {"runtime": "monty", "code": "print('enter')\nnotify('starting α')\nawait mcp__demo__shell(command='while [ ! -e /started ]; do sleep 0.01; done')\nyield_control()\nawait mcp__demo__shell(command='while [ ! -e /waiting ]; do sleep 0.01; done')\nnotify('collecting 世界')\nr = await mcp__demo__shell(command='while [ ! -e /collected ]; do sleep 0.01; done; echo done')\nprint(r['content'][0]['text'].strip())"},
+     "progress": true, "progress_gate": "/started", "progress_equals": "[Notification] starting α",
+     "wait": {"progress": true, "wait_gate": "/waiting", "progress_gate": "/collected", "progress_equals": "[Notification] collecting 世界"}
+    }, "expect": {"initial": "enter\n[Notification] starting α\n", "text": "Script completed\n[Notification] collecting 世界\ndone\n", "is_error": false}},
+    {"id": "live_quickjs_notifications_on_execute_and_wait", "accesses": ["mcp", "mcp_stdio"], "requires_env": "MIRAGE_QUICKJS_HOME", "input": {
+     "tool": "code_execute",
+     "arguments": {"runtime": "quickjs", "code": "text('enter'); notify('starting α'); await tools.mcp__demo__shell({command: 'while [ ! -e /js-started ]; do sleep 0.01; done'}); yield_control(); await tools.mcp__demo__shell({command: 'while [ ! -e /js-waiting ]; do sleep 0.01; done'}); notify('collecting 世界'); const r = await tools.mcp__demo__shell({command: 'while [ ! -e /js-collected ]; do sleep 0.01; done; echo done'}); text(r.content[0].text.trim())"},
+     "progress": true, "progress_gate": "/js-started", "progress_equals": "[Notification] starting α",
+     "wait": {"progress": true, "wait_gate": "/js-waiting", "progress_gate": "/js-collected", "progress_equals": "[Notification] collecting 世界"}
+    }, "expect": {"initial": "enter\n[Notification] starting α\n", "text": "Script completed\n[Notification] collecting 世界\ndone\n", "is_error": false}},
+    {"id": "buffers_after_yield_for_a_wait_without_progress", "accesses": ["mcp", "mcp_stdio"], "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "notify('before')\nyield_control()\nnotify('after')\nprint(42)"}, "progress": true, "progress_equals": "[Notification] before", "wait": {}}, "expect": {"initial": "[Notification] before\n", "text": "Script completed\n[Notification] after\n42\n", "is_error": false}},
+    {"id": "reports_notifications_before_a_failure", "accesses": ["mcp", "mcp_stdio"], "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "notify('attempt')\nraise ValueError('no')"}, "progress": true, "progress_equals": "[Notification] attempt"}, "expect": {"text": "[Notification] attempt\nTraceback (most recent call last):\n  File \"<python-input-0>\", line 2, in <module>\n    raise ValueError('no')\nValueError: no\n", "is_error": true}},
+    {"id": "timeout_buffers_without_replaying_on_the_next_token", "accesses": ["mcp", "mcp_stdio"], "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "yield_time_ms": 0, "code": "notify('between')\nawait mcp__demo__shell(command='touch /buffered')\nprint(42)"}, "progress": true, "progress_equals": "", "wait": {"after": "/buffered", "progress": true, "progress_equals": ""}}, "expect": {"initial": "", "text": "Script completed\n[Notification] between\n42\n", "is_error": false}},
+    {"id": "terminates_after_progress", "accesses": ["mcp", "mcp_stdio"], "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "notify('ready')\nyield_control()\nawait mcp__demo__shell(command='touch /blocked; while [ ! -e /terminated ]; do sleep 0.01; done')\nprint('wrong')"}, "progress": true, "progress_equals": "[Notification] ready", "wait": {"arguments": {"terminate": true}, "after": "/blocked", "terminate_gate": "/terminated"}}, "expect": {"initial": "[Notification] ready\n", "text": "Script terminated\n", "is_error": false}}
+   ]
+  },
+  {
    "id": "bytes",
    "op": "bytes",
    "setup": [],

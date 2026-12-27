@@ -140,8 +140,6 @@ async def test_code_mode_exec_preserves_raw_source_in_responses(
             source,
             yield_time_ms=None,
             max_output_tokens=None,
-            notify=None,
-            notify_until_yield=False,
         )
         assert result.final_output == "3\n"
     finally:
@@ -176,8 +174,6 @@ async def test_code_mode_exec_requires_only_codex_quickjs(
             "{",
             yield_time_ms=None,
             max_output_tokens=None,
-            notify=None,
-            notify_until_yield=False,
         )
     finally:
         await ws.close()

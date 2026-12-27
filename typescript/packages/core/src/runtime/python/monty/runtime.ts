@@ -228,7 +228,7 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
     const control = ctx.runtime?.codeControl
     const functions = ctx.runtime?.functions ?? {}
     return await execution
-      .run(program, ctx, live, output, errors, (signal, fs, printed) => {
+      .run(program, ctx, live, output, errors, (signal, fs, prints) => {
         const tools = Object.fromEntries(
           Object.entries(functions).map(([name, fn]) => {
             const callback = (...raw: unknown[]) => {
@@ -261,11 +261,12 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
           tools,
           ...((ctx.runtime?.codeMode ?? 'codex') === 'codex'
             ? {
-                yield_control: () => control?.('yield', String(printed())),
+                yield_control: () => control?.('yield', String(prints.size)),
                 notify: (value: unknown) => {
                   const message = typeof value === 'string' ? value : JSON.stringify(plain(value))
                   if (!message.trim()) throw new TypeError('notify expects non-empty text')
-                  control?.('notify', message)
+                  if (control?.('notify', message))
+                    prints.write('stdout', `[Notification] ${message}\n`)
                 },
                 exit,
               }

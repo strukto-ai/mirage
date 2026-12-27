@@ -377,6 +377,7 @@ class MirageToolOperations:
         self, session: SessionLike, stale_write_protection: bool = True
     ) -> None:
         self._session = session
+        self._code_progress: Callable[[str], None] | None = None
         self._own = (
             None
             if stale_write_protection
@@ -836,11 +837,18 @@ class MirageToolOperations:
             ),
         )
 
+    def _with_code_progress(
+        self, progress: Callable[[str], None]
+    ) -> "MirageToolOperations":
+        """Keep the preview listener local to one request."""
+        tools = MirageToolOperations(self._session)
+        tools._code_progress = progress
+        return tools
+
     async def _execute_code(
         self,
         args: Mapping[str, Any],
         pinned: CodeRuntime | None,
-        progress: Callable[[str], None] | None = None,
     ) -> ToolResult:
         if not isinstance(args, Mapping) or not isinstance(
             args.get("code"), str
@@ -861,8 +869,6 @@ class MirageToolOperations:
             args["code"],
             yield_time_ms=args.get("yield_time_ms"),
             max_output_tokens=args.get("max_output_tokens"),
-            notify=progress,
-            notify_until_yield=progress is not None,
         )
 
     async def _wait_code(self, args: Mapping[str, Any]) -> ToolResult:
@@ -921,6 +927,7 @@ class MirageToolOperations:
                 yield_time_ms,
                 max_tokens,
                 terminate,
+                self._code_progress,
             )
         )
 
@@ -932,7 +939,6 @@ class MirageToolOperations:
         yield_time_ms: int | None = None,
         max_output_tokens: int | None = None,
         notify: Callable[[str], None] | None = None,
-        notify_until_yield: bool = False,
     ) -> ToolResult:
         """Run a program in the session and answer what it printed.
 
@@ -955,8 +961,6 @@ class MirageToolOperations:
             yield_time_ms (int | None): return a cell ID after this interval.
             max_output_tokens (int | None): approximate budget for this batch.
             notify (Callable[[str], None] | None): receive progress directly.
-            notify_until_yield (bool): detach a request-scoped callback at
-                the first yield and buffer later notifications as output.
 
         Returns:
             ToolResult: what the program printed, its failure, or that
@@ -1002,7 +1006,7 @@ class MirageToolOperations:
                 source.yield_time_ms,
                 source.max_output_tokens,
                 notify,
-                notify_until_yield,
+                self._code_progress,
             )
         )
 

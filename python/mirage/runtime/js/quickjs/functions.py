@@ -141,8 +141,8 @@ class FunctionCalls:
         if kind == "notify" and len(rest) == 1 and isinstance(rest[0], str):
             if not rest[0].strip():
                 return _failed("TypeError", "notify expects non-empty text")
-            if self._control:
-                self._control("notify", rest[0])
+            if self._control and self._control("notify", rest[0]):
+                return b'{"print":true}'
             return b"{}"
         if kind == "catalog" and not rest:
             return _valued(

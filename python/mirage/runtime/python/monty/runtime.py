@@ -209,15 +209,6 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
         control = placement.code_control
         budget = placement.budget
 
-        def notify(value: JsonValue) -> None:
-            message = (
-                value if isinstance(value, str) else ecma_json_text(value)
-            )
-            if not message.strip():
-                raise TypeError("notify expects non-empty text")
-            if control is not None:
-                control("notify", message)
-
         async def invoke(
             name: str, /, *given: JsonValue, **named: JsonValue
         ) -> JsonValue:
@@ -269,7 +260,7 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
                     **callbacks,
                     "tools": callbacks,
                     **(
-                        {"notify": notify, "exit": _exit}
+                        {"exit": _exit}
                         if placement.code_mode == "codex"
                         else {}
                     ),

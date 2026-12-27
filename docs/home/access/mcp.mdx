@@ -383,11 +383,17 @@ Mirage then sends `notifications/progress` messages that start with `[stdout]`
 or `[stderr]`, over HTTP and `mirage mcp` alike. Previews are trimmed and
 batched, so take the full output from the final result.
 
-A `code_execute` call with a progress token forwards `notify(value)` as
-`notifications/progress` while the request is open. The messages start
-with `[Notification]` and can be batched or trimmed. After the call
-returns a cell ID, later notifications appear in the cell's output. If
-the client sends no progress token, all notifications go to the output.
+For Code Mode, pass a separate progress token on each `code_execute` or
+`code_wait` request that should receive live previews. When the program
+calls `notify(value)`, Mirage sends a `notifications/progress` message
+starting with `[Notification]` to the active request. Previews can be
+batched or trimmed. A delivery failure leaves the program running.
+
+The tool result includes the same notification in output order, subject
+to the usual output budget. Notifications between calls appear in the
+next batch without replaying a preview. Clients that ignore progress
+can read the result as usual. To return a batch early, have the program
+call `yield_control()`.
 
 ## VFS calls
 

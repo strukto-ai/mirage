@@ -866,9 +866,11 @@ class MirageMcpServer:
                     self._session.explain.shell(given["command"])
                 )
                 return _json(explanation_to_dict(said))
-            if params.name in ("shell", "code_execute") and isinstance(
-                self._ops, McpToolOperations
-            ):
+            if params.name in (
+                "shell",
+                "code_execute",
+                "code_wait",
+            ) and isinstance(self._ops, McpToolOperations):
                 token = (
                     ctx.meta.get("progress_token")
                     if ctx.meta is not None
@@ -889,7 +891,9 @@ class MirageMcpServer:
                     )
                 if progress is not None:
                     return _to_mcp(
-                        await self.hop(self._ops.code(given, progress))
+                        await self.hop(
+                            self._ops.code(params.name, given, progress)
+                        )
                     )
             return _to_mcp(await self._ops.call(params.name, given))
         except Exception as exc:

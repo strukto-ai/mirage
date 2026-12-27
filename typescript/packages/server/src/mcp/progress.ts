@@ -1,4 +1,6 @@
 import { ConcurrencyLimiter } from '@struktoai/mirage-core/concurrency/limiter'
+import { currentRequest } from '@struktoai/mirage-core/io/web/request'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 import type { StreamName } from '@struktoai/mirage-core/io/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
@@ -8,6 +10,8 @@ import {
   MirageToolOperations,
   type ToolResult,
 } from '@struktoai/mirage-core/workspace/agent/operations'
+
+const logger = getLogger('mirage.server.mcp.progress')
 
 export const LIMIT = 2048
 export const INTERVAL = 0.25
@@ -27,6 +31,7 @@ export class OutputProgress {
   private failure: { reason: unknown } | undefined
   private cancel: (() => void) | undefined
   private closed = false
+  private poll: ReturnType<typeof setInterval> | undefined
 
   constructor(private readonly send: (progress: number, message: string) => Promise<void>) {}
 
@@ -65,11 +70,18 @@ export class OutputProgress {
       joined.length <= LIMIT ? joined.join('') : '…' + joined.slice(-(LIMIT - 1)).join('')
   }
 
+  /** A Worker cell can belong to an earlier request. Schedule I/O only on this waiter. */
+  pollNotifications(): void {
+    this.poll = setInterval(() => {
+      this.schedule()
+    }, INTERVAL * 1000)
+  }
+
   notify(text: string): void {
     if (this.closed || this.failure !== undefined) return
     const separator = this.pending.Notification ? '\n' : ''
     this.append('Notification', separator + text)
-    this.schedule()
+    if (this.poll === undefined) this.schedule()
   }
 
   async feed(stream: StreamName, data: Uint8Array): Promise<void> {
@@ -87,7 +99,14 @@ export class OutputProgress {
         if (text === '') continue
         this.pending[channel] = ''
         this.last = performance.now() / 1000
-        await this.send(++this.progress, `[${channel}] ${text}`)
+        try {
+          await this.send(++this.progress, `[${channel}] ${text}`)
+        } catch (error) {
+          if (channel !== 'Notification') throw error
+          this.closed = true
+          this.pending.Notification = ''
+          logger.debug?.('code progress delivery failed')
+        }
       }
     } finally {
       release()
@@ -96,6 +115,7 @@ export class OutputProgress {
 
   async close(): Promise<void> {
     this.closed = true
+    clearInterval(this.poll)
     clearTimeout(this.timer)
     this.timer = undefined
     await this.trailing
@@ -139,14 +159,17 @@ export class McpToolOperations extends MirageToolOperations {
   }
 
   async code(
+    name: string,
     args: Readonly<Record<string, unknown>>,
     progress: OutputProgress,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     try {
-      const result = await this.executeCode(args, undefined, signal, (text) => {
+      if (name === 'code_wait' && currentRequest() !== null) progress.pollNotifications()
+      const tools = this.withCodeProgress((text) => {
         progress.notify(text)
       })
+      const result = await tools.call(name, args, signal)
       await progress.finish()
       return result
     } finally {

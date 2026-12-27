@@ -23,7 +23,6 @@ import { CellOutput } from './output.ts'
 const logger = getLogger('mirage.workspace.code_mode.execution')
 const MAX_CELLS = 32
 const DEFAULT_YIELD_MS = 10_000
-const ENC = new TextEncoder()
 
 export interface Observation {
   text: string
@@ -40,6 +39,7 @@ class CodeCell {
   private written = 0
   private boundary: number | undefined
   private wake: (() => void) | undefined
+  private progress: ((text: string) => void) | undefined
   waiting = true
   private explicit = false
   private terminating = false
@@ -51,22 +51,23 @@ class CodeCell {
   constructor(
     readonly sessionId: string,
     private notify: ((text: string) => void) | undefined,
-    private readonly notifyUntilYield: boolean,
   ) {}
 
   private readonly control: CodeControl = (kind, text) => {
     if (kind === 'limit') this.output.warnings.push(text)
     else if (kind === 'notify') {
       if (this.notify) this.notify(text)
-      else this.output.append(ENC.encode(`[Notification] ${text}\n`))
+      this.progress?.(text)
+      return !this.notify
     } else if (this.waiting && !this.explicit && !this.terminating) {
       this.explicit = true
-      if (this.notifyUntilYield) this.notify = undefined
+      this.progress = undefined
       if (text) {
         this.boundary = Math.max(0, this.output.size + Number(text) - this.written)
         if (this.output.size >= this.boundary) this.wake?.()
       } else if (this.wake) setTimeout(this.wake, 0)
     }
+    return undefined
   }
 
   run(start: (control: CodeControl) => Promise<ShellExecution>): void {
@@ -87,7 +88,7 @@ class CodeCell {
         const result = await execution.wait()
         this.failed = result.exitCode !== 0
         if (result.decision !== null) {
-          this.output.append(ENC.encode(withDecision('', result.decision)))
+          this.output.append(new TextEncoder().encode(withDecision('', result.decision)))
         }
       } finally {
         await execution.close()
@@ -130,8 +131,10 @@ class CodeCell {
     initial: boolean,
     terminate: boolean,
     signal?: AbortSignal,
+    progress?: (text: string) => void,
   ): Promise<Observation> {
     this.waiting = true
+    this.progress = progress
     try {
       if (hasAborted(signal)) throw makeAbortError(signal)
       if (terminate) await this.stop()
@@ -162,7 +165,7 @@ class CodeCell {
       const status = this.failed ? 'failed' : 'completed'
       return { text: initial ? text : `Script ${status}\n${text}`, isError: this.failed }
     } finally {
-      if (this.notifyUntilYield) this.notify = undefined
+      this.progress = undefined
       this.waiting = false
       this.explicit = false
       this.boundary = undefined
@@ -182,17 +185,17 @@ export class CodeCells {
     maxOutputTokens?: number,
     notify?: (text: string) => void,
     signal?: AbortSignal,
-    notifyUntilYield = false,
+    progress?: (text: string) => void,
   ): Promise<Observation> {
     if (hasAborted(signal)) throw makeAbortError(signal)
     if ([...this.cells.values()].filter((c) => c.sessionId === sessionId).length >= MAX_CELLS) {
       return { text: 'code_execute: collect or terminate an existing cell first\n', isError: true }
     }
-    const cell = new CodeCell(sessionId, notify, notifyUntilYield)
+    const cell = new CodeCell(sessionId, notify)
     this.cells.set(cell.id, cell)
     cell.run(start)
     try {
-      const result = await cell.observe(yieldTimeMs, maxOutputTokens, true, false, signal)
+      const result = await cell.observe(yieldTimeMs, maxOutputTokens, true, false, signal, progress)
       if (!result.cellId) this.cells.delete(cell.id)
       return result
     } catch (error) {
@@ -209,6 +212,7 @@ export class CodeCells {
     maxTokens?: number,
     terminate = false,
     signal?: AbortSignal,
+    progress?: (text: string) => void,
   ): Promise<Observation> {
     const cell = this.cells.get(cellId)
     if (cell?.sessionId !== sessionId) return { text: 'code_wait: cell not found\n', isError: true }
@@ -220,7 +224,7 @@ export class CodeCells {
       return { text: 'code_wait: cell already has an active waiter\n', isError: true }
     }
     try {
-      const result = await cell.observe(yieldTimeMs, maxTokens, false, terminate, signal)
+      const result = await cell.observe(yieldTimeMs, maxTokens, false, terminate, signal, progress)
       if (!result.cellId) this.cells.delete(cellId)
       return result
     } catch (error) {

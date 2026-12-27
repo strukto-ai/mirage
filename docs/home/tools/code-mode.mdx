@@ -172,11 +172,13 @@ returns immediately. A program keeps running between calls.
 In the default Codex mode, both languages have three controls.
 
 - `yield_control()` returns the current batch early. The program continues.
-- `notify(value)` reports progress. An SDK host can receive it immediately
-  through the `notify` callback on `session.tools.code_execute` or
-  `session.tools.codeExecute`. An [MCP progress token](/home/access/mcp#output-progress)
-  delivers previews during the initial request. Without a listener it appears
-  as a `[Notification]` line in the output.
+- `notify(value)` reports progress while the program continues. By default
+  it adds a `[Notification]` line to the output. An MCP client can also
+  receive [live previews](/home/access/mcp#output-progress) during
+  `code_execute` and `code_wait`. An embedded SDK host can pass a
+  `notify` callback to `session.tools.code_execute` or
+  `session.tools.codeExecute` to receive notifications directly instead
+  of in the output, even between calls.
 - `exit()` ends the program successfully. Await any work you need first.
 
 <CodeGroup>
