@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import errno
+import logging
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -45,6 +46,9 @@ class _StubNamespace:
         return False
 
     def follow(self, path: str) -> str:
+        return path
+
+    def follow_parent(self, path: str) -> str:
         return path
 
     def session_links(
@@ -266,6 +270,21 @@ async def test_a_refused_stat_reads_as_absent(expr, expected):
     # GNU bash 5.2: a file test whose stat fails EACCES is false, silently.
     ctx = _stub_ctx(_FailingStatDispatch(eacces))
     assert await eval_flat(ctx, expr) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "op, told", [("-e", "no stat for"), ("-h", "no link at")]
+)
+async def test_a_refused_stat_is_told_at_debug(caplog, op, told):
+    ctx = _stub_ctx(
+        _FailingStatDispatch(lambda path: fs_error(path, FsCondition.EBUSY))
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert await eval_flat(ctx, [op, "/data/b"]) is False
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert record.getMessage().startswith(f"file test: {told} /data/b: ")
 
 
 @pytest.mark.asyncio

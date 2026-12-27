@@ -38,6 +38,7 @@ import { isoTimestamp } from '../../../../utils/dates.ts'
 import { CycleError, dottedSpelling, resolvePath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
+import { getLogger } from '../../../../utils/log.ts'
 import { elementIsSet, namerefTarget } from '../../../session/state.ts'
 import { followPaths } from '../links/links.ts'
 import { scopePath, toScope } from '../scope.ts'
@@ -54,6 +55,8 @@ import {
 } from './constants.ts'
 import { CondError } from './errors.ts'
 import { type CondContext } from './types.ts'
+
+const logger = getLogger('mirage.workspace.executor.builtins.condition.operators')
 
 /**
  * Resolve a file operand to an addressable scope, its links followed. A
@@ -107,8 +110,9 @@ async function storeLink(ctx: CondContext, where: string): Promise<boolean> {
     const [row] = await ctx.dispatch('stat', PathSpec.fromStrPath(where), [], { nofollow: true })
     return (row as FileStat | null)?.type === FileType.SYMLINK
   } catch (err) {
-    if (isMissError(err) || isWalkError(err)) return false
-    throw err
+    if (!isMissError(err) && !isWalkError(err)) throw err
+    logger.debug?.(`file test: no link at ${where}: ${String(err)}`)
+    return false
   }
 }
 
@@ -154,10 +158,11 @@ async function pathKind(
     stat = await resolvePathStat(ctx.dispatch, scope)
   } catch (err) {
     if (err instanceof PolicyDenied) throw err
+    if (!isFsError(err)) throw err
     // bash reads a file test whose stat, or a stat on the way to it, fails
     // as false.
-    if (isFsError(err)) return [null, null]
-    throw err
+    logger.debug?.(`file test: no stat for ${walk.virtual}: ${String(err)}`)
+    return [null, null]
   }
   if (stat === null) return [null, null]
   return [kindOf(stat), stat]
