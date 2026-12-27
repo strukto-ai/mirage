@@ -340,10 +340,8 @@ class Recorder(JobConsole, StreamOwner):
             async with self.writing:
                 start = self.storage.size
                 await self.storage.append(data)
-                last, offset, size = (
-                    self.chunks[-1] if self.chunks else (None, 0, 0)
-                )
-                if last == key and offset + size == start:
+                if self.chunks and self.chunks[-1][0] == key:
+                    _, offset, size = self.chunks[-1]
                     self.chunks[-1] = (key, offset, size + len(data))
                 else:
                     self.chunks.append((key, start, len(data)))
@@ -357,20 +355,6 @@ class Recorder(JobConsole, StreamOwner):
         await self._record(
             stream if isinstance(stream, Inherited) else stream.channel, data
         )
-
-    def drop(self, channel: Channel) -> bool:
-        """Forget what was recorded on a channel.
-
-        Args:
-            channel (Channel): the channel.
-
-        Returns:
-            bool: whether anything was.
-        """
-        kept = [chunk for chunk in self.chunks if chunk[0] != channel]
-        dropped = len(kept) < len(self.chunks)
-        self.chunks = kept
-        return dropped
 
     async def close(self) -> None:
         """Drop what was recorded and never taken, for a level that failed

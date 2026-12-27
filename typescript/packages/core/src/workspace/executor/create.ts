@@ -324,6 +324,10 @@ async function settled(source: ByteSource): Promise<ByteSource> {
 export class FileWriters implements OpenFiles {
   /** The first write that failed, and the file it was on. */
   failure: readonly [FileDescription, unknown] | null = null
+  /** Whether one failed that was made where `set -e` ends the shell. */
+  endedShell = false
+  // The files written there since the last `settle`.
+  private readonly strict = new Set<FileDescription>()
   writing: Promise<void> = Promise.resolve()
   private readonly files = new Set<FileDescription>()
   private readonly opened = new Set<FileDescription>()
@@ -398,6 +402,7 @@ export class FileWriters implements OpenFiles {
    * ended it while the write waited. Mirrors Python's stream.
    */
   async stream(file: FileDescription, data: Uint8Array): Promise<boolean> {
+    if (this.session.errexitHolds) this.strict.add(file)
     return inTurn(this, async () => {
       if (!this.opened.has(file)) return false
       if (data.byteLength === 0 || file.lost) return true
@@ -435,6 +440,7 @@ export class FileWriters implements OpenFiles {
   async settle(): Promise<void> {
     await inTurn(this, async () => {
       for (const file of [...this.streams.keys()]) await this.commit(file)
+      this.strict.clear()
     })
   }
 
@@ -558,6 +564,7 @@ export class FileWriters implements OpenFiles {
     )
       throw error
     this.broken.set(file, error)
+    this.endedShell ||= this.strict.has(file)
     this.failure ??= [file, error]
   }
 }

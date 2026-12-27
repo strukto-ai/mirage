@@ -14,11 +14,8 @@
 
 import pytest
 
-from mirage.io.types import materialize
-from mirage.shell.console import Channel
 from mirage.shell.constants import FD_BOTH, FD_CLOSE
 from mirage.shell.descriptors import (
-    Recorder,
     bad_descriptor_line,
     descriptor_of,
     named_descriptor,
@@ -141,16 +138,3 @@ def test_a_redirect_onto_a_descriptor_s_path_duplicates_it():
         named_descriptor(Redirect(fd=1, target="/tmp/f"), lambda n: True)
         is None
     )
-
-
-@pytest.mark.asyncio
-async def test_a_recorder_forgets_one_channel_and_records_on():
-    recorder = Recorder()
-    await recorder.emit(Channel.STDERR, b"a")
-    await recorder.emit(Channel.STDOUT, b"lost")
-    assert recorder.drop(Channel.STDOUT)
-    assert not recorder.drop(Channel.STDOUT)
-    await recorder.emit(Channel.STDERR, b"bc")
-    taken = await recorder.take()
-    assert {key for key, _ in taken} == {Channel.STDERR}
-    assert b"".join([await materialize(data) for _, data in taken]) == b"abc"

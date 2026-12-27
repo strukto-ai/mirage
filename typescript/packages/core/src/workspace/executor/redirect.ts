@@ -65,6 +65,7 @@ import {
   FD_STDOUT,
   OUTPUT_FDS,
   OUTPUT_ONLY_BUILTINS,
+  SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import {
@@ -113,7 +114,7 @@ import { createFile, FileWriters, openedStat, openRead, writeDescription } from 
 import { drained, pump } from './background.ts'
 import { brokenPipe } from './broken_pipe.ts'
 import { answerClosed, fd0Binding, statementStdin, writeErrorLine } from './statement.ts'
-import { runExitTrap } from './traps.ts'
+import { ignoredSignals, runExitTrap } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.redirect')
@@ -218,6 +219,10 @@ export class PipeRecorder extends Recorder {
   // the ones it was given.
   own: StreamOwner | null = null
   route: JobRoute | null = null
+  // What is written to a `shut` stdout goes nowhere, and `unwritten` is set for
+  // the command to be told of.
+  shut = false
+  unwritten = false
 
   /** `session` is the shell, whose `exec` may move a channel. */
   constructor(
@@ -322,6 +327,13 @@ export class PipeRecorder extends Recorder {
    * would read it here.
    */
   async emitLevel(channel: Channel, data: Uint8Array): Promise<void> {
+    if (this.shut && channel === Channel.STDOUT) {
+      if (data.byteLength > 0) {
+        this.unwritten = true
+        this.files.endedShell ||= this.session.errexitHolds
+      }
+      return
+    }
     const file = this.bound.get(channel)
     if (file !== undefined) {
       if (await this.files.stream(file, data)) return
@@ -673,6 +685,7 @@ function outputRecorder(
   // both where they were.
   const out = outputs.get(1)
   const err = outputs.get(2)
+  recorder.shut = out === CLOSED
   recorder.joinsErrors =
     out !== CLOSED &&
     (err === out ||
@@ -1082,10 +1095,9 @@ async function tellFailure(opened: Opened, recorder: PipeRecorder): Promise<bool
   const [failed, failure] = recorder.files.failure
   recorder.files.failure = null
   const [out, error] = await opened.failed(redirectFailure(failed.scope, failure), failed)
-  if (out !== null)
-    for await (const data of byteChunks(out)) await recorder.emit(Channel.STDOUT, data)
-  const diagnostic = await error.materializeStderr()
-  if (diagnostic.length > 0) await recorder.emit(Channel.STDERR, diagnostic)
+  // It comes as stdout where stderr is a copy of that (`2>&1 >f`).
+  for (const message of [await materialize(out), await error.materializeStderr()])
+    if (message.byteLength > 0) await recorder.emit(Channel.STDERR, message)
   return true
 }
 
@@ -1122,11 +1134,7 @@ async function landOutput(
       for (const r of redirects)
         if (typeof r.target === 'number') outputs.set(r.fd, outputs.get(r.target) ?? CLOSED)
     }
-    if (
-      outputs.get(1) === CLOSED &&
-      command !== null &&
-      chunks.some(([channel]) => channel === Channel.STDOUT)
-    ) {
+    if (recorder.unwritten && command !== null) {
       chunks.push([Channel.STDERR, closedWriteLine(command, unwound)])
       io.exitCode = 1
     }
@@ -1432,16 +1440,35 @@ async function runRedirects(
   if (acts) reads = share(reads)
   const fd0 = fd0Binding(session)
   const under = { enclosing: recorder, reading, streamed }
-  // Whether a write failed since the last call, which is told of here: one
-  // into a file, once committed, or onto a closed stdout.
-  const writeFailed = async (): Promise<boolean> => {
-    await recorder.files.settle()
-    let failed = await tellFailure(opened, recorder)
-    if (command !== null && outputs.get(1) === CLOSED && recorder.drop(Channel.STDOUT)) {
-      await recorder.emit(Channel.STDERR, closedWriteLine(command, unwound))
-      failed = true
+  // Tell of a write that failed since the last call: one into a file, once
+  // committed, or onto a closed stdout. A message that meets a closed pipe ends
+  // the shell by SIGPIPE, once its EXIT action ran, unless the shell ignores
+  // that; one lost any other way is told of to no one. Whether `set -e` ended
+  // the shell there, null when no write failed.
+  const writeFailed = async (): Promise<boolean | null> => {
+    const writers = recorder.files
+    await writers.settle()
+    const unwritten = recorder.unwritten
+    recorder.unwritten = false
+    if (writers.failure === null && !unwritten) return null
+    const ended = writers.endedShell
+    try {
+      await tellFailure(opened, recorder)
+      if (unwritten && command !== null)
+        await recorder.emit(Channel.STDERR, closedWriteLine(command, unwound))
+      await writers.settle()
+    } catch (error) {
+      if (!(error instanceof PipeClosed)) throw error
+      if (!ignoredSignals(session).has(SIGPIPE)) {
+        session.fatalSignal = SIGPIPE
+        session.statusBeforeSignal = 1
+      }
     }
-    return failed
+    writers.failure = null
+    writers.endedShell = false
+    // A `set +e` that came after it never ran, for the EXIT action.
+    if (ended) session.shellOptions.errexit = true
+    return ended
   }
   const exitAction = async (status: number): Promise<number> => {
     const fatal = session.fatalSignal
@@ -1455,14 +1482,17 @@ async function runRedirects(
         recorder,
       ),
     )
-    if (cleanup === null) return status
+    if (cleanup === null) return fatal === null ? status : 128 + fatal
     await pump(recorder, Channel.STDOUT, cleanup.stdout)
     await pump(recorder, Channel.STDERR, cleanup.stderr)
     // A write of its own that fails leaves the status, unless `set -e` ends the
-    // shell there.
-    const failed = await writeFailed()
-    if (failed && fatal === null && session.shellOptions.errexit === true) return 1
-    return cleanup.exitCode
+    // shell there, or telling of it does.
+    const ended = await writeFailed()
+    if (session.fatalSignal !== null) {
+      session.fatalSignal = null
+      return SIGPIPE_STATUS
+    }
+    return ended === true && fatal === null ? 1 : cleanup.exitCode
   }
   try {
     if (command === null) {
@@ -1486,7 +1516,7 @@ async function runRedirects(
               const [, execIo] = await drained(recorder, ...ran)
               io = execIo
               if (acts) {
-                if (await writeFailed()) io.exitCode = 1
+                if ((await writeFailed()) !== null) io.exitCode = 1
                 io.exitCode = await exitAction(io.exitCode)
               }
               await recorder.finishWriter()
@@ -1541,7 +1571,7 @@ async function runRedirects(
         const diagnostic = await takeStderr(error)
         if (diagnostic.byteLength > 0) await recorder.emit(Channel.STDERR, diagnostic)
       }
-      if (acts && (await writeFailed())) io.exitCode = 1
+      if (acts && (await writeFailed()) !== null) io.exitCode = 1
       if (acts && error instanceof ExitSignal) {
         const status = await exitAction(error.containedCode)
         if (status !== error.containedCode) error.exitCode = error.containedCode = status

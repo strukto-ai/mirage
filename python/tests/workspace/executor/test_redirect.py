@@ -2109,7 +2109,8 @@ CLOSED = ": write error: Bad file descriptor\n"
 
 
 # A write of the command's that failed is told of, and fails the command,
-# before its EXIT action runs; one of the action's own leaves the status.
+# before its EXIT action runs; one of the action's own leaves the status,
+# unless `set -e` held as it was made.
 # Pinned on bash 5.2, `>/dev/full` for the store that refuses the bytes.
 @pytest.mark.parametrize(
     ("line", "out", "err"),
@@ -2124,6 +2125,24 @@ CLOSED = ": write error: Bad file descriptor\n"
         ("{ trap 'echo bye' EXIT; } >f", "0 0", FULL),
         ("{ trap 'echo bye' EXIT; echo hi; } >f", "1 0", FULL * 2),
         ("{ set -e; trap 'echo bye; exit 6' EXIT; } >f", "1 0", FULL),
+        ("{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", "1 0", FULL),
+        (
+            "{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f",
+            "1 0",
+            FULL * 2,
+        ),
+        ("{ trap 'echo bye; set -e; exit 6' EXIT; } >f", "6 0", FULL),
+        ("{ set -e; trap '! echo bye; exit 6' EXIT; } >f", "6 0", FULL),
+        (
+            "{ trap 'echo s$? >&2; exit 6' EXIT; exec 2>&1; } >f",
+            "6 0",
+            "",
+        ),
+        (
+            "{ trap 'echo s$? >&2' EXIT; echo hi; } 2>&1 >f",
+            f"{FULL}s1\n1 0",
+            "",
+        ),
         (
             "{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; false; } "
             ">f 2>&1",
@@ -2148,6 +2167,16 @@ CLOSED = ": write error: Bad file descriptor\n"
         ),
         ("{ trap 'exit 5' EXIT; echo hi; } >&-", "5 0", f"{{{CLOSED}"),
         ("{ trap 'echo bye' EXIT; } >&-", "0 0", f"{{{CLOSED}"),
+        (
+            "{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >&-",
+            "1 0",
+            f"{{{CLOSED}",
+        ),
+        (
+            "{ trap 'echo bye; set -e; exit 6' EXIT; } >&-",
+            "6 0",
+            f"{{{CLOSED}",
+        ),
         ("{ exec echo hi; } >&-", "1 0", f"echo{CLOSED}"),
     ],
 )
@@ -2157,3 +2186,36 @@ def test_an_exit_action_finds_how_its_commands_writes_ended(line, out, err):
         store=partial(RAMVFS, capacity=2),
     )
     assert (stdout, stderr) == (f"{out}\n", err)
+
+
+@pytest.mark.parametrize("closed", [">f", ">&-"])
+@pytest.mark.parametrize(
+    ("shell", "said"),
+    [("", "s1\n141\n"), ("trap '' PIPE; ", "s1\n5\n")],
+)
+def test_an_exit_action_runs_when_its_commands_failure_meets_a_closed_pipe(
+    shell, said, closed
+):
+    # The failure is told to a pipe nobody reads, so SIGPIPE ends the shell,
+    # once its action ran; one that ignores PIPE goes on (bash 5.2).
+    [(stdout, stderr, _)] = shell_lines(
+        f"{shell}{{ {{ trap 'echo s$? >o; exit 5' EXIT; sleep 1; "
+        f"echo too much; }} {closed} | cat; echo ${{PIPESTATUS[0]}} >>o; }} "
+        "2>&1 | true; cat o",
+        store=partial(RAMVFS, capacity=8),
+    )
+    assert (stdout, stderr) == (said, "")
+
+
+@pytest.mark.asyncio
+async def test_a_closed_stdout_keeps_nothing_written_to_it():
+    recorder = PipeRecorder(
+        AsyncMock(), SessionState(session_id="t"), {}, {}, None, True
+    )
+    recorder.shut = True
+    await recorder.emit(Channel.STDOUT, b"")
+    assert not recorder.unwritten
+    await recorder.emit(Channel.STDOUT, b"lost")
+    await recorder.emit(Channel.STDERR, b"kept")
+    assert recorder.unwritten
+    assert await recorder.take() == [(Channel.STDERR, b"kept")]

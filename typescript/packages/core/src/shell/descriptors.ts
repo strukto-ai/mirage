@@ -283,7 +283,7 @@ export class Recorder extends JobConsole {
       const start = this.storage.size
       await this.storage.append(data)
       const last = this.chunks.at(-1)
-      if (last?.[0] === key && last[1] + last[2] === start) last[2] += data.length
+      if (last?.[0] === key) last[2] += data.length
       else this.chunks.push([key, start, data.length])
     } finally {
       this.pending--
@@ -295,13 +295,6 @@ export class Recorder extends JobConsole {
   }
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
     await this.record(stream instanceof Inherited ? stream : stream.channel, data)
-  }
-  /** Forget what was recorded on a channel; whether anything was. Mirrors Python's drop. */
-  drop(channel: Channel): boolean {
-    const kept = this.chunks.filter(([key]) => key !== channel)
-    const dropped = kept.length < this.chunks.length
-    this.chunks.splice(0, this.chunks.length, ...kept)
-    return dropped
   }
   /**
    * Drop what was recorded and never taken, for a level that failed before

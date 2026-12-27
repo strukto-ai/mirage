@@ -557,11 +557,7 @@ async function unreadableLine(
   history: LineHistory | null,
 ): Promise<ExecuteResult> {
   const callStack = options.callStack
-  if (
-    effectiveSession.shellOptions.errexit === true &&
-    !effectiveSession.errexitImmune &&
-    !effectiveSession.errexitIgnored
-  ) {
+  if (effectiveSession.errexitHolds) {
     // Where `set -e` acts, bash prints a refusal's first line alone
     // and ends the shell with 2.
     const message = await materialize(io.stderr)
