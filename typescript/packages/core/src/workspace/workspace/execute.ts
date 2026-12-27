@@ -1363,8 +1363,9 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
- * What one plan of a line found: the nodes it read, the installed CLIs they run,
- * by name, and the managed names to fetch. Mirrors Python's `_Plan`.
+ * What one plan of a line found: the nodes it read, the installed CLI each
+ * command's name runs, or null, and the managed names to fetch. Mirrors Python's
+ * `_Plan`.
  */
 interface Plan {
   readonly nodes: TSNodeLike[]
@@ -1419,19 +1420,23 @@ async function fillManaged(
       session.vars.shell.close()
     }
   }
+  const holds = ({ installs }: Plan): boolean =>
+    stillRun(installs, effectiveSession, env.registry, asProgram)
   try {
     let planned = await plan()
-    // The last plan finds nothing pending, with each CLI it found still in
-    // place. A fetch starts only right after a policy pass that refused no node
-    // of the plan. A new plan follows either way: the pass can drop a node, the
-    // host can replace a CLI at any turn or wait, and a fetched value can name
-    // another managed variable (the arithmetic chase recurses through values).
-    // Names are pending ones only, so the loop settles.
-    while (
-      planned.names.size > 0 ||
-      !stillRun(planned.installs, effectiveSession, env.registry, asProgram)
-    ) {
-      const { nodes, installs, names } = planned
+    // A plan holds while each name runs the CLI it found, or none. The host can
+    // replace one at any turn or wait, and the line is then planned again. A
+    // fetch starts only right after a policy pass that refused no node, and a new
+    // plan follows it: a fetched value can name another managed variable (the
+    // arithmetic chase recurses through values). Names are pending ones only, so
+    // the loop settles.
+    for (;;) {
+      const { nodes, names } = planned
+      if (!holds(planned)) {
+        planned = await plan(nodes)
+        continue
+      }
+      if (names.size === 0) return null
       const served = wholeLine
         ? nodes
         : await unrefusedNodes(
@@ -1446,10 +1451,7 @@ async function fillManaged(
             killed,
           )
       if (served.length === 0) return null
-      if (
-        served.length === nodes.length &&
-        stillRun(installs, effectiveSession, env.registry, asProgram)
-      ) {
+      if (served.length === nodes.length && holds(planned)) {
         // Built here, not above the plan: the declarations are read
         // only once an admitted node actually wants a value, so a line
         // the per-command gate refuses never reaches a bootstrap
@@ -1468,7 +1470,6 @@ async function fillManaged(
       }
       planned = await plan(served)
     }
-    return null
   } catch (err) {
     // What stopped a killed line's plan is its caller's reason, no failure.
     if (hasAborted(killed)) throw makeAbortError(killed)

@@ -3111,13 +3111,14 @@ const installProbe: Act = (ws) => {
   ws.registerCli('probe', probeCli(FakeConfig), {})
 }
 const uninstallProbe: Act = (ws) => ws.unregisterCli('probe')
+const cliReading = (env?: string): CLI => {
+  const token = new Argument('--token', env === undefined ? {} : { env })
+  const spec = new CommandSpec({ name: 'probe', arguments: [token] })
+  return new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } })
+}
 const replaceProbe: Act = async (ws) => {
   await ws.unregisterCli('probe')
-  const spec = new CommandSpec({
-    name: 'probe',
-    arguments: [new Argument('--token', { env: 'OTHER_ROOT' })],
-  })
-  ws.registerCli('probe', new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } }))
+  ws.registerCli('probe', cliReading('OTHER_ROOT'))
 }
 const shadowProbe: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
@@ -3239,18 +3240,15 @@ it('a source is never asked for a CLI that is gone', async () => {
   }
 })
 
-// The host puts another CLI in the first one's place, at each turn. Between the
-// body's two statements, the search meets both. The body is planned and never
-// run: a CLI that runs cannot be uninstalled before it ends.
-// The first CLI reads `CLI_ROOT`, or nothing. Between the body's two statements,
-// the search meets both. The body is planned and never run: a CLI that runs
-// cannot be uninstalled before it ends. The plan takes its turns from one budget,
-// so those must all fare alike; what runs after the plan has budgets of its own,
-// and nothing is fetched for there.
-it.each<[string, string | undefined]>([
-  ['CLI_ROOT', 'CLI_ROOT'],
-  ['nothing', undefined],
-])('a CLI replaced at any turn of the plan is fetched for: reads %s', async (_name, reads) => {
+// Between the body's two statements, the search meets both CLIs. The body is
+// planned and never run: a CLI that runs cannot be uninstalled before it ends. The
+// plan takes its turns from one budget, so those must all fare alike; what runs
+// after the plan has budgets of its own, and nothing is fetched for there.
+it.each<[string, CLI | null]>([
+  ['the first reads', cliReading('CLI_ROOT')],
+  ['the first reads nothing', cliReading()],
+  ['none was installed', null],
+])('a CLI put in place at any turn of the plan is fetched for: %s', async (_name, first) => {
   let seen: string[] = []
   let replaced = false
   registerSecrets('fake-two', FakeConfig, (_config, ref) => {
@@ -3258,7 +3256,8 @@ it.each<[string, string | undefined]>([
     return Promise.resolve({ fields: { CLI_ROOT: 'r0', OTHER_ROOT: 'o0' } })
   })
   const replace: Act = async (ws) => {
-    await replaceProbe(ws)
+    if (first !== null) await ws.unregisterCli('probe')
+    ws.registerCli('probe', cliReading('OTHER_ROOT'))
     replaced = true
   }
   const turnsReplacedAt = async (at: number, owners?: YieldBudget[]): Promise<number> => {
@@ -3269,12 +3268,7 @@ it.each<[string, string | undefined]>([
       OTHER_ROOT: { from: 'fake-two', ref: 'other' },
     })
     try {
-      const token = new Argument('--token', reads === undefined ? {} : { env: reads })
-      const spec = new CommandSpec({ name: 'probe', arguments: [token] })
-      ws.registerCli(
-        'probe',
-        new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } }),
-      )
+      if (first !== null) ws.registerCli('probe', first)
       ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
       return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]), owners)
     } finally {
@@ -3292,4 +3286,36 @@ it.each<[string, string | undefined]>([
     fetched.set(owner, found)
   }
   expect([...fetched.values()]).toContain(true)
+})
+
+// Only a fetch needs the answer before the command runs.
+it('no one is asked about a replaced CLI that reads nothing', async () => {
+  registerSecrets('fake-unasked', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+  const asked: Decision[] = []
+  const replace: Act = async (ws) => {
+    await ws.unregisterCli('probe')
+    ws.registerCli('probe', cliReading())
+  }
+  const turnsReplacedAt = async (at: number): Promise<number> => {
+    const ws = makeWs(
+      { TOKEN: { from: 'fake-unasked', ref: 'r' } },
+      SessionProfile({ commands: { probe: { decision: 'ask', reason: 'why' } } }),
+      (record) => {
+        asked.push(record)
+        return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+      },
+    )
+    try {
+      ws.registerCli('probe', cliReading())
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; }'
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replace]]))
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsReplacedAt(0)
+  for (let at = 1; at <= alone; at++) {
+    await turnsReplacedAt(at)
+    expect(asked, String(at)).toEqual([])
+  }
 })

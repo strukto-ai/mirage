@@ -1002,12 +1002,12 @@ class _Plan(NamedTuple):
 
     Attributes:
         nodes: the nodes it read.
-        installs: the installed CLIs they run, by name.
+        installs: the installed CLI each command's name runs, or None.
         names: the managed names to fetch.
     """
 
     nodes: Sequence[TSNodeLike]
-    installs: Mapping[str, CLIInstall]
+    installs: Mapping[str, CLIInstall | None]
     names: frozenset[str]
 
 
@@ -1057,17 +1057,24 @@ async def _fill_managed(
         )
         return _Plan(nodes, clis.installs, names)
 
+    def holds(planned: _Plan) -> bool:
+        return still_run(
+            planned.installs, effective_session, ws.registry, as_program
+        )
+
     planned = await plan()
-    # The last plan finds nothing pending, with each CLI it found still in
-    # place. A fetch starts only right after a policy pass that refused no
-    # node of the plan. A new plan follows either way: the pass can drop a
-    # node, the host can replace a CLI at any turn or wait, and a fetched
-    # value can name another managed variable (the arithmetic chase
-    # recurses through values). Names are pending ones only, so the loop
-    # settles.
-    while planned.names or not still_run(
-        planned.installs, effective_session, ws.registry, as_program
-    ):
+    # A plan holds while each name runs the CLI it found, or none. The host
+    # can replace one at any turn or wait, and the line is then planned
+    # again. A fetch starts only right after a policy pass that refused no
+    # node, and a new plan follows it: a fetched value can name another
+    # managed variable (the arithmetic chase recurses through values). Names
+    # are pending ones only, so the loop settles.
+    while True:
+        if not holds(planned):
+            planned = await plan(planned.nodes)
+            continue
+        if not planned.names:
+            return
         served = await unrefused_nodes(
             planned.nodes,
             effective_session,
@@ -1080,9 +1087,7 @@ async def _fill_managed(
         )
         if not served:
             return
-        if len(served) == len(planned.nodes) and still_run(
-            planned.installs, effective_session, ws.registry, as_program
-        ):
+        if len(served) == len(planned.nodes) and holds(planned):
             # Built here, not above the plan: the declarations
             # are read only once an admitted node actually
             # wants a value, so a line the per-command gate

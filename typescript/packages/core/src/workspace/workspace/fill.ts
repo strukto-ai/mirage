@@ -206,12 +206,12 @@ export async function guestBound(
 }
 
 /**
- * The installed CLIs a line runs, and what they read: each one's installation, by
- * the name it runs under (the first one found, should the host replace it during
- * the search), and the env names they read.
+ * The installed CLIs a line runs, and what they read: the installation each
+ * command's name runs, null for a name that runs no CLI (the first answer found,
+ * should the host replace the CLI during the search), and the env names they read.
  */
 export interface CliReads {
-  readonly installs: ReadonlyMap<string, CLIInstall>
+  readonly installs: ReadonlyMap<string, CLIInstall | null>
   readonly names: ReadonlySet<string>
 }
 
@@ -232,7 +232,7 @@ function cliRun(
 }
 
 /**
- * Whether each name still runs the installation found for it.
+ * Whether each name still runs the installation found for it, or none.
  *
  * While a plan takes a turn, the host can uninstall a CLI or a function can take
  * its name, and the policy pass then judges what the name runs instead.
@@ -240,7 +240,7 @@ function cliRun(
  * there for the pass.
  */
 export function stillRun(
-  installs: ReadonlyMap<string, CLIInstall>,
+  installs: ReadonlyMap<string, CLIInstall | null>,
   session: SessionState,
   registry: MountRegistry,
   asProgram: boolean,
@@ -275,19 +275,19 @@ export async function cliReads(
   asProgram: boolean,
   budget: YieldBudget,
 ): Promise<CliReads> {
-  const installs = new Map<string, CLIInstall>()
+  const installs = new Map<string, CLIInstall | null>()
   const out = new Set<string>()
   for (const node of nodes) {
     await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
       const install = cliRun(head, session, registry, asProgram)
+      if (!installs.has(head)) installs.set(head, install)
       if (install === null) continue
       const literal = args.filter((arg): arg is string => arg !== null)
       const whole = literal.length === args.length
       const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null
       const supplied = whole ? suppliedEnvNames(install.cli.spec, literal) : new Set<string>()
-      if (!installs.has(head)) installs.set(head, install)
       for (const name of invokedEnvNames(install.cli.spec, words)) {
         if (!supplied.has(name)) out.add(name)
       }

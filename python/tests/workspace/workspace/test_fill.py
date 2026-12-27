@@ -3336,14 +3336,14 @@ async def _reinstall_probe(ws: Workspace) -> None:
     _install_probe(ws)
 
 
+def _cli_reading(env: str | None) -> CLI:
+    spec = CommandSpec(name="probe", arguments=[Argument("--token", env=env)])
+    return CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)})
+
+
 async def _replace_probe(ws: Workspace) -> None:
     await ws.unregister_cli("probe")
-    spec = CommandSpec(
-        name="probe", arguments=[Argument("--token", env="OTHER_ROOT")]
-    )
-    ws.register_cli(
-        "probe", CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)})
-    )
+    ws.register_cli("probe", _cli_reading("OTHER_ROOT"))
 
 
 async def _uninstall_probe(ws: Workspace) -> None:
@@ -3525,15 +3525,19 @@ async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reads", ["CLI_ROOT", None])
-async def test_a_cli_replaced_at_any_turn_of_the_plan_is_fetched_for(
-    monkeypatch, reads
+@pytest.mark.parametrize(
+    "first",
+    [_cli_reading("CLI_ROOT"), _cli_reading(None), None],
+    ids=["reads", "reads nothing", "not installed"],
+)
+async def test_a_cli_put_in_place_at_any_turn_of_the_plan_is_fetched_for(
+    monkeypatch, first
 ):
-    # The first CLI reads ``CLI_ROOT``, or nothing. Between the body's two
-    # statements, the search meets both. The body is planned and never run: a
-    # CLI that runs cannot be uninstalled before it ends. The plan takes its
-    # turns from one budget, so those must all fare alike; what runs after the
-    # plan has budgets of its own, and nothing is fetched for there.
+    # Between the body's two statements, the search meets both CLIs. The body
+    # is planned and never run: a CLI that runs cannot be uninstalled before it
+    # ends. The plan takes its turns from one budget, so those must all fare
+    # alike; what runs after the plan has budgets of its own, and nothing is
+    # fetched for there.
     seen: list[tuple[str, bool]] = []
     replaced = False
 
@@ -3543,7 +3547,9 @@ async def test_a_cli_replaced_at_any_turn_of_the_plan_is_fetched_for(
 
     async def replace(ws: Workspace) -> None:
         nonlocal replaced
-        await _replace_probe(ws)
+        if first is not None:
+            await ws.unregister_cli("probe")
+        ws.register_cli("probe", _cli_reading("OTHER_ROOT"))
         replaced = True
 
     register_secrets("fake", FakeConfig, fetch)
@@ -3561,13 +3567,8 @@ async def test_a_cli_replaced_at_any_turn_of_the_plan_is_fetched_for(
             }
         )
         try:
-            spec = CommandSpec(
-                name="probe", arguments=[Argument("--token", env=reads)]
-            )
-            ws.register_cli(
-                "probe",
-                CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)}),
-            )
+            if first is not None:
+                ws.register_cli("probe", first)
             session = ws.get_session(ws.default_session_id)
             session.functions["f"] = "f() { probe; probe; }"
             return await _run_acting(
@@ -3585,3 +3586,47 @@ async def test_a_cli_replaced_at_any_turn_of_the_plan_is_fetched_for(
         found = ("other", True) in seen
         assert fetched.setdefault(owner, found) == found, at
     assert True in fetched.values()
+
+
+@pytest.mark.asyncio
+async def test_no_one_is_asked_about_a_replaced_cli_that_reads_nothing(
+    monkeypatch,
+):
+    # Only a fetch needs the answer before the command runs.
+    asked: list[Decision] = []
+
+    async def approve(record: Decision) -> Decision:
+        asked.append(record)
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    async def replace(ws: Workspace) -> None:
+        await ws.unregister_cli("probe")
+        ws.register_cli("probe", _cli_reading(None))
+
+    _, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def turns_replaced_at(at: int) -> int:
+        ws = _ws(
+            {"TOKEN": {"from": "fake", "ref": "r"}},
+            profiles={
+                "p": {
+                    "commands": {"probe": {"decision": "ask", "reason": "why"}}
+                }
+            },
+            profile="p",
+            on_ask=approve,
+        )
+        try:
+            ws.register_cli("probe", _cli_reading(None))
+            session = ws.get_session(ws.default_session_id)
+            session.functions["f"] = "f() { probe; }"
+            return await _run_acting(
+                monkeypatch, ws, "[ -n '' ] && f", {at: replace}
+            )
+        finally:
+            await ws.close()
+
+    for at in range(1, await turns_replaced_at(0) + 1):
+        await turns_replaced_at(at)
+        assert asked == [], at
