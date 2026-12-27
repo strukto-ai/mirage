@@ -665,6 +665,8 @@ class FileWriters:
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
         self._broken[key] = exc
+        # A store does not say which writes of a failed commit it took, so
+        # any that `set -e` held for counts as failed.
         if key in self._strict:
             self._strict.discard(key)
             self.ended_shell = True

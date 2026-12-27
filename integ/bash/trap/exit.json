@@ -2100,6 +2100,41 @@
         "stdout": "s1\n5\n1\n6\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "shell_trap_stage_action_finishes_after_a_refused_write",
+      "seq": 512059,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ set -e; trap 'false; echo cleaned >&3; exit 6' EXIT; echo x & wait; set +e; } 3>&1 >&- 2>/dev/null | cat; echo ${PIPESTATUS[0]}; { set -e; trap 'false; echo cleaned >&3; exit 6' EXIT; (set +e; echo x; true); set +e; } 3>&1 >&- 2>/dev/null | cat; echo ${PIPESTATUS[0]}",
+      "expect": {
+        "exit": 0,
+        "stdout": "cleaned\n6\ncleaned\n6\n",
+        "stderr": ""
+      }
     }
   ]
 }

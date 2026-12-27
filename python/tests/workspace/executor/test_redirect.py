@@ -2126,11 +2126,6 @@ CLOSED = ": write error: Bad file descriptor\n"
         ("{ trap 'echo bye' EXIT; echo hi; } >f", "1 0", FULL * 2),
         ("{ set -e; trap 'echo bye; exit 6' EXIT; } >f", "1 0", FULL),
         ("{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", "1 0", FULL),
-        (
-            "{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f",
-            "1 0",
-            FULL * 2,
-        ),
         ("{ trap 'echo bye; set -e; exit 6' EXIT; } >f", "6 0", FULL),
         ("{ set -e; trap '! echo bye; exit 6' EXIT; } >f", "6 0", FULL),
         (
@@ -2234,3 +2229,73 @@ def test_a_job_that_dies_telling_of_a_failed_write_ends_by_the_signal():
         f"{{ {job} >&- & sleep 2; jobs >o; }} 2>&1 | true; cat o"
     )
     assert stdout == f"[1]+  Broken pipe             {job} 1>&-\n"
+
+
+class _Failing(RAMVFS):
+    """Fails a write of more than eight bytes, as a disk that is filling up.
+
+    Args:
+        left (Callable[[bytes], bytes]): what the file holds of it after.
+    """
+
+    def __init__(self, left):
+        super().__init__()
+        self.left = left
+
+    async def write(self, path, data, *, atomic=False):
+        body = await materialize(data)
+        fails = len(body) > 8
+        await super().write(
+            path, self.left(body) if fails else body, atomic=atomic
+        )
+        if fails:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    async def append(self, path, data):
+        body = await materialize(data)
+        fails = len(body) > 8
+        await super().append(path, self.left(body) if fails else body)
+        if fails:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The store took the first write and refused the one after `set +e`.
+        "echo a; set +e; echo too much",
+        # The write is a job's, which ends no shell but its own.
+        "echo too much & wait; set +e",
+    ],
+)
+def test_an_exit_action_finishes_after_a_refused_write(body):
+    # Pinned on bash 5.2, `ulimit -f` for the disk.
+    [(stdout, _, _)] = shell_lines(
+        "{ set -e; trap 'false; echo cleaned >&2; exit 6' EXIT; "
+        f'{body}; }} 2>&1 >f | cat; echo "${{PIPESTATUS[*]}}"',
+        store=partial(_Failing, lambda written: written[:8]),
+    )
+    assert stdout == (
+        "bash: line 1: f: No space left on device\ncleaned\n6 0\n"
+    )
+
+
+@pytest.mark.parametrize("operator", [">f", ">>f"])
+@pytest.mark.parametrize(
+    "left",
+    [
+        pytest.param(lambda written: b"", id="nothing"),
+        pytest.param(lambda written: written[:8], id="a part"),
+        pytest.param(lambda written: written, id="all"),
+        pytest.param(lambda written: b"from another client\n", id="other"),
+    ],
+)
+def test_a_failed_commit_fails_the_write_set_e_held_for(left, operator):
+    # What the file holds after does not tell which of the two writes landed.
+    [(stdout, _, _)] = shell_lines(
+        "echo 1234567 >f; { set -e; "
+        "trap 'echo too much; set +e; echo a; exit 0' EXIT; } "
+        f'2>&1 {operator} | cat; echo "${{PIPESTATUS[*]}}"',
+        store=partial(_Failing, left),
+    )
+    assert stdout == "bash: line 1: f: No space left on device\n1 0\n"

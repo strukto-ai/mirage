@@ -565,6 +565,8 @@ export class FileWriters implements OpenFiles {
     )
       throw error
     this.broken.set(file, error)
+    // A store does not say which writes of a failed commit it took, so any that
+    // `set -e` held for counts as failed.
     if (this.strict.delete(file)) this.endedShell = true
     this.failure ??= [file, error]
   }

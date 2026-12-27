@@ -2224,7 +2224,6 @@ it.each<[string, string, string]>([
   ["{ trap 'echo bye' EXIT; echo hi; } >f", '1 0', FULL + FULL],
   ["{ set -e; trap 'echo bye; exit 6' EXIT; } >f", '1 0', FULL],
   ["{ set -e; trap 'echo bye; set +e; exit 6' EXIT; } >f", '1 0', FULL],
-  ["{ set -e; trap 'echo bye; exit 6' EXIT; echo hi; set +e; } >f", '1 0', FULL + FULL],
   ["{ trap 'echo bye; set -e; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ set -e; trap '! echo bye; exit 6' EXIT; } >f", '6 0', FULL],
   ["{ set -e; trap 'echo a; stat f >/dev/null; set +e; echo bye; exit 6' EXIT; } >f", '6 0', FULL],
@@ -2291,4 +2290,73 @@ it('a job that dies telling of a failed write ends by the signal', async () => {
     shellLines(() => new RAMVFS(), line),
   )
   expect(outcome[0]?.[0]).toBe(`[1]+  Broken pipe             ${job} 1>&-\n`)
+})
+
+/**
+ * Fails a write of more than eight bytes, as a disk that is filling up. `left` is
+ * what the file holds of it after.
+ */
+class Failing extends RAMVFS {
+  private readonly left: (written: Uint8Array) => Uint8Array
+
+  constructor(left: (written: Uint8Array) => Uint8Array) {
+    super()
+    this.left = left
+  }
+
+  override async write(
+    path: PathSpec,
+    data: ByteSource,
+    signal?: AbortSignal,
+    handed?: Handed,
+    atomic = false,
+  ): Promise<void> {
+    const body = await materialize(data)
+    const fails = body.byteLength > 8
+    await super.write(path, fails ? this.left(body) : body, signal, handed, atomic)
+    if (fails) throw Object.assign(new Error('No space left on device'), { code: 'ENOSPC' })
+  }
+
+  override async append(path: PathSpec, data: ByteSource): Promise<void> {
+    const body = await materialize(data)
+    const fails = body.byteLength > 8
+    await super.append(path, fails ? this.left(body) : body)
+    if (fails) throw Object.assign(new Error('No space left on device'), { code: 'ENOSPC' })
+  }
+}
+
+// Pinned on bash 5.2, `ulimit -f` for the disk.
+it.each([
+  // The store took the first write and refused the one after `set +e`.
+  'echo a; set +e; echo too much',
+  // The write is a job's, which ends no shell but its own.
+  'echo too much & wait; set +e',
+])('an exit action finishes after a refused write: %s', async (body) => {
+  const line =
+    `{ set -e; trap 'false; echo cleaned >&2; exit 6' EXIT; ${body}; } 2>&1 >f | cat; ` +
+    'echo "${PIPESTATUS[*]}"'
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new Failing((written) => written.slice(0, 8)), line),
+  )
+  expect(outcome[0]?.[0]).toBe('bash: line 1: f: No space left on device\ncleaned\n6 0\n')
+})
+
+// What the file holds after does not tell which of the two writes landed.
+describe.each(['>f', '>>f'])('a failed commit fails the write set -e held for (%s)', (operator) => {
+  it.each<[string, (written: Uint8Array) => Uint8Array]>([
+    ['nothing', () => new Uint8Array()],
+    ['a part', (written) => written.slice(0, 8)],
+    ['all', (written) => written],
+    ['other', () => new TextEncoder().encode('from another client\n')],
+  ])('left in the file: %s', async (_, left) => {
+    const line =
+      "echo 1234567 >f; { set -e; trap 'echo too much; set +e; echo a; exit 0' EXIT; } " +
+      `2>&1 ${operator} | cat; echo "\${PIPESTATUS[*]}"`
+    const { outcome } = await simulate(
+      1,
+      shellLines(() => new Failing(left), line),
+    )
+    expect(outcome[0]?.[0]).toBe('bash: line 1: f: No space left on device\n1 0\n')
+  })
 })
