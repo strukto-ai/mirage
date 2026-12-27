@@ -23,10 +23,12 @@ from mirage.commands.cli.builtin.git.errors import (
     UnsupportedPrettyError,
 )
 from mirage.commands.cli.builtin.git.format import (
+    LogFormat,
     abbrev_length,
     message_block,
     oneline,
     preset_block,
+    reads_commit,
     subject,
 )
 from mirage.shell.bytes import encode_text
@@ -55,6 +57,15 @@ def _commit(
 
 def _seven(oid: bytes) -> str:
     return oid.decode()[:7]
+
+
+def render(template: str) -> str:
+    """What a template prints of a commit that no ref names.
+
+    Args:
+        template (str): the placeholder string.
+    """
+    return git_format.render_template(template, _commit(b"m"), _seven, None)
 
 
 @pytest.mark.parametrize(
@@ -139,6 +150,16 @@ def test_display_handles_long_whitespace_runs_in_linear_time(prefix):
     assert block == [f"    {title}", "    ", "    body"]
     assert rendered_subject == title
     assert elapsed < 2.0
+
+
+def test_an_open_color_is_text_told_in_linear_time():
+    template = "%C(" * 100_000
+    started = perf_counter()
+    assert render(template) == template
+    assert reads_commit(LogFormat("format", template))
+    assert render("%C(" + template + ")%C(red") == "%C(red"
+    assert not reads_commit(LogFormat("format", f"{template})%gd"))
+    assert perf_counter() - started < 2.0
 
 
 def test_medium_has_gits_header_block():

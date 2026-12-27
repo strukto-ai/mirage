@@ -254,8 +254,7 @@ async function pathDiff(
   const [old, fresh] = parsed.reversedSides === true ? [...texts].reverse() : texts
   if (old === undefined || fresh === undefined || texts.length !== 2)
     throw new UsageError('', note + NO_INDEX_USAGE)
-  const prefix = repo.location.prefix ?? ''
-  const rows = await pathChanges(vfs, repo, start, [old, fresh], prefix, parsed.renames)
+  const rows = await pathChanges(vfs, repo, start, [old, fresh], parsed.renames)
   const flags = { ...parsed, relative: '' }
   const [body, status] = await answered(repo, rows, flags, fl.asBool('quiet'), true, rules)
   return [body === '' ? null : encodeText(body), new IOResult({ exitCode: status })]

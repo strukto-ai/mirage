@@ -57,13 +57,14 @@ export async function stashList(
   if (!data?.length) return [new Uint8Array(), new IOResult()]
   for (const revision of texts)
     if (revision.startsWith('-')) throw new UnrecognizedArgumentError(revision)
-  const [mailmap, , decorate] = await displayed(repo, fl, flags.pretty)
+  const [mailmap, useMailmap, decorate] = await displayed(repo, fl, flags.pretty)
   const formats = fl.occurrences('oneline', 'pretty', 'format')
   // git runs this log from the top of the work tree.
   const top = { ...repo, location: { ...repo.location, prefix: '' } }
   return shownReflogs(fl, top, [...texts, STASH_REF], {
     ...flags,
     mailmap,
+    useMailmap,
     decorate,
     firstParent: true,
     pretty: formats.length ? flags.pretty : LISTED,

@@ -559,6 +559,7 @@ async def _embedded_change(
         location,
         UNTRACKED_NO if ignored == IGNORE_UNTRACKED else UNTRACKED_NORMAL,
         embedded={},
+        ignored=ignored,
     )
     rows = [r for r in every if reader_of(vfs).visible(r.path)]
 
@@ -665,6 +666,19 @@ async def work_changes(
     return changes
 
 
+def _gitlinks(state: IndexState) -> frozenset[str]:
+    """The submodules the index holds.
+
+    Args:
+        state (IndexState): the index as read.
+    """
+    return frozenset(
+        decode_text(path)
+        for path, entry in state.entries.items()
+        if entry.mode == GITLINK
+    )
+
+
 def staged_entries(state: IndexState) -> Tree:
     """The index as entries, path to (mode, id), conflict stages left out.
 
@@ -713,7 +727,15 @@ async def work_entries(
         decode_text(path)
         for path in (set(state.entries) | set(state.conflicts))
     }
-    found = await scan(vfs, location, tracked, UNTRACKED_NO, patterns=patterns)
+    found = await scan(
+        vfs,
+        location,
+        tracked,
+        UNTRACKED_NO,
+        patterns=patterns,
+        gitlinks=_gitlinks(state),
+        closed=ignored == IGNORE_ALL,
+    )
     embedded: dict[str, EmbeddedChange] = {}
     changes = await work_changes(
         vfs, location.worktree, state.entries, found, embedded, ignored
@@ -913,9 +935,9 @@ async def collect(
         embedded (dict[str, EmbeddedChange] | None): where to keep what
             changed in each gitlink's repository, which the rows name;
             None reads gitlinks unchanged.
-        ignored (str): what ``--ignore-submodules`` leaves out. With
-            untracked files not reported, untracked ones in a gitlink's
-            repository are not either (git 2.47.3).
+        ignored (str): what ``--ignore-submodules`` leaves out. Without
+            the option, untracked files that are not reported are not in a
+            gitlink's repository either (git 2.47.3).
     """
     state = await read_index(vfs, location.gitdir)
     # HEAD's tree is read on a worker thread: it fetches objects through a
@@ -931,13 +953,15 @@ async def collect(
     # untracked, as it would in a checkout of what the session sees.
     tracked = decoded(visible_entries(location, state.entries))
     tracked |= decoded(visible_entries(location, state.conflicts))
-    gitlinks = frozenset(
-        decode_text(path)
-        for path, entry in state.entries.items()
-        if entry.mode == GITLINK
-    )
     found = await scan(
-        vfs, location, tracked, mode, show_ignored, patterns, gitlinks=gitlinks
+        vfs,
+        location,
+        tracked,
+        mode,
+        show_ignored,
+        patterns,
+        gitlinks=_gitlinks(state),
+        closed=ignored == IGNORE_ALL,
     )
     unstaged = await work_changes(
         vfs,
@@ -945,9 +969,7 @@ async def collect(
         state.entries,
         found,
         embedded,
-        IGNORE_UNTRACKED
-        if mode == UNTRACKED_NO and ignored == IGNORE_NONE
-        else ignored,
+        ignored,
     )
     if ignored == IGNORE_ALL:
         for raw in submodule_paths(head or {}, staged_entries(state)):

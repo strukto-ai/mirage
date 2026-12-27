@@ -35,10 +35,10 @@ const SLASH = '/'
 // path starts like one, or words between `:(` and `)`.
 const MAGIC = ':'
 const MAGIC_WORDS = ':('
-const TOP = 'top'
+export const TOP = 'top'
 const EXCLUDE = 'exclude'
 const GLOB = 'glob'
-const LITERAL = 'literal'
+export const LITERAL = 'literal'
 const ICASE = 'icase'
 const LETTERS: Readonly<Record<string, string>> = { '/': TOP, '!': EXCLUDE, '^': EXCLUDE }
 // The rest of what git reads as a magic letter, and has no meaning for.
@@ -259,20 +259,22 @@ export function pathspecPatterns(
 
 /**
  * Pathspecs of a verb that takes paths and no patterns, as `ls-tree` and
- * `check-ignore` do: any other magic than `top` and `literal` is refused.
+ * `check-ignore` do: any other magic than it takes is refused.
  *
  * @param location the discovered repository
  * @param start absolute virtual path git is running in
  * @param operands the pathspecs as typed
+ * @param taken the magic the verb takes
  */
 export function plainPatterns(
   location: RepoLocation,
   start: string,
   operands: readonly string[],
+  taken: readonly string[],
 ): PathPattern[] {
   for (const operand of operands) {
     const [magic] = magicOf(operand)
-    const refused = WORDS.filter((word) => magic.has(word) && word !== TOP && word !== LITERAL)
+    const refused = WORDS.filter((word) => magic.has(word) && !taken.includes(word))
     if (refused.length > 0) throw new RefusedMagicError(operand, refused)
   }
   return pathspecPatterns(location, start, operands)
@@ -406,7 +408,7 @@ export function patternRoots(patterns: readonly PathPattern[]): string[] | null 
 export function rootOf(pattern: PathPattern): string {
   let stem = stemOf(pattern.path)
   if (pattern.icase === true) stem = stemOf(stem.slice(0, pattern.exact ?? 0))
-  const fixed = pattern.literal === true ? stem.length : literalLength(stem)
+  const fixed = pattern.literal === true ? stem.length : literalLength(stem, pattern.exact ?? 0)
   if (fixed === stem.length) return stem
   return stem.slice(0, Math.max(stem.slice(0, fixed).lastIndexOf(SLASH), 0))
 }
@@ -445,6 +447,7 @@ function holds(directory: string, pattern: PathPattern): boolean {
   if (name === stem || under(name, stem)) return true
   return (
     pattern.literal !== true &&
+    spelled.length > (pattern.exact ?? 0) &&
     spelled.endsWith(pattern.glob === true ? '/**' : '*') &&
     matches(directory === '' ? '' : `${directory}/`, pattern)
   )
@@ -457,7 +460,7 @@ function holds(directory: string, pattern: PathPattern): boolean {
 function leadsTo(directory: string, pattern: PathPattern): boolean {
   if (pattern.literal === true) return false
   const [name, spelled] = folded(directory, pattern)
-  const wanted = marked(spelled).split(SLASH)
+  const wanted = marked(spelled, pattern.exact).split(SLASH)
   const steps = byteView(name).split(SLASH)
   for (const [at, step] of steps.entries()) {
     const want = wanted[at]
@@ -475,7 +478,11 @@ function leadsTo(directory: string, pattern: PathPattern): boolean {
 export function spelledOut(pattern: PathPattern): boolean {
   return (
     pattern.literal === true ||
-    !(pattern.glob === true || pattern.icase === true || WILDCARD.test(pattern.path))
+    !(
+      pattern.glob === true ||
+      pattern.icase === true ||
+      WILDCARD.test(pattern.path.slice(pattern.exact ?? 0))
+    )
   )
 }
 
@@ -528,8 +535,8 @@ export function matches(path: string, pattern: PathPattern, directory = false): 
   if (under(name, stem) || name === spelled) return true
   if (directory && (name === stem || under(stem, name))) return true
   if (pattern.literal === true) return false
-  if (pattern.glob === true) return globMatches(name, spelled)
-  return fnmatch(byteView(name), marked(spelled))
+  if (pattern.glob === true) return globMatches(name, spelled, pattern.exact ?? 0)
+  return fnmatch(byteView(name), marked(spelled, pattern.exact))
 }
 
 /**
@@ -552,18 +559,23 @@ function folded(path: string, pattern: PathPattern): [string, string] {
   return [lowered(path), lowered(pattern.path)]
 }
 
-/** How much of a pattern's start stands for itself. */
-function literalLength(pattern: string): number {
-  const at = pattern.search(/[*?[\\]/)
-  return at < 0 ? pattern.length : at
+/** How much of a pattern's start stands for itself, the folder the line runs in included. */
+function literalLength(pattern: string, exact: number): number {
+  const at = pattern.slice(exact).search(/[*?[\\]/)
+  return at < 0 ? pattern.length : exact + at
 }
 
 /**
  * A pattern as the matcher reads one, byte for byte, with its own mark for each
- * character a backslash takes literally.
+ * character that stands for itself: one a backslash quotes, or one in the name of
+ * the folder the line runs in, which is the first `exact` of them.
  */
-function marked(pattern: string): string {
-  return byteView(pattern).replace(ESCAPED, (_, kept: string) => markGlobs(kept))
+function marked(pattern: string, exact = 0): string {
+  const typed = byteView(pattern.slice(exact))
+  return (
+    markGlobs(byteView(pattern.slice(0, exact))) +
+    typed.replace(ESCAPED, (_, kept: string) => markGlobs(kept))
+  )
 }
 
 /**
@@ -574,8 +586,8 @@ function marked(pattern: string): string {
  * among them unless it ends the pattern, and any other wildcard stays inside one
  * step (git 2.50.1, on 1,500 generated patterns).
  */
-function globMatches(path: string, pattern: string): boolean {
-  const fixed = literalLength(pattern)
+function globMatches(path: string, pattern: string, exact: number): boolean {
+  const fixed = literalLength(pattern, exact)
   if (path.slice(0, fixed) !== pattern.slice(0, fixed)) return false
   const wanted = marked(pattern.slice(fixed)).split(SLASH)
   const steps = byteView(path.slice(fixed)).split(SLASH)

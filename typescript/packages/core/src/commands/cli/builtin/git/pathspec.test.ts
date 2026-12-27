@@ -314,7 +314,29 @@ const REFUSED: Record<string, Answer> = {
 
 // The line, its answer, what it leaves staged and what differs from that.
 const ALL_STAGED = `${FOLDERS} && git add -A`
+// A folder whose name is a pattern, beside one that pattern matches.
+const STARRED = `
+git init -q -b main /repo && cd /repo && mkdir 'a*' ab &&
+echo one > 'a*/x.txt' && echo one > ab/x.txt &&
+git add . && git commit -qm one &&
+echo two > 'a*/x.txt' && echo two > ab/x.txt
+`.trim()
 const WRITES: [string, string, Answer, string, string][] = [
+  ...[
+    ['add .', 'M a*/x.txt'],
+    ["add '*.txt'", 'M a*/x.txt'],
+    ["add -u ':(glob)**/*.txt'", 'M a*/x.txt'],
+    ['restore .', ''],
+    ["restore '*.txt'", ''],
+    ["checkout -- ':(icase)X.TXT'", ''],
+    ["rm -qf '*.txt'", 'D a*/x.txt'],
+  ].map(([line = '', staged = '']): [string, string, Answer, string, string] => [
+    STARRED,
+    `-C 'a*' ${line}`,
+    [0, '', ''],
+    staged,
+    'ab/x.txt',
+  ]),
   [
     FOLDERS,
     "add -- ':!d'",

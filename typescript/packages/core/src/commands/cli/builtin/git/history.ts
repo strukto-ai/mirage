@@ -347,6 +347,9 @@ function pattern(
         syntax === PERL_REGEXP ? 'perl' : 'fixed',
         ignoreCase,
         utf8,
+        false,
+        false,
+        true,
       )
     }
     return posixRegex(byteView(value, utf8), syntax === EXTENDED_REGEXP, 'posix', ignoreCase, utf8)
@@ -767,7 +770,7 @@ async function refCommits(
     if (oid !== undefined) named.push([name, oid])
   }
   if (every)
-    for (const head of await otherHeads(repo.vfs, repo.location))
+    for (const head of await otherHeads(repo.vfs, repo.location, refs))
       if (!excludedRef(head[0], excludes)) named.push(head)
   const commits: CommitFacts[] = []
   for (const [name, oid] of named) {
@@ -1338,10 +1341,10 @@ function sortCommits(
   return printed
 }
 
-/** Whether a commit's date is inside `--since`/`--until`. */
-function inWindow(commit: CommitFacts, flags: LogFlags): boolean {
-  if (flags.since !== null && commit.committerTime < flags.since) return false
-  return flags.until === null || commit.committerTime <= flags.until
+/** Whether a commit's date, or a reflog's move's, is inside `--since`/`--until`. */
+function inWindow(when: number, flags: LogFlags): boolean {
+  if (flags.since !== null && when < flags.since) return false
+  return flags.until === null || when <= flags.until
 }
 
 /**
@@ -1534,7 +1537,7 @@ export async function walked(
   if (flags.side !== null) {
     // git ends the walk, and so its marks, before it leaves one out.
     const whole: CommitFacts[] = []
-    for await (const commit of source) if (inWindow(commit, flags)) whole.push(commit)
+    for await (const commit of source) if (inWindow(commit.committerTime, flags)) whole.push(commit)
     const keepLeft = flags.side === LEFT_MARK
     for (const { oid } of whole) if (lefts.has(oid) !== keepLeft) dropped.add(oid)
     source = whole.filter((commit) => !dropped.has(commit.oid))
@@ -1544,7 +1547,8 @@ export async function walked(
     // merges leading only to the parent they follow; they drop out after,
     // which is where a log draws its graph from.
     const window: CommitFacts[] = []
-    for await (const commit of source) if (inWindow(commit, flags)) window.push(commit)
+    for await (const commit of source)
+      if (inWindow(commit.committerTime, flags)) window.push(commit)
     for (const commit of window) {
       if (simplify !== null && flags.graph && kept(commit))
         parents.set(commit.oid, simplify.rewritten(commit))
@@ -1555,7 +1559,8 @@ export async function walked(
   let printed = 0
   let skipped = 0
   for await (const commit of source) {
-    if (!inWindow(commit, flags) || !(await filtersPass(commit, flags)) || !kept(commit)) continue
+    if (!inWindow(commit.committerTime, flags)) continue
+    if (!(await filtersPass(commit, flags)) || !kept(commit)) continue
     if (skipped < flags.skip) {
       skipped += 1
       continue
@@ -1593,14 +1598,16 @@ function reads(flags: LogFlags): boolean {
   return (
     [flags.authors, flags.committers, flags.greps, flags.pathspecs].some((held) => held.length) ||
     flags.pickaxe !== null ||
-    [flags.since, flags.until, flags.minParents, flags.maxParents].some((end) => end !== null)
+    flags.minParents !== null ||
+    flags.maxParents !== null
   )
 }
 
 /**
  * The moves of a ref a log prints, each with the commit it was to.
  *
- * The filters, `--skip` and `-n` read as they do in `walked`; a path keeps the
+ * The filters, `--skip` and `-n` read as they do in `walked`, but for `--since`
+ * and `--until`, which take the date of the move (git 2.50.1); a path keeps the
  * moves to a commit that changed it. Mirrors Python's `reflog_steps`.
  *
  * @param repo repository holding the commits
@@ -1640,10 +1647,11 @@ export async function reflogSteps(
   let skipped = 0
   for (const move of moves) {
     if (flags.maxCount !== null && steps.length >= flags.maxCount) break
+    if (!inWindow(move.when, flags)) continue
     let commit = { ...unread, oid: move.oid }
     if (read) {
       commit = await commitFacts(repo, move.oid)
-      if (!inWindow(commit, flags) || !(await filtersPass(commit, flags))) continue
+      if (!(await filtersPass(commit, flags))) continue
       if (simplify !== null) {
         await simplify.follow(commit, commit.parents, new Set())
         if (simplify.shown.get(commit.oid) !== true) continue

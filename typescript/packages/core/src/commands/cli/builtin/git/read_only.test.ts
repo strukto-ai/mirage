@@ -26,13 +26,14 @@ import { GIT } from './index.ts'
 import { VERSION } from '../../../../version.ts'
 import { ensureDir } from './io.ts'
 
-const BUILDER = fileURLToPath(
-  new URL('../../../../../../../../integ/fixtures/git/read-only.sh', import.meta.url),
+const FIXTURE = fileURLToPath(
+  new URL('../../../../../../../../integ/fixtures/git', import.meta.url),
 )
 const DEC = new TextDecoder()
 
 let tmp: string
 let repoPath: string
+let cornerPath: string
 let ws: Workspace
 
 function walk(root: string, base = root): string[] {
@@ -45,36 +46,14 @@ function walk(root: string, base = root): string[] {
   return out
 }
 
-/** What the real git binary prints for the same line, as the truth to match. */
-
-async function run(line: string): Promise<[number, string, string]> {
-  const result = await ws.shell(`git -C /repo ${line}`)
+async function run(line: string, folder = '/repo'): Promise<[number, string, string]> {
+  const result = await ws.shell(`git -C '${folder}' ${line}`)
   return [result.exitCode, DEC.decode(result.stdout), DEC.decode(result.stderr)]
 }
 
-beforeAll(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'mirage-git-'))
-  repoPath = join(tmp, 'repo')
-  execFileSync('bash', [BUILDER, repoPath], { stdio: 'ignore' })
-
-  const ram = new RAMVFS()
-  ws = new Workspace({ '/repo': ram }, { mode: MountMode.WRITE })
-  const dispatch = ws.vfs
-  for (const rel of walk(repoPath)) {
-    const target = `/repo/${rel}`
-    await ensureDir(dispatch, PathSpec.fromStrPath(target).parent)
-    await ws.dispatch('write', target, [new Uint8Array(readFileSync(join(repoPath, rel)))])
-  }
-  ws.registerCli('git', GIT)
-})
-
-afterAll(() => {
-  rmSync(tmp, { recursive: true, force: true })
-})
-
-const forms = JSON.parse(readFileSync(BUILDER.replace('.sh', '.json'), 'utf8')) as string[]
-it.each(forms)('matches native Git: %s', async (form) => {
-  const native = spawnSync('bash', ['-c', `git -C "$1" ${form}`, 'native-git', repoPath], {
+/** What the real git binary prints for the same line, as the truth to match. */
+function native(line: string, folder: string): [number | null, string, string] {
+  const told = spawnSync('bash', ['-c', `git -C "$1" ${line}`, 'native-git', folder], {
     env: {
       ...process.env,
       LC_ALL: 'C',
@@ -85,8 +64,48 @@ it.each(forms)('matches native Git: %s', async (form) => {
     },
     encoding: 'utf8',
   })
-  expect(await run(form)).toEqual([native.status, native.stdout, native.stderr])
+  return [told.status, told.stdout, told.stderr]
+}
+
+/** Build a fixture's repository on disk and copy it to a mount. */
+async function build(name: string, mount: string): Promise<string> {
+  const path = join(tmp, name)
+  execFileSync('bash', [join(FIXTURE, `${name}.sh`), path], { stdio: 'ignore' })
+  for (const rel of walk(path)) {
+    const target = `${mount}/${rel}`
+    await ensureDir(ws.vfs, PathSpec.fromStrPath(target).parent)
+    await ws.dispatch('write', target, [new Uint8Array(readFileSync(join(path, rel)))])
+  }
+  return path
+}
+
+beforeAll(async () => {
+  tmp = mkdtempSync(join(tmpdir(), 'mirage-git-'))
+  const mounts = { '/repo': new RAMVFS(), '/corners': new RAMVFS() }
+  ws = new Workspace(mounts, { mode: MountMode.WRITE })
+  repoPath = await build('read-only', '/repo')
+  cornerPath = await build('corners', '/corners')
+  ws.registerCli('git', GIT)
 })
+
+afterAll(() => {
+  rmSync(tmp, { recursive: true, force: true })
+})
+
+const forms = JSON.parse(readFileSync(join(FIXTURE, 'read-only.json'), 'utf8')) as string[]
+it.each(forms)('matches native Git: %s', async (form) => {
+  expect(await run(form)).toEqual(native(form, repoPath))
+})
+
+const corners = Object.entries(
+  JSON.parse(readFileSync(join(FIXTURE, 'corners.json'), 'utf8')) as Record<string, string[]>,
+)
+it.each(corners.flatMap(([folder, lines]) => lines.map((line) => [folder, line] as const)))(
+  "matches native Git in '%s': %s",
+  async (folder, form) => {
+    expect(await run(form, `/corners/${folder}`)).toEqual(native(form, join(cornerPath, folder)))
+  },
+)
 
 // A commit with no parent in the walk is drawn a column apart from the
 // commit below it (git 2.56 in CI; Apple's git 2.54 does not, so these stay

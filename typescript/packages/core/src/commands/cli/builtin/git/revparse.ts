@@ -1027,9 +1027,10 @@ async function walkedFrom(repo: Repo, revision: string): Promise<CommitFacts | n
  * whether its history is hidden; null for any other word.
  *
  * `A^@` is every parent of A, `A^!` is A without its parents, and `A^-` or
- * `A^-n` is A without its first or nth parent.
+ * `A^-n` is A without its first or nth parent. Where A is no commit the word is
+ * one name, as `HEAD:a^!` is a file's (git 2.50.1).
  *
- * @throws AmbiguousArgumentError the commit or the parent does not exist
+ * @throws AmbiguousArgumentError the parent does not exist
  */
 export async function parentRows(
   repo: Repo,
@@ -1042,7 +1043,7 @@ export async function parentRows(
   try {
     oid = await resolveCommit(repo, base)
   } catch (err) {
-    if (err instanceof AmbiguousArgumentError) throw new AmbiguousArgumentError(word)
+    if (err instanceof UnresolvedRevisionError) return null
     throw err
   }
   const parents = (await commitFacts(repo, oid)).parents

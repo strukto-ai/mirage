@@ -282,7 +282,10 @@ def pathspec_patterns(
 
 
 def plain_patterns(
-    location: RepoLocation, start: str, operands: Sequence[str]
+    location: RepoLocation,
+    start: str,
+    operands: Sequence[str],
+    taken: frozenset[str],
 ) -> tuple[PathPattern, ...]:
     """Pathspecs of a verb that takes paths and no patterns, as
     ``ls-tree`` and ``check-ignore`` do.
@@ -291,13 +294,13 @@ def plain_patterns(
         location (RepoLocation): the discovered repository.
         start (str): absolute virtual path git is running in.
         operands (Sequence[str]): the pathspecs as typed.
+        taken (frozenset[str]): the magic the verb takes.
 
     Raises:
-        RefusedMagicError: one opens with other magic than ``top`` and
-            ``literal``.
+        RefusedMagicError: one opens with other magic.
     """
     for operand in operands:
-        magic = _magic_of(operand)[0] - {TOP, LITERAL}
+        magic = _magic_of(operand)[0] - taken
         if magic:
             raise RefusedMagicError(
                 operand, [word for word in WORDS if word in magic]
@@ -465,7 +468,9 @@ def root_of(pattern: PathPattern) -> str:
     stem = stem_of(pattern.path)
     if pattern.icase:
         stem = stem_of(stem[: pattern.exact])
-    fixed = len(stem) if pattern.literal else _literal_length(stem)
+    fixed = (
+        len(stem) if pattern.literal else _literal_length(stem, pattern.exact)
+    )
     return stem if fixed == len(stem) else stem[:fixed].rpartition(SLASH)[0]
 
 
@@ -528,6 +533,7 @@ def _holds(directory: str, pattern: PathPattern) -> bool:
         return True
     return (
         not pattern.literal
+        and len(spelled) > pattern.exact
         and spelled.endswith("/**" if pattern.glob else "*")
         and matches(f"{directory}/" if directory else "", pattern)
     )
@@ -544,7 +550,7 @@ def _leads_to(directory: str, pattern: PathPattern) -> bool:
     if pattern.literal:
         return False
     name, spelled = _folded(directory, pattern)
-    wanted = _marked(spelled).split(SLASH)
+    wanted = _marked(spelled, pattern.exact).split(SLASH)
     steps = byte_view(name).split(SLASH)
     for step, want in zip(steps, wanted, strict=False):
         if "**" in want if pattern.glob else not ONE_STEP.fullmatch(want):
@@ -562,7 +568,9 @@ def spelled_out(pattern: PathPattern) -> bool:
         pattern (PathPattern): the pathspec.
     """
     return pattern.literal or not (
-        pattern.glob or pattern.icase or WILDCARD.match(pattern.path)
+        pattern.glob
+        or pattern.icase
+        or WILDCARD.match(pattern.path[pattern.exact :])
     )
 
 
@@ -632,8 +640,8 @@ def matches(path: str, pattern: PathPattern, directory: bool = False) -> bool:
     if pattern.literal:
         return False
     if pattern.glob:
-        return _glob_matches(name, spelled)
-    return fnmatch(byte_view(name), _marked(spelled))
+        return _glob_matches(name, spelled, pattern.exact)
+    return fnmatch(byte_view(name), _marked(spelled, pattern.exact))
 
 
 def stem_of(path: str) -> str:
@@ -665,28 +673,35 @@ def _folded(path: str, pattern: PathPattern) -> tuple[str, str]:
     return lowered(path), lowered(pattern.path)
 
 
-def _literal_length(pattern: str) -> int:
+def _literal_length(pattern: str, exact: int) -> int:
     """How much of a pattern's start stands for itself.
 
     Args:
         pattern (str): the pattern.
+        exact (int): how much of it is the folder the line runs in.
     """
     return next(
-        (at for at, c in enumerate(pattern) if c in "*?[\\"), len(pattern)
+        (at for at, c in enumerate(pattern) if at >= exact and c in "*?[\\"),
+        len(pattern),
     )
 
 
-def _marked(pattern: str) -> str:
+def _marked(pattern: str, exact: int = 0) -> str:
     """A pattern as the matcher reads one, byte for byte, with its own mark
-    for each character a backslash takes literally.
+    for each character that stands for itself: one a backslash quotes, or
+    one in the name of the folder the line runs in.
 
     Args:
         pattern (str): the pattern.
+        exact (int): how much of it is that folder.
     """
-    return ESCAPED.sub(lambda found: mark_globs(found[1]), byte_view(pattern))
+    typed = byte_view(pattern[exact:])
+    return mark_globs(byte_view(pattern[:exact])) + ESCAPED.sub(
+        lambda found: mark_globs(found[1]), typed
+    )
 
 
-def _glob_matches(path: str, pattern: str) -> bool:
+def _glob_matches(path: str, pattern: str, exact: int) -> bool:
     """Whether a ``:(glob)`` pattern matches a whole path.
 
     git drops the literal start of both first, so ``**`` right after it
@@ -698,8 +713,9 @@ def _glob_matches(path: str, pattern: str) -> bool:
     Args:
         path (str): repository-relative path, surrogate-escaped.
         pattern (str): the pattern.
+        exact (int): how much of it is the folder the line runs in.
     """
-    fixed = _literal_length(pattern)
+    fixed = _literal_length(pattern, exact)
     if path[:fixed] != pattern[:fixed]:
         return False
     wanted = _marked(pattern[fixed:]).split(SLASH)

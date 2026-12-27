@@ -66,6 +66,7 @@ HEX_DIGITS = "0123456789abcdefABCDEF"
 
 # A color, which prints nothing: no output here is a terminal's.
 COLOR = re.compile(r"%C(red|green|blue|reset|\([^)]*\))")
+OPEN_COLOR = "%C("
 # What a reflog's format prints without the commit an entry names.
 ENTRY_PLACEHOLDER = re.compile(
     rf"%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{{2}})|{COLOR.pattern}"
@@ -191,6 +192,10 @@ def reads_commit(fmt: LogFormat) -> bool:
     """
     if fmt.template is None:
         return fmt.kind != "oneline"
+    # A color past the last closing parenthesis has none to end at.
+    closed = fmt.template.rfind(")") + 1
+    if OPEN_COLOR in fmt.template[closed:]:
+        return True
     return "%" in ENTRY_PLACEHOLDER.sub("", fmt.template)
 
 
@@ -489,6 +494,7 @@ def render_template(
     message = decode_text(commit.message or b"")
     labels = [] if decor is None else decor.get(commit.id, [])
     given = {"N": notes, "m": mark}
+    closed = template.rfind(")")
     out: list[str] = []
     i = 0
     while i < len(template):
@@ -498,7 +504,9 @@ def render_template(
             i += 1
             continue
         marker = template[i + 1]
-        if color := COLOR.match(template, i):
+        # One left open is text, told without looking to the end for each.
+        opened = i > closed and template.startswith(OPEN_COLOR, i)
+        if not opened and (color := COLOR.match(template, i)):
             i = color.end()
             continue
         expanded = given.get(marker)

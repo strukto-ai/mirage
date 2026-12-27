@@ -817,6 +817,7 @@ export const GIT = new CLI({
         description: 'Show reference history',
         arguments: [
           ...REFLOG_OPTIONS,
+          ...MAILMAP_OPTIONS,
           ...ABBREV_OPTIONS,
           ...ABBREV_COMMIT_OPTIONS,
           ...DIFF_OPTIONS,
@@ -1186,6 +1187,7 @@ export const GIT = new CLI({
             allowDashedOperands: true,
             arguments: [
               ...REFLOG_OPTIONS,
+              ...MAILMAP_OPTIONS,
               ...ABBREV_OPTIONS,
               ...ABBREV_COMMIT_OPTIONS,
               ...DIFF_OPTIONS,

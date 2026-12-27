@@ -358,9 +358,7 @@ async def _path_diff(
     if len(texts) != 2:
         raise UsageError("", note + NO_INDEX_USAGE)
     old, new = reversed(texts) if parsed.reversed_sides else texts
-    rows = await path_changes(
-        vfs, repo, start, (old, new), location.prefix or "", parsed.renames
-    )
+    rows = await path_changes(vfs, repo, start, (old, new), parsed.renames)
     body, status = await asyncio.to_thread(
         _answered,
         repo,

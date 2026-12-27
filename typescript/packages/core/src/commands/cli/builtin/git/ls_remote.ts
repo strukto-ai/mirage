@@ -204,8 +204,10 @@ export async function lsRemote(
   if (named === null && urls.length === 0) throw new GitError(NOTHING_CONFIGURED)
   const url = rewriteUrl(urls[0] ?? remote, urlRules(cfg)[0])
   if (fl.asBool('get_url')) return [encodeText(`${url}\n`), new IOResult()]
-  let start = startPoint(fl)
-  if (location !== null) start = location.bare === true ? location.gitdir : location.worktree
+  // Outside a work tree a relative path is read from the folder the line runs in
+  // (git 2.50.1).
+  const entered = location !== null && location.noWorkTree !== true
+  const start = entered ? location.worktree : startPoint(fl)
   let adv: Advertisement
   try {
     const repo = location === null ? null : await opened(ctx, fl)

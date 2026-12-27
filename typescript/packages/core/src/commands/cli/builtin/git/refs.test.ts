@@ -64,19 +64,22 @@ it.each([
   expect(safeRefName(name)).toBe(safe)
 })
 
-// Only a and b are detached: the rest are on a branch, hold no id, or have no
-// HEAD or no worktree.
-it('finds where the other checkouts are detached', async () => {
+// a and b are detached and branch is on one with a commit: the rest are on one
+// with none, hold no id, or have no HEAD or no worktree.
+it('finds where the other checkouts are', async () => {
   const sha = 'cdd6234342b147880f5d86c55dad6c1fbe222bfe'
+  const tip = '225f39c50d27e015653a38d589474ce2880399e6'
+  const table = new Map([['refs/heads/main', tip]])
   const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
   const made = await ws.shell(`
 mkdir -p /repo/.git/worktrees && cd /repo/.git/worktrees &&
 echo ${sha} > ../HEAD &&
-for name in b a branch broken headless pruned; do
+for name in b a branch broken headless pruned unborn; do
   mkdir $name && echo ${sha} > $name/HEAD &&
   echo /$name/.git > $name/gitdir
 done &&
 echo 'ref: refs/heads/main' > branch/HEAD && echo x > broken/HEAD &&
+echo 'ref: refs/heads/new' > unborn/HEAD &&
 rm headless/HEAD pruned/gitdir
 `)
   expect(made.exitCode).toBe(0)
@@ -84,9 +87,12 @@ rm headless/HEAD pruned/gitdir
   const gitdir = repo.join('.git')
   const main = { gitdir, commondir: gitdir, worktree: repo, mountRoot: repo }
   const linked = { ...main, gitdir: gitdir.join('worktrees/a') }
-  const b = ['worktrees/b/HEAD', sha]
-  expect(await otherHeads(ws.vfs, main)).toEqual([['worktrees/a/HEAD', sha], b])
-  expect(await otherHeads(ws.vfs, linked)).toEqual([['main-worktree/HEAD', sha], b])
+  const rest = [
+    ['worktrees/b/HEAD', sha],
+    ['worktrees/branch/HEAD', tip],
+  ]
+  expect(await otherHeads(ws.vfs, main, table)).toEqual([['worktrees/a/HEAD', sha], ...rest])
+  expect(await otherHeads(ws.vfs, linked, table)).toEqual([['main-worktree/HEAD', sha], ...rest])
   await ws.close()
 })
 

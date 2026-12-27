@@ -81,7 +81,7 @@
       "expect": {
         "exit": 0,
         "stdout": "diff a.txt ../../plain/b.txt:\ndiff --git a/a.txt b/../../plain/b.txt\nindex 29759b3..6b1f642 100644\n--- a/a.txt\n+++ b/../../plain/b.txt\n@@ -1,4 +1,3 @@\n 1\n 2\n three\n-4\n1\ndiff --name-status ../../plain/a.txt ../../plain/b.txt:\nM\t../../plain/a.txt\n1\ndiff -- ../../plain/a.txt a.txt:\ndiff --git a/../../plain/a.txt b/a.txt\nindex 01e79c3..29759b3 100644\n--- a/../../plain/a.txt\n+++ b/a.txt\n@@ -1,3 +1,4 @@\n 1\n 2\n-3\n+three\n+4\n1\ndiff --stat ../../plain/nosuch a.txt:\n1\ndiff --name-only a.txt e/b.txt:\nd/a.txt\n0\n",
-        "stderr": "error: Could not access 'd/../../plain/nosuch'\n"
+        "stderr": "error: Could not access '../../plain/nosuch'\n"
       }
     },
     {

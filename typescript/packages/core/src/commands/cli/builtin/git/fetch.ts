@@ -48,6 +48,7 @@ import {
   objectType,
   openRepo,
   type Repo,
+  configBool,
 } from './repo.ts'
 import { refsNamed } from './revparse.ts'
 import { opened } from './session.ts'
@@ -61,7 +62,7 @@ import {
   type Transport,
 } from './transport.ts'
 import type { ReadOnlyRefusal, Refspec } from './types.ts'
-import { checkSwitches, columns } from './util.ts'
+import { checkSwitches, columns, startPoint } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const FETCH_HEAD = 'FETCH_HEAD'
@@ -562,8 +563,9 @@ export async function fetch(
     if (remotes.at(-1) === name)
       merge = (await values(`branch.${head.branch}.merge`)).at(-1) ?? null
   }
-  const bare = location.bare === true
-  const start = bare ? location.gitdir : location.worktree
+  // Outside a work tree a relative remote is read from the folder the line runs in
+  // (git 2.50.1).
+  const start = location.noWorkTree === true ? startPoint(fl) : location.worktree
   let transport: Transport
   try {
     transport = await openTransport(ctx, url, start, await configuredHeaders(ctx, repo))
@@ -575,7 +577,10 @@ export async function fetch(
   const adv = await transport.advertise()
   const typed = texts.slice(1).map(parseRefspec)
   const [wants, notes] = ignoreFunny(plan(adv, typed, configured, merge, fl.asBool('tags')))
-  const checked = bare ? null : head.ref
+  // What `-c` says of core.bare counts here, and only here.
+  const linked = location.gitdir.virtual !== location.commondir.virtual
+  const unchecked = !linked && (await configBool(repo, 'core.bare', false))
+  const checked = unchecked ? null : head.ref
   for (const want of wants)
     if (want.local !== null && want.local === checked)
       throw new GitError(
@@ -625,7 +630,7 @@ export async function fetch(
   const pruned = fl.asBool('prune') && !typed.length ? await prune(fetched, adv, configured) : []
   const reason = ['fetch', ...leafArgs(ctx.argv ?? [], 'fetch')].join(' ')
   taken.sort((a, b) => Number(b.merge) - Number(a.merge))
-  const [rows, rejected] = await updateRefs(fetched, taken, reason, !bare, blocked)
+  const [rows, rejected] = await updateRefs(fetched, taken, reason, location.bare !== true, blocked)
   await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), encodeText(fetchHead(url, taken)))
   const shown = [...pruned, ...rows.filter((line) => line.code !== '=' || fl.asBool('verbose'))]
   const err = errors + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))

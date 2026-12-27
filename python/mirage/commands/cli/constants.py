@@ -82,6 +82,10 @@ GIT_LONG_OPTIONS = _git_table("git_long_options.json")
 # takes a value for there, which it refuses in its own words rather than
 # parse-options' (git 2.50.1).
 GIT_WALKERS = ("log", "reflog", "reflog show", "rev-list", "shortlog", "show")
+# The options a walk knows only with their value joined on (--x=value): bare,
+# each is one it does not have. shortlog reads two more that way.
+GIT_JOINED_VALUES = frozenset(("--max-parents", "--min-parents"))
+SHORTLOG_JOINED_VALUES = GIT_JOINED_VALUES | {"--exclude", "--glob"}
 GIT_WALK_VALUES = frozenset(
     (
         "--after",
@@ -89,6 +93,7 @@ GIT_WALK_VALUES = frozenset(
         "--before",
         "--committer",
         "--date",
+        "--diff-merges",
         "--exclude",
         "--glob",
         "--grep",

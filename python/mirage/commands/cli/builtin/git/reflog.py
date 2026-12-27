@@ -434,13 +434,16 @@ async def reflog(
     parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
     words, patterns = await walk_operands(ctx, fl, repo, location, texts)
-    mailmap, _, decorate = await displayed(vfs, location, fl, parsed.pretty)
+    mailmap, mapped, decorate = await displayed(
+        vfs, location, fl, parsed.pretty
+    )
     widths = fl.occurrences("abbrev_commit", "no_abbrev_commit", "oneline")
     formats = fl.occurrences("oneline", "pretty", "format")
     parsed = replace(
         parsed,
         pathspecs=patterns,
         mailmap=mailmap,
+        use_mailmap=mapped,
         decorate=decorate,
         abbrev_commit=parsed.abbrev_commit
         or not (widths or parsed.pretty.kind == "raw"),

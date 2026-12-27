@@ -204,6 +204,23 @@ describe('leafRefusal', () => {
     ])
   })
 
+  // An option a walk knows only as --x=value is, bare, one it does not have.
+  it.each([
+    ['log', '--min-parents', 'fatal: unrecognized argument: {}\n', 128],
+    ['reflog', '--max-parents', 'fatal: unrecognized argument: {}\n', 128],
+    ['log', '--glob', "fatal: Option '{}' requires a value\n", 128],
+    ['shortlog', '--glob', "error: unknown option `{}'\n", 129],
+    ['shortlog', '--exclude', "error: unknown option `{}'\n", 129],
+    ['shortlog', '--min-parents', "error: unknown option `{}'\n", 129],
+    ['rev-list', '--min-parents', '', 129],
+    ['rev-list', '--diff-merges', "fatal: Option '{}' requires a value\n", 128],
+  ])('words an option it knows only joined as unknown: %s %s', (verb, option, line, code) => {
+    const parsed = refused({ needsValueOptions: [option], optionErrorKinds: ['needs_value'] })
+    const [msg, exit] = leafRefusal(UsageStyle.GIT, ARGPARSE_MESSAGE, parsed, verb, SPEC)
+    const usage = code === 129 ? gitUsage(verb, SPEC) : ''
+    expect([DEC.decode(msg), exit]).toEqual([line.replace('{}', option) + usage, code])
+  })
+
   it('leaves the default style exactly as it was', () => {
     // Every other installed CLI has to keep argparse's shape and its exit 2:
     // an installed name is not a GNU tool with a pinned exit.

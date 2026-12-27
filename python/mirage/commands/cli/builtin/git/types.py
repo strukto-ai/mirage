@@ -111,7 +111,7 @@ class PathPattern:
             ``**`` goes through them.
         icase (bool): ``:(icase)``, letters match in either case.
         exact (int): how much of the start of ``path`` is the folder the
-            line runs in, which ``icase`` still matches as it is spelled.
+            line runs in, which matches only as it is spelled.
     """
 
     typed: str

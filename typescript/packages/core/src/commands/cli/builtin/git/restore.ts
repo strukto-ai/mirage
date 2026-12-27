@@ -316,7 +316,7 @@ export async function restorePaths(
     const rejected = new Set(
       [...hits].filter((path) => !validPath(path, tree.get(path)?.mode ?? '')),
     )
-    for (const path of rejected) invalid.add(path)
+    for (const path of rejected) if (!leftOut(path, patterns)) invalid.add(path)
     if (rejected.size < hits.size) met.push(pattern)
     for (const path of hits) if (!rejected.has(path)) matching.add(path)
   }

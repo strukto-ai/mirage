@@ -495,14 +495,16 @@ def parent_rows(
     id and whether its history is hidden; None for any other word.
 
     ``A^@`` is every parent of A, ``A^!`` is A without its parents, and
-    ``A^-`` or ``A^-n`` is A without its first or nth parent.
+    ``A^-`` or ``A^-n`` is A without its first or nth parent. Where A is
+    no commit the word is one name, as ``HEAD:a^!`` is a file's
+    (git 2.50.1).
 
     Args:
         repo (BaseRepo): the opened repository.
         word (str): the word as typed.
 
     Raises:
-        AmbiguousArgumentError: the commit or the parent does not exist.
+        AmbiguousArgumentError: the parent does not exist.
     """
     match = PARENT_SHORTHAND.fullmatch(word)
     if match is None:
@@ -510,8 +512,8 @@ def parent_rows(
     base, tail = match[1], match[2]
     try:
         commit = resolve_commit(repo, base)
-    except AmbiguousArgumentError as exc:
-        raise AmbiguousArgumentError(word) from exc
+    except UnresolvedRevisionError:
+        return None
     parents = [parent.decode() for parent in commit.parents]
     numbered = [(f"{base}^{at + 1}", oid) for at, oid in enumerate(parents)]
     if tail == "@":

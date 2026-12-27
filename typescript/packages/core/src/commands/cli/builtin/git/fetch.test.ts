@@ -214,6 +214,37 @@ it('reads local branches once for a warm fetch and follows new lightweight tags'
   expect((await ws.shell('git -C /w/review tag')).stdoutText).toBe('v1\n')
 })
 
+it('guards no branch of a bare repository and reads its paths from here', async () => {
+  const setup = await ws.shell(
+    'mkdir -p /w/bare && cd /w/bare && git init -q -b main src && cd src && echo 1 > a && ' +
+      'git add . && git commit -qm one && git clone -q /w/bare/src ../dst && ' +
+      'git init -q --bare ../b.git && echo 2 > a && git commit -qam two',
+  )
+  expect(setup.exitCode, setup.stderrText).toBe(0)
+  const ids = await ws.shell('git -C /w/bare/src log --reverse --format=%h')
+  const [old = '', fresh = ''] = ids.stdoutText.split('\n')
+  const asked: [string, number, string][] = [
+    [
+      'cd /w/bare/dst && git fetch ../src HEAD:main',
+      128,
+      "fatal: refusing to fetch into branch 'refs/heads/main' checked out at '/w/bare/dst'\n",
+    ],
+    // What the line says of core.bare counts (git 2.50.1).
+    [
+      'cd /w/bare/dst && git -c core.bare=true fetch ../src HEAD:main',
+      0,
+      `From ../src\n   ${old}..${fresh}  HEAD       -> main\n`,
+    ],
+    ['cd /w/bare/b.git/refs && git fetch -q ../../src main:new', 0, ''],
+    ['cd /w/bare/b.git/refs && git ls-remote -q ../../src nosuch', 0, ''],
+    ['cd /w/bare && git --git-dir=b.git fetch -q src main:other', 0, ''],
+  ]
+  for (const [line, code, told] of asked) {
+    const got = await ws.shell(line)
+    expect([line, got.exitCode, got.stderrText]).toEqual([line, code, told])
+  }
+})
+
 it('clones and fetches between workspace repositories as native git does', async () => {
   const steps = JSON.parse(readFileSync(SCENARIO.replace('.sh', '.json'), 'utf8')) as string[]
   for (const step of steps) {

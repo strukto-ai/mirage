@@ -41,7 +41,9 @@ from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
+    LITERAL,
     SLASH,
+    TOP,
     decoded,
     folder_pattern,
     left_out,
@@ -53,6 +55,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     plain_patterns,
     repo_relative,
     stem_of,
+    unmet,
     visible_entries,
     visible_path,
 )
@@ -313,7 +316,8 @@ async def ls_files(
                     untracked, files, scope, keep_empty
                 )
             for name in sorted(found.ignored if ignored else untracked):
-                if not chosen(name) and ignored:
+                # The walk lists an ignored directory for what it holds.
+                if not chosen(name) and ignored and not name.endswith("/"):
                     continue
                 tag = f"{TAG_OTHER} " if tags else ""
                 out.append(
@@ -398,9 +402,8 @@ async def ls_files(
     io = IOResult(rows=Rows(out, printed))
     if fl.as_bool("error_unmatch"):
         told = "".join(
-            f"error: {UnknownPathspecError(spec.typed)}\n"
-            for spec in patterns
-            if not spec.exclude and spec not in seen
+            f"error: {UnknownPathspecError(typed)}\n"
+            for typed in unmet(patterns, seen)
         )
         if told:
             io.exit_code = 1
@@ -446,7 +449,9 @@ async def ls_tree(
         and not pattern.path.endswith(SLASH)
         and pattern.typed.rpartition(SLASH)[2] in ("", ".", "..")
         else pattern.path
-        for pattern in plain_patterns(location, start, pathspecs)
+        for pattern in plain_patterns(
+            location, start, pathspecs, frozenset({TOP, LITERAL})
+        )
     )
     if not patterns and prefix:
         patterns = (prefix + "/",)

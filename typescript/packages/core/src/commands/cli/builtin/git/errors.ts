@@ -65,13 +65,12 @@ export class NotARepositoryError extends GitError {
     readonly gitdir: string | null = null,
     quoted = true,
   ) {
-    if (gitdir === null) {
-      super('not a git repository (or any of the parent directories): .git')
-    } else if (quoted) {
-      super(`not a git repository: '${gitdir}'`)
-    } else {
-      super(`not a git repository: ${gitdir}`)
-    }
+    // One call: a bundle that lowers the field cannot follow several.
+    super(
+      gitdir === null
+        ? 'not a git repository (or any of the parent directories): .git'
+        : `not a git repository: ${quoted ? `'${gitdir}'` : gitdir}`,
+    )
   }
 }
 

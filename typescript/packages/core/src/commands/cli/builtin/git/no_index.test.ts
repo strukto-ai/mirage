@@ -21,6 +21,7 @@ import { expect, it } from 'vitest'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { tells } from '../../../../../tests/fixtures/git_lines.ts'
 import { GIT } from './index.ts'
 
 const DEC = new TextDecoder()
@@ -58,7 +59,6 @@ const LINES = [
   ['r', 'diff --no-index --exit-code a/x a/x'],
   ['r', 'diff --no-index -R /dev/null t'],
   ['r', 'diff --no-index a nosuch'],
-  ['r/a', 'diff --no-index x ../nosuch'],
   ['r/a', 'diff --no-index --relative ./x ../b/x'],
   ['r/a', 'diff ../../out/f x'],
   ['r/a', 'diff --name-only -- ../../out/f ../../out/g'],
@@ -89,4 +89,23 @@ it('compares two paths as git compares them', async () => {
     await ws.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it('names a path that is not there as it is typed', async () => {
+  // As git 2.56.1 says it: 2.50.1 names one from the top of the work tree and reads
+  // an empty one as the folder the line runs in.
+  const missing = (path: string): [number, string, string] => [
+    1,
+    '',
+    `error: Could not access '${path}'\n`,
+  ]
+  await tells(
+    'git init -q /repo && mkdir /repo/a && echo f > /repo/a/x',
+    {
+      'diff --no-index x ../nosuch': missing('../nosuch'),
+      "diff --no-index '' x": missing(''),
+      "diff --no-index x ''": missing(''),
+    },
+    '/repo/a',
+  )
 })

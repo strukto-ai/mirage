@@ -579,3 +579,42 @@ async def test_a_status_sees_a_mode_change_its_kept_listing_missed(
         await other.vfs.setattr("/w/dst/a.txt", mode=0o755)
         changed = await ws.shell("git -C /w/dst status --porcelain")
     assert changed.stdout == b" M a.txt\n"
+
+
+@pytest.mark.asyncio
+async def test_what_a_line_leaves_out_is_not_read():
+    # The submodule's repository and two folders refuse to be read.
+    shut = ["/repo/sub/.git", "/repo/u/private", "/repo/ig/deep"]
+    rule = {
+        "decision": "deny",
+        "paths": [*shut, *(f"{path}/**" for path in shut)],
+    }
+    setup = """
+git init -q -b main /repo && cd /repo && git init -q -b main sub &&
+echo 1 > sub/one && git -C sub add . && git -C sub commit -qm one &&
+git add sub && echo ig/ > .gitignore && git add .gitignore &&
+git commit -qm one && echo 2 > sub/one && mkdir -p u/private ig/deep v &&
+for p in u/private/s ig/deep/d ig/a v/a; do echo 1 > $p; done
+"""
+    asked = {
+        "status --short": (1, b""),
+        "diff --ignore-submodules": (0, b""),
+        "status --short --ignore-submodules": (1, b""),
+        "status --short --ignore-submodules -- . ':!u/private'": (
+            0,
+            b"?? v/\n",
+        ),
+        "status --short --ignored --ignore-submodules -- . ':!u/private' "
+        "':!ig/deep'": (0, b"?? v/\n!! ig/\n"),
+    }
+    with Workspace(
+        {"/repo/": RAMVFS()},
+        mode=MountMode.WRITE,
+        profiles={"shut": {"commands": {"*": rule}}},
+    ) as ws:
+        ws.register_cli("git", GIT)
+        ws.create_session("shut", profile="shut")
+        assert (await ws.shell(setup)).exit_code == 0
+        for line, told in asked.items():
+            got = await ws.shell(f"git -C /repo {line}", session_id="shut")
+            assert (line, got.exit_code, got.stdout or b"") == (line, *told)

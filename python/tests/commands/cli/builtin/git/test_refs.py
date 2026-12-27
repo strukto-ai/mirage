@@ -15,7 +15,7 @@
 from dataclasses import replace
 
 import pytest
-from dulwich.refs import Ref
+from dulwich.refs import DictRefsContainer, Ref
 
 from mirage.commands.cli.builtin.git.errors import BadRefNameUpdateError
 from mirage.commands.cli.builtin.git.refs import (
@@ -42,6 +42,7 @@ from mirage.workspace.files import Files
 from .conftest import GITDIR, LOCATION, make_branch, mounted, pack_refs
 
 DETACHED_SHA = "cdd6234342b147880f5d86c55dad6c1fbe222bfe"
+BRANCH_SHA = b"225f39c50d27e015653a38d589474ce2880399e6"
 
 
 def _dispatch_returning(data: bytes):
@@ -127,27 +128,32 @@ async def test_head_symref_resolves_through_the_container(workspace):
 
 
 @pytest.mark.asyncio
-async def test_other_heads_are_where_other_checkouts_are_detached():
-    # Only a and b are: the rest are on a branch, hold no id, or have no
-    # HEAD or no worktree.
+async def test_other_heads_are_where_other_checkouts_are():
+    # a and b are detached and branch is on one with a commit: the rest are
+    # on one with none, hold no id, or have no HEAD or no worktree.
     setup = f"""
 mkdir -p /repo/.git/worktrees && cd /repo/.git/worktrees &&
 echo {DETACHED_SHA} > ../HEAD &&
-for name in b a branch broken headless pruned; do
+for name in b a branch broken headless pruned unborn; do
   mkdir $name && echo {DETACHED_SHA} > $name/HEAD &&
   echo /$name/.git > $name/gitdir
 done &&
 echo 'ref: refs/heads/main' > branch/HEAD && echo x > broken/HEAD &&
+echo 'ref: refs/heads/new' > unborn/HEAD &&
 rm headless/HEAD pruned/gitdir
 """
     main = ("main-worktree/HEAD", DETACHED_SHA.encode())
     a = ("worktrees/a/HEAD", DETACHED_SHA.encode())
-    b = ("worktrees/b/HEAD", DETACHED_SHA.encode())
+    rest = [
+        ("worktrees/b/HEAD", DETACHED_SHA.encode()),
+        ("worktrees/branch/HEAD", BRANCH_SHA),
+    ]
+    table = DictRefsContainer({Ref(b"refs/heads/main"): BRANCH_SHA})
     linked = replace(LOCATION, gitdir=GITDIR.join("worktrees/a"))
     with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         assert (await ws.shell(setup)).exit_code == 0
-        assert await other_heads(ws.vfs, LOCATION) == [a, b]
-        assert await other_heads(ws.vfs, linked) == [main, b]
+        assert await other_heads(ws.vfs, LOCATION, table) == [a, *rest]
+        assert await other_heads(ws.vfs, linked, table) == [main, *rest]
 
 
 @pytest.mark.parametrize(

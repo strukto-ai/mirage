@@ -31,7 +31,11 @@ from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
-from tests.commands.cli.builtin.git.conftest import mounted, repo_context
+from tests.commands.cli.builtin.git.conftest import (
+    answers,
+    mounted,
+    repo_context,
+)
 
 from .conftest import REPO
 
@@ -302,3 +306,42 @@ async def test_output_on_a_read_only_mount_is_a_fatal(repo_path):
                 b"fatal: could not open 'out' for writing: "
                 b"Read-only file system\n"
             )
+
+
+@pytest.mark.asyncio
+async def test_output_opens_a_file_as_linux_does():
+    refused = "fatal: could not open '{}' for writing: {}\n"
+    folder, missing = "Is a directory", "No such file or directory"
+    setup = (
+        "git init -q /repo && cd /repo && mkdir d && echo kept > f && "
+        "git add f && git commit -qm one"
+    )
+    top = {
+        "f/": ("f/", folder),
+        "none/": ("none/", folder),
+        "d": ("d", folder),
+        "f/.": ("f/.", "Not a directory"),
+        "f/x/y": ("f/x/y", "Not a directory"),
+        "none/x": ("none/x", missing),
+        "none/../out": ("none/../out", missing),
+        "": ("", missing),
+    }
+    # git names a file from the top of the work tree.
+    below = {
+        "x/": ("d/x/", folder),
+        "none/x": ("d/none/x", missing),
+        "../f/x": ("d/../f/x", "Not a directory"),
+        "/none/x": ("/none/x", missing),
+        "": ("d/", folder),
+    }
+    for where, words in (("/repo", top), ("/repo/d", below)):
+        for verb in ("log", "diff --cached"):
+            asked = {
+                f"{verb} --output='{word}'": (128, "", refused.format(*told))
+                for word, told in words.items()
+            }
+            assert await answers(setup, asked, where) == asked
+    kept = f"{setup} && git log --output=f/; cat f"
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        assert await (await ws.shell(kept)).stdout_str() == "kept\n"

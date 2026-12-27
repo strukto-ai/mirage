@@ -31,7 +31,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
 import { Limit, MountMode, PathSpec } from '../../../../types.ts'
-import type { SessionProfile } from '../../../../policy/profile.ts'
+import { SessionProfile } from '../../../../policy/profile.ts'
 import { ManualClock, runWithSystemClock } from '../../../../utils/clock.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
@@ -591,4 +591,43 @@ describe('fingerprints the index keeps', () => {
       await ws.close()
     }
   })
+})
+
+it('does not read what a line leaves out', async () => {
+  // The submodule's repository and two folders refuse to be read.
+  const shut = ['/repo/sub/.git', '/repo/u/private', '/repo/ig/deep']
+  const paths = shut.flatMap((path) => [path, `${path}/**`])
+  const profile = SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'sealed', paths } },
+  })
+  const ws = new Workspace(
+    { '/repo': new RAMVFS() },
+    { mode: MountMode.WRITE, profiles: { shut: profile } },
+  )
+  ws.registerCli('git', GIT)
+  ws.createSession('shut', { profile: 'shut' })
+  const made = await ws.shell(`
+git init -q -b main /repo && cd /repo && git init -q -b main sub &&
+echo 1 > sub/one && git -C sub add . && git -C sub commit -qm one &&
+git add sub && echo ig/ > .gitignore && git add .gitignore &&
+git commit -qm one && echo 2 > sub/one && mkdir -p u/private ig/deep v &&
+for p in u/private/s ig/deep/d ig/a v/a; do echo 1 > $p; done
+`)
+  expect(made.exitCode).toBe(0)
+  const asked: [string, number, string][] = [
+    ['status --short', 1, ''],
+    ['diff --ignore-submodules', 0, ''],
+    ['status --short --ignore-submodules', 1, ''],
+    ["status --short --ignore-submodules -- . ':!u/private'", 0, '?? v/\n'],
+    [
+      "status --short --ignored --ignore-submodules -- . ':!u/private' ':!ig/deep'",
+      0,
+      '?? v/\n!! ig/\n',
+    ],
+  ]
+  for (const [line, code, told] of asked) {
+    const got = await ws.shell(`git -C /repo ${line}`, { sessionId: 'shut' })
+    expect([line, got.exitCode, got.stdoutText]).toEqual([line, code, told])
+  }
+  await ws.close()
 })
