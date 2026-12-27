@@ -1904,8 +1904,7 @@ async def _run_redirects(
         # ends the shell there, or telling of it does.
         ended = await write_failed()
         if session.fatal_signal is not None:
-            session.fatal_signal = None
-            return SIGPIPE_STATUS
+            return await exit_action(SIGPIPE_STATUS)
         return 1 if ended and fatal is None else cleanup.exit_code
 
     cancelled: (

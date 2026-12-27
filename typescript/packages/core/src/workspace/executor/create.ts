@@ -326,7 +326,7 @@ export class FileWriters implements OpenFiles {
   failure: readonly [FileDescription, unknown] | null = null
   /** Whether one failed that was made where `set -e` ends the shell. */
   endedShell = false
-  // The files written there since the last `settle`.
+  // The files whose uncommitted writes include one made there.
   private readonly strict = new Set<FileDescription>()
   writing: Promise<void> = Promise.resolve()
   private readonly files = new Set<FileDescription>()
@@ -393,6 +393,7 @@ export class FileWriters implements OpenFiles {
       await writeDescription(this.dispatch, this.session, file, data)
     } catch (error) {
       if (this.over) throw error
+      if (this.session.errexitHolds) this.strict.add(file)
       this.failed(file, error)
     }
   }
@@ -402,10 +403,10 @@ export class FileWriters implements OpenFiles {
    * ended it while the write waited. Mirrors Python's stream.
    */
   async stream(file: FileDescription, data: Uint8Array): Promise<boolean> {
-    if (this.session.errexitHolds) this.strict.add(file)
     return inTurn(this, async () => {
       if (!this.opened.has(file)) return false
       if (data.byteLength === 0 || file.lost) return true
+      if (this.session.errexitHolds) this.strict.add(file)
       if (this.broken.has(file)) {
         this.failed(file, this.broken.get(file))
         return true
@@ -440,7 +441,6 @@ export class FileWriters implements OpenFiles {
   async settle(): Promise<void> {
     await inTurn(this, async () => {
       for (const file of [...this.streams.keys()]) await this.commit(file)
-      this.strict.clear()
     })
   }
 
@@ -539,6 +539,7 @@ export class FileWriters implements OpenFiles {
     this.committing += 1
     try {
       await writer.finish()
+      this.strict.delete(file)
     } catch (error) {
       this.failed(file, error)
     } finally {
@@ -564,7 +565,7 @@ export class FileWriters implements OpenFiles {
     )
       throw error
     this.broken.set(file, error)
-    this.endedShell ||= this.strict.has(file)
+    if (this.strict.delete(file)) this.endedShell = true
     this.failure ??= [file, error]
   }
 }
