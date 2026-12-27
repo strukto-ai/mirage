@@ -27,6 +27,7 @@ from mirage.commands.cli.builtin.git.changes import (
     work_changes,
 )
 from mirage.commands.cli.builtin.git.errors import (
+    GitError,
     NoPathspecRemoveError,
     NotRecursiveError,
     PathspecError,
@@ -35,6 +36,7 @@ from mirage.commands.cli.builtin.git.errors import (
     SparsePathsError,
 )
 from mirage.commands.cli.builtin.git.index_file import (
+    assumed,
     intent_to_add,
     read_index,
     write_index,
@@ -42,6 +44,7 @@ from mirage.commands.cli.builtin.git.index_file import (
 from mirage.commands.cli.builtin.git.io import (
     blocking_ancestor,
     is_link,
+    lstat,
     remove_empty_parents,
     remove_file,
     stat_of,
@@ -225,9 +228,13 @@ async def refuse_lost_work(
     staged: list[str] = []
     local: list[str] = []
     for path in paths:
-        if unstaged.get(path) == DELETED and path not in hidden:
-            continue
         entry = chosen[encode_text(path)]
+        gone = unstaged.get(path) == DELETED or (
+            assumed(entry)
+            and await lstat(vfs, location.worktree.join(path)) is None
+        )
+        if gone and path not in hidden:
+            continue
         recorded = tree.get(encode_text(path))
         staged_changes = (
             recorded is None
@@ -338,49 +345,60 @@ async def rm(
             if entry.skip_worktree
         )
     selected = select(patterns, tracked, flags, skipped)
+    hits = {
+        pattern: matched(tracked, pattern)
+        for pattern in patterns
+        if not pattern.exclude
+    }
+    # git names an exclusion too where nothing but such entries is matched.
+    alone = not any(found - skipped for found in hits.values())
     sparse = [
         pattern.typed
         for pattern in patterns
-        if not pattern.exclude
-        and (hits := matched(tracked, pattern))
-        and hits <= skipped
+        if (
+            alone
+            if pattern.exclude
+            else hits[pattern] and hits[pattern] <= skipped
+        )
     ]
-    io = IOResult()
+    warned = ""
     if sparse and not flags.ignore_unmatch:
-        refused = SparsePathsError(sparse)
-        io.exit_code = refused.exit_code
-        io.stderr = encode_text(f"{refused}\n")
-    if not flags.force:
-        checkable = [
-            path for path in selected if encode_text(path) in state.entries
-        ]
-        found = await scan(
-            vfs,
-            location,
-            tracked,
-            UNTRACKED_NO,
-            patterns=patterns,
-        )
-        tree = await asyncio.to_thread(head_entries, repo) or {}
-        await refuse_lost_work(
-            vfs,
-            location,
-            tree,
-            state.entries,
-            found,
-            checkable,
-            flags.cached,
-        )
+        warned = f"{SparsePathsError(sparse)}\n"
     lines = (
         "" if flags.quiet else "".join(f"rm '{path}'\n" for path in selected)
     )
-    if not flags.cached:
-        await clear_worktree(
-            vfs,
-            location,
-            selected,
-            lines,
-        )
+    try:
+        if not flags.force:
+            checkable = [
+                path for path in selected if encode_text(path) in state.entries
+            ]
+            walked = await scan(
+                vfs,
+                location,
+                tracked,
+                UNTRACKED_NO,
+                patterns=patterns,
+            )
+            tree = await asyncio.to_thread(head_entries, repo) or {}
+            await refuse_lost_work(
+                vfs,
+                location,
+                tree,
+                state.entries,
+                walked,
+                checkable,
+                flags.cached,
+            )
+        if not flags.cached:
+            await clear_worktree(
+                vfs,
+                location,
+                selected,
+                lines,
+            )
+    except GitError as exc:
+        exc.warned = warned
+        raise
     # Last, because the deletions above can fail: git writes the
     # index only once the working tree is done with, so a refused
     # deletion leaves the entry staged exactly as it stood rather
@@ -389,4 +407,7 @@ async def rm(
         state.entries.pop(encode_text(path), None)
         state.conflicts.pop(encode_text(path), None)
     await write_index(vfs, location.gitdir, state)
-    return encode_text(lines) or None, io
+    return encode_text(lines) or None, IOResult(
+        exit_code=SparsePathsError.exit_code if warned else 0,
+        stderr=encode_text(warned) or None,
+    )

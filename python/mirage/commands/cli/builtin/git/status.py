@@ -318,6 +318,7 @@ async def _selected_rows(
             show_ignored,
             patterns,
             ignored=ignored,
+            renames=False,
         )
         files = [row.name for row in every if row.index_status == UNTRACKED]
     return kept + [
@@ -388,6 +389,7 @@ async def status(
         patterns,
         embedded={},
         ignored=ignored,
+        renames=threshold is not None,
     )
     if patterns:
         rows = await _selected_rows(

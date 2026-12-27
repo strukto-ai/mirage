@@ -61,7 +61,11 @@
       "mkdir e && git mv -k d/c.txt b.txt e 2>/dev/null && git status --short",
       "git mv --sparse d/c.txt x.txt && ls",
       "git mv b.txt d && git status --short",
-      "git switch topic && cat a.txt d/c.txt"
+      "git switch topic && cat a.txt d/c.txt",
+      "git rm d/c.txt ':!b.txt' 2>&1 | grep -v ^hint",
+      "git rm d/c.txt b.txt ':!b.txt' 2>&1 | grep -v ^hint",
+      "git add d/c.txt ':!b.txt' 2>&1 | grep -v ^hint",
+      "echo edited > b.txt && git rm b.txt d/c.txt 2>&1 | grep -v ^hint"
     ]
   },
   {
@@ -76,7 +80,8 @@
       "git mv a.txt x.txt && git status --short",
       "git switch topic && cat d/c.txt",
       "echo edited > d/c.txt && git switch topic",
-      "rm d/c.txt && git switch topic && cat d/c.txt"
+      "rm d/c.txt && git switch topic && cat d/c.txt",
+      "rm a.txt d/c.txt && git ls-files -d -- d && git ls-files -m -- a.txt && git ls-files -o"
     ]
   },
   {
@@ -89,6 +94,44 @@
       "git add -N in 2>/dev/null && mv in out && git add -N out 2>/dev/null && git status --short --no-renames && git diff --name-status",
       "git add -N in 2>/dev/null && rm -r -f in && echo file > in && git status --short && git diff",
       "git add -N in 2>/dev/null && rm -r -f in/.git && git status --short && git diff --name-status && git ls-files -d"
+    ]
+  },
+  {
+    "given": "mkdir e && echo x > e/x && git add e && git commit -qm three && git update-index --skip-worktree a.txt e/x && rm -r a.txt e",
+    "lines": [
+      "git mv --sparse a.txt e/x",
+      "git mv --sparse -f a.txt e/x && git status --short",
+      "git mv --sparse -k a.txt e/x && git status --short",
+      "git mv --sparse a.txt b.txt",
+      "echo u > u && git mv --sparse a.txt u && cat u && git status --short",
+      "git mv --sparse a.txt e && git status --short",
+      "git mv --sparse e/x a.txt/x && git status --short",
+      "git mv b.txt e && git status --short",
+      "mkdir a.txt && git mv b.txt a.txt && git status --short --no-renames",
+      "echo f > e && git add e && git status --short",
+      "echo f > e && git add -N e && git status --short"
+    ]
+  },
+  {
+    "given": "echo 2 | tee a.txt > b.txt && git add . && git update-index --skip-worktree a.txt && git update-index --assume-unchanged b.txt && rm a.txt b.txt",
+    "lines": [
+      "git rm --sparse a.txt b.txt && git status --short",
+      "echo 3 | tee a.txt > b.txt && git rm --sparse a.txt b.txt",
+      "echo 3 | tee a.txt > b.txt && git rm --sparse --cached a.txt b.txt && git status --short"
+    ]
+  },
+  {
+    "given": "echo f > e && git add e && git commit -qm three && git branch f && git rm -q e && mkdir e && echo x > e/x && git add e && git commit -qm four && git update-index --skip-worktree e/x && rm -r e",
+    "lines": [
+      "git restore --staged --source=f e && git status --short",
+      "git checkout f -- e && git status --short",
+      "git switch -q f && git status --short"
+    ]
+  },
+  {
+    "given": "echo main > b.txt && git commit -qam three && ! git merge -q topic > /dev/null 2>&1 && rm b.txt && mkdir b.txt && echo x > b.txt/x",
+    "lines": [
+      "git add b.txt/x && git status --short"
     ]
   }
 ]

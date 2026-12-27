@@ -57,6 +57,8 @@ export class GitError extends Error {
   readonly exitCode: number = FATAL_EXIT
   readonly stream: 'stdout' | 'stderr' = 'stderr'
   readonly report: string = ''
+  /** What the verb had said on stderr before it refused, such as the advice about skip-worktree entries. */
+  warned = ''
 }
 
 /**

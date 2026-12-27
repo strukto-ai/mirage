@@ -503,6 +503,8 @@ async function embeddedChange(
     [],
     new Map(),
     ignored,
+    null,
+    false,
   )
   const rows = all.filter((row) => readerOf(vfs).visible(row.path))
   const notes = [
@@ -730,7 +732,8 @@ export async function workEntries(
  * The kind and blob id of each path the work tree added and each it lost, which
  * a rename there pairs by. None unless it did both, which takes an `add -N`: any
  * other new file is untracked. A gitlink pairs with nothing, since what `add -N`
- * records is no commit. Mirrors Python's `_work_ends`.
+ * records is no commit, nor does a file that cannot be read. Mirrors Python's
+ * `_work_ends`.
  */
 async function workEnds(
   repo: Repo,
@@ -745,10 +748,16 @@ async function workEnds(
   const entries = indexEntries(state)
   for (const [path, letter] of unstaged) {
     const info = found.files.get(path)
-    const end =
-      letter === ADDED && info !== undefined
-        ? await hashed(repo, vfs, path, info)
-        : entries.get(path)
+    let end = entries.get(path)
+    if (letter === ADDED && info !== undefined) {
+      try {
+        end = await hashed(repo, vfs, path, info)
+      } catch (err) {
+        if (!(err instanceof UnhashableFileError)) throw err
+        logger.debug?.(`git: ${path} is paired with nothing: ${String(err)}`)
+        continue
+      }
+    }
     if (end !== undefined && end.mode !== GITLINK_MODE) ends.set(path, [kindOf(end.mode), end.oid])
   }
   return ends
@@ -883,7 +892,8 @@ export async function assembled(
  * Everything `status` reports, in one pass over the three sources. `ignored` is
  * what `--ignore-submodules` leaves out; without the option, untracked files that
  * are not reported are not in a gitlink's repository either (git 2.47.3). `index`
- * is the index, null to read the file.
+ * is the index, null to read the file. `renames` reads each new file where one is
+ * gone, so that `assembled` can pair the two.
  */
 export async function collect(
   repo: Repo,
@@ -894,6 +904,7 @@ export async function collect(
   embedded: Map<string, EmbeddedChange> | null = null,
   ignored: string = IGNORE_NONE,
   index: IndexState | null = null,
+  renames = true,
 ): Promise<[StatusRow[], IndexState, boolean]> {
   const state = index ?? (await readIndex(repo, vfs))
   const head = await headEntries(repo)
@@ -931,7 +942,7 @@ export async function collect(
   )
   if (ignored === IGNORE_ALL)
     for (const path of submodulePaths(head ?? new Map(), stagedEntries(state))) staged.delete(path)
-  const ends = await workEnds(repo, vfs, state, found, unstaged)
+  const ends = renames ? await workEnds(repo, vfs, state, found, unstaged) : null
   const at = (name: string): PathSpec => repo.location.worktree.join(rstripSlash(name))
   const row = (
     name: string,
@@ -953,7 +964,7 @@ export async function collect(
       oid !== undefined && kind !== undefined ? [kind, oid] : null,
     )
     const note = embedded?.get(name)?.note ?? ''
-    rows.push({ ...made, treeEnd: ends.get(name), ...(note === '' ? {} : { embedded: note }) })
+    rows.push({ ...made, treeEnd: ends?.get(name), ...(note === '' ? {} : { embedded: note }) })
   }
   for (const name of found.untracked) rows.push(row(name, UNTRACKED, UNTRACKED))
   for (const name of found.ignored) rows.push(row(name, IGNORED, IGNORED))

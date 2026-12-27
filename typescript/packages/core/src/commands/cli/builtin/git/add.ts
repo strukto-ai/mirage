@@ -35,7 +35,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   BeyondLinkError,
-  type GitError,
+  GitError,
   IgnoredPathsError,
   NothingSpecifiedError,
   PathspecError,
@@ -489,6 +489,9 @@ export async function add(
     stage.delete(path)
     remove.delete(path)
   }
+  let warned =
+    sparse.length > 0 && texts.length > 0 ? `${new SparsePathsError(sparse).message}\n` : ''
+  const exitCode = warned !== '' || ignored.length > 0 ? 1 : 0
   const [staged, lines] = await stageChanges(
     repo,
     vfs,
@@ -497,22 +500,21 @@ export async function add(
     stage,
     remove,
     parsed.intent,
-  )
+  ).catch((err: unknown) => {
+    if (err instanceof GitError) err.warned = warned
+    throw err
+  })
   await writeIndex(repo, staged, remove)
   const embedded = [...staged]
     .filter(([path, entry]) => entry.mode === GITLINK && !state.entries.has(path))
     .map(([path]) => path)
-  const refused: GitError[] = []
-  if (sparse.length > 0 && texts.length > 0) refused.push(new SparsePathsError(sparse))
-  if (ignored.length > 0) refused.push(new IgnoredPathsError(ignored))
-  const warned =
-    refused.map((refusal) => `${refusal.message}\n`).join('') +
-    (await embeddedWarnings(vfs, repo.location, embedded))
+  if (ignored.length > 0) warned += `${new IgnoredPathsError(ignored).message}\n`
+  warned += await embeddedWarnings(vfs, repo.location, embedded)
   const out = parsed.verbose && lines.length > 0 ? lines.map((line) => `${line}\n`).join('') : ''
   return [
     out === '' ? null : encodeText(out),
     new IOResult({
-      exitCode: refused.length > 0 ? 1 : 0,
+      exitCode,
       stderr: warned === '' ? null : encodeText(warned),
     }),
   ]

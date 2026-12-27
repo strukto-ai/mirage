@@ -53,6 +53,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     opens_directories,
     path_base,
     pathspec_patterns,
+    pathspec_selects,
     plain_patterns,
     repo_relative,
     stem_of,
@@ -298,13 +299,18 @@ async def ls_files(
         changes = await work_changes(
             vfs, location.worktree, state.entries, found
         )
-        for path, entry in state.entries.items():
+        for path, entry in visible_entries(location, state.entries).items():
             # Only what stands there goes unread for an assume-unchanged
             # entry: whether anything does is still looked at.
-            if entry.flags & FLAG_VALID and not entry.skip_worktree:
-                name = decode_text(path)
-                if await lstat(vfs, location.worktree.join(name)) is None:
-                    changes[name] = DELETED
+            name = decode_text(path)
+            if (
+                (deleted or modified)
+                and entry.flags & FLAG_VALID
+                and not entry.skip_worktree
+                and pathspec_selects(name, scope)
+                and await lstat(vfs, location.worktree.join(name)) is None
+            ):
+                changes[name] = DELETED
         if others:
             untracked = found.untracked
             if not ignored:

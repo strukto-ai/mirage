@@ -177,8 +177,9 @@ repositories. No repository operation opens a host path behind the VFS.
   `core.worktree`, Mirage keeps the repository bare without Git's warning.
 - Index versions 2, 3 and 4 are read and written with the marks entries carry:
   intent-to-add, skip-worktree and assume-unchanged. The patterns of a sparse
-  checkout are not applied: a branch move writes files they leave out, and an
-  edit to such a file is not reported. A split or sparse index is refused.
+  checkout are not applied, so a branch move writes the new files they leave
+  out. An edit to a file with the skip-worktree mark is not reported. A split or
+  sparse index is refused.
 - Working-tree replacements preserve executable modes and symlink semantics.
   They do not follow a symlink out of a directory being replaced. Nested mounts
   block removals or replacements that would consume their contents; destinations

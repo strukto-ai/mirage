@@ -28,6 +28,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { ADDED, DELETED, headEntries, MODIFIED, TYPE_CHANGED, workChanges } from './changes.ts'
 import {
+  GitError,
   NoPathspecRemoveError,
   NotRecursiveError,
   PathspecError,
@@ -35,8 +36,8 @@ import {
   RemovePathError,
   SparsePathsError,
 } from './errors.ts'
-import { intentToAdd, readIndex, skipWorktree, writeIndex } from './index_file.ts'
-import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from './io.ts'
+import { assumed, intentToAdd, readIndex, skipWorktree, writeIndex } from './index_file.ts'
+import { blockingAncestor, isLink, lstat, removeEmptyParents, removeFile, statOf } from './io.ts'
 
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
@@ -171,7 +172,10 @@ export async function refuseLostWork(
   const local: string[] = []
   for (const [path, entry] of chosen) {
     const code = unstaged.get(path)
-    if (code === DELETED && !hidden.has(path)) continue
+    const gone =
+      code === DELETED ||
+      (assumed(entry) && (await lstat(vfs, repo.location.worktree.join(path))) === null)
+    if (gone && !hidden.has(path)) continue
     if (cached && intentToAdd(entry)) continue
     const recorded = tree.get(path)
     const stagedChanges =
@@ -267,30 +271,46 @@ export async function rm(
       .map(([path]) => path),
   )
   const selected = select(patterns, tracked, flags, skipped)
+  const hits = new Map(
+    patterns
+      .filter((pattern) => pattern.exclude !== true)
+      .map((pattern) => [pattern, [...matched(tracked, pattern)]]),
+  )
+  // git names an exclusion too where nothing but such entries is matched.
+  const alone = [...hits.values()].every((found) => found.every((path) => skipped.has(path)))
   const sparse = patterns.filter((pattern) => {
-    const met = pattern.exclude === true ? [] : [...matched(tracked, pattern)]
-    return met.length > 0 && met.every((path) => skipped.has(path))
+    const found = hits.get(pattern)
+    if (found === undefined) return alone
+    return found.length > 0 && found.every((path) => skipped.has(path))
   })
-  const io = new IOResult()
-  if (sparse.length > 0 && !flags.ignoreUnmatch) {
-    const refused = new SparsePathsError(sparse.map((pattern) => pattern.typed))
-    io.exitCode = refused.exitCode
-    io.stderr = encodeText(`${refused.message}\n`)
-  }
-  if (!flags.force) {
-    const checkable = selected.filter((path) => state.entries.has(path))
-    const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
-    const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
-    await refuseLostWork(repo, vfs, tree, state.entries, found, checkable, flags.cached)
-  }
+  let warned = ''
+  if (sparse.length > 0 && !flags.ignoreUnmatch)
+    warned = `${new SparsePathsError(sparse.map((pattern) => pattern.typed)).message}\n`
   const lines = flags.quiet ? '' : selected.map((path) => `rm '${path}'\n`).join('')
-  if (!flags.cached) {
-    await clearWorktree(vfs, repo.location.worktree, selected, lines)
+  try {
+    if (!flags.force) {
+      const checkable = selected.filter((path) => state.entries.has(path))
+      const walked = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
+      const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
+      await refuseLostWork(repo, vfs, tree, state.entries, walked, checkable, flags.cached)
+    }
+    if (!flags.cached) {
+      await clearWorktree(vfs, repo.location.worktree, selected, lines)
+    }
+  } catch (err) {
+    if (err instanceof GitError) err.warned = warned
+    throw err
   }
   // Last, because the deletions above can fail: git writes the index only
   // once the working tree is done with, so a refused deletion leaves the
   // entry staged exactly as it stood rather than staging a removal that
   // never happened.
   await writeIndex(repo, new Map(), selected)
-  return [lines === '' ? null : encodeText(lines), io]
+  return [
+    lines === '' ? null : encodeText(lines),
+    new IOResult({
+      exitCode: warned === '' ? 0 : 1,
+      stderr: warned === '' ? null : encodeText(warned),
+    }),
+  ]
 }

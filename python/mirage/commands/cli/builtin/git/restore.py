@@ -471,7 +471,9 @@ async def restore_paths(
         # conflicted and discards the entry just written for it.
         for name in selected:
             state.conflicts.pop(encode_text(name), None)
-        await write_index(vfs, location.gitdir, state)
+        await write_index(
+            vfs, location.gitdir, state, [encode_text(n) for n in present]
+        )
     if worktree:
         # Removals first, because the two sets can name the same
         # place: restoring a directory over a file writes

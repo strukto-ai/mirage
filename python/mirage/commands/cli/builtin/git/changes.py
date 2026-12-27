@@ -568,6 +568,7 @@ async def _embedded_change(
         UNTRACKED_NO if ignored == IGNORE_UNTRACKED else UNTRACKED_NORMAL,
         embedded={},
         ignored=ignored,
+        renames=False,
     )
     rows = [r for r in every if reader_of(vfs).visible(r.path)]
 
@@ -861,7 +862,8 @@ async def _work_ends(
     """The file-type bits and blob id of each path the work tree added and
     each it lost, which a rename there pairs by. None unless it did both,
     which takes an ``add -N``: any other new file is untracked. A gitlink
-    pairs with nothing, since what ``add -N`` records is no commit.
+    pairs with nothing, since what ``add -N`` records is no commit, nor does
+    a file that cannot be read.
 
     Args:
         vfs (Files): the session's files.
@@ -878,9 +880,13 @@ async def _work_ends(
         entry = state.entries[encode_text(name)]
         mode, sha = entry.mode, bytes(entry.sha)
         if letter == ADDED and name in found.files:
-            mode, sha = await _hashed(
-                vfs, repo, location, name, found.files[name]
-            )
+            try:
+                mode, sha = await _hashed(
+                    vfs, repo, location, name, found.files[name]
+                )
+            except UnhashableFileError as exc:
+                logger.debug("git: %s is paired with nothing: %s", name, exc)
+                continue
         if mode != GITLINK:
             ends[name] = S_IFMT(mode), sha
     return ends
@@ -1041,6 +1047,7 @@ async def collect(
     embedded: dict[str, EmbeddedChange] | None = None,
     ignored: str = IGNORE_NONE,
     state: IndexState | None = None,
+    renames: bool = True,
 ) -> tuple[list[StatusRow], IndexState, bool]:
     """Everything ``status`` reports, in one pass over the three sources.
 
@@ -1060,6 +1067,8 @@ async def collect(
             the option, untracked files that are not reported are not in a
             gitlink's repository either (git 2.47.3).
         state (IndexState | None): the index, None to read the file.
+        renames (bool): whether to read each new file where one is gone, so
+            that ``assembled`` can pair the two.
     """
     state = state or await read_index(vfs, location.gitdir)
     # HEAD's tree is read on a worker thread: it fetches objects through a
@@ -1097,7 +1106,9 @@ async def collect(
         for raw in submodule_paths(head or {}, staged_entries(state)):
             staged.pop(decode_text(raw), None)
     conflicts = conflict_codes(state.conflicts)
-    ends = await _work_ends(vfs, repo, location, state, found, unstaged)
+    ends: dict[str, tuple[int, bytes]] = {}
+    if renames:
+        ends = await _work_ends(vfs, repo, location, state, found, unstaged)
 
     # The verdicts name a path as text with its undecodable bytes
     # replaced; a row names the path itself, which is what a hide is

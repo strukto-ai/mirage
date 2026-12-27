@@ -17,7 +17,7 @@ import { visibleEntries, visiblePath, repoRelative, under as inside } from './pa
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
-import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
+import { eacces, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
@@ -32,6 +32,7 @@ import { readIndex, skipWorktree, writeIndex } from './index_file.ts'
 import { lstat, removeFile, renamePath } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
+import { checkRules } from './seen.ts'
 import { opened } from './session.ts'
 import type { RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -95,8 +96,11 @@ export interface Move {
   readonly paths: readonly string[]
   /** Whether the source is a directory. */
   readonly directory: boolean
-  /** Whether no file stands there, so only the index moves. */
-  readonly absent?: boolean
+  /**
+   * Of `paths`, the skip-worktree ones whose file is not there, of which only
+   * the index entry moves.
+   */
+  readonly absent?: readonly string[]
 }
 
 /** Where one tracked path lands after a move. */
@@ -212,7 +216,8 @@ export async function check(
   if (!tracked.has(source) || !visiblePath(location, source))
     return { reason: NOT_UNDER_VERSION_CONTROL, paths: [], directory: false }
   if (conflicted.has(source)) return { reason: CONFLICTED, paths: [source], directory: false }
-  const target = await lstat(vfs, landing)
+  // What stands at the new name is in the way of a file alone.
+  const target = info === null ? null : await lstat(vfs, landing)
   if (target !== null && (!flags.force || target.type === FileType.DIRECTORY)) {
     return { reason: DESTINATION_EXISTS, paths: [], directory: false }
   }
@@ -290,7 +295,7 @@ export async function plan(
       destination: landing,
       paths: verdict.paths,
       directory: verdict.directory,
-      absent: absent.includes(source),
+      absent,
     }
     let named: [string, string] = [source, landing]
     if (reason === CONFLICTED) {
@@ -298,6 +303,17 @@ export async function plan(
       // inside rather than the operand.
       const found = conflicting(move, conflicted)
       if (found !== null) named = found
+    }
+    if (reason === null && flags.sparse === true && !flags.force) {
+      // An entry moved alone is in the way of no file, but of another entry (git
+      // 2.50.1).
+      for (const path of absent) {
+        const name = movedPath(move, path)
+        if (!tracked.has(name) || conflicted.has(name) || !visiblePath(location, name)) continue
+        reason = DESTINATION_EXISTS
+        named = [path, name]
+        break
+      }
     }
     if (reason === null) {
       // Last of the per-source refusals, which is git's order: a source with a
@@ -345,6 +361,9 @@ export async function plan(
  * The mount's own rename, so a directory carries its untracked files along.
  * Under `-f` a file already at the destination goes first, since not every
  * mount renames over one.
+ *
+ * An entry moved alone touches no file, so the rules are asked about both its
+ * names here, as the rename of a file asks them.
  */
 async function apply(
   vfs: Files,
@@ -354,7 +373,12 @@ async function apply(
 ): Promise<void> {
   const source = location.worktree.join(move.source)
   const destination = location.worktree.join(move.destination)
-  if (move.absent === true) return
+  const absent = move.absent ?? []
+  for (const name of absent.flatMap((path) => [path, movedPath(move, path)])) {
+    checkRules(location, name)
+    if (!visiblePath(location, name)) throw eacces(location.worktree.join(name))
+  }
+  if (!move.directory && absent.length > 0) return
   if (force && !move.directory) await removeFile(vfs, destination)
   try {
     await renamePath(vfs, source, destination)

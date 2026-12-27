@@ -62,12 +62,16 @@ class GitError(Exception):
     streams: the sentence saying it refused goes to stderr, and the
     per-path diagnosis naming what is in the way goes to stdout, which
     is where the same lines would have gone had the command run.
+
+    ``warned`` is what the verb had said on stderr before it refused, such
+    as the advice about skip-worktree entries.
     """
 
     prefix: str | None = "fatal"
     exit_code = FATAL_EXIT
     stream = "stderr"
     report = ""
+    warned = ""
 
 
 class UnbornEmbeddedError(GitError):

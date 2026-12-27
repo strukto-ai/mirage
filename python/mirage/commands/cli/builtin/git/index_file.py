@@ -14,6 +14,7 @@
 
 import hashlib
 import logging
+from collections.abc import Collection
 from dataclasses import replace
 
 from dulwich.index import (
@@ -196,7 +197,25 @@ async def read_index(vfs: Files, gitdir: PathSpec) -> IndexState:
     return IndexState(entries, conflicts, merging is not None, version)
 
 
-async def write_index(vfs: Files, gitdir: PathSpec, state: IndexState) -> None:
+def _folders(path: bytes) -> list[bytes]:
+    """Every folder above a path, the nearest first.
+
+    Args:
+        path (bytes): a repository-relative path.
+    """
+    found: list[bytes] = []
+    while (cut := path.rfind(b"/")) > 0:
+        path = path[:cut]
+        found.append(path)
+    return found
+
+
+async def write_index(
+    vfs: Files,
+    gitdir: PathSpec,
+    state: IndexState,
+    staged: Collection[bytes] = (),
+) -> None:
     """Write ``.git/index`` back through the dispatcher.
 
     Written whole, because that is what the format is: a header, every
@@ -207,16 +226,25 @@ async def write_index(vfs: Files, gitdir: PathSpec, state: IndexState) -> None:
     unreadable. What bounds the risk instead is that the index is small
     and written in one call.
 
+    A path is not both a file and a folder, so a staged one takes the place
+    of an entry above or below it. The stages of a conflict stay there (git
+    2.50.1).
+
     Args:
         vfs (Files): the session's files.
         gitdir (PathSpec): absolute virtual path of this checkout's git
             directory.
         state (IndexState): what the index should now say.
+        staged (Collection[bytes]): the paths this puts there.
     """
+    placed = set(staged)
+    above = {folder for path in placed for folder in _folders(path)}
     rows = [
         IndexRow(path, 0, entry)
         for path, entry in state.entries.items()
         if path not in state.conflicts
+        and path not in above
+        and (not placed or placed.isdisjoint(_folders(path)))
     ]
     for path, sides in state.conflicts.items():
         rows.extend(

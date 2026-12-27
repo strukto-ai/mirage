@@ -346,7 +346,7 @@ def fatal(exc: GitError) -> tuple[ByteSource | None, IOResult]:
         exc (GitError): the error to render.
     """
     body = f"{exc}\n" if exc.prefix is None else f"{exc.prefix}: {exc}\n"
-    data = encode_text(body)
+    data = encode_text(exc.warned + body)
     if exc.stream == STDOUT:
         return data, IOResult(exit_code=exc.exit_code)
     told = encode_text(exc.report) if exc.report else None

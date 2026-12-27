@@ -41,6 +41,7 @@ import {
   opensDirectories,
   pathBase,
   pathspecPatterns,
+  pathspecSelects,
   plainPatterns,
   repoRelative,
   visibleEntries,
@@ -233,11 +234,17 @@ export async function lsFiles(
       keepEmpty,
     )
     changes = await workChanges(repo, vfs, repo.location.worktree, state.entries, found)
-    for (const [path, entry] of state.entries) {
+    for (const [path, entry] of visibleEntries(repo.location, state.entries)) {
       // Only what stands there goes unread for an assume-unchanged entry:
       // whether anything does is still looked at.
-      if (((entry.marks ?? 0) & ASSUME_UNCHANGED) === 0 || skipWorktree(entry)) continue
-      if ((await lstat(vfs, repo.location.worktree.join(path))) === null) changes.set(path, DELETED)
+      if (
+        (deleted || modified) &&
+        ((entry.marks ?? 0) & ASSUME_UNCHANGED) !== 0 &&
+        !skipWorktree(entry) &&
+        pathspecSelects(path, scope) &&
+        (await lstat(vfs, repo.location.worktree.join(path))) === null
+      )
+        changes.set(path, DELETED)
     }
     if (others) {
       let untracked = found.untracked

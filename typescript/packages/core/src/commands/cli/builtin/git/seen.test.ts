@@ -18,20 +18,28 @@ import { describe, expect, it } from 'vitest'
 import { setAdmission } from '../../../../context/session_context.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import type { CommandRule, EntryGate } from '../../../../policy/types.ts'
-import { MountMode, PathSpec } from '../../../../types.ts'
+import { type FileStat, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { typedBytes } from './cat_file.ts'
 import { GITLINK_MODE, TREE_MODE } from './constants.ts'
 import { discover } from './discover.ts'
 import { GIT } from './index.ts'
-import { parseIndex, renderIndex } from './index_codec.ts'
+import {
+  ASSUME_UNCHANGED,
+  parseIndex,
+  renderIndex,
+  rowEntry,
+  SKIP_WORKTREE,
+  stagedRow,
+} from './index_codec.ts'
 import { ensureDir, readOptional } from './io.ts'
 import { openRepo, repoArgs, type Repo } from './repo.ts'
 import { located, placeOf, readable, shownEntries } from './seen.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
+const INDEX = '/repo/.git/index'
 
 const PROFILES: Record<string, SessionProfile> = {
   veiled: { paths: { hide: ['/repo/secret.txt', '/repo/box/secret.txt'] } },
@@ -497,6 +505,88 @@ describe('what a session is shown of history', () => {
   })
 })
 
+/** Give every index entry a mark but the ones left out, as `git update-index` does. */
+async function mark(ws: Workspace, marks: number, ...plain: string[]): Promise<void> {
+  const [version, rows] = parseIndex(await ws.vfs.read(INDEX))
+  const marked = rows.map((row) =>
+    stagedRow(row.path, { ...rowEntry(row), marks: plain.includes(row.path) ? 0 : marks }),
+  )
+  await ws.vfs.write(INDEX, renderIndex(version, marked))
+}
+
+describe('an entry with a mark', () => {
+  it.each([
+    ['git mv --sparse ok.txt secret.txt', 'veiled'],
+    ['git mv --sparse -f ok.txt secret.txt', 'sealed'],
+    ['git mv --sparse secret.txt x && git show :x', 'sealed'],
+  ])('asks the rules as a rename does when it is moved alone: %s', async (line, session) => {
+    const ws = await history()
+    await mark(ws, SKIP_WORKTREE)
+    for (const name of ['ok.txt', 'secret.txt']) await ws.vfs.unlink(`/repo/${name}`)
+    const before = await ws.vfs.read(INDEX)
+    expect(await shell(ws, line, session)).toEqual([
+      1,
+      '',
+      'git mv: /repo/secret.txt: Permission denied\n',
+    ])
+    expect(await ws.vfs.read(INDEX)).toEqual(before)
+  })
+
+  it.each(['', ' --no-renames'])('pairs with no denied file in status%s', async (option) => {
+    const ws = await history()
+    await shell(ws, 'echo new > new.txt; git add -N new.txt; rm ok.txt')
+    expect(await shell(ws, `git status --short${option}`, 'fresh')).toEqual([
+      0,
+      ' A new.txt\n D ok.txt\n',
+      '',
+    ])
+  })
+
+  it('keeps the advice of add when a file is denied', async () => {
+    const ws = await history()
+    await mark(ws, SKIP_WORKTREE, 'secret.txt')
+    await ws.vfs.write('/repo/secret.txt', ENC.encode('other\n'))
+    const [code, , err] = await shell(ws, 'git add ok.txt secret.txt', 'sealed')
+    const told = err.split('\n').filter((line) => !line.startsWith('hint:'))
+    expect([code, told.slice(3)]).toEqual([
+      128,
+      [
+        'ok.txt',
+        'error: open("secret.txt"): Permission denied',
+        "error: unable to index file 'secret.txt'",
+        'fatal: updating files failed',
+        '',
+      ],
+    ])
+  })
+
+  it.each([
+    ['ls-files -d -- ok.txt', 'ok.txt\n', ['/repo/ok.txt']],
+    ["ls-files -o -- '*.txt'", '', []],
+  ])('is looked for by ls-files where it is listed: %s', async (line, out, asked) => {
+    const vfs = new StatRAM()
+    const ws = new Workspace({ '/repo': vfs }, { mode: MountMode.WRITE })
+    ws.registerCli('git', GIT)
+    await ws.shell('cd /repo && git init -q && touch ok.txt copy.txt && git add .')
+    await mark(ws, ASSUME_UNCHANGED)
+    const gone = ['/repo/ok.txt', '/repo/copy.txt']
+    for (const path of gone) await ws.vfs.unlink(path)
+    vfs.asked.length = 0
+    expect((await ws.shell(`git -C /repo ${line}`)).stdoutText).toBe(out)
+    expect(vfs.asked.filter((path) => gone.includes(path))).toEqual(asked)
+  })
+})
+
+/** A RAM work tree noting each path it is asked to stat. */
+class StatRAM extends RAMVFS {
+  readonly asked: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.asked.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
 describe('the options that print a diff', () => {
   it.each([
     'git diff --no-index secret.txt ok.txt',
@@ -514,9 +604,7 @@ describe('the options that print a diff', () => {
   it('read a hidden file left out of the work tree as an absent one', async () => {
     // git's advice about a skip-worktree entry would say the index has it.
     const ws = await history()
-    const [version, rows] = parseIndex(await ws.vfs.read('/repo/.git/index'))
-    const leftOut = rows.map((row) => ({ ...row, extended: 0x4000 }))
-    await ws.vfs.write('/repo/.git/index', renderIndex(version, leftOut))
+    await mark(ws, SKIP_WORKTREE)
     await ws.vfs.unlink('/repo/secret.txt')
     expect(await shell(ws, 'git mv secret.txt x', 'veiled')).toEqual([
       128,

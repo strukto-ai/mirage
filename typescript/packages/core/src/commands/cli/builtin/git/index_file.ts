@@ -16,6 +16,7 @@ import { ResolveIndexError } from './errors.ts'
 import { isEacces } from '../../../../errors/fs.ts'
 import {
   ASSUME_UNCHANGED,
+  type IndexRow,
   INTENT_TO_ADD,
   parseIndex,
   renderIndex,
@@ -176,9 +177,18 @@ export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
   return { entries, conflicts, merging }
 }
 
+/** Every folder above a path, the nearest first. */
+function folders(path: string): string[] {
+  const found: string[] = []
+  for (let cut = path.lastIndexOf('/'); cut > 0; cut = path.lastIndexOf('/', cut - 1))
+    found.push(path.slice(0, cut))
+  return found
+}
+
 /**
  * Replace the staged entries, leaving conflicts alone. A path is not both a file
- * and a folder, so a staged one takes the place of an entry above it.
+ * and a folder, so a staged one takes the place of an entry above or below it.
+ * The stages of a conflict stay there (git 2.50.1).
  *
  * The times are written zeroed, which git reads as "do not trust them": a
  * mount serves none git could hold a later stat against. `dev` and `ino` keep
@@ -196,13 +206,13 @@ export async function writeIndex(
 ): Promise<void> {
   const gone = new Set([...removed, ...staged.keys()])
   if (gone.size === 0) return
-  for (const name of staged.keys())
-    for (let cut = name.lastIndexOf('/'); cut > 0; cut = name.lastIndexOf('/', cut - 1))
-      gone.add(name.slice(0, cut))
+  const above = new Set([...staged.keys()].flatMap(folders))
+  const replaced = ({ path, stage }: IndexRow): boolean =>
+    stage === 0 && (above.has(path) || folders(path).some((folder) => staged.has(folder)))
   const path = repo.location.gitdir.join('index')
   await rewriting(path, async () => {
     const [version, held] = parseIndex(await readOptional(repo.vfs, path))
-    const kept = held.filter((row) => !gone.has(row.path))
+    const kept = held.filter((row) => !gone.has(row.path) && !replaced(row))
     const rows = [...kept, ...[...staged].map(([name, entry]) => stagedRow(name, entry))]
     await writeFile(repo.vfs, path, renderIndex(version, rows))
   })

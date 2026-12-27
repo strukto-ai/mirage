@@ -37,6 +37,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     visible_entries,
     visible_path,
 )
+from mirage.commands.cli.builtin.git.seen import check_rules
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -49,6 +50,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.fs import eacces
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
@@ -122,15 +124,15 @@ class Move:
             source itself for a file, everything under it for a
             directory.
         directory (bool): whether the source is a directory.
-        absent (bool): whether no file stands there, so only the index
-            moves.
+        absent (tuple[str, ...]): of ``paths``, the skip-worktree ones
+            whose file is not there, of which only the index entry moves.
     """
 
     source: str
     destination: str
     paths: tuple[str, ...]
     directory: bool
-    absent: bool = False
+    absent: tuple[str, ...] = ()
 
 
 def moved_path(move: Move, path: str) -> str:
@@ -277,7 +279,8 @@ async def check(
         return NOT_UNDER_VERSION_CONTROL, (), False
     if source in conflicted:
         return CONFLICTED, (source,), False
-    target = await lstat(vfs, landing)
+    # What stands at the new name is in the way of a file alone.
+    target = None if info is None else await lstat(vfs, landing)
     if target is not None and (
         not flags.force or target.type is FileType.DIRECTORY
     ):
@@ -351,6 +354,7 @@ async def plan(
     moves: list[Move] = []
     outside: list[str] = []
     claimed: set[str] = set()
+    held = tracked - conflicted
     for operand in operands[:-1]:
         source = repo_relative(location, start, operand)
         landing = (
@@ -378,7 +382,7 @@ async def plan(
             outside += absent
         if reason == SKIPPED:
             continue
-        move = Move(source, landing, paths, directory, source in absent)
+        move = Move(source, landing, paths, directory, tuple(absent))
         named = (source, landing)
         if reason == CONFLICTED:
             # git names the unmerged path, which for a directory is one
@@ -386,6 +390,14 @@ async def plan(
             found = conflicting(move, conflicted)
             if found is not None:
                 named = found
+        if reason is None and flags.sparse and not flags.force:
+            # An entry moved alone is in the way of no file, but of another
+            # entry (git 2.50.1).
+            for path in absent:
+                name = moved_path(move, path)
+                if name in held and visible_path(location, name):
+                    reason, named = DESTINATION_EXISTS, (path, name)
+                    break
         if reason is None:
             # Last of the per-source refusals, which is git's order:
             # a source with a fault of its own is refused for that
@@ -440,6 +452,9 @@ async def apply(
     lets ``status`` read the result as a rename rather than a delete
     beside an add.
 
+    An entry moved alone touches no file, so the rules are asked about both
+    its names here, as the rename of a file asks them.
+
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
@@ -450,13 +465,18 @@ async def apply(
     """
     source = location.worktree.join(move.source)
     destination = location.worktree.join(move.destination)
-    if force and not move.directory and not move.absent:
-        await remove_file(vfs, destination)
-    try:
-        if not move.absent:
+    for path in move.absent:
+        for name in (path, moved_path(move, path)):
+            check_rules(location, name)
+            if not visible_path(location, name):
+                raise eacces(location.worktree.join(name))
+    if move.directory or not move.absent:
+        if force and not move.directory:
+            await remove_file(vfs, destination)
+        try:
             await rename_path(vfs, source, destination)
-    except MISS_ERRORS as exc:
-        raise RenameFailedError(move.source) from exc
+        except MISS_ERRORS as exc:
+            raise RenameFailedError(move.source) from exc
     for path in move.paths:
         entry = state.entries.pop(encode_text(path))
         landing = encode_text(moved_path(move, path))
@@ -533,6 +553,15 @@ async def mv(
     if not flags.dry_run:
         for move in moves:
             await apply(vfs, location, state, move, flags.force)
-        await write_index(vfs, location.gitdir, state)
+        await write_index(
+            vfs,
+            location.gitdir,
+            state,
+            [
+                encode_text(moved_path(move, path))
+                for move in moves
+                for path in move.paths
+            ],
+        )
     out = encode_text("".join(f"{line}\n" for line in lines))
     return out or None, IOResult(stderr=told)

@@ -223,6 +223,8 @@ async function selectedRows(
       patterns,
       undefined,
       ignored,
+      null,
+      false,
     )
     files = every.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   }
@@ -277,6 +279,8 @@ export async function status(
     patterns,
     new Map(),
     ignored,
+    null,
+    threshold !== null,
   )
   const rows = patterns.length
     ? await selectedRows(repo, vfs, collected, parsed.ignored, patterns, ignored)

@@ -387,13 +387,8 @@ async def stage_changes(
     mounts = mount_view(vfs)
     for path in sorted(stage):
         before = state.entries.get(encode_text(path))
-        # Staging a path is what settles its conflict, and a path is not
-        # both a file and a folder.
+        # Staging a path is what settles its conflict.
         state.conflicts.pop(encode_text(path), None)
-        above = posixpath.dirname(path)
-        while before is None and above:
-            state.entries.pop(encode_text(above), None)
-            above = posixpath.dirname(above)
         if path in found.repos:
             # git records an embedded repository as a gitlink to the
             # commit it has out, and adds nothing when it has none.
@@ -662,25 +657,29 @@ async def add(
         )
     stage, remove = stage - settled, remove - settled
     held = set(state.entries)
-    lines = await stage_changes(
-        vfs, location, state, found, stage, remove, parsed.intent
+    warned = f"{SparsePathsError(sparse)}\n" if sparse and texts else ""
+    exit_code = 1 if warned or ignored else 0
+    try:
+        lines = await stage_changes(
+            vfs, location, state, found, stage, remove, parsed.intent
+        )
+    except GitError as exc:
+        exc.warned = warned
+        raise
+    await write_index(
+        vfs, location.gitdir, state, [encode_text(path) for path in stage]
     )
-    await write_index(vfs, location.gitdir, state)
     embedded = [
         path
         for path in sorted(stage)
         if path in found.repos and encode_text(path) not in held
     ]
-    refused: list[GitError] = []
-    if sparse and texts:
-        refused.append(SparsePathsError(sparse))
     if ignored:
-        refused.append(IgnoredPathsError(ignored))
-    warned = "".join(f"{refusal}\n" for refusal in refused)
+        warned += f"{IgnoredPathsError(ignored)}\n"
     warned += await _embedded_warnings(vfs, location, embedded)
     out = "".join(f"{line}\n" for line in lines) if parsed.verbose else ""
     return (encode_text(out) if out else None), IOResult(
-        exit_code=1 if refused else 0,
+        exit_code=exit_code,
         stderr=encode_text(warned) if warned else None,
     )
 
