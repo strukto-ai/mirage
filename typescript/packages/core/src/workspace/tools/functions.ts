@@ -29,7 +29,7 @@ import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithEgress } from '../../io/gateway.ts'
-import { failOperation, operationSpan } from '../../observe/trace.ts'
+import { operationSpan, toolSpan } from '../../observe/trace.ts'
 import { opQuestion } from '../../policy/decisions.ts'
 import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
 import { type CommandContext, type CommandRead, CommandWord } from '../../policy/types.ts'
@@ -1564,10 +1564,10 @@ function bound(
 ): FunctionCall {
   const mode = registry.codeMode
   return (given, signal) =>
-    operationSpan(
+    toolSpan(
       'tool.call',
       toolAttributes(one, session.sessionId),
-      async (span) => {
+      async (span, fail) => {
         toolInput(span, given)
         let answer: JsonValue
         if (!one.operation) {
@@ -1585,7 +1585,7 @@ function bound(
           }
         }
         if (mode === 'codex' && isRecord(answer) && answer.isError === true) {
-          failOperation(span)
+          fail()
         }
         toolOutput(span, answer)
         return answer

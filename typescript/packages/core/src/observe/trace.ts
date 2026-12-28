@@ -12,9 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { context, trace, SpanStatusCode, type Attributes, type Span } from '@opentelemetry/api'
+import {
+  context,
+  metrics,
+  trace,
+  SpanStatusCode,
+  type Attributes,
+  type Counter,
+  type Histogram,
+  type MeterProvider,
+  type Span,
+} from '@opentelemetry/api'
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
+import { getLogger } from '../utils/log.ts'
 import { TRACER_NAME } from './constants.ts'
+
+const logger = getLogger('mirage.observe.trace')
 
 // A browser's live frames are shared by all tasks. Use the workspace's
 // observer as the owner: two workspaces can have identical public ids.
@@ -60,4 +73,83 @@ export async function operationSpan<T>(
   } finally {
     span.end()
   }
+}
+
+// An application can install its provider after the first call. Do not
+// keep using the API's no-op instruments once that happens.
+const instruments = (() => {
+  let cached: { provider: MeterProvider; count: Counter; duration: Histogram } | undefined
+
+  return () => {
+    const provider = metrics.getMeterProvider()
+    if (cached?.provider !== provider) {
+      const meter = provider.getMeter(TRACER_NAME)
+      cached = {
+        provider,
+        count: meter.createCounter('mirage.operation.count', { unit: '{operation}' }),
+        duration: meter.createHistogram('mirage.operation.duration', { unit: 's' }),
+      }
+    }
+    return cached
+  }
+})()
+
+/** Measure the outcome independently of span sampling and of any nested calls. */
+export function toolSpan<T>(
+  name: 'tool.call' | 'code.execute',
+  attributes: Attributes,
+  run: (span: Span, fail: () => void) => Promise<T>,
+  observer?: WeakKey | null,
+): Promise<T> {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  const flag = proc?.env?.MIRAGE_TOOL_METRICS?.trim().toLowerCase()
+  if (
+    (flag !== '1' && flag !== 'true') ||
+    !['tool.call', 'code.execute'].includes(name) ||
+    (attributes['mirage.tool.kind'] === 'builtin' &&
+      ['code_wait', 'tool_search', 'tools_list', 'tools_search'].includes(
+        String(attributes['mirage.tool.name']),
+      ))
+  ) {
+    return operationSpan(
+      name,
+      attributes,
+      (span) =>
+        run(span, () => {
+          failOperation(span)
+        }),
+      observer,
+    )
+  }
+
+  return operationSpan(
+    name,
+    attributes,
+    async (span) => {
+      const started = performance.now()
+      let failed = false
+      const fail = () => {
+        failed = true
+        failOperation(span)
+      }
+      try {
+        return await run(span, fail)
+      } catch (error) {
+        failed = true
+        throw error
+      } finally {
+        // Span attributes can contain identifiers. Only use bounded labels here.
+        const labels = { operation: name, outcome: failed ? 'error' : 'success' }
+        const elapsed = (performance.now() - started) / 1000
+        try {
+          const { count, duration } = instruments()
+          count.add(1, labels)
+          duration.record(elapsed, labels)
+        } catch {
+          logger.debug?.('Could not record tool metrics')
+        }
+      }
+    },
+    observer,
+  )
 }

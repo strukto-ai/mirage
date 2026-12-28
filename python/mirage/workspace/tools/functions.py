@@ -45,7 +45,7 @@ from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.gateway import run_with_egress
-from mirage.observe.trace import fail_operation, operation_span
+from mirage.observe.trace import operation_span, tool_span
 from mirage.policy.builtin.output_cap import (
     LINE_NAME,
     line_timeout,
@@ -1868,9 +1868,9 @@ async def _bound(
     session: SessionState,
     mode: CodeMode,
 ) -> JsonValue:
-    with operation_span(
+    with tool_span(
         "tool.call", tool_attributes(function, session.session_id)
-    ) as span:
+    ) as (span, fail):
         tool_input(span, arguments)
         if function.operation is None:
             answer = await call_function(function, arguments, shell, mode)
@@ -1893,6 +1893,6 @@ async def _bound(
             and isinstance(answer, dict)
             and answer.get("isError") is True
         ):
-            fail_operation(span)
+            fail()
         tool_output(span, answer)
         return answer
