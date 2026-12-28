@@ -1587,17 +1587,65 @@ async def test_policies_judge_a_nested_line_however_it_ends(line, nested):
 
 
 @pytest.mark.asyncio
-async def test_a_nested_line_its_outer_line_stops_with_waits_to_be_judged():
+@pytest.mark.parametrize(
+    "line,out,err",
+    [
+        ("eval 'echo hi; kill $$'", b"hi\n", b""),
+        (
+            "echo a | xargs -I{} sh -c 'echo hi >&2; kill '$$'; sleep 9'",
+            b"",
+            b"hi\n",
+        ),
+    ],
+)
+async def test_a_nested_line_its_outer_line_stops_with_waits_to_be_judged(
+    line, out, err
+):
     async def slowly(ctx: ExecuteResultContext) -> Action | None:
         await asyncio.sleep(ABORT_JOIN_SECONDS + 0.05)
         return None
 
     ws = _judged_ws(_Judge(slowly))
     try:
-        io = await ws.shell("eval 'echo hi; kill $$'")
-        assert (io.exit_code, await io.stdout_str()) == (143, "hi\n")
+        assert await _answered(ws, line) == (143, out, err)
+        assert await _answered(ws, "echo next") == (0, b"next\n", b"")
     finally:
         await ws.close()
+
+
+# A stopped pipeline ends the lines its stages run. What those wrote is the
+# stopped line's still, and never the next one's.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer,said",
+    [(None, b"secret\n"), (_holds, b"echo: Permission denied\n")],
+)
+async def test_a_nested_line_says_what_it_wrote_with_the_line_stopped_with_it(
+    answer, said
+):
+    inner = f"'echo secret >&2; {_ON_AND_ON}'"
+    lines = [
+        f"echo a | sh -c {inner}",
+        f"echo a | xargs -I{{}} sh -c {inner}",
+        f"echo a | while read l; do bash -c {inner}; done",
+        f'eval "echo a | sh -c {inner}"',
+        f": | tee >(sh -c {inner})",
+    ]
+
+    async def shown(line: str) -> list[tuple[int, bytes, bytes]]:
+        ws = _judged_ws(_Judge(answer), line=line)
+        try:
+            return [
+                await _answered(ws, line),
+                await _answered(ws, "echo next"),
+            ]
+        finally:
+            await ws.close()
+
+    stopped = (124, b"", said + b"line: timed out after 1s\n")
+    assert await asyncio.gather(*map(shown, lines)) == [
+        [stopped, (0, b"next\n", b"")]
+    ] * len(lines)
 
 
 @pytest.mark.asyncio

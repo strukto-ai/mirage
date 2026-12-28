@@ -425,6 +425,8 @@
     {"op": "register_policy", "id": "lines", "post_execute": {"hidden": {"deny": "output withheld"}, "review": {"ask": "output needs review"}, "capped": {"limit": {"max_bytes": 4}}}},
     {"op": "exec", "command": "echo shown; kill $$", "expect": {"value": {"exit_code": 143, "stdout": "shown\n", "stderr": "", "decision": null}}},
     {"op": "exec", "command": "echo hidden; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "echo a | xargs -I{} sh -c 'echo shown >&2; kill '$$'; sleep 9'", "expect": {"value": {"exit_code": 143, "stdout": "", "stderr": "shown\n", "decision": null}}},
+    {"op": "exec", "command": "echo next", "expect": {"value": {"exit_code": 0, "stdout": "next\n", "stderr": "", "decision": null}}},
     {"op": "exec", "command": "echo hidden; kill -9 $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
     {"op": "exec", "command": "echo hidden; sleep 30", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
     {"op": "exec", "command": "echo hidden; yes", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},

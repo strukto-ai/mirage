@@ -124,6 +124,25 @@ describe('a nested line on the fallback storage', () => {
   )
 })
 
+describe('a judged line on the fallback storage', () => {
+  it('waits for a line stopped with it, once one of a stage beside that ended', async () => {
+    const ws = new Workspace(
+      {},
+      {
+        policies: [{ postExecute: () => null }],
+        commandLimits: { '@line': new Limit({ timeoutSeconds: 0.5 }) },
+      },
+    )
+    try {
+      const line = "x=$(sleep 0.1; echo x) | sh -c 'echo hi >&2; sleep 9'"
+      const said = [(await ws.shell(line)).stderrText, (await ws.shell('echo next')).stderrText]
+      expect(said).toEqual(['hi\nline: timed out after 0.5s\n', ''])
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 describe('a per-call line on the fallback storage', () => {
   it('keeps its status when a line waiting on the session is aborted', async () => {
     // The waiting line's frame is the only live one on the session when

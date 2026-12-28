@@ -1411,6 +1411,7 @@
    "typescript_only": {
     "LineDeadline": "The controller a line's deadline aborts, with its seconds and start, which TypeScript hands from one function to the next; Python's asyncio.timeout holds the controller and takes the two numbers.",
     "resultOf": "TypeScript's shell answers an ExecuteResult, which this makes of a line's IOResult; Python's answers the IOResult itself.",
+    "innerEnded": "Waits for the lines stopped with a judged line, which a pipeline that fails leaves behind in JavaScript, where nothing cancels them; Python's pipeline cancels its stages and joins them.",
     "treeGrace": "How long a stopped line waits for its tree, and for the lines inside it, before it leaves them behind; Python cancels the tree's task and joins it, however long that takes."
    }
   },
