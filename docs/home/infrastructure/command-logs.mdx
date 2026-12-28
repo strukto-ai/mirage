@@ -595,7 +595,10 @@ The only measurement attributes are `operation` (`tool.call` or
 arguments and results stay out of these attributes. Counting starts at
 the same boundary as the corresponding span. Requests rejected before
 dispatch add no calls. After dispatch, returned errors, exceptions and
-cancellations count as errors.
+cancellations count as errors. In TypeScript, when a guest stops accepting
+replies, a pending tool call records cancellation once. Host cleanup can
+continue without adding another measurement. A failing measurement clock,
+meter or diagnostic sink preserves the caller's original result or error.
 
 A program that handles a failed tool call records a successful
 `code.execute` and a failed `tool.call`. Discovery, built-in `code_wait`

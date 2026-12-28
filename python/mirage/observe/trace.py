@@ -16,7 +16,7 @@ import functools
 import logging
 import os
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import Literal
 
@@ -104,6 +104,13 @@ def _instruments() -> tuple[metrics.Counter, metrics.Histogram]:
     )
 
 
+def _metric_failure() -> None:
+    # A broken host log handler cannot report its own failure. Keep the
+    # caller's result or exception even when the diagnostic itself fails.
+    with suppress(Exception):
+        logger.debug("Could not record tool metrics")
+
+
 @contextmanager
 def tool_span(
     clock: Clock,
@@ -121,20 +128,30 @@ def tool_span(
         The span and a callback for errors returned as normal results.
     """
     with operation_span(name, attributes) as span:
-        if (
-            os.getenv("MIRAGE_TOOL_METRICS", "").strip().lower()
-            not in ("1", "true")
-            or name not in ("tool.call", "code.execute")
-            or (
-                attributes.get("mirage.tool.kind") == "builtin"
-                and attributes.get("mirage.tool.name")
-                in ("code_wait", "tool_search", "tools_list", "tools_search")
-            )
-        ):
+        started = None
+        try:
+            flag = os.getenv("MIRAGE_TOOL_METRICS", "").strip().lower()
+            if (
+                flag in ("1", "true")
+                and name in ("tool.call", "code.execute")
+                and not (
+                    attributes.get("mirage.tool.kind") == "builtin"
+                    and attributes.get("mirage.tool.name")
+                    in (
+                        "code_wait",
+                        "tool_search",
+                        "tools_list",
+                        "tools_search",
+                    )
+                )
+            ):
+                started = clock.monotonic()
+        except Exception:
+            _metric_failure()
+        if started is None:
             yield span, functools.partial(fail_operation, span)
             return
 
-        started = clock.monotonic()
         failed = False
 
         def fail() -> None:
@@ -154,10 +171,10 @@ def tool_span(
                 "operation": name,
                 "outcome": "error" if failed else "success",
             }
-            elapsed = clock.monotonic() - started
             try:
+                elapsed = clock.monotonic() - started
                 count, duration = _instruments()
                 count.add(1, labels)
                 duration.record(elapsed, labels)
             except Exception:
-                logger.debug("Could not record tool metrics")
+                _metric_failure()

@@ -21,7 +21,7 @@ from opentelemetry import metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
-from mirage import MountMode, Workspace
+from mirage import MountMode, Session, Workspace
 from mirage.observe import trace as tracing
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.tools.base import Tool
@@ -242,6 +242,61 @@ async def test_cancellation_is_counted_and_propagated(reader):
         await task
     totals, _ = _measurements(reader)
     assert totals == {("tool.call", "error"): 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["start", "finish", "meter"])
+async def test_broken_metrics_and_debug_sink_keep_the_yielded_cell(
+    fault, monkeypatch
+):
+    monkeypatch.setenv("MIRAGE_TOOL_METRICS", "1")
+    # Fail just the metrics clock, leaving Monty's execution clock intact.
+    clock = Mock(spec=ManualClock)
+    error = RuntimeError("private-clock")
+    clock.monotonic.side_effect = {
+        "start": [error],
+        "finish": [0, error],
+        "meter": [0, 1],
+    }[fault]
+    monkeypatch.setattr(Session, "_record_clock", property(lambda _: clock))
+    meter = Mock(side_effect=RuntimeError("private-meter"))
+    debug = Mock(side_effect=RuntimeError("private-sink"))
+    monkeypatch.setattr(tracing, "_instruments", meter)
+    monkeypatch.setattr(tracing.logger, "debug", debug)
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        first = await ws.tools.code_execute(
+            "monty", "yield_control()\nprint('done')"
+        )
+        assert first.cell_id and not first.is_error
+        final = await ws.tools.code_wait(first.cell_id)
+        assert not final.is_error and final.text.endswith("done\n")
+    finally:
+        await ws.close()
+    assert clock.monotonic.call_count == (1 if fault == "start" else 2)
+    assert meter.call_count == (1 if fault == "meter" else 0)
+    debug.assert_called_once_with("Could not record tool metrics")
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("private-input"), asyncio.CancelledError()]
+)
+def test_clock_failure_at_exit_preserves_the_original_exception(
+    error, monkeypatch
+):
+    monkeypatch.setenv("MIRAGE_TOOL_METRICS", "1")
+    clock = Mock(spec=ManualClock)
+    clock.monotonic.side_effect = [0, RuntimeError("private-clock")]
+    debug = Mock(side_effect=RuntimeError("private-sink"))
+    monkeypatch.setattr(tracing.logger, "debug", debug)
+    with pytest.raises(type(error)) as caught:
+        with tracing.tool_span(clock, "tool.call", {}):
+            raise error
+    assert caught.value is error
+    assert not tracing.private_operation()
+    debug.assert_called_once_with("Could not record tool metrics")
 
 
 def test_broken_provider_cannot_replace_errors_or_leak_content(

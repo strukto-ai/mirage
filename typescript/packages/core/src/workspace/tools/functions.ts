@@ -1590,5 +1590,6 @@ function bound(
         return answer
       },
       registry.observer,
+      signal,
     )
 }
