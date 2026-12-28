@@ -102,7 +102,8 @@ async def _copied_as(
         name (str): the Drive name the copy lands under.
         folder_id (str): the folder it lands in.
         drive_id (str | None): its shared drive, None for My Drive.
-        before (set[str]): the ids of the items that shared the name.
+        before (set[str]): the source's id and those of the items that
+            shared the name.
     """
     if not md5:
         return None
@@ -198,6 +199,8 @@ async def copy(
     replaced = dst_entry
     md5 = entry.extra.get("md5_checksum")
     drive_id = replaced.extra.get("drive_id")
+    # Another client may move the source beside the destination meanwhile.
+    before.add(src_node.id)
 
     async def retire() -> None:
         try:

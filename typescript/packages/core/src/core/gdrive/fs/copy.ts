@@ -149,6 +149,8 @@ export const copy = eaccesOnDenied(async function (
     const copied: unknown = made
     return typeof copied === 'object' && copied !== null ? statFromItem(made) : null
   }
+  // Another client may move the source beside the destination meanwhile.
+  before.add(srcNode.id)
   const item = await landThenRetire(
     () => drive.copyFile(srcNode.id, target, dstParentId),
     (made) => drive.deleteFile(made.id),

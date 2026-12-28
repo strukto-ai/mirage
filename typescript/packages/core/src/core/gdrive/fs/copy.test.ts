@@ -271,4 +271,24 @@ describe('gdrive copy', () => {
     await expect(copied('/src.txt', '/dst.txt')).rejects.toMatchObject({ status: 502 })
     expect((await ids()).sort()).toEqual([src, twin, dst].sort())
   })
+
+  // Twin of test_a_failed_copy_is_not_found_in_a_source_moved_beside_it:
+  // another client files the source under the copy's name meanwhile.
+  it('does not find a failed copy in a source moved beside it', async () => {
+    const from = await account.folder('s')
+    const to = await account.folder('d')
+    const src = await account.upload('f.txt', 'new', from)
+    const dst = await account.upload('a∕b.txt', 'old', to)
+    await account.run.beforeNext(
+      [['POST', COPY]],
+      () =>
+        account.run.call('PATCH', `/drive/v3/files/${src}?addParents=${to}&removeParents=${from}`, {
+          json: { name: 'a/b.txt' },
+        }),
+      502,
+    )
+    await expect(copied('/s/f.txt', '/d/a∕b.txt')).rejects.toMatchObject({ status: 502 })
+    expect((await account.item(src)).parents).toEqual([to])
+    expect(await account.content(dst)).toBe('old')
+  })
 })

@@ -377,3 +377,34 @@ async def test_a_copy_is_not_mistaken_for_a_file_already_there(
         await call(*copying, dst=spec("/dst.txt"))
     ids = {item["id"] for item in await google_account.items()}
     assert ids == {src_id, twin_id, dst_id}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_copy_is_not_found_in_a_source_moved_beside_it(
+    google_account,
+):
+    # Another client files the source under the copy's name meanwhile.
+    src_folder = await google_account.folder("s")
+    dst_folder = await google_account.folder("d")
+    src_id = await google_account.upload("f.txt", b"new", src_folder)
+    dst_id = await google_account.upload("a∕b.txt", b"old", dst_folder)
+    await google_account.run.before_next(
+        [("POST", COPY)],
+        lambda: google_account.run.call(
+            "PATCH",
+            f"/drive/v3/files/{src_id}",
+            params={"addParents": dst_folder, "removeParents": src_folder},
+            json={"name": "a/b.txt"},
+        ),
+        status=502,
+    )
+    with pytest.raises(GoogleApiError):
+        await call(
+            copy,
+            readdir,
+            google_account.drive_client(),
+            spec("/s/f.txt"),
+            dst=spec("/d/a∕b.txt"),
+        )
+    assert (await google_account.item(src_id))["parents"] == [dst_folder]
+    assert await google_account.content(dst_id) == b"old"
