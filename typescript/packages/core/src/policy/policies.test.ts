@@ -20,7 +20,7 @@ import { Composition } from './composition.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { record, startOp } from '../observe/context.ts'
 import { norm } from '../utils/path.ts'
-import { onLog } from '../test-utils.ts'
+import { captureLogs, onLog } from '../test-utils.ts'
 import { type FileStat, Limit, MountMode, OnExceed, PathSpec, type VfsCall } from '../types.ts'
 import { MountRegistry } from '../workspace/mount/registry.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
@@ -490,8 +490,7 @@ describe('Policies', () => {
         throw new Error('SECRET')
       },
     })
-    const messages: string[] = []
-    const stop = onLog('mirage.policy.policies', 'error', (message) => messages.push(message))
+    const logs = captureLogs()
     try {
       for (const thrown of [named, throws, new Trap('SECRET')]) {
         const policies = new Policies()
@@ -503,12 +502,19 @@ describe('Policies', () => {
         expect((await policies.preCommand(ctx('ls')))?.kind).toBe('deny')
       }
     } finally {
-      stop()
+      logs.restore()
     }
-    expect(messages.map((message) => message.split(' raised ')[1])).toEqual([
-      'Refused',
-      'TypeError',
-      'Error',
+    expect(
+      logs.records.map(({ level, message, error }) => [
+        level,
+        message.split(' raised ').at(-1),
+        error,
+      ]),
+    ).toEqual([
+      ['error', 'Refused', undefined],
+      ['error', 'TypeError', undefined],
+      ['debug', "the class of a policy's error could not be read", undefined],
+      ['error', 'Error', undefined],
     ])
   })
 

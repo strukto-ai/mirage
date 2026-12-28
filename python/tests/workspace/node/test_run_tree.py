@@ -167,11 +167,14 @@ async def test_post_execute_receives_long_short_circuit_tree() -> None:
 
 
 class _Answers(Policy):
-    def __init__(self, answer: Action | None) -> None:
+    def __init__(
+        self, answer: Action | None, wrote: tuple[bytes, bytes]
+    ) -> None:
         self.answer = answer
+        self.wrote = wrote
 
     async def post_execute(self, ctx: ExecuteResultContext) -> Action | None:
-        assert (ctx.output, ctx.stderr) == (b"longer\n", b"longer\n")
+        assert (ctx.output, ctx.stderr) == self.wrote
         return self.answer
 
 
@@ -181,26 +184,37 @@ _CUT = (
 )
 
 
-# A bound cuts, or drops, the stream that is past it.
+_LONG = (b"longer\n", b"longer\n")
+_ERRORS = Limit(max_bytes=4, on_exceed=OnExceed.ERROR)
+
+
+# A bound cuts the stream that is past it. One that errors leaves the line no
+# output when either stream is, and a stderr within it says why.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "limit", "expect"),
+    ("answer", "limit", "wrote", "expect"),
     [
-        (None, None, (b"longer\n", b"longer\n", 0)),
-        (Limit(max_bytes=4), None, (b"long", b"long" + _CUT, 0)),
-        (Limit(max_bytes=9), None, (b"longer\n", b"longer\n", 0)),
-        (Limit(max_bytes=4, on_exceed=OnExceed.ERROR), None, (b"", _CUT, 1)),
+        (None, None, _LONG, (b"longer\n", b"longer\n", 0)),
+        (Limit(max_bytes=4), None, _LONG, (b"long", b"long" + _CUT, 0)),
+        (Limit(max_bytes=9), None, _LONG, (b"longer\n", b"longer\n", 0)),
+        (_ERRORS, None, _LONG, (b"", _CUT, 1)),
+        (_ERRORS, None, (b"ok\n", b"longer\n"), (b"", _CUT, 1)),
+        (_ERRORS, None, (b"longer\n", b"no\n"), (b"", b"no\n" + _CUT, 1)),
+        (_ERRORS, None, (b"ok\n", b"no\n"), (b"ok\n", b"no\n", 0)),
         # One besides the policies' is for what the line prints.
-        (None, Limit(max_bytes=4), (b"long", b"longer\n" + _CUT, 0)),
+        (None, Limit(max_bytes=4), _LONG, (b"long", b"longer\n" + _CUT, 0)),
+        (None, _ERRORS, (b"ok\n", b"longer\n"), (b"ok\n", b"longer\n", 0)),
     ],
 )
-async def test_judge_line_bounds_each_stream(registry, answer, limit, expect):
-    registry.policies.add(_Answers(answer))
+async def test_judge_line_bounds_each_stream(
+    registry, answer, limit, wrote, expect
+):
+    registry.policies.add(_Answers(answer, wrote))
     made = Producer(command="rg", prefixes=("/",))
     io = await judge_line(
         registry,
         RouteContext(line="bash -c 'rg x'", commands=(), session_id="test"),
-        IOResult(stdout=b"longer\n", stderr=b"longer\n", producer=made),
+        IOResult(stdout=wrote[0], stderr=wrote[1], producer=made),
         ExecutionNode(),
         limit=limit,
     )
