@@ -36,6 +36,15 @@ async def test_mkdir_creates(google_account):
 
 
 @pytest.mark.asyncio
+async def test_mkdir_stores_the_slash_a_stand_in_stands_for(google_account):
+    client = google_account.drive_client()
+    made = await call(mkdir, readdir, client, spec("/Q3∕Q4"))
+    assert made.name == "Q3∕Q4"
+    item = await google_account.item(made.extra["file_id"])
+    assert item["name"] == "Q3/Q4"
+
+
+@pytest.mark.asyncio
 async def test_mkdir_missing_parent_raises(google_account):
     with pytest.raises(FileNotFoundError):
         await call(

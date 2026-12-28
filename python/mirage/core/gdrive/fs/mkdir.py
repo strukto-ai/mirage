@@ -16,7 +16,12 @@ import posixpath
 
 from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import stat_from_item
-from mirage.core.gdrive.resolve import eacces_on_denied, parent_folder
+from mirage.core.gdrive.resolve import (
+    drive_target_name,
+    eacces_on_denied,
+    parent_folder,
+)
+from mirage.core.google.drive import FOLDER_MIME
 from mirage.errors.fs import eexist
 from mirage.types import FileStat, PathSpec
 
@@ -45,5 +50,6 @@ async def mkdir(
             return None
         raise eexist(path.virtual)
     parent_id, _ = await parent_folder(client, path, parent)
-    item = await client.drive.create_folder(posixpath.basename(key), parent_id)
+    name = drive_target_name(posixpath.basename(key), FOLDER_MIME)
+    item = await client.drive.create_folder(name, parent_id)
     return stat_from_item(item)

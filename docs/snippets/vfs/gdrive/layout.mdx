@@ -16,5 +16,7 @@
   if needed, a number.
 - Regular files (PDFs, images, CSVs) keep their names and read as their
   bytes.
+- A `/` in a Drive name shows as `∕` (U+2215), as it would otherwise read as a
+  folder. A `∕` in a name you write is stored as `/`.
 - Docs, Sheets and Slides cannot be downloaded as bytes, so they read as the
   JSON of their own API: `.gdoc.json`, `.gsheet.json` and `.gslide.json`.

@@ -23,7 +23,7 @@ import { uploadToken } from '../../../utils/upload.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { NATIVE_RESOURCE_TYPES } from '../fingerprint.ts'
 import { liveRow, statFromItem } from './readdir.ts'
-import { eaccesOnDenied, parentFolder } from '../resolve.ts'
+import { driveTargetName, eaccesOnDenied, parentFolder } from '../resolve.ts'
 
 /**
  * Upload a new file, or new content for an existing one, as its bytes are
@@ -65,7 +65,7 @@ export const write = eaccesOnDenied(async function writeImpl(
     } else {
       const [parentId] = await parentFolder(client, path, handed.parent)
       const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
-      reply = await drive.uploadFile(basename, parentId, counted())
+      reply = await drive.uploadFile(driveTargetName(basename, ''), parentId, counted())
     }
   } catch (error) {
     // A body the upload began reading is closed by that read (`chunks`),

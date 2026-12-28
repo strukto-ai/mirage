@@ -18,7 +18,7 @@ from typing import Any
 from mirage.core.api.replace import land_then_retire
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
+from mirage.core.gdrive.fs.readdir import live_beside, stat_from_item
 from mirage.core.gdrive.resolve import (
     DriveNode,
     drive_target_name,
@@ -72,9 +72,13 @@ async def delete_replaced(drive: DriveApi, row: FileStat) -> None:
         return
     there = stat_from_item(live)
     parents = row.extra.get("parents")
-    if there.name != row.extra.get("shared_name", row.name) or (
-        parents is not None
-        and set(there.extra.get("parents", [])) != set(parents)
+    if (
+        there.name != row.extra.get("shared_name", row.name)
+        or there.extra.get("drive_name") != row.extra.get("drive_name")
+        or (
+            parents is not None
+            and set(there.extra.get("parents", [])) != set(parents)
+        )
     ):
         return
     await drive.delete_file(file_id)
@@ -85,28 +89,29 @@ async def _copied_as(
     md5: str | None,
     name: str,
     folder_id: str,
-    replaced: FileStat,
+    drive_id: str | None,
+    before: set[str],
 ) -> dict[str, Any] | None:
     """The copy a copy onto ``name`` landed in ``folder_id``: an item of
-    that name there, other than the one it replaces, with the source's
-    md5. None when there is none, or no md5 (a Google file) to tell it by.
+    that name with the source's md5 that was not there before. None when
+    there is none, or no md5 (a Google file) to tell it by.
 
     Args:
         drive (DriveApi): the Drive client.
         md5 (str | None): the source's md5, as its row read it.
         name (str): the Drive name the copy lands under.
         folder_id (str): the folder it lands in.
-        replaced (FileStat): the destination it replaces.
+        drive_id (str | None): its shared drive, None for My Drive.
+        before (set[str]): the source's id and those of the items that
+            shared the name.
     """
     if not md5:
         return None
-    listed = await drive.list_files(
-        folder_id, drive_id=replaced.extra.get("drive_id")
-    )
+    listed = await drive.list_files(folder_id, drive_id=drive_id)
     for item in listed:
         if (
             item.get("name") == name
-            and item.get("id") != replaced.extra["file_id"]
+            and item.get("id") not in before
             and item.get("md5Checksum") == md5
         ):
             return dict(item)
@@ -165,17 +170,18 @@ async def copy(
     if entry is None:
         raise enoent(src.virtual)
     drive = client.drive
-    dst_entry = await live_row(client, dst, dst_entry)
+    dst_entry, before = await live_beside(client, dst, dst_entry)
     src_node = node_of(entry)
+    name = drive_target_name(
+        posixpath.basename(dst.vfs_path), src_node.mime_type
+    )
     if src_node.is_folder:
         if dst_entry is not None and dst_entry.type is not FileType.DIRECTORY:
             raise enotdir(dst.virtual)
         made = None
         if dst_entry is None:
             dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
-            created = await drive.create_folder(
-                posixpath.basename(dst.vfs_path), dst_parent_id
-            )
+            created = await drive.create_folder(name, dst_parent_id)
             dst_id = created["id"]
             made = stat_from_item(created)
         else:
@@ -187,14 +193,14 @@ async def copy(
     if dst_entry is not None and dst_entry.extra["file_id"] == src_node.id:
         return None
     dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
-    name = drive_target_name(
-        posixpath.basename(dst.vfs_path), src_node.mime_type
-    )
     if dst_entry is None:
         item = await drive.copy_file(src_node.id, name, dst_parent_id)
         return stat_from_item(item) if isinstance(item, dict) else None
     replaced = dst_entry
     md5 = entry.extra.get("md5_checksum")
+    drive_id = replaced.extra.get("drive_id")
+    # Another client may move the source beside the destination meanwhile.
+    before.add(src_node.id)
 
     async def retire() -> None:
         try:
@@ -209,6 +215,8 @@ async def copy(
         lambda made: drive.delete_file(made["id"]),
         retire,
         lambda: gone(drive, replaced.extra["file_id"]),
-        arrived=lambda: _copied_as(drive, md5, name, dst_parent_id, replaced),
+        arrived=lambda: _copied_as(
+            drive, md5, name, dst_parent_id, drive_id, before
+        ),
     )
     return stat_from_item(item) if isinstance(item, dict) else None

@@ -64,6 +64,23 @@ describe('gdrive copy', () => {
     expect(await account.find('src.txt')).not.toBeNull()
   })
 
+  // Twin of test_a_copy_keeps_the_slashes_in_drive_names.
+  it('keeps the slashes in Drive names', async () => {
+    const src = await account.folder('Q3/Q4')
+    await account.upload('Lease 7/1.txt', 'data', src)
+    await account.folder('out')
+    await copied('/Q3∕Q4', '/out/Q3∕Q4')
+    await copied('/Q3∕Q4/Lease 7∕1.txt', '/out/Lease 7∕1.txt')
+    expect((await account.items()).map((i) => i.name).sort()).toEqual([
+      'Lease 7/1.txt',
+      'Lease 7/1.txt',
+      'Lease 7/1.txt',
+      'Q3/Q4',
+      'Q3/Q4',
+      'out',
+    ])
+  })
+
   it('overwrites an existing file', async () => {
     await account.upload('src.txt', 'new')
     await account.upload('dst.txt', 'old')
@@ -204,5 +221,74 @@ describe('gdrive copy', () => {
     expect(items.map((item) => item.name).sort()).toEqual(['dst.txt', 'src.txt'])
     const made = items.find((item) => item.name === 'dst.txt')
     expect(await account.content(made?.id ?? '')).toBe('new')
+  })
+
+  it('leaves a destination respelled while the copy landed', async () => {
+    // Both spellings list as one path, yet the file was renamed.
+    await account.upload('src.txt', 'new')
+    const dst = await account.upload('a∕b.txt', 'old')
+    await account.run.beforeNext([['POST', COPY]], () => account.patch(dst, { name: 'a/b.txt' }))
+    await copied('/src.txt', '/a∕b.txt')
+    expect(await account.content(dst)).toBe('old')
+  })
+
+  it('does not find a failed copy in its own source', async () => {
+    // The older of two files that list as one path is copied onto the newer,
+    // and no copy lands: the source holds the name and md5 looked for.
+    const src = await account.upload('a/b.txt', 'source')
+    await account.patch(src, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const dst = await account.upload('a∕b.txt', 'old')
+    await account.refuse('POST', COPY, 502, 'Bad Gateway', { reason: 'relay' })
+    await expect(copied(`/a∕b__${src}.txt`, '/a∕b.txt')).rejects.toMatchObject({ status: 502 })
+    expect(await account.content(src)).toBe('source')
+    expect(await account.content(dst)).toBe('old')
+  })
+
+  // Twin of test_a_copy_is_not_mistaken_for_a_file_already_there: an older file
+  // shares the destination's name and the source's bytes, so md5 alone cannot
+  // tell it from the copy whose answer was lost.
+  it.each([false, true])('does not take a file already there, landed: %s', async (landed) => {
+    const src = await account.upload('src.txt', 'new')
+    const twin = await account.upload('dst.txt', 'new')
+    await account.patch(twin, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const dst = await account.upload('dst.txt', 'old')
+    const ids = async (): Promise<string[]> => (await account.items()).map((item) => item.id)
+    if (landed) {
+      await account.run.beforeNext(
+        [['POST', COPY]],
+        () =>
+          account.run.call('POST', `/drive/v3/files/${src}/copy`, { json: { name: 'dst.txt' } }),
+        502,
+      )
+      await copied('/src.txt', '/dst.txt')
+      const left = await ids()
+      expect(left).toHaveLength(3)
+      expect(left).toEqual(expect.arrayContaining([src, twin]))
+      expect(left).not.toContain(dst)
+      return
+    }
+    await account.refuse('POST', COPY, 502, 'Bad Gateway', { reason: 'relay' })
+    await expect(copied('/src.txt', '/dst.txt')).rejects.toMatchObject({ status: 502 })
+    expect((await ids()).sort()).toEqual([src, twin, dst].sort())
+  })
+
+  // Twin of test_a_failed_copy_is_not_found_in_a_source_moved_beside_it:
+  // another client files the source under the copy's name meanwhile.
+  it('does not find a failed copy in a source moved beside it', async () => {
+    const from = await account.folder('s')
+    const to = await account.folder('d')
+    const src = await account.upload('f.txt', 'new', from)
+    const dst = await account.upload('a∕b.txt', 'old', to)
+    await account.run.beforeNext(
+      [['POST', COPY]],
+      () =>
+        account.run.call('PATCH', `/drive/v3/files/${src}?addParents=${to}&removeParents=${from}`, {
+          json: { name: 'a/b.txt' },
+        }),
+      502,
+    )
+    await expect(copied('/s/f.txt', '/d/a∕b.txt')).rejects.toMatchObject({ status: 502 })
+    expect((await account.item(src)).parents).toEqual([to])
+    expect(await account.content(dst)).toBe('old')
   })
 })

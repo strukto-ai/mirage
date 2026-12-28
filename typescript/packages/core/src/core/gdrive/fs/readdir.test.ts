@@ -23,12 +23,13 @@ import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import {
   DRIVES,
   FILES,
+  FOLDER_MIME,
   GoogleAccount,
   UNTIL_CLEARED,
   type DriveListing,
 } from '../../../../tests/core/google/account.ts'
 import { entryAt } from '../../../../tests/workspace/fixtures/handed.ts'
-import { listedNames, liveRow, readdir, vfsName } from './readdir.ts'
+import { itemsNaming, listedNames, liveRow, readdir, statFromItem, vfsName } from './readdir.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/', directory: '/' })
@@ -191,6 +192,15 @@ describe('readdir shared drives', () => {
     expect(listed.get('Team')?.extra.file_id).toBe(first)
     expect(listed.get('Team [Shared Drive]')?.extra.file_id).toBe(second)
     expect(listed.get('Team [Shared Drive 2]')?.extra.file_id).toBe(third)
+  })
+
+  // Twin of test_a_slash_in_a_shared_drive_name_lists_as_its_stand_in.
+  it('lists a slash in a shared drive name as its stand-in', async () => {
+    const folder = await account.folder('Ops/EU')
+    const drive = await account.sharedDrive('Ops/EU')
+    const listed = rows(await readdir(account.driveClient(), ROOT))
+    expect(listed.get('Ops∕EU')?.extra.file_id).toBe(folder)
+    expect(listed.get('Ops∕EU [Shared Drive]')?.extra.file_id).toBe(drive)
   })
 
   it.each(['forbidden', 'dropped', 'timeout'])(
@@ -367,6 +377,43 @@ describe('a name two items of a folder share', () => {
   it('renders a native suffix in the vfs name', () => {
     expect(vfsName({ id: 'd', name: 'Report', mimeType: DOC_MIME })).toBe('Report.gdoc.json')
     expect(vfsName({ id: 'a', name: 'a.txt', mimeType: 'text/plain' })).toBe('a.txt')
+  })
+
+  // Twin of test_a_slash_in_a_drive_name_lists_as_its_stand_in.
+  it.each([
+    ['Lease 7/1.txt', 'text/plain', 'Lease 7∕1.txt'],
+    ['/a//b/', FOLDER_MIME, '∕a∕∕b∕'],
+    ['Q3/Q4', DOC_MIME, 'Q3∕Q4.gdoc.json'],
+    ['.env', 'text/plain', '.env'],
+  ])('lists the Drive name %s with its slashes as stand-ins', (name, mimeType, listed) => {
+    const item = { id: 'i', name, mimeType }
+    expect(vfsName(item)).toBe(listed)
+    expect(statFromItem(item).name).toBe(listed)
+  })
+
+  it('finds a file below names with slashes', async () => {
+    const folder = await account.folder('Q3/Q4')
+    const made = await account.upload('Lease 7/1.txt', 'x', folder)
+    const path = PathSpec.fromStrPath('/Q3∕Q4/Lease 7∕1.txt')
+    const found = await entryAt(readdir, account.driveClient(), path)
+    expect(found?.extra.file_id).toBe(made)
+  })
+
+  // Twin of test_a_slash_and_its_stand_in_share_a_name: both render a∕b.txt,
+  // so the older one lists with its id, and a lookup of the name reads the
+  // folder rather than ask for one of them.
+  it('is shared by a slash and its stand-in', async () => {
+    const standIn = await account.upload('a∕b.txt', 'stand-in')
+    const slash = await account.upload('a/b.txt', 'slash')
+    await account.patch(slash, { modifiedTime: EARLY })
+    await account.patch(standIn, { modifiedTime: LATE })
+    const client = account.driveClient()
+    const listed = rows(await readdir(client, ROOT))
+    expect(listed.get('a∕b.txt')?.extra.file_id).toBe(standIn)
+    expect(listed.get(`a∕b__${slash}.txt`)?.extra.file_id).toBe(slash)
+    const [items, whole] = await itemsNaming(client.drive, 'root', null, new Set(['a∕b.txt']))
+    expect(new Set(items.map((item) => item.id))).toEqual(new Set([standIn, slash]))
+    expect(whole).toBe(true)
   })
 
   it.each(['first', 'second'])('is kept by the newest, listed %s', async (newest) => {

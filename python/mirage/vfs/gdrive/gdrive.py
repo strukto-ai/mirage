@@ -60,6 +60,8 @@ VFS_MD = """\
 ```
 
 - The full Drive view, folders mirrored, with files shared into My Drive.
+- A `/` in a Drive name shows as `∕` (U+2215), and a `∕` in a name you write
+  is stored as `/`.
 - All text of a `.gdoc.json` or `.gslide.json`:
   `[.. | .textRun? // empty | .content] | add`. A doc's tabs are under
   `.tabs[].documentTab`, nested through `.childTabs`.

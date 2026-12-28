@@ -15,9 +15,10 @@
 import type { GDriveClient } from '../client.ts'
 import { eexist } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
+import { FOLDER_MIME } from '../../google/drive.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { statFromItem } from './readdir.ts'
-import { eaccesOnDenied, parentFolder } from '../resolve.ts'
+import { driveTargetName, eaccesOnDenied, parentFolder } from '../resolve.ts'
 
 /**
  * Make one folder inside the folder its parent path names. `mkdir -p`
@@ -37,5 +38,6 @@ export const mkdir = eaccesOnDenied(async function (
   }
   const [parentId] = await parentFolder(client, path, handed.parent)
   const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
-  return statFromItem(await client.drive.createFolder(basename, parentId))
+  const name = driveTargetName(basename, FOLDER_MIME)
+  return statFromItem(await client.drive.createFolder(name, parentId))
 })

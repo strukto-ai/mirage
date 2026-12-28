@@ -20,7 +20,7 @@ import { landThenRetire } from '../../api/replace.ts'
 import { GoogleApiError } from '../../google/client.ts'
 import { FOLDER_MIME, type DriveFile } from '../../google/drive.ts'
 import type { DriveApi } from '../api.ts'
-import { liveRow, statFromItem } from './readdir.ts'
+import { liveBeside, statFromItem } from './readdir.ts'
 import type { DriveNode } from '../resolve.ts'
 import { driveTargetName, eaccesOnDenied, nodeFromItem, nodeOf, parentFolder } from '../resolve.ts'
 
@@ -58,30 +58,31 @@ export async function deleteReplaced(drive: DriveApi, row: FileStat): Promise<vo
     parents !== undefined && (now.size !== then.size || [...then].some((id) => !now.has(id)))
   const shared = row.extra.shared_name
   const held = typeof shared === 'string' ? shared : row.name
-  if (there.name !== held || moved) return
+  const respelled = there.extra.drive_name !== row.extra.drive_name
+  if (there.name !== held || respelled || moved) return
   await drive.deleteFile(fileId)
 }
 
 /**
- * The copy a copy onto `name` landed in `folderId`: an item of that name there,
- * other than the one it replaces, with the source's md5. Null when there is
- * none, or no md5 (a Google file) to tell it by. Mirrors Python's `_copied_as`.
+ * The copy a copy onto `name` landed in `folderId`: an item of that name with
+ * the source's md5 that was not there `before`. Null when there is none, or no
+ * md5 (a Google file) to tell it by. Mirrors Python's `_copied_as`.
  */
 async function copiedAs(
   drive: DriveApi,
   md5: unknown,
   name: string,
   folderId: string,
-  replaced: FileStat,
+  driveId: unknown,
+  before: ReadonlySet<string>,
 ): Promise<DriveFile | null> {
   if (typeof md5 !== 'string' || md5 === '') return null
-  const driveId = replaced.extra.drive_id
   const listed = await drive.listFiles({
     folderId,
     driveId: typeof driveId === 'string' ? driveId : null,
   })
   const found = listed.find(
-    (item) => item.name === name && item.id !== replaced.extra.file_id && item.md5Checksum === md5,
+    (item) => item.name === name && !before.has(item.id) && item.md5Checksum === md5,
   )
   return found ?? null
 }
@@ -121,16 +122,17 @@ export const copy = eaccesOnDenied(async function (
   if (entry === null) throw enoent(src)
   const drive = client.drive
   const srcNode = nodeOf(entry)
-  const dstEntry = await liveRow(client, dst, handed.dstEntry)
+  const [dstEntry, before] = await liveBeside(client, dst, handed.dstEntry)
   const dstKey = dst.vfsPath
   const basename = dstKey.includes('/') ? dstKey.slice(dstKey.lastIndexOf('/') + 1) : dstKey
+  const target = driveTargetName(basename, srcNode.mimeType)
   if (srcNode.mimeType === FOLDER_MIME) {
     if (dstEntry !== null && dstEntry.type !== FileType.DIRECTORY) throw enotdir(dst)
     let made: FileStat | null = null
     let dstId: string
     if (dstEntry === null) {
       const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
-      const created = await drive.createFolder(basename, dstParentId)
+      const created = await drive.createFolder(target, dstParentId)
       dstId = created.id
       made = statFromItem(created)
     } else {
@@ -142,12 +144,13 @@ export const copy = eaccesOnDenied(async function (
   if (dstEntry !== null && dstEntry.type === FileType.DIRECTORY) throw eisdir(dst)
   if (dstEntry !== null && dstEntry.extra.file_id === srcNode.id) return null
   const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
-  const target = driveTargetName(basename, srcNode.mimeType)
   if (dstEntry === null) {
     const made = await drive.copyFile(srcNode.id, target, dstParentId)
     const copied: unknown = made
     return typeof copied === 'object' && copied !== null ? statFromItem(made) : null
   }
+  // Another client may move the source beside the destination meanwhile.
+  before.add(srcNode.id)
   const item = await landThenRetire(
     () => drive.copyFile(srcNode.id, target, dstParentId),
     (made) => drive.deleteFile(made.id),
@@ -161,7 +164,15 @@ export const copy = eaccesOnDenied(async function (
     },
     () => gone(drive, dstEntry.extra.file_id as string),
     undefined,
-    () => copiedAs(drive, entry.extra.md5_checksum, target, dstParentId, dstEntry),
+    () =>
+      copiedAs(
+        drive,
+        entry.extra.md5_checksum,
+        target,
+        dstParentId,
+        dstEntry.extra.drive_id,
+        before,
+      ),
   )
   const copied: unknown = item
   return typeof copied === 'object' && copied !== null ? statFromItem(item) : null

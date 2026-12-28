@@ -21,6 +21,7 @@ import aiohttp
 
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.client import GDriveClient
+from mirage.core.gdrive.constants import SLASH
 from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
@@ -42,6 +43,7 @@ _RESOURCE_TYPES = {
 
 
 def unique_shared_drive_name(name: str, existing_names: set[str]) -> str:
+    name = name.replace("/", SLASH)
     if name not in existing_names:
         return name
     filename = f"{name} [Shared Drive]"
@@ -53,13 +55,14 @@ def unique_shared_drive_name(name: str, existing_names: set[str]) -> str:
 
 
 def vfs_name(item: Mapping[str, Any]) -> str:
-    """The rendered vfs filename for a Drive item.
+    """The rendered vfs filename for a Drive item, a ``/`` in its name
+    shown as ``∕``, which ``drive_target_name`` turns back.
 
     Args:
         item (dict): Drive file resource.
     """
     ext = MIME_TO_EXT.get(item.get("mimeType") or "")
-    name = str(item.get("name", ""))
+    name = str(item.get("name", "")).replace("/", SLASH)
     return f"{name}{ext}" if ext else name
 
 
@@ -144,8 +147,8 @@ def listed_rows(items: Sequence[Mapping[str, Any]]) -> list[FileStat]:
     """One folder's items as its listing names them (``listed_names``).
 
     A row listed under its id keeps the name it shares in
-    ``extra["shared_name"]``: what Drive calls it, which a change that
-    names it (a replace, a move undone) compares and writes back.
+    ``extra["shared_name"]``: what it would list as alone, which a change
+    that names it (a replace, a move undone) compares and writes back.
 
     Args:
         items (Sequence[dict]): Drive file resources of one folder.
@@ -208,7 +211,8 @@ async def items_naming(
     the items of those names decide it, read in one query. An alias is
     settled only by the whole folder, since any other group's ids may
     spell it too, so when a name is held twice or carries ``__`` the
-    folder is listed.
+    folder is listed. So is it for a ``∕``, which may be a ``/`` or a
+    ``∕`` of the Drive name, where a query matches one spelling.
 
     Args:
         drive (DriveApi): the Drive client.
@@ -216,7 +220,7 @@ async def items_naming(
         drive_id (str | None): its shared drive, None for My Drive.
         rendered (Collection[str]): the vfs filenames.
     """
-    if not any("__" in one for one in rendered):
+    if not any("__" in one or SLASH in one for one in rendered):
         items = await _named_siblings(drive, folder_id, drive_id, rendered)
         held = [vfs_name(item) for item in items]
         if len(held) == len(set(held)):
@@ -241,13 +245,14 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
     ``mimeType`` reads as a plain file: natives are refused before any
     upload, so a reply without one names bytes. ``extra`` carries what
     the functions handed the stat act on: the file id, its shared drive,
-    its MIME type, the folders it was filed in, and the md5 and head
+    its MIME type, the folders it was filed in, the Drive name when it
+    holds a ``∕`` its path cannot tell from a ``/``, and the md5 and head
     revision a read checks.
 
     Args:
         item (dict[str, Any]): a Drive file resource with ``ITEM_FIELDS``.
     """
-    name = item.get("name", "")
+    name = vfs_name(item)
     mime = item.get("mimeType") or ""
     modified = item.get("modifiedTime", "")
     extra: dict[str, Any] = {"file_id": item.get("id"), "mime_type": mime}
@@ -255,13 +260,14 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
         extra["drive_id"] = item["driveId"]
     if item.get("parents"):
         extra["parents"] = list(item["parents"])
+    if SLASH in item.get("name", ""):
+        extra["drive_name"] = item["name"]
     if mime == FOLDER_MIME:
         return FileStat(
             name=name, type=FileType.DIRECTORY, modified=modified, extra=extra
         )
     resource_type = resource_type_for(mime)
     ext = MIME_TO_EXT.get(mime)
-    vfs_name = f"{name}{ext}" if ext else name
     if item.get("md5Checksum"):
         extra["md5_checksum"] = item["md5Checksum"]
     if item.get("headRevisionId"):
@@ -277,10 +283,10 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
         int(item["size"]) if not ext and item.get("size") is not None else None
     )
     return FileStat(
-        name=vfs_name,
+        name=name,
         size=size,
         type=FileType.FILE,
-        content=content_type_for_path(vfs_name),
+        content=content_type_for_path(name),
         modified=modified,
         fingerprint=drive_fingerprint(
             resource_type,
@@ -312,9 +318,26 @@ async def live_row(
         path (PathSpec): the path about to change.
         entry (FileStat | None): what its folder's listing named there.
     """
-    folders = None if entry is None else entry.extra.get("parents")
-    if entry is None or not folders:
-        return entry
+    row, _ = await live_beside(client, path, entry)
+    return row
+
+
+async def live_beside(
+    client: GDriveClient, path: PathSpec, entry: FileStat | None
+) -> tuple[FileStat | None, set[str]]:
+    """What is at ``path`` now (``live_row``), and the ids of the items
+    read to tell it: every one that shares its name among them.
+
+    Args:
+        client (GDriveClient): Drive client.
+        path (PathSpec): the path about to change.
+        entry (FileStat | None): what its folder's listing named there.
+    """
+    if entry is None:
+        return None, set()
+    folders = entry.extra.get("parents")
+    if not folders:
+        return entry, {entry.extra["file_id"]}
     drive = client.drive
     drive_id = entry.extra.get("drive_id")
     files, whole = await items_naming(
@@ -328,12 +351,13 @@ async def live_row(
         and row.extra["file_id"] == entry.extra["file_id"]
         and row.extra.get("parents") == folders
     ):
-        return row
+        return row, {item["id"] for item in files}
     logger.debug("listed row for %s moved; listing again", path.virtual)
     files = await drive.list_files(folders[0], drive_id=drive_id)
-    return next(
+    row = next(
         (one for one in listed_rows(files) if one.name == entry.name), None
     )
+    return row, {item["id"] for item in files}
 
 
 async def readdir(

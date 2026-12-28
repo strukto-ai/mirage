@@ -29,7 +29,7 @@ from mirage.core.gdrive.fs.readdir import (
 )
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
+from mirage.core.google.drive import FOLDER_MIME, DriveFile
 from mirage.events.base import DeltaHook
 from mirage.events.delta import (
     changes_under,
@@ -70,15 +70,6 @@ def _is_folder(item: Mapping[str, Any]) -> bool:
     if item.get("mimeType") != FOLDER_MIME:
         return False
     return not (item.get("driveId") and not item.get("parents"))
-
-
-def _filename_of(item: Mapping[str, Any]) -> str:
-    """The name the listing gives ``item``.
-
-    Args:
-        item (dict[str, Any]): A Drive file or folder.
-    """
-    return str(item["name"]) + MIME_TO_EXT.get(item.get("mimeType", ""), "")
 
 
 def _relative(root: PathSpec, virtual: str) -> str:
@@ -207,7 +198,7 @@ class _Places:
             name = "" if self._scoped else await self._drive_name(folder_id)
             return [name, self._top if name else ""]
         if not parents:
-            return [item["name"], ""]
+            return [vfs_name(item), ""]
         return [
             await self.listed(cast(DriveFile, item), parents[0]),
             parents[0],
@@ -319,10 +310,11 @@ class GDriveDeltaHook:
                 placed = await places.folder(item_id)
                 if placed is not None:
                     seen[item_id] = virtual_of(root, placed)
+        before = _Places(drive, top, scoped, dict(places.folders))
         for item_id, item, gone in entries:
             if item is not None and _is_folder(item):
                 parents = item.get("parents") or [""]
-                places.folders[item_id] = [item["name"], parents[0]]
+                places.folders[item_id] = [vfs_name(item), parents[0]]
             elif gone:
                 places.folders.pop(item_id, None)
         moves: dict[str, str | None] = {}
@@ -330,13 +322,13 @@ class GDriveDeltaHook:
         for item_id, item, _ in entries:
             if item_id in places.folders and item_id in shares.listed:
                 places.folders[item_id][0] = shares.listed[item_id]
-        await shares.follow(places, root, seen, moves)
+        await shares.follow(before, places, root, seen, moves)
         for item_id, item, gone in entries:
             where = None
             if item is not None:
                 base = await places.under(item.get("parents") or [])
                 if base is not None:
-                    name = shares.listed.get(item_id, _filename_of(item))
+                    name = shares.listed.get(item_id, vfs_name(item))
                     where = virtual_of(root, f"{base}/{name}")
             if gone and where is not None:
                 seen.setdefault(item_id, where)
@@ -393,9 +385,9 @@ class _Shares:
     takes the name, the newest leaving gives it back. Each folder an item
     of the read is in, or left, is asked once for the items that decide
     those names (``items_naming``). A folder where an item the feed did not
-    name holds a name beside another, or one the read's newest left, is
-    crowded: names moved there past what the feed says, so it is
-    reported UNKNOWN for a fresh inventory.
+    name holds a name beside another, or one the read's newest left, or
+    whose id a touched name spells, is crowded: names moved there past what
+    the feed says, so it is reported UNKNOWN for a fresh inventory.
     """
 
     def __init__(self) -> None:
@@ -434,7 +426,7 @@ class _Shares:
                 parent = item["parents"][0]
                 base = await places.under(item["parents"])
                 if base is not None:
-                    slot = (parent, _filename_of(item))
+                    slot = (parent, vfs_name(item))
                     wanted.setdefault(parent, set()).add(slot[1])
                     if gone:
                         left.setdefault(parent, set()).add(slot[1])
@@ -474,10 +466,14 @@ class _Shares:
                 shares.listed[sibling["id"]] = name
                 if sibling["id"] not in changed:
                     shares._siblings.append((folder, sibling))
+                    # A touched name may spell this item's alias.
+                    if any(f"__{sibling['id']}" in one for one in names):
+                        shares._crowded_folders.add(folder)
         return shares
 
     async def follow(
         self,
+        before: _Places,
         places: _Places,
         root: PathSpec,
         seen: dict[str, str],
@@ -487,12 +483,14 @@ class _Shares:
         now: a kept folder's name, and a placed item's path, a folder's
         new path among ``moves`` so what it holds follows. Each path it
         writes is where the item is now, so it joins ``placed``, which
-        the read's folder moves leave as it is. Every kept folder's name
-        is settled before any path is read, so a path below a folder the
-        read renamed is the folder's new one, and so is a crowded
-        folder's.
+        the read's folder moves leave as it is. A kept folder no read has
+        named is placed first where the last read left it, since paths
+        below it are kept. Every kept folder's name is settled before any
+        path is read, so a path below a folder the read renamed is the
+        folder's new one, and so is a crowded folder's.
 
         Args:
+            before (_Places): Where folders sat when the last read ended.
             places (_Places): Where folders sit.
             root (PathSpec): Event root.
             seen (dict[str, str]): Each placed item's path, by id.
@@ -501,6 +499,13 @@ class _Shares:
         """
         for folder, sibling in self._siblings:
             if sibling["id"] in places.folders:
+                if (
+                    sibling["id"] not in seen
+                    and sibling["id"] in before.folders
+                ):
+                    placed = await before.folder(sibling["id"])
+                    if placed is not None:
+                        seen[sibling["id"]] = virtual_of(root, placed)
                 places.folders[sibling["id"]] = [
                     self.listed[sibling["id"]],
                     folder,

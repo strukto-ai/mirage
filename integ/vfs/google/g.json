@@ -575,6 +575,34 @@
       }
     },
     {
+      "id": "g_slash_in_a_name",
+      "seq": 501007,
+      "targets": [
+        "gdrive"
+      ],
+      "clear_cache": true,
+      "command": "gws drive files create --json '{\"name\": \"Q3/Q4 leases\", \"mimeType\": \"application/vnd.google-apps.folder\", \"parents\": [\"f00000000000000000000000000000001\"]}' > /dev/null && cd '/data/Q3\u2215Q4 leases' && F=$(gws drive files list --params \"{\\\"q\\\": \\\"name = 'Q3/Q4 leases'\\\"}\" | jq -r '.files[0].id') && gws drive files create --json \"{\\\"name\\\": \\\"Lease 7/1.txt\\\", \\\"parents\\\": [\\\"$F\\\"]}\" > /dev/null && printf 'rent 100\\n' > 'Lease 7\u22151.txt' && ls /data | grep Q3 && find '/data/Q3\u2215Q4 leases' && cat \"$(find '/data/Q3\u2215Q4 leases' -type f)\" && grep -r rent '/data/Q3\u2215Q4 leases'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Q3\u2215Q4 leases\n/data/Q3\u2215Q4 leases\n/data/Q3\u2215Q4 leases/Lease 7\u22151.txt\nrent 100\n/data/Q3\u2215Q4 leases/Lease 7\u22151.txt:rent 100\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "g_slash_kept_by_writes",
+      "seq": 501008,
+      "targets": [
+        "gdrive"
+      ],
+      "clear_cache": true,
+      "command": "cd '/data/Q3\u2215Q4 leases' && mkdir 'a\u2215b' && cp 'Lease 7\u22151.txt' 'copy\u22151.txt' && mv 'Lease 7\u22151.txt' 'a\u2215b/' && cp -r 'a\u2215b' 'c\u2215d' && find . -type f | sort && gws drive files list --params \"{\\\"q\\\": \\\"name = 'Lease 7/1.txt' or name = 'copy/1.txt' or name = 'a/b' or name = 'c/d'\\\"}\" | jq -r '.files[].name' | sort && cd / && rm -r '/data/Q3\u2215Q4 leases'",
+      "expect": {
+        "exit": 0,
+        "stdout": "./a\u2215b/Lease 7\u22151.txt\n./copy\u22151.txt\n./c\u2215d/Lease 7\u22151.txt\nLease 7/1.txt\nLease 7/1.txt\na/b\nc/d\ncopy/1.txt\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "gdrive_cat_dir_is_gnu",
       "seq": 930034,
       "targets": [

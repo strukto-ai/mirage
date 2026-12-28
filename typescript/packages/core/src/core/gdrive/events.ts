@@ -26,7 +26,7 @@ import {
 import { virtualOf } from '../../events/payload.ts'
 import { compareCodePoints, sortedJson } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/client.ts'
-import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
+import { FOLDER_MIME, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/readdir.ts'
 import { rootContext } from './resolve.ts'
@@ -57,11 +57,6 @@ function decode(checkpoint: string | null): FeedState | null {
 function isFolder(item: DriveFile): boolean {
   if (item.mimeType !== FOLDER_MIME) return false
   return !(item.driveId !== undefined && item.driveId !== '' && (item.parents ?? []).length === 0)
-}
-
-/** The name the listing gives `item`. */
-function filenameOf(item: DriveFile): string {
-  return item.name + (MIME_TO_EXT[item.mimeType ?? ''] ?? '')
 }
 
 /** A virtual path on the mount as a path below its root, '' for the root. */
@@ -167,7 +162,7 @@ class Places {
       return [name, name !== '' ? this.top : '']
     }
     const parent = parents[0]
-    if (parent === undefined) return [item.name, '']
+    if (parent === undefined) return [vfsName(item), '']
     return [await this.listed(item, parent), parent]
   }
 
@@ -258,9 +253,10 @@ export class GDriveDeltaHook implements DeltaHook {
         if (placed !== null) seen[itemId] = virtualOf(root, placed)
       }
     }
+    const before = new Places(drive, top, scoped, { ...places.folders })
     for (const [itemId, item, gone] of entries) {
       if (item !== null && isFolder(item)) {
-        places.folders[itemId] = [item.name, item.parents?.[0] ?? '']
+        places.folders[itemId] = [vfsName(item), item.parents?.[0] ?? '']
       } else if (gone) {
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete places.folders[itemId]
@@ -273,12 +269,12 @@ export class GDriveDeltaHook implements DeltaHook {
       const listed = shares.listed.get(itemId)
       if (folder !== undefined && listed !== undefined) folder[0] = listed
     }
-    await shares.follow(places, root, seen, moves)
+    await shares.follow(before, places, root, seen, moves)
     for (const [itemId, item, gone] of entries) {
       let where: string | null = null
       if (item !== null) {
         const base = await places.under(item.parents ?? [])
-        const name = shares.listed.get(itemId) ?? filenameOf(item)
+        const name = shares.listed.get(itemId) ?? vfsName(item)
         if (base !== null) where = virtualOf(root, `${base}/${name}`)
       }
       if (gone && where !== null && !Object.hasOwn(seen, itemId)) seen[itemId] = where
@@ -329,8 +325,9 @@ async function folderWas(
  * leaving gives it back. Each folder an item of the read is in, or left, is
  * asked once for the items that decide those names (`itemsNaming`). A folder where an
  * item the feed did not name holds a name beside another, or one the read's
- * newest left, is crowded: names moved there past what the feed says, so it is
- * reported UNKNOWN for a fresh inventory. Mirrors Python's `_Shares`.
+ * newest left, or whose id a touched name spells, is crowded: names moved there
+ * past what the feed says, so it is reported UNKNOWN for a fresh inventory.
+ * Mirrors Python's `_Shares`.
  */
 class Shares {
   readonly listed = new Map<string, string>()
@@ -363,7 +360,7 @@ class Shares {
       if (item !== null && parent !== undefined) {
         const base = await places.under(item.parents ?? [])
         if (base !== null) {
-          slot = [parent, filenameOf(item)]
+          slot = [parent, vfsName(item)]
           want(wanted, parent, slot[1])
           if (gone) want(left, parent, slot[1])
           corpus.set(parent, item.driveId ?? null)
@@ -405,7 +402,12 @@ class Shares {
       const listed = listedNames(siblings)
       siblings.forEach((sibling, at) => {
         shares.listed.set(sibling.id, listed[at] ?? vfsName(sibling))
-        if (!changed.has(sibling.id)) shares.siblings.push([folder, sibling])
+        if (changed.has(sibling.id)) return
+        shares.siblings.push([folder, sibling])
+        // A touched name may spell this item's alias.
+        if ([...names].some((name) => name.includes(`__${sibling.id}`))) {
+          shares.crowdedFolders.add(folder)
+        }
       })
     }
     return shares
@@ -415,11 +417,14 @@ class Shares {
    * Carry what the read did not name to the names it lists under now: a kept
    * folder's name, and a placed item's path, a folder's new path among `moves`
    * so what it holds follows. Each path it writes is where the item is now, so
-   * it joins `placed`, which the read's folder moves leave as it is. Every kept
-   * folder's name is settled before any path is read, so a path below a folder
-   * the read renamed is the folder's new one, and so is a crowded folder's.
+   * it joins `placed`, which the read's folder moves leave as it is. A kept
+   * folder no read has named is placed first where the last read left it, since
+   * paths below it are kept. Every kept folder's name is settled before any
+   * path is read, so a path below a folder the read renamed is the folder's new
+   * one, and so is a crowded folder's.
    */
   async follow(
+    before: Places,
     places: Places,
     root: PathSpec,
     seen: Record<string, string>,
@@ -427,7 +432,12 @@ class Shares {
   ): Promise<void> {
     for (const [folder, sibling] of this.siblings) {
       const name = this.listed.get(sibling.id) ?? vfsName(sibling)
-      if (Object.hasOwn(places.folders, sibling.id)) places.folders[sibling.id] = [name, folder]
+      if (!Object.hasOwn(places.folders, sibling.id)) continue
+      if (!Object.hasOwn(seen, sibling.id) && Object.hasOwn(before.folders, sibling.id)) {
+        const placed = await before.folder(sibling.id)
+        if (placed !== null) seen[sibling.id] = virtualOf(root, placed)
+      }
+      places.folders[sibling.id] = [name, folder]
     }
     for (const folder of this.crowdedFolders) {
       const path = await places.under([folder])

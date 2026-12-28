@@ -18,13 +18,16 @@ from http import HTTPStatus
 import pytest
 
 from mirage.core.gdrive.fs.readdir import (
+    items_naming,
     listed_names,
     live_row,
     readdir,
+    stat_from_item,
     vfs_name,
 )
 from mirage.core.gdrive.fs.stat import stat
 from mirage.core.google.client import GoogleApiError
+from mirage.core.google.drive import FOLDER_MIME
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
@@ -185,6 +188,17 @@ async def test_readdir_root_uniquifies_duplicate_shared_drive_names(
     assert rows["Team"].extra["file_id"] == first
     assert rows["Team [Shared Drive]"].extra["file_id"] == second
     assert rows["Team [Shared Drive 2]"].extra["file_id"] == third
+
+
+@pytest.mark.asyncio
+async def test_a_slash_in_a_shared_drive_name_lists_as_its_stand_in(
+    google_account,
+):
+    folder = await google_account.folder("Ops/EU")
+    drive = await google_account.shared_drive("Ops/EU")
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
+    assert rows["Ops∕EU"].extra["file_id"] == folder
+    assert rows["Ops∕EU [Shared Drive]"].extra["file_id"] == drive
 
 
 @pytest.mark.asyncio
@@ -434,6 +448,48 @@ async def test_a_refused_lookup_of_a_listed_file_is_raised(google_account):
 def test_vfs_name_renders_native_suffix():
     assert vfs_name({"name": "Report", "mimeType": DOC}) == "Report.gdoc.json"
     assert vfs_name({"name": "a.txt", "mimeType": "text/plain"}) == "a.txt"
+
+
+@pytest.mark.parametrize(
+    ("name", "mime", "listed"),
+    [
+        ("Lease 7/1.txt", "text/plain", "Lease 7∕1.txt"),
+        ("/a//b/", FOLDER_MIME, "∕a∕∕b∕"),
+        ("Q3/Q4", DOC, "Q3∕Q4.gdoc.json"),
+        (".env", "text/plain", ".env"),
+    ],
+)
+def test_a_slash_in_a_drive_name_lists_as_its_stand_in(name, mime, listed):
+    item = {"id": "i", "name": name, "mimeType": mime}
+    assert vfs_name(item) == listed
+    assert stat_from_item(item).name == listed
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_found_below_names_with_slashes(google_account):
+    folder = await google_account.folder("Q3/Q4")
+    made = await google_account.upload("Lease 7/1.txt", b"x", folder)
+    path = PathSpec.from_str_path("/Q3∕Q4/Lease 7∕1.txt")
+    found = await entry_at(readdir, google_account.drive_client(), path)
+    assert found is not None
+    assert found.extra["file_id"] == made
+
+
+@pytest.mark.asyncio
+async def test_a_slash_and_its_stand_in_share_a_name(google_account):
+    # Both render a∕b.txt, so the older one lists with its id, and a
+    # lookup of the name reads the folder rather than ask for one of them.
+    stand_in = await google_account.upload("a∕b.txt", b"stand-in")
+    slash = await google_account.upload("a/b.txt", b"slash")
+    await google_account.patch(slash, modifiedTime=EARLY)
+    await google_account.patch(stand_in, modifiedTime=LATE)
+    client = google_account.drive_client()
+    rows = _rows(await readdir(client, ROOT))
+    assert rows["a∕b.txt"].extra["file_id"] == stand_in
+    assert rows[f"a∕b__{slash}.txt"].extra["file_id"] == slash
+    items, whole = await items_naming(client.drive, "root", None, {"a∕b.txt"})
+    assert {item["id"] for item in items} == {stand_in, slash}
+    assert whole
 
 
 @pytest.mark.asyncio

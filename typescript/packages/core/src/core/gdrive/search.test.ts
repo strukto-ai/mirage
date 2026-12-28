@@ -66,6 +66,14 @@ describe('gdrive filesContaining', () => {
     expect(await searched()).toEqual([['root', sub]])
   })
 
+  // Twin of test_a_hit_is_at_the_path_its_listing_names.
+  it('answers a hit at the path its listing names', async () => {
+    const sub = await account.folder('Q3/Q4')
+    await account.upload('1/2.txt', 'wombat', sub)
+    const out = await ask(scope())
+    expect(out?.map((p) => p.virtual)).toEqual(['/gd/Q3∕Q4/1∕2.txt'])
+  })
+
   it.each([
     ['45', 0],
     ['$1,250', 0],

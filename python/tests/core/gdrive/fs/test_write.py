@@ -48,6 +48,19 @@ async def test_write_creates_in_existing_parent(google_account):
 
 
 @pytest.mark.asyncio
+async def test_a_write_keeps_the_slash_in_a_drive_name(google_account):
+    held = await google_account.upload("a/b.txt", b"old")
+    client = google_account.drive_client()
+    await call(write, readdir, client, spec("/a∕b.txt"), b"new")
+    made = await call(write, readdir, client, spec("/c∕d.txt"), b"made")
+    assert (await google_account.item(held))["name"] == "a/b.txt"
+    assert await google_account.content(held) == b"new"
+    assert made.name == "c∕d.txt"
+    item = await google_account.item(made.extra["file_id"])
+    assert item["name"] == "c/d.txt"
+
+
+@pytest.mark.asyncio
 async def test_write_overwrites_same_id(google_account):
     file_id = await google_account.upload("f.txt", b"old")
     await call(

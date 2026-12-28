@@ -142,7 +142,11 @@ export const rename = eaccesOnDenied(async function (
   const shared = entry.extra.shared_name
   const held =
     typeof shared === 'string' ? shared : src.vfsPath.slice(src.vfsPath.lastIndexOf('/') + 1)
-  const back = { name: driveTargetName(held, mime), ...stamp }
+  const driveName = entry.extra.drive_name
+  const back = {
+    name: typeof driveName === 'string' ? driveName : driveTargetName(held, mime),
+    ...stamp,
+  }
   if (dstEntry === null) {
     const made = await move(drive, fileId, body, dstParentId, srcParentId)
     const landed: unknown = made

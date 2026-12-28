@@ -305,3 +305,115 @@ async def test_a_child_beside_a_twin_follows_its_folder_renamed_in_one_read(
         (FileChangeKind.DELETE, f"/drive/twin/g__{first_g}.txt"),
         (FileChangeKind.UNKNOWN, "/drive/twin"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_slash_in_a_name_is_placed_as_the_listing_names_it(
+    google_account,
+):
+    folder = await google_account.folder("Q3/Q4")
+    made = await google_account.upload("1/2.txt", b"x", folder)
+    drive = await google_account.shared_drive("Ops/EU")
+    in_drive = await google_account.upload("d.txt", b"d", drive)
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(made, modifiedTime=EDITED)
+    await google_account.patch(in_drive, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    # The child is listed before the rename of the folder it is in.
+    await google_account.patch(made, modifiedTime=EDITED_AGAIN)
+    await google_account.patch(folder, name="Q4/Q1", modifiedTime=EDITED_AGAIN)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(made, trashed=True)
+    third = await hook.pull(ROOT, second.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, "/drive/Q3∕Q4/1∕2.txt"),
+        (FileChangeKind.UPDATE, "/drive/Ops∕EU/d.txt"),
+    ]
+    assert _kinds(second) == [
+        (FileChangeKind.DELETE, "/drive/Q3∕Q4/1∕2.txt"),
+        (FileChangeKind.CREATE, "/drive/Q4∕Q1/1∕2.txt"),
+        (FileChangeKind.DELETE, "/drive/Q3∕Q4"),
+        (FileChangeKind.CREATE, "/drive/Q4∕Q1"),
+    ]
+    assert _kinds(third) == [(FileChangeKind.DELETE, "/drive/Q4∕Q1/1∕2.txt")]
+
+
+@pytest.mark.asyncio
+async def test_a_trashed_name_with_a_slash_leaves_the_path_it_listed_at(
+    google_account,
+):
+    folder = await google_account.folder("Q3/Q4")
+    made = await google_account.upload("1/2.txt", b"x", folder)
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(folder, trashed=True)
+    await google_account.patch(made, trashed=True)
+    delta = await hook.pull(ROOT, baseline.checkpoint)
+    assert _kinds(delta) == [
+        (FileChangeKind.DELETE, "/drive/Q3∕Q4"),
+        (FileChangeKind.DELETE, "/drive/Q3∕Q4/1∕2.txt"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_change_to_an_older_file_of_a_slash_name_is_at_its_id(
+    google_account,
+):
+    old = await google_account.upload("a/b.txt", b"old")
+    await google_account.upload("a/b.txt", b"new")
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    delta = await hook.pull(ROOT, baseline.checkpoint)
+    assert _kinds(delta) == [
+        (FileChangeKind.UPDATE, f"/drive/a∕b__{old}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_no_read_named_carries_its_children_to_its_name(
+    google_account,
+):
+    # Only the child was ever listed, so its folder is known by its lookup.
+    old = await google_account.folder("Q3∕Q4")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    new = await google_account.folder("Q3/Q4")
+    inside = await google_account.upload("f.txt", b"f", old)
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(inside, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(new, trashed=True)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(inside, trashed=True)
+    third = await hook.pull(ROOT, second.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, f"/drive/Q3∕Q4__{old}/f.txt")
+    ]
+    assert _kinds(third) == [(FileChangeKind.DELETE, "/drive/Q3∕Q4/f.txt")]
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_like_an_alias_reports_its_folder_unknown(
+    google_account,
+):
+    # It takes the alias of a file the feed does not name, then frees it.
+    old = await google_account.upload("a/b.txt", b"old")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.upload("a∕b.txt", b"new")
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    taker = await google_account.upload(f"a∕b__{old}.txt", b"taker")
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(taker, trashed=True)
+    second = await hook.pull(ROOT, first.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.CREATE, f"/drive/a∕b__{old}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]
+    assert _kinds(second) == [
+        (FileChangeKind.DELETE, f"/drive/a∕b__{old}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]

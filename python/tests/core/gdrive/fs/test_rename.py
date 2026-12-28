@@ -389,3 +389,65 @@ async def test_rename_of_an_older_twin_onto_its_name_keeps_its_time(
     assert rows == {"a.txt": older}
     moved = await google_account.item(older)
     assert moved["modifiedTime"] == "2020-01-01T00:00:00.000Z"
+
+
+@pytest.mark.asyncio
+async def test_a_move_keeps_the_slash_in_a_drive_name(google_account):
+    folder = await google_account.folder("out")
+    file_id = await google_account.upload("Lease 7/1.txt", b"x")
+    await call(
+        rename,
+        readdir,
+        google_account.drive_client(),
+        spec("/Lease 7∕1.txt"),
+        dst=spec("/out/Lease 7∕1.txt"),
+    )
+    item = await google_account.item(file_id)
+    assert item["name"] == "Lease 7/1.txt"
+    assert item["parents"] == [folder]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("twin", [False, True])
+@pytest.mark.parametrize("name", ["a/b.txt", "a∕b.txt"])
+async def test_a_move_undone_gives_the_drive_name_back(
+    google_account, name, twin
+):
+    src_id = await google_account.upload(name, b"new")
+    path = "/a∕b.txt"
+    if twin:
+        newer = await google_account.upload("a/b.txt", b"newer")
+        await google_account.patch(src_id, modifiedTime=EARLY)
+        await google_account.patch(newer, modifiedTime=LATE)
+        path = f"/a∕b__{src_id}.txt"
+    await google_account.upload("dst.txt", b"old")
+    await google_account.refuse("DELETE", FILE, 403, DENIED, REASON)
+    with pytest.raises(PermissionError):
+        await call(
+            rename,
+            readdir,
+            google_account.drive_client(),
+            spec(path),
+            dst=spec("/dst.txt"),
+        )
+    assert (await google_account.item(src_id))["name"] == name
+
+
+@pytest.mark.asyncio
+async def test_a_move_onto_a_stand_in_keeps_the_path_from_a_slash(
+    google_account,
+):
+    # The replaced file is named with the stand-in and an older one with a
+    # slash: both hold a∕b.txt, so the moved file lands newer than the
+    # older one, which would otherwise take the path.
+    older = await google_account.upload("a/b.txt", b"2020")
+    newest = await google_account.upload("a∕b.txt", b"2030")
+    await google_account.patch(older, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.patch(newest, modifiedTime="2030-01-01T00:00:00.000Z")
+    src_id = await google_account.upload("src.txt", b"2010")
+    await google_account.patch(src_id, modifiedTime="2010-01-01T00:00:00.000Z")
+    client = google_account.drive_client()
+    await call(rename, readdir, client, spec("/src.txt"), dst=spec("/a∕b.txt"))
+    found = await entry_at(readdir, client, spec("/a∕b.txt"))
+    assert found is not None
+    assert found.extra["file_id"] == src_id

@@ -56,6 +56,17 @@ async def test_hits_are_the_walked_files_drive_names(google_account):
 
 
 @pytest.mark.asyncio
+async def test_a_hit_is_at_the_path_its_listing_names(google_account):
+    sub = await google_account.folder("Q3/Q4")
+    await google_account.upload("1/2.txt", b"wombat", sub)
+    out = await files_containing(
+        google_account.drive_client(), "wombat", scope(), None
+    )
+    assert out is not None
+    assert [p.virtual for p in out] == ["/gd/Q3∕Q4/1∕2.txt"]
+
+
+@pytest.mark.asyncio
 async def test_a_subfolder_scope_searches_from_its_folder(google_account):
     sub = await google_account.folder("sub")
     await google_account.upload("a.txt", b"wombat")

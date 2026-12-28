@@ -52,6 +52,15 @@ describe('gdrive mkdir', () => {
     expect((await account.find('d'))?.mimeType).toBe(FOLDER_MIME)
   })
 
+  // Twin of test_mkdir_stores_the_slash_a_stand_in_stands_for.
+  it('stores the slash a stand-in stands for', async () => {
+    const client = account.driveClient()
+    const path = spec('/Q3∕Q4')
+    const made = await mkdir(client, path, false, await handedAt(readdir, client, path))
+    expect(made?.name).toBe('Q3∕Q4')
+    expect((await account.item(String(made?.extra.file_id))).name).toBe('Q3/Q4')
+  })
+
   it('missing parent raises ENOENT', async () => {
     const client = account.driveClient()
     await expect(
