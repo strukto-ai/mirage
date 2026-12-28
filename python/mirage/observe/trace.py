@@ -12,14 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Iterator, Mapping
+import functools
+import logging
+import os
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from time import monotonic
+from typing import Literal
 
-from opentelemetry import context, trace
+from opentelemetry import context, metrics, trace
 
 from mirage.observe.constants import TRACER_NAME
 
+logger = logging.getLogger(__name__)
 _private_scope = ContextVar("mirage_private_operation", default=False)
 
 
@@ -66,3 +72,70 @@ def operation_span(
             _private_scope.reset(guard)
         context.detach(token)
         span.end()
+
+
+@functools.cache
+def _instruments() -> tuple[metrics.Counter, metrics.Histogram]:
+    """Create the instruments on first use, through the API's meter provider."""
+    meter = metrics.get_meter(TRACER_NAME)
+    return (
+        meter.create_counter("mirage.operation.count", unit="{operation}"),
+        meter.create_histogram("mirage.operation.duration", unit="s"),
+    )
+
+
+@contextmanager
+def tool_span(
+    name: Literal["tool.call", "code.execute"],
+    attributes: Mapping[str, str | int | bool],
+) -> Iterator[tuple[trace.Span, Callable[[], None]]]:
+    """Trace a call and optionally measure it even without a recording span.
+
+    Args:
+        name (str): the fixed operation name.
+        attributes (Mapping[str, str | int | bool]): trace metadata only.
+
+    Yields:
+        The span and a callback for errors returned as normal results.
+    """
+    with operation_span(name, attributes) as span:
+        if (
+            os.getenv("MIRAGE_TOOL_METRICS", "").strip().lower()
+            not in ("1", "true")
+            or name not in ("tool.call", "code.execute")
+            or (
+                attributes.get("mirage.tool.kind") == "builtin"
+                and attributes.get("mirage.tool.name")
+                in ("code_wait", "tool_search", "tools_list", "tools_search")
+            )
+        ):
+            yield span, functools.partial(fail_operation, span)
+            return
+
+        started = monotonic()
+        failed = False
+
+        def fail() -> None:
+            nonlocal failed
+            failed = True
+            fail_operation(span)
+
+        try:
+            yield span, fail
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            # A nested call has its own result. Never attach span attributes,
+            # tool names or exception text to a metric.
+            labels = {
+                "operation": name,
+                "outcome": "error" if failed else "success",
+            }
+            elapsed = monotonic() - started
+            try:
+                count, duration = _instruments()
+                count.add(1, labels)
+                duration.record(elapsed, labels)
+            except Exception:
+                logger.debug("Could not record tool metrics")

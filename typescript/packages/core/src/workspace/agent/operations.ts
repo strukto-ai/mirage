@@ -22,7 +22,7 @@ import {
   toolOutput,
 } from '../tools/functions.ts'
 import { materialize } from '../../io/types.ts'
-import { failOperation, operationSpan, privateScope } from '../../observe/trace.ts'
+import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -277,13 +277,13 @@ function operationResult<T extends ToolResult | WorkspaceMediaRead>(
   run: () => Promise<T>,
   args?: Readonly<Record<string, unknown>>,
 ): Promise<T> {
-  return operationSpan(
+  return toolSpan(
     name,
     attributes,
-    async (span) => {
+    async (span, fail) => {
       if (args !== undefined) toolInput(span, args)
       const result = await run()
-      if ('isError' in result && result.isError) failOperation(span)
+      if ('isError' in result && result.isError) fail()
       if ('content' in result && result.content.length === 1 && result.content[0]) {
         toolOutput(span, result.content[0].text)
       }

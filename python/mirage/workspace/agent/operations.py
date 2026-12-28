@@ -33,7 +33,7 @@ from typing import (
 from mirage.context import strongest_under_session
 from mirage.errors.types import StaleWriteError
 from mirage.io.types import IOResult, materialize
-from mirage.observe.trace import fail_operation, operation_span
+from mirage.observe.trace import operation_span, tool_span
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
 from mirage.runtime.types import CodeControl, CodeMode, CodeRuntime
@@ -357,12 +357,12 @@ async def operation_result(
         run (Callable): the session's tool invocation.
         arguments (Mapping[str, Any] | None): original named input, when available.
     """
-    with operation_span(name, attributes) as span:
+    with tool_span(name, attributes) as (span, fail):
         if arguments is not None:
             tool_input(span, arguments)
         result = await run()
         if result.is_error:
-            fail_operation(span)
+            fail()
         tool_output(span, result.text)
         return result
 
