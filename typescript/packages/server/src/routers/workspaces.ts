@@ -1014,7 +1014,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
         async (state) => {
           // A snapshot is the caller's file, so what it brings back is
           // judged as a config of theirs before any of it builds.
-          const view = restoredConfig(state, override, deps.registry.ceilings)
+          const view = await restoredConfig(state, override, deps.registry.ceilings, deps.host)
           await admit(deps, req.account, view)
           return restore(deps, state, override)
         },

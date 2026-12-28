@@ -14,13 +14,18 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { expect, it } from 'vitest'
+import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
+import { CLI } from '@struktoai/mirage-core/commands/cli/types'
+import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { profileFromDict } from '@struktoai/mirage-core/policy/profile'
 import type { JsonObject } from '@struktoai/mirage-core/types'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountKey, StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { Workspace, type WorkspaceOptions } from '@struktoai/mirage-node'
+import { CONFIG_SCHEMAS, buildVfs } from '@struktoai/mirage-node/vfs/registry'
 import type { OverrideShape } from './clone.ts'
 import { restoredConfig } from './restored.ts'
 
@@ -78,9 +83,14 @@ const PROFILES = {
   },
 }
 
-async function saved(options: WorkspaceOptions = {}): Promise<WorkspaceStateDict> {
-  const ws = new Workspace({ '/data': new RAMVFS() }, options)
+async function saved(
+  options: WorkspaceOptions = {},
+  vfs: VFS = new RAMVFS(),
+  install: (ws: Workspace) => unknown = () => undefined,
+): Promise<WorkspaceStateDict> {
+  const ws = new Workspace({ '/data': vfs }, options)
   try {
+    install(ws)
     for (const name of Object.keys(options.profiles ?? {})) {
       ws.createSession(name, { profile: name })
       ws.createSession(`${name}-read`, { profile: name, mounts: { '/data': 'read' } })
@@ -91,12 +101,13 @@ async function saved(options: WorkspaceOptions = {}): Promise<WorkspaceStateDict
   }
 }
 
-function view(
+async function view(
   state: WorkspaceStateDict,
   override?: OverrideShape,
   ceilings = {},
-): Record<string, JsonObject> {
-  return restoredConfig(state, override, ceilings) as Record<string, JsonObject>
+): Promise<Record<string, JsonObject>> {
+  const host = { vfsSchemas: CONFIG_SCHEMAS }
+  return (await restoredConfig(state, override, ceilings, host)) as Record<string, JsonObject>
 }
 
 function record(state: WorkspaceStateDict, id: string): JsonObject {
@@ -106,25 +117,26 @@ function record(state: WorkspaceStateDict, id: string): JsonObject {
 }
 
 /** Whether a load shows the same config whatever `key` holds, in the mapping at `path`. */
-function unseen(
+async function unseen(
   state: WorkspaceStateDict,
   path: readonly (string | number)[],
   key: string,
   override?: OverrideShape,
-): boolean {
-  const shown = view(state, override)
-  return [2 ** 60, null, false].every((other) => {
+): Promise<boolean> {
+  const shown = await view(state, override)
+  for (const other of [2 ** 60, null, false]) {
     const changed = structuredClone(state)
     let held = changed as unknown as JsonObject
     for (const step of path) held = held[step] as JsonObject
     held[key] = other
     try {
-      return isDeepStrictEqual(view(changed, override), shown)
+      if (!isDeepStrictEqual(await view(changed, override), shown)) return false
     } catch {
       // It reads the key, and takes no such value there.
       return false
     }
-  })
+  }
+  return true
 }
 
 it.each<
@@ -159,24 +171,25 @@ it.each<
   const state = await saved({ cache: { limit: '1MB' } })
   state.tools = [{ name: 'git', spec: 'git', config: null }]
   expect(state.mounts[0]?.prefix).toBe('/data/')
-  const found = keys.filter((key) => unseen(state, path, key, override))
+  const found: string[] = []
+  for (const key of keys) if (await unseen(state, path, key, override)) found.push(key)
   expect(found.sort()).toEqual([...kept].sort())
 })
 
 it('a setting an older snapshot never saved is not shown', async () => {
   const state = await saved({ codeModeLimits: { maxCalls: 8 } })
-  expect(view(state).code_mode_limits).toMatchObject({ max_calls: 8 })
+  expect((await view(state)).code_mode_limits).toMatchObject({ max_calls: 8 })
   delete state.code_mode_limits
-  expect(view(state)).not.toHaveProperty('code_mode_limits')
+  expect(await view(state)).not.toHaveProperty('code_mode_limits')
 })
 
 it("a cap shows where it is not the server's default", async () => {
   const ceilings = { maxMemory: 1 << 20, maxEnv: 1 << 10 }
   const state = await saved({ ceilings })
-  expect(Object.keys(view(state, undefined, ceilings))).toEqual(['mounts'])
-  expect(view(state)).toMatchObject({ max_memory: 1 << 20, max_env: 1 << 10 })
+  expect(Object.keys(await view(state, undefined, ceilings))).toEqual(['mounts'])
+  expect(await view(state)).toMatchObject({ max_memory: 1 << 20, max_env: 1 << 10 })
   state.max_memory = null
-  expect(view(state, undefined, ceilings).max_memory).toBeNull()
+  expect((await view(state, undefined, ceilings)).max_memory).toBeNull()
 })
 
 it('an override hides nothing a mount keeps', async () => {
@@ -200,12 +213,47 @@ it('an override hides nothing a mount keeps', async () => {
   const over = (mount: NonNullable<OverrideShape['mounts']>[string]): OverrideShape => ({
     mounts: { '/data': mount },
   })
-  expect(view(state, over(block)).mounts?.['/data']).toEqual({ ...kept, command_limits: limits })
+  expect((await view(state, over(block))).mounts?.['/data']).toEqual({
+    ...kept,
+    command_limits: limits,
+  })
   const asked = { ls: { max_lines: 2 } }
-  expect(view(state, over({ ...block, command_limits: asked })).mounts?.['/data']).toEqual({
+  expect((await view(state, over({ ...block, command_limits: asked }))).mounts?.['/data']).toEqual({
     ...kept,
     command_limits: asked,
   })
+})
+
+it.each<[string, JsonObject]>([
+  ['s3', { bucket: 'b', endpoint_url: 'http://h:1', path_style: true, aws_profile: 'p' }],
+  ['minio', { bucket: 'b', endpoint_url: 'http://h:1', path_style: false, region: 'r' }],
+  ['box', { developer_token: '<REDACTED>', root_folder_id: '7' }],
+  ['mcp', { url: 'https://h/mcp', oauth: { client_id: 'c', client_secret: '<REDACTED>' } }],
+])("a mount's settings show under the names a config writes: %s", async (name, config) => {
+  const state = await saved({}, await buildVfs(name, config))
+  expect((await view(state)).mounts?.['/data']).toMatchObject({ vfs: name, config })
+})
+
+it("a tool's settings show under the names a config writes", async () => {
+  const app = { app_id: '1', private_key: 'k', installation_id: 2 }
+  const state = await saved({}, new RAMVFS(), (ws) =>
+    ws.registerCli('gh', cliSpecFor('gh'), { app }),
+  )
+  expect((await view(state)).tools?.gh).toMatchObject({
+    config: { app: { ...app, private_key: '<REDACTED>' } },
+  })
+})
+
+it('a backend this server does not ship keeps its own names', async () => {
+  const state = await saved()
+  const config = { teamId: 'T', team_name: 'n' }
+  Object.assign(state.mounts[0] ?? {}, { vfs_ref: 'pkg:Wiki', vfs_state: { type: 'x', config } })
+  expect((await view(state)).mounts?.['/data']).toMatchObject({ vfs: 'pkg:Wiki', config })
+  Object.assign(state.mounts[0] ?? {}, {
+    vfs_ref: 'redis',
+    vfs_state: { config: { keyPrefix: 'k' } },
+  })
+  expect((await view(state)).mounts?.['/data']).toMatchObject({ config: { key_prefix: 'k' } })
 })
 
 it.each<[JsonObject, JsonObject | undefined]>([
@@ -226,7 +274,7 @@ it.each<[JsonObject, JsonObject | undefined]>([
 ])("a tool's interfaces show where a config must name them: %j", async (fields, interfaces) => {
   const state = await saved()
   Object.assign(state, { tools: [{ name: 'x', spec: 'x', config: null, ...fields }] })
-  expect((view(state).tools?.x as JsonObject).interfaces).toEqual(interfaces)
+  expect(((await view(state)).tools?.x as JsonObject).interfaces).toEqual(interfaces)
 })
 
 it('a GraphQL tool shows its own schema', async () => {
@@ -240,10 +288,22 @@ it('a GraphQL tool shows its own schema', async () => {
       schema_sdl: 'type Query { a: Int }',
     },
   ]
-  expect((view(state).tools?.x as JsonObject).config).toEqual({
+  expect(((await view(state)).tools?.x as JsonObject).config).toEqual({
     base_url: 'https://h/q',
     schema_sdl: 'type Query { a: Int }',
   })
+})
+
+it.each<[string, Partial<ConstructorParameters<typeof CLI>[0]>]>([
+  ['script', { script: { source: 'print(1)', language: 'python', module: false } }],
+  ['program', { program: '/opt/git', machine: 'lab' }],
+])('a tool with its own source is no built-in of its name: %s', async (_kind, source) => {
+  const tool = new CLI({ spec: new CommandSpec({ name: 'git' }), ...source })
+  const rules = profileFromDict({ commands: { git: { operands: { push: 'deny' } } } })
+  const state = await saved({ profiles: { p: rules } }, new RAMVFS(), (ws) =>
+    ws.registerCli('git', tool),
+  )
+  expect(Object.keys((await view(state)).profiles ?? {})).toEqual(['p'])
 })
 
 it("a session shows when its rules are not its profile's", async () => {
@@ -251,15 +311,15 @@ it("a session shows when its rules are not its profile's", async () => {
     Object.entries(PROFILES).map(([name, doc]) => [name, profileFromDict(doc)]),
   )
   const state = await saved({ profiles })
-  expect(Object.keys(view(state).profiles ?? {})).toEqual(Object.keys(PROFILES))
+  expect(Object.keys((await view(state)).profiles ?? {})).toEqual(Object.keys(PROFILES))
   for (const key of RULES) {
     const changed = structuredClone(state)
     expect(Reflect.deleteProperty(record(changed, 'rules'), key)).toBe(true)
-    expect(Object.keys(view(changed).profiles ?? {}), key).toContain('session:rules')
+    expect(Object.keys((await view(changed)).profiles ?? {}), key).toContain('session:rules')
   }
   // Shown in the shape a profile has.
   record(state, 'rules').profile = 'open'
-  const shown = view(state).profiles?.['session:rules'] as JsonObject
+  const shown = (await view(state)).profiles?.['session:rules'] as JsonObject
   expect(profileFromDict(shown)).toEqual(
     profileFromDict({
       ...PROFILES.rules,
@@ -274,7 +334,7 @@ it('a session outside the default profile shows', async () => {
     Object.entries(PROFILES).map(([name, doc]) => [name, profileFromDict(doc)]),
   )
   const state = await saved({ profiles, profile: 'rules' })
-  expect(Object.keys(view(state).profiles ?? {})).not.toContain('session:open')
+  expect(Object.keys((await view(state)).profiles ?? {})).not.toContain('session:open')
   Object.assign(record(state, 'open'), { profile: null, managed: {} })
-  expect(view(state).profiles?.['session:open']).toEqual({})
+  expect((await view(state)).profiles?.['session:open']).toEqual({})
 })

@@ -209,6 +209,11 @@ describe('load admission', () => {
       mounts: {
         '/data': { vfs: 'ram', mode: 'read', read: 'bounded', ttl: 30 },
         '/disk': { vfs: 'disk', mode: 'write', config: { root: dir } },
+        '/s3': {
+          vfs: 's3',
+          mode: 'read',
+          config: { bucket: 'b', endpoint_url: 'http://127.0.0.1:1', path_style: true },
+        },
       },
       env: { PLAIN: 'x', HELD: POINTER },
       profiles: { p: { env: { OWN: POINTER }, policy: { pre_command: [program] } } },
@@ -235,6 +240,7 @@ describe('load admission', () => {
       expect(view.mounts).toMatchObject({
         '/data': { vfs: 'ram', mode: 'read', read: 'bounded', ttl: 30 },
         '/disk': { vfs: 'disk', mode: 'write' },
+        '/s3': config.mounts['/s3'],
       })
       expect(JSON.stringify(view.mounts)).not.toContain(dir)
       expect(view.env).toEqual(config.env)

@@ -19,6 +19,9 @@ import pytest
 
 from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
+from mirage.commands.cli.specs import BUILTIN_CLI_SPECS
+from mirage.commands.cli.types import CLI, ScriptSource
+from mirage.commands.spec.types import CommandSpec
 from mirage.execution.process.config import ProcessPermissions
 from mirage.policy.profile import command_tree, profile_from_dict
 from mirage.server.restored import RULES, restored_config
@@ -69,9 +72,11 @@ PROFILES: dict[str, Any] = {
 }
 
 
-async def _saved(**options: Any) -> dict[str, Any]:
+async def _saved(*tools: CLI, **options: Any) -> dict[str, Any]:
     ws = Workspace({"/data": RAMVFS()}, **options)
     try:
+        for tool in tools:
+            ws.register_cli(tool.spec.name, tool)
         for name in options.get("profiles", {}):
             ws.create_session(name, profile=name)
             ws.create_session(
@@ -254,6 +259,30 @@ async def test_a_graphql_tool_shows_its_own_schema():
         "base_url": "https://h/q",
         "schema_sdl": "type Query { a: Int }",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"script": ScriptSource("print(1)", language="python")},
+        {"program": "/opt/git", "machine": "lab"},
+    ],
+    ids=["script", "program"],
+)
+async def test_a_tool_with_its_own_source_is_no_built_in_of_its_name(source):
+    tool = CLI(spec=CommandSpec(name="git"), **source)
+    rules = {"commands": {"git": {"operands": {"push": "deny"}}}}
+    state = await _saved(tool, profiles={"p": rules})
+    assert set(_view(state)["profiles"]) == {"p"}
+
+
+@pytest.mark.asyncio
+async def test_a_tool_whose_package_is_missing_is_shown(monkeypatch):
+    monkeypatch.setitem(BUILTIN_CLI_SPECS, "himalaya", "not_installed:CLI")
+    state = await _saved()
+    state[StateKey.TOOLS] = [{"name": "m", "spec": "himalaya", "config": None}]
+    assert _view(state)["tools"] == {"m": {"source": {"cli": "himalaya"}}}
 
 
 @pytest.mark.asyncio
