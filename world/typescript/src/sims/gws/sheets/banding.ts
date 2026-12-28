@@ -12,16 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../../engine/index.ts'
+import type { Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 import { asNum, asObj, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { BANDED_RANGE, canonical, ordered } from './fields.ts'
-import { tabGrid } from './grid.ts'
-import type { Grid } from './grid.ts'
 import { boundsOf, covers, invalid, overlaps, rangeOn, rectOf, storedRange } from './request.ts'
 import type { At } from './request.ts'
+import { themed } from './theme.ts'
 
 const OVERLAP =
   'You cannot add alternating background colors to a range that already has ' +
@@ -38,8 +37,8 @@ export function bandFloor(sheet: Spreadsheet): number {
   return top
 }
 
-export function renderBanded(banded: JsonObj, sheetId: number): JsonObj {
-  return { ...banded, range: rangeOn(banded.range, sheetId) }
+export function renderBanded(banded: JsonObj, tab: SheetTab): JsonObj {
+  return { ...banded, range: rangeOn(banded.range, tab) }
 }
 
 // Both band colors are required before anything else is judged, the
@@ -55,19 +54,23 @@ export function addBanding(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
     const props = banded[key]
     if (!isObj(props)) continue
     for (const band of ['firstBandColor', 'secondBandColor']) {
-      if (props[band] === undefined) return invalid(at, `${band} must be specified.`)
+      if (styleOf(props, band) === undefined) return invalid(at, `${band} must be specified.`)
     }
+    const colors = ['headerColor', 'firstBandColor', 'secondBandColor', 'footerColor']
+    banded[key] = colors.reduce(themed, props)
   }
-  const grid = tabGrid(rect.tab)
-  if (rect.tab.bandedRanges.some((b) => overlaps(boundsOf(asObj(b.range), grid), rect))) {
+  if (rect.tab.bandedRanges.some((b) => overlaps(boundsOf(asObj(b.range), rect.tab), rect))) {
     return invalid(at, OVERLAP)
   }
+  const asked = asNum(banded.bandedRangeId) || bandFloor(sheet) + 1
+  if (sheet.tabs.some((tab) => tab.bandedRanges.some((b) => b.bandedRangeId === asked)))
+    return invalid(at, `Unable to add banded range with conflicting id: ${String(asked)}`)
   const stored = ordered(
-    { ...banded, bandedRangeId: bandFloor(sheet) + 1, range: storedRange(asObj(banded.range)) },
+    { ...banded, bandedRangeId: asked, range: storedRange(asObj(banded.range)) },
     BANDED_RANGE,
   )
   rect.tab.bandedRanges.push(stored)
-  return { addBanding: { bandedRange: renderBanded(stored, rect.tab.sheetId) } }
+  return { addBanding: { bandedRange: renderBanded(stored, rect.tab) } }
 }
 
 // The color banding paints a cell: the header color on the range's first
@@ -78,38 +81,40 @@ export function addBanding(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
 // first band over a column's first band over a row's second band over a
 // column's second. Header and footer, not probed against column bands, are
 // taken to outrank both.
-export function bandColor(
-  tab: SheetTab,
-  grid: Grid,
-  row: number,
-  col: number,
-): JsonObj | undefined {
+export function bandStyle(tab: SheetTab, row: number, col: number): JsonObj | undefined {
   for (const banded of tab.bandedRanges) {
-    const b = boundsOf(asObj(banded.range), grid)
+    const b = boundsOf(asObj(banded.range), tab)
     if (!covers(b, row, col)) continue
     const bands = [
       band(asObj(banded.rowProperties), row - b.top, b.bottom - b.top),
       band(asObj(banded.columnProperties), col - b.left, b.right - b.left),
     ].filter((x) => x !== undefined)
     bands.sort((x, y) => x.rank - y.rank)
-    return bands[0]?.color
+    return bands[0]?.style
   }
   return undefined
 }
 
 interface Band {
   rank: number
-  color: JsonObj
+  style: JsonObj
+}
+
+// The ColorStyle a band is given, or the older plain color as one.
+function styleOf(props: JsonObj, band: string): JsonObj | undefined {
+  const [style, color] = [props[`${band}Style`], props[band]]
+  return isObj(style) ? style : isObj(color) ? { rgbColor: color } : undefined
 }
 
 function band(props: JsonObj, index: number, length: number): Band | undefined {
-  const header = isObj(props.headerColor)
-  if (header && index === 0) return ranked(0, props.headerColor)
-  if (isObj(props.footerColor) && index === length - 1) return ranked(0, props.footerColor)
-  const step = header ? index - 1 : index
-  return step % 2 === 0 ? ranked(1, props.firstBandColor) : ranked(2, props.secondBandColor)
-}
-
-function ranked(rank: number, color: JsonValue | undefined): Band | undefined {
-  return isObj(color) ? { rank, color } : undefined
+  const ranked = (rank: number, name: string): Band | undefined => {
+    const style = styleOf(props, name)
+    return style === undefined ? undefined : { rank, style }
+  }
+  const header = ranked(0, 'headerColor')
+  if (header !== undefined && index === 0) return header
+  const footer = ranked(0, 'footerColor')
+  if (footer !== undefined && index === length - 1) return footer
+  const step = header === undefined ? index : index - 1
+  return step % 2 === 0 ? ranked(1, 'firstBandColor') : ranked(2, 'secondBandColor')
 }

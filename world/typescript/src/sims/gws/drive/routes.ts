@@ -517,6 +517,7 @@ function copyFile(ctx: GwsCtx): Reply {
       title: copy.name,
       nextSheetId: srcSheet.nextSheetId,
       tabs: structuredClone(srcSheet.tabs),
+      properties: structuredClone(srcSheet.properties),
     })
   }
   const srcPres = ctx.db.presentations.get(src.id)

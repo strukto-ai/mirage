@@ -69,18 +69,23 @@ function byIndex(text: string): Record<string, JsonObj> {
 
 // A tab's cell rows split back into the value map and the map of everything
 // else a cell holds.
+// A world may seed a cell past the grid it declares, which then holds it.
 function tabCells(
-  rows: readonly { row: number; col: number; text: string | null; props: string }[],
-): Pick<SheetTab, 'cells' | 'props'> {
+  held: readonly { row: number; col: number; text: string | null; props: string }[],
+  grid: { rows: number; cols: number },
+): Pick<SheetTab, 'cells' | 'props' | 'rows' | 'cols'> {
   const cells = new Map<string, string>()
   const props = new Map<string, JsonObj>()
-  for (const r of rows) {
+  let { rows, cols } = grid
+  for (const r of held) {
     const key = `${String(r.row)},${String(r.col)}`
+    rows = Math.max(rows, r.row + 1)
+    cols = Math.max(cols, r.col + 1)
     if (r.text !== null) cells.set(key, r.text)
     const rest = obj(r.props)
     if (Object.keys(rest).length > 0) props.set(key, rest)
   }
-  return { cells, props }
+  return { cells, props, rows, cols }
 }
 
 // SQLite hands a BLOB back as a Uint8Array, not a Buffer, and every consumer
@@ -282,17 +287,17 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     st.sheets.set(row.id, {
       title: row.title,
       nextSheetId: row.nextSheetId,
+      properties: obj(row.properties),
       tabs: (tabsOf.get(row.id) ?? []).map((t): SheetTab => ({
         sheetId: t.sheetId,
         title: t.title,
-        rows: t.rows,
-        cols: t.cols,
         rowMeta: byIndex(t.rowMeta),
         columnMeta: byIndex(t.columnMeta),
         bandedRanges: objs(t.bandedRanges),
         basicFilter: t.basicFilter === null ? null : obj(t.basicFilter),
         conditionalFormats: objs(t.conditionalFormats),
-        ...tabCells(cellsOf.get(`${t.spreadsheetId} ${String(t.sheetId)}`) ?? []),
+        properties: obj(t.properties),
+        ...tabCells(cellsOf.get(`${t.spreadsheetId} ${String(t.sheetId)}`) ?? [], t),
       })),
     } satisfies Spreadsheet)
   }

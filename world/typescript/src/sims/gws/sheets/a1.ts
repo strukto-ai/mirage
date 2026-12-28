@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 
 function colLetterToIndex(letters: string): number {
@@ -21,7 +20,7 @@ function colLetterToIndex(letters: string): number {
   return n - 1
 }
 
-function colIndexToLetter(col: number): string {
+export function colIndexToLetter(col: number): string {
   let n = col + 1
   let out = ''
   while (n > 0) {
@@ -38,6 +37,10 @@ export interface A1Range {
   startCol: number
   endRow: number | null
   endCol: number | null
+  // The cells as Sheets names them when it refuses the range, '' for a whole tab.
+  cells: string
+  // One cell named alone: a write starts there, and may run past it.
+  anchor: boolean
 }
 
 export function parseCell(ref: string): { row: number | null; col: number | null } {
@@ -48,77 +51,107 @@ export function parseCell(ref: string): { row: number | null; col: number | null
   return { row, col }
 }
 
-// What an unquoted range with no `!` has to look like before it is read as
-// cells rather than as a tab name. Every A1 form the real API takes with a
-// half open side is here: `A1`, `A1:G9`, a whole column span `A:Z`, and a
-// whole row span `1:5`. gspread asks for `A:Z` to mean "every row of the
-// first sheet", which `^[A-Z]+\d` used to reject for want of a digit. A lone
-// word with no digit and no colon (`August`) is a tab name, as it is there.
-const A1_ONLY = /^(?:[A-Z]+\d+|(?:[A-Z]+\d*|\d+):(?:[A-Z]+\d*|\d+))$/i
+const CELL = /^\$?([A-Z]{1,3})?\$?([1-9]\d*)?$/i
+const R1C1 = /^R([1-9]\d*|\[\d+\])C([1-9]\d*|\[\d+\])$/i
+
+function refOf(ref: string): { row: number | null; col: number | null } | null {
+  const [, down, across] = R1C1.exec(ref) ?? []
+  // One in brackets counts from the first cell.
+  const at = (n: string): number => (n.startsWith('[') ? Number(n.slice(1, -1)) : Number(n) - 1)
+  if (down !== undefined && across !== undefined) {
+    const [row, col] = [at(down), at(across)]
+    return Number.isFinite(row) && Number.isFinite(col) ? { row, col } : null
+  }
+  const cell = CELL.test(ref) ? parseCell(ref.replaceAll('$', '')) : { row: null, col: null }
+  return cell.row === null && cell.col === null ? null : cell
+}
+
+function refLabel(row: number | null, col: number | null): string {
+  return `${col === null ? '' : colIndexToLetter(col)}${row === null ? '' : String(row + 1)}`
+}
+
+/**
+ * The cells a range's part after its tab names, null when it names none: a cell
+ * alone, or a span with either side open (`A:Z`, `1:5`, `B2:C`) and its corners
+ * in any order.
+ */
+export function cellsOf(text: string): Omit<A1Range, 'tab'> | null {
+  const ends = text.split(':')
+  const refs = ends.map(refOf)
+  const [start, end = start] = refs
+  if (refs.length > 2 || !start || !end) return null
+  if (new Set(ends.map((one) => R1C1.test(one))).size > 1) return null
+  if (refs.length === 1 && (start.row === null || start.col === null)) return null
+  const ordered = (a: number | null, b: number | null): [number | null, number | null] =>
+    a !== null && b !== null && b < a ? [b, a] : [a, b]
+  const [top, bottom] = ordered(start.row, end.row)
+  const [left, right] = ordered(start.col, end.col)
+  const [first, last] = [refLabel(top, left), refLabel(bottom, right)]
+  return {
+    startRow: top ?? 0,
+    startCol: left ?? 0,
+    endRow: bottom,
+    endCol: right,
+    cells: first === last ? first : `${first}:${last}`,
+    anchor: refs.length === 1,
+  }
+}
 
 // A quoted tab name is quoted whether or not a !cells part follows it, and
 // an apostrophe inside it is doubled: gspread sends 'Jun-Jul_2025' for a
 // whole worksheet, which lastIndexOf('!') alone cannot see.
-function splitRange(range: string): { tabName: string; cells: string } | null {
+function splitRange(range: string): { tabName: string; cells: string | null } | null {
   if (range.startsWith("'")) {
-    let at = 1
-    let name = ''
-    while (at < range.length && range[at] !== "'") {
-      name += range[at]
-      at += 1
-    }
-    while (range[at] === "'" && range[at + 1] === "'") {
-      name += "'"
-      at += 2
-      while (at < range.length && range[at] !== "'") {
-        name += range[at]
-        at += 1
-      }
-    }
-    if (at >= range.length) return null
-    const rest = range.slice(at + 1)
-    if (rest === '') return { tabName: name, cells: '' }
-    if (!rest.startsWith('!')) return null
-    return { tabName: name, cells: rest.slice(1) }
+    const [, name, cells] = /^'(.*)'(?:!([^!]*))?$/s.exec(range) ?? []
+    if (name === undefined) return null
+    return { tabName: name.replaceAll("''", "'"), cells: cells ?? null }
   }
   const bang = range.lastIndexOf('!')
   if (bang === -1) return null
   return { tabName: range.slice(0, bang), cells: range.slice(bang + 1) }
 }
 
-export function parseA1(sheet: Spreadsheet, range: string): A1Range | null {
-  let tabName = ''
-  let cells = range
-  const split = splitRange(range)
-  if (split !== null) {
-    tabName = split.tabName
-    cells = split.cells
-  } else if (
-    // A bare range names a sheet tab first ("Sheet1" is a tab, not the
-    // cell SHEET1), matching the real API's resolution order.
-    sheet.tabs.some((t) => t.title === range) ||
-    !A1_ONLY.test(range)
-  ) {
-    tabName = range
-    cells = ''
-  }
-  const tab = tabName === '' ? sheet.tabs[0] : sheet.tabs.find((t) => t.title === tabName)
-  if (tab === undefined) return null
-  if (cells === '') return { tab, startRow: 0, startCol: 0, endRow: null, endCol: null }
-  const [startRef, endRef] = cells.split(':') as [string, string | undefined]
-  const start = parseCell(startRef)
-  const end = endRef !== undefined ? parseCell(endRef) : start
-  return {
-    tab,
-    startRow: start.row ?? 0,
-    startCol: start.col ?? 0,
-    endRow: end.row,
-    endCol: end.col,
-  }
+export function wholeTab(tab: SheetTab): A1Range {
+  return { tab, startRow: 0, startCol: 0, endRow: null, endCol: null, cells: '', anchor: false }
 }
 
-// A span the way the API writes one back: a title that is no plain word is
-// quoted, and one cell is no span. The ends are the last row and column.
+export function parseA1(sheet: Spreadsheet, range: string): A1Range | null {
+  if (range === '') return null
+  const split = splitRange(range)
+  // A bare name shaped like cells is cells of the first tab, even when a tab
+  // has that title: live Sheets reads `Q1` and `Tab1` so, and `ABCD1` as a tab.
+  const bare = split === null ? cellsOf(range) : null
+  const tabName = split === null ? (bare === null ? range : '') : split.tabName
+  const named = tabName.toLowerCase()
+  const tab =
+    tabName === ''
+      ? (sheet.tabs.find((t) => t.properties.hidden !== true) ?? sheet.tabs[0])
+      : (sheet.tabs.find((t) => t.title === tabName) ??
+        sheet.tabs.find((t) => t.title.toLowerCase() === named))
+  if (tab === undefined) return null
+  const text = split?.cells ?? null
+  const cells = text === null ? bare : cellsOf(text)
+  if (cells === null) return text === null ? wholeTab(tab) : null
+  return { tab, ...cells }
+}
+
+// A title that reads as a cell, in either notation, whatever the grid holds.
+const CELL_LIKE = /^(?:[A-Z]{1,3}\d+|(?:R\d*)?(?:C(?:\d+C?)?)?)$/i
+
+/** A tab's title the way a range names it: quoted unless it is a plain word that is no cell. */
+export function titleLabel(title: string): string {
+  const plain = /^[A-Za-z][\w.]*$/.test(title) && !CELL_LIKE.test(title)
+  return plain ? title : `'${title.replaceAll("'", "''")}'`
+}
+
+/** A range the way Sheets names it when it refuses it. */
+export function askedLabel(range: A1Range): string {
+  const title = titleLabel(range.tab.title)
+  return range.cells === '' ? title : `${title}!${range.cells}`
+}
+
+// A span the way the API writes one back: one cell is no span. The ends are the
+// last row and column.
 export function spanLabel(
   tab: SheetTab,
   startRow: number,
@@ -126,20 +159,8 @@ export function spanLabel(
   endRow: number,
   endCol: number,
 ): string {
-  const plain = /^[\p{L}_][\p{L}\p{N}_]*$/u.test(tab.title)
-  const title = plain ? tab.title : `'${tab.title.replaceAll("'", "''")}'`
-  const start = `${colIndexToLetter(startCol)}${String(startRow + 1)}`
-  const end = `${colIndexToLetter(endCol)}${String(endRow + 1)}`
+  const title = titleLabel(tab.title)
+  const start = refLabel(startRow, startCol)
+  const end = refLabel(endRow, endCol)
   return start === end ? `${title}!${start}` : `${title}!${start}:${end}`
-}
-
-export function rangeLabel(
-  tab: SheetTab,
-  startRow: number,
-  startCol: number,
-  values: JsonValue[][],
-): string {
-  const rows = Math.max(1, values.length)
-  const cols = Math.max(1, ...values.map((r) => r.length))
-  return spanLabel(tab, startRow, startCol, startRow + rows - 1, startCol + cols - 1)
 }

@@ -352,6 +352,10 @@ const EXPORTS: Readonly<Record<string, readonly [string, string, string][]>> = {
   ],
 }
 
+/** Whether live Drive exports an editor's file to a type. */
+export const exportsTo = (mimeType: string, type: string): boolean =>
+  EXPORTS[mimeType]?.some(([one]) => one === type) === true
+
 function exportLink(id: string, kind: string, format: string): string {
   return kind === 'spreadsheets'
     ? `https://docs.google.com/spreadsheets/export?id=${id}&exportFormat=${format}`

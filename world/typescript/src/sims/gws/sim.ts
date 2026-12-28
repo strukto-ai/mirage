@@ -112,12 +112,15 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // Simplified, all deterministic so both language runners see byte-identical
 // responses:
 //   - ids and timestamps are counters over a fixed clock, not random
-//   - `fields` masks are ignored (full resources are returned), except on
-//     spreadsheets.get, whose response is trimmed to the mask, and on
-//     updateCells, where the mask decides whether values are touched at all
-//   - sheets formulas support literals, A1 cell/range references, + - * /,
-//     SUM/AVERAGE/MIN/MAX/COUNT; other syntax reports an explicit error.
-//     Locale-aware date/currency input and array formulas are not modeled.
+//   - `fields` masks are ignored (full resources are returned), except in
+//     Sheets, whose spreadsheets.get is trimmed to its mask and whose updates
+//     write what theirs names
+//   - sheets formulas support literals, A1 cell/range references, + - * / ^ %
+//     & and comparisons, SUM/AVERAGE/MIN/MAX/COUNT/ROUND/IF; other syntax
+//     reports an explicit error. Array formulas are not modeled.
+//   - text typed into a sheet is read as in en_US, the locale of every one
+//     here. A cell a world seeds reads only as a plain number, a boolean,
+//     a formula or text
 //   - files.list paginates on pageSize/pageToken; the token is the next
 //     item's index, so pages are stable for a fixed query
 //   - a file open to a domain, or to anyone, is found by all its searches, as
@@ -152,15 +155,13 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     history.list, threads list/get/modify/trash/untrash, messages
 //     list/get/insert/send/trash/untrash/modify/batchModify/delete and drafts
 //     list/get/create/update/delete/send
-//   - Sheets requests that need a cell format or style model (repeatCell,
-//     copyPaste, conditional formats) and spreadsheets.getByDataFilter;
-//     updateCells is served, but only for userEnteredValue, so a format-only
-//     request is a no-op
+//   - spreadsheets.getByDataFilter; the Sheets requests `UNMODELED` lists
+//     (copyPaste, mergeCells, charts, ...) are refused as unsupported
 //   - Docs requests that need document structure beyond a text body
 //     (insertTable, insertInlineImage, updateTextStyle, bullets)
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
-//   - Page has no pageType and Sheets no defaultFormat/spreadsheetTheme
+//   - Page has no pageType
 //   - Calendar events.instances; events.list with singleEvents names the same
 //   - People sync tokens, photos, batch writes and domain contacts; a search
 //     needs no warmup request

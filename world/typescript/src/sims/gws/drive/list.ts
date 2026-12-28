@@ -20,12 +20,12 @@ import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { DOC_MIME, FOLDER_MIME, SHEET_MIME } from '../wire/mime.ts'
 import { driveError, invalidArgument } from '../wire/reply.ts'
-import { DEFAULTS, driveReply, listedFile, quotaBytes } from './resource.ts'
+import { DEFAULTS, driveReply, exportsTo, listedFile, quotaBytes } from './resource.ts'
 import { FILE_LIST } from './schema.ts'
 import { pdfOf } from './pdf.ts'
 import { candidateParentIds, matchQuery, parseDriveQuery } from './query.ts'
 import type { QueryExpression } from './query.ts'
-import { tabToCsv } from '../sheets/grid.ts'
+import { tabToText } from '../sheets/grid.ts'
 
 const DEFAULT_PAGE_SIZE = 100
 const MAX_PAGE_SIZE = 1000
@@ -153,6 +153,11 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
 }
 
 const PDF = 'application/pdf'
+// What stands between the cells of a spreadsheet's first tab in each text export.
+const SHEET_TEXT: Readonly<Record<string, ',' | '\t'>> = {
+  'text/csv': ',',
+  'text/tab-separated-values': '\t',
+}
 
 export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Reply {
   if (item.mimeType === DOC_MIME && ['text/plain', 'text/markdown', PDF].includes(mimeType)) {
@@ -166,14 +171,18 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
       headers: { 'Content-Type': mimeType },
     }
   }
-  if (item.mimeType === SHEET_MIME && mimeType === 'text/csv') {
+  const separator = Object.hasOwn(SHEET_TEXT, mimeType) ? SHEET_TEXT[mimeType] : undefined
+  if (item.mimeType === SHEET_MIME && separator !== undefined) {
     const sheet = st.sheets.get(item.id)
     const tab = sheet?.tabs[0]
     return {
       status: 200,
-      body: Buffer.from(tab === undefined ? '' : tabToCsv(tab, sheet?.tabs)),
-      headers: { 'Content-Type': 'text/csv' },
+      body: Buffer.from(tab === undefined ? '' : tabToText(tab, sheet?.tabs ?? [], separator)),
+      headers: { 'Content-Type': mimeType },
     }
   }
+  if (mimeType === '') return invalidArgument('Required parameter: mimeType')
+  if (item.mimeType === SHEET_MIME && !exportsTo(SHEET_MIME, mimeType))
+    return invalidArgument('The requested conversion is not supported.')
   return invalidArgument(`Export of ${item.mimeType} to ${mimeType} is not supported.`)
 }

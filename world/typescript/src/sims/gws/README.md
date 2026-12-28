@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `318c89c350b17a23ba53527583ed99f554be1a4083aa330e2e1f86fdf8fb7d9a`. A world that holds another digest in a
+Schema sha256: `0ac216c26c853cb23d20c5985f4900d284ff178548122221ec8dba6333183681`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -237,6 +237,7 @@ Table `Spreadsheet`; key `id`.
 | `id` | string | yes |  | `driveFiles.jsonl` `id` |
 | `title` | string | yes |  |  |
 | `nextSheetId` | int64 | no | `1` |  |
+| `properties` | string | no | `"{}"` |  |
 
 A row may nest `tabs` (`sheetTabs.jsonl`).
 
@@ -256,6 +257,7 @@ Table `SheetTab`; key `spreadsheetId`, `sheetId`.
 | `bandedRanges` | string | no | `"[]"` |  |
 | `basicFilter` | string | no |  |  |
 | `conditionalFormats` | string | no | `"[]"` |  |
+| `properties` | string | no | `"{}"` |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
 A row may nest `cells` (`sheetCells.jsonl`).
@@ -735,6 +737,8 @@ dataset_info:
         dtype: string
       - name: nextSheetId
         dtype: int64
+      - name: properties
+        dtype: string
   - config_name: sheetTabs
     features:
       - name: spreadsheetId
@@ -756,6 +760,8 @@ dataset_info:
       - name: basicFilter
         dtype: string
       - name: conditionalFormats
+        dtype: string
+      - name: properties
         dtype: string
       - name: seq
         dtype: int64

@@ -453,7 +453,13 @@ export interface Rows {
     parentTabId: string | null
     seq: number
   }[]
-  spreadsheets: { tenant: string; id: string; title: string; nextSheetId: number }[]
+  spreadsheets: {
+    tenant: string
+    id: string
+    title: string
+    nextSheetId: number
+    properties: string
+  }[]
   tabs: {
     tenant: string
     spreadsheetId: string
@@ -466,6 +472,7 @@ export interface Rows {
     bandedRanges: string
     basicFilter: string | null
     conditionalFormats: string
+    properties: string
     seq: number
   }[]
   cells: {
@@ -828,7 +835,13 @@ export function buildRows(
 
   let tabSeq = 0
   for (const [id, sheet] of st.sheets) {
-    rows.spreadsheets.push({ tenant, id, title: sheet.title, nextSheetId: sheet.nextSheetId })
+    rows.spreadsheets.push({
+      tenant,
+      id,
+      title: sheet.title,
+      nextSheetId: sheet.nextSheetId,
+      properties: JSON.stringify(sheet.properties),
+    })
     for (const tab of sheet.tabs) {
       rows.tabs.push({
         tenant,
@@ -842,6 +855,7 @@ export function buildRows(
         bandedRanges: JSON.stringify(tab.bandedRanges),
         basicFilter: tab.basicFilter === null ? null : JSON.stringify(tab.basicFilter),
         conditionalFormats: JSON.stringify(tab.conditionalFormats),
+        properties: JSON.stringify(tab.properties),
         seq: (tabSeq += 1),
       })
       for (const key of new Set([...tab.cells.keys(), ...tab.props.keys()])) {

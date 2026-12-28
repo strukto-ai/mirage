@@ -90,12 +90,16 @@ export interface SheetTab {
   bandedRanges: JsonObj[]
   basicFilter: JsonObj | null
   conditionalFormats: JsonObj[]
+  // The rest of its SheetProperties, those at their default left out.
+  properties: JsonObj
 }
 
 export interface Spreadsheet {
   title: string
   tabs: SheetTab[]
   nextSheetId: number
+  // The rest of its SpreadsheetProperties, those at their default left out.
+  properties: JsonObj
 }
 
 export interface SlidePage {

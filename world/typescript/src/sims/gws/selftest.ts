@@ -34,12 +34,15 @@ import { gmailQuery } from './gmail/query.ts'
 import type { CalendarEvent } from './store/types.ts'
 import { SYSTEM_LABELS } from './store/constants.ts'
 import { GwsState } from './store/state.ts'
-import { newTab, rangeValues, wholeTab, writeValues } from './sheets/grid.ts'
+import { wholeTab } from './sheets/a1.ts'
+import { newTab, rangeValues, writeValues } from './sheets/grid.ts'
 import { gridData } from './sheets/spreadsheet.ts'
 import { sheetsBatchUpdate } from './sheets/batch.ts'
 import { CELL_DATA, CELL_FORMAT, canonical } from './sheets/fields.ts'
 import { badField, parseMask } from './sheets/mask.ts'
+import { holds } from './sheets/conditional.ts'
 import { formatNumber } from './sheets/number.ts'
+import { sheetsDirect, sheetsHttp } from './sheets/checks.ts'
 import { formatEventTime, slotMs } from './calendar/zone.ts'
 import { fixtures } from '../../paths.ts'
 import { check, eq, passed, serving, simOf } from '../../testkit.ts'
@@ -183,7 +186,7 @@ function compatibilityDirect(): void {
   const file = createDriveItem(st, "GDP2022 report and O'Brien", mime, [])
   let tab = newTab(0, 'Sheet1')
   tab.cells.set('0,0', 'a long headline for sizing')
-  st.sheets.set(file.id, { title: file.name, tabs: [tab], nextSheetId: 1 })
+  st.sheets.set(file.id, { title: file.name, tabs: [tab], nextSheetId: 1, properties: {} })
   for (const [q, want] of [
     [`mimeType = '${mime}' and (name contains 'GDP2022' or fullText contains 'missing')`, true],
     ["name = 'absent' or name contains 'GDP2022' and trashed = false", true],
@@ -247,13 +250,12 @@ function compatibilityDirect(): void {
     { sheetId: 9, dimension: 'COLUMNS' },
     { dimension: 'INVALID' },
     { dimension: 'COLUMNS', startIndex: -1 },
-    { dimension: 'COLUMNS', endIndex: 27 },
+    { dimension: 'COLUMNS', startIndex: 26, endIndex: 27 },
     { dimension: 'COLUMNS', startIndex: 8, endIndex: 3 },
-    { dimension: 'COLUMNS', startIndex: 0.5 },
   ]) {
     eq('direct Sheets rejects invalid dimension range', resize(dimensions).status, 400)
   }
-  const whole = gridData({ tab, startRow: 0, startCol: 0, endRow: null, endCol: null })
+  const whole = gridData(wholeTab(tab))
   check('direct Sheets exposes pixel metadata', arr(whole.columnMetadata).length === 26)
   for (const failure of [
     { unsupported: {} },
@@ -402,7 +404,27 @@ function sheetsFormatsDirect(): void {
     formatNumber(1234.5, { type: 'NUMBER' }),
     null,
   )
-  eq('direct Sheets leaves dates unmodeled', formatNumber(1, { type: 'DATE' }), null)
+  // The examples of Google's date format guide, and of its NumberFormatType.
+  const april = (Date.UTC(2016, 3, 5, 16, 8, 53, 528) - Date.UTC(1899, 11, 30)) / 86_400_000
+  const lasted = (3 * 3600 + 13 * 60 + 41.255) / 86_400
+  for (const [serial, type, pattern, want] of [
+    [april, 'DATE_TIME', 'h:mm:ss.00 a/p', '4:08:53.53 p'],
+    [april, 'DATE_TIME', 'hh:mm A/P".M."', '04:08 P.M.'],
+    [april, 'DATE_TIME', 'yyyy-mm-dd', '2016-04-05'],
+    [april, 'DATE_TIME', 'mmmm d \\[dddd\\]', 'April 5 [Tuesday]'],
+    [april, 'DATE_TIME', 'h PM, ddd mmm dd', '4 PM, Tue Apr 05'],
+    [april, 'DATE_TIME', 'dddd, m/d/yy at h:mm', 'Tuesday, 4/5/16 at 16:08'],
+    [lasted, 'TIME', '[hh]', '03'],
+    [lasted, 'TIME', '[mmmm]', '0193'],
+    [lasted, 'TIME', '[ss]', '11621'],
+    [april, 'DATE', 'mmmmm h M y;@', 'A 16 4 16'],
+    [-1.5 / 24, 'TIME', '[h]:mm', '-1:30'],
+    [39717, 'DATE', '', '9/26/2008'],
+    [39717 + 57540 / 86_400, 'TIME', '', '3:59:00 PM'],
+    [39717 + 57540 / 86_400, 'DATE_TIME', '', '9/26/2008 15:59:00'],
+  ] as const) {
+    eq(`direct Sheets shows ${type} ${pattern}`, formatNumber(serial, { type, pattern }), want)
+  }
   eq(
     'direct Sheets quantizes a color and mirrors its style',
     canonical({ backgroundColor: { red: 1, green: 0.9, blue: 0 } }, CELL_FORMAT),
@@ -1559,6 +1581,98 @@ async function formulasHttp(at: string): Promise<void> {
   assert.deepEqual(obj(byColumn.body).values, [['p', 'r'], ['q']])
   await post(`${base}/values/${encodeURIComponent('Sheet1!X20:Y21')}:clear`, tenant, {})
 
+  // A write by column, by each of the three methods that take one.
+  const across = { majorDimension: 'COLUMNS', values: [['a', 'b', 'c'], ['d']] }
+  const written = [
+    await api(`${base}/values/Sheet1!X20?valueInputOption=RAW`, tenant, {
+      method: 'PUT',
+      body: JSON.stringify(across),
+    }),
+    await post(`${base}/values:batchUpdate`, tenant, {
+      valueInputOption: 'RAW',
+      data: [{ range: 'Sheet1!X30', ...across }],
+    }),
+    await post(`${base}/values/Sheet1!X40:append?valueInputOption=RAW`, tenant, across),
+  ].map((response) => obj(response.body))
+  const updates = [written[0]!, obj(arr(written[1]!.responses)[0]), obj(written[2]!.updates)]
+  for (const update of updates) {
+    const { updatedRange, updatedRows, updatedColumns, updatedCells } = update
+    assert.deepEqual([updatedRows, updatedColumns, updatedCells], [3, 2, 4])
+    assert.deepEqual(await get(String(updatedRange)), [['a', 'd'], ['b'], ['c']])
+    await post(`${base}/values/${String(updatedRange)}:clear`, tenant, {})
+  }
+
+  // What a write asks to be told back: the cells after it, over the whole range
+  // it named when that is larger than what it wrote.
+  await put('Sheet1!X51:Y51', [['kept', 'too']])
+  const told = async (range: string, query: string, values: JsonValue[][]): Promise<JsonValue> => {
+    const url = `${base}/values/${range}?valueInputOption=USER_ENTERED${query}`
+    const response = await api(url, tenant, { method: 'PUT', body: JSON.stringify({ values }) })
+    return obj(response.body).updatedData ?? null
+  }
+  assert.equal(await told('Sheet1!X50', '', [['=1+1']]), null)
+  assert.equal(await told('Sheet1!X50', '&includeValuesInResponse=false', [['=1+1']]), null)
+  const asked = '&includeValuesInResponse=true'
+  assert.deepEqual(await told('Sheet1!X50:Z52', asked, [['=1+1', 'b']]), {
+    range: 'Sheet1!X50:Z52',
+    majorDimension: 'ROWS',
+    values: [
+      ['2', 'b'],
+      ['kept', 'too'],
+    ],
+  })
+  assert.deepEqual(
+    await told('Sheet1!X50', `${asked}&responseValueRenderOption=FORMULA`, [['=1+1', 7]]),
+    { range: 'Sheet1!X50:Y50', majorDimension: 'ROWS', values: [['=1+1', 7]] },
+  )
+  const several = await post(`${base}/values:batchUpdate`, tenant, {
+    valueInputOption: 'USER_ENTERED',
+    includeValuesInResponse: true,
+    responseValueRenderOption: 'UNFORMATTED_VALUE',
+    data: [
+      { range: 'Sheet1!X50', values: [['=Y50+1']] },
+      { range: 'Sheet1!Y50:Y51', majorDimension: 'COLUMNS', values: [[4, 5]] },
+    ],
+  })
+  assert.deepEqual(
+    arr(obj(several.body).responses).map((response) => obj(response).updatedData ?? null),
+    [
+      { range: 'Sheet1!X50', majorDimension: 'ROWS', values: [[5]] },
+      { range: 'Sheet1!Y50:Y51', majorDimension: 'COLUMNS', values: [[4, 5]] },
+    ],
+  )
+  assert.deepEqual(await told('Sheet1!X50', asked, [[1], [2]]), {
+    range: 'Sheet1!X50:X51',
+    majorDimension: 'ROWS',
+    values: [['1'], ['2']],
+  })
+  // Only a row or column a cell was updated in counts.
+  const gaps = await post(`${base}/values:batchUpdate`, tenant, {
+    valueInputOption: 'RAW',
+    data: [
+      { range: 'Sheet1!X50', majorDimension: 'COLUMNS', values: [['a'], [], ['c']] },
+      { range: 'Sheet1!X50', values: [[null, ''], [], [null]] },
+    ],
+  })
+  const counted = (of: JsonValue): JsonValue => {
+    const { updatedRows, updatedColumns, updatedCells } = obj(of)
+    return [updatedRows ?? null, updatedColumns ?? null, updatedCells ?? null]
+  }
+  const { responses, totalUpdatedRows, totalUpdatedColumns, totalUpdatedCells } = obj(gaps.body)
+  assert.deepEqual(arr(responses).map(counted), [
+    [1, 2, 2],
+    [1, 1, 1],
+  ])
+  assert.deepEqual([totalUpdatedRows, totalUpdatedColumns, totalUpdatedCells], [1, 3, 3])
+  const added = await post(
+    `${base}/values/Sheet1!X50:Z70:append?valueInputOption=USER_ENTERED${asked}`,
+    tenant,
+    { values: [['=2+3', 'end']] },
+  )
+  const { updatedRange: addedAt, updatedData: addedData } = obj(obj(added.body).updates)
+  assert.deepEqual(addedData, { range: addedAt, majorDimension: 'ROWS', values: [['5', 'end']] })
+  await post(`${base}/values/Sheet1!X50:Z60:clear`, tenant, {})
+
   await put('Sheet1!A3:F3', [['=1+1', '007', 'true', 7, true, "'=2+2"]], 'RAW')
   assert.deepEqual(await get('Sheet1!A3:F3', 'UNFORMATTED_VALUE'), [
     ['=1+1', '007', 'true', 7, true, "'=2+2"],
@@ -1694,7 +1808,8 @@ async function formulasHttp(at: string): Promise<void> {
   const refreshed = await data()
   assert.deepEqual(
     arr(refreshed.rowMetadata).map((row) => obj(row).hiddenByFilter ?? false),
-    [false, false, false, false],
+    // A filter hides rows as it is set, and a later write leaves them (live Sheets, 2026-12-28).
+    [false, false, true, false],
   )
   const changed = obj(arr(obj(arr(refreshed.rowData)[2]).values)[0])
   assert.equal(obj(obj(changed.effectiveFormat).textFormat).bold, false)
@@ -1729,9 +1844,9 @@ async function formulasHttp(at: string): Promise<void> {
 
 function formulaLimitsDirect(): void {
   const tab = newTab(0, 'Limits', 100_001)
-  writeValues(wholeTab(tab), [[1, '=SUM(A1:A100001)', '=SUM(A1:A10)', '=C1+1']], 0)
+  writeValues(wholeTab(tab), [[1, '=SUM(A1:A100001)', '=SUM(A1:A10)', '=C1+1']], 0, 2026)
   const all = rangeValues({ ...wholeTab(tab), startCol: 1 }, [tab], 'UNFORMATTED_VALUE')
-  assert.deepEqual(all, [['#ERROR!', 1, 2]])
+  assert.deepEqual(all, [['#ERROR! (Formula evaluation limit exceeded.)', 1, 2]])
   assert.deepEqual(rangeValues({ ...wholeTab(tab), startCol: 2 }, [tab], 'UNFORMATTED_VALUE'), [
     [1, 2],
   ])
@@ -1850,6 +1965,731 @@ async function gmailHistoryHttp(at: string): Promise<void> {
     [arr(page.history).length, typeof page.nextPageToken],
     [1, 'string'],
   )
+}
+
+// Every answer here is one live Sheets gave to the same requests on 2026-12-22.
+async function rangesHttp(at: string): Promise<void> {
+  const tenant = 'ranges'
+  await reset(at, { tenants: [tenant], epoch: EPOCH })
+  const tab = (title: string, rowCount = 1000, columnCount = 26): JsonValue => ({
+    properties: {
+      title,
+      gridProperties: { rowCount, columnCount },
+    },
+  })
+  const made = await post(`${at}/v4/spreadsheets`, tenant, { properties: { title: 'Ranges' } })
+  const base = `${at}/v4/spreadsheets/${String(obj(made.body).spreadsheetId)}`
+  const add = async (...sheets: JsonValue[]): Promise<void> => {
+    const requests = sheets.map((addSheet) => ({ addSheet }))
+    assert.equal((await post(`${base}:batchUpdate`, tenant, { requests })).status, 200)
+  }
+  const refusal = (body: JsonValue): JsonValue => obj(obj(body).error).message ?? null
+  const url = (range: string, query = ''): string =>
+    `${base}/values/${encodeURIComponent(range)}${query}`
+  const put = async (range: string, values: JsonValue, more: Obj = {}): Promise<Obj> => {
+    const body = JSON.stringify({ values, ...more })
+    return obj(
+      (await api(url(range, '?valueInputOption=RAW'), tenant, { method: 'PUT', body })).body,
+    )
+  }
+  const wrote = async (range: string, values: JsonValue, more: Obj = {}): Promise<JsonValue> => {
+    const body = await put(range, values, more)
+    return body.updatedRange ?? refusal(body)
+  }
+  const read = async (range: string): Promise<JsonValue> => {
+    const { body } = await api(url(range), tenant)
+    return obj(body).range ?? refusal(body)
+  }
+  const sizeOf = async (title: string): Promise<JsonValue> => {
+    const sheets = arr(obj((await api(base, tenant)).body).sheets).map((one) => obj(one).properties)
+    return obj(sheets.map(obj).find((one) => one.title === title)).gridProperties ?? null
+  }
+
+  // A write past the range it names is refused, but one cell is where it starts.
+  await add(tab('Over', 20, 8))
+  const beyond = (range: string, where: string): string =>
+    `Requested writing within range [Over!${range}], but tried writing to ${where}`
+  for (const [range, values, want] of [
+    ['A1:B2', [[1, 2, 3], [1], [1]], beyond('A1:B2', 'column [C]')],
+    ['A1:B2', [[1], [1], [1, 2, 3]], beyond('A1:B2', 'row [3]')],
+    ['A1:B1', [['a', 'b', '']], beyond('A1:B1', 'column [C]')],
+    ['A1:B1', [['a', 'b', null, 'x']], beyond('A1:B1', 'column [D]')],
+    ['A:B', [[1, 2, 3]], beyond('A:B', 'column [C]')],
+    ['A1:A1', [[1, 2]], beyond('A1', 'column [B]')],
+    ['2:2', [[1], [2]], beyond('2', 'row [3]')],
+    ['B2:C', [[1, 2, 3]], beyond('B2:C', 'column [D]')],
+    ['A1:B2', [[1, 2, null]], 'Over!A1:B1'],
+    ['A1:B2', [[1, 2], [1], []], 'Over!A1:B2'],
+    ['A1:B2', [[1, 2], [1], [null]], 'Over!A1:B2'],
+    ['H20', [[1, 2]], 'Over!H20:I20'],
+    ['A20', [[1], [2]], 'Over!A20:A21'],
+  ] as const) {
+    assert.deepEqual(await wrote(`Over!${range}`, values as unknown as JsonValue), want)
+  }
+  assert.equal(
+    await wrote('Over!A1:B2', [[1, 2, 3]], { majorDimension: 'COLUMNS' }),
+    beyond('A1:B2', 'row [3]'),
+  )
+  assert.equal(
+    await wrote('Over!A1', [['a']], { range: 'Over!B1' }),
+    "Request range[Over!A1] does not match value's range[Over!B1]",
+  )
+  assert.equal(
+    await wrote('Over!A1', [['a']], { range: 'over!a1' }),
+    "Request range[Over!A1] does not match value's range[over!a1]",
+  )
+
+  // The grid grows for a write that starts inside it, and a clear leaves it so.
+  assert.deepEqual(await sizeOf('Over'), { rowCount: 21, columnCount: 9 })
+  await post(url('Over', ':clear'), tenant, {})
+  assert.deepEqual(await sizeOf('Over'), { rowCount: 21, columnCount: 9 })
+  await add(tab('Small', 5, 4))
+  const outside = (range: string): string =>
+    `Range (Small!${range}) exceeds grid limits. Max rows: 5, max columns: 4`
+  for (const [range, reads, writes] of [
+    ['E1', outside('E1'), outside('E1')],
+    ['A6', outside('A6'), outside('A6')],
+    ['E:F', outside('E:F'), outside('E:F')],
+    ['D5:F9', 'Small!D5', 'Small!D5'],
+    ['A1:Z99', 'Small!A1:D5', 'Small!A1'],
+    ['C:H', 'Small!C1:D5', 'Small!C1'],
+    ['3:9', 'Small!A3:D5', 'Small!A3'],
+  ] as const) {
+    assert.equal(await read(`Small!${range}`), reads)
+    assert.equal(await wrote(`Small!${range}`, [['w']]), writes)
+  }
+  assert.equal(refusal((await post(url('Small!A90', ':clear'), tenant, {})).body), outside('A90'))
+
+  // A batch says which entry it refuses, and writes none of them.
+  const batch = async (...data: JsonValue[]): Promise<Obj> =>
+    obj((await post(`${base}/values:batchUpdate`, tenant, { valueInputOption: 'RAW', data })).body)
+  await put('Over!D1', [['before']])
+  const wrong: [JsonValue, string][] = [
+    [{ range: 'Over!E1:E1', values: [[1, 2]] }, beyond('E1', 'column [F]')],
+    [{ range: 'Nope!E1', values: [[1]] }, 'Unable to parse range: Nope!E1'],
+  ]
+  for (const [entry, want] of wrong) {
+    const refused = await batch({ range: 'Over!D1', values: [['after']] }, entry)
+    assert.equal(refusal(refused), `Invalid data[1]: ${want}`)
+  }
+  assert.deepEqual(obj((await api(url('Over!D1'), tenant)).body).values, [['before']])
+
+  // What a write counts: the cells it set, each once, and no count that is zero.
+  const { spreadsheetId: _, ...nothing } = await put('Over!A9:B10', [[null, null]])
+  assert.deepEqual(nothing, { updatedRange: 'Over!A9' })
+  const { totalUpdatedRows, totalUpdatedColumns, totalUpdatedCells } = await batch(
+    { range: 'Over!A9', values: [[1]] },
+    { range: 'Over!B9', values: [[4]] },
+    { range: 'Over!A9:B9', values: [[null, 5]] },
+  )
+  assert.deepEqual([totalUpdatedRows, totalUpdatedColumns, totalUpdatedCells], [1, 2, 2])
+
+  // A bare name shaped like a cell is that cell of the first tab, whatever tabs
+  // there are, and such a title is quoted.
+  const named = ['Q1', 'Tab1', 'ABCD1', 'AAA', '2027', 'My Tab', "It's", 'Tab_1', 'A1B', 'Tab-1']
+  await add(...[...named, 'Tab.1', 'Café'].map((title) => tab(title)))
+  const cannot = (range: string): string => `Unable to parse range: ${range}`
+  for (const [range, want] of [
+    ['Q1', 'Sheet1!Q1'],
+    ["'Q1'", "'Q1'!A1:Z1000"],
+    ['Tab1', 'Range (Sheet1!TAB1) exceeds grid limits. Max rows: 1000, max columns: 26'],
+    ['ABCD1', 'ABCD1!A1:Z1000'],
+    ['R1C1', 'Sheet1!A1'],
+    ['AAA', 'AAA!A1:Z1000'],
+    ['2027', "'2027'!A1:Z1000"],
+    ['My Tab', "'My Tab'!A1:Z1000"],
+    ["It's", "'It''s'!A1:Z1000"],
+    ['Tab_1', 'Tab_1!A1:Z1000'],
+    ['Café', "'Café'!A1:Z1000"],
+    ['A1B', 'A1B!A1:Z1000'],
+    ['Tab-1', "'Tab-1'!A1:Z1000"],
+    ['Tab.1', 'Tab.1!A1:Z1000'],
+    ['q1!A1', "'Q1'!A1"],
+    ['sheet1!a1', 'Sheet1!A1'],
+    ['!A1', 'Sheet1!A1'],
+    ['Sheet1!B2:A1', 'Sheet1!A1:B2'],
+    ['Sheet1!$A$1', 'Sheet1!A1'],
+    ['Sheet1!R1C1:R2C2', 'Sheet1!A1:B2'],
+    ['Sheet1!', cannot('Sheet1!')],
+    ['Sheet1!A1:', cannot('Sheet1!A1:')],
+    ['Sheet1!foo', cannot('Sheet1!foo')],
+    ['Sheet1!A0', cannot('Sheet1!A0')],
+    ['NOPE1', cannot('NOPE1')],
+  ] as const) {
+    assert.equal(await read(range), want)
+  }
+
+  // A value that is none of an option's.
+  for (const [asked, name, type] of [
+    ['?majorDimension=WHAT', 'major_dimension', 'Dimension'],
+    ['?valueRenderOption=WHAT', 'value_render_option', 'ValueRenderOption'],
+  ] as const) {
+    const { status, body } = await api(url('Over!A1', asked), tenant)
+    const description = `Invalid value at '${name}' (type.googleapis.com/google.apps.sheets.v4.${type}), "WHAT"`
+    const [detail] = arr(obj(obj(body).error).details)
+    assert.deepEqual([status, refusal(body)], [400, description])
+    assert.deepEqual(obj(detail).fieldViolations, [{ field: name, description }])
+    const many = await api(`${base}/values:batchGet${asked}&ranges=Over!A1`, tenant)
+    assert.equal(refusal(many.body), description)
+  }
+  for (const [asked, name] of [
+    [':append?valueInputOption=WHAT', 'value_input_option'],
+    [':append?valueInputOption=RAW&insertDataOption=WHAT', 'insert_data_option'],
+    [':append?valueInputOption=RAW&responseValueRenderOption=WHAT', 'response_value_render_option'],
+  ] as const) {
+    const { body } = await post(url('Over!A1', asked), tenant, { values: [[1]] })
+    assert.match(String(refusal(body)), new RegExp(`^Invalid value at '${name}' .*"WHAT"$`))
+  }
+  const data = [{ range: 'Over!A1', values: [[1]] }]
+  for (const [how, name] of [
+    [{ valueInputOption: 'WHAT' }, 'value_input_option'],
+    [
+      { valueInputOption: 'RAW', responseValueRenderOption: 'WHAT' },
+      'response_value_render_option',
+    ],
+  ] as const) {
+    const { body } = await post(`${base}/values:batchUpdate`, tenant, { ...how, data })
+    assert.match(String(refusal(body)), new RegExp(`^Invalid value at '${name}' .*"WHAT"$`))
+  }
+  assert.equal(await wrote('Over!A1', [[1]], { range: 'Over!A1' }), 'Over!A1')
+  const sideways = { majorDimension: 'SIDEWAYS' }
+  const badWay = (name: string): string =>
+    `Invalid value at '${name}' (type.googleapis.com/google.apps.sheets.v4.Dimension), "SIDEWAYS"`
+  assert.equal(await wrote('Over!A1', [[1]], sideways), badWay('data.major_dimension'))
+  assert.equal(
+    refusal(await batch({ range: 'Over!A1', values: [[1]], ...sideways })),
+    badWay('data[0].major_dimension'),
+  )
+
+  // The table an append goes under: the filled cells a range holds, and every
+  // one beside them; with several, the lowest, and of those the rightmost.
+  const appended = async (range: string, values: JsonValue, query = ''): Promise<JsonValue> => {
+    const body = obj(
+      (await post(url(range, `:append?valueInputOption=RAW${query}`), tenant, { values })).body,
+    )
+    const cells = (label: JsonValue | undefined): JsonValue =>
+      label === undefined ? null : (String(label).split('!').at(-1) ?? null)
+    return [cells(body.tableRange), cells(obj(body.updates).updatedRange)]
+  }
+  const layouts: [string[], string, string | null, string][] = [
+    [['A1:B1'], 'A2', null, 'A2:B2'],
+    [['A1:B1'], 'A5', null, 'A5:B5'],
+    [['A1:B1'], 'C1', null, 'C1:D1'],
+    [['A1:C1'], 'B2', null, 'B2:C2'],
+    [['A1:A3', 'B3:C3', 'D1:D1'], 'A1', 'A1:D3', 'A4:B4'],
+    [['A1:A3', 'B3:C3'], 'C1', null, 'C1:D1'],
+    [['A1:A1', 'B2:B2'], 'A1', 'A1', 'A2:B2'],
+    [['A1:B2', 'D1:E2'], '', 'D1:E2', 'D3:E3'],
+    [['A1:B5', 'D1:E2'], '', 'A1:B5', 'A6:B6'],
+    [['A1:B2', 'D1:E5'], 'A1:E1', 'D1:E5', 'D6:E6'],
+    [['A1:B5', 'D1:E2'], 'A1:E1', 'A1:B5', 'A6:B6'],
+    [['A1:B2', 'A4:B5'], 'A1', 'A1:B2', 'A3:B3'],
+    [['A1:B2', 'A4:B5'], 'A:B', 'A4:B5', 'A6:B6'],
+    [['B1:C2'], 'A:A', null, 'A1:B1'],
+    [['A1:B3'], 'A1:A', 'A1:B3', 'A4:B4'],
+    [['A1:C5'], 'B2:B3', 'A1:C5', 'A6:B6'],
+    [['B2:C3'], 'A1:F20', 'B2:C3', 'B4:C4'],
+  ]
+  await add(...layouts.map((_, i) => tab(`Layout_${String(i)}`)))
+  for (const [i, [blocks, range, table, landed]] of layouts.entries()) {
+    const title = `Layout_${String(i)}`
+    for (const block of blocks) {
+      const [left = 0, top = 0, right = 0, bottom = 0] = [...block.replace(':', '')].map((c) =>
+        /\d/.test(c) ? Number(c) : c.charCodeAt(0),
+      )
+      const row = Array<string>(right - left + 1).fill('v')
+      await put(`${title}!${block}`, Array<string[]>(bottom - top + 1).fill(row))
+    }
+    const got = await appended(range === '' ? title : `${title}!${range}`, [['N', 'M']])
+    assert.deepEqual(got, [table, landed], `${blocks.join()} ${range}`)
+  }
+  // It writes over what is below, unless it is asked for rows of its own.
+  const three = [['N'], ['N'], ['N']]
+  await add(tab('Stack', 5, 2), tab('Stack2', 5, 2), tab('Loose', 4, 4), tab('Tiny', 3, 3))
+  for (const title of ['Stack', 'Stack2'])
+    await put(`${title}!A1:A5`, [['v'], ['v'], [], ['w'], ['w']])
+  assert.deepEqual(await appended('Stack!A1', three), ['A1:A2', 'A3:A5'])
+  assert.deepEqual(await appended('Stack2!A1', three, '&insertDataOption=INSERT_ROWS'), [
+    'A1:A2',
+    'A3:A5',
+  ])
+  const column = async (title: string): Promise<JsonValue> =>
+    obj((await api(url(title, '?majorDimension=COLUMNS'), tenant)).body).values ?? null
+  assert.deepEqual(await column('Stack'), [['v', 'v', 'N', 'N', 'N']])
+  assert.deepEqual(await column('Stack2'), [['v', 'v', 'N', 'N', 'N', '', 'w', 'w']])
+  assert.deepEqual(await sizeOf('Stack2'), { rowCount: 8, columnCount: 2 })
+  await put('Loose!B2', [['x']])
+  await appended('Loose!A1', [['K']], '&insertDataOption=INSERT_ROWS')
+  assert.deepEqual(await column('Loose'), [['K'], ['', '', 'x']])
+  // An empty string is no part of a table, and columns sent count as rows.
+  await add(tab('Blank', 5, 3))
+  await put('Blank!A1:A3', [['v'], [''], ['w']])
+  assert.deepEqual(await appended('Blank!A1', [['N']]), ['A1', 'A2'])
+  const down = { values: [['1', '2']], majorDimension: 'COLUMNS' }
+  const query = ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
+  await post(url('Blank!A1', query), tenant, down)
+  assert.deepEqual(await sizeOf('Blank'), { rowCount: 7, columnCount: 3 })
+  // Nor does the grid bound where one starts.
+  assert.deepEqual(await appended('Tiny!A50', [['N']]), [null, 'A50'])
+  assert.deepEqual(await sizeOf('Tiny'), { rowCount: 50, columnCount: 3 })
+}
+
+// Every answer here is one live Sheets, in en_US, gave on 2026-12-22 to the same
+// text typed into a cell.
+async function typedHttp(at: string): Promise<void> {
+  const tenant = 'typed'
+  await reset(at, { tenants: [tenant], epoch: EPOCH })
+  const made = await post(`${at}/v4/spreadsheets`, tenant, { properties: { title: 'Typed' } })
+  const base = `${at}/v4/spreadsheets/${String(obj(made.body).spreadsheetId)}`
+  const type = async (range: string, values: JsonValue): Promise<void> => {
+    const url = `${base}/values/${range}?valueInputOption=USER_ENTERED`
+    const { status } = await api(url, tenant, { method: 'PUT', body: JSON.stringify({ values }) })
+    assert.equal(status, 200)
+  }
+  const cells = async (range: string): Promise<JsonValue[][]> => {
+    const { body } = await api(`${base}?includeGridData=true&ranges=${range}`, tenant)
+    const [data] = arr(obj(arr(obj(body).sheets)[0]).data)
+    return arr(obj(data).rowData).map((row) =>
+      arr(obj(row).values).map((cell) => {
+        const { effectiveValue, formattedValue, effectiveFormat } = obj(cell)
+        const pattern = obj(obj(effectiveFormat).numberFormat).pattern ?? null
+        return [Object.values(obj(effectiveValue))[0] ?? null, formattedValue ?? null, pattern]
+      }),
+    )
+  }
+  const typed: [text: string, value: JsonValue, shown: string, pattern?: string][] = [
+    ['Jan 2', 46024, 'Jan 2', 'mmm d'],
+    ['January 2, 2027', 46389, 'January 2, 2027', 'mmmm d, yyyy'],
+    ['2 Jan 2027', 46389, '2 Jan 2027', 'd mmm yyyy'],
+    ['2-Jan-2027', 46389, '2-Jan-2027', 'd-mmm-yyyy'],
+    ['2-Jan', 46024, '2-Jan', 'd-mmm'],
+    ['Jan 2027', 46388, 'Jan 2027', 'mmm yyyy'],
+    ['1/2/27', 46389, '1/2/27', 'm/d/yy'],
+    ['1/13/2027', 46400, '1/13/2027', 'm/d/yyyy'],
+    ['2027/01/02', 46389, '2027/01/02', 'yyyy/mm/dd'],
+    ['2027-1-2', 46389, '2027-1-2', 'yyyy-m-d'],
+    ['1-2-2027', 46389, '1-2-2027', 'm-d-yyyy'],
+    ['2027-01', 46388, '2027-01', 'yyyy-mm'],
+    ['2027-01-02T10:30:00', 46389.4375, '2027-01-02 10:30:00', 'yyyy-mm-dd h:mm:ss'],
+    ['2027-01-02 10:30:15', 46389.43767361111, '2027-01-02 10:30:15', 'yyyy-mm-dd h:mm:ss'],
+    ['1/2/2027 10:30', 46389.4375, '1/2/2027 10:30', 'm/d/yyyy h:mm'],
+    ['1/2/2027 10:30 AM', 46389.4375, '1/2/2027 10:30 AM', 'm/d/yyyy h:mm am/pm'],
+    ['1/2/2027 10:30:15 PM', 46389.93767361111, '1/2/2027 10:30:15 PM', 'm/d/yyyy h:mm:ss am/pm'],
+    ['Jan 2, 2027 10:30 AM', 46389.4375, 'Jan 2, 2027 10:30 AM', 'mmm d, yyyy h:mm am/pm'],
+    ['Sat, Jan 2, 2027', 46389, 'Sat, Jan 2, 2027', 'ddd, mmm d, yyyy'],
+    ['Saturday, January 2, 2027', 46389, 'Saturday, January 2, 2027', 'dddd, mmmm d, yyyy'],
+    ['10 AM', 0.4166666666666667, '10:00 AM', 'h:mm am/pm'],
+    ['10am', 0.4166666666666667, '10:00 AM', 'h:mm am/pm'],
+    ['10:30am', 0.4375, '10:30 AM', 'h:mm am/pm'],
+    ['10:30 pm', 0.9375, '10:30 PM', 'h:mm am/pm'],
+    ['22:30', 0.9375, '22:30', 'h:mm'],
+    ['24:00', 1, '24:00:00', '[h]:mm:ss'],
+    ['25:30', 1.0625, '25:30:00', '[h]:mm:ss'],
+    ['10:60', 0.4583333333333333, '11:00', 'h:mm'],
+    ['9:05', 0.3784722222222222, '9:05', 'h:mm'],
+    ['09:05', 0.3784722222222222, '9:05', 'h:mm'],
+    ['10:30:15 AM', 0.43767361111111114, '10:30:15 AM', 'h:mm:ss am/pm'],
+    ['0:45', 0.03125, '0:45', 'h:mm'],
+    ['-5%', -0.05, '-5%', '0%'],
+    ['0.5%', 0.005, '0.50%', '0.00%'],
+    ['50.5%', 0.505, '50.50%', '0.00%'],
+    ['50.55%', 0.5055, '50.55%', '0.00%'],
+    ['50.555%', 0.50555, '50.56%', '0.00%'],
+    ['1,234%', 12.34, '1234%', '0%'],
+    ['%5', 0.05, '5%', '0%'],
+    ['$1,234.5', 1234.5, '$1,234.50', '"$"#,##0.00'],
+    ['$1,234.567', 1234.567, '$1,234.57', '"$"#,##0.00'],
+    ['$0.5', 0.5, '$0.50', '"$"#,##0.00'],
+    ['$-5', -5, '-$5', '"$"#,##0'],
+    ['($5)', -5, '-$5', '"$"#,##0'],
+    ['(5.25)', -5.25, '-5.25'],
+    ['(1,234)', -1234, '-1,234', '#,##0'],
+    ['5$', 5, '5$', '#,##0"$"'],
+    ['$ 5', 5, '$5', '"$"#,##0'],
+    ['€1.234', 1.234, '€1.23', '"€"#,##0.00'],
+    ['1,234,567.891', 1234567.891, '1,234,567.89', '#,##0.00'],
+    ['1234.50', 1234.5, '1234.5'],
+    ['1.50', 1.5, '1.5'],
+    ['1.0', 1, '1'],
+    ['.50', 0.5, '0.5'],
+    ['-.5', -0.5, '-0.5'],
+    ['1e-3', 0.001, '1.00E-03', '0.00E+00'],
+    ['1.5E3', 1500, '1.50E+03', '0.00E+00'],
+    ['1E5', 100000, '1.00E+05', '0.00E+00'],
+    ['-1,234', -1234, '-1,234', '#,##0'],
+    ['- 5', -5, '-5'],
+    ['10-12', 46307, '10-12', 'm-d'],
+    ['3/4', 46085, '3/4', 'm/d'],
+    ['1:2:3', 0.043090277777777776, '1:02:03', 'h:mm:ss'],
+    ['1/2/3', 37623, '1/2/2003', 'm/d/yyyy'],
+    ['10/2027', 46661, '10/2027', 'm/yyyy'],
+    ['2027', 2027, '2027'],
+    ['12/31/1899', 1, '12/31/1899', 'm/d/yyyy'],
+    ['1/1/1900', 2, '1/1/1900', 'm/d/yyyy'],
+    ['12/30/1899', 0, '12/30/1899', 'm/d/yyyy'],
+    ['1/1/1800', -36522, '1/1/1800', 'm/d/yyyy'],
+    ['2027-01-02 ', 46389, '2027-01-02', 'yyyy-mm-dd'],
+    [' $5', 5, '$5', '"$"#,##0'],
+    ['may 5', 46147, 'May 5', 'mmmm d'],
+    ['5 May', 46147, '5 May', 'd mmmm'],
+    ['Sep 5, 2027', 46635, 'Sep 5, 2027', 'mmm d, yyyy'],
+    ['2027-01-02 10:30 PM', 46389.9375, '2027-01-02 10:30 PM', 'yyyy-mm-dd h:mm am/pm'],
+    ['50%', 0.5, '50%', '0%'],
+    ['12.5%', 0.125, '12.50%', '0.00%'],
+    ['1,234', 1234, '1,234', '#,##0'],
+    ['1,234.5', 1234.5, '1,234.50', '#,##0.00'],
+    ['$5', 5, '$5', '"$"#,##0'],
+    ['-$5.25', -5.25, '-$5.25', '"$"#,##0.00'],
+    ['$1,000', 1000, '$1,000', '"$"#,##0'],
+    ['1/2/2027', 46389, '1/2/2027', 'm/d/yyyy'],
+    ['2027-01-02', 46389, '2027-01-02', 'yyyy-mm-dd'],
+    ['Jan 2, 2027', 46389, 'Jan 2, 2027', 'mmm d, yyyy'],
+    ['10:30', 0.4375, '10:30', 'h:mm'],
+    ['10:30 AM', 0.4375, '10:30 AM', 'h:mm am/pm'],
+    ['2027-01-02 10:30', 46389.4375, '2027-01-02 10:30', 'yyyy-mm-dd h:mm'],
+    ['1e3', 1000, '1.00E+03', '0.00E+00'],
+    ['007', 7, '7'],
+    ['+5', 5, '5'],
+    [' 5 ', 5, '5'],
+    ['TRUE', true, 'TRUE'],
+    ['true', true, 'TRUE'],
+    ['(5)', -5, '-5'],
+    ['.5', 0.5, '0.5'],
+    ['5.', 5, '5'],
+    ['1/2', 46024, '1/2', 'm/d'],
+    ['€5', 5, '€5', '"€"#,##0'],
+    ['12:30:15', 0.5210069444444444, '12:30:15', 'h:mm:ss'],
+  ]
+  await type(
+    `A1:A${String(typed.length)}`,
+    typed.map(([text]) => [text]),
+  )
+  const got = await cells(`Sheet1!A1:A${String(typed.length)}`)
+  for (const [i, [text, value, shown, pattern = null]] of typed.entries()) {
+    assert.deepEqual(got[i]?.[0], [value, shown, pattern], text)
+  }
+  const plain = [
+    'January',
+    '13/1/2027',
+    '2027-02-30',
+    '2/30/2027',
+    '1.2.2027',
+    '2027-01-02T10:30:00Z',
+    'Saturday',
+    '5 %',
+    '£5',
+    '¥5',
+    '₫5',
+    'USD 5',
+    '1,23',
+    '12,34,567',
+    '--5',
+    '0x10',
+    '1 000',
+    '1_000',
+    '#1',
+    'TRUE ',
+    'yes',
+    'T',
+    '  ',
+    '1:2',
+    '555-1234',
+    '(555) 123-4567',
+    '5 items',
+    '1.2.3',
+    'Q1 2027',
+    'May',
+    'Sept 5, 2027',
+    'noon',
+    '5p',
+    '1/2/2027 10',
+  ]
+  await type(
+    `B1:B${String(plain.length)}`,
+    plain.map((text) => [text]),
+  )
+  const kept = await cells(`Sheet1!B1:B${String(plain.length)}`)
+  for (const [i, text] of plain.entries()) assert.deepEqual(kept[i]?.[0], [text, text, null], text)
+
+  // Typed again over each of these: a currency, a plain or a scientific number
+  // format stays; a percent, a date or a time does only for its own.
+  const kinds = ['7', '7.5', '50%', '$5', '1/2/2027', '10:30', '1,234', '1e3', 'abc', 'TRUE']
+  const unlike: [shown: string, pattern: string | null][] = [
+    ['7', null],
+    ['7.5', null],
+    ['50%', '0%'],
+    ['$5', '"$"#,##0'],
+    ['1/2/2027', 'm/d/yyyy'],
+    ['10:30', 'h:mm'],
+    ['1,234', '#,##0'],
+    ['1.00E+03', '0.00E+00'],
+    ['abc', null],
+    ['TRUE', null],
+  ]
+  const over: [was: string, now: [shown: string, pattern: string | null][]][] = [
+    ['7', unlike],
+    ['50%', unlike],
+    [
+      '$5',
+      [
+        ['$7', '"$"#,##0'],
+        ['$8', '"$"#,##0'],
+        ['50%', '0%'],
+        ['$5', '"$"#,##0'],
+        ['1/2/2027', 'm/d/yyyy'],
+        ['10:30', 'h:mm'],
+        ['$1,234', '"$"#,##0'],
+        ['$1,000', '"$"#,##0'],
+        ['abc', '"$"#,##0'],
+        ['TRUE', '"$"#,##0'],
+      ],
+    ],
+    ['1/2/2027', unlike],
+    ['10:30', unlike],
+    [
+      '1,234',
+      [
+        ['7', '#,##0'],
+        ['8', '#,##0'],
+        ['50%', '0%'],
+        ['5', '#,##0'],
+        ['1/2/2027', 'm/d/yyyy'],
+        ['10:30', 'h:mm'],
+        ['1,234', '#,##0'],
+        ['1,000', '#,##0'],
+        ['abc', '#,##0'],
+        ['TRUE', '#,##0'],
+      ],
+    ],
+    [
+      '1e3',
+      [
+        ['7.00E+00', '0.00E+00'],
+        ['7.50E+00', '0.00E+00'],
+        ['50%', '0%'],
+        ['5.00E+00', '0.00E+00'],
+        ['1/2/2027', 'm/d/yyyy'],
+        ['10:30', 'h:mm'],
+        ['1.23E+03', '0.00E+00'],
+        ['1.00E+03', '0.00E+00'],
+        ['abc', '0.00E+00'],
+        ['TRUE', '0.00E+00'],
+      ],
+    ],
+    ['abc', unlike],
+  ]
+  const again = `D1:M${String(over.length)}`
+  await type(
+    again,
+    over.map(([was]) => kinds.map(() => was)),
+  )
+  await type(
+    again,
+    over.map(() => kinds),
+  )
+  const retyped = await cells(`Sheet1!${again}`)
+  for (const [i, [was, now]] of over.entries()) {
+    assert.deepEqual(
+      retyped[i]?.map((cell) => arr(cell).slice(1)),
+      now,
+      was,
+    )
+  }
+
+  // Over a format the cell was given.
+  const given: [
+    type: string,
+    pattern: string,
+    now: [value: JsonValue, shown: string, pattern: string | null][],
+  ][] = [
+    [
+      'NUMBER',
+      '0.000',
+      [
+        [7, '7.000', '0.000'],
+        [7.5, '7.500', '0.000'],
+        [0.5, '50%', '0%'],
+        [5, '5.000', '0.000'],
+        [46389, '1/2/2027', 'm/d/yyyy'],
+        [0.4375, '10:30', 'h:mm'],
+        [1234, '1234.000', '0.000'],
+        [1000, '1000.000', '0.000'],
+        ['abc', 'abc', '0.000'],
+        [true, 'TRUE', '0.000'],
+      ],
+    ],
+    [
+      'PERCENT',
+      '0.0%',
+      [
+        [7, '7', null],
+        [7.5, '7.5', null],
+        [0.5, '50.0%', '0.0%'],
+        [5, '$5', '"$"#,##0'],
+        [46389, '1/2/2027', 'm/d/yyyy'],
+        [0.4375, '10:30', 'h:mm'],
+        [1234, '1,234', '#,##0'],
+        [1000, '1.00E+03', '0.00E+00'],
+        ['abc', 'abc', null],
+        [true, 'TRUE', null],
+      ],
+    ],
+    [
+      'DATE',
+      'yyyy-mm-dd',
+      [
+        [7, '7', null],
+        [7.5, '7.5', null],
+        [0.5, '50%', '0%'],
+        [5, '$5', '"$"#,##0'],
+        [46389, '2027-01-02', 'yyyy-mm-dd'],
+        [0.4375, '10:30', 'h:mm'],
+        [1234, '1,234', '#,##0'],
+        [1000, '1.00E+03', '0.00E+00'],
+        ['abc', 'abc', null],
+        [true, 'TRUE', null],
+      ],
+    ],
+    [
+      'TEXT',
+      '@',
+      [
+        ['7', '7', '@'],
+        ['7.5', '7.5', '@'],
+        ['50%', '50%', '@'],
+        ['$5', '$5', '@'],
+        ['1/2/2027', '1/2/2027', '@'],
+        ['10:30', '10:30', '@'],
+        ['1,234', '1,234', '@'],
+        ['1e3', '1e3', '@'],
+        ['abc', 'abc', '@'],
+        ['TRUE', 'TRUE', '@'],
+      ],
+    ],
+    [
+      'CURRENCY',
+      '"$"#,##0.00',
+      [
+        [7, '$7.00', '"$"#,##0.00'],
+        [7.5, '$7.50', '"$"#,##0.00'],
+        [0.5, '50%', '0%'],
+        [5, '$5.00', '"$"#,##0.00'],
+        [46389, '1/2/2027', 'm/d/yyyy'],
+        [0.4375, '10:30', 'h:mm'],
+        [1234, '$1,234.00', '"$"#,##0.00'],
+        [1000, '$1,000.00', '"$"#,##0.00'],
+        ['abc', 'abc', '"$"#,##0.00'],
+        [true, 'TRUE', '"$"#,##0.00'],
+      ],
+    ],
+  ]
+  const requests = given.map(([type, pattern], row) => ({
+    repeatCell: {
+      range: {
+        sheetId: 0,
+        startRowIndex: 20 + row,
+        endRowIndex: 21 + row,
+        startColumnIndex: 3,
+        endColumnIndex: 13,
+      },
+      cell: { userEnteredFormat: { numberFormat: { type, pattern } } },
+      fields: 'userEnteredFormat.numberFormat',
+    },
+  }))
+  assert.equal((await post(`${base}:batchUpdate`, tenant, { requests })).status, 200)
+  await type(
+    'D21:M25',
+    given.map(() => kinds),
+  )
+  const styled = await cells('Sheet1!D21:M25')
+  for (const [i, [, pattern, now]] of given.entries()) assert.deepEqual(styled[i], now, pattern)
+
+  // A formula is shown as what it reads is.
+  await type('P1:P8', [
+    ['$5'],
+    ['7'],
+    ['50%'],
+    ['1/2/2027'],
+    ['1/5/2027'],
+    ['10:30'],
+    ['1,234'],
+    ['1e3'],
+  ])
+  const formulas: [formula: string, shown: string, pattern: string | null][] = [
+    ['=P1', '$5', '"$"#,##0'],
+    ['=P1+1', '$6', '"$"#,##0'],
+    ['=P1+P2', '$12', '"$"#,##0'],
+    ['=P2+P1', '$12', '"$"#,##0'],
+    ['=P3', '50%', '0%'],
+    ['=P3+1', '150%', '0%'],
+    ['=P3*2', '1', null],
+    ['=P3+P1', '550%', '0%'],
+    ['=SUM(P1:P3)', '$13', '"$"#,##0'],
+    ['=SUM(P2:P3)', '7.5', null],
+    ['=SUM(P3:P4)', '4638950%', '0%'],
+    ['=AVERAGE(P1:P2)', '$6', '"$"#,##0'],
+    ['=MAX(P3:P3)', '50%', '0%'],
+    ['=P4', '1/2/2027', 'm/d/yyyy'],
+    ['=P4+1', '1/3/2027', 'm/d/yyyy'],
+    ['=P4-P5', '-3', null],
+    ['=P5-P4', '3', null],
+    ['=P1/P2', '$1', '"$"#,##0'],
+    ['=P1*P3', '$3', '"$"#,##0'],
+    ['=P6', '10:30', 'h:mm'],
+    ['=P6*2', '21:00', 'h:mm'],
+    ['=P7', '1,234', '#,##0'],
+    ['=P7+1', '1,235', '#,##0'],
+    ['=P8', '1.00E+03', '0.00E+00'],
+    ['=P8*2', '2.00E+03', '0.00E+00'],
+    ['=COUNT(P1:P8)', '8', null],
+    ['=MIN(P1:P2)', '$5', '"$"#,##0'],
+    ['=-P1', '-$5', '"$"#,##0'],
+    ['=(P1)', '$5', '"$"#,##0'],
+    ['=1+P1', '$6', '"$"#,##0'],
+  ]
+  await type(
+    `Q1:Q${String(formulas.length)}`,
+    formulas.map(([formula]) => [formula]),
+  )
+  const read = await cells(`Sheet1!Q1:Q${String(formulas.length)}`)
+  for (const [i, [formula, shown, pattern]] of formulas.entries()) {
+    assert.deepEqual(arr(read[i]?.[0]).slice(1), [shown, pattern], formula)
+  }
+  await type('S1:T1', [['1/2/2027 9:00', '1/2/2027 17:00']])
+  await type('S2:T2', [['=T1-S1', '=(T1-S1)*24']])
+  const [between, hours] = (await cells('Sheet1!S2:T2'))[0] ?? []
+  assert.deepEqual([arr(between)[2], Math.round(Number(arr(hours)[1]))], [null, 8])
+  // Years so early are no dates, and a long run of spaces is read at once.
+  const early = ['0042-07', '0001-01-01', `-${' '.repeat(49_000)}x`]
+  const began = Date.now()
+  await type(
+    'U1:U3',
+    early.map((text) => [text]),
+  )
+  assert.ok(Date.now() - began < 10_000)
+  assert.deepEqual(
+    (await cells('Sheet1!U1:U3')).map((row) => arr(row[0])[0]),
+    early,
+  )
+  // What a condition compares with is read as typed, and a CSV quotes commas.
+  const than = (kind: string, userEnteredValue: string, numberValue: number): boolean | undefined =>
+    holds(
+      { type: kind, values: [{ userEnteredValue }] },
+      { effectiveValue: { numberValue } },
+      () => ({}),
+    )
+  assert.ok(than('NUMBER_EQ', '$5', 5) && !than('NUMBER_NOT_EQ', '$5', 5))
+  assert.ok(than('NUMBER_GREATER', '50%', 0.6) && than('NUMBER_LESS', '1,000', 999))
+  const file = String(obj((await post(`${at}/v4/spreadsheets`, tenant, {})).body).spreadsheetId)
+  await api(`${at}/v4/spreadsheets/${file}/values/A1:C1?valueInputOption=USER_ENTERED`, tenant, {
+    method: 'PUT',
+    body: JSON.stringify({ values: [['$1234.5', 'Jan 2, 2027', 'a "b"']] }),
+  })
+  const exported = await api(`${at}/drive/v3/files/${file}/export?mimeType=text/csv`, tenant)
+  assert.equal(exported.body, '"$1,234.50","Jan 2, 2027","a ""b"""')
+  // A date with no year is in the world's.
+  await type('R1', [['3/4']])
+  assert.deepEqual((await cells('Sheet1!R1'))[0]?.[0], [46085, '3/4', 'm/d'])
 }
 
 async function calendarSyncHttp(at: string): Promise<void> {
@@ -4151,13 +4991,17 @@ async function main(): Promise<void> {
   searchesAsGoogle()
   sheetsFormatsDirect()
   formulaLimitsDirect()
+  sheetsDirect()
   const sim = await simOf(serving('gws'))
   const at = sim.endpoint
   const seed = { tenants: ['t1'], epoch: EPOCH, extras: { forms: FORMS } }
   try {
     await formulasHttp(at)
+    await rangesHttp(at)
+    await typedHttp(at)
     await compatibilityHttp(at)
     await gridRangesHttp(at)
+    await sheetsHttp(at)
     await driveMoveHttp(at)
     await driveListingHttp(at)
     await drivePersistenceHttp(at)
@@ -4946,9 +5790,13 @@ async function main(): Promise<void> {
       tab.cells.delete('10001,0')
       tab.props.set('10001,0', { note: 'formatted, no value' })
       const formulas = newTab(1, 'Formulas')
-      writeValues(wholeTab(formulas), [[2, '=A1*5', '=1+1', '007', true]], 0)
-      writeValues({ ...wholeTab(formulas), startCol: 2 }, [['=1+1', '007']], 0, 'RAW')
-      st.sheets.set(file.id, { title: file.name, tabs: [tab, formulas], nextSheetId: 2 })
+      writeValues(wholeTab(formulas), [[2, '=A1*5', '=1+1', '007', true]], 0, 2026)
+      writeValues({ ...wholeTab(formulas), startCol: 2 }, [['=1+1', '007']], 0, 2026, 'RAW')
+      const tabs = [tab, formulas]
+      const view = { hidden: true, gridProperties: { frozenRowCount: 1 } }
+      formulas.properties = view
+      const properties = { timeZone: 'Asia/Tokyo' }
+      st.sheets.set(file.id, { title: file.name, tabs, nextSheetId: 2, properties })
       await saveState(db, 't1', st)
       const restored = await loadState(db, 't1')
       check(
@@ -4961,6 +5809,8 @@ async function main(): Promise<void> {
       )
       const restoredFormulas = restored.sheets.get(file.id)?.tabs[1]
       assert.ok(restoredFormulas)
+      assert.deepEqual(restoredFormulas.properties, view)
+      assert.deepEqual(restored.sheets.get(file.id)?.properties, properties)
       assert.deepEqual(
         rangeValues(wholeTab(restoredFormulas), [restoredFormulas], 'UNFORMATTED_VALUE'),
         [[2, 10, '=1+1', '007', true]],
@@ -5270,7 +6120,7 @@ async function testSharedWorld(): Promise<void> {
     ])
     assert.deepEqual(
       props(titled.body).map((one) => one.title),
-      ['Sheet2', 'Sheet3', 'Sheet4'],
+      ['Sheet2', 'Sheet1', 'Sheet3'],
       'a tab with no title takes a name no other tab holds',
     )
     const kept = await tabs([
@@ -5457,10 +6307,11 @@ async function testAuthentication(): Promise<void> {
     })
     assert.equal(made.status, 200)
     const id = String(obj(made.body).spreadsheetId)
-    const values = `${home.endpoint}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=RAW`
+    const values = `${home.endpoint}/v4/spreadsheets/${id}/values/Sheet1!A1`
+    const write = `${values}?valueInputOption=RAW`
     assert.equal(
       (
-        await api(values, 'default', {
+        await api(write, 'default', {
           method: 'PUT',
           body: JSON.stringify({ values: [['secret']] }),
         })
@@ -5469,7 +6320,7 @@ async function testAuthentication(): Promise<void> {
     )
     for (const authorization of ['', 'Bearer nope', 'Basic nope', 'Bearer']) {
       for (const method of ['GET', 'PUT']) {
-        const response = await fetch(values, {
+        const response = await fetch(method === 'PUT' ? write : values, {
           method,
           headers: {
             ...(authorization === '' ? {} : { Authorization: authorization }),

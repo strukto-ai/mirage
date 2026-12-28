@@ -234,7 +234,7 @@
       "command": "gws sheets spreadsheets batchUpdate --params '{\"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"addSheet\": {\"properties\": {\"title\": \"Extra\"}}}]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"replies\": [\n    {\n      \"addSheet\": {\n        \"properties\": {\n          \"gridProperties\": {\n            \"columnCount\": 26,\n            \"rowCount\": 1000\n          },\n          \"index\": 1,\n          \"sheetId\": 1,\n          \"sheetType\": \"GRID\",\n          \"title\": \"Extra\"\n        }\n      }\n    }\n  ],\n  \"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"\n}\n",
+        "stdout": "{\n  \"commentUpdateState\": \"NO_UPDATES_REQUESTED\",\n  \"replies\": [\n    {\n      \"addSheet\": {\n        \"properties\": {\n          \"gridProperties\": {\n            \"columnCount\": 26,\n            \"rowCount\": 1000\n          },\n          \"index\": 1,\n          \"sheetId\": 1,\n          \"sheetType\": \"GRID\",\n          \"title\": \"Extra\"\n        }\n      }\n    }\n  ],\n  \"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"\n}\n",
         "stderr": ""
       }
     },
