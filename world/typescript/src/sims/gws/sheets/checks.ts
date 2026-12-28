@@ -1478,12 +1478,11 @@ async function corners(client: Client): Promise<void> {
 
   // A cell nested without end is told of in a few lines.
   const deep = `${'['.repeat(1000)}1${']'.repeat(1000)}`
-  const { body: told } = await client.send(
-    'PUT',
-    `/${book.id}/values/S!A1${typed}`,
-    `{"values":[[${deep}]]}`,
-  )
-  assert.ok(String(obj(told.error).message).length < 100_000)
+  const told = await client.send('PUT', `/${book.id}/values/S!A1${typed}`, `{"values":[[${deep}]]}`)
+  assert.equal(told.status, 400)
+  const message = String(obj(told.body.error).message)
+  assert.match(message, /^Invalid values\[0\]\[0\]: list_value \t \{/)
+  assert.ok(message.length < 100_000)
 
   // A condition may stand after a color.
   const pattern = '[>1000]"HIGH";[Color43][<=200]"LOW";0000'
