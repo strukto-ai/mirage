@@ -120,15 +120,26 @@ export function writeRefusal(at: A1Range, sent: JsonObj): string | null {
   return null
 }
 
-/** Why Sheets has no room for all that is written, each from where its range starts. */
-export function noRoom(sheet: Spreadsheet, writes: readonly [A1Range, JsonObj][]): string | null {
+/**
+ * Why Sheets has no room for all that is written, each from where its range starts.
+ *
+ * @param inserted the rows put in first, in the tab of the first write.
+ */
+export function noRoom(
+  sheet: Spreadsheet,
+  writes: readonly [A1Range, JsonObj][],
+  inserted = 0,
+): string | null {
   const grids = new Map(sheet.tabs.map((tab) => [tab, { rows: tab.rows, cols: tab.cols }]))
   for (const [at, sent] of writes) {
     const grid = grids.get(at.tab)
-    const rows = sentRows(sent)
-    const [height, width] = [rows.length, longest(rows)]
-    if (grid !== undefined && height > 0 && width > 0)
-      growTo(grid, at.startRow + height - 1, at.startCol + width - 1)
+    if (grid === undefined) continue
+    if (at === writes[0]?.[0]) grid.rows += inserted
+    for (const [i, row] of sentRows(sent).entries()) {
+      let width = row.length
+      while (width > 0 && row[width - 1] === null) width -= 1
+      if (width > 0) growTo(grid, at.startRow + i, at.startCol + width - 1)
+    }
   }
   return tooManyCells(cellsIn(sheet.tabs), cellsIn([...grids.values()]))
 }

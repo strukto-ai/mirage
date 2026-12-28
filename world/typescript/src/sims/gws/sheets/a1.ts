@@ -58,7 +58,10 @@ function refOf(ref: string): { row: number | null; col: number | null } | null {
   const [, down, across] = R1C1.exec(ref) ?? []
   // One in brackets counts from the first cell.
   const at = (n: string): number => (n.startsWith('[') ? Number(n.slice(1, -1)) : Number(n) - 1)
-  if (down !== undefined && across !== undefined) return { row: at(down), col: at(across) }
+  if (down !== undefined && across !== undefined) {
+    const [row, col] = [at(down), at(across)]
+    return Number.isFinite(row) && Number.isFinite(col) ? { row, col } : null
+  }
   const cell = CELL.test(ref) ? parseCell(ref.replaceAll('$', '')) : { row: null, col: null }
   return cell.row === null && cell.col === null ? null : cell
 }

@@ -49,7 +49,8 @@ interface Section {
 }
 
 const PIECES = /"[^"]*"?|\\.|_.|\*.|\[[^\]]*\]?|[Ee][+-]|[1-9]\d*|./gsu
-const CONDITION = /^\[(<=|>=|<>|=|<|>) *(-?\d+(?:\.\d+)?)\]/
+// A color may stand before a condition.
+const CONDITION = /^(?:\[[^\]]*\])*?\[(<=|>=|<>|=|<|>) *(-?\d+(?:\.\d+)?)\]/
 
 // The text a number shows under a NumberFormat, by Google's formats guide; null for a
 // format that names no way to show one.
@@ -153,7 +154,8 @@ function parseSection(text: string): Section | null {
       s.pieces.push({ text: '.' })
     } else if (i === slash) {
       part = 'under'
-      s.denominator = Number(/^[1-9]/.test(parts[i + 1] ?? '') ? parts[i + 1] : 0)
+      const named = Number(/^[1-9]/.test(parts[i + 1] ?? '') ? parts[i + 1] : 0)
+      s.denominator = Math.min(named, Number.MAX_VALUE)
       s.pieces.push({ text: '/', part })
     } else if (piece === ',' && s.pieces.some((one) => one.part !== undefined)) {
       const next = parts.slice(i).find((one) => one !== ',')
@@ -262,11 +264,11 @@ function fraction(
 ): void {
   const mixed = places('whole').length > 0
   const rest = mixed ? value % 1 : value
-  let [over, under] = [0, 1]
+  let [over, under] = given > 0 ? [Math.round(rest * given), given] : [0, 1]
   let error = Infinity
   // shortcut: a denominator is looked for among those of 4 digits, the pattern may ask for more.
-  const most = 10 ** Math.min(places('under').length, 4) - 1
-  for (let d = given || 1; d <= (given || most); d += 1) {
+  const most = given > 0 ? 0 : 10 ** Math.min(places('under').length, 4) - 1
+  for (let d = 1; d <= most; d += 1) {
     const n = Math.round(rest * d)
     const off = Math.abs(rest - n / d)
     if (off < error - 1e-12) [over, under, error] = [n, d, off]

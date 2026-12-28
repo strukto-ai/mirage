@@ -57,7 +57,9 @@ export function parseMask(text: string, read = false): MaskPath[] {
       at += 1
     }
   }
-  return items([])
+  const paths = items([])
+  // A parenthesis closed too soon ends no mask: the rest is a field no message has.
+  return at < text.length ? [...paths, [text.slice(at)]] : paths
 }
 
 /** The paths a read's `fields` names, null when the message has no such field or a parenthesis is left open. */

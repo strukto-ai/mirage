@@ -36,6 +36,7 @@ import { insertDimension } from './dimension.ts'
 import { clearRange, newTab, rangeLabelFor, rangeValues } from './grid.ts'
 import type { Render } from './grid.ts'
 import { parseMask, pickMask, readMask } from './mask.ts'
+import type { MaskPath } from './mask.ts'
 import {
   DATES_OPTION,
   DIMENSION,
@@ -273,9 +274,7 @@ const appendValues = method(
     const startRow = table?.bottom ?? range.startRow
     const at = { ...range, startRow, startCol: table?.left ?? range.startCol, anchor: true }
     const inserting = asked.insertDataOption === 'INSERT_ROWS'
-    // Rows put in push the grid's end down, so what is written has to fit below it.
-    const end = inserting ? Math.max(tab.rows, startRow) : startRow
-    const refused = noRoom(sheet, [[{ ...at, startRow: end }, sent]])
+    const refused = noRoom(sheet, [[at, sent]], inserting ? sentRows(sent).length : 0)
     if (refused !== null) return invalidArgument(refused)
     if (inserting) {
       const endIndex = startRow + sentRows(sent).length
@@ -341,6 +340,13 @@ const createSpreadsheet = method([], SPREADSHEET, (ctx) => {
   return ok(fmtSpreadsheet(sheet, item.id))
 })
 
+// Whether a mask over a spreadsheet takes in what its cells hold.
+const namesGrid = (paths: readonly MaskPath[]): boolean =>
+  paths.some(
+    ([head = '*', part = '*']) =>
+      head === '*' || (head === 'sheets' && (part === '*' || part === 'data')),
+  )
+
 const getSpreadsheet = method(GET, SPREADSHEET, (ctx, asked) => {
   const id = ctx.params.id ?? ''
   const sheet = ctx.db.sheets.get(id)
@@ -350,19 +356,24 @@ const getSpreadsheet = method(GET, SPREADSHEET, (ctx, asked) => {
   const paths = parseMask(ctx.query.get('fields') ?? '', true)
   if (paths.length === 0)
     return ok(fmtSpreadsheet(sheet, id, asked.includeGridData === true, ranges))
-  const grid = paths.some(
-    ([head, part]) =>
-      head === '*' ||
-      (head === 'sheets' && (part === undefined || part === '*' || part === 'data')),
-  )
-  return ok({ ...fmtSpreadsheet(sheet, id, grid, ranges), commentsViewMode: COMMENTS_OMITTED })
+  return ok({
+    ...fmtSpreadsheet(sheet, id, namesGrid(paths), ranges),
+    commentsViewMode: COMMENTS_OMITTED,
+  })
 })
 
 const updateSpreadsheet = method([], BATCH_REPLY, (ctx) => {
   const body = bodyOf(ctx, BATCH_UPDATE)
   if (isReply(body)) return body
   const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate') ?? ''
-  return sheetsBatchUpdate(ctx.db, id, asObjArr(body.requests), body)
+  // A mask says whether the spreadsheet comes with its cells, whatever the body says.
+  const paths = parseMask(ctx.query.get('fields') ?? '', true)
+  const book = paths.flatMap(([head, ...rest]) =>
+    head === '*' || head === 'updatedSpreadsheet' ? [rest] : [],
+  )
+  const grid = paths.length === 0 ? body.responseIncludeGridData === true : namesGrid(book)
+  const echo = { ...body, responseIncludeGridData: grid }
+  return sheetsBatchUpdate(ctx.db, id, asObjArr(body.requests), echo)
 })
 
 export function sheetsRoutes(): Route[] {

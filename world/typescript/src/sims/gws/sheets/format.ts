@@ -14,7 +14,7 @@
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
-import { asObj, asObjArr, isObj } from '../wire/json.ts'
+import { asObj, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { bandStyle } from './banding.ts'
@@ -28,9 +28,8 @@ import type { MaskPath } from './mask.ts'
 import { copiedFormula } from './refs.ts'
 import { invalid, maskOf, rectOf } from './request.ts'
 import type { At } from './request.ts'
+import { WHITE, themed } from './theme.ts'
 import { cellRefused } from './values.ts'
-
-const WHITE = { red: 1, green: 1, blue: 1 }
 
 // The spreadsheet's defaultFormat, as the live API reported it on
 // 2026-09-21 for a new spreadsheet.
@@ -50,32 +49,6 @@ export const DEFAULT_FORMAT: JsonObj = {
     foregroundColorStyle: { rgbColor: {} },
   },
   backgroundColorStyle: { rgbColor: WHITE },
-}
-
-function themeColor(colorType: string, rgbColor: JsonObj): JsonObj {
-  return { colorType, color: { rgbColor } }
-}
-
-export const SPREADSHEET_THEME: JsonObj = {
-  primaryFontFamily: 'Arial',
-  themeColors: [
-    themeColor('TEXT', {}),
-    themeColor('BACKGROUND', WHITE),
-    themeColor('ACCENT1', { red: 0.25882354, green: 0.52156866, blue: 0.95686275 }),
-    themeColor('ACCENT2', { red: 0.91764706, green: 0.2627451, blue: 0.20784314 }),
-    themeColor('ACCENT3', { red: 0.9843137, green: 0.7372549, blue: 0.015686275 }),
-    themeColor('ACCENT4', { red: 0.20392157, green: 0.65882355, blue: 0.3254902 }),
-    themeColor('ACCENT5', { red: 1, green: 0.42745098, blue: 0.003921569 }),
-    themeColor('ACCENT6', { red: 0.27450982, green: 0.7411765, blue: 0.7764706 }),
-    themeColor('LINK', { red: 0.06666667, green: 0.33333334, blue: 0.8 }),
-  ],
-}
-
-// A format with the plain color beside a theme's, which is what a cell shows.
-export function themed(format: JsonObj, field: string): JsonObj {
-  const { themeColor: named } = asObj(format[`${field}Style`])
-  const theme = asObjArr(SPREADSHEET_THEME.themeColors).find((one) => one.colorType === named)
-  return theme === undefined ? format : { ...format, [field]: asObj(theme.color).rgbColor ?? {} }
 }
 
 // A cell reports its effective font by the theme's name, not the CSS list

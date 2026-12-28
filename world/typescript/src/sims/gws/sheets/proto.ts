@@ -221,6 +221,8 @@ function readScalar(value: JsonValue, child: Exclude<Scalar, 'row'>): JsonValue 
 
 // Protobuf's text form of a value, which Sheets names a cell it cannot hold in.
 function textForm(value: JsonValue, indent: string): string {
+  // shortcut: told to a few dozen levels, as each is indented further. Google's own end is unknown.
+  if (indent.length > 200) return ''
   const deeper = `${indent}  `
   // Google puts a tab before the outermost list or object.
   const brace = indent === '' ? '\t {' : '{'

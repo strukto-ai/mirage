@@ -171,14 +171,13 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
       headers: { 'Content-Type': mimeType },
     }
   }
-  if (item.mimeType === SHEET_MIME && SHEET_TEXT[mimeType] !== undefined) {
+  const separator = Object.hasOwn(SHEET_TEXT, mimeType) ? SHEET_TEXT[mimeType] : undefined
+  if (item.mimeType === SHEET_MIME && separator !== undefined) {
     const sheet = st.sheets.get(item.id)
     const tab = sheet?.tabs[0]
     return {
       status: 200,
-      body: Buffer.from(
-        tab === undefined ? '' : tabToText(tab, sheet?.tabs ?? [], SHEET_TEXT[mimeType]),
-      ),
+      body: Buffer.from(tab === undefined ? '' : tabToText(tab, sheet?.tabs ?? [], separator)),
       headers: { 'Content-Type': mimeType },
     }
   }

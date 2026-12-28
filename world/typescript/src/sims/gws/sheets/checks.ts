@@ -1411,6 +1411,110 @@ async function followed(client: Client): Promise<void> {
     )
 }
 
+// What is easily read as something else, or never ends.
+async function corners(client: Client): Promise<void> {
+  const book = await client.made('S')
+  const typed = '?valueInputOption=USER_ENTERED'
+
+  // A mask is read to its end, and says whether a batch's spreadsheet comes with its cells.
+  await book.write('S!A1', [['a']])
+  for (const fields of ['spreadsheetId),sheets(properties', 'spreadsheetId)', 'sheets(properties'])
+    assert.equal((await client.send('GET', `/${book.id}?fields=${fields}`)).status, 400, fields)
+  const again = { properties: { sheetId: 0, title: 'S' }, fields: 'title' }
+  const echo = { requests: [{ updateSheetProperties: again }], includeSpreadsheetInResponse: true }
+  const cells = 'updatedSpreadsheet.sheets.data.rowData.values.formattedValue'
+  for (const responseIncludeGridData of [false, true]) {
+    const asked = { ...echo, responseIncludeGridData }
+    const { body } = await client.send('POST', `/${book.id}:batchUpdate?fields=${cells}`, asked)
+    const data = [{ rowData: [{ values: [{ formattedValue: 'a' }] }] }]
+    assert.deepEqual(body, { updatedSpreadsheet: { sheets: [{ data }] } })
+  }
+
+  // What is too large is so wherever it is used.
+  await book.write('S!C1', [['=1E308*10>0'], ['=IF(9^999,1,2)'], ['=SUM(1E308,1E308)&"x"']])
+  assert.deepEqual(await book.read('S!C1:C3'), [['#NUM!'], ['#NUM!'], ['#NUM!']])
+  await book.write('S!C1', [['=COUNT(1E308*10)'], ['=COUNT(SUM(1E308,1E308), 1)']])
+  assert.deepEqual(await book.read('S!C1:C2'), [['0'], ['1']])
+
+  // The same cells are the same table, whatever order they were written in.
+  for (const [title, order] of [
+    ['first', ['A1', 'B1', 'A2', 'B3']],
+    ['second', ['B3', 'A2', 'B1', 'A1']],
+  ] as const) {
+    await book.batch({ addSheet: { properties: { title } } })
+    for (const cell of order) await book.write(`${title}!${cell}`, [['x']])
+    const path = `/${book.id}/values/${title}!A1:C9:append${typed}`
+    const { body } = await client.send('POST', path, { values: [['y']] })
+    assert.equal(obj(body.updates).updatedRange, `${title}!A4`)
+  }
+
+  // A tab is sized before any cell is written, so no formula loses what it names.
+  const small = { properties: { title: 'B', gridProperties: { rowCount: 5 } } }
+  const formula = { userEnteredValue: { formulaValue: '=B!A6' } }
+  const first = { properties: { title: 'A' }, data: [{ rowData: [{ values: [formula] }] }] }
+  const { body: made } = await client.send('POST', '', { sheets: [first, small] })
+  const path = `/${String(made.spreadsheetId)}/values/A!A1?valueRenderOption=FORMULA`
+  assert.deepEqual((await client.send('GET', path)).body.values, [['=B!A6']])
+
+  // Rows put in need room even when they hold nothing, and a null at the end of a row needs none.
+  const full = { properties: { gridProperties: { rowCount: 20_000_000, columnCount: 1 } } }
+  const { body: tall } = await client.send('POST', '', { sheets: [full] })
+  const at = `/${String(tall.spreadsheetId)}/values/A1`
+  const insert = `${at}:append${typed}&insertDataOption=INSERT_ROWS`
+  assert.match(await client.refusal('POST', insert, { values: [[]] }), /above the limit/)
+  assert.equal((await client.send('PUT', at + typed, { values: [[1, null, null]] })).status, 200)
+  assert.match(
+    await client.refusal('PUT', at + typed, { values: [[1, null, 2]] }),
+    /above the limit/,
+  )
+
+  for (const [mimeType, status] of [
+    ['text/csv', 200],
+    ['toString', 400],
+  ] as const) {
+    const url = `${client.at}/drive/v3/files/${book.id}/export?mimeType=${mimeType}`
+    assert.equal((await fetch(url, { headers: client.headers })).status, status)
+  }
+
+  // A cell nested without end is told of in a few lines.
+  const deep = `${'['.repeat(1000)}1${']'.repeat(1000)}`
+  const { body: told } = await client.send(
+    'PUT',
+    `/${book.id}/values/S!A1${typed}`,
+    `{"values":[[${deep}]]}`,
+  )
+  assert.ok(String(obj(told.error).message).length < 100_000)
+
+  // A condition may stand after a color.
+  const pattern = '[>1000]"HIGH";[Color43][<=200]"LOW";0000'
+  const numbered = async (value: number, asked: string): Promise<JsonValue> => {
+    await book.write('S!E1', [[value]])
+    const cell = { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: asked } } }
+    const range = placed([0, 1, 4, 5])
+    await book.batch({ repeatCell: { range, cell, fields: 'userEnteredFormat' } })
+    return book.read('S!E1')
+  }
+  for (const [value, shown] of [
+    [5000, 'HIGH'],
+    [527, '0527'],
+    [100, 'LOW'],
+  ] as const)
+    assert.deepEqual(await numbered(value, pattern), [[shown]])
+
+  // However large a denominator or a place is, it is not counted up to.
+  assert.deepEqual(await numbered(1.5, '0 #/9007199254740992'), [
+    ['1 4503599627370496/9007199254740992'],
+  ])
+  await numbered(1.5, `0 #/${'9'.repeat(309)}`)
+  const [nines, letters] = ['9'.repeat(309), 'Z'.repeat(300)]
+  for (const place of [`R1C${nines}`, `R${nines}C1`, `${letters}1`, `A${nines}`]) {
+    const { status } = await client.send('GET', `/${book.id}/values/S!${place}`)
+    assert.equal(status, 400, place)
+    await book.write('S!E2', [[`=S!${place}`]])
+    assert.match(String(await book.read('S!E2')), /^#/)
+  }
+}
+
 // Each answer real Sheets gave to the same request.
 async function recorded(client: Client): Promise<void> {
   const cellsOf = async (book: Book, range: string, fields: string): Promise<Obj[]> => {
@@ -1700,8 +1804,10 @@ export async function sheetsHttp(at: string): Promise<void> {
   await books(client)
   await dimensions(client)
   await formulas(client)
-  await ranges(client)
-  await edges(client)
   await recorded(client)
   await followed(client)
+  await corners(client)
+  // Last, as what these two leave behind slows each request after them.
+  await ranges(client)
+  await edges(client)
 }

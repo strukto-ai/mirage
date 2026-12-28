@@ -27,7 +27,8 @@ import {
   SPREADSHEET_PROPERTIES,
   canonical,
 } from './fields.ts'
-import { SPREADSHEET_THEME, writeCell } from './format.ts'
+import { writeCell } from './format.ts'
+import { SPREADSHEET_THEME } from './theme.ts'
 import { cellsIn, growTo, newTab, tabProperties, tooManyCells } from './grid.ts'
 import { applyMask, isWhole } from './mask.ts'
 import type { MaskPath } from './mask.ts'
@@ -267,14 +268,17 @@ export function writeTabs(sheet: Spreadsheet, asked: readonly JsonObj[]): Refuse
   }
   sheet.nextSheetId = Math.max(...sheet.tabs.map((tab) => tab.sheetId)) + 1
   for (const [i, tab] of sheet.tabs.entries()) {
-    const { properties, data, ...rest } = asked[i] ?? {}
+    const { properties, data: _, ...rest } = asked[i] ?? {}
     const [unmodeled] = Object.keys(rest)
     const refused =
       unmodeled === undefined
         ? writeProperties(sheet, tab, asObj(properties), WHOLE)
         : `Unsupported field: ${unmodeled}`
     if (refused !== null) return at(i, refused)
-    for (const [j, grid] of asObjArr(data).entries()) {
+  }
+  // Every tab is its size first: one made smaller takes from formulas the cells it loses.
+  for (const [i, tab] of sheet.tabs.entries()) {
+    for (const [j, grid] of asObjArr(asked[i]?.data).entries()) {
       const { startRow = 0, startColumn = 0 } = grid
       const misplaced = placeRefused({ rowIndex: startRow, columnIndex: startColumn })
       if (misplaced !== null) return `Invalid sheets[${String(i)}].data[${String(j)}]: ${misplaced}`

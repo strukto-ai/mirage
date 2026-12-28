@@ -18,9 +18,9 @@ import { asNum, asObj, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { BANDED_RANGE, canonical, ordered } from './fields.ts'
-import { themed } from './format.ts'
 import { boundsOf, covers, invalid, overlaps, rangeOn, rectOf, storedRange } from './request.ts'
 import type { At } from './request.ts'
+import { themed } from './theme.ts'
 
 const OVERLAP =
   'You cannot add alternating background colors to a range that already has ' +

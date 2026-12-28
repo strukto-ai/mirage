@@ -83,7 +83,6 @@ function extended(value: Scalar): JsonObj {
   if (value === null) return {}
   if (typeof value === 'string') return { stringValue: value }
   if (typeof value === 'boolean') return { boolValue: value }
-  if (!Number.isFinite(value)) throw new FormulaError('NUM', TOO_LARGE)
   return { numberValue: value === 0 ? 0 : value }
 }
 
@@ -327,6 +326,8 @@ class Parser {
   // One value: of a column of cells the one in the formula's row, of a row of
   // them the one in its column.
   scalar(value: Value): Scalar {
+    if (typeof value === 'number' && !Number.isFinite(value))
+      throw new FormulaError('NUM', TOO_LARGE)
     if (value === null || typeof value !== 'object') return value
     const { tab, top, left, bottom, right } = value
     const [tall, wide] = [bottom - top > 1, right - left > 1]
@@ -602,8 +603,9 @@ class Parser {
           this.formatOf(value.tab, value.top, value.left)
         } else if (name !== 'COUNT') {
           if (value !== null) numbers.push(this.numeric(value, name, i + 1))
-        } else if (typeof value === 'string' ? spoken(value) !== undefined : value !== null) {
-          numbers.push(0)
+        } else {
+          const one = this.scalar(value)
+          if (typeof one === 'string' ? spoken(one) !== undefined : one !== null) numbers.push(0)
         }
       } catch (error) {
         if (name !== 'COUNT' || !(error instanceof FormulaError) || this.evaluator.stale)

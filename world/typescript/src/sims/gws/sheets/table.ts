@@ -39,7 +39,9 @@ export function tableIn(range: A1Range, tabs: readonly SheetTab[]): Bounds | nul
       for (let c = box.left; c < box.right; c += 1)
         if (filled(r, c)) seen.add(`${String(r)},${String(c)}`)
     const lower = found === null || box.bottom > found.bottom
-    if (lower || (box.bottom === found?.bottom && box.right > found.right)) found = box
+    // Unconfirmed: of two that end in one corner, the wider, so the order of the writes is nothing.
+    const wider = box.right === found?.right && box.left < found.left
+    if (lower || (box.bottom === found?.bottom && (box.right > found.right || wider))) found = box
   }
   return found
 }
