@@ -15,6 +15,7 @@
 import importlib
 import logging
 import tempfile
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
@@ -34,7 +35,7 @@ from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_NAME
 from mirage.commands.cli.mcp.constants import NAME as MCP_NAME
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_NAME
-from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
@@ -407,7 +408,12 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
     return entry
 
 
-def _saved_tool_config(entry: dict[str, Any]) -> dict[str, Any] | None:
+def saved_tool_config(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The config a saved tool is built with when no override replaces it.
+
+    Args:
+        entry (dict[str, Any]): one captured ``tools`` entry.
+    """
     config: dict[str, Any] | None = entry.get(ToolKey.CONFIG)
     if ToolKey.GRAPHQL not in entry or config is None:
         return config
@@ -465,7 +471,7 @@ def cli_spec_from_entry(
         return server
     if ToolKey.GRAPHQL in entry:
         if config is None:
-            config = _saved_tool_config(entry)
+            config = saved_tool_config(entry)
         from mirage.core.graphql.spec import (  # noqa: PLC0415 - cold start
             build_source,
         )
@@ -509,7 +515,7 @@ def cli_spec_from_entry(
     if not isinstance(script, dict):
         # A snapshot saves a CLI under its name, so a code reference here
         # was never written by one.
-        if ":" in name:
+        if ":" in name and name not in known_cli_names():
             raise ValueError(f"snapshot cli {name!r} is not a CLI's name")
         return name
     language = script.get(ScriptKey.LANGUAGE)
@@ -766,7 +772,7 @@ def check_saved_entries(state: dict[str, Any]) -> None:
         ("tool", [tool[ToolKey.NAME] for tool in tools]),
         ("session", [s["session_id"] for s in state[StateKey.SESSIONS]]),
     ):
-        twice = sorted({name for name in names if names.count(name) > 1})
+        twice = sorted(name for name, n in Counter(names).items() if n > 1)
         if twice:
             raise ValueError(f"the snapshot saves a {what} twice: {twice}")
     for tool in tools:
@@ -1067,9 +1073,7 @@ def build_mount_args(
             # survives the round trip like a shared live VFS.
             spec, config = override
         else:
-            config = (
-                override if override is not None else _saved_tool_config(e)
-            )
+            config = override if override is not None else saved_tool_config(e)
             spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))

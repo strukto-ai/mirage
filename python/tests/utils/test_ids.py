@@ -142,13 +142,13 @@ KEPT_ON_PROCESS_RANDOMNESS = {
         "record writers stage files in a shared host directory where a "
         "seeded name could repeat after a crash or in another process"
     ),
+    ("workspace/snapshot/api.py", "tempfile.mkdtemp"): (
+        "a restore stages disk mount files in a host directory it removes "
+        "once the mounts have copied them in"
+    ),
     ("workspace/snapshot/state.py", "tempfile.mkdtemp"): (
         "a restored disk mount with no override gets a fresh host root, "
         "which must not collide with another restore's"
-    ),
-    ("workspace/workspace/workspace.py", "tempfile.mkdtemp"): (
-        "a restore stages disk mount files in a host directory it removes "
-        "once the mounts have copied them in"
     ),
 }
 

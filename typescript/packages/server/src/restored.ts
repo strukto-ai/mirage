@@ -12,25 +12,40 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
+import { statedProcesses } from '@struktoai/mirage-core/execution/process/config'
 import { IOConfig } from '@struktoai/mirage-core/io/config'
 import { MAX_BODY_BYTES, MAX_MEMORY } from '@struktoai/mirage-core/io/memory'
-import { CODE_MODE } from '@struktoai/mirage-core/runtime/constants'
+import { profileFromDict } from '@struktoai/mirage-core/policy/profile'
+import { CODE_MODE, IN_PROCESS } from '@struktoai/mirage-core/runtime/constants'
 import {
+  type Ceilings,
   DEFAULT_READ_SPEC,
   type JsonObject,
   type JsonValue,
+  type MountMode,
   VFSName,
   WritePolicy,
+  underCeiling,
+  weakerMode,
 } from '@struktoai/mirage-core/types'
 import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { sortedJson } from '@struktoai/mirage-core/utils/sort'
 import { CodeModeLimits } from '@struktoai/mirage-core/workspace/code_mode/config'
-import { MAX_ENV } from '@struktoai/mirage-core/workspace/session/constants'
-import { MountKey, StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
+import { DEFAULT_PROFILE, MAX_ENV } from '@struktoai/mirage-core/workspace/session/constants'
+import {
+  commandRules,
+  compileProfile,
+  narrow,
+} from '@struktoai/mirage-core/workspace/session/resolve'
+import { SessionState } from '@struktoai/mirage-core/workspace/session/session'
+import { BUILTIN_GRAMMARS } from '@struktoai/mirage-core/workspace/session/validate'
+import { StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
 import {
   checkFormatVersion,
   checkSavedEntries,
+  savedToolConfig,
   savedVfs,
 } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type {
@@ -40,8 +55,8 @@ import type {
 } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { type OverrideShape, overrideTools } from './clone.ts'
 
-// The settings a snapshot always records, at the values a config that
-// leaves them out gets: the config shown names the others only.
+// The settings a snapshot records, at the values a config that leaves them
+// out gets: the config shown names the others only.
 const DEFAULTS: Readonly<JsonObject> = {
   [StateKey.IO]: { buffer_bytes: new IOConfig().bufferBytes },
   [StateKey.WRITE]: WritePolicy.UNCONDITIONAL,
@@ -53,19 +68,29 @@ const DEFAULTS: Readonly<JsonObject> = {
   [StateKey.SYSTEM_TIME]: null,
   [StateKey.CODE_MODE]: CODE_MODE,
   [StateKey.CODE_MODE_LIMITS]: CodeModeLimits.toConfig(new CodeModeLimits()),
-}
-const CAPS: Readonly<Record<string, number>> = {
   [StateKey.MAX_MEMORY]: MAX_MEMORY,
   [StateKey.MAX_ENV]: MAX_ENV,
   [StateKey.MAX_BODY_BYTES]: MAX_BODY_BYTES,
 }
 const SAVED: ReadonlySet<string> = new Set([
   ...Object.keys(DEFAULTS),
-  ...Object.keys(CAPS),
   StateKey.CACHE,
   StateKey.TOOLS,
   StateKey.ENV,
 ])
+// What a session may do, by its record, which a restore takes as saved.
+const RULES = [
+  'mount_modes',
+  'hidden_paths',
+  'shown_paths',
+  'hide_reasons',
+  'hidden_vars',
+  'command_trees',
+  'scripts',
+  'command_limits',
+  'network',
+  'processes',
+]
 
 /** The entries of `block` that say something: Python's truth of each value. */
 function stated(block: JsonObject): JsonObject {
@@ -93,12 +118,14 @@ function snakeKeys(config: JsonObject): JsonObject {
  *
  * A snapshot is the caller's own file, so what it holds is judged as a
  * config they wrote. Anything a restore builds from the state has to show
- * here. Throws when the state holds what no workspace saves, or the
- * override is malformed. Mirrors Python's `restored_config`.
+ * here. The server's `ceilings` hold the defaults too. Throws when the
+ * state holds what no workspace saves, or the override is malformed.
+ * Mirrors Python's `restored_config`.
  */
 export function restoredConfig(
   state: WorkspaceStateDict,
   override: OverrideShape | undefined,
+  ceilings: Ceilings,
 ): Record<string, JsonValue> {
   checkFormatVersion(state)
   checkSavedEntries(state)
@@ -112,21 +139,25 @@ export function restoredConfig(
   const view: JsonObject = Object.fromEntries(
     Object.entries(written).filter(([key]) => !SAVED.has(key)),
   )
-  for (const [key, fallback] of Object.entries(DEFAULTS)) {
+  const defaults = {
+    ...DEFAULTS,
+    [StateKey.MAX_MEMORY]: underCeiling(MAX_MEMORY, ceilings.maxMemory),
+    [StateKey.MAX_ENV]: underCeiling(MAX_ENV, ceilings.maxEnv),
+  }
+  for (const [key, fallback] of Object.entries(defaults)) {
     // One a snapshot from before it existed leaves out is restored as its default.
     const held = saved[key]
     if (held !== undefined && sortedJson(held) !== sortedJson(fallback)) view[key] = held
   }
-  for (const [key, cap] of Object.entries(CAPS)) {
-    const held = saved[key]
-    if (held !== undefined && !(typeof held === 'number' && held <= cap)) view[key] = held
+  const { limit, max_drain_bytes: drain } = state.cache
+  if (limit > 0) {
+    view.cache = { type: 'ram', limit, ...(drain == null ? {} : { max_drain_bytes: drain }) }
   }
-  const { limit } = state.cache
-  if (limit > 0) view.cache = { type: 'ram', limit }
   view.mounts = mountsOf(state, view.mounts)
   const configs = overrideTools(override)
   const tools = state.tools.map((entry) => {
-    const own = entry.script === undefined ? snakeKeys(entry.config ?? {}) : (entry.config ?? {})
+    const kept = savedToolConfig(entry) ?? {}
+    const own = entry.script === undefined ? snakeKeys(kept) : kept
     const config = Object.hasOwn(configs, entry.name) ? configs[entry.name] : own
     return [entry.name, toolOf(entry, config as JsonObject)] as const
   })
@@ -134,11 +165,24 @@ export function restoredConfig(
   const env: JsonObject = { ...state.env.env, ...state.env.managed }
   if (Object.keys(env).length > 0) view.env = env
   const profiles = state.profiles
+  const inherits = state.profile !== null || Object.hasOwn(profiles, DEFAULT_PROFILE)
   const own: JsonObject = {}
-  for (const record of state.sessions) {
-    const name = `session:${record.session_id}`
-    const held = ownProfile(record as unknown as JsonObject, env, profiles)
-    if (Object.keys(held).length === 0) continue
+  const given = new Map<string | null, GivenRules>()
+  for (const session of state.sessions) {
+    const record = session as unknown as JsonObject
+    const named = record.profile
+    const profile = typeof named === 'string' && Object.hasOwn(profiles, named) ? named : null
+    let rules = given.get(profile)
+    if (rules === undefined) {
+      rules = rulesUnder(profile, state)
+      given.set(profile, rules)
+    }
+    const stated = profile === null ? undefined : profiles[profile]
+    let held = ownProfile(record, stated, rules, env)
+    // No session is created outside every profile where one is the default.
+    if (held === null && profile === null && inherits) held = profileOf(rulesOf(record))
+    if (held === null) continue
+    const name = `session:${session.session_id}`
     if (Object.hasOwn(profiles, name)) {
       throw new Error(`the snapshot saves a profile named '${name}'`)
     }
@@ -148,10 +192,7 @@ export function restoredConfig(
   return view as Record<string, JsonValue>
 }
 
-/**
- * The mounts a load builds, by prefix: an override's block where one is
- * given, at the saved mode, else the saved mount as a block.
- */
+/** The mounts a load builds, by prefix. */
 function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
   if (!isPlainObject(blocks)) throw new Error('override mounts must be a mapping')
   const placed = new Map<string, JsonObject>()
@@ -163,40 +204,54 @@ function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
   const view: JsonObject = {}
   for (const saved of state.mounts) {
     const prefix = normDir(saved.prefix)
-    view[prefix.slice(0, -1) || '/'] = {
-      ...(placed.get(prefix) ?? savedMount(saved, state)),
-      [MountKey.MODE]: saved.mode,
-    }
+    view[prefix.slice(0, -1) || '/'] = mountOf(saved, placed.get(prefix), state)
     placed.delete(prefix)
   }
+  // A block at a prefix the snapshot lacks mounts nothing, but its VFS is
+  // built all the same.
   for (const [prefix, block] of placed) view[prefix.slice(0, -1) || '/'] = block
   return view
 }
 
 /**
- * One saved mount as a config block, its settings named where they are not
- * the ones a block leaving them out gets.
+ * One mount a load builds, as a config block, its settings named where they
+ * are not the ones a block leaving them out gets.
+ *
+ * An override replaces the backend, which is read by the default policy, and
+ * the command limits where it states any. The rest comes back as saved,
+ * whatever the override says (`buildMountArgs`).
  */
-function savedMount(saved: MountSnapshot, state: WorkspaceStateDict): JsonObject {
-  const name = savedVfs(saved)
-  const held = (saved.vfs_state as { config?: unknown }).config
-  const config = snakeKeys(isPlainObject(held) ? held : {})
-  // A disk comes back in RAM, never at the saved root.
-  if (name === VFSName.DISK) delete config.root
-  const read =
-    saved.read === DEFAULT_READ_SPEC.policy && saved.ttl === DEFAULT_READ_SPEC.ttl
-      ? {}
-      : { read: saved.read, ttl: saved.ttl }
+function mountOf(
+  saved: MountSnapshot,
+  placed: JsonObject | undefined,
+  state: WorkspaceStateDict,
+): JsonObject {
+  let backend = placed
+  let read: JsonObject = {}
+  if (backend === undefined) {
+    const name = savedVfs(saved)
+    const held = (saved.vfs_state as { config?: unknown }).config
+    const config = snakeKeys(isPlainObject(held) ? held : {})
+    // A disk comes back in RAM, never at the saved root.
+    if (name === VFSName.DISK) delete config.root
+    backend = { vfs: name, config }
+    if (saved.read !== DEFAULT_READ_SPEC.policy || saved.ttl !== DEFAULT_READ_SPEC.ttl) {
+      read = { read: saved.read, ttl: saved.ttl }
+    }
+  }
+  const { vfs, config, command_limits: limits } = backend
   return {
-    vfs: name,
-    ...stated({ config }),
+    vfs,
+    mode: saved.mode,
     ...read,
     ...(saved.write === state.write ? {} : { write: saved.write }),
     ...stated({
+      config,
       index: saved.index_config,
       sync: saved.sync,
       command_limits: saved.command_limits,
     }),
+    ...stated({ command_limits: limits }),
   }
 }
 
@@ -229,43 +284,145 @@ function toolOf(entry: CLISnapshot, built: JsonObject): JsonObject {
     )
     source = key === undefined ? { cli: entry.spec } : { [key]: entry[key] }
   }
-  const interfaces: JsonObject = {}
-  if (entry.shell_enabled === false) interfaces.cli = false
-  else if (entry.alias !== undefined) interfaces.cli = entry.alias
-  if (entry.mcp_enabled === true) interfaces.mcp = true
-  if (entry.code_mode !== undefined) interfaces.code_mode = entry.code_mode
+  const { name, alias = name } = entry
+  // What a config that names no interfaces gets.
+  const fallback: JsonObject = {
+    cli: entry.mcp === undefined,
+    mcp: entry.mcp !== undefined,
+    code_mode: entry.program === undefined,
+  }
+  const resolved: JsonObject = {
+    cli: (entry.shell_enabled ?? !entry.mcp_only) && (alias === name || alias),
+    mcp: entry.mcp_enabled ?? false,
+    code_mode: entry.code_mode ?? fallback.code_mode,
+  }
+  const interfaces = Object.fromEntries(
+    Object.entries(resolved).filter(([key, held]) => held !== fallback[key]),
+  )
+  if (machine === IN_PROCESS) machine = null
   return { source, ...stated({ machine, runtime: entry.runtime, config, interfaces }) }
+}
+
+/** The rules a profile gives: each mount's mode, and the rest as text to compare. */
+interface GivenRules {
+  readonly modes: Readonly<Record<string, MountMode>>
+  readonly rest: string
+}
+
+function givenRules({ mount_modes: modes, ...rest }: JsonObject): GivenRules {
+  return { modes: (modes ?? {}) as Record<string, MountMode>, rest: sortedJson(rest) }
+}
+
+/** What a session created under a saved profile, or null for none, records of its rules. */
+function rulesUnder(name: string | null, state: WorkspaceStateDict): GivenRules {
+  const profile = name === null ? null : profileFromDict(state.profiles[name] ?? {})
+  const grammars = new Map(BUILTIN_GRAMMARS)
+  const known = new Set(knownCliNames())
+  for (const entry of state.tools) {
+    if (!known.has(entry.spec)) continue
+    const { spec } = cliSpecFor(entry.spec)
+    grammars.set(entry.alias ?? entry.name, { spec, tree: true, passthrough: false })
+  }
+  const processes = state.processes === null ? null : statedProcesses(state.processes)
+  const commands = commandRules(profile, null, grammars, true)
+  const session = new SessionState({ sessionId: '' })
+  narrow(session, compileProfile(profile, name, processes, commands))
+  return givenRules(rulesOf(session.toDict(false) as JsonObject))
+}
+
+/**
+ * The rules a session's record holds. A command tree its inline permissions
+ * added is left out: it only refuses more.
+ */
+function rulesOf(record: JsonObject): JsonObject {
+  const rules = Object.fromEntries(
+    RULES.filter((key) => record[key] != null).map((key) => [key, record[key]]),
+  )
+  const trees = ((rules.command_trees ?? []) as JsonObject[]).filter((tree) => !tree.inline)
+  delete rules.command_trees
+  return trees.length > 0 ? { ...rules, command_trees: trees } : rules
 }
 
 /**
  * What one session's record brings back that neither the workspace's env nor
  * its profile states, as a profile of its own: a pointer read when the
- * session names it, or a policy program run on its lines.
+ * session names it, and its rules where they are not the ones its profile
+ * gives. null when it brings back nothing of the kind.
  */
 function ownProfile(
   record: JsonObject,
+  profile: Readonly<Record<string, unknown>> | undefined,
+  given: GivenRules,
   env: JsonObject,
-  profiles: Readonly<Record<string, Record<string, unknown>>>,
-): JsonObject {
-  const profile = profiles[(record.profile as string | null | undefined) ?? ''] ?? {}
-  const known: JsonObject = { ...env, ...(profile.env as JsonObject | undefined) }
+): JsonObject | null {
+  const stated = (profile?.env ?? {}) as JsonObject
   const pointers = Object.fromEntries(
     Object.entries((record.managed ?? {}) as Record<string, JsonObject>).filter(
-      ([name, pointer]) => !samePointer(known[name], pointer),
+      ([name, pointer]) =>
+        !samePointer(Object.hasOwn(stated, name) ? stated[name] : env[name], pointer),
     ),
   )
-  const policy = (profile.policy ?? {}) as Record<string, JsonObject[]>
-  const programs: JsonObject = {}
-  for (const [method, entries] of Object.entries(
-    (record.scripts ?? {}) as Record<string, JsonObject[]>,
-  )) {
-    const held = entries.map((entry) => programOf(entry, entry))
-    const listed = (policy[method] ?? []).map((entry) =>
-      programOf(entry.script as JsonObject, entry),
-    )
-    if (sortedJson(held) !== sortedJson(listed)) programs[method] = held
+  const held = rulesOf(record)
+  const own = sameRules(givenRules(held), given) ? null : profileOf(held)
+  return Object.keys(pointers).length > 0 ? { ...own, env: pointers } : own
+}
+
+/**
+ * Whether a session holds the rules its profile gives, but for a mount at a
+ * weaker mode, which a session may be created with.
+ */
+function sameRules(held: GivenRules, given: GivenRules): boolean {
+  return (
+    held.rest === given.rest &&
+    Object.entries(given.modes).every(([prefix, mode]) => {
+      const own = held.modes[prefix]
+      return own !== undefined && weakerMode(own, mode) === own
+    })
+  )
+}
+
+/** A session's rules as the profile that states them. */
+function profileOf(rules: JsonObject): JsonObject {
+  const profile: JsonObject = Object.fromEntries(
+    ['command_limits', 'network', 'processes']
+      .filter((key) => key in rules)
+      .map((key) => [key, rules[key]]),
+  )
+  const mounts: Record<string, JsonObject> = Object.fromEntries(
+    Object.entries((rules.mount_modes ?? {}) as JsonObject).map(([prefix, mode]) => [
+      prefix,
+      { mode },
+    ]),
+  )
+  for (const tree of (rules.command_trees ?? []) as { mount: string; commands: JsonObject }[]) {
+    const at = tree.mount === '' ? profile : (mounts[tree.mount] ??= {})
+    at.commands = tree.commands
   }
-  return stated({ env: pointers, policy: programs })
+  const paths: JsonObject = {}
+  if ('hidden_paths' in rules) {
+    const hidden = rules.hidden_paths as { paths: string[]; patterns: string[] }
+    paths.hide = [...hidden.paths, ...hidden.patterns]
+  }
+  if ('shown_paths' in rules) {
+    const { entries } = rules.shown_paths as { entries: { path: string; mode?: string }[] }
+    paths.show = Object.fromEntries(entries.map(({ path, mode }) => [path, mode ?? null]))
+  }
+  if ('hide_reasons' in rules) paths.reasons = rules.hide_reasons
+  if (Object.keys(mounts).length > 0) profile.mounts = mounts
+  if (Object.keys(paths).length > 0) profile.paths = paths
+  if ('hidden_vars' in rules) {
+    const names = rules.hidden_vars as { names: string[]; patterns: string[] }
+    profile.vars = { hide: [...names.names, ...names.patterns] }
+  }
+  if ('scripts' in rules) {
+    profile.policy = Object.fromEntries(
+      Object.entries(rules.scripts as Record<string, JsonObject[]>).map(([method, entries]) => [
+        method,
+        entries.map(programOf),
+      ]),
+    )
+  }
+  return profile
 }
 
 function samePointer(entry: unknown, pointer: JsonObject): boolean {
@@ -275,19 +432,13 @@ function samePointer(entry: unknown, pointer: JsonObject): boolean {
   )
 }
 
-/**
- * A policy program as a profile states it, from what holds its source and
- * what holds its runtime and env: a session's record, or a saved profile,
- * which spell its runtime's config apart.
- */
-function programOf(script: JsonObject, entry: JsonObject): JsonObject {
-  const named = isPlainObject(entry.runtime)
-    ? entry.runtime
-    : { name: entry.runtime, config: entry.config }
-  const config = snakeKeys((named.config ?? {}) as JsonObject)
+/** A policy program as a profile states it, from a session's record. */
+function programOf(entry: JsonObject): JsonObject {
+  const { runtime: name } = entry
+  const config = snakeKeys((entry.config ?? {}) as JsonObject)
   return {
-    script: { source: script.source, language: script.language },
-    runtime: Object.keys(config).length > 0 ? { name: named.name, config } : named.name,
+    script: { source: entry.source, language: entry.language },
+    runtime: Object.keys(config).length > 0 ? { name, config } : name,
     env: entry.env ?? {},
   }
 }

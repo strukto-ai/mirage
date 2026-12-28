@@ -1506,7 +1506,8 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
             ) as state:
                 # A snapshot is the caller's file, so what it brings back
                 # is judged as a config of theirs before any of it builds.
-                await _admit(request, restored_config(state, req.override))
+                view = restored_config(state, req.override, registry.ceilings)
+                await _admit(request, view)
                 runner = await _restore(request, state, req.override, restored)
         except PolicyDenied as e:
             raise HttpError(

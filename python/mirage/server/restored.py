@@ -16,14 +16,33 @@ from collections.abc import Mapping
 from typing import Any
 
 from mirage.cache.file.config import CacheType
+from mirage.commands.cli.specs import cli_spec_for, known_cli_names
+from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
-from mirage.runtime.types import CODE_MODE
+from mirage.policy.profile import profile_from_dict
+from mirage.policy.types import Grammar
+from mirage.runtime.constants import CODE_MODE, IN_PROCESS
 from mirage.server.clone import override_tools
-from mirage.types import DEFAULT_READ_SPEC, VFSName, WritePolicy
+from mirage.types import (
+    DEFAULT_READ_SPEC,
+    Ceilings,
+    MountMode,
+    VFSName,
+    WritePolicy,
+    under_ceiling,
+    weaker_mode,
+)
 from mirage.utils.path import norm_dir
 from mirage.workspace.code_mode.config import CodeModeLimits
-from mirage.workspace.session.constants import MAX_ENV
+from mirage.workspace.session.constants import DEFAULT_PROFILE, MAX_ENV
+from mirage.workspace.session.resolve import (
+    command_rules,
+    compile_profile,
+    narrow,
+)
+from mirage.workspace.session.session import SessionState
+from mirage.workspace.session.validate import BUILTIN_GRAMMARS
 from mirage.workspace.snapshot.keys import (
     CacheKey,
     MountKey,
@@ -35,11 +54,12 @@ from mirage.workspace.snapshot.keys import (
 from mirage.workspace.snapshot.state import (
     check_format_version,
     check_saved_entries,
+    saved_tool_config,
     saved_vfs,
 )
 
-# The settings a snapshot always records, at the values a config that
-# leaves them out gets: the config shown names the others only.
+# The settings a snapshot records, at the values a config that leaves them
+# out gets: the config shown names the others only.
 DEFAULTS: dict[StateKey, Any] = {
     StateKey.IO: IOConfig().model_dump(),
     StateKey.WRITE: WritePolicy.UNCONDITIONAL.value,
@@ -51,17 +71,30 @@ DEFAULTS: dict[StateKey, Any] = {
     StateKey.SYSTEM_TIME: None,
     StateKey.CODE_MODE: CODE_MODE,
     StateKey.CODE_MODE_LIMITS: CodeModeLimits().model_dump(),
-}
-CAPS = {
     StateKey.MAX_MEMORY: MAX_MEMORY,
     StateKey.MAX_ENV: MAX_ENV,
     StateKey.MAX_BODY_BYTES: MAX_BODY_BYTES,
 }
-SAVED = {*DEFAULTS, *CAPS, StateKey.CACHE, StateKey.TOOLS, StateKey.ENV}
+SAVED = {*DEFAULTS, StateKey.CACHE, StateKey.TOOLS, StateKey.ENV}
+# What a session may do, by its record, which a restore takes as saved.
+RULES = (
+    "mount_modes",
+    "hidden_paths",
+    "shown_paths",
+    "hide_reasons",
+    "hidden_vars",
+    "command_trees",
+    "scripts",
+    "command_limits",
+    "network",
+    "processes",
+)
 
 
 def restored_config(
-    state: dict[str, Any], override: dict[str, Any] | None
+    state: dict[str, Any],
+    override: dict[str, Any] | None,
+    ceilings: Ceilings,
 ) -> dict[str, Any]:
     """The config a load builds, shaped as a create's, for the server's
     ``pre_workspace`` policies: everything the snapshot brings back, with
@@ -74,6 +107,7 @@ def restored_config(
     Args:
         state (dict[str, Any]): the snapshot state.
         override (dict[str, Any] | None): the load's override, as written.
+        ceilings (Ceilings): the server's, which hold the defaults too.
 
     Raises:
         ValueError: the state holds what no workspace saves, or the
@@ -88,26 +122,32 @@ def restored_config(
     if written.get(StateKey.SYSTEM_TIME) is not None:
         saved[StateKey.SYSTEM_TIME] = written[StateKey.SYSTEM_TIME]
     view = {k: v for k, v in written.items() if k not in SAVED}
-    for key, default in DEFAULTS.items():
+    defaults = {
+        **DEFAULTS,
+        StateKey.MAX_MEMORY: under_ceiling(MAX_MEMORY, ceilings.max_memory),
+        StateKey.MAX_ENV: under_ceiling(MAX_ENV, ceilings.max_env),
+    }
+    for key, default in defaults.items():
         # One a snapshot from before it existed leaves out is restored as
         # its default.
         if saved.get(key, default) != default:
             view[key.value] = saved[key]
-    for key, cap in CAPS.items():
-        held = saved[key]
-        if not isinstance(held, int) or held > cap:
-            view[key.value] = held
-    limit = state[StateKey.CACHE][CacheKey.LIMIT]
-    if limit:
-        view["cache"] = {"type": CacheType.RAM.value, "limit": limit}
+    cache = state[StateKey.CACHE]
+    if cache[CacheKey.LIMIT]:
+        view["cache"] = {
+            "type": CacheType.RAM.value,
+            "limit": cache[CacheKey.LIMIT],
+        }
+        if cache[CacheKey.MAX_DRAIN_BYTES] is not None:
+            view["cache"]["max_drain_bytes"] = cache[CacheKey.MAX_DRAIN_BYTES]
     view["mounts"] = _mounts_of(state, view.get("mounts", {}))
     configs = override_tools(override)
-    tools = {
-        entry[ToolKey.NAME]: _tool_of(
-            entry, configs.get(entry[ToolKey.NAME], entry[ToolKey.CONFIG])
-        )
-        for entry in state[StateKey.TOOLS]
-    }
+    tools = {}
+    for entry in state[StateKey.TOOLS]:
+        config = configs.get(entry[ToolKey.NAME])
+        if config is None:
+            config = saved_tool_config(entry)
+        tools[entry[ToolKey.NAME]] = _tool_of(entry, config)
     if tools:
         view["tools"] = tools
     saved_env = state[StateKey.ENV] or {}
@@ -115,22 +155,33 @@ def restored_config(
     if env:
         view["env"] = env
     profiles = state[StateKey.PROFILES]
+    default = state[StateKey.PROFILE] or DEFAULT_PROFILE in profiles
     own = {}
+    given: dict[str | None, dict[str, Any]] = {}
     for record in state[StateKey.SESSIONS]:
+        profile = record.get("profile")
+        if profile not in profiles:
+            profile = None
+        if profile not in given:
+            given[profile] = _rules_under(profile, state)
+        held = _own_profile(record, profiles.get(profile), given[profile], env)
+        # No session is created outside every profile where one is the
+        # default.
+        if held is None and profile is None and default:
+            held = _profile_of(_rules_of(record))
+        if held is None:
+            continue
         name = f"session:{record['session_id']}"
-        held = _own_profile(record, env, profiles)
-        if held and name in profiles:
+        if name in profiles:
             raise ValueError(f"the snapshot saves a profile named {name!r}")
-        if held:
-            own[name] = held
+        own[name] = held
     if own:
         view["profiles"] = {**profiles, **own}
     return view
 
 
 def _mounts_of(state: dict[str, Any], blocks: Any) -> dict[str, Any]:
-    """The mounts a load builds, by prefix: an override's block where one
-    is given, at the saved mode, else the saved mount as a block.
+    """The mounts a load builds, by prefix.
 
     Args:
         state (dict[str, Any]): the snapshot state.
@@ -148,47 +199,59 @@ def _mounts_of(state: dict[str, Any], blocks: Any) -> dict[str, Any]:
     view: dict[str, Any] = {}
     for saved in state[StateKey.MOUNTS]:
         prefix = norm_dir(saved[MountKey.PREFIX])
-        block = placed.pop(prefix, None)
-        view[prefix.rstrip("/") or "/"] = {
-            **(_saved_mount(saved, state) if block is None else block),
-            "mode": saved[MountKey.MODE],
-        }
+        view[prefix.rstrip("/") or "/"] = _mount_of(
+            saved, placed.pop(prefix, None), state
+        )
+    # A block at a prefix the snapshot lacks mounts nothing, but its VFS is
+    # built all the same.
     unmatched = {k.rstrip("/") or "/": block for k, block in placed.items()}
     return {**view, **unmatched}
 
 
-def _saved_mount(
-    saved: dict[str, Any], state: dict[str, Any]
+def _mount_of(
+    saved: dict[str, Any],
+    placed: dict[str, Any] | None,
+    state: dict[str, Any],
 ) -> dict[str, Any]:
-    """One saved mount as a config block, its settings named where they
-    are not the ones a block leaving them out gets.
+    """One mount a load builds, as a config block, its settings named
+    where they are not the ones a block leaving them out gets.
+
+    An override replaces the backend, which is read by the default policy,
+    and the command limits where it states any. The rest comes back as
+    saved, whatever the override says (``build_mount_args``).
 
     Args:
         saved (dict[str, Any]): the ``mounts`` entry.
+        placed (dict[str, Any] | None): the override's block at its prefix.
         state (dict[str, Any]): the state it is in, for the defaults its
             mounts inherit.
     """
-    name, _ = saved_vfs(saved)
-    block: dict[str, Any] = {"vfs": name}
-    config = dict(saved[MountKey.VFS_STATE].get(VFSStateKey.CONFIG) or {})
-    if name == VFSName.DISK:
-        # A disk comes back at a root of its own, never the saved one.
-        config.pop("root", None)
-    if config:
-        block["config"] = config
-    read = (saved[MountKey.READ], saved[MountKey.TTL])
-    if read != (DEFAULT_READ_SPEC.policy.value, DEFAULT_READ_SPEC.ttl):
-        block["read"], block["ttl"] = read
-    if saved[MountKey.WRITE] != state[StateKey.WRITE]:
-        block["write"] = saved[MountKey.WRITE]
-    for key, shown in (
-        (MountKey.INDEX_CONFIG, "index"),
-        (MountKey.SYNC, "sync"),
-        (MountKey.COMMAND_LIMITS, "command_limits"),
-    ):
-        if saved.get(key):
-            block[shown] = saved[key]
-    return block
+    backend, read = placed, {}
+    if backend is None:
+        name, _ = saved_vfs(saved)
+        config = dict(saved[MountKey.VFS_STATE].get(VFSStateKey.CONFIG) or {})
+        if name == VFSName.DISK:
+            # A disk comes back at a root of its own, never the saved one.
+            config.pop("root", None)
+        backend = {"vfs": name, "config": config}
+        policy, ttl = saved[MountKey.READ], saved[MountKey.TTL]
+        if (policy, ttl) != (DEFAULT_READ_SPEC.policy, DEFAULT_READ_SPEC.ttl):
+            read = {"read": policy, "ttl": ttl}
+    write = saved[MountKey.WRITE]
+    rest = {
+        "write": None if write == state[StateKey.WRITE] else write,
+        "config": backend.get("config"),
+        "index": saved.get(MountKey.INDEX_CONFIG),
+        "sync": saved.get(MountKey.SYNC),
+        "command_limits": backend.get("command_limits")
+        or saved.get(MountKey.COMMAND_LIMITS),
+    }
+    return {
+        "vfs": backend.get("vfs"),
+        "mode": saved[MountKey.MODE],
+        **read,
+        **{key: value for key, value in rest.items() if value},
+    }
 
 
 def _tool_of(
@@ -230,17 +293,23 @@ def _tool_of(
             ),
             {"cli": entry[ToolKey.SPEC]},
         )
-    interfaces: dict[str, Any] = {}
-    if entry.get(ToolKey.SHELL_ENABLED) is False:
-        interfaces["cli"] = False
-    elif ToolKey.ALIAS in entry:
-        interfaces["cli"] = entry[ToolKey.ALIAS]
-    if entry.get(ToolKey.MCP_ENABLED):
-        interfaces["mcp"] = True
-    if ToolKey.CODE_MODE in entry:
-        interfaces["code_mode"] = entry[ToolKey.CODE_MODE]
+    name = entry[ToolKey.NAME]
+    alias = entry.get(ToolKey.ALIAS, name)
+    shell = entry.get(ToolKey.SHELL_ENABLED, not entry.get(ToolKey.MCP_ONLY))
+    # What a config that names no interfaces gets.
+    default = {
+        "cli": ToolKey.MCP not in entry,
+        "mcp": ToolKey.MCP in entry,
+        "code_mode": ToolKey.PROGRAM not in entry,
+    }
+    built = {
+        "cli": (alias == name or alias) if shell else False,
+        "mcp": entry.get(ToolKey.MCP_ENABLED, False),
+        "code_mode": entry.get(ToolKey.CODE_MODE, default["code_mode"]),
+    }
+    interfaces = {k: v for k, v in built.items() if v != default[k]}
     block = {
-        "machine": machine,
+        "machine": None if machine == IN_PROCESS else machine,
         "runtime": entry.get(ToolKey.RUNTIME),
         "config": config,
         "interfaces": interfaces,
@@ -248,37 +317,135 @@ def _tool_of(
     return {"source": source, **{k: v for k, v in block.items() if v}}
 
 
-def _own_profile(
-    record: dict[str, Any], env: dict[str, Any], profiles: dict[str, Any]
-) -> dict[str, Any]:
-    """What one session's record brings back that neither the workspace's
-    env nor its profile states, as a profile of its own: a pointer read
-    when the session names it, or a policy program run on its lines.
+def _rules_under(name: str | None, state: dict[str, Any]) -> dict[str, Any]:
+    """What a session created under a saved profile records of its rules.
+
+    Args:
+        name (str | None): the profile, None for no profile.
+        state (dict[str, Any]): the snapshot state.
+    """
+    profile = None
+    if name is not None:
+        profile = profile_from_dict(state[StateKey.PROFILES][name])
+    grammars = dict(BUILTIN_GRAMMARS)
+    known = known_cli_names()
+    for entry in state[StateKey.TOOLS]:
+        if entry[ToolKey.SPEC] in known:
+            head = entry.get(ToolKey.ALIAS, entry[ToolKey.NAME])
+            spec = cli_spec_for(entry[ToolKey.SPEC]).spec
+            grammars[head] = Grammar(spec, tree=True)
+    processes = state[StateKey.PROCESSES]
+    if processes is not None:
+        processes = ProcessPermissions.model_validate(processes)
+    commands = command_rules(profile, None, grammars, defer=True)
+    session = SessionState(session_id="")
+    narrow(session, compile_profile(profile, name, processes, commands))
+    return _rules_of(session.to_dict(variables=False))
+
+
+def _rules_of(record: dict[str, Any]) -> dict[str, Any]:
+    """The rules a session's record holds. A command tree its inline
+    permissions added is left out: it only refuses more.
 
     Args:
         record (dict[str, Any]): the session's record.
-        env (dict[str, Any]): the workspace's env entries.
-        profiles (dict[str, Any]): the saved profile table.
     """
-    profile = profiles.get(record.get("profile") or "") or {}
-    stated = {**env, **(profile.get("env") or {})}
+    rules = {key: record.get(key) for key in RULES}
+    trees = rules["command_trees"] or []
+    rules["command_trees"] = [t for t in trees if not t.get("inline")]
+    return {key: rule for key, rule in rules.items() if rule not in (None, [])}
+
+
+def _own_profile(
+    record: dict[str, Any],
+    profile: dict[str, Any] | None,
+    given: dict[str, Any],
+    env: dict[str, Any],
+) -> dict[str, Any] | None:
+    """What one session's record brings back that neither the workspace's
+    env nor its profile states, as a profile of its own: a pointer read
+    when the session names it, and its rules where they are not the ones
+    its profile gives. None when it brings back nothing of the kind.
+
+    Args:
+        record (dict[str, Any]): the session's record.
+        profile (dict[str, Any] | None): the saved profile it names.
+        given (dict[str, Any]): the rules that profile gives.
+        env (dict[str, Any]): the workspace's env entries.
+    """
+    stated = (profile or {}).get("env") or {}
     pointers = {
         name: pointer
         for name, pointer in (record.get("managed") or {}).items()
-        if not _same_pointer(stated.get(name), pointer)
+        if not _same_pointer(stated.get(name, env.get(name)), pointer)
     }
-    policy = profile.get("policy") or {}
-    programs = {}
-    for method, entries in (record.get("scripts") or {}).items():
-        held = [_program_of(entry, entry) for entry in entries]
-        listed = [
-            _program_of(entry["script"], entry)
-            for entry in policy.get(method, [])
-        ]
-        if held != listed:
-            programs[method] = held
-    own = {"env": pointers, "policy": programs}
-    return {key: value for key, value in own.items() if value}
+    held = _rules_of(record)
+    own = None if _same_rules(held, given) else _profile_of(held)
+    return {**(own or {}), "env": pointers} if pointers else own
+
+
+def _same_rules(held: dict[str, Any], given: dict[str, Any]) -> bool:
+    """Whether a session holds the rules its profile gives, but for a mount
+    at a weaker mode, which a session may be created with.
+
+    Args:
+        held (dict[str, Any]): the session's rules (``_rules_of``).
+        given (dict[str, Any]): the profile's (``_rules_under``).
+    """
+    modes = held.get("mount_modes", {})
+    return {**held, "mount_modes": None} == {
+        **given,
+        "mount_modes": None,
+    } and all(
+        prefix in modes
+        and weaker_mode(MountMode(modes[prefix]), MountMode(mode))
+        == modes[prefix]
+        for prefix, mode in given.get("mount_modes", {}).items()
+    )
+
+
+def _profile_of(rules: dict[str, Any]) -> dict[str, Any]:
+    """A session's rules as the profile that states them.
+
+    Args:
+        rules (dict[str, Any]): the rules (``_rules_of``).
+    """
+    profile: dict[str, Any] = {
+        key: rules[key]
+        for key in ("command_limits", "network", "processes")
+        if key in rules
+    }
+    mounts: dict[str, dict[str, Any]] = {
+        prefix: {"mode": mode}
+        for prefix, mode in rules.get("mount_modes", {}).items()
+    }
+    for tree in rules.get("command_trees", []):
+        at = mounts.setdefault(tree["mount"], {}) if tree["mount"] else profile
+        at["commands"] = tree["commands"]
+    paths: dict[str, Any] = {}
+    if "hidden_paths" in rules:
+        hidden = rules["hidden_paths"]
+        paths["hide"] = [*hidden["paths"], *hidden["patterns"]]
+    if "shown_paths" in rules:
+        paths["show"] = {
+            entry["path"]: entry.get("mode")
+            for entry in rules["shown_paths"]["entries"]
+        }
+    if "hide_reasons" in rules:
+        paths["reasons"] = rules["hide_reasons"]
+    if mounts:
+        profile["mounts"] = mounts
+    if paths:
+        profile["paths"] = paths
+    if "hidden_vars" in rules:
+        names = rules["hidden_vars"]
+        profile["vars"] = {"hide": [*names["names"], *names["patterns"]]}
+    if "scripts" in rules:
+        profile["policy"] = {
+            method: [_program_of(entry) for entry in entries]
+            for method, entries in rules["scripts"].items()
+        }
+    return profile
 
 
 def _same_pointer(entry: Any, pointer: dict[str, Any]) -> bool:
@@ -288,25 +455,15 @@ def _same_pointer(entry: Any, pointer: dict[str, Any]) -> bool:
     )
 
 
-def _program_of(
-    script: dict[str, Any], entry: dict[str, Any]
-) -> dict[str, Any]:
-    """A policy program as a profile states it, from a session's record or
-    a saved profile, which spell its runtime's config apart.
+def _program_of(entry: dict[str, Any]) -> dict[str, Any]:
+    """A policy program as a profile states it, from a session's record.
 
     Args:
-        script (dict[str, Any]): what holds the source and language.
-        entry (dict[str, Any]): what holds the runtime and env.
+        entry (dict[str, Any]): the program's entry in the record.
     """
-    runtime = entry["runtime"]
-    config = entry.get("config") or {}
-    if isinstance(runtime, dict):
-        runtime, config = runtime["name"], runtime.get("config") or {}
+    runtime, config = entry["runtime"], entry.get("config")
     return {
-        "script": {
-            "source": script["source"],
-            "language": script["language"],
-        },
+        "script": {"source": entry["source"], "language": entry["language"]},
         "runtime": {"name": runtime, "config": config} if config else runtime,
         "env": entry.get("env") or {},
     }

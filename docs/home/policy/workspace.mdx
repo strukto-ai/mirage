@@ -27,10 +27,12 @@ config before any mount is built or any secret is read. `ctx` carries
 
 A snapshot is a file the caller uploads, so a load is judged as if they had
 written its contents as a config: its mounts, tools, env, profiles and
-network setting appear under the keys a create uses. A pointer or a policy
-program that only a saved session holds appears under `profiles`, as
-`session:<id>`. A saved disk mount shows no `root`, because a load never
-reopens it: the files come back from the snapshot.
+network setting appear under the keys a create uses. An `override` replaces a
+mount's backend, and what the mount keeps, such as its index or its write
+policy, still shows. A saved session with a pointer of its own, or with rules
+other than its profile's, appears under `profiles` as `session:<id>`. A saved
+disk mount shows no `root`, because a load never reopens it: the files come
+back from the snapshot.
 
 A rule is safest when it lists the mounts it allows. A mount's `vfs` can also
 name a class in code (`my_pkg.backends:Wiki`), so a rule that refuses only

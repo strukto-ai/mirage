@@ -123,6 +123,12 @@ def _session(**fields: Any) -> Callable[[dict[str, Any]], None]:
     return lambda manifest: manifest["sessions"][0].update(fields)
 
 
+def _named(manifest: dict[str, Any]) -> None:
+    record = manifest["sessions"][0]
+    record["managed"] = {"K": _POINTER}
+    manifest["profiles"] = {f"session:{record['session_id']}": {}}
+
+
 _POINTER = {"from": "env", "ref": "", "key": "HOME"}
 _PROGRAM = {
     "profile": "",
@@ -169,6 +175,8 @@ _PROGRAM = {
         ),
         _session(managed={"K": _POINTER}),
         _session(scripts={"pre_command": [_PROGRAM]}),
+        _session(network={"allowed_domains": ["127.0.0.1"]}),
+        _session(command_limits={"@line": {"timeout_seconds": 0}}),
         lambda m: m.update(network={"allowed_domains": ["127.0.0.1"]}),
         lambda m: m["cache"].update(limit=2**40),
         lambda m: m["code_mode_limits"].update(max_calls=2**40),
@@ -185,6 +193,8 @@ _PROGRAM = {
         "profile-program",
         "session-pointer",
         "session-program",
+        "session-network",
+        "session-limits",
         "network",
         "cache",
         "code-mode-limits",
@@ -400,22 +410,24 @@ async def test_an_override_is_judged_as_it_is_built():
             "source": {"script": "print(1)"},
             "machine": "host",
         }
+        index = {"type": "redis", "ttl": 5, "url": "redis://127.0.0.1:1/0"}
+        r = await _load(
+            client,
+            _mount(index_config=index),
+            {"mounts": {"/data": {"vfs": "ram", "index": {"type": "ram"}}}},
+        )
+        assert r.status_code == 403, r.text
+        assert policy.seen[-1]["mounts"]["/data"]["index"] == index
         await app.state.registry.close_all()
 
 
 @pytest.mark.asyncio
 async def test_a_profile_saved_under_a_session_name_is_refused():
     app = build_app(idle_grace_seconds=10.0, policies=[Watcher()])
-
-    def named(manifest: dict[str, Any]) -> None:
-        record = manifest["sessions"][0]
-        record["managed"] = {"K": _POINTER}
-        manifest["profiles"] = {f"session:{record['session_id']}": {}}
-
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        r = await _load(client, named)
+        r = await _load(client, _named)
         assert r.status_code == 400, r.text
         assert "saves a profile named" in r.text
         await app.state.registry.close_all()
