@@ -160,7 +160,7 @@ def restored_config(
     given: dict[str | None, dict[str, Any]] = {}
     for record in state[StateKey.SESSIONS]:
         profile = record.get("profile")
-        if profile not in profiles:
+        if not isinstance(profile, str) or profile not in profiles:
             profile = None
         if profile not in given:
             given[profile] = _rules_under(profile, state)
