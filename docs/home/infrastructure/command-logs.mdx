@@ -573,6 +573,39 @@ tool or Code Mode run overlaps it in the same workspace. Other workspaces
 keep their own capture behavior. The workspace's command history and any
 instrumentation you add have separate settings.
 
+## Tool metrics
+
+To measure calls independently of trace sampling, configure your application's
+global OpenTelemetry meter provider and set `MIRAGE_TOOL_METRICS=1` or
+`true` in the host environment. Both SDKs create instruments on first use
+under `mirage.observe`. Your provider controls aggregation and export.
+Metrics are off by default. Mirage starts no exporter or polling task.
+
+| Instrument | Measurement |
+| --- | --- |
+| `mirage.operation.count` | Counter of completed operations, in `{operation}`. |
+| `mirage.operation.duration` | Histogram of elapsed seconds through the response. |
+
+Durations use the workspace's monotonic clock. Both SDKs suggest histogram
+boundaries from 1 ms to 60 s so short calls can be distinguished. The
+provider can override these boundaries.
+
+The only measurement attributes are `operation` (`tool.call` or
+`code.execute`) and `outcome` (`success` or `error`). Tool names, session IDs,
+arguments and results stay out of these attributes. Counting starts at
+the same boundary as the corresponding span. Requests rejected before
+dispatch add no calls. After dispatch, returned errors, exceptions and
+cancellations count as errors. In TypeScript, when a guest stops accepting
+replies, a pending tool call records cancellation once. Host cleanup can
+continue without adding another measurement. A failing measurement clock,
+meter or diagnostic sink preserves the caller's original result or error.
+
+A program that handles a failed tool call records a successful
+`code.execute` and a failed `tool.call`. Discovery, built-in `code_wait`
+polls and underlying transport requests add no calls. For background
+execution, the initial response ends the measurement even if the cell
+continues running.
+
 ## Spans
 
 Each line's spans form one tree: the `shell` span and everything it

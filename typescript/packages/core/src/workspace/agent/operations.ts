@@ -22,7 +22,8 @@ import {
   toolOutput,
 } from '../tools/functions.ts'
 import { materialize } from '../../io/types.ts'
-import { failOperation, operationSpan, privateScope } from '../../observe/trace.ts'
+import type { Clock } from '../../utils/clock.ts'
+import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -110,6 +111,7 @@ export interface CodeTool extends MCPTool {
 /** What a tool table acts through: one session's entry points (`Session`). */
 export interface SessionLike {
   readonly sessionId: string
+  readonly recordClock: Clock
   readonly state: SessionState
   readonly decisions: Decisions
   readonly vfs: Files
@@ -277,13 +279,14 @@ function operationResult<T extends ToolResult | WorkspaceMediaRead>(
   run: () => Promise<T>,
   args?: Readonly<Record<string, unknown>>,
 ): Promise<T> {
-  return operationSpan(
+  return toolSpan(
+    session.recordClock,
     name,
     attributes,
-    async (span) => {
+    async (span, fail) => {
       if (args !== undefined) toolInput(span, args)
       const result = await run()
-      if ('isError' in result && result.isError) failOperation(span)
+      if ('isError' in result && result.isError) fail()
       if ('content' in result && result.content.length === 1 && result.content[0]) {
         toolOutput(span, result.content[0].text)
       }
@@ -599,6 +602,11 @@ export class MirageToolOperations {
     }
     if ('runtime' in args && args.runtime !== 'monty' && args.runtime !== 'quickjs') {
       return errorResult('code_execute: choose monty or quickjs\n')
+    }
+    // Match Python's pre-dispatch rejection of explicit null options.
+    for (const key of ['yield_time_ms', 'max_output_tokens']) {
+      if (args[key] === null)
+        return errorResult(`code_execute: ${key} must be a nonnegative safe integer\n`)
     }
     const runtime = pinned ?? (args.runtime as CodeRuntime | undefined)
     const code = args.code
