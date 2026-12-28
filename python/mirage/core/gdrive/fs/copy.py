@@ -167,15 +167,16 @@ async def copy(
     drive = client.drive
     dst_entry = await live_row(client, dst, dst_entry)
     src_node = node_of(entry)
+    name = drive_target_name(
+        posixpath.basename(dst.vfs_path), src_node.mime_type
+    )
     if src_node.is_folder:
         if dst_entry is not None and dst_entry.type is not FileType.DIRECTORY:
             raise enotdir(dst.virtual)
         made = None
         if dst_entry is None:
             dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
-            created = await drive.create_folder(
-                posixpath.basename(dst.vfs_path), dst_parent_id
-            )
+            created = await drive.create_folder(name, dst_parent_id)
             dst_id = created["id"]
             made = stat_from_item(created)
         else:
@@ -187,9 +188,6 @@ async def copy(
     if dst_entry is not None and dst_entry.extra["file_id"] == src_node.id:
         return None
     dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
-    name = drive_target_name(
-        posixpath.basename(dst.vfs_path), src_node.mime_type
-    )
     if dst_entry is None:
         item = await drive.copy_file(src_node.id, name, dst_parent_id)
         return stat_from_item(item) if isinstance(item, dict) else None

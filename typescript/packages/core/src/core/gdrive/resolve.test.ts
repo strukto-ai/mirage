@@ -49,6 +49,8 @@ describe('gdrive resolve', () => {
     expect(driveTargetName('new.gdoc.json', DOC_MIME)).toBe('new')
     expect(driveTargetName('new.gdoc.json', 'text/plain')).toBe('new.gdoc.json')
     expect(driveTargetName('new.txt', DOC_MIME)).toBe('new.txt')
+    expect(driveTargetName('Q3∕Q4.gdoc.json', DOC_MIME)).toBe('Q3/Q4')
+    expect(driveTargetName('Lease 7∕1∕2.txt', 'text/plain')).toBe('Lease 7/1/2.txt')
   })
 })
 

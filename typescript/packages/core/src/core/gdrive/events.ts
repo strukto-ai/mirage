@@ -26,7 +26,7 @@ import {
 import { virtualOf } from '../../events/payload.ts'
 import { compareCodePoints, sortedJson } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/client.ts'
-import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
+import { FOLDER_MIME, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/readdir.ts'
 import { rootContext } from './resolve.ts'
@@ -57,11 +57,6 @@ function decode(checkpoint: string | null): FeedState | null {
 function isFolder(item: DriveFile): boolean {
   if (item.mimeType !== FOLDER_MIME) return false
   return !(item.driveId !== undefined && item.driveId !== '' && (item.parents ?? []).length === 0)
-}
-
-/** The name the listing gives `item`. */
-function filenameOf(item: DriveFile): string {
-  return item.name + (MIME_TO_EXT[item.mimeType ?? ''] ?? '')
 }
 
 /** A virtual path on the mount as a path below its root, '' for the root. */
@@ -167,7 +162,7 @@ class Places {
       return [name, name !== '' ? this.top : '']
     }
     const parent = parents[0]
-    if (parent === undefined) return [item.name, '']
+    if (parent === undefined) return [vfsName(item), '']
     return [await this.listed(item, parent), parent]
   }
 
@@ -260,7 +255,7 @@ export class GDriveDeltaHook implements DeltaHook {
     }
     for (const [itemId, item, gone] of entries) {
       if (item !== null && isFolder(item)) {
-        places.folders[itemId] = [item.name, item.parents?.[0] ?? '']
+        places.folders[itemId] = [vfsName(item), item.parents?.[0] ?? '']
       } else if (gone) {
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete places.folders[itemId]
@@ -278,7 +273,7 @@ export class GDriveDeltaHook implements DeltaHook {
       let where: string | null = null
       if (item !== null) {
         const base = await places.under(item.parents ?? [])
-        const name = shares.listed.get(itemId) ?? filenameOf(item)
+        const name = shares.listed.get(itemId) ?? vfsName(item)
         if (base !== null) where = virtualOf(root, `${base}/${name}`)
       }
       if (gone && where !== null && !Object.hasOwn(seen, itemId)) seen[itemId] = where
@@ -363,7 +358,7 @@ class Shares {
       if (item !== null && parent !== undefined) {
         const base = await places.under(item.parents ?? [])
         if (base !== null) {
-          slot = [parent, filenameOf(item)]
+          slot = [parent, vfsName(item)]
           want(wanted, parent, slot[1])
           if (gone) want(left, parent, slot[1])
           corpus.set(parent, item.driveId ?? null)

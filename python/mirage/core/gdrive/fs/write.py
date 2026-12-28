@@ -17,7 +17,11 @@ import posixpath
 from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
-from mirage.core.gdrive.resolve import eacces_on_denied, parent_folder
+from mirage.core.gdrive.resolve import (
+    drive_target_name,
+    eacces_on_denied,
+    parent_folder,
+)
 from mirage.errors.fs import eacces, eisdir
 from mirage.io.stream import close_quietly, counted, ensure_stream
 from mirage.io.types import ByteSource
@@ -74,7 +78,9 @@ async def write(
         else:
             parent_id, _ = await parent_folder(client, path, parent)
             reply = await drive.upload_file(
-                posixpath.basename(key), parent_id, body
+                drive_target_name(posixpath.basename(key), ""),
+                parent_id,
+                body,
             )
     finally:
         await close_quietly(data)

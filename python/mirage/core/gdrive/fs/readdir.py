@@ -21,6 +21,7 @@ import aiohttp
 
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.client import GDriveClient
+from mirage.core.gdrive.constants import SLASH
 from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
@@ -42,6 +43,7 @@ _RESOURCE_TYPES = {
 
 
 def unique_shared_drive_name(name: str, existing_names: set[str]) -> str:
+    name = name.replace("/", SLASH)
     if name not in existing_names:
         return name
     filename = f"{name} [Shared Drive]"
@@ -53,13 +55,14 @@ def unique_shared_drive_name(name: str, existing_names: set[str]) -> str:
 
 
 def vfs_name(item: Mapping[str, Any]) -> str:
-    """The rendered vfs filename for a Drive item.
+    """The rendered vfs filename for a Drive item, a ``/`` in its name
+    shown as ``∕``, which ``drive_target_name`` turns back.
 
     Args:
         item (dict): Drive file resource.
     """
     ext = MIME_TO_EXT.get(item.get("mimeType") or "")
-    name = str(item.get("name", ""))
+    name = str(item.get("name", "")).replace("/", SLASH)
     return f"{name}{ext}" if ext else name
 
 
@@ -144,8 +147,8 @@ def listed_rows(items: Sequence[Mapping[str, Any]]) -> list[FileStat]:
     """One folder's items as its listing names them (``listed_names``).
 
     A row listed under its id keeps the name it shares in
-    ``extra["shared_name"]``: what Drive calls it, which a change that
-    names it (a replace, a move undone) compares and writes back.
+    ``extra["shared_name"]``: what it would list as alone, which a change
+    that names it (a replace, a move undone) compares and writes back.
 
     Args:
         items (Sequence[dict]): Drive file resources of one folder.
@@ -208,7 +211,8 @@ async def items_naming(
     the items of those names decide it, read in one query. An alias is
     settled only by the whole folder, since any other group's ids may
     spell it too, so when a name is held twice or carries ``__`` the
-    folder is listed.
+    folder is listed. So is it for a ``∕``, which may be a ``/`` or a
+    ``∕`` of the Drive name, where a query matches one spelling.
 
     Args:
         drive (DriveApi): the Drive client.
@@ -216,7 +220,7 @@ async def items_naming(
         drive_id (str | None): its shared drive, None for My Drive.
         rendered (Collection[str]): the vfs filenames.
     """
-    if not any("__" in one for one in rendered):
+    if not any("__" in one or SLASH in one for one in rendered):
         items = await _named_siblings(drive, folder_id, drive_id, rendered)
         held = [vfs_name(item) for item in items]
         if len(held) == len(set(held)):
@@ -247,7 +251,7 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
     Args:
         item (dict[str, Any]): a Drive file resource with ``ITEM_FIELDS``.
     """
-    name = item.get("name", "")
+    name = vfs_name(item)
     mime = item.get("mimeType") or ""
     modified = item.get("modifiedTime", "")
     extra: dict[str, Any] = {"file_id": item.get("id"), "mime_type": mime}
@@ -261,7 +265,6 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
         )
     resource_type = resource_type_for(mime)
     ext = MIME_TO_EXT.get(mime)
-    vfs_name = f"{name}{ext}" if ext else name
     if item.get("md5Checksum"):
         extra["md5_checksum"] = item["md5Checksum"]
     if item.get("headRevisionId"):
@@ -277,10 +280,10 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
         int(item["size"]) if not ext and item.get("size") is not None else None
     )
     return FileStat(
-        name=vfs_name,
+        name=name,
         size=size,
         type=FileType.FILE,
-        content=content_type_for_path(vfs_name),
+        content=content_type_for_path(name),
         modified=modified,
         fingerprint=drive_fingerprint(
             resource_type,

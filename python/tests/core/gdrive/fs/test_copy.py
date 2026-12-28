@@ -45,6 +45,31 @@ async def test_copy_file(google_account):
 
 
 @pytest.mark.asyncio
+async def test_a_copy_keeps_the_slashes_in_drive_names(google_account):
+    src = await google_account.folder("Q3/Q4")
+    await google_account.upload("Lease 7/1.txt", b"data", src)
+    await google_account.folder("out")
+    client = google_account.drive_client()
+    await call(copy, readdir, client, spec("/Q3∕Q4"), dst=spec("/out/Q3∕Q4"))
+    await call(
+        copy,
+        readdir,
+        client,
+        spec("/Q3∕Q4/Lease 7∕1.txt"),
+        dst=spec("/out/Lease 7∕1.txt"),
+    )
+    names = [item["name"] for item in await google_account.items()]
+    assert sorted(names) == [
+        "Lease 7/1.txt",
+        "Lease 7/1.txt",
+        "Lease 7/1.txt",
+        "Q3/Q4",
+        "Q3/Q4",
+        "out",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_copy_overwrites_existing_file(google_account):
     await google_account.upload("src.txt", b"new")
     await google_account.upload("dst.txt", b"old")

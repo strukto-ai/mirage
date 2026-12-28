@@ -290,4 +290,61 @@ describe('GDriveDeltaHook', () => {
       ['unknown', '/drive/twin'],
     ])
   })
+
+  // Twin of test_a_slash_in_a_name_is_placed_as_the_listing_names_it.
+  it('places a name with a slash as the listing names it', async () => {
+    const folder = await account.folder('Q3/Q4')
+    const made = await account.upload('1/2.txt', 'x', folder)
+    const drive = await account.sharedDrive('Ops/EU')
+    const inDrive = await account.upload('d.txt', 'd', drive)
+    const hook = buildDeltaHook(account.driveClient())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(made, { modifiedTime: EDITED })
+    await account.patch(inDrive, { modifiedTime: EDITED })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    // The child is listed before the rename of the folder it is in.
+    await account.patch(made, { modifiedTime: EDITED_AGAIN })
+    await account.patch(folder, { name: 'Q4/Q1', modifiedTime: EDITED_AGAIN })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    await account.patch(made, { trashed: true })
+    const third = await hook.pull(ROOT, second.checkpoint)
+    expect(kinds(first)).toEqual([
+      ['update', '/drive/Q3∕Q4/1∕2.txt'],
+      ['update', '/drive/Ops∕EU/d.txt'],
+    ])
+    expect(kinds(second)).toEqual([
+      ['delete', '/drive/Q3∕Q4/1∕2.txt'],
+      ['create', '/drive/Q4∕Q1/1∕2.txt'],
+      ['delete', '/drive/Q3∕Q4'],
+      ['create', '/drive/Q4∕Q1'],
+    ])
+    expect(kinds(third)).toEqual([['delete', '/drive/Q4∕Q1/1∕2.txt']])
+  })
+
+  // Twin of test_a_trashed_name_with_a_slash_leaves_the_path_it_listed_at.
+  it('reports a trashed name with a slash at the path it listed at', async () => {
+    const folder = await account.folder('Q3/Q4')
+    const made = await account.upload('1/2.txt', 'x', folder)
+    const hook = buildDeltaHook(account.driveClient())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(folder, { trashed: true })
+    await account.patch(made, { trashed: true })
+    expect(kinds(await hook.pull(ROOT, baseline.checkpoint))).toEqual([
+      ['delete', '/drive/Q3∕Q4'],
+      ['delete', '/drive/Q3∕Q4/1∕2.txt'],
+    ])
+  })
+
+  // Twin of test_a_change_to_an_older_file_of_a_slash_name_is_at_its_id.
+  it('reports an older file of a slash name at its id', async () => {
+    const old = await account.upload('a/b.txt', 'old')
+    await account.upload('a/b.txt', 'new')
+    const hook = buildDeltaHook(account.driveClient())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    expect(kinds(await hook.pull(ROOT, baseline.checkpoint))).toEqual([
+      ['update', `/drive/a∕b__${old}.txt`],
+      ['unknown', '/drive'],
+    ])
+  })
 })

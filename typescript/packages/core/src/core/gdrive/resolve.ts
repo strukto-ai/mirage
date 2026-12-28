@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { GDriveClient } from './client.ts'
+import { SLASH } from './constants.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { eacces, enoent, enotdir } from '../../errors/fs.ts'
 import { GoogleApiError } from '../google/client.ts'
@@ -65,15 +66,13 @@ export function eaccesOnDenied<A extends unknown[], R>(
   }
 }
 
-// Destination Drive name for moving/copying an item to a vfs basename: a
-// google-native file's Drive name has no rendered suffix, so the suffix
-// matching the item's MIME type is stripped.
+// The Drive name an item written at a vfs basename takes. A `∕` goes back to
+// the `/` it lists for (`vfsName`), and a google-native file's Drive name has no
+// rendered suffix, so the suffix matching the item's MIME type is stripped.
 export function driveTargetName(basename: string, mimeType: string): string {
   const ext = MIME_TO_EXT[mimeType]
-  if (ext !== undefined && basename.endsWith(ext) && basename.length > ext.length) {
-    return basename.slice(0, -ext.length)
-  }
-  return basename
+  const native = ext !== undefined && basename.endsWith(ext) && basename.length > ext.length
+  return (native ? basename.slice(0, -ext.length) : basename).replaceAll(SLASH, '/')
 }
 
 export function nodeFromItem(item: DriveFile, driveId: string | null): DriveNode {

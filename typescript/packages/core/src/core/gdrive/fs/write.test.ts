@@ -91,6 +91,16 @@ describe('gdrive write', () => {
     expect(await account.content(item?.id ?? '')).toBe('hello')
   })
 
+  // Twin of test_a_write_keeps_the_slash_in_a_drive_name.
+  it('keeps the slash in a Drive name', async () => {
+    const held = await account.upload('a/b.txt', 'old')
+    await written('/a∕b.txt', 'new')
+    await written('/c∕d.txt', 'made')
+    expect((await account.item(held)).name).toBe('a/b.txt')
+    expect(await account.content(held)).toBe('new')
+    expect(await account.find('c/d.txt')).not.toBeNull()
+  })
+
   it('overwrites the same id', async () => {
     const id = await account.upload('f.txt', 'old')
     await written('/f.txt', 'new')

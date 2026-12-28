@@ -124,13 +124,14 @@ export const copy = eaccesOnDenied(async function (
   const dstEntry = await liveRow(client, dst, handed.dstEntry)
   const dstKey = dst.vfsPath
   const basename = dstKey.includes('/') ? dstKey.slice(dstKey.lastIndexOf('/') + 1) : dstKey
+  const target = driveTargetName(basename, srcNode.mimeType)
   if (srcNode.mimeType === FOLDER_MIME) {
     if (dstEntry !== null && dstEntry.type !== FileType.DIRECTORY) throw enotdir(dst)
     let made: FileStat | null = null
     let dstId: string
     if (dstEntry === null) {
       const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
-      const created = await drive.createFolder(basename, dstParentId)
+      const created = await drive.createFolder(target, dstParentId)
       dstId = created.id
       made = statFromItem(created)
     } else {
@@ -142,7 +143,6 @@ export const copy = eaccesOnDenied(async function (
   if (dstEntry !== null && dstEntry.type === FileType.DIRECTORY) throw eisdir(dst)
   if (dstEntry !== null && dstEntry.extra.file_id === srcNode.id) return null
   const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
-  const target = driveTargetName(basename, srcNode.mimeType)
   if (dstEntry === null) {
     const made = await drive.copyFile(srcNode.id, target, dstParentId)
     const copied: unknown = made

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, ParamSpec, TypeVar
 
 from mirage.core.gdrive.client import GDriveClient
+from mirage.core.gdrive.constants import SLASH
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT
 from mirage.errors.fs import eacces, enoent, enotdir
@@ -89,9 +90,10 @@ class DriveNode:
 
 
 def drive_target_name(basename: str, mime_type: str) -> str:
-    """Destination Drive name for moving/copying an item to a vfs basename.
+    """The Drive name an item written at a vfs basename takes.
 
-    A google-native file's vfs basename carries the rendered suffix
+    A ``∕`` goes back to the ``/`` it lists for (``vfs_name``). A
+    google-native file's vfs basename carries the rendered suffix
     (``Report.gdoc.json``); its Drive name does not, so the suffix matching
     the item's MIME type is stripped.
 
@@ -101,8 +103,8 @@ def drive_target_name(basename: str, mime_type: str) -> str:
     """
     ext = MIME_TO_EXT.get(mime_type)
     if ext and basename.endswith(ext) and len(basename) > len(ext):
-        return basename[: -len(ext)]
-    return basename
+        basename = basename[: -len(ext)]
+    return basename.replace(SLASH, "/")
 
 
 def node_from_item(item: Mapping[str, Any], drive_id: str | None) -> DriveNode:

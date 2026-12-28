@@ -14,6 +14,7 @@
 
 import type { GDriveClient } from '../client.ts'
 import type { DriveApi } from '../api.ts'
+import { SLASH } from '../constants.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { GoogleApiError } from '../../google/client.ts'
 import { type DriveFile, FOLDER_MIME, MIME_TO_EXT } from '../../google/drive.ts'
@@ -36,10 +37,13 @@ const RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'application/vnd.google-apps.presentation': 'gdrive/gslide',
 }
 
-/** The rendered vfs filename for a Drive item. */
+/**
+ * The rendered vfs filename for a Drive item, a `/` in its name shown as `∕`,
+ * which `driveTargetName` turns back.
+ */
 export function vfsName(item: DriveFile): string {
   const ext = MIME_TO_EXT[item.mimeType ?? '']
-  return ext !== undefined ? `${item.name}${ext}` : item.name
+  return item.name.replaceAll('/', SLASH) + (ext ?? '')
 }
 
 /**
@@ -114,9 +118,9 @@ function withId(item: DriveFile, name: string, count = ''): string {
 
 /**
  * One folder's items as its listing names them (`listedNames`). A row listed
- * under its id keeps the name it shares in `extra.shared_name`: what Drive
- * calls it, which a change that names it (a replace, a move undone) compares
- * and writes back.
+ * under its id keeps the name it shares in `extra.shared_name`: what it would
+ * list as alone, which a change that names it (a replace, a move undone)
+ * compares and writes back.
  */
 function listedRows(items: readonly DriveFile[]): FileStat[] {
   const names = listedNames(items)
@@ -159,7 +163,8 @@ async function namedSiblings(
  * becomes none, so the items of those names decide it, read in one query. An
  * alias is settled only by the whole folder, since any other group's ids may
  * spell it too, so when a name is held twice or carries `__` the folder is
- * listed. Mirrors Python's `items_naming`.
+ * listed. So is it for a `∕`, which may be a `/` or a `∕` of the Drive name,
+ * where a query matches one spelling. Mirrors Python's `items_naming`.
  */
 export async function itemsNaming(
   drive: DriveApi,
@@ -167,7 +172,7 @@ export async function itemsNaming(
   driveId: string | null,
   rendered: ReadonlySet<string>,
 ): Promise<[DriveFile[], boolean]> {
-  if (![...rendered].some((one) => one.includes('__'))) {
+  if (![...rendered].some((one) => one.includes('__') || one.includes(SLASH))) {
     const items = await namedSiblings(drive, folderId, driveId, rendered)
     const held = items.map(vfsName)
     if (new Set(held).size === held.length) return [items, false]
@@ -179,7 +184,8 @@ export function resourceTypeFor(mime: string): string {
   return RESOURCE_TYPES[mime] ?? 'gdrive/file'
 }
 
-export function uniqueSharedDriveName(name: string, existingNames: Set<string>): string {
+export function uniqueSharedDriveName(driveName: string, existingNames: Set<string>): string {
+  const name = driveName.replaceAll('/', SLASH)
   if (!existingNames.has(name)) return name
   let filename = `${name} [Shared Drive]`
   let suffix = 2
@@ -203,17 +209,17 @@ export function uniqueSharedDriveName(name: string, existingNames: Set<string>):
  * @param item a Drive file resource with `ITEM_FIELDS`
  */
 export function statFromItem(item: DriveFile): FileStat {
+  const name = vfsName(item)
   const mime = item.mimeType ?? ''
   const modified = item.modifiedTime ?? ''
   const extra: Record<string, unknown> = { file_id: item.id, mime_type: mime }
   if (item.driveId !== undefined && item.driveId !== '') extra.drive_id = item.driveId
   if (item.parents !== undefined && item.parents.length > 0) extra.parents = [...item.parents]
   if (mime === FOLDER_MIME) {
-    return new FileStat({ name: item.name, type: FileType.DIRECTORY, modified, extra })
+    return new FileStat({ name, type: FileType.DIRECTORY, modified, extra })
   }
   const resourceType = resourceTypeFor(mime)
   const ext = MIME_TO_EXT[mime]
-  const vfsName = ext !== undefined ? `${item.name}${ext}` : item.name
   if (typeof item.md5Checksum === 'string' && item.md5Checksum !== '') {
     extra.md5_checksum = item.md5Checksum
   }
@@ -229,10 +235,10 @@ export function statFromItem(item: DriveFile): FileStat {
   }
   const size = ext === undefined && item.size !== undefined ? parseInt(item.size, 10) : null
   return new FileStat({
-    name: vfsName,
+    name,
     size,
     type: FileType.FILE,
-    content: contentTypeForPath(vfsName),
+    content: contentTypeForPath(name),
     modified,
     fingerprint: driveFingerprint(resourceType, item.md5Checksum, item.headRevisionId, modified),
     extra: { ...extra, resource_type: resourceType },

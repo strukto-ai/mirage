@@ -255,4 +255,45 @@ describe('a name two items share', () => {
     expect(rows).toEqual([['a.txt', older]])
     expect((await account.item(older)).modifiedTime).toBe('2020-01-01T00:00:00.000Z')
   })
+
+  // Twin of test_a_move_keeps_the_slash_in_a_drive_name.
+  it('keeps the slash in a Drive name', async () => {
+    const folder = await account.folder('out')
+    const id = await account.upload('Lease 7/1.txt', 'x')
+    await renamed('/Lease 7∕1.txt', '/out/Lease 7∕1.txt')
+    const item = await account.item(id)
+    expect(item.name).toBe('Lease 7/1.txt')
+    expect(item.parents).toEqual([folder])
+  })
+
+  // Twin of test_a_move_undone_gives_the_slash_back.
+  it.each([false, true])('gives the slash back when undone, beside a twin: %s', async (twin) => {
+    const src = await account.upload('a/b.txt', 'new')
+    if (twin) {
+      const newer = await account.upload('a/b.txt', 'newer')
+      await account.patch(src, { modifiedTime: EARLY })
+      await account.patch(newer, { modifiedTime: LATE })
+    }
+    await account.upload('dst.txt', 'old')
+    await account.refuse('DELETE', FILE, 403, DENIED, { reason: REASON })
+    const path = twin ? `/a∕b__${src}.txt` : '/a∕b.txt'
+    await expect(renamed(path, '/dst.txt')).rejects.toMatchObject({ code: 'EACCES' })
+    expect((await account.item(src)).name).toBe('a/b.txt')
+  })
+
+  // Twin of test_a_move_onto_a_stand_in_keeps_the_path_from_a_slash: the
+  // replaced file is named with the stand-in and an older one with a slash.
+  // Both hold a∕b.txt, so the moved file lands newer than the older one, which
+  // would otherwise take the path.
+  it('keeps the path when an older slash name renders like the replaced one', async () => {
+    const older = await account.upload('a/b.txt', '2020')
+    const newest = await account.upload('a∕b.txt', '2030')
+    await account.patch(older, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    await account.patch(newest, { modifiedTime: '2030-01-01T00:00:00.000Z' })
+    const src = await account.upload('src.txt', '2010')
+    await account.patch(src, { modifiedTime: '2010-01-01T00:00:00.000Z' })
+    await renamed('/src.txt', '/a∕b.txt')
+    const found = await entryAt(readdir, account.driveClient(), spec('/a∕b.txt'))
+    expect(found?.extra.file_id).toBe(src)
+  })
 })

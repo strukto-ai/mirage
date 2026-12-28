@@ -31,6 +31,10 @@ def test_drive_target_name():
     assert drive_target_name("new.gdoc.json", DOC_MIME) == "new"
     assert drive_target_name("new.gdoc.json", "text/plain") == "new.gdoc.json"
     assert drive_target_name("new.txt", DOC_MIME) == "new.txt"
+    assert drive_target_name("Q3∕Q4.gdoc.json", DOC_MIME) == "Q3/Q4"
+    assert (
+        drive_target_name("Lease 7∕1∕2.txt", "text/plain") == "Lease 7/1/2.txt"
+    )
 
 
 @pytest.mark.asyncio

@@ -64,6 +64,23 @@ describe('gdrive copy', () => {
     expect(await account.find('src.txt')).not.toBeNull()
   })
 
+  // Twin of test_a_copy_keeps_the_slashes_in_drive_names.
+  it('keeps the slashes in Drive names', async () => {
+    const src = await account.folder('Q3/Q4')
+    await account.upload('Lease 7/1.txt', 'data', src)
+    await account.folder('out')
+    await copied('/Q3∕Q4', '/out/Q3∕Q4')
+    await copied('/Q3∕Q4/Lease 7∕1.txt', '/out/Lease 7∕1.txt')
+    expect((await account.items()).map((i) => i.name).sort()).toEqual([
+      'Lease 7/1.txt',
+      'Lease 7/1.txt',
+      'Lease 7/1.txt',
+      'Q3/Q4',
+      'Q3/Q4',
+      'out',
+    ])
+  })
+
   it('overwrites an existing file', async () => {
     await account.upload('src.txt', 'new')
     await account.upload('dst.txt', 'old')

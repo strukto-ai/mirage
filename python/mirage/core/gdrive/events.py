@@ -29,7 +29,7 @@ from mirage.core.gdrive.fs.readdir import (
 )
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
+from mirage.core.google.drive import FOLDER_MIME, DriveFile
 from mirage.events.base import DeltaHook
 from mirage.events.delta import (
     changes_under,
@@ -70,15 +70,6 @@ def _is_folder(item: Mapping[str, Any]) -> bool:
     if item.get("mimeType") != FOLDER_MIME:
         return False
     return not (item.get("driveId") and not item.get("parents"))
-
-
-def _filename_of(item: Mapping[str, Any]) -> str:
-    """The name the listing gives ``item``.
-
-    Args:
-        item (dict[str, Any]): A Drive file or folder.
-    """
-    return str(item["name"]) + MIME_TO_EXT.get(item.get("mimeType", ""), "")
 
 
 def _relative(root: PathSpec, virtual: str) -> str:
@@ -207,7 +198,7 @@ class _Places:
             name = "" if self._scoped else await self._drive_name(folder_id)
             return [name, self._top if name else ""]
         if not parents:
-            return [item["name"], ""]
+            return [vfs_name(item), ""]
         return [
             await self.listed(cast(DriveFile, item), parents[0]),
             parents[0],
@@ -322,7 +313,7 @@ class GDriveDeltaHook:
         for item_id, item, gone in entries:
             if item is not None and _is_folder(item):
                 parents = item.get("parents") or [""]
-                places.folders[item_id] = [item["name"], parents[0]]
+                places.folders[item_id] = [vfs_name(item), parents[0]]
             elif gone:
                 places.folders.pop(item_id, None)
         moves: dict[str, str | None] = {}
@@ -336,7 +327,7 @@ class GDriveDeltaHook:
             if item is not None:
                 base = await places.under(item.get("parents") or [])
                 if base is not None:
-                    name = shares.listed.get(item_id, _filename_of(item))
+                    name = shares.listed.get(item_id, vfs_name(item))
                     where = virtual_of(root, f"{base}/{name}")
             if gone and where is not None:
                 seen.setdefault(item_id, where)
@@ -434,7 +425,7 @@ class _Shares:
                 parent = item["parents"][0]
                 base = await places.under(item["parents"])
                 if base is not None:
-                    slot = (parent, _filename_of(item))
+                    slot = (parent, vfs_name(item))
                     wanted.setdefault(parent, set()).add(slot[1])
                     if gone:
                         left.setdefault(parent, set()).add(slot[1])
