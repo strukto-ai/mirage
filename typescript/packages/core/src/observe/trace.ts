@@ -24,6 +24,7 @@ import {
   type Span,
 } from '@opentelemetry/api'
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
+import type { Clock } from '../utils/clock.ts'
 import { getLogger } from '../utils/log.ts'
 import { TRACER_NAME } from './constants.ts'
 
@@ -96,6 +97,7 @@ const instruments = (() => {
 
 /** Measure the outcome independently of span sampling and of any nested calls. */
 export function toolSpan<T>(
+  clock: Clock,
   name: 'tool.call' | 'code.execute',
   attributes: Attributes,
   run: (span: Span, fail: () => void) => Promise<T>,
@@ -126,7 +128,7 @@ export function toolSpan<T>(
     name,
     attributes,
     async (span) => {
-      const started = performance.now()
+      const started = clock.monotonic()
       let failed = false
       const fail = () => {
         failed = true
@@ -140,7 +142,7 @@ export function toolSpan<T>(
       } finally {
         // Span attributes can contain identifiers. Only use bounded labels here.
         const labels = { operation: name, outcome: failed ? 'error' : 'success' }
-        const elapsed = (performance.now() - started) / 1000
+        const elapsed = clock.monotonic() - started
         try {
           const { count, duration } = instruments()
           count.add(1, labels)

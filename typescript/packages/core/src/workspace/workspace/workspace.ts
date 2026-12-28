@@ -3931,6 +3931,11 @@ export class Session {
     return this.id ?? this.ws.defaultSessionId
   }
 
+  /** @internal Use the same clock for tool metrics and command history. */
+  get recordClock(): Clock {
+    return this.ws.registry.recordClock
+  }
+
   /** The session record: cwd, env, modes, hides, decisions. */
   get state(): SessionState {
     return this.ws.getSession(this.sessionId)

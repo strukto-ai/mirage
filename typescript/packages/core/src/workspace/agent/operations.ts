@@ -22,6 +22,7 @@ import {
   toolOutput,
 } from '../tools/functions.ts'
 import { materialize } from '../../io/types.ts'
+import type { Clock } from '../../utils/clock.ts'
 import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
@@ -110,6 +111,7 @@ export interface CodeTool extends MCPTool {
 /** What a tool table acts through: one session's entry points (`Session`). */
 export interface SessionLike {
   readonly sessionId: string
+  readonly recordClock: Clock
   readonly state: SessionState
   readonly decisions: Decisions
   readonly vfs: Files
@@ -278,6 +280,7 @@ function operationResult<T extends ToolResult | WorkspaceMediaRead>(
   args?: Readonly<Record<string, unknown>>,
 ): Promise<T> {
   return toolSpan(
+    session.recordClock,
     name,
     attributes,
     async (span, fail) => {

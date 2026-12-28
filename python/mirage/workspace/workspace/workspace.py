@@ -5091,6 +5091,10 @@ class Session:
         )
 
     @property
+    def _record_clock(self) -> Clock:
+        return self._ws._registry.record_clock
+
+    @property
     def state(self) -> SessionState:
         """The session record: cwd, env, modes, hides, decisions."""
         return self._ws.get_session(self.session_id)

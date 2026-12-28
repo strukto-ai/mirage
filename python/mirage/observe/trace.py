@@ -18,12 +18,12 @@ import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from time import monotonic
 from typing import Literal
 
 from opentelemetry import context, metrics, trace
 
 from mirage.observe.constants import TRACER_NAME
+from mirage.utils.clock import Clock
 
 logger = logging.getLogger(__name__)
 _private_scope = ContextVar("mirage_private_operation", default=False)
@@ -86,12 +86,14 @@ def _instruments() -> tuple[metrics.Counter, metrics.Histogram]:
 
 @contextmanager
 def tool_span(
+    clock: Clock,
     name: Literal["tool.call", "code.execute"],
     attributes: Mapping[str, str | int | bool],
 ) -> Iterator[tuple[trace.Span, Callable[[], None]]]:
     """Trace a call and optionally measure it even without a recording span.
 
     Args:
+        clock (Clock): the workspace clock for recording durations.
         name (str): the fixed operation name.
         attributes (Mapping[str, str | int | bool]): trace metadata only.
 
@@ -112,7 +114,7 @@ def tool_span(
             yield span, functools.partial(fail_operation, span)
             return
 
-        started = monotonic()
+        started = clock.monotonic()
         failed = False
 
         def fail() -> None:
@@ -132,7 +134,7 @@ def tool_span(
                 "operation": name,
                 "outcome": "error" if failed else "success",
             }
-            elapsed = monotonic() - started
+            elapsed = clock.monotonic() - started
             try:
                 count, duration = _instruments()
                 count.add(1, labels)
