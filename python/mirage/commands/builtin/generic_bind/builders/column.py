@@ -32,6 +32,7 @@ async def column(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    files.read_operands(resolved)
     return await column_generic(
         resolved,
         ctx,

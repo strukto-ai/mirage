@@ -25,6 +25,7 @@ import {
   linkTime,
   recordedStamp,
   scanOperand,
+  statOperands,
   type DirProbe,
   type WalkFn,
 } from '../archive/walk.ts'
@@ -247,6 +248,7 @@ export async function planCreate(
     dropped.push(prefix)
     say(removingLeading(prefix))
   }
+  const stat = statOperands(deps.stat, paths, deps.links ?? null, deps.mounts ?? null)
   for (const [index, path] of paths.entries()) {
     if (path.walkError !== null) {
       // The walk refused the operand before tar ran (the empty name, a
@@ -267,7 +269,7 @@ export async function planCreate(
     const raw = trimmedRaw === '' ? path.rawPath : trimmedRaw
     const base = rstripSlash(path.virtual) || '/'
     const scan = await scanOperand(path, {
-      stat: deps.stat,
+      stat,
       walk: deps.walk,
       links: deps.links ?? null,
       mounts: deps.mounts ?? null,

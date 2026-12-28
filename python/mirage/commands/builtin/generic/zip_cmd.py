@@ -12,6 +12,7 @@ from mirage.commands.builtin.generic.archive.walk import (
     link_time,
     recorded_stamp,
     scan_operand,
+    stat_operands,
 )
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream_host import (
@@ -200,6 +201,7 @@ async def zip_generic(
         operands += named
     elif flags.comment_members or flags.comment_archive:
         stdin_lines = await _stdin_lines(stdin)
+    stat_operand = stat_operands(stat, operands, links, mounts)
     for path in () if flags.delete else operands:
         raw = path.raw_path
         if path.walk_error is not None:
@@ -211,7 +213,7 @@ async def zip_generic(
         base = path.virtual.rstrip("/") or "/"
         scan = await scan_operand(
             path,
-            stat=stat,
+            stat=stat_operand,
             walk=walk,
             links=links,
             mounts=mounts,

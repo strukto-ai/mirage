@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { enoent, MissingPathError } from '../../../errors/fs.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { VFS } from '../../../vfs/base.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
@@ -188,8 +189,79 @@ class ListedPastBudgetVFS extends GroupedVFS {
   }
 }
 
+/** A mount that sends each file whole, and counts the most stats and the most reads it was asked for at once. */
+class WholeVFS extends GroupedVFS {
+  private readonly asking = { stat: 0, read: 0 }
+  readonly together = { stat: 0, read: 0 }
+
+  private async asked(kind: 'stat' | 'read'): Promise<void> {
+    this.asking[kind] += 1
+    this.together[kind] = Math.max(this.together[kind], this.asking[kind])
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve))
+    this.asking[kind] -= 1
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    await this.asked('stat')
+    return super.stat(path)
+  }
+
+  override async read(path: PathSpec): Promise<Uint8Array> {
+    await this.asked('read')
+    return super.read(path)
+  }
+
+  override async readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): Promise<AsyncIterable<FileRead | MissingPathError> | null> {
+    await this.asked('read')
+    return super.readMany(paths, options)
+  }
+}
+
+/** The files, kept in folders. */
+class FoldersVFS extends WholeVFS {
+  constructor() {
+    super()
+    this.files.clear()
+    this.files.set('x/a', 'one\n').set('x/b', 'two\n').set('x/only', 'three\n')
+    this.files.set('y/a', 'one\n').set('y/b', 'four\n')
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    if (path.vfsPath === 'x' || path.vfsPath === 'y')
+      return Promise.resolve(new FileStat({ name: path.vfsPath, type: FileType.DIRECTORY }))
+    return super.stat(path)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.listings.push(path.vfsPath)
+    if (path.vfsPath === '')
+      return Promise.resolve(
+        ['x', 'y'].map((name) => new FileStat({ name, type: FileType.DIRECTORY })),
+      )
+    const folder = `${path.vfsPath}/`
+    return Promise.resolve(
+      [...this.files]
+        .filter(([key]) => key.startsWith(folder))
+        .map(
+          ([key, data]) =>
+            new FileStat({
+              name: key.slice(folder.length),
+              type: FileType.FILE,
+              size: data.length,
+            }),
+        ),
+    )
+  }
+}
+
 async function run(vfs: GroupedVFS, command: string): Promise<[string, string, number]> {
-  const workspace = new Workspace({ '/db': vfs })
+  const workspace = new Workspace({
+    '/': [new RAMVFS(), MountMode.WRITE],
+    '/db': [vfs, MountMode.READ],
+  })
   try {
     const result = await workspace.shell(command)
     const decoder = new TextDecoder()
@@ -240,6 +312,83 @@ describe('grouped reads through Workspace.shell', () => {
       expect(vfs.groups).toEqual([])
     },
   )
+
+  it.each([
+    'column /db/a /db/b',
+    'iconv -f utf-8 -t latin1 /db/a /db/b',
+    'od -c /db/a /db/b',
+    'hexdump -C /db/a /db/b',
+    'tac /db/a /db/b',
+    'file /db/a /db/b',
+    'cmp /db/a /db/b',
+    'join /db/a /db/b',
+    'zgrep -n o /db/a /db/b',
+    'zcat -f /db/a /db/b',
+    'gzip -v -c /db/a /db/b > /out',
+    'bzip2 -c /db/a /db/b > /out',
+    'zcmp /db/a /db/b',
+  ])('reads the files of %s in one batch', async (line) => {
+    const expected = await run(new WholeVFS('decline'), line)
+    const vfs = new WholeVFS()
+    expect(await run(vfs, line)).toEqual(expected)
+    expect(vfs.groups.map(([keys]) => keys)).toEqual([['a', 'b']])
+    expect(vfs.reads).toEqual([])
+    expect(vfs.stats).toEqual([])
+  })
+
+  it('gives a pipe its reader may close no batch', async () => {
+    const vfs = new WholeVFS()
+    expect(await run(vfs, 'tac /db/a /db/b | head -n 1')).toEqual(['two\n', '', 0])
+    expect(vfs.groups.map(([keys]) => keys)).not.toContainEqual(['a', 'b'])
+  })
+
+  it.each([
+    'od -N 3 /db/a /db/b',
+    'hexdump -n 3 /db/a /db/b',
+    'cmp -n 2 /db/a /db/b',
+    'zgrep -q o /db/a /db/b',
+  ])('starts with the first file of %s, whose read is cut short', async (line) => {
+    const vfs = new WholeVFS()
+    await run(vfs, line)
+    expect(vfs.reads[0]).toBe('a')
+  })
+
+  it.each([
+    'cp /db/a /db/b /db/empty /',
+    'tar -cf /x.tar /db/a /db/b /db/empty',
+    'zip -q /x.zip /db/a /db/b /db/empty',
+    'rg o /db/a /db/b /db/empty',
+  ])('asks what the files of %s are together', async (line) => {
+    const vfs = new WholeVFS()
+    expect((await run(vfs, line))[2]).toBe(0)
+    expect(vfs.stats).toHaveLength(3)
+    // The first file goes out beside the batch of the others.
+    expect(vfs.reads[0]).toBe('a')
+    expect(vfs.together).toEqual({ stat: 3, read: 2 })
+  })
+
+  it('asks for a source cp has just made in its turn', async () => {
+    const line = 'mkdir /s /d; echo hi > /s/x; cp /s/x /d/x /d; cat /d/x'
+    expect(await run(new WholeVFS(), line)).toEqual([
+      'hi\n',
+      "cp: '/d/x' and '/d/x' are the same file\n",
+      0,
+    ])
+  })
+
+  it.each([
+    [
+      '-r',
+      ['x/a', 'x/b', 'y/a', 'y/b'],
+      'diff -r /db/x/b /db/y/b\n1c1\n< two\n---\n> four\nOnly in /db/x: only\n',
+    ],
+    ['-rq', ['x/a', 'y/a'], 'Files /db/x/b and /db/y/b differ\nOnly in /db/x: only\n'],
+  ])("reads two folders' files together for diff %s", async (option, read, output) => {
+    const vfs = new FoldersVFS()
+    expect(await run(vfs, `diff ${option} /db/x /db/y`)).toEqual([output, '', 1])
+    expect(vfs.groups.map(([keys]) => [...keys].sort())).toEqual([read])
+    expect(vfs.reads).toEqual([])
+  })
 
   it('keeps streaming counts into a pipe', async () => {
     const vfs = new BoundedVFS()

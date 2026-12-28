@@ -33,6 +33,7 @@ async def iconv(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    files.read_operands(resolved, stops=True)
     return await iconv_generic(
         resolved,
         ctx,

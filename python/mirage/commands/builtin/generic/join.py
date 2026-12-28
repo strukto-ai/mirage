@@ -325,6 +325,7 @@ async def join_generic(
     ctx: Context,
     resolve_glob: Callable[[list[PathSpec]], Awaitable[list[PathSpec]]],
     read_stream: PolymorphicReadFn,
+    read_operands: Callable[..., None] | None = None,
 ) -> CommandOutput:
     """The builder's entry point: parse the line's flags, then ``join``.
 
@@ -338,9 +339,12 @@ async def join_generic(
         ctx (Context): the line's flags, stdin and words.
         resolve_glob (Callable): expands globs against the backend.
         read_stream (PolymorphicReadFn): reads one operand's bytes.
+        read_operands (Callable | None): fetches the operands together.
     """
     groups = [await resolve_glob([path]) for path in paths]
     resolved = [path for group in groups for path in group]
+    if read_operands is not None:
+        read_operands(resolved, stops=True)
     flags = spread_operands(
         ctx.flags,
         [[path.raw_path for path in group] for group in groups],

@@ -16,7 +16,10 @@ const od: CommandFn = async (_client, paths, _texts, ctx) => {
   // and the operands, which an offset or a label may end. Mirrors the
   // Python builder.
   const spec = specOf('od')
-  const options = new FlagView(ctx.flags, spec)
+  const fl = new FlagView(ctx.flags, spec)
+  if (fl.occurrences('N', 'read_bytes', 'j', 'skip_bytes').length === 0)
+    files.readOperands(resolved, { stops: true })
+  const options = fl
     .occurrences(...specFlagNames(spec))
     .map(([name, value]) => [name, typeof value === 'boolean' ? value : byteView(String(value))])
   const config: Record<string, util.JSONType> = {

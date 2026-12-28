@@ -18,6 +18,8 @@ from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import link_resolver
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
@@ -32,6 +34,8 @@ async def zgrep(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths) if paths else []
+    if not FlagView(ctx.flags, spec=SPECS["zgrep"]).as_bool("quiet"):
+        files.read_operands(resolved, stops=True)
     return await zgrep_generic(
         resolved,
         texts,

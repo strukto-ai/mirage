@@ -47,6 +47,8 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
         parsed = parse_flags(ctx.flags, command)
         files = command_files(ctx, paths, consume_all=parsed.listing)
         resolved = await resolve_or_empty(files, paths)
+        if not parsed.recursive:
+            files.read_operands(resolved, stops=True)
         return await gzip_generic(
             parsed,
             resolved,

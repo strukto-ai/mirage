@@ -141,5 +141,6 @@ export async function runCp(
       : (src: PathSpec, target: PathSpec) => duplicates(readerOf(vfs), view, src, target),
     reads,
     view?.concurrentReads,
+    view?.rootOf,
   )
 }

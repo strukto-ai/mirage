@@ -32,6 +32,7 @@ import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { SiblingReads } from '../../../../workspace/planner/walk.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
 
@@ -213,6 +214,28 @@ function statProblem(err: unknown): string {
 
 function unreadableProblems(closed: readonly string[]): Problem[] {
   return closed.map((path) => ({ path, reason: posixPhrase('EACCES'), unreadable: true }))
+}
+
+/**
+ * `stat` for a line's operands, asked together as the first is, as many at a
+ * time as their mount takes. A link's own row is the namespace's, so no mount
+ * is asked for one. Mirrors Python's stat_operands.
+ */
+export function statOperands(
+  stat: StatFn,
+  paths: readonly PathSpec[],
+  links: LinkView | null,
+  mounts: MountView | null,
+): StatFn {
+  if (mounts === null) return stat
+  return new SiblingReads(mounts.concurrentReads).stats(
+    stat,
+    paths.filter(
+      (path) => path.walkError === null && (links?.statAt(path.virtual) ?? null) === null,
+    ),
+    null,
+    mounts.rootOf,
+  )
 }
 
 /**

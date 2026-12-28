@@ -39,7 +39,9 @@ const hexdump =
     // read of the standard input it falls back on names the last word typed,
     // or hexdump itself, as util-linux does. Mirrors the Python builder.
     const spec = specOf(program)
-    const options = new FlagView(ctx.flags, spec)
+    const fl = new FlagView(ctx.flags, spec)
+    if (fl.occurrences('length', 'skip').length === 0) files.readOperands(resolved, { stops: true })
+    const options = fl
       .occurrences(...specFlagNames(spec))
       .map(([name, value]) => [name, typeof value === 'boolean' ? value : byteView(String(value))])
     const config: Record<string, util.JSONType> = {

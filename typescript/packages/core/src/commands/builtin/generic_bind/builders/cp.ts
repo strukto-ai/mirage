@@ -123,6 +123,7 @@ const cp: CommandFn = async (_client, paths, _texts, ctx) => {
     undefined,
     files.readsFiles,
     mounts?.concurrentReads,
+    mounts?.rootOf,
   )
 }
 

@@ -21,6 +21,7 @@ function comparer(command: 'zcmp' | 'zdiff'): CommandFn {
   return async (_client, paths, texts, ctx) => {
     const files = commandFiles(ctx, paths)
     const resolved = await files.resolveGlob(paths)
+    files.readOperands(resolved)
     return zcompareGeneric(
       resolved,
       texts,

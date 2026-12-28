@@ -9,6 +9,7 @@ from mirage.commands.builtin.generic.archive.walk import (
     link_time,
     recorded_stamp,
     scan_operand,
+    stat_operands,
 )
 from mirage.commands.builtin.generic.tar import constants
 from mirage.commands.builtin.generic.tar.types import (
@@ -321,6 +322,7 @@ async def plan_create(
             dropped.append(prefix)
             say(removing_leading(prefix))
 
+    stat_operand = stat_operands(stat, paths, links, mounts)
     for index, path in enumerate(paths):
         if path.walk_error is not None:
             # The walk refused the operand before tar ran (the empty
@@ -341,7 +343,7 @@ async def plan_create(
         base = path.virtual.rstrip("/") or "/"
         scan = await scan_operand(
             path,
-            stat=stat,
+            stat=stat_operand,
             walk=walk,
             links=links,
             mounts=mounts,

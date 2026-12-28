@@ -20,13 +20,10 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const file: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  return fileGeneric(
-    resolved,
-    ctx,
-    files.stat,
-    files.read,
-    files.answers('read_range') ? files.read : null,
-  )
+  const ranged = files.answers('read_range')
+  // A mount with no ranged read sends each file whole for its header.
+  if (!ranged) files.readOperands(resolved)
+  return fileGeneric(resolved, ctx, files.stat, files.read, ranged ? files.read : null)
 }
 
 export const BUILDER: GenericCommand = {

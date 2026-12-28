@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
@@ -29,6 +30,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.vfs.base import VFS
+from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
@@ -188,7 +190,9 @@ class ListedPastBudgetVFS(GroupedVFS):
 
 
 async def _run(vfs: GroupedVFS, line: str) -> tuple[str, str, int]:
-    workspace = Workspace({"/db": vfs})
+    workspace = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE), "/db": (vfs, MountMode.READ)}
+    )
     try:
         result = await workspace.shell(line)
         return (
@@ -911,3 +915,185 @@ async def test_missing_batch_defers_to_live_vfs_policy(hook: str) -> None:
         assert vfs.listings == []
     finally:
         await ws.close()
+
+
+class WholeVFS(GroupedVFS):
+    """A mount that sends each file whole, and counts the most stats and the
+    most reads it was asked for at once."""
+
+    def __init__(self, issue: str = "") -> None:
+        super().__init__(issue)
+        self.asking = Counter[str]()
+        self.together = Counter[str]()
+
+    async def _asked(self, kind: str) -> None:
+        self.asking[kind] += 1
+        self.together[kind] = max(self.together[kind], self.asking[kind])
+        for _ in range(10):
+            await asyncio.sleep(0)
+        self.asking[kind] -= 1
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        await self._asked("stat")
+        return await super().stat(path)
+
+    async def read(self, path: PathSpec) -> bytes:
+        await self._asked("read")
+        return await super().read(path)
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        inline_bytes: int | None = None,
+    ) -> AsyncIterator[FileRead | MissingPathError] | None:
+        await self._asked("read")
+        return await super().read_many(
+            paths,
+            first_lines=first_lines,
+            last_lines=last_lines,
+            inline_bytes=inline_bytes,
+        )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "column /db/a /db/b",
+        "iconv -f utf-8 -t latin1 /db/a /db/b",
+        "od -c /db/a /db/b",
+        "hexdump -C /db/a /db/b",
+        "tac /db/a /db/b",
+        "file /db/a /db/b",
+        "cmp /db/a /db/b",
+        "join /db/a /db/b",
+        "zgrep -n o /db/a /db/b",
+        "zcat -f /db/a /db/b",
+        "gzip -v -c /db/a /db/b > /out",
+        "bzip2 -c /db/a /db/b > /out",
+        "zcmp /db/a /db/b",
+    ],
+)
+async def test_a_command_reads_its_files_in_one_batch(line: str) -> None:
+    alone = WholeVFS("decline")
+    expected = await _run(alone, line)
+    vfs = WholeVFS()
+    assert await _run(vfs, line) == expected
+    assert [group[0] for group in vfs.groups] == [["a", "b"]]
+    assert not vfs.reads and not vfs.stats
+
+
+async def test_a_pipe_its_reader_may_close_gets_no_batch() -> None:
+    vfs = WholeVFS()
+    assert await _run(vfs, "tac /db/a /db/b | head -n 1") == ("two\n", "", 0)
+    assert ["a", "b"] not in [group[0] for group in vfs.groups]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "od -N 3 /db/a /db/b",
+        "hexdump -n 3 /db/a /db/b",
+        "cmp -n 2 /db/a /db/b",
+        "zgrep -q o /db/a /db/b",
+    ],
+)
+async def test_a_read_cut_short_starts_with_its_first_file(line: str) -> None:
+    vfs = WholeVFS()
+    await _run(vfs, line)
+    assert vfs.reads[0] == "a"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cp /db/a /db/b /db/empty /",
+        "tar -cf /x.tar /db/a /db/b /db/empty",
+        "zip -q /x.zip /db/a /db/b /db/empty",
+        "rg o /db/a /db/b /db/empty",
+    ],
+)
+async def test_a_command_asks_what_its_files_are_together(line: str) -> None:
+    vfs = WholeVFS()
+    result = await _run(vfs, line)
+    assert result[2] == 0
+    assert len(vfs.stats) == vfs.together["stat"] == 3
+    # The first file goes out beside the batch of the others.
+    assert vfs.reads[0] == "a" and vfs.together["read"] == 2
+
+
+async def test_cp_asks_for_a_source_in_the_destination_in_its_turn() -> None:
+    workspace = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await workspace.shell("mkdir /s /d; echo hi > /s/x")
+        result = await workspace.shell("cp /s/x /d/x /d; cat /d/x")
+        assert await result.stdout_str() == "hi\n"
+        assert (
+            await result.stderr_str()
+            == "cp: '/d/x' and '/d/x' are the same file\n"
+        )
+    finally:
+        await workspace.close()
+
+
+class FoldersVFS(WholeVFS):
+    """The files, kept in folders."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files = {
+            "x/a": b"one\n",
+            "x/b": b"two\n",
+            "x/only": b"three\n",
+            "y/a": b"one\n",
+            "y/b": b"four\n",
+        }
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.vfs_path in ("x", "y"):
+            return FileStat(name=path.vfs_path, type=FileType.DIRECTORY)
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.listings.append(path.vfs_path)
+        if not path.vfs_path:
+            return [
+                FileStat(name=name, type=FileType.DIRECTORY)
+                for name in ("x", "y")
+            ]
+        return [
+            FileStat(
+                name=key.rpartition("/")[2],
+                type=FileType.FILE,
+                size=len(data),
+            )
+            for key, data in self.files.items()
+            if key.startswith(f"{path.vfs_path}/")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("option", "read", "output"),
+    [
+        (
+            "-r",
+            ["x/a", "x/b", "y/a", "y/b"],
+            "diff -r /db/x/b /db/y/b\n1c1\n< two\n---\n> four\n"
+            "Only in /db/x: only\n",
+        ),
+        (
+            "-rq",
+            ["x/a", "y/a"],
+            "Files /db/x/b and /db/y/b differ\nOnly in /db/x: only\n",
+        ),
+    ],
+)
+async def test_diff_reads_two_folders_files_together(
+    option: str, read: list[str], output: str
+) -> None:
+    vfs = FoldersVFS()
+    assert await _run(vfs, f"diff {option} /db/x /db/y") == (output, "", 1)
+    assert [sorted(group[0]) for group in vfs.groups] == [read]
+    assert not vfs.reads

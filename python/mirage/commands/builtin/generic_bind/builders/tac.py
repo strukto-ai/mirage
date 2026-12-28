@@ -259,13 +259,15 @@ async def tac(
         )
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    ranged = files.answers("read_range")
+    if not ranged:
+        files.read_operands(resolved, stops=True)
     stat = stdin_stat(dir_aware_stat(files, ctx))
     readable, err = await split_readable(resolved, stat, "tac")
     if err and not readable:
         return None, IOResult(exit_code=1, stderr=err)
     io = IOResult()
     read = normalized_read(stdin_stream(files.read, ctx.stdin))
-    ranged = files.answers("read_range")
     size_of = file_size(files, ctx, opened=True)
     inputs: list[ByteSource | tuple[PathSpec, int]] = []
     for path in readable:

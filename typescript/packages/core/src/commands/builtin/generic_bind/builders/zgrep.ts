@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { zgrepGeneric } from '../../generic/zgrep.ts'
+import { specOf } from '../../../spec/builtins.ts'
+import { FlagView } from '../../../spec/flag_view.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
@@ -20,6 +22,8 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const zgrep: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  if (!new FlagView(ctx.flags, specOf('zgrep')).asBool('quiet'))
+    files.readOperands(resolved, { stops: true })
   return zgrepGeneric(resolved, texts, ctx, files.read, files.stat)
 }
 

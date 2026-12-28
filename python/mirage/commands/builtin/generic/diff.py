@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from collections import deque
@@ -5,6 +6,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Iterable,
     Iterator,
     Mapping,
     Sequence,
@@ -79,9 +81,11 @@ from mirage.types import (
     LineFacts,
     PathSpec,
     ReadStreamFn,
+    StatFn,
 )
 from mirage.utils.clock import system_date
 from mirage.utils.fnmatch import fnmatch
+from mirage.utils.glob_walk import glob_level
 from mirage.utils.key_prefix import rekey
 from mirage.utils.path import gnu_basename
 from mirage.utils.quote import shell_quote
@@ -151,6 +155,10 @@ class _Walk:
     links: LinkView | None = None
     # What standard input held, read once, when it is named on both sides.
     held: bytes | None = None
+    # Told the files the comparison is about to read, in order.
+    reads: Callable[[Iterable[PathSpec]], None] | None = None
+    # How many entries the mount serving a path is asked for together.
+    concurrent_reads: Callable[[str], int] | None = None
 
 
 Absent = tuple[bool, bool]
@@ -240,6 +248,23 @@ def quote_header_name(name: str) -> str:
         else:
             out.append(ch)
     return '"' + "".join(out) + '"'
+
+
+async def _both_sides[T](
+    first: Awaitable[T], second: Awaitable[T]
+) -> tuple[T, T]:
+    """The two sides asked together, the first side's failure raised first.
+
+    Args:
+        first (Awaitable[T]): what the first side answers.
+        second (Awaitable[T]): what the second side answers.
+    """
+    one, two = await asyncio.gather(first, second, return_exceptions=True)
+    if isinstance(one, BaseException):
+        raise one
+    if isinstance(two, BaseException):
+        raise two
+    return one, two
 
 
 async def _header_time(walk: _Walk, path: PathSpec, absent: bool) -> str:
@@ -453,20 +478,19 @@ async def _diff_pair(
     name1 = _labelled(walk, path1, 0)
     name2 = _labelled(walk, path2, 1)
     headed = flags.options.mode in ("unified", "context")
-    headers = []
-    for side, (path, gone) in enumerate(
-        ((path1, absent[0]), (path2, absent[1]))
-    ):
+
+    async def header(side: int, path: PathSpec) -> str:
         if not headed:
-            headers.append("")
-        elif side < len(flags.labels):
-            headers.append(flags.labels[side])
-        else:
-            headers.append(
-                quote_header_name(_name(path))
-                + "\t"
-                + await _header_time(walk, path, gone)
-            )
+            return ""
+        if side < len(flags.labels):
+            return flags.labels[side]
+        return (
+            quote_header_name(_name(path))
+            + "\t"
+            + await _header_time(walk, path, absent[side])
+        )
+
+    headers = await _both_sides(header(0, path1), header(1, path2))
     options = replace(
         flags.options,
         old_label=byte_view(name1),
@@ -727,7 +751,80 @@ def _no_such(path: PathSpec) -> bytes:
     )
 
 
-async def _entry_row(walk: _Walk, path: PathSpec) -> FileStat | None:
+async def _looked_up(
+    walk: _Walk,
+    dir_a: PathSpec,
+    dir_b: PathSpec,
+    names: Sequence[tuple[str | None, str | None]],
+) -> StatFn:
+    """The walk's stat, with the entries both directories hold asked
+    together, and the files among them read ahead of their comparison.
+    Each answer or failure is given when the comparison comes to it.
+
+    Args:
+        walk (_Walk): the comparison's reads.
+        dir_a (PathSpec): the first directory.
+        dir_b (PathSpec): the second directory.
+        names (Sequence[tuple[str | None, str | None]]): the pairs, in the
+            order compared.
+    """
+    pairs = [
+        pair
+        for name_a, name_b in names
+        if name_a is not None and name_b is not None
+        for pair in [(_child_spec(dir_a, name_a), _child_spec(dir_b, name_b))]
+        if all(_link_text(walk, path) is None for path in pair)
+    ]
+    if walk.reads is None or not pairs:
+        return walk.stat_fn
+    held: dict[str, FileStat | BaseException] = {}
+
+    async def look(path: PathSpec) -> tuple[str, FileStat | BaseException]:
+        try:
+            return path.virtual, await walk.stat_fn(path)
+        except FS_ERRORS as exc:
+            return path.virtual, exc
+
+    width = walk.concurrent_reads
+    async for name, row in glob_level(
+        [path for pair in pairs for path in pair],
+        look,
+        None if width is None else lambda path: width(path.virtual),
+    ):
+        held[name] = row
+
+    def read(pair: tuple[PathSpec, PathSpec]) -> bool:
+        files = [
+            row
+            for row in (held[path.virtual] for path in pair)
+            if isinstance(row, FileStat) and row.type == FileType.FILE
+        ]
+        if len(files) < 2 or same_file(walk.real, *pair):
+            return False
+        # -q answers a pair whose known sizes differ without its bytes.
+        sizes = [row.size for row in files]
+        return (
+            not walk.flags.options.brief
+            or None in sizes
+            or sizes[0] == sizes[1]
+        )
+
+    walk.reads(path for pair in pairs if read(pair) for path in pair)
+
+    async def stat(path: PathSpec) -> FileStat:
+        row = held.pop(path.virtual, None)
+        if row is None:
+            return await walk.stat_fn(path)
+        if isinstance(row, BaseException):
+            raise row
+        return row
+
+    return stat
+
+
+async def _entry_row(
+    walk: _Walk, stat: StatFn, path: PathSpec
+) -> FileStat | None:
     """An entry's stat, as diff's stat follows it; None, and the entry
     named in ``trouble``, for one it cannot stat or a link that leads
     nowhere.
@@ -737,10 +834,11 @@ async def _entry_row(walk: _Walk, path: PathSpec) -> FileStat | None:
 
     Args:
         walk (_Walk): the comparison's reads and its trouble list.
+        stat (StatFn): the walk's stat (``_looked_up``).
         path (PathSpec): the entry.
     """
     try:
-        row = await walk.stat_fn(path)
+        row = await stat(path)
     except FS_ERRORS as exc:
         walk.trouble.append(
             encode_text(f"diff: {_name(path)}: {fs_strerror(exc)}\n")
@@ -793,11 +891,15 @@ async def _diff_dirs(
             above[1] if absent[1] else (*above[1], real(dir_b.virtual)),
         )
     )
-    names_a = await _entries(walk, dir_a, absent[0], start)
-    names_b = await _entries(walk, dir_b, absent[1], start)
+    names_a, names_b = await _both_sides(
+        _entries(walk, dir_a, absent[0], start),
+        _entries(walk, dir_b, absent[1], start),
+    )
     left = _name(dir_a).rstrip("/")
     right = _name(dir_b).rstrip("/")
-    for name_a, name_b in _paired(names_a, names_b, flags.ignore_name_case):
+    names = list(_paired(names_a, names_b, flags.ignore_name_case))
+    stat = await _looked_up(walk, dir_a, dir_b, names)
+    for name_a, name_b in names:
         in_a = name_a is not None
         in_b = name_b is not None
         if name_b is None and not flags.new_file:
@@ -822,10 +924,10 @@ async def _diff_dirs(
             peers = (
                 None
                 if texts[0] is not None
-                else await _entry_row(walk, child_a),
+                else await _entry_row(walk, stat, child_a),
                 None
                 if texts[1] is not None
-                else await _entry_row(walk, child_b),
+                else await _entry_row(walk, stat, child_b),
             )
             if any(t is None and r is None for t, r in zip(texts, peers)):
                 continue
@@ -834,8 +936,8 @@ async def _diff_dirs(
                 parts.append(said)
             yield changed
             continue
-        row_a = await _entry_row(walk, child_a) if in_a else None
-        row_b = await _entry_row(walk, child_b) if in_b else None
+        row_a = await _entry_row(walk, stat, child_a) if in_a else None
+        row_b = await _entry_row(walk, stat, child_b) if in_b else None
         if (in_a and row_a is None) or (in_b and row_b is None):
             continue
         kind_a = row_a.type if row_a is not None else None
@@ -949,6 +1051,8 @@ async def diff(
     dispatch: DispatchFn | None = None,
     links: LinkView | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare two operands, or, under ``--from-file`` or ``--to-file``,
     that file with each operand in turn: each comparison's output in
@@ -968,6 +1072,10 @@ async def diff(
         links (LinkView | None): the session's links.
         size_of (Callable[[PathSpec], Awaitable[int | None]] | None): a
             regular file's size, for ``-q`` to answer unread.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files of two folders the comparison is about to read, in order.
+        concurrent_reads (Callable[[str], int] | None): how many entries
+            the mount serving a path is asked for together.
     """
     compare = partial(
         _compare,
@@ -982,6 +1090,8 @@ async def diff(
         dispatch=dispatch,
         links=links,
         size_of=size_of,
+        reads=reads,
+        concurrent_reads=concurrent_reads,
     )
     if flags.from_file is None and flags.to_file is None:
         try:
@@ -1068,6 +1178,8 @@ async def _compare(
     dispatch: DispatchFn | None = None,
     links: LinkView | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     if len(paths) > 2:
         raise extra_operand_error(CommandName.DIFF, paths[2].raw_path)
@@ -1099,13 +1211,18 @@ async def _compare(
             stat_path=stat_path,
             zone=zone,
             size_of=size_of,
+            reads=reads,
+            concurrent_reads=concurrent_reads,
         )
         if both:
             walk.held = await materialize(stream(paths[0]))
         # GNU stats both operands before it reads either: a missing one
         # is named at once, and a directory beside anything else stands
         # for its entry of that one's name.
-        probes = [await _operand_row(walk, stat_fn, path) for path in paths]
+        probes = await _both_sides(
+            _operand_row(walk, stat_fn, paths[0]),
+            _operand_row(walk, stat_fn, paths[1]),
+        )
         rows = [row for row, _ in probes]
         if (rows[0] is None and rows[1] is None) or any(e for _, e in probes):
             # GNU names every operand it could not stat, -N or not.
@@ -1215,9 +1332,18 @@ async def _compare(
         if all(dirs) and flags.options.mode == "merged":
             raise _Fatal(b"diff: -D option not supported with directories\n")
         if all(dirs):
-            for side, path in enumerate(paths):
-                if flags.recursive and not absent[side]:
-                    await before_full_walk(dispatch, path, "diff", exit_code=2)
+            if flags.recursive:
+                await _both_sides(
+                    *(
+                        before_full_walk(
+                            None if gone else dispatch,
+                            path,
+                            "diff",
+                            exit_code=2,
+                        )
+                        for path, gone in zip(paths, absent, strict=True)
+                    )
+                )
             output: list[ByteSource] = []
             try:
                 differ = False
@@ -1682,6 +1808,8 @@ async def diff_generic(
     readdir_fn: Callable[..., Awaitable[list[str]]],
     stat_fn: Callable[..., Awaitable[FileStat]],
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     return await diff(
         paths,
@@ -1696,4 +1824,6 @@ async def diff_generic(
         dispatch=dispatch_of(ctx),
         links=links_of(ctx),
         size_of=size_of,
+        reads=reads,
+        concurrent_reads=concurrent_reads,
     )

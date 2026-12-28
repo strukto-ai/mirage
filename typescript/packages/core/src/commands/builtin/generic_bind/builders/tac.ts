@@ -213,6 +213,8 @@ const tac: CommandFn = async (_client, paths, _texts, ctx) => {
     await closeStream(engine)
     throw err
   }
+  const ranged = files.answers('read_range')
+  if (!ranged) files.readOperands(resolved, { stops: true })
   let readable: PathSpec[]
   let err: string
   try {
@@ -227,7 +229,6 @@ const tac: CommandFn = async (_client, paths, _texts, ctx) => {
   }
   const stream = stdinStream(dirAwareStream(files, ctx), ctx.stdin)
   const io = new IOResult()
-  const ranged = files.answers('read_range')
   const sizeOf = fileSize(files, ctx, true)
   const inputs: (ByteSource | [PathSpec, number])[] = []
   try {

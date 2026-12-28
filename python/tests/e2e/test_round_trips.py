@@ -233,7 +233,7 @@ class Searched(Trees):
             (1, 3),
             (1, 3),
         ),
-        ("diff /m/a00/AGENT.md /m/a01/AGENT.md", "/", (3, 4), (3, 4), (3, 4)),
+        ("diff /m/a00/AGENT.md /m/a01/AGENT.md", "/", (2, 4), (2, 4), (2, 4)),
         ("comm /m/a00/AGENT.md /m/a01/AGENT.md", "/", (1, 2), (1, 2), (1, 2)),
         ("grep -r needle /m", "/", (40, 110), (10, 62), (2, 2)),
         ("rg -l needle /m/a00 /m/a01 /m/a02", "/", (20, 31), (8, 22), (3, 7)),
@@ -277,8 +277,8 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
         (
             "cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md"
             " /m/a01/automations/x1/config.json /tmp",
-            (4, 6),
-            (4, 6),
+            (2, 6),
+            (2, 6),
         ),
         ("mv /m/a00 /out", (7, 11), (4, 8)),
         ("tar -cf /out.tar /m/a00", (6, 11), (4, 8)),

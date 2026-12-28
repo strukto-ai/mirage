@@ -28,6 +28,8 @@ async def od(
     # mirage-rs reads every option in the order typed, each value as
     # typed, and the operands, which an offset or a label may end.
     fl = FlagView(ctx.flags, spec=SPECS["od"])
+    if not fl.occurrences("N", "read_bytes", "j", "skip_bytes"):
+        files.read_operands(resolved, stops=True)
     config: dict[str, JsonValue] = {
         "options": [
             [name, value if isinstance(value, bool) else byte_view(str(value))]

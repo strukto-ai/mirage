@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
 from mirage.commands.builtin.generic.archive.types import (
     Entry,
@@ -19,6 +19,7 @@ from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import CycleError
 from mirage.utils.stat_view import posix_mode
 from mirage.view.types import LinkView, MountView
+from mirage.workspace.planner.walk import SiblingReads
 
 # A mount boundary is a filesystem boundary, so both archivers stop at
 # one and say so in GNU tar's --one-file-system wording. Descending would
@@ -261,6 +262,36 @@ def _unreadable_problems(closed: list[str]) -> list[Problem]:
         )
         for virtual in closed
     ]
+
+
+def stat_operands(
+    stat: StatFn,
+    paths: Sequence[PathSpec],
+    links: LinkView | None,
+    mounts: MountView | None,
+) -> StatFn:
+    """``stat`` for a line's operands, asked together as the first is, as
+    many at a time as their mount takes. A link's own row is the
+    namespace's, so no mount is asked for one.
+
+    Args:
+        stat (StatFn): backend stat, raising when nothing is there.
+        paths (Sequence[PathSpec]): the operands, in the order scanned.
+        links (LinkView | None): the namespace's symlink facts.
+        mounts (MountView | None): where the mount boundaries are.
+    """
+    if mounts is None:
+        return stat
+    return SiblingReads(mounts.concurrent_reads).stats(
+        stat,
+        [
+            path
+            for path in paths
+            if path.walk_error is None
+            and (links is None or links.stat_at(path.virtual) is None)
+        ],
+        root_of=mounts.root_of,
+    )
 
 
 async def scan_operand(

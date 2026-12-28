@@ -26,7 +26,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     file_size,
 )
-from mirage.commands.builtin.utils.links import links_of
+from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
 from mirage.core.api.base import BackendClient
@@ -75,6 +75,7 @@ async def diff(
         return None, parsed
     resolved = await files.resolve_glob(paths)
     links = links_of(ctx)
+    mounts = mounts_of(ctx)
     real = links.resolve if links is not None else None
     if not (parsed.recursive or parsed.options.brief) and _two_files(
         real, resolved
@@ -88,6 +89,8 @@ async def diff(
         files.readdir,
         files.stat,
         file_size(files, ctx),
+        files.reads_files,
+        mounts.concurrent_reads if mounts else None,
     )
 
 

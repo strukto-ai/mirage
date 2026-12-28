@@ -55,6 +55,8 @@ def _hexdump(program: str) -> CommandFn:
         # reads it. A failed read of the standard input it falls back on
         # names the last word typed, or hexdump itself, as util-linux does.
         fl = FlagView(ctx.flags, spec=SPECS[program])
+        if not fl.occurrences("length", "skip"):
+            files.read_operands(resolved, stops=True)
         config: dict[str, JsonValue] = {
             "options": [
                 [

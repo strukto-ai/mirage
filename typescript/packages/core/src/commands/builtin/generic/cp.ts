@@ -82,7 +82,8 @@ import {
 } from '../utils/paths.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { LinkView } from '../../../view/types.ts'
+import type { LinkView, MountRoot } from '../../../view/types.ts'
+import { SiblingReads } from '../../../workspace/planner/walk.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { CycleError, parent, resolvePath } from '../../../utils/path.ts'
 import { shellQuoteAlways } from '../../../utils/quote.ts'
@@ -2033,6 +2034,33 @@ export function within(path: string, root: string): boolean {
   return rstripSlash(path) === base || path.startsWith(`${base}/`)
 }
 
+// The sources no copy on the line can change: none is, or is inside, a path a
+// copy makes, by its name, by what links lead to or by the store that holds
+// it. Mirrors Python's _apart_sources.
+function apartSources(
+  pairs: readonly (readonly [PathSpec, PathSpec])[],
+  links: LinkView | undefined,
+  keyOf: (path: PathSpec) => string,
+): PathSpec[] {
+  const named = (path: PathSpec): string[] => {
+    let real = path.virtual
+    try {
+      real = links?.resolve(real) ?? real
+    } catch (err) {
+      if (!(err instanceof CycleError)) throw err
+    }
+    return [path.virtual, real, keyOf(path)].map((name) => rstripSlash(name))
+  }
+  const made = new Set(pairs.flatMap(([, target]) => named(target)))
+  const apart = (path: PathSpec): boolean =>
+    named(path).every((name) => {
+      for (let at = name; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
+        if (made.has(at)) return false
+      return true
+    })
+  return pairs.map(([src]) => src).filter((src) => src.walkError === null && apart(src))
+}
+
 // Recreate a source tree's directories under the destination root, for the
 // per-entry path. A directory that cannot be made, or whose name a
 // non-directory holds that no backup moves aside, is GNU's line and its tree
@@ -2117,7 +2145,8 @@ async function mirrorDirs(
 // line when `errors` is given and the walk goes on without its contents;
 // with no channel the refusal propagates rather than leave a silent gap.
 // `concurrentReads` is how many folders the mount serving a path lists at
-// once; left off, one.
+// once; left off, one. `kind` is what the caller found the root to be; left
+// off, it is stat'ed here.
 export async function walk(
   readdir: ReaddirFn,
   stat: StatFn,
@@ -2126,9 +2155,10 @@ export async function walk(
   errors?: string[],
   links?: LinkView,
   concurrentReads?: (path: string) => number,
+  kind?: FileType,
 ): Promise<{ path: string; kind: FileType }[]> {
-  const info = await stat(root)
-  if (info.type !== FileType.DIRECTORY) return [{ path: root.virtual, kind: info.type }]
+  const found = kind ?? (await stat(root)).type
+  if (found !== FileType.DIRECTORY) return [{ path: root.virtual, kind: found }]
   const entries: { path: string; kind: FileType }[] = [
     { path: root.virtual, kind: FileType.DIRECTORY },
   ]
@@ -2727,8 +2757,11 @@ export async function cpGeneric(
   duplicates?: (src: PathSpec, target: PathSpec) => boolean,
   // Told the files a copy that skips none is about to read, in order.
   reads?: (files: readonly PathSpec[]) => void,
-  // How many folders the mount serving a path lists at once.
+  // How many folders the mount serving a path lists at once, and how many
+  // sources it is asked for together.
   concurrentReads?: (path: string) => number,
+  // The mount serving a path; undefined where one serves every source.
+  rootOf?: MountRoot,
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
   let sources: PathSpec[]
@@ -2920,6 +2953,17 @@ export async function cpGeneric(
         )
         .map(([src]) => src),
     )
+  // A copy made earlier on the line may land on a later source, so that one is
+  // asked for in its turn.
+  const look = destStat(
+    new SiblingReads(concurrentReads).stats(
+      stat,
+      apartSources(pairs, copies?.links, keyOf),
+      null,
+      rootOf,
+    ),
+    copies,
+  )
   for (const [src, dest] of pairs) {
     let target = dest
     // /dev/stdin is Linux's link to the descriptor, which no store holds, so
@@ -2967,7 +3011,7 @@ export async function cpGeneric(
       if (made) created.add(keyOf(target))
       continue
     }
-    const { kind: srcKind, condition: srcErr } = await sourceKind(following, src)
+    const { kind: srcKind, condition: srcErr } = await sourceKind(look, src)
     if (srcErr !== null) {
       errors.push(`cp: cannot stat '${src.rawPath}': ${posixPhrase(srcErr)}`)
       continue
@@ -3235,6 +3279,7 @@ export async function cpGeneric(
           errors,
           copies?.links,
           concurrentReads,
+          srcKind,
         )
         const entries = intoItself
           ? walked.filter((entry) => !within(entry.path, target.virtual))

@@ -20,6 +20,7 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const column: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  files.readOperands(resolved)
   return columnGeneric(resolved, ctx, files.read)
 }
 
