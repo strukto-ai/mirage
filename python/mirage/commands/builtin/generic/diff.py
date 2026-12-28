@@ -82,6 +82,7 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import system_date
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import glob_level
@@ -281,7 +282,9 @@ def _reported(exc: Exception) -> bool:
     Args:
         exc (Exception): the failure.
     """
-    return isinstance(exc, (*FS_ERRORS, ApiError, RuntimeError))
+    return isinstance(
+        exc, (*FS_ERRORS, ApiError, RuntimeError)
+    ) and not isinstance(exc, MirageAbortError)
 
 
 async def _header_time(walk: _Walk, path: PathSpec, absent: bool) -> str:
@@ -1389,6 +1392,8 @@ async def _compare(
             if result.stderr:
                 walk.trouble.extend(result.stderr)
     except (ApiError, RuntimeError) as exc:
+        if not _reported(exc):
+            raise
         return None, IOResult(
             exit_code=2, stderr=encode_text(f"diff: {exc}\n")
         )

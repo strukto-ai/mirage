@@ -29,6 +29,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
@@ -1169,3 +1170,27 @@ async def test_diff_asks_for_no_more_at_once_than_its_mount_takes(
     vfs = NarrowVFS()
     assert (await _run(vfs, "diff -ru /db/x /db/y"))[2] == 1
     assert vfs.together["list"] == vfs.together["stat"] == width
+
+
+async def test_a_stat_that_never_answers_keeps_no_cancelled_diff() -> None:
+    stalled = asyncio.Event()
+
+    class StalledVFS(LiveVFS):
+        async def stat(self, path: PathSpec) -> FileStat:
+            if path.vfs_path == "y/b":
+                stalled.set()
+                await asyncio.Event().wait()
+            return await super().stat(path)
+
+    workspace = Workspace({"/db": (StalledVFS(), MountMode.READ)})
+    cancel = asyncio.Event()
+    try:
+        line = asyncio.ensure_future(
+            workspace.shell("diff -r /db/x /db/y", cancel=cancel)
+        )
+        await stalled.wait()
+        cancel.set()
+        with pytest.raises(MirageAbortError):
+            await asyncio.wait_for(line, 5)
+    finally:
+        await workspace.close()
