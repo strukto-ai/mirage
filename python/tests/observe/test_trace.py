@@ -24,6 +24,8 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from mirage import MountMode, Workspace
 from mirage.observe import trace as tracing
 from mirage.runtime.python.monty import MontyRuntime
+from mirage.tools.base import Tool
+from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.agent.operations import operation_result
 from mirage.workspace.tools.functions import tool_attributes
@@ -107,21 +109,58 @@ async def test_completed_calls_and_nested_failures_without_recording_spans(
     }
 
 
+@pytest.mark.asyncio
+async def test_code_and_nested_tool_use_the_workspace_clock(reader):
+    clock = ManualClock()
+
+    class Tick(Tool):
+        write = False
+
+        async def execute(self, *args: str) -> str:
+            clock.advance(0.125)
+            return "ok"
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        clock=clock,
+    )
+    try:
+        await ws.add_tools({"tick": Tick(interfaces={"mcp": True})})
+        result = await ws.tools.code_execute(
+            "monty", "await mcp__tick__tick(args=[])"
+        )
+        assert not result.is_error
+    finally:
+        await ws.close()
+    totals, seconds = _measurements(reader)
+    assert totals == {
+        ("tool.call", "success"): 1,
+        ("code.execute", "success"): 1,
+    }
+    assert seconds == {
+        ("tool.call", "success"): 0.125,
+        ("code.execute", "success"): 0.125,
+    }
+
+
 def test_unknown_operations_and_builtin_discovery_skip_metrics(
     reader, monkeypatch
 ):
     monkeypatch.setenv("MIRAGE_TOOL_METRICS", "1")
-    monkeypatch.setattr(tracing, "monotonic", iter([2, 2.125]).__next__)
-    with tracing.tool_span("private-operation", {}):
+    clock = ManualClock()
+    with tracing.tool_span(clock, "private-operation", {}):
         pass
     for name in ("code_wait", "tool_search", "tools_list", "tools_search"):
         with tracing.tool_span(
-            "tool.call", tool_attributes(name, "private-id")
+            clock, "tool.call", tool_attributes(name, "private-id")
         ):
             pass
     attrs = {"mirage.tool.kind": "mcp", "mirage.tool.name": "code_wait"}
-    with tracing.tool_span("tool.call", attrs) as (span, _):
+    with tracing.tool_span(clock, "tool.call", attrs) as (span, _):
         assert not span.is_recording()
+        clock.advance(0.125)
     totals, seconds = _measurements(reader)
     assert totals == {("tool.call", "success"): 1}
     assert seconds == {("tool.call", "success"): 0.125}
@@ -133,12 +172,11 @@ def test_disabled_skips_clock_and_meter(setting, monkeypatch):
         monkeypatch.delenv("MIRAGE_TOOL_METRICS", raising=False)
     else:
         monkeypatch.setenv("MIRAGE_TOOL_METRICS", setting)
-    clock, instruments = Mock(), Mock()
-    monkeypatch.setattr(tracing, "monotonic", clock)
+    clock, instruments = Mock(spec=ManualClock), Mock()
     monkeypatch.setattr(tracing, "_instruments", instruments)
-    with tracing.tool_span("tool.call", {}) as (_, fail):
+    with tracing.tool_span(clock, "tool.call", {}) as (_, fail):
         fail()
-    clock.assert_not_called()
+    clock.monotonic.assert_not_called()
     instruments.assert_not_called()
 
 
@@ -150,7 +188,9 @@ async def test_cancellation_is_counted_and_propagated(reader):
         entered.set()
         await asyncio.Future()
 
-    task = asyncio.create_task(operation_result("tool.call", {}, blocked))
+    task = asyncio.create_task(
+        operation_result(ManualClock(), "tool.call", {}, blocked)
+    )
     await entered.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -166,11 +206,12 @@ def test_broken_provider_cannot_replace_errors_or_leak_content(
     monkeypatch.setattr(
         tracing, "_instruments", Mock(side_effect=RuntimeError("private-key"))
     )
+    clock = ManualClock()
     with caplog.at_level(logging.DEBUG, logger=tracing.__name__):
-        with tracing.tool_span("tool.call", {}):
+        with tracing.tool_span(clock, "tool.call", {}):
             pass
         with pytest.raises(ValueError, match="private-input"):
-            with tracing.tool_span("code.execute", {}):
+            with tracing.tool_span(clock, "code.execute", {}):
                 raise ValueError("private-input")
     assert not tracing.private_operation()
     assert "private-" not in caplog.text

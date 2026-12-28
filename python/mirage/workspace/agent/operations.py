@@ -41,6 +41,7 @@ from mirage.shell.errors import TooManyMatches
 from mirage.shell.join import shell_join
 from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
 from mirage.utils.activity import Activity
+from mirage.utils.clock import Clock
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
 from mirage.workspace.agent.constants import INTERPRETERS
@@ -107,6 +108,9 @@ class SessionLike(Protocol):
 
     @property
     def session_id(self) -> str: ...
+
+    @property
+    def _record_clock(self) -> Clock: ...
 
     @property
     def state(self) -> SessionState: ...
@@ -344,6 +348,7 @@ def writes(session: SessionState, mounts: list[MountEntry]) -> bool:
 
 
 async def operation_result(
+    clock: Clock,
     name: Literal["tool.call", "code.execute"],
     attributes: Mapping[str, str | int | bool],
     run: Callable[[], Awaitable[ToolResult]],
@@ -352,12 +357,13 @@ async def operation_result(
     """Count a tool's returned error as a failure even without an exception.
 
     Args:
+        clock (Clock): the workspace clock for recording durations.
         name (str): fixed trace operation.
         attributes (Mapping[str, str | int | bool]): metadata for the span.
         run (Callable): the session's tool invocation.
         arguments (Mapping[str, Any] | None): original named input, when available.
     """
-    with tool_span(name, attributes) as (span, fail):
+    with tool_span(clock, name, attributes) as (span, fail):
         if arguments is not None:
             tool_input(span, arguments)
         result = await run()
@@ -527,7 +533,10 @@ class MirageToolOperations:
             run (Callable): The session's implementation.
         """
         return await operation_result(
-            "tool.call", tool_attributes(name, self._session.session_id), run
+            self._session._record_clock,
+            "tool.call",
+            tool_attributes(name, self._session.session_id),
+            run,
         )
 
     @builtin
@@ -853,6 +862,7 @@ class MirageToolOperations:
         self, fn: ToolFunction, arguments: Mapping[str, Any]
     ) -> ToolResult:
         return await operation_result(
+            self._session._record_clock,
             "tool.call",
             tool_attributes(fn, self._session.session_id),
             lambda: self._mcp_result(fn, arguments),
@@ -1075,6 +1085,7 @@ class MirageToolOperations:
         if runtime is not None and runtime in sandboxes:
             attributes["mirage.runtime"] = runtime
         return await operation_result(
+            self._session._record_clock,
             "code.execute",
             attributes,
             lambda: self._run_code(

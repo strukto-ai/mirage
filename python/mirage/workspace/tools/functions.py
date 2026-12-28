@@ -1869,7 +1869,9 @@ async def _bound(
     mode: CodeMode,
 ) -> JsonValue:
     with tool_span(
-        "tool.call", tool_attributes(function, session.session_id)
+        registry.record_clock,
+        "tool.call",
+        tool_attributes(function, session.session_id),
     ) as (span, fail):
         tool_input(span, arguments)
         if function.operation is None:

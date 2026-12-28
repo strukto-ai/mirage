@@ -16,7 +16,9 @@ import { metrics, type Meter } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bearerConfig, servedMcp } from '../../tests/fixtures/mcp_server.ts'
 import { MontyRuntime } from '../runtime/python/monty/index.ts'
+import { Tool } from '../tools/base.ts'
 import { MountMode } from '../types.ts'
+import { ManualClock } from '../utils/clock.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { toolSpan } from './trace.ts'
@@ -40,8 +42,9 @@ describe('tool metrics without a recording tracer', () => {
   it.each([undefined, '0', 'yes'])('skips the meter and clock when disabled (%s)', async (flag) => {
     vi.stubEnv('MIRAGE_TOOL_METRICS', flag)
     const provider = vi.spyOn(metrics, 'getMeterProvider')
-    const now = vi.spyOn(performance, 'now')
-    await toolSpan('tool.call', {}, (_, fail) => {
+    const clock = new ManualClock()
+    const now = vi.spyOn(clock, 'monotonic')
+    await toolSpan(clock, 'tool.call', {}, (_, fail) => {
       fail()
       return Promise.resolve()
     })
@@ -92,21 +95,54 @@ describe('tool metrics without a recording tracer', () => {
     }
   })
 
+  it("uses the workspace's monotonic clock for tool latency in seconds", async () => {
+    vi.stubEnv('MIRAGE_TOOL_METRICS', '1')
+    const meter = capture()
+    const clock = new ManualClock()
+    class Tick extends Tool {
+      override readonly write = false
+      override execute(): Promise<string> {
+        clock.advance(0.125)
+        return Promise.resolve('ok')
+      }
+    }
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { clock, mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      await ws.addTools({ tick: new Tick({ interfaces: { mcp: true } }) })
+      const result = await ws.tools.codeExecute('monty', 'await mcp__tick__tick(args=[])')
+      expect(result.isError).toBeFalsy()
+      expect(meter.record.mock.calls).toEqual([
+        [0.125, { operation: 'tool.call', outcome: 'success' }],
+        [0.125, { operation: 'code.execute', outcome: 'success' }],
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('excludes built-in discovery and polling while allowing registrations of the same name', async () => {
     vi.stubEnv('MIRAGE_TOOL_METRICS', '1')
     const meter = capture()
-    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(100).mockReturnValueOnce(225)
+    const clock = new ManualClock()
+    const now = vi.spyOn(clock, 'monotonic')
     for (const name of ['code_wait', 'tool_search', 'tools_list', 'tools_search']) {
-      await toolSpan('tool.call', { 'mirage.tool.name': name, 'mirage.tool.kind': 'builtin' }, () =>
-        Promise.resolve(),
+      await toolSpan(
+        clock,
+        'tool.call',
+        { 'mirage.tool.name': name, 'mirage.tool.kind': 'builtin' },
+        () => Promise.resolve(),
       )
     }
-    await toolSpan('private-operation' as 'tool.call', {}, () => Promise.resolve())
+    await toolSpan(clock, 'private-operation' as 'tool.call', {}, () => Promise.resolve())
     expect(now).not.toHaveBeenCalled()
     await toolSpan(
+      clock,
       'tool.call',
       { 'mirage.tool.name': 'code_wait', 'mirage.tool.kind': 'mcp' },
-      () => Promise.resolve(),
+      () => clock.sleep(0.125),
     )
     const labels = { operation: 'tool.call', outcome: 'success' }
     expect(meter.add).toHaveBeenCalledExactlyOnceWith(1, labels)
@@ -115,12 +151,13 @@ describe('tool metrics without a recording tracer', () => {
 
   it('picks up a late provider, preserves thrown errors and isolates concurrent outcomes', async () => {
     vi.stubEnv('MIRAGE_TOOL_METRICS', 'true')
-    await toolSpan('tool.call', {}, () => Promise.resolve())
+    const clock = new ManualClock()
+    await toolSpan(clock, 'tool.call', {}, () => Promise.resolve())
     const meter = capture()
     const reason = new Error('private-error')
     const calls = await Promise.allSettled([
-      toolSpan('tool.call', {}, () => Promise.reject(reason)),
-      toolSpan('tool.call', {}, () => Promise.resolve(42)),
+      toolSpan(clock, 'tool.call', {}, () => Promise.reject(reason)),
+      toolSpan(clock, 'tool.call', {}, () => Promise.resolve(42)),
     ])
     expect(calls).toEqual([
       { status: 'rejected', reason },
@@ -135,12 +172,15 @@ describe('tool metrics without a recording tracer', () => {
   it('does not let a broken meter replace a result or exception', async () => {
     vi.stubEnv('MIRAGE_TOOL_METRICS', 'true')
     const meter = capture()
+    const clock = new ManualClock()
     meter.add.mockImplementation(() => {
       throw new Error('private-provider')
     })
-    await expect(toolSpan('tool.call', {}, () => Promise.resolve(42))).resolves.toBe(42)
+    await expect(toolSpan(clock, 'tool.call', {}, () => Promise.resolve(42))).resolves.toBe(42)
     const reason = new Error('private-error')
-    await expect(toolSpan('tool.call', {}, () => Promise.reject(reason))).rejects.toBe(reason)
+    await expect(toolSpan(clock, 'tool.call', {}, () => Promise.reject(reason))).rejects.toBe(
+      reason,
+    )
     expect(meter.add).toHaveBeenCalledTimes(2)
   })
 })

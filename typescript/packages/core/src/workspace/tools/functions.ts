@@ -1565,6 +1565,7 @@ function bound(
   const mode = registry.codeMode
   return (given, signal) =>
     toolSpan(
+      registry.recordClock,
       'tool.call',
       toolAttributes(one, session.sessionId),
       async (span, fail) => {
