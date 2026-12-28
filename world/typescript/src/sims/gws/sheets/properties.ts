@@ -73,7 +73,7 @@ const TITLE_LIMIT = 100
 // Why a tab cannot be called this beside the others, null when it can.
 function titleRefused(others: readonly SheetTab[], title: string): Refused {
   if (title.length > TITLE_LIMIT)
-    return `The sheet name cannot be longer than ${String(TITLE_LIMIT)} characters.`
+    return `The sheet name cannot be greater than ${String(TITLE_LIMIT)} characters.`
   return others.some((tab) => tab.title.toLowerCase() === title.toLowerCase()) ? taken(title) : null
 }
 
@@ -115,9 +115,9 @@ function writeProperties(
   if (rest.hidden === true && others.every((one) => one.properties.hidden === true))
     return "You can't hide all the sheets in a document."
   const { rowCount, columnCount, ...view } = asObj(gridProperties)
-  // A count of 0 is an absent one, which a mask that names it makes the size.
+  // A count of 0 is an absent one, which a mask that names it, or all of the grid's, makes the size.
   const unset = (name: string, now: number): number =>
-    paths.some(([head, field]) => head === 'gridProperties' && field === name) ? 0 : now
+    paths.some(([head, field = name]) => head === 'gridProperties' && field === name) ? 0 : now
   for (const [dimension, asked, count, frozen] of [
     ['ROWS', asNum(rowCount) || unset('rowCount', tab.rows), tab.rows, view.frozenRowCount],
     [
@@ -151,7 +151,7 @@ export function placeTab(sheet: Spreadsheet, tab: SheetTab, index: number): void
   sheet.tabs.splice(from !== -1 && to > from ? to - 1 : to, 0, tab)
 }
 
-const TOO_HIGH = 'The index of the new sheet is too high.'
+const TOO_HIGH = 'The new sheet index is too high.'
 
 export function addSheet(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
   const props = asObj(body.properties)
@@ -185,7 +185,7 @@ export function updateSheetProperties(sheet: Spreadsheet, body: JsonObj, at: At)
   if (named('title') && !asStr(props.title)) return invalid(at, 'The sheet name cannot be empty.')
   const index = asNum(props.index) ?? 0
   if (named('index') && index > sheet.tabs.length) return invalid(at, TOO_HIGH)
-  if (named('index') && index < 0) return invalid(at, 'The index of the new sheet is too low.')
+  if (named('index') && index < 0) return invalid(at, 'The new sheet index is too low.')
   const refused = writeProperties(sheet, tab, props, paths)
   if (refused !== null) return invalid(at, refused)
   if (named('index')) placeTab(sheet, tab, index)
@@ -274,7 +274,10 @@ export function writeTabs(sheet: Spreadsheet, asked: readonly JsonObj[]): Refuse
         ? writeProperties(sheet, tab, asObj(properties), WHOLE)
         : `Unsupported field: ${unmodeled}`
     if (refused !== null) return at(i, refused)
-    for (const grid of asObjArr(data)) {
+    for (const [j, grid] of asObjArr(data).entries()) {
+      const { startRow = 0, startColumn = 0 } = grid
+      const misplaced = placeRefused({ rowIndex: startRow, columnIndex: startColumn })
+      if (misplaced !== null) return `Invalid sheets[${String(i)}].data[${String(j)}]: ${misplaced}`
       const unwritten = writeGridData(sheet.tabs, tab, grid)
       if (unwritten !== null) return at(i, unwritten)
     }
@@ -286,7 +289,7 @@ export function writeTabs(sheet: Spreadsheet, asked: readonly JsonObj[]): Refuse
 function writeGridData(tabs: readonly SheetTab[], tab: SheetTab, grid: JsonObj): Refused {
   const [top, left] = [asNum(grid.startRow) ?? 0, asNum(grid.startColumn) ?? 0]
   const cells = asObjArr(grid.rowData).flatMap((row) => asObjArr(row.values))
-  const refused = placeRefused({ startRow: top, startColumn: left }) ?? cellRefused(cells)
+  const refused = cellRefused(cells)
   if (refused !== null) return refused
   for (const [i, row] of asObjArr(grid.rowData).entries()) {
     for (const [j, cell] of asObjArr(row.values).entries()) {

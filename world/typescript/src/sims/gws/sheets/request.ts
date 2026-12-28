@@ -116,17 +116,23 @@ export function overlaps(a: Bounds, b: Bounds): boolean {
   return a.top < b.bottom && b.top < a.bottom && a.left < b.right && b.left < a.right
 }
 
-// A GridRange the way a tab stores it, without the sheetId its tab already
-// is, and the way the live API reports it, which names the sheet only when
-// it is not the first one's 0.
+// A GridRange the way a tab stores it, without the sheetId its tab already is.
 export function storedRange(range: JsonObj): JsonObj {
   const out = ordered(range, GRID_RANGE)
   delete out.sheetId
   return out
 }
 
-export function rangeOn(range: JsonValue | undefined, sheetId: number): JsonObj {
-  return sheetId === 0 ? asObj(range) : { sheetId, ...asObj(range) }
+/** A stored range as Sheets reports it: kept to the grid, and naming no tab whose id is 0. */
+export function rangeOn(range: JsonValue | undefined, tab: SheetTab): JsonObj {
+  const { top, bottom, left, right } = boundsOf(asObj(range), tab)
+  return {
+    ...(tab.sheetId === 0 ? {} : { sheetId: tab.sheetId }),
+    startRowIndex: top,
+    endRowIndex: bottom,
+    startColumnIndex: left,
+    endColumnIndex: right,
+  }
 }
 
 // A request's `fields`, read and checked against the message it masks.

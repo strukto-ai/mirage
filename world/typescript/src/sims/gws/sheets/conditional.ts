@@ -21,7 +21,7 @@ import { CONDITIONAL_RULE, canonical } from './fields.ts'
 import { compared, isReadable, plainOf } from './formula.ts'
 import type { FormulaEvaluator, Scalar } from './formula.ts'
 import { plainNumber } from './number.ts'
-import { copiedFormula } from './refs.ts'
+import { copiedFormula, namesOther } from './refs.ts'
 import {
   INTERNAL,
   boundsOf,
@@ -101,8 +101,9 @@ export function conditionRefused(
   for (const { userEnteredValue } of values) {
     const text = asStr(userEnteredValue) ?? ''
     if (text === '' && type.startsWith('NUMBER_')) return INTERNAL
+    // Only a filter's formula may name another tab.
     const ok = isFormula(text)
-      ? isReadable(tab, text)
+      ? isReadable(tab, text) && (where === 'filters' || !namesOther(tab, text))
       : type.startsWith('TEXT_') || (type.startsWith('NUMBER_') && numberGiven(text) !== undefined)
     if (!ok)
       return invalid(
@@ -201,8 +202,8 @@ export function ruleFormat(
   return undefined
 }
 
-export function renderRule(rule: JsonObj, sheetId: number): JsonObj {
-  return { ...rule, ranges: asObjArr(rule.ranges).map((r) => rangeOn(r, sheetId)) }
+export function renderRule(rule: JsonObj, tab: SheetTab): JsonObj {
+  return { ...rule, ranges: asObjArr(rule.ranges).map((r) => rangeOn(r, tab)) }
 }
 
 // All a conditional rule may format; the live API refuses a rule that
@@ -271,5 +272,5 @@ export function deleteConditionalFormatRule(
     )
   }
   tab.conditionalFormats.splice(index, 1)
-  return { deleteConditionalFormatRule: { rule: renderRule(rule, sheetId) } }
+  return { deleteConditionalFormatRule: { rule: renderRule(rule, tab) } }
 }

@@ -59,7 +59,7 @@ const DATES: [RegExp, string][] = [
   [new RegExp(`^(\\d{1,2})([- ])(${NAMED})\\2(\\d{4})$`, 'i'), 'd-m-y'],
   [new RegExp(`^(\\d{1,2})([- ])(${NAMED})$`, 'i'), 'd-m'],
 ]
-const TIME = /^(\d{1,4})(?::(\d{1,2})(?::(\d{1,2}(?:\.\d*)?))?)?(?: ?([ap]m))?$/i
+const TIME = /^(-)?(\d{1,4})(?::(\d{1,2})(?::(\d{1,2}(?:\.\d*)?))?)?(?: ?([ap]m))?$/i
 
 /** How each kind of error shows in a cell. */
 export const ERRORS: Record<string, string> = {
@@ -70,11 +70,12 @@ export const ERRORS: Record<string, string> = {
   NAME: '#NAME?',
   NUM: '#NUM!',
   N_A: '#N/A',
+  NULL_VALUE: '#NULL!',
 }
 
 /** The kind of error a text shows, if it is one's. */
 export const errorNamed = (text: string): string | undefined =>
-  Object.keys(ERRORS).find((kind) => ERRORS[kind] === text)
+  Object.keys(ERRORS).find((kind) => ERRORS[kind] === text.toUpperCase())
 
 /** The number a decimal says, of which Sheets reads the first 15 digits and takes the rest for zeros. */
 export function keptNumber(text: string): number {
@@ -163,17 +164,20 @@ function dateOf(text: string, thisYear: number): Moment | null {
 }
 
 function timeOf(text: string): Moment | null {
-  const [, hours = '', minutes, seconds, half] = TIME.exec(text) ?? []
+  const [, minus, hours = '', minutes, seconds, half] = TIME.exec(text) ?? []
   if (hours === '' || (minutes === undefined && half === undefined)) return null
   if (minutes?.length === 1 && seconds === undefined) return null
-  let hour = Number(hours)
-  if (half !== undefined) {
-    if (hour < 1 || hour > 12) return null
-    hour = (hour % 12) + (half.toLowerCase() === 'pm' ? 12 : 0)
-  }
-  const serial = (hour * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0)) / DAY_SECONDS
+  const hour = Number(hours)
+  if (half !== undefined && (hour < 1 || hour > 12)) return null
+  const lasted =
+    (half === undefined ? hour : hour % 12) * 3600 +
+    Number(minutes ?? 0) * 60 +
+    Number(seconds ?? 0)
+  // A minus counts back from noon where the time is one of the afternoon.
+  const from = half?.toLowerCase() === 'pm' ? DAY_SECONDS / 2 : 0
+  const serial = (minus === undefined ? from + lasted : from - lasted) / DAY_SECONDS
   const pattern = `h:mm${seconds === undefined ? '' : ':ss'}${half === undefined ? '' : ' am/pm'}`
-  return { serial, pattern: hour > 23 ? '[h]:mm:ss' : pattern }
+  return { serial, pattern: serial < 0 || serial >= 1 ? '[h]:mm:ss' : pattern }
 }
 
 function momentOf(text: string, thisYear: number): Typed | null {
@@ -185,9 +189,9 @@ function momentOf(text: string, thisYear: number): Typed | null {
   if (date !== null) return typed('DATE', date)
   const time = timeOf(text)
   if (time !== null) return typed('TIME', time)
-  const [, day = '', clock = ''] = /^(.*\d)[ T](\d{1,2}:\d.*)$/.exec(text) ?? []
+  const [, day = '', clock = ''] = /^(.*\d)[ T](\d{1,4}:\d.*)$/.exec(text) ?? []
   const [on, at] = [dateOf(day, thisYear), timeOf(clock)]
-  if (on === null || at === null || at.serial >= 1) return null
+  if (on === null || at === null) return null
   const pattern = `${on.pattern} ${at.pattern}`
   return typed('DATE_TIME', { serial: on.serial + at.serial, pattern })
 }
@@ -227,15 +231,14 @@ export function formatMoment(serial: number, pattern: string): string | null {
   const parts = pattern.match(PARTS) ?? []
   const units = parts.filter((part) => UNIT.test(part))
   const precision = 10 ** Math.max(0, ...units.map((unit) => /^0+$/.exec(unit)?.[0].length ?? 0))
-  const seconds = Math.round(serial * DAY_SECONDS * precision) / precision
-  const lasted = seconds < 0 && units.some((unit) => unit.startsWith('['))
-  const total = lasted ? -seconds : seconds
+  const back = serial < 0 && units.some((unit) => unit.startsWith('['))
+  const total = Math.round((back ? -serial : serial) * DAY_SECONDS * precision) / precision
   const at = new Date(EPOCH_MS + Math.round(total * 1000))
   if (Number.isNaN(at.getTime())) return null
   const halved = units.some((unit) => /^[ap]/i.test(unit))
   const title = (name = ''): string => name.charAt(0).toUpperCase() + name.slice(1)
   const pad = (n: number, width: number): string => String(Math.floor(n)).padStart(width, '0')
-  let [out, unit] = [lasted ? '-' : '', -1]
+  let [out, unit] = [back && total > 0 ? '-' : '', -1]
   for (const part of parts) {
     if (!UNIT.test(part)) {
       out += part.replace(/^\\|"/g, '')

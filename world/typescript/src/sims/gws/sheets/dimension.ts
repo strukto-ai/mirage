@@ -19,10 +19,11 @@ import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { CELL_DATA, DIMENSION_PROPERTIES, canonical, ordered } from './fields.ts'
 import { writeCell } from './format.ts'
+import { showUnfiltered } from './filter.ts'
 import { ROW_PIXELS, COLUMN_PIXELS } from './grid.ts'
 import { applyMask } from './mask.ts'
 import { followCells } from './refs.ts'
-import type { Dimension, Moved, Pieces } from './refs.ts'
+import type { Dimension, Edit, Moved } from './refs.ts'
 import { boundsOf, gridOf, invalid, maskOf, pastEdge, placeRefused } from './request.ts'
 import type { At } from './request.ts'
 import { cellRefused } from './values.ts'
@@ -77,16 +78,10 @@ function missing({ tab, dimension, startIndex }: DimensionRange, verb: string): 
 }
 
 // Moves everything a tab keeps by its rows or columns, and every reference to them.
-function remapCells(
-  { tabs, tab, dimension }: DimensionRange,
-  moved: Moved,
-  pieces: Pieces = (first, last) => {
-    const to = moved(first, last)
-    return to === null ? [] : [to]
-  },
-): void {
+function remapCells({ tabs, tab, dimension }: DimensionRange, edit: Omit<Edit, 'dimension'>): void {
+  const { moved } = edit
   const mapIndex = (index: number): number | null => moved(index, index)?.[0] ?? null
-  followCells(tabs, tab, dimension, moved, pieces)
+  followCells(tabs, tab, { ...edit, dimension })
   const cellsMoved = <T>(cells: Map<string, T>): Map<string, T> => {
     const next = new Map<string, T>()
     for (const [key, value] of cells) {
@@ -109,6 +104,7 @@ function remapCells(
   }
   if (dimension === 'ROWS') tab.rowMeta = meta
   else tab.columnMeta = meta
+  showUnfiltered(tab)
 }
 
 // What Sheets says of a cell past the grid's last row or column.
@@ -188,8 +184,10 @@ export function updateDimensionProperties(
   const meta = range.dimension === 'ROWS' ? range.tab.rowMeta : range.tab.columnMeta
   const end = Math.min(range.endIndex, limitOf(range.tab, range.dimension))
   for (let i = range.startIndex; i < end; i += 1) {
-    const next = applyMask(meta[String(i)] ?? {}, source, paths, DIMENSION_PROPERTIES)
-    delete next.hiddenByFilter
+    const now = meta[String(i)] ?? {}
+    const next = applyMask(now, source, paths, DIMENSION_PROPERTIES)
+    if (now.hiddenByFilter === true) next.hiddenByFilter = true
+    else delete next.hiddenByFilter
     delete next.developerMetadata
     delete next.dataSourceColumnReference
     if (next.hiddenByUser !== true) delete next.hiddenByUser
@@ -222,17 +220,19 @@ export function insertDimension(range: DimensionRange, neighbour?: number): void
   const { tab, dimension, startIndex, endIndex } = range
   const count = endIndex - startIndex
   const rows = dimension === 'ROWS'
-  const meta = (rows ? tab.rowMeta : tab.columnMeta)[String(neighbour)]
+  const { hiddenByFilter: _, ...meta } =
+    (rows ? tab.rowMeta : tab.columnMeta)[String(neighbour)] ?? {}
   const formats = [...tab.props].flatMap(([key, props]) => {
     const [row = 0, col = 0] = key.split(',').map(Number)
     const { userEnteredFormat } = props
     if ((rows ? row : col) !== neighbour || userEnteredFormat === undefined) return []
     return [{ across: rows ? col : row, userEnteredFormat }]
   })
-  remapCells(range, inserted(startIndex, count))
+  const joined = neighbour === undefined ? undefined : { count, neighbour }
+  remapCells(range, { moved: inserted(startIndex, count), joined })
   growGrid(tab, dimension, count)
   for (let i = startIndex; i < endIndex; i += 1) {
-    if (meta !== undefined) (rows ? tab.rowMeta : tab.columnMeta)[String(i)] = { ...meta }
+    if (Object.keys(meta).length > 0) (rows ? tab.rowMeta : tab.columnMeta)[String(i)] = { ...meta }
     for (const { across, userEnteredFormat } of formats) {
       const key = rows ? `${String(i)},${String(across)}` : `${String(across)},${String(i)}`
       tab.props.set(key, { userEnteredFormat: structuredClone(userEnteredFormat) })
@@ -275,7 +275,7 @@ export function deleteDimension(range: DimensionRange): Refused {
   const limit = limitOf(range.tab, range.dimension)
   const endIndex = Math.min(range.endIndex, limit)
   if (range.startIndex === 0 && endIndex === limit) return allDeleted(range.dimension)
-  remapCells(range, removed({ ...range, endIndex }))
+  remapCells(range, { moved: removed({ ...range, endIndex }) })
   growGrid(range.tab, range.dimension, range.startIndex - endIndex)
   const frozen = frozenIn(range.tab, range.dimension)
   const thawed = Math.min(endIndex, frozen) - range.startIndex
@@ -311,23 +311,6 @@ export function moveDimension(range: DimensionRange, destinationIndex: number): 
     const closed = index < startIndex ? index : index - count
     return closed < target ? closed : closed + count
   }
-  const pieces: Pieces = (first, last) => {
-    const cuts = [first, startIndex, endIndex, destinationIndex].filter(
-      (cut) => cut >= first && cut <= last,
-    )
-    const starts = [...new Set(cuts)].sort((a, b) => a - b)
-    const runs = starts.map((start, i): [number, number] => [
-      at(start),
-      at((starts[i + 1] ?? last + 1) - 1),
-    ])
-    const out: [number, number][] = []
-    for (const run of runs.sort(([a], [b]) => a - b)) {
-      const before = out.at(-1)
-      if (before?.[1] === run[0] - 1) before[1] = run[1]
-      else out.push(run)
-    }
-    return out
-  }
   // One range holds what is left in place, and reaches a moved end that lands past it.
   const moved: Moved = (first, last) => {
     if (lifted(first) && lifted(last)) return [at(first), at(last)]
@@ -338,7 +321,10 @@ export function moveDimension(range: DimensionRange, destinationIndex: number): 
       lifted(last) ? Math.max(bottom, at(last)) : bottom,
     ]
   }
-  remapCells(range, moved, pieces)
+  remapCells(range, {
+    moved,
+    lifted: { start: startIndex, end: endIndex, to: destinationIndex },
+  })
   return null
 }
 
@@ -360,11 +346,9 @@ export function autoResizeDimensions(
 ): JsonObj | Reply {
   const range = resolveDimensionRange(sheet, asObj(request.dimensions), at)
   if (isReply(range)) return range
-  const { tab, dimension, startIndex: start, endIndex: end } = range
-  const limit = limitOf(tab, dimension)
-  // Unconfirmed: an end past the grid is refused here, not clipped.
-  const first = end > limit ? Math.max(start, limit) : start
-  const refused = missing({ ...range, startIndex: first }, 'auto resize')
+  const { tab, dimension, startIndex: start } = range
+  const end = Math.min(range.endIndex, limitOf(tab, dimension))
+  const refused = missing(range, 'auto resize')
   if (refused !== null) return invalid(at, refused)
   const measured = new Map<number, number>()
   for (const [key, value] of tab.cells) {

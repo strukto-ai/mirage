@@ -155,6 +155,30 @@ export const TYPED: readonly (readonly [string, JsonValue, string | null, string
   ['1234567890123456%', 12345678901234.5, '1234567890123450%', '0%'],
   ['1234567890123456.5', 1234567890123450, '1.23457E+15', null],
   ['000000000000000001', 1, '1', null],
+  ['#VALUE!', 'VALUE', '#VALUE!', null],
+  ['#NAME?', 'NAME', '#NAME?', null],
+  ['#DIV/0!', 'DIVIDE_BY_ZERO', '#DIV/0!', null],
+  ['#NUM!', 'NUM', '#NUM!', null],
+  ['#NULL!', 'NULL_VALUE', '#NULL!', null],
+  ['#ERROR!', 'ERROR', '#ERROR!', null],
+  ['999:00:00', 41.625, '999:00:00', '[h]:mm:ss'],
+  ['1000:30:00', 41.6875, '1000:30:00', '[h]:mm:ss'],
+  ['9999:59:59', 416.6666550925926, '9999:59:59', '[h]:mm:ss'],
+  ['1/2/2024 25:00', 45294.041666666664, '1/3/2024 1087057:00:00', 'm/d/yyyy [h]:mm:ss'],
+  ['1/2/2024 24:00', 45294, '1/3/2024 1087056:00:00', 'm/d/yyyy [h]:mm:ss'],
+  ['-1:30', -0.0625, '-1:30:00', '[h]:mm:ss'],
+  ['1/2/0050', 18265, '1/2/1950', 'm/d/yyyy'],
+  ['-10:30:15', -0.43767361111111114, '-10:30:15', '[h]:mm:ss'],
+  ['-0:00:30', -0.00034722222222222224, '-0:00:30', '[h]:mm:ss'],
+  ['-25:00', -1.0416666666666667, '-25:00:00', '[h]:mm:ss'],
+  ['-1:30 PM', 0.4375, '10:30 AM', 'h:mm am/pm'],
+  ['1/2/2024 100:00', 45297.166666666664, '1/6/2024 1087132:00:00', 'm/d/yyyy [h]:mm:ss'],
+  ['1/2/2024 23:60', 45294, '1/3/2024 1087056:00:00', 'm/d/yyyy [h]:mm:ss'],
+  ['1/2/2024 24:30:15', 45294.021006944444, '1/3/2024 1087056:30:15', 'm/d/yyyy [h]:mm:ss'],
+  ['2024-01-02 24:00:00', 45294, '2024-01-03 1087056:00:00', 'yyyy-mm-dd [h]:mm:ss'],
+  ['1/2/2024 1000:00:00', 45334.666666666664, '2/12/2024 1088032:00:00', 'm/d/yyyy [h]:mm:ss'],
+  ['-1:30:15.5', -0.06267939814814814, '-1:30:16', '[h]:mm:ss'],
+  ['#null!', 'NULL_VALUE', '#NULL!', null],
 ]
 
 /** Formulas typed down a column of cells: each as kept, what it gives or why not, and shown. */
@@ -686,6 +710,52 @@ export const FORMULAS: readonly {
       ['- 5', null, -5, '-5'],
     ],
   },
+  {
+    cells: {},
+    at: ['A', 1],
+    rows: [
+      ['=(-1)^0.5', '=(-1)^0.5', 'POWER evaluates to an imaginary number.', '#NUM!'],
+      ['=(-8)^(1/3)', '=(-8)^(1/3)', -2, '-2'],
+      ['=(-32)^0.2', '=(-32)^0.2', -2, '-2'],
+      ['=(-8)^(2/3)', '=(-8)^(2/3)', 'POWER evaluates to an imaginary number.', '#NUM!'],
+      ['=(-1)^0.2', '=(-1)^0.2', -1, '-1'],
+      ['=(-2)^1.5', '=(-2)^1.5', 'POWER evaluates to an imaginary number.', '#NUM!'],
+      ['=(-27)^(1/3)', '=(-27)^(1/3)', -3, '-3'],
+      ['=(-8)^0.33', '=(-8)^0.33', 'POWER evaluates to an imaginary number.', '#NUM!'],
+      ['=(-8)^0.3333333333333333', '=(-8)^0.333333333333333', -1.9999999999999984, '-2'],
+      ['=(-1)^(1/7)', '=(-1)^(1/7)', -1, '-1'],
+      ['=(-8)^-(1/3)', '=(-8)^-(1/3)', -0.5, '-0.5'],
+      [
+        '=0^-1',
+        '=0^-1',
+        'Numeric value is greater than 1.79769E+308 and cannot be displayed properly.',
+        '#NUM!',
+      ],
+      ['=0^0', '=0^0', 1, '1'],
+      ['=(-2)^(3/5)', '=(-2)^(3/5)', 'POWER evaluates to an imaginary number.', '#NUM!'],
+      ['="10:30"+0', '="10:30"+0', 0.4375, '0.4375'],
+      [
+        '="Feb 30"+0',
+        '="Feb 30"+0',
+        "Function ADD parameter 1 expects number values. But 'Feb 30' is a text and cannot be coerced to a number.",
+        '#VALUE!',
+      ],
+      ['="-1:30"+0', '="-1:30"+0', -0.0625, '-0.0625'],
+      ['="1/2/2024 25:00"+0', '="1/2/2024 25:00"+0', 45294.041666666664, '45294.04167'],
+      ['=1234567890123456', '=1234567890123450', 1234567890123450.0, '1.23457E+15'],
+      ['=99999999999999', '=99999999999999', 99999999999999, '99999999999999'],
+      ['=123456789012345', '=123456789012345', 123456789012345, '123456789012345'],
+      ['=999999999999994', '=999999999999994', 999999999999994, '999999999999994'],
+      ['=12345678901234.5', '=12345678901234.5', 12345678901234.5, '12345678901235'],
+      ['=0.1234567890123456', '=0.123456789012345', 0.123456789012345, '0.123456789'],
+      ['=0.999999999999999', '=0.999999999999999', 0.999999999999999, '1'],
+      ['=555555555555555', '=555555555555555', 555555555555555, '555555555555555'],
+      ['=1.23456789012345', '=1.23456789012345', 1.23456789012345, '1.23456789'],
+      ['=100000000000001', '=100000000000001', 100000000000001, '100000000000001'],
+      ['=1E15', '=1000000000000000', 1000000000000000.0, '1E+15'],
+      ['=#NULL!', '=#NULL!', null, '#NULL!'],
+    ],
+  },
 ]
 
 type Condition = readonly [string, readonly string[], readonly number[]]
@@ -1047,6 +1117,54 @@ export const REFUSED_REQUESTS: readonly (readonly [string, JsonValue, string])[]
   ['deleteSheet', { sheetId: 99999 }, 'No sheet with id: 99999'],
   ['updateSheetProperties', { properties: { sheetId: 0, title: 'x' } }, NO_FIELDS],
   ['clearBasicFilter', { sheetId: 9 }, 'No grid with id: 9'],
+  [
+    'addSheet',
+    { properties: { title: 'x'.repeat(101) } },
+    'The sheet name cannot be greater than 100 characters.',
+  ],
+  ['addSheet', { properties: { index: 9 } }, 'The new sheet index is too high.'],
+  [
+    'updateSheetProperties',
+    { properties: { sheetId: 0, title: 'x'.repeat(101) }, fields: 'title' },
+    'The sheet name cannot be greater than 100 characters.',
+  ],
+  [
+    'updateSheetProperties',
+    { properties: { sheetId: 0, index: 9 }, fields: 'index' },
+    'The new sheet index is too high.',
+  ],
+  [
+    'updateSheetProperties',
+    { properties: { sheetId: 0, index: -1 }, fields: 'index' },
+    'The new sheet index is too low.',
+  ],
+  [
+    'updateSheetProperties',
+    { properties: { sheetId: 0, gridProperties: { frozenRowCount: 1 } }, fields: 'gridProperties' },
+    "You can't delete all the rows on the sheet.",
+  ],
+  [
+    'updateSheetProperties',
+    { properties: { sheetId: 0, gridProperties: { rowCount: 50 } }, fields: 'gridProperties' },
+    "You can't delete all the columns on the sheet.",
+  ],
+  [
+    'autoResizeDimensions',
+    { dimensions: rowsFrom(1000, 1500) },
+    "Cannot auto resize a row that doesn't exist. Tried to auto resize row index 1000 but there are only 1000 rows.",
+  ],
+  [
+    'addConditionalFormatRule',
+    {
+      rule: {
+        ranges: [{ sheetId: 0 }],
+        booleanRule: {
+          condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: '=A2>Other!B1' }] },
+        },
+      },
+    },
+    'Invalid ConditionValue.userEnteredValue: =A2>Other!B1 for ConditionType: CUSTOM_FORMULA',
+  ],
 ]
 
 /** Requests Sheets fails on with a 500. */
@@ -1055,4 +1173,340 @@ export const FAILED_REQUESTS: readonly JsonValue[] = [
   { appendDimension: { sheetId: 0, dimension: 'ROWS', length: -1 } },
   { addSheet: { properties: { index: -1 } } },
   { duplicateSheet: { sourceSheetId: 0, newSheetId: 0 } },
+]
+
+const columnsFrom = (startIndex: number, endIndex: number): JsonValue => ({
+  sheetId: 0,
+  dimension: 'COLUMNS',
+  startIndex,
+  endIndex,
+})
+const inserted = (range: JsonValue, inheritFromBefore = false): JsonValue => ({
+  insertDimension: { range, inheritFromBefore },
+})
+const cut = (range: JsonValue): JsonValue => ({ deleteDimension: { range } })
+const moved = (source: JsonValue, destinationIndex: number): JsonValue => ({
+  moveDimension: { source, destinationIndex },
+})
+
+/** The start row, end row, start column and end column of a GridRange. */
+export type Span = readonly (number | null)[]
+
+/** What a rule's and a filter's custom formula are over `h, 1, 10, 2, 20, ... 5` down column A, once an edit is made. */
+export const FOLLOWED: readonly {
+  rule: readonly [string, readonly Span[]]
+  // The range of a filter with the same formula.
+  over?: Span
+  edit: JsonValue
+  rules: readonly (readonly [string, readonly Span[]])[]
+  // The cells a rule then formats.
+  met: string
+  filter?: readonly [Span, number, string]
+  // The rows the filter then hides, counted from 1.
+  hidden?: readonly number[]
+}[] = [
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: inserted(rowsFrom(0, 1)),
+    rules: [['=$A3>5', [[2, 6, 0, 1]]]],
+    met: 'A4 A6',
+    filter: [[1, 6, 0, 1], 0, '=$A3>5'],
+    hidden: [3, 5],
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: inserted(rowsFrom(1, 2)),
+    rules: [['=$A2>5', [[1, 6, 0, 1]]]],
+    met: 'A4 A6',
+    filter: [[0, 6, 0, 1], 0, '=$A2>5'],
+    hidden: [3, 5],
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: inserted(rowsFrom(3, 4)),
+    rules: [['=$A2>5', [[1, 6, 0, 1]]]],
+    met: 'A3 A6',
+    filter: [[0, 6, 0, 1], 0, '=$A2>5'],
+    hidden: [2, 5],
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: cut(rowsFrom(1, 2)),
+    rules: [['=$A2>5', [[1, 4, 0, 1]]]],
+    met: 'A2 A4',
+    filter: [[0, 4, 0, 1], 0, '=$A2>5'],
+    hidden: [3],
+  },
+  {
+    rule: ['=$A5>5', [[4, 9, 0, 1]]],
+    over: [3, 9, 0, 1],
+    edit: cut(rowsFrom(0, 1)),
+    rules: [['=$A4>5', [[3, 8, 0, 1]]]],
+    met: 'A4 A6 A8',
+    filter: [[2, 8, 0, 1], 0, '=$A4>5'],
+    hidden: [5, 7],
+  },
+  {
+    rule: ['=A2>5', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: inserted(columnsFrom(0, 1)),
+    rules: [['=A2>5', [[1, 5, 0, 2]]]],
+    met: 'B3 B5',
+    filter: [[0, 5, 1, 2], 1, '=B2>5'],
+    hidden: [2, 4],
+  },
+  {
+    rule: ['=A1>5', [[null, null, 0, 1]]],
+    edit: inserted(rowsFrom(0, 1)),
+    rules: [['=A1>5', [[0, 1001, 0, 1]]]],
+    met: 'A2 A4 A6 A8 A10',
+  },
+  {
+    rule: ['=A2>$C$1', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: inserted(rowsFrom(0, 1)),
+    rules: [['=A3>$C$2', [[2, 6, 0, 1]]]],
+    met: 'A3 A4 A5 A6',
+    filter: [[1, 6, 0, 1], 0, '=A3>$C$1'],
+    hidden: [],
+  },
+  {
+    rule: ['=A2>$C$8', [[1, 5, 0, 1]]],
+    over: [0, 5, 0, 1],
+    edit: cut(rowsFrom(7, 8)),
+    rules: [['=A2>#REF!', [[1, 5, 0, 1]]]],
+    met: '',
+    filter: [[0, 5, 0, 1], 0, '=A2>$C$8'],
+    hidden: [],
+  },
+  {
+    rule: [
+      '=A2>5',
+      [
+        [1, 3, 0, 1],
+        [5, 7, 2, 3],
+      ],
+    ],
+    edit: cut(rowsFrom(1, 3)),
+    rules: [['=C4>5', [[3, 5, 2, 3]]]],
+    met: '',
+  },
+  {
+    rule: [
+      '=C6>5',
+      [
+        [5, 7, 2, 3],
+        [1, 3, 0, 1],
+      ],
+    ],
+    edit: inserted(rowsFrom(0, 1)),
+    rules: [
+      [
+        '=C7>5',
+        [
+          [6, 8, 2, 3],
+          [2, 4, 0, 1],
+        ],
+      ],
+    ],
+    met: 'A4',
+  },
+  {
+    rule: ['=A2>A1', [[1, 10, 0, 1]]],
+    over: [0, 10, 0, 1],
+    edit: moved(rowsFrom(1, 2), 10),
+    rules: [
+      ['=A10>A1', [[9, 10, 0, 1]]],
+      ['=A2>#REF!', [[1, 9, 0, 1]]],
+    ],
+    met: '',
+    filter: [[0, 9, 0, 1], 0, '=A2>A1'],
+    hidden: [3, 5, 7, 9],
+  },
+  {
+    rule: ['=A2>A1', [[1, 8, 0, 1]]],
+    over: [0, 8, 0, 1],
+    edit: inserted(rowsFrom(1, 2)),
+    rules: [['=A2>A1', [[1, 9, 0, 1]]]],
+    met: 'A3 A4 A6 A8',
+    filter: [[0, 9, 0, 1], 0, '=A2>A1'],
+    hidden: [3, 5, 7, 9],
+  },
+  {
+    rule: ['=$A2>5', [[1, 6, 0, 1]]],
+    edit: moved(rowsFrom(4, 5), 0),
+    rules: [
+      [
+        '=$A1>5',
+        [
+          [0, 1, 0, 1],
+          [2, 6, 0, 1],
+        ],
+      ],
+    ],
+    met: 'A1 A4',
+  },
+  {
+    rule: ['=A5>A1', [[4, 9, 0, 1]]],
+    edit: inserted(rowsFrom(2, 3)),
+    rules: [['=A6>A1', [[5, 10, 0, 1]]]],
+    met: 'A7 A8 A10',
+  },
+  {
+    rule: ['=A5>A4', [[4, 9, 0, 1]]],
+    edit: cut(rowsFrom(3, 4)),
+    rules: [['=A4>#REF!', [[3, 8, 0, 1]]]],
+    met: '',
+  },
+  {
+    rule: ['=A5>A1', [[4, 9, 0, 1]]],
+    edit: cut(rowsFrom(2, 3)),
+    rules: [['=A4>A1', [[3, 8, 0, 1]]]],
+    met: 'A5 A6 A8',
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    edit: inserted(rowsFrom(5, 6), true),
+    rules: [['=$A2>5', [[1, 6, 0, 1]]]],
+    met: 'A3 A5',
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    edit: inserted(rowsFrom(5, 6)),
+    rules: [['=$A2>5', [[1, 5, 0, 1]]]],
+    met: 'A3 A5',
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    edit: inserted(rowsFrom(1, 2), true),
+    rules: [['=$A3>5', [[2, 6, 0, 1]]]],
+    met: 'A4 A6',
+  },
+  {
+    rule: ['=A5>A1', [[4, 9, 0, 1]]],
+    edit: moved(rowsFrom(0, 1), 3),
+    rules: [['=A5>A3', [[4, 9, 0, 1]]]],
+    met: 'A6 A7 A8 A9',
+  },
+  {
+    rule: ['=$A2>5', [[1, 9, 0, 1]]],
+    edit: moved(rowsFrom(2, 4), 9),
+    rules: [['=$A2>5', [[1, 9, 0, 1]]]],
+    met: 'A3 A5 A7 A8',
+  },
+  {
+    rule: ['=A2>A1', [[1, 9, 0, 1]]],
+    edit: moved(rowsFrom(4, 5), 7),
+    rules: [['=A2>A1', [[1, 9, 0, 1]]]],
+    met: 'A3 A5 A6 A9',
+  },
+  {
+    rule: ['=$A2>5', [[1, 9, 0, 1]]],
+    edit: moved(rowsFrom(4, 5), 20),
+    rules: [
+      [
+        '=$A2>5',
+        [
+          [1, 8, 0, 1],
+          [19, 20, 0, 1],
+        ],
+      ],
+    ],
+    met: 'A3 A6 A8 A20',
+  },
+  {
+    rule: ['=A2>A1', [[1, 9, 0, 1]]],
+    edit: moved(rowsFrom(4, 5), 20),
+    rules: [
+      ['=A20>A4', [[19, 20, 0, 1]]],
+      ['=A2>A1', [[1, 8, 0, 1]]],
+    ],
+    met: 'A3 A5 A6 A8 A20',
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 1]]],
+    edit: moved(rowsFrom(8, 9), 3),
+    rules: [
+      [
+        '=$A2>5',
+        [
+          [1, 3, 0, 1],
+          [4, 6, 0, 1],
+        ],
+      ],
+    ],
+    met: 'A3 A6',
+  },
+  {
+    rule: ['=A1>5', [[null, null, 0, 1]]],
+    edit: null,
+    rules: [['=A1>5', [[0, 1000, 0, 1]]]],
+    met: 'A1 A3 A5 A7 A9',
+  },
+  {
+    rule: ['=A1>5', [[null, null, 0, 1]]],
+    edit: { appendDimension: { sheetId: 0, dimension: 'ROWS', length: 5 } },
+    rules: [['=A1>5', [[0, 1005, 0, 1]]]],
+    met: 'A1 A3 A5 A7 A9',
+  },
+  {
+    rule: ['=A2>5', [[1, null, 0, 1]]],
+    edit: null,
+    rules: [['=A2>5', [[1, 1000, 0, 1]]]],
+    met: 'A3 A5 A7 A9',
+  },
+  {
+    rule: ['=$A2>5', [[1, 5, 0, 2]]],
+    edit: inserted(columnsFrom(1, 2)),
+    rules: [['=$A2>5', [[1, 5, 0, 3]]]],
+    met: 'A3 B3 C3 A5 B5 C5',
+  },
+  {
+    rule: ['=$B2>5', [[1, 5, 0, 1]]],
+    edit: cut(columnsFrom(1, 2)),
+    rules: [['=#REF!>5', [[1, 5, 0, 1]]]],
+    met: '',
+  },
+  {
+    rule: ['=A2>$C$1', [[1, 5, 0, 1]]],
+    edit: moved(rowsFrom(0, 1), 8),
+    rules: [['=A1>$C$8', [[0, 4, 0, 1]]]],
+    met: 'A1 A2 A3 A4',
+  },
+  {
+    rule: ['=A5>SUM(A$1:A4)', [[4, 9, 0, 1]]],
+    edit: inserted(rowsFrom(2, 3)),
+    rules: [['=A6>SUM(A$1:A5)', [[5, 10, 0, 1]]]],
+    met: 'A6',
+  },
+  {
+    rule: ['=A5>$A$5', [[4, 9, 0, 1]]],
+    edit: cut(rowsFrom(4, 5)),
+    rules: [['=A5>#REF!', [[4, 8, 0, 1]]]],
+    met: '',
+  },
+  {
+    rule: [
+      '=A2>A1',
+      [
+        [1, 4, 0, 1],
+        [6, 9, 0, 1],
+      ],
+    ],
+    edit: inserted(rowsFrom(5, 6)),
+    rules: [
+      [
+        '=A2>A1',
+        [
+          [1, 4, 0, 1],
+          [7, 10, 0, 1],
+        ],
+      ],
+    ],
+    met: 'A3 A8 A10',
+  },
 ]

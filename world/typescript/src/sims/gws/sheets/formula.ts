@@ -34,6 +34,7 @@ class FormulaError extends Error {
 }
 
 const UNPARSED = 'Formula parse error.'
+const IMAGINARY = 'POWER evaluates to an imaginary number.'
 const TOO_LARGE = 'Numeric value is greater than 1.79769E+308 and cannot be displayed properly.'
 
 function scalarOf(value: JsonObj): Scalar {
@@ -64,6 +65,15 @@ export function compared(left: Scalar, right: Scalar): number {
   if (typeof a === 'string' && typeof b === 'string')
     return a.toLowerCase() < b.toLowerCase() ? -1 : Number(a.toLowerCase() > b.toLowerCase())
   return Number(a) - Number(b)
+}
+
+// A number less than zero has a real root only where the root is odd.
+function raised(value: number, exponent: number): number {
+  if (value >= 0 || Number.isInteger(exponent)) return value ** exponent
+  const root = 1 / exponent
+  if (Math.abs(root - Math.round(root)) > 1e-9 || Math.round(root) % 2 === 0)
+    throw new FormulaError('NUM', IMAGINARY)
+  return -((-value) ** exponent)
 }
 
 const isDay = (format: JsonObj | undefined): boolean =>
@@ -450,7 +460,7 @@ class Parser {
     return () => {
       const value = this.numeric(base(), 'POWER', 1)
       const { format } = this
-      const powered = value ** this.numeric(exponent(), 'POWER', 2)
+      const powered = raised(value, this.numeric(exponent(), 'POWER', 2))
       this.format = format
       return powered
     }

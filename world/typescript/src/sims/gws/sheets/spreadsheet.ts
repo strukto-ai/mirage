@@ -21,7 +21,7 @@ import type { A1Range } from './a1.ts'
 import { renderBanded } from './banding.ts'
 import { renderRule } from './conditional.ts'
 import { CELL_DATA, DIMENSION_PROPERTIES, ordered } from './fields.ts'
-import { filterHidden, renderFilter } from './filter.ts'
+import { renderFilter } from './filter.ts'
 import { DEFAULT_FORMAT, SPREADSHEET_THEME, effectiveFormat } from './format.ts'
 import { COLUMN_PIXELS, ROW_PIXELS, evaluatedCell, tabProperties } from './grid.ts'
 import { FormulaEvaluator } from './formula.ts'
@@ -42,11 +42,10 @@ function cellAt(tab: SheetTab, row: number, col: number, evaluator: FormulaEvalu
   return ordered(out, CELL_DATA)
 }
 
-function dimensionAt(meta: JsonObj | undefined, pixels: number, byFilter: boolean): JsonObj {
+function dimensionAt(meta: JsonObj | undefined, pixels: number): JsonObj {
   const out: JsonObj = { ...meta }
   // A hidden one tells its size only when it was given one.
   if (out.hiddenByUser !== true) out.pixelSize ??= pixels
-  if (byFilter) out.hiddenByFilter = true
   return ordered(out, DIMENSION_PROPERTIES)
 }
 
@@ -111,18 +110,16 @@ export function gridData(range: A1Range, tabs: readonly SheetTab[] = [range.tab]
     }
     rowData.push({ values })
   }
-  const hidden = filterHidden(tab, evaluator)
   const span = (start: number, stop: number): number => Math.max(stop - start, 0)
   return {
     ...(b.top > 0 ? { startRow: b.top } : {}),
     ...(b.left > 0 ? { startColumn: b.left } : {}),
     ...(rowData.length > 0 ? { rowData } : {}),
-    rowMetadata: Array.from({ length: span(b.top, b.bottom) }, (_, i) => {
-      const row = b.top + i
-      return dimensionAt(tab.rowMeta[String(row)], ROW_PIXELS, hidden.has(row))
-    }),
+    rowMetadata: Array.from({ length: span(b.top, b.bottom) }, (_, i) =>
+      dimensionAt(tab.rowMeta[String(b.top + i)], ROW_PIXELS),
+    ),
     columnMetadata: Array.from({ length: span(b.left, b.right) }, (_, i) =>
-      dimensionAt(tab.columnMeta[String(b.left + i)], COLUMN_PIXELS, false),
+      dimensionAt(tab.columnMeta[String(b.left + i)], COLUMN_PIXELS),
     ),
   }
 }
@@ -168,13 +165,9 @@ export function fmtSpreadsheet(
       // Real Sheets omits `data` entirely without includeGridData, which
       // is the whole reason mirage asks for it.
       ...(includeGridData ? { data: dataOf(tab) } : {}),
-      ...(rules.length > 0
-        ? { conditionalFormats: rules.map((r) => renderRule(r, tab.sheetId)) }
-        : {}),
-      ...(filter === null ? {} : { basicFilter: renderFilter(filter, tab.sheetId) }),
-      ...(banded.length > 0
-        ? { bandedRanges: banded.map((b) => renderBanded(b, tab.sheetId)) }
-        : {}),
+      ...(rules.length > 0 ? { conditionalFormats: rules.map((r) => renderRule(r, tab)) } : {}),
+      ...(filter === null ? {} : { basicFilter: renderFilter(filter, tab) }),
+      ...(banded.length > 0 ? { bandedRanges: banded.map((b) => renderBanded(b, tab)) } : {}),
     }
   }
   return {

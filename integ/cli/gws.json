@@ -3193,6 +3193,19 @@
         "stdout": "ok\nok\n[[2,4,6],[\"10\",\"20\"]]\nok\n[[3,5],[\"10\",\"20\"]]\nok\n[[4,6],[\"10\",\"20\"]]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_sheets_a_filter_hides_rows_only_as_it_is_set",
+      "seq": 110001707,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Parity\"}}' | jq -r .spreadsheetId); b() { gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$S\\\"}\" --json \"{\\\"requests\\\":[$1]}\" 2>/dev/null | jq -r '.error.message // \"ok\"'; }; w() { gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json \"{\\\"values\\\":$2}\" > /dev/null; }; w A1 '[[\"h\"],[1],[10],[2],[20]]'; f() { b '{\"setBasicFilter\":{\"filter\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":5,\"startColumnIndex\":0,\"endColumnIndex\":1},\"criteria\":{\"0\":{\"condition\":{\"type\":\"CUSTOM_FORMULA\",\"values\":[{\"userEnteredValue\":\"=$A2>5\"}]}}}}}}'; }; f; b '{\"addConditionalFormatRule\":{\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":5,\"startColumnIndex\":0,\"endColumnIndex\":1}],\"booleanRule\":{\"condition\":{\"type\":\"CUSTOM_FORMULA\",\"values\":[{\"userEnteredValue\":\"=$A2>5\"}]},\"format\":{\"textFormat\":{\"bold\":true}}}}}}'; look() { gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"ranges\\\":\\\"A1:A6\\\",\\\"includeGridData\\\":true}\" | jq -c '.sheets[0].data[0] | [[.rowMetadata | to_entries[] | select(.value.hiddenByFilter) | .key + 1], [.rowData[] | .values[0]? | select(.effectiveFormat.textFormat.bold) | .formattedValue]]'; }; look; w A2 '[[50]]'; look; b '{\"insertDimension\":{\"range\":{\"sheetId\":0,\"dimension\":\"ROWS\",\"startIndex\":5,\"endIndex\":6},\"inheritFromBefore\":true}}'; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$S\\\"}\" | jq -c '.sheets[0] | [.conditionalFormats[0].ranges[0], .basicFilter.range] | map([.startRowIndex, .endRowIndex])'; f; look; w C1 '[[\"-1:30\",\"=(-8)^(1/3)\",\"=(-8)^(2/3)\",\"#null!\"]]'; gws sheets spreadsheets values get --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"C1:F1\\\"}\" | jq -c .values",
+      "expect": {
+        "exit": 0,
+        "stdout": "ok\nok\n[[2,4],[\"10\",\"20\"]]\n[[2,4],[\"50\",\"10\",\"20\"]]\nok\n[[1,6],[0,5]]\nok\n[[4],[\"50\",\"10\",\"20\"]]\n[[\"-1:30:00\",\"-2\",\"#NUM!\",\"#NULL!\"]]\n",
+        "stderr": ""
+      }
     }
   ]
 }

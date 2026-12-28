@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BASIC_FILTER, ordered } from './fields.ts'
+import { BASIC_FILTER, GRID_RANGE, ordered } from './fields.ts'
 import type { JsonValue } from '../../../engine/index.ts'
 import type { SheetTab } from '../store/types.ts'
 import { asNum, asObj, asObjArr } from '../wire/json.ts'
@@ -161,8 +161,6 @@ function eachFormula(
       const formula = retold(formulaValue)
       if (formula !== formulaValue) setFormula(holder, key, formula)
     }
-    holder.conditionalFormats = holder.conditionalFormats.map((rule) => inConditions(rule, retold))
-    if (holder.basicFilter !== null) holder.basicFilter = inConditions(holder.basicFilter, retold)
   }
 }
 
@@ -182,9 +180,24 @@ export function setFormula(tab: SheetTab, key: string, formulaValue: string): vo
 
 /** The formulas that name a tab, as they read once it has another title. */
 export function renameInFormulas(tabs: readonly SheetTab[], tab: SheetTab, title: string): void {
-  eachFormula(tabs, tab, (reference) =>
-    reference.title === null ? reference : { ...reference, title },
-  )
+  const to = (reference: Reference): Reference =>
+    reference.title === null ? reference : { ...reference, title }
+  eachFormula(tabs, tab, to)
+  for (const holder of tabs) {
+    const retold = retoldIn(holder, tab, to)
+    holder.conditionalFormats = holder.conditionalFormats.map((rule) => inConditions(rule, retold))
+    if (holder.basicFilter !== null) holder.basicFilter = inConditions(holder.basicFilter, retold)
+  }
+}
+
+/** Whether a formula names a tab other than its own. */
+export function namesOther(tab: SheetTab, formula: string): boolean {
+  let other = false
+  mapReferences(formula, (reference) => {
+    other ||= reference.title !== null && reference.title.toLowerCase() !== tab.title.toLowerCase()
+    return reference
+  })
+  return other
 }
 
 /** Where the rows or columns from `first` to `last` stand after an edit, null for gone. */
@@ -210,83 +223,89 @@ function follows(dimension: Dimension, moved: Moved): (reference: Reference) => 
   }
 }
 
-/** Every stretch those rows or columns are in after an edit. */
-export type Pieces = (first: number, last: number) => [first: number, last: number][]
+type Span = [first: number, last: number]
+
+/** An edit of a tab's rows or columns. */
+export interface Edit {
+  dimension: Dimension
+  moved: Moved
+  // How many are put in, and the one there was whose formats they take.
+  joined?: { count: number; neighbour: number } | undefined
+  // Those a move takes, from `start` up to `end`, and the one it puts them before.
+  lifted?: { start: number; end: number; to: number }
+}
+
+type Kept = (index: number) => boolean
+
+// Every stretch the rows or columns from `first` to `last` are in after an edit, of those kept.
+function stretches(edit: Edit, [first, last]: Span, kept: Kept): Span[] {
+  const { moved, joined, lifted } = edit
+  if (joined !== undefined && joined.neighbour >= first && joined.neighbour <= last)
+    return [[first, last + joined.count]]
+  const cuts = lifted === undefined ? [] : [lifted.start, lifted.end, lifted.to]
+  const starts = [first, ...new Set(cuts.filter((cut) => cut > first && cut <= last))]
+  starts.sort((a, b) => a - b)
+  const runs = starts.flatMap((start, i) => {
+    const to = kept(start) ? moved(start, (starts[i + 1] ?? last + 1) - 1) : null
+    return to === null ? [] : [to]
+  })
+  const out: Span[] = []
+  for (const run of runs.sort(([a], [b]) => a - b)) {
+    const before = out.at(-1)
+    if (before?.[1] === run[0] - 1) before[1] = run[1]
+    else out.push(run)
+  }
+  return out
+}
 
 /**
- * What names a tab's cells, once an edit has moved them: every formula, and the
- * tab's bands, rules and filter. A rule may be of several ranges, so it follows each cell.
+ * What names a tab's cells, once an edit has moved them, as live Sheets had it on 2026-12-28.
+ * A formula follows what it names. A band stays one range, and so does a filter, whose own
+ * formulas only move as far as it does. A rule goes with its cells, as a format does.
  */
-export function followCells(
-  tabs: readonly SheetTab[],
-  tab: SheetTab,
-  dimension: Dimension,
-  moved: Moved,
-  pieces: Pieces,
-): void {
-  const [from, until] =
-    dimension === 'ROWS'
-      ? (['startRowIndex', 'endRowIndex'] as const)
-      : (['startColumnIndex', 'endColumnIndex'] as const)
-  const ranges = (raw: JsonObj, to: Pieces): JsonObj[] => {
-    const [start, end] = [asNum(raw[from]), asNum(raw[until])]
-    if (start === undefined && end === undefined) return [raw]
-    return to(start ?? 0, end === undefined ? Infinity : end - 1).map(([first, last]) => {
-      const { [until]: _, ...out } = { ...raw, [from]: first }
-      return last === Infinity ? out : { ...out, [until]: last + 1 }
-    })
-  }
-  const whole = (raw: JsonObj): JsonObj | undefined =>
-    ranges(raw, (first, last) => {
-      const to = moved(first, last)
-      return to === null ? [] : [to]
-    })[0]
-  const retold = retoldIn(tab, tab, follows(dimension, moved))
-  const copied = (formula: string, by: number): string =>
-    dimension === 'ROWS' ? copiedFormula(formula, by, 0) : copiedFormula(formula, 0, by)
-  // A condition's formula, written for the `first` cell it is asked of, as the cell `now` first
-  // has it: as a cell that stays reads it, once moved, copied from there. Where that copy falls
-  // off the grid the next one that stays is asked.
-  const anchored = (first: number, now: number): Retold => {
-    const limit = dimension === 'ROWS' ? tab.rows : tab.cols
-    const staying: { by: number; back: number }[] = []
-    for (let at = first; at < limit && staying.length < 2; at += 1) {
-      const to = moved(at, at)?.[0] ?? -1
-      if (to >= now) staying.push({ by: at - first, back: now - to })
-    }
-    return (formula) => {
-      const told = staying.map(({ by, back }) => copied(retold(copied(formula, by)), back))
-      const lost = (one: string): boolean => one.includes('#REF!')
-      return told.find((one) => !lost(one)) ?? retold(copied(formula, staying[0]?.by ?? 0))
-    }
+export function followCells(tabs: readonly SheetTab[], tab: SheetTab, edit: Edit): void {
+  const { dimension, moved, joined, lifted } = edit
+  const rows = dimension === 'ROWS'
+  const [from, until] = rows
+    ? (['startRowIndex', 'endRowIndex'] as const)
+    : (['startColumnIndex', 'endColumnIndex'] as const)
+  const limit = rows ? tab.rows : tab.cols
+  // An end left open, or set past the grid, is the grid's, and stays so where it still reaches it.
+  const spanOf = (raw: JsonObj): Span => [
+    asNum(raw[from]) ?? 0,
+    Math.min(asNum(raw[until]) ?? limit, limit) - 1,
+  ]
+  const ranged = (raw: JsonObj, [first, last]: Span): JsonObj => {
+    const { [until]: end, ...out } = { ...raw, [from]: first }
+    const open = (asNum(end) ?? Infinity) > limit && (lifted === undefined || last === limit - 1)
+    return ordered(open ? out : { ...out, [until]: last + 1 }, GRID_RANGE)
   }
   tab.bandedRanges = tab.bandedRanges.flatMap((banded) => {
-    const to = whole(asObj(banded.range))
-    return to === undefined ? [] : [{ ...banded, range: to }]
+    const raw = asObj(banded.range)
+    const [first, last] = spanOf(raw)
+    const to = moved(first, last)
+    if (to !== null && joined?.neighbour === last && to[1] === last) to[1] += joined.count
+    return to === null ? [] : [{ ...banded, range: ranged(raw, to) }]
   })
-  const rules = tab.conditionalFormats.flatMap((rule) => {
-    const were = asObjArr(rule.ranges)
-    const over = were.flatMap((raw) => ranges(raw, pieces))
-    const [first, now] = [were[0], over[0]]
-    const left = were.find((raw) => ranges(raw, pieces).length > 0)
-    if (first === undefined || now === undefined || left === undefined) return []
-    const off = (name: string): number => (asNum(left[name]) ?? 0) - (asNum(first[name]) ?? 0)
-    const [rows, cols] = [off('startRowIndex'), off('startColumnIndex')]
-    const again = anchored(asNum(left[from]) ?? 0, asNum(now[from]) ?? 0)
-    const kept = inConditions(rule, (formula) => again(copiedFormula(formula, rows, cols)))
-    return [{ ...kept, ranges: over }]
-  })
-  const { basicFilter: filter } = tab
+  tab.conditionalFormats = tab.conditionalFormats.flatMap((rule) =>
+    ruleAfter(rule, tab, edit, spanOf, ranged),
+  )
   eachFormula(tabs, tab, follows(dimension, moved))
-  tab.conditionalFormats = rules
+  const { basicFilter: filter } = tab
   if (filter === null) return
-  const to = whole(asObj(filter.range))
-  // Its formulas are asked of the row under the header first.
-  const header = asNum(asObj(filter.range)[from]) ?? 0
-  const again = dimension === 'ROWS' ? anchored(header + 1, (asNum(to?.[from]) ?? 0) + 1) : retold
-  const now: JsonObj = { ...inConditions(filter, again), range: to ?? null }
-  tab.basicFilter = to === undefined ? null : now
-  if (to === undefined || dimension === 'ROWS') return
+  const raw = asObj(filter.range)
+  const to = moved(...spanOf(raw))
+  if (to === null) {
+    tab.basicFilter = null
+    return
+  }
+  const by = to[0] - spanOf(raw)[0]
+  const now: JsonObj = {
+    ...inConditions(filter, (formula) => copiedFormula(formula, rows ? by : 0, rows ? 0 : by)),
+    range: ranged(raw, to),
+  }
+  tab.basicFilter = now
+  if (rows) return
   const column = (index: number): number | undefined => moved(index, index)?.[0]
   const specs = (list: string, field: string): JsonObj[] =>
     asObjArr(now[list]).flatMap((spec) => {
@@ -306,4 +325,85 @@ export function followCells(
   // What is left empty is absent, as Google reports it.
   const some = Object.entries(next).filter(([, one]) => Object.keys(one).length > 0)
   tab.basicFilter = ordered({ ...kept, ...Object.fromEntries(some) }, BASIC_FILTER)
+}
+
+// Where a cell is, along the rows or columns edited and across them.
+type Corner = readonly [along: number, across: number]
+
+// Some of a rule's cells after an edit: where they are, the first of them, and a formula of the
+// rule as it reads in a cell.
+interface Part {
+  ranges: JsonObj[]
+  first: Corner
+  tell: (formula: string, at: Corner) => string
+}
+
+// A rule after an edit, which is two where a move took some of its cells away and their formulas
+// no longer say the same.
+function ruleAfter(
+  rule: JsonObj,
+  tab: SheetTab,
+  edit: Edit,
+  spanOf: (raw: JsonObj) => Span,
+  ranged: (raw: JsonObj, span: Span) => JsonObj,
+): JsonObj[] {
+  const { dimension, moved, joined, lifted } = edit
+  const rows = dimension === 'ROWS'
+  const side = rows ? 'startColumnIndex' : 'startRowIndex'
+  const cornerOf = (raw: JsonObj): Corner => [spanOf(raw)[0], asNum(raw[side]) ?? 0]
+  const copied = (formula: string, from: Corner, to: Corner): string => {
+    const [along, across] = [to[0] - from[0], to[1] - from[1]]
+    return rows ? copiedFormula(formula, along, across) : copiedFormula(formula, across, along)
+  }
+  const follow = follows(dimension, moved)
+  // What is put in at a rule's start takes it as it reads, but for what a `$` pins.
+  const pinned = (reference: Reference): Reference | null => {
+    const to = follow(reference)
+    const fixed = (end: End): boolean => (rows ? end.fixedRow : end.fixedCol)
+    return to && { ...to, ends: reference.ends.map((end, i) => (fixed(end) && to.ends[i]) || end) }
+  }
+  const were = asObjArr(rule.ranges)
+  const start = cornerOf(were[0] ?? {})
+  const isLifted: Kept = (index) =>
+    lifted !== undefined && index >= lifted.start && index < lifted.end
+  const partOf = (kept: Kept): Part | null => {
+    const over = were.map((raw) =>
+      stretches(edit, spanOf(raw), kept).map((span) => ranged(raw, span)),
+    )
+    const [raw, ranges] = [were[over.findIndex((one) => one.length > 0)], over.flat()]
+    if (raw === undefined || ranges[0] === undefined) return null
+    const [first, [top, across]] = [cornerOf(ranges[0]), cornerOf(raw)]
+    // The cell followed is the first of these that is left, but the rule's own first if it moves.
+    let along = isLifted(start[0]) ? start[0] : top
+    while (!isLifted(start[0]) && (!kept(along) || moved(along, along) === null)) along += 1
+    const now = moved(along, along)?.[0] ?? along
+    const put = joined !== undefined && first[0] < now
+    const retold = retoldIn(tab, tab, put ? pinned : follow)
+    const tell = (formula: string, at: Corner): string =>
+      copied(retold(copied(formula, start, [along, across])), put ? first : [now, across], at)
+    return { ranges, first, tell }
+  }
+  const told = ({ ranges, first, tell }: Part): JsonObj => ({
+    ...inConditions(rule, (formula) => tell(formula, first)),
+    ranges,
+  })
+  const whole = partOf(() => true)
+  if (whole === null) return []
+  if (lifted === undefined) return [told(whole)]
+  // A move from one place in a range to another leaves the rule as it is.
+  const within = were.map(spanOf).some(([first, last]) => {
+    const { start: from, end, to } = lifted
+    return first <= from && end - 1 <= last && first < to && to <= last
+  })
+  const [taken, left] = [partOf(isLifted), partOf((index) => !isLifted(index))]
+  if (within || taken === null || left === null) return [told(whole)]
+  const [upper, lower] = taken.first[0] < left.first[0] ? [taken, left] : [left, taken]
+  let alike = true
+  inConditions(rule, (formula) => {
+    const reads = copied(upper.tell(formula, upper.first), upper.first, lower.first)
+    alike &&= reads === lower.tell(formula, lower.first)
+    return formula
+  })
+  if (!alike) return [told(taken), told(left)]
+  return [told({ ...whole, tell: whole.first[0] === taken.first[0] ? taken.tell : left.tell })]
 }

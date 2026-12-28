@@ -37,8 +37,8 @@ export function bandFloor(sheet: Spreadsheet): number {
   return top
 }
 
-export function renderBanded(banded: JsonObj, sheetId: number): JsonObj {
-  return { ...banded, range: rangeOn(banded.range, sheetId) }
+export function renderBanded(banded: JsonObj, tab: SheetTab): JsonObj {
+  return { ...banded, range: rangeOn(banded.range, tab) }
 }
 
 // Both band colors are required before anything else is judged, the
@@ -70,7 +70,7 @@ export function addBanding(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
     BANDED_RANGE,
   )
   rect.tab.bandedRanges.push(stored)
-  return { addBanding: { bandedRange: renderBanded(stored, rect.tab.sheetId) } }
+  return { addBanding: { bandedRange: renderBanded(stored, rect.tab) } }
 }
 
 // The color banding paints a cell: the header color on the range's first

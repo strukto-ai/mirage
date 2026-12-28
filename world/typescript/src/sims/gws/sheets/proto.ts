@@ -189,8 +189,9 @@ function readField(value: JsonValue, child: Field, at: string, bad: Violation[])
     else if (isMessage(child)) return readMessage(value, child, at, bad)
     else {
       return Object.fromEntries(
-        Object.entries(value).map(([key, one]) => {
-          if (!/^-?\d+$/.test(key)) bad.push(invalidValue(at, 'TYPE_INT32', JSON.stringify(key)))
+        Object.entries(value).map(([key, one], i) => {
+          if (!/^-?\d+$/.test(key))
+            bad.push(invalidValue(`${at}[${String(i)}].key`, 'TYPE_INT32', JSON.stringify(key)))
           return [key, readField(one, child.map, `${at}[${key}]`, bad)]
         }),
       )

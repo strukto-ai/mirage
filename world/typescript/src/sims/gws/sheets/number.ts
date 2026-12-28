@@ -315,7 +315,8 @@ export function generalNumber(value: number): string {
   if (Math.abs(value) < 1e-10) return '0'
   const sign = value < 0 ? '-' : ''
   const [digits, power] = shortDigits(value, 10)
-  if (power >= 15) return sign + scientific(...shortDigits(value, 6))
+  // 999999999999994 is shown whole, and 999999999999999 is 1E+15.
+  if (shortDigits(value, 14)[1] >= 15) return sign + scientific(...shortDigits(value, 6))
   if (power < 10) return sign + plainDigits(digits, power)
   return sign + digitsOf(Math.abs(value), 0, 0)[0]
 }

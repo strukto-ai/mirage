@@ -18,7 +18,14 @@ import { asNum, asObj, asObjArr, asStrArr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { conditionRefused, holds, workedFor } from './conditional.ts'
-import { BASIC_FILTER, CELL_DATA, CELL_FORMAT, canonical, ordered } from './fields.ts'
+import {
+  BASIC_FILTER,
+  CELL_DATA,
+  CELL_FORMAT,
+  DIMENSION_PROPERTIES,
+  canonical,
+  ordered,
+} from './fields.ts'
 import { FormulaEvaluator } from './formula.ts'
 import { evaluatedCell } from './grid.ts'
 import { copiedFormula, setFormula } from './refs.ts'
@@ -28,8 +35,9 @@ import { enteredValue } from './value.ts'
 
 // The rows a basic filter hides: the data rows of its range (its first row
 // is the header) where a column's criteria hide what the cell shows or a
-// condition fails. Worked out from the data whenever asked, not stored.
-export function filterHidden(tab: SheetTab, evaluator: FormulaEvaluator): Set<number> {
+// condition fails. Live Sheets works them out as the filter is set, and no
+// write since hides or shows one (2026-12-28), so the rows' metadata keeps them.
+function filterHidden(tab: SheetTab, evaluator: FormulaEvaluator): Set<number> {
   const hidden = new Set<number>()
   if (tab.basicFilter === null) return hidden
   const b = boundsOf(asObj(tab.basicFilter.range), tab)
@@ -54,14 +62,26 @@ function hides(criteria: JsonObj, value: JsonObj, worked: (formula: string) => J
   return isObj(criteria.condition) && !holds(criteria.condition, value, worked)
 }
 
-function userHidden(tab: SheetTab): number[] {
+function hiddenRows(tab: SheetTab, by: 'hiddenByUser' | 'hiddenByFilter'): number[] {
   return Object.entries(tab.rowMeta)
-    .filter(([, meta]) => meta.hiddenByUser === true)
+    .filter(([, meta]) => meta[by] === true)
     .map(([row]) => Number(row))
 }
 
-export function renderFilter(filter: JsonObj, sheetId: number): JsonObj {
-  return { ...filter, range: rangeOn(filter.range, sheetId) }
+/** Shows the rows a filter hid that are no longer among those it is over. */
+export function showUnfiltered(tab: SheetTab): void {
+  // Its own ends, not the grid's: rows are put in before the grid grows by them.
+  const { startRowIndex, endRowIndex } = asObj(tab.basicFilter?.range)
+  const [top, bottom] = [asNum(startRowIndex) ?? 0, asNum(endRowIndex) ?? Infinity]
+  for (const row of hiddenRows(tab, 'hiddenByFilter')) {
+    if (tab.basicFilter !== null && row > top && row < bottom) continue
+    const { hiddenByFilter: _, ...rest } = tab.rowMeta[row] ?? {}
+    tab.rowMeta[row] = rest
+  }
+}
+
+export function renderFilter(filter: JsonObj, tab: SheetTab): JsonObj {
+  return { ...filter, range: rangeOn(filter.range, tab) }
 }
 
 // The live API reports a filter's per-column criteria twice, as the
@@ -100,13 +120,18 @@ export function setBasicFilter(sheet: Spreadsheet, body: JsonObj, at: At): JsonO
     }))
   }
   filter.range = storedRange(asObj(filter.range))
-  rect.tab.basicFilter = ordered(filter, BASIC_FILTER)
+  const { tab } = rect
+  tab.basicFilter = null
+  showUnfiltered(tab)
+  tab.basicFilter = ordered(filter, BASIC_FILTER)
   sortRows(
     { ...rect, top: rect.top + 1 },
     sortSpecs,
-    new Set(userHidden(rect.tab)),
+    new Set(hiddenRows(tab, 'hiddenByUser')),
     new FormulaEvaluator(sheet.tabs),
   )
+  for (const row of filterHidden(tab, new FormulaEvaluator(sheet.tabs)))
+    tab.rowMeta[row] = ordered({ ...tab.rowMeta[row], hiddenByFilter: true }, DIMENSION_PROPERTIES)
   return {}
 }
 
@@ -114,6 +139,7 @@ export function clearBasicFilter(sheet: Spreadsheet, body: JsonObj, at: At): Jso
   const tab = gridOf(sheet, asNum(body.sheetId) ?? 0, at)
   if (isReply(tab)) return tab
   tab.basicFilter = null
+  showUnfiltered(tab)
   return {}
 }
 
@@ -131,13 +157,9 @@ export function sortRange(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | 
     return col < rect.left || col >= rect.right
   })
   if (outside) return INTERNAL
-  const evaluator = new FormulaEvaluator(sheet.tabs)
-  sortRows(
-    rect,
-    specs,
-    new Set([...userHidden(rect.tab), ...filterHidden(rect.tab, evaluator)]),
-    evaluator,
-  )
+  const { tab } = rect
+  const hidden = [...hiddenRows(tab, 'hiddenByUser'), ...hiddenRows(tab, 'hiddenByFilter')]
+  sortRows(rect, specs, new Set(hidden), new FormulaEvaluator(sheet.tabs))
   return {}
 }
 

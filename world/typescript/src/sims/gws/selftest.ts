@@ -250,7 +250,7 @@ function compatibilityDirect(): void {
     { sheetId: 9, dimension: 'COLUMNS' },
     { dimension: 'INVALID' },
     { dimension: 'COLUMNS', startIndex: -1 },
-    { dimension: 'COLUMNS', endIndex: 27 },
+    { dimension: 'COLUMNS', startIndex: 26, endIndex: 27 },
     { dimension: 'COLUMNS', startIndex: 8, endIndex: 3 },
   ]) {
     eq('direct Sheets rejects invalid dimension range', resize(dimensions).status, 400)
@@ -1808,7 +1808,8 @@ async function formulasHttp(at: string): Promise<void> {
   const refreshed = await data()
   assert.deepEqual(
     arr(refreshed.rowMetadata).map((row) => obj(row).hiddenByFilter ?? false),
-    [false, false, false, false],
+    // A filter hides rows as it is set, and a later write leaves them (live Sheets, 2026-12-28).
+    [false, false, true, false],
   )
   const changed = obj(arr(obj(arr(refreshed.rowData)[2]).values)[0])
   assert.equal(obj(obj(changed.effectiveFormat).textFormat).bold, false)

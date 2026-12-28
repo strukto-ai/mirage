@@ -20,11 +20,13 @@ import { formatNumber, formatText } from './number.ts'
 import {
   CONDITIONS,
   FAILED_REQUESTS,
+  FOLLOWED,
   FORMULAS,
   REFUSED_CALLS,
   REFUSED_REQUESTS,
   TYPED,
 } from './recorded.ts'
+import type { Span } from './recorded.ts'
 import { copiedFormula } from './refs.ts'
 
 type Obj = Record<string, JsonValue>
@@ -554,10 +556,11 @@ async function books(client: Client): Promise<void> {
   )
   const placed = (data: Obj): Promise<string> =>
     client.refusal('POST', '', { sheets: [{ data: [data] }] })
-  assert.match(
-    await placed({ startRow: -3, rowData: [{ values: [cell] }] }),
-    /indexes must be >= 0/,
-  )
+  for (const start of ['startRow', 'startColumn'])
+    assert.equal(
+      await placed({ [start]: -1, rowData: [{ values: [cell] }] }),
+      '400 Invalid sheets[0].data[0]: GridCoordinate indexes must be >= 0',
+    )
   const long = { userEnteredValue: { stringValue: 'a'.repeat(50_001) } }
   assert.match(await placed({ rowData: [{ values: [long] }] }), /maximum of 50000 characters/)
   const over = { gridProperties: { rowCount: 20_000_001, columnCount: 1 } }
@@ -926,7 +929,10 @@ async function ranges(client: Client): Promise<void> {
   assert.deepEqual(filter.criteria, { '2': filterCriteria })
   assert.deepEqual(filter.sortSpecs, [{ dimensionIndex: 2, sortOrder: 'ASCENDING' }])
   assert.deepEqual(obj(arr(sheet?.bandedRanges)[0]).range, moved)
-  assert.deepEqual(obj(arr(sheet?.conditionalFormats)[0]).ranges, [moved])
+  // A rule takes in the column put in at its start, whose format is that of the one after.
+  assert.deepEqual(obj(arr(sheet?.conditionalFormats)[0]).ranges, [
+    { ...moved, startColumnIndex: 0 },
+  ])
   // What a delete leaves nothing of goes, and a range with no ends stays whole.
   const whole = { range: { sheetId: 0, startColumnIndex: 9 } }
   const columnProperties = { firstBandColor: { red: 1 }, secondBandColor: { blue: 1 } }
@@ -944,7 +950,7 @@ async function ranges(client: Client): Promise<void> {
   assert.match(await book.refused(none), /No conditional format on sheet: 0 at index: 0/)
   assert.deepEqual(
     arr(bare.bandedRanges).map((one) => obj(one).range),
-    [{ startColumnIndex: 8 }],
+    [{ startRowIndex: 0, endRowIndex: 998, startColumnIndex: 8, endColumnIndex: 26 }],
   )
   const red = { rgbColor: { red: 1 } }
   const byColor = [{ sortOrder: 'ASCENDING', backgroundColorStyle: red }]
@@ -1160,83 +1166,249 @@ async function edges(client: Client): Promise<void> {
   assert.ok(Date.now() - began < 10_000)
 }
 
-// Not asked of live Sheets: a filter's and a rule's formulas follow their rows as cell formulas do.
-async function ruleFormulas(client: Client): Promise<void> {
-  const following = await client.made('S', 'Other')
-  await following.write('S!A1', [['h'], [1], [10], [2], [20]])
-  const wanted = (type: string, userEnteredValue: string): Obj => ({
-    condition: { type, values: [{ userEnteredValue }] },
-  })
-  await following.batch(
-    {
-      setBasicFilter: {
-        filter: {
-          range: { sheetId: 0, endRowIndex: 5, endColumnIndex: 1 },
-          criteria: { 0: wanted('CUSTOM_FORMULA', '=$A2>5') },
-        },
-      },
-    },
-    {
-      addConditionalFormatRule: {
-        rule: {
-          ranges: [{ sheetId: 0, startRowIndex: 1, endRowIndex: 5, endColumnIndex: 1 }],
-          booleanRule: {
-            ...wanted('NUMBER_GREATER', '=$A$4'),
-            format: { textFormat: { italic: true } },
-          },
-        },
-      },
-    },
+const COLUMN_A = [['h'], [1], [10], [2], [20], [3], [30], [4], [40], [5]]
+const EDGES = ['startRowIndex', 'endRowIndex', 'startColumnIndex', 'endColumnIndex']
+const placed = (span: Span): Obj => ({
+  sheetId: 0,
+  ...Object.fromEntries(EDGES.flatMap((edge, i) => (span[i] == null ? [] : [[edge, span[i]]]))),
+})
+const asked = (type: string, userEnteredValue: string): Obj => ({
+  condition: { type, values: [{ userEnteredValue }] },
+})
+
+// A tab's rules, the cells they make bold, its filter, its bands and its hidden rows.
+async function looks(client: Client, book: Book, at = 'S!A1:C24'): Promise<Obj> {
+  const query = `ranges=${at}&includeGridData=true`
+  const [tab = {}] = arr((await client.send('GET', `/${book.id}?${query}`)).body.sheets).map(obj)
+  const spanOf = (range: JsonValue | undefined): JsonValue[] => {
+    assert.deepEqual(
+      Object.keys(obj(range)).filter((name) => name !== 'sheetId'),
+      EDGES,
+    )
+    return EDGES.map((edge) => obj(range)[edge] ?? null)
+  }
+  const formulaOf = (one: JsonValue): JsonValue =>
+    obj(arr(obj(obj(one).condition).values)[0]).userEnteredValue ?? null
+  const [data = {}] = arr(tab.data).map(obj)
+  const met = arr(data.rowData ?? []).flatMap((row, i) =>
+    arr(obj(row).values ?? []).flatMap((cell, j) => {
+      const { textFormat = {} } = obj(obj(cell).effectiveFormat ?? {})
+      return obj(textFormat).bold === true ? [`${'ABC'.charAt(j)}${String(i + 1)}`] : []
+    }),
   )
-  const about = async (of = following): Promise<JsonValue> => {
-    const [tab] = arr((await client.send('GET', `/${of.id}`)).body.sheets).map(obj)
-    const { criteria = {} } = obj(tab?.basicFilter ?? {})
-    const [rule = {}] = arr(tab?.conditionalFormats ?? [])
-    return [Object.values(obj(criteria))[0] ?? null, obj(rule).booleanRule ?? null].map(
-      (one) =>
-        obj(arr(obj(obj(one ?? {}).condition ?? {}).values ?? [])[0] ?? {}).userEnteredValue ??
-        null,
+  const hiddenBy = (field: string): JsonValue[] =>
+    arr(data.rowMetadata).flatMap((row, i) => (obj(row)[field] === true ? [i + 1] : []))
+  const { range, criteria = {} } = obj(tab.basicFilter ?? {})
+  const [[column, one] = []] = Object.entries(obj(criteria))
+  return {
+    rules: arr(tab.conditionalFormats ?? []).map((rule) => [
+      formulaOf(obj(rule).booleanRule ?? null),
+      arr(obj(rule).ranges).map(spanOf),
+    ]),
+    met: met.join(' '),
+    filter: range === undefined ? null : [spanOf(range), Number(column), formulaOf(one ?? null)],
+    bands: arr(tab.bandedRanges ?? []).map((band) => spanOf(obj(band).range)),
+    hidden: hiddenBy('hiddenByFilter'),
+    user: hiddenBy('hiddenByUser'),
+  }
+}
+
+// What rules, filters and bands are over, once rows and columns are put in, taken out or moved.
+async function followed(client: Client): Promise<void> {
+  const format = { textFormat: { bold: true } }
+  for (const { rule, over, edit, rules, met, filter = null, hidden = [] } of FOLLOWED) {
+    const book = await client.made('S')
+    await book.write('S!A1', COLUMN_A)
+    const [formula, ranges] = rule
+    const custom = asked('CUSTOM_FORMULA', formula)
+    const booleanRule = { ...custom, format }
+    await book.batch({
+      addConditionalFormatRule: { rule: { ranges: ranges.map(placed), booleanRule } },
+    })
+    if (over !== undefined)
+      await book.batch({
+        setBasicFilter: { filter: { range: placed(over), criteria: { 0: custom } } },
+      })
+    if (edit !== null) await book.batch(edit)
+    const { rules: now, met: bold, filter: kept, hidden: gone } = await looks(client, book)
+    const want = { rules, met, filter, hidden }
+    assert.deepEqual(
+      { rules: now, met: bold, filter: kept, hidden: gone },
+      want,
+      `${formula} ${JSON.stringify(edit)}`,
     )
   }
-  const rowsAt = (startIndex: number, endIndex: number): Obj => ({
-    range: { sheetId: 0, dimension: 'ROWS', startIndex, endIndex },
-  })
-  await following.batch({ insertDimension: rowsAt(0, 1) })
-  assert.deepEqual(await about(), ['=$A3>5', '=$A$5'])
-  await following.batch({ deleteDimension: rowsAt(2, 3) })
-  assert.deepEqual(await about(), ['=$A3>5', '=$A$4'], 'the first row left is the one it is for')
-  await following.batch({
-    insertDimension: { range: { sheetId: 0, dimension: 'COLUMNS', startIndex: 0, endIndex: 1 } },
-  })
-  assert.deepEqual(await about(), ['=$B3>5', '=$B$4'])
 
-  // Rows put in first, or a first range gone, leave a formula for the cell that is first now.
-  const down = (startRowIndex: number, endRowIndex: number, startColumnIndex = 0): Obj => ({
-    ...{ sheetId: 0, startRowIndex, endRowIndex, startColumnIndex },
-    endColumnIndex: startColumnIndex + 1,
+  // A band takes in what is put in after it when asked to, and never what is put in before it.
+  const color = { red: 1 }
+  const rowProperties = { firstBandColor: color, secondBandColor: color }
+  const rows = (startIndex: number, endIndex: number): Obj => ({
+    sheetId: 0,
+    dimension: 'ROWS',
+    startIndex,
+    endIndex,
   })
-  const inserted = (range: JsonValue): JsonValue => ({ insertDimension: range })
-  const cut = (range: JsonValue): JsonValue => ({ deleteDimension: range })
-  const wholeColumn = { sheetId: 0, startColumnIndex: 0, endColumnIndex: 1 }
-  for (const [formula, ranges, edit, rule, filter] of [
-    ['=A1>5', [wholeColumn], inserted(rowsAt(0, 1)), '=A1>5', '=A1>5'],
-    ['=A2>A1', [down(1, 9)], inserted(rowsAt(2, 3)), '=A2>A1', '=A2>A1'],
-    ['=A2>A1', [down(0, 8)], inserted(rowsAt(1, 2)), '=A3>A1', '=A2>A1'],
-    ['=A1>B$1', [wholeColumn], inserted(rowsAt(0, 1)), '=A1>B$2', '=A1>B$2'],
-    ['=A1>Top!B1', [wholeColumn], inserted(rowsAt(0, 1)), '=A2>Top!B1', '=A2>Top!B1'],
-    ['=$A2>5', [down(0, 5)], inserted(rowsAt(1, 2)), '=$A3>5', '=$A2>5'],
-    ['=A2>5', [down(1, 3), down(5, 7, 2)], cut(rowsAt(1, 3)), '=C4>5', null],
-    ['=C6>5', [down(5, 7, 2), down(1, 3)], cut(rowsAt(5, 7)), '=A2>5', null],
+  for (const [range, inheritFromBefore, want] of [
+    [rows(1, 2), false, [2, 6, 0, 2]],
+    [rows(0, 1), false, [2, 6, 0, 2]],
+    [rows(5, 6), true, [1, 6, 0, 2]],
   ] as const) {
-    const one = await client.made('S', 'Top')
-    const custom = wanted('CUSTOM_FORMULA', formula)
-    const booleanRule = { ...custom, format: { textFormat: { italic: true } } }
-    await one.batch({ addConditionalFormatRule: { rule: { ranges: [...ranges], booleanRule } } })
-    if (filter !== null)
-      await one.batch({ setBasicFilter: { filter: { range: ranges[0], criteria: { 0: custom } } } })
-    await one.batch(edit)
-    assert.deepEqual(await about(one), [filter, rule], formula)
+    const book = await client.made('S')
+    await book.batch({
+      addBanding: { bandedRange: { range: placed([1, 5, 0, 2]), rowProperties } },
+    })
+    await book.batch({ insertDimension: { range, inheritFromBefore } })
+    assert.deepEqual((await looks(client, book)).bands, [want])
   }
+
+  // Every range is kept to the grid.
+  const far = await client.made('S')
+  const greater = asked('NUMBER_GREATER', '5')
+  await far.batch(
+    { setBasicFilter: { filter: { range: placed([0, 5000, 0, 1]), criteria: { 0: greater } } } },
+    { addBanding: { bandedRange: { range: placed([null, null, 0, 2]), rowProperties } } },
+    {
+      addConditionalFormatRule: {
+        rule: { ranges: [placed([1, 5000, 0, 1])], booleanRule: { ...greater, format } },
+      },
+    },
+    { autoResizeDimensions: { dimensions: rows(990, 1500) } },
+  )
+  const { filter: spread, bands, rules: ruled } = await looks(client, far)
+  assert.deepEqual(
+    [spread, bands, ruled],
+    [[[0, 1000, 0, 1], 0, '5'], [[0, 1000, 0, 2]], [['5', [[1, 1000, 0, 1]]]]],
+  )
+
+  // An end left open, or set past the grid, is the grid's last row, before an edit and after it.
+  const last = rows(990, 1000)
+  const grown = { appendDimension: { sheetId: 0, dimension: 'ROWS', length: 5 } }
+  for (const [first, edit, want] of [
+    [998, { deleteDimension: { range: last } }, []],
+    [600, { deleteDimension: { range: last } }, [[600, 995, 0, 1]]],
+    [0, { moveDimension: { source: rows(1, 2), destinationIndex: 1000 } }, [[0, 1005, 0, 1]]],
+    [0, { moveDimension: { source: rows(999, 1000), destinationIndex: 0 } }, [[0, 1005, 0, 1]]],
+    [5, { insertDimension: { range: rows(0, 1) } }, [[6, 1006, 0, 1]]],
+  ] as const) {
+    for (const end of [null, 5000]) {
+      const book = await client.made('S')
+      const over = placed([first, end, 0, 1])
+      const pinned = { ...asked('CUSTOM_FORMULA', '=$C$1>5'), format }
+      await book.batch({
+        addConditionalFormatRule: { rule: { ranges: [over], booleanRule: pinned } },
+      })
+      await book.batch({ addBanding: { bandedRange: { range: over, rowProperties } } })
+      await book.batch(edit, grown)
+      const now = await looks(client, book, 'S!A:C')
+      const about = `${String(first)} ${String(end)} ${JSON.stringify(edit)}`
+      assert.deepEqual(
+        arr(now.rules).flatMap((rule) => arr(arr(rule)[1])),
+        want,
+        about,
+      )
+      if (!('moveDimension' in edit)) assert.deepEqual(now.bands, want, about)
+    }
+  }
+  for (const end of [null, 1000, 5000]) {
+    const book = await client.made('S')
+    const booleanRule = { ...asked('CUSTOM_FORMULA', '=A2>A1'), format }
+    await book.batch({
+      addConditionalFormatRule: { rule: { ranges: [placed([1, end, 0, 1])], booleanRule } },
+    })
+    await book.batch({ moveDimension: { source: rows(1, 2), destinationIndex: 1000 } })
+    assert.deepEqual((await looks(client, book, 'S!A:C')).rules, [
+      ['=A1000>A1', [[999, 1000, 0, 1]]],
+      ['=A2>#REF!', [[1, 999, 0, 1]]],
+    ])
+  }
+
+  // A filter hides rows as it is set, and they stay hidden whatever is written, until it is set again.
+  const range = placed([0, 10, 0, 1])
+  const set = { setBasicFilter: { filter: { range, criteria: { 0: greater } } } }
+  const fifty = { userEnteredValue: { numberValue: 50 } }
+  const updated = {
+    updateCells: {
+      range: placed([1, 2, 0, 1]),
+      rows: [{ values: [fifty] }],
+      fields: 'userEnteredValue',
+    },
+  }
+  const sorted = {
+    sortRange: {
+      range: placed([1, 10, 0, 1]),
+      sortSpecs: [{ dimensionIndex: 0, sortOrder: 'DESCENDING' }],
+    },
+  }
+  const shown = {
+    updateDimensionProperties: {
+      range: rows(1, 2),
+      properties: { hiddenByUser: false },
+      fields: 'hiddenByUser',
+    },
+  }
+  const resized = {
+    updateDimensionProperties: {
+      range: rows(1, 2),
+      properties: { pixelSize: 40 },
+      fields: '*',
+    },
+  }
+  for (const [name, requests, want] of [
+    ['set', [set], [2, 4, 6, 8, 10]],
+    ['written in the same batch', [set, updated], [2, 4, 6, 8, 10]],
+    ['written before', [updated, set], [4, 6, 8, 10]],
+    ['set again', [set, updated, set], [4, 6, 8, 10]],
+    ['sorted', [set, sorted], [2, 4, 6, 8, 10]],
+    ['shown by the user', [set, shown], [2, 4, 6, 8, 10]],
+    ['given every property anew', [set, resized], [2, 4, 6, 8, 10]],
+    ['a row deleted', [set, { deleteDimension: { range: rows(1, 2) } }], [3, 5, 7, 9]],
+    [
+      'a row moved in',
+      [set, { moveDimension: { source: rows(14, 15), destinationIndex: 3 } }],
+      [2, 5, 7, 9, 11],
+    ],
+    [
+      'a hidden row moved out',
+      [set, { moveDimension: { source: rows(1, 2), destinationIndex: 20 } }],
+      [3, 5, 7, 9],
+    ],
+    [
+      'a row put in at the end',
+      [set, { insertDimension: { range: rows(10, 11), inheritFromBefore: true } }],
+      [2, 4, 6, 8, 10],
+    ],
+    ['cleared', [set, { clearBasicFilter: { sheetId: 0 } }], []],
+  ] as const) {
+    const book = await client.made('S')
+    await book.write('S!A1', COLUMN_A)
+    await book.batch(...requests)
+    assert.deepEqual((await looks(client, book)).hidden, want, name)
+    if (name === 'sorted') {
+      const now = ['h', '1', '40', '2', '30', '3', '20', '4', '10', '5']
+      assert.deepEqual(
+        await book.read('S!A1:A10'),
+        now.map((one) => [one]),
+      )
+    }
+  }
+  // A hidden row at the grid's end goes down with the rest, past what was the end.
+  for (const end of [null, 1000]) {
+    const book = await client.made('S')
+    const filter = { range: placed([0, end, 0, 1]), criteria: { 0: greater } }
+    await book.batch({ setBasicFilter: { filter } }, { insertDimension: { range: rows(5, 6) } })
+    assert.deepEqual((await looks(client, book, 'S!A997:C1001')).hidden, [1, 2, 3, 4, 5])
+  }
+  const written = await client.made('S')
+  await written.write('S!A1', [['h'], ['=C1'], ['=C1+9']])
+  await written.batch(set, { duplicateSheet: { sourceSheetId: 0, newSheetName: 'Copy' } })
+  await written.write('S!C1', [[7]])
+  await written.write('Copy!A2', [[50]])
+  for (const title of ['S', 'Copy'])
+    assert.deepEqual(
+      (await looks(client, written, `${title}!A1:C24`)).hidden,
+      [2, 4, 5, 6, 7, 8, 9, 10],
+      title,
+    )
 }
 
 // Each answer real Sheets gave to the same request.
@@ -1531,5 +1703,5 @@ export async function sheetsHttp(at: string): Promise<void> {
   await ranges(client)
   await edges(client)
   await recorded(client)
-  await ruleFormulas(client)
+  await followed(client)
 }
