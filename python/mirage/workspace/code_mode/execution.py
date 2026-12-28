@@ -16,9 +16,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from mirage.concurrency.limiter import on_loop, owned_task, settle
 from mirage.runtime.types import CodeControl
+from mirage.shell.console.terminal import Terminal
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.ids import IdSource
 from mirage.workspace.agent.io_text import with_decision
@@ -36,6 +38,31 @@ class Observation:
     text: str
     is_error: bool = False
     cell_id: str | None = None
+
+
+def judged_control(control: CodeControl, terminal: Terminal) -> CodeControl:
+    """A program's handler on a line its ``post_execute`` policies judge: the
+    agent hears from the program only what they let through.
+
+    What the program notifies is printed with its output, a limit it met goes
+    to the line's stderr, and a yield hands over no output, since none has
+    been judged.
+
+    Args:
+        control (CodeControl): the cell's own handler.
+        terminal (Terminal): where the line writes.
+    """
+
+    def told(
+        kind: Literal["yield", "notify", "limit"], text: str
+    ) -> bool | None:
+        if kind == "yield":
+            return control(kind, "0")
+        if kind == "limit":
+            terminal.put_back(b"", f"{text}\n".encode())
+        return kind == "notify"
+
+    return told
 
 
 class CodeCell:

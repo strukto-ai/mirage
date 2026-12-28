@@ -87,6 +87,7 @@ import {
 } from '../../utils/abort.ts'
 import { lineStatusWriter, runAsInner, runWithLineAbort } from '../abort.ts'
 import { currentRequest } from '../../io/web/request.ts'
+import { judgedControl } from '../code_mode/execution.ts'
 import type { Dispatcher } from '../dispatcher/index.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
@@ -471,7 +472,11 @@ async function runLine(
       env.lineTable.clock.now(),
     )
   await lineHandle.start()
-  if (options.record !== false) frame.lineHandle = lineHandle
+  if (options.record !== false) {
+    frame.lineHandle = lineHandle
+    if (frame.judged && tty !== null && lineHandle.codeControl !== undefined)
+      lineHandle.codeControl = judgedControl(lineHandle.codeControl, tty)
+  }
   const lineOptions: ExecuteOptions = {
     ...options,
     lineHandle,

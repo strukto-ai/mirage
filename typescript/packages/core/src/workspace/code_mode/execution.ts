@@ -14,6 +14,8 @@
 
 import { currentRequest } from '../../io/web/request.ts'
 import type { CodeControl } from '../../runtime/types.ts'
+import { encodeText } from '../../shell/bytes.ts'
+import type { Terminal } from '../../shell/console/terminal.ts'
 import { hasAborted, makeAbortError, sleep } from '../../utils/abort.ts'
 import type { IdSource } from '../../utils/ids.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -29,6 +31,21 @@ export interface Observation {
   text: string
   isError?: boolean
   cellId?: string
+}
+
+/**
+ * A program's handler on a line its `postExecute` policies judge: the agent
+ * hears from the program only what they let through. What the program notifies
+ * is printed with its output, a limit it met goes to the line's stderr, and a
+ * yield hands over no output, since none has been judged. Mirrors Python's
+ * `judged_control`.
+ */
+export function judgedControl(control: CodeControl, terminal: Terminal): CodeControl {
+  return (kind, text) => {
+    if (kind === 'yield') return control(kind, '0')
+    if (kind === 'limit') terminal.putBack(new Uint8Array(), encodeText(`${text}\n`))
+    return kind === 'notify'
+  }
 }
 
 /** A running invocation with one output consumer and one transient waiter. */
