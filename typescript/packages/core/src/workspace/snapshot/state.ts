@@ -560,7 +560,8 @@ export function checkFormatVersion(state: WorkspaceStateDict): void {
 /**
  * Refuse entries no workspace saves: two mounts at one prefix, two tools or
  * sessions under one name, or a tool with two sources. Both would be read,
- * where whoever judges the state sees one of them. Mirrors Python's
+ * where whoever judges the state sees one of them. A load and a restore
+ * into a live workspace both run it. Mirrors Python's
  * `check_saved_entries`.
  */
 export function checkSavedEntries(state: WorkspaceStateDict): void {
@@ -933,18 +934,17 @@ export function savedVfs(entry: MountSnapshot): string {
 
 /**
  * Whether `buildMountArgs` restores a saved mount itself, into a fresh
- * RAMVFS, so no registry is asked about it: `disk`, named by its state or
- * by its ref (its content rides the state, and reopening the root its
- * config names is exactly what a restore must not do), and `ram` declared
- * by its builtin name or constructed in code. A `ram` mount whose ref
- * points elsewhere is an alias registered over RAMVFS, and rebuilds
- * through that alias so the subclass survives; Python's `_construct_vfs`
- * calls `cls()` on the class its ladder found for the same reason.
+ * RAMVFS, so no registry is asked about it: `disk` (its content rides the
+ * state, and reopening the root its config names is exactly what a restore
+ * must not do), and `ram` declared by its builtin name or constructed in
+ * code. A `ram` mount whose ref points elsewhere is an alias registered over
+ * RAMVFS, and rebuilds through that alias so the subclass survives;
+ * Python's `_construct_vfs` calls `cls()` on the class its ladder found for
+ * the same reason.
  */
 export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
   const type = entry.vfs_state.type
-  const name = savedVfs(entry)
-  return type === 'disk' || name === 'disk' || (type === 'ram' && name === type)
+  return type === 'disk' || (type === 'ram' && savedVfs(entry) === type)
 }
 
 /**
@@ -952,6 +952,8 @@ export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
  * config, or null when the registry has nothing to say. A recorded ref
  * this registry cannot resolve is not a reason to fall back to the type:
  * the answer is null, and `buildMountArgs` then asks for the mount live.
+ * `known` leaves out a host's own `disk`, whatever type the state gives:
+ * building it would reopen the root the state names.
  */
 export function savedVfsBuild(
   entry: MountSnapshot,
@@ -1029,6 +1031,7 @@ export async function applyStateDict(
   } = {},
 ): Promise<void> {
   checkFormatVersion(state)
+  checkSavedEntries(state)
   refuseMachineChanges(ws)
   const [sessions, seed] = readRestoredState(state)
   const manager = ws.sessionManager

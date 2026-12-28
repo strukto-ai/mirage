@@ -244,6 +244,15 @@ it("a tool's settings show under the names a config writes", async () => {
   })
 })
 
+it("a disk's root shows unless the load leaves it closed", async () => {
+  const state = await saved()
+  const config = { root: '/srv' }
+  Object.assign(state.mounts[0] ?? {}, { vfs_ref: 'disk', vfs_state: { type: 'disk', config } })
+  expect((await view(state)).mounts?.['/data']).not.toHaveProperty('config')
+  Object.assign(state.mounts[0] ?? {}, { vfs_state: { type: 'pages', config } })
+  expect((await view(state)).mounts?.['/data']).toMatchObject({ vfs: 'disk', config })
+})
+
 it('a backend this server does not ship keeps its own names', async () => {
   const state = await saved()
   const config = { teamId: 'T', team_name: 'n' }
