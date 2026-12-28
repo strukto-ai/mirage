@@ -586,10 +586,16 @@ Metrics are off by default. Mirage starts no exporter or polling task.
 | `mirage.operation.count` | Counter of completed operations, in `{operation}`. |
 | `mirage.operation.duration` | Histogram of elapsed seconds through the response. |
 
+Durations use the workspace's monotonic clock. Both SDKs suggest histogram
+boundaries from 1 ms to 60 s so short calls can be distinguished. The
+provider can override these boundaries.
+
 The only measurement attributes are `operation` (`tool.call` or
-`code.execute`) and `outcome` (`success` or `error`). Returned tool errors,
-exceptions and cancellations count as errors. Tool names, session IDs,
-arguments and results stay out of these attributes.
+`code.execute`) and `outcome` (`success` or `error`). Tool names, session IDs,
+arguments and results stay out of these attributes. Counting starts at
+the same boundary as the corresponding span. Requests rejected before
+dispatch add no calls. After dispatch, returned errors, exceptions and
+cancellations count as errors.
 
 A program that handles a failed tool call records a successful
 `code.execute` and a failed `tool.call`. Discovery, built-in `code_wait`

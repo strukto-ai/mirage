@@ -603,6 +603,11 @@ export class MirageToolOperations {
     if ('runtime' in args && args.runtime !== 'monty' && args.runtime !== 'quickjs') {
       return errorResult('code_execute: choose monty or quickjs\n')
     }
+    // Match Python's pre-dispatch rejection of explicit null options.
+    for (const key of ['yield_time_ms', 'max_output_tokens']) {
+      if (args[key] === null)
+        return errorResult(`code_execute: ${key} must be a nonnegative safe integer\n`)
+    }
     const runtime = pinned ?? (args.runtime as CodeRuntime | undefined)
     const code = args.code
     const options =

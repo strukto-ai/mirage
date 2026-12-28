@@ -71,8 +71,9 @@ def _measurements(reader):
     assert duration.unit == "s"
 
     totals = {_labels(p): p.value for p in count.data.data_points}
-    assert totals == {_labels(p): p.count for p in duration.data.data_points}
-    return totals, {_labels(p): p.sum for p in duration.data.data_points}
+    durations = {_labels(p): p for p in duration.data.data_points}
+    assert totals == {key: p.count for key, p in durations.items()}
+    return totals, durations
 
 
 @pytest.mark.asyncio
@@ -110,6 +111,35 @@ async def test_completed_calls_and_nested_failures_without_recording_spans(
 
 
 @pytest.mark.asyncio
+async def test_code_counts_its_first_response_even_if_the_cell_fails_later(
+    reader,
+):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        for key in ("yield_time_ms", "max_output_tokens"):
+            rejected = await ws.tools.call(
+                "code_execute", {"code": "1", key: None}
+            )
+            assert rejected.is_error and key in rejected.text
+        for name in ("write", "edit"):
+            assert (await ws.tools.call(name, {})).is_error
+        assert reader.get_metrics_data() is None
+
+        first = await ws.tools.code_execute("monty", "yield_control()\n1 / 0")
+        assert first.cell_id and not first.is_error
+        totals, _ = _measurements(reader)
+        assert totals == {("code.execute", "success"): 1}
+        final = await ws.tools.code_wait(first.cell_id)
+        assert final.is_error and "Script failed" in final.text
+        after_wait, _ = _measurements(reader)
+        assert after_wait == totals
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_code_and_nested_tool_use_the_workspace_clock(reader):
     clock = ManualClock()
 
@@ -134,15 +164,30 @@ async def test_code_and_nested_tool_use_the_workspace_clock(reader):
         assert not result.is_error
     finally:
         await ws.close()
-    totals, seconds = _measurements(reader)
+    totals, durations = _measurements(reader)
     assert totals == {
         ("tool.call", "success"): 1,
         ("code.execute", "success"): 1,
     }
-    assert seconds == {
-        ("tool.call", "success"): 0.125,
-        ("code.execute", "success"): 0.125,
-    }
+    for point in durations.values():
+        assert point.sum == 0.125
+        assert tuple(point.explicit_bounds) == (
+            0.001,
+            0.005,
+            0.01,
+            0.025,
+            0.05,
+            0.1,
+            0.25,
+            0.5,
+            1,
+            2.5,
+            5,
+            10,
+            30,
+            60,
+        )
+        assert point.bucket_counts[6] == 1  # (0.1, 0.25] seconds
 
 
 def test_unknown_operations_and_builtin_discovery_skip_metrics(
@@ -161,9 +206,9 @@ def test_unknown_operations_and_builtin_discovery_skip_metrics(
     with tracing.tool_span(clock, "tool.call", attrs) as (span, _):
         assert not span.is_recording()
         clock.advance(0.125)
-    totals, seconds = _measurements(reader)
+    totals, durations = _measurements(reader)
     assert totals == {("tool.call", "success"): 1}
-    assert seconds == {("tool.call", "success"): 0.125}
+    assert durations["tool.call", "success"].sum == 0.125
 
 
 @pytest.mark.parametrize("setting", [None, "0", "yes"])
