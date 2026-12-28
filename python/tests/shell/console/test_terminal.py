@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import tracemalloc
 
 import pytest
 
@@ -22,6 +23,7 @@ from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.shell.console import (
     Capture,
     Channel,
+    Held,
     JobConsole,
     Outside,
     StreamOwner,
@@ -344,3 +346,50 @@ async def test_a_capture_says_its_stderr_as_its_shell_does():
     await capture.emit(Channel.STDOUT, b"value")
     assert said == [b"line", b"job"]
     assert capture.take() == (b"value", b"")
+
+
+@pytest.mark.asyncio
+async def test_held_output_is_not_there_twice_when_it_is_taken():
+    size, count = 1 << 18, 64
+    held = Held()
+    tracemalloc.start()
+    try:
+        for fill in range(count):
+            await held.emit(Channel.STDOUT, bytes([fill]) * size)
+        await held.emit(Channel.STDERR, b"warn\n")
+        out, err = held.drain()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert out == b"".join(bytes([fill]) * size for fill in range(count))
+    assert err == b"warn\n"
+    assert peak < 1.5 * size * count
+    assert held.drain() == (b"", b"")
+
+
+@pytest.mark.asyncio
+async def test_held_output_fits_in_max_memory():
+    held = Held()
+
+    async def write() -> None:
+        await held.emit(Channel.STDOUT, b"abc")
+        with pytest.raises(MemoryExhausted):
+            await held.emit(Channel.STDERR, b"def")
+
+    await run_with_memory(MemoryBudget(5, lambda: 0), write())
+    assert held.drain() == (b"abc", b"")
+
+
+@pytest.mark.asyncio
+async def test_the_hosts_notes_follow_what_the_line_wrote_while_they_fit():
+    tty = Terminal()
+
+    async def write() -> None:
+        await tty.emit(Channel.STDERR, b"warn\n")
+        for note in ("one", "two", "three"):
+            tty.note(note)
+
+    await run_with_memory(MemoryBudget(16, lambda: 0), write())
+    assert tty.drain() == (b"", b"warn\none\ntwo\n")
+    tty.note("free")
+    assert tty.take() == (b"", b"free\n")

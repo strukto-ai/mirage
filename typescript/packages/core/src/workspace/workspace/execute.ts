@@ -50,6 +50,7 @@ import type { OpLog, Recorder } from '../../observe/record.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
 import { Capture, JobOutput, type Outside, Terminal } from '../../shell/console/index.ts'
+import { joined } from '../../shell/console/terminal.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import {
   currentCaller,
@@ -627,7 +628,12 @@ async function handOn(error: unknown, left: IOResult, sink: JobConsole | undefin
   if (error instanceof MemoryExhausted && sink instanceof Capture) return
   const given = drainToSink(sink, await resultOf(left))
   if (isUnwinding(error)) await given
-  else await settledWithin(given, ABORT_JOIN_MS / 1000)
+  else {
+    const taken = given.catch((failure: unknown) => {
+      logger.debug?.("a stopped line's output was not taken", failure)
+    })
+    await settledWithin(taken, ABORT_JOIN_MS / 1000)
+  }
 }
 
 /** End a line bash cannot read, as where it was read says. Mirrors Python's `_unreadable_line`. */
@@ -1861,8 +1867,8 @@ async function runJudged(
     !terminal.hasJobStdout &&
     isTerminalCommand(root)
   const [out, err] = terminal.drain()
-  io.stdout = concat([out, await io.materializeStdout()])
-  const said = concat([err, await io.materializeStderr()])
+  io.stdout = joined([out, await io.materializeStdout()])
+  const said = joined([err, await io.materializeStderr()])
   io.stderr = said
   const judge = async (signal: AbortSignal | undefined): Promise<IOResult> => {
     const judged = await judgeLine(

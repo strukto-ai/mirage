@@ -62,6 +62,30 @@ const dec = ([out, err]: [Uint8Array, Uint8Array]): [string, string] => [
 ]
 
 describe('Terminal', () => {
+  it('hands over an output in one piece without copying it', async () => {
+    const tty = new Terminal()
+    const page = enc('page\n')
+    await tty.emit(Channel.STDOUT, page)
+    await tty.emit(Channel.STDERR, enc('two\n'))
+    await tty.emit(Channel.STDERR, enc('words\n'))
+    const taken = tty.drain()
+    expect(taken[0]).toBe(page)
+    expect(dec(taken)).toEqual(['page\n', 'two\nwords\n'])
+  })
+
+  it("keeps the host's notes behind what the line wrote, while they fit", async () => {
+    const tty = new Terminal()
+    await runWithMemory(new MemoryBudget(16, () => 0), async () => {
+      await tty.emit(Channel.STDERR, enc('warn\n'))
+      tty.note('one')
+      tty.note('two')
+      tty.note('three')
+    })
+    expect(dec(tty.drain())).toEqual(['', 'warn\none\ntwo\n'])
+    tty.note('free')
+    expect(dec(tty.take())).toEqual(['', 'free\n'])
+  })
+
   it('a line takes what reached the terminal in order', async () => {
     const tty = new Terminal()
     await tty.jobs.emit(Channel.STDOUT, enc('early\n'))

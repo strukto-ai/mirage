@@ -653,7 +653,7 @@ describe('ScriptPolicy', () => {
       `${RAISED}KeyError: 'SECRET'\n\n` +
         'During handling of the above exception, another exception occurred:\n\n' +
         `${RAISED}RuntimeError: SECRET\n`,
-      `${RAISED}KeyError`,
+      `${RAISED}KeyError, then another error`,
     ],
     [
       '  + Exception Group Traceback (most recent call last):\n' +
@@ -662,7 +662,9 @@ describe('ScriptPolicy', () => {
         '  +-+---------------- 1 ----------------\n' +
         '    | ValueError: SECRET\n' +
         '    +------------------------------------\n',
-      '  + Exception Group Traceback (most recent call last):\n',
+      '  + Exception Group Traceback (most recent call last):\n' +
+        '  File "<string>", line 2, in pre_command\n' +
+        'ExceptionGroup',
     ],
     // Longer than what the log keeps of it.
     [`${RAISED}ValueError: ${'SECRET '.repeat(400)}\n`, `${RAISED}ValueError`],

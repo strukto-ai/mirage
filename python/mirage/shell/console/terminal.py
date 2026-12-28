@@ -15,12 +15,14 @@
 import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
+from functools import cached_property
+from io import BytesIO
 from itertools import islice
 from typing import Any
 
 from mirage.concurrency.limiter import owned_task
 from mirage.io.errors import LineEnded, PipeClosed
-from mirage.io.memory import check_memory
+from mirage.io.memory import check_memory, memory_room
 from mirage.io.pipe import BytePipe
 from mirage.observe.observer import kept_output_bytes
 from mirage.shell.console.job_console import JobConsole, Outside
@@ -49,19 +51,24 @@ class Terminal(JobConsole):
         self.chunks: deque[tuple[Channel, bytes, bool]] = deque()
         self.held = 0
         self.reader: JobConsole | None = None
-        self.jobs = JobOutput(JobSide(self))
         self.ended = 0
         self.attaching: asyncio.Event | None = None
         self._prefix = bytearray()
         self._err_prefix = bytearray()
         # What the line's record takes of each stream: its history's
         # start, and its span's when that is longer.
-        self._kept = kept_output_bytes()
+        self._kept = 0
         # The chunks at the head of ``chunks`` the line's history entries
         # took, and the bytes of each channel they took in all.
         self._taken = 0
         self._marked = (0, 0)
         self._draining: asyncio.Task[None] | None = None
+
+    @cached_property
+    def jobs(self) -> "JobOutput":
+        """The line's own ``JobOutput``, made once a job needs it: a nested
+        line's terminal (``Held``) never does."""
+        return JobOutput(JobSide(self))
 
     @property
     def stdout_prefix(self) -> bytes:
@@ -148,7 +155,7 @@ class Terminal(JobConsole):
         """
         self._prefix.clear()
         self._err_prefix.clear()
-        self._kept = kept_output_bytes()
+        self._kept = 0 if reader is None else kept_output_bytes()
         self._taken = 0
         self._marked = (0, 0)
         if reader is None:
@@ -200,6 +207,19 @@ class Terminal(JobConsole):
     def has_job_stdout(self) -> bool:
         """Whether draining now would mix background output into stdout."""
         return any(job and c == Channel.STDOUT for c, _, job in self.chunks)
+
+    def note(self, text: str) -> None:
+        """Keep a line of the host's own on stderr, after what the line
+        wrote, unless ``max_memory`` has no room left for it.
+
+        Args:
+            text (str): the note.
+        """
+        data = f"{text}\n".encode()
+        room = memory_room()
+        if room is None or self.held + len(data) <= room:
+            self.chunks.append((Channel.STDERR, data, False))
+            self.held += len(data)
 
     def drain(self) -> tuple[bytes, bytes]:
         """What reached the terminal so far, stdout and stderr, taken out
@@ -355,6 +375,28 @@ class Capture(Terminal):
             self._newlines = 0
         self._newlines += data.count(b"\n", end)
         return self._size
+
+
+class Held(Terminal):
+    """What a line inside another wrote, kept until its policies have judged
+    it. Each stream grows in one buffer, so a big output is not there twice
+    when they ask for it whole.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._out, self._err = BytesIO(), BytesIO()
+
+    async def put(self, channel: Channel, data: bytes, job: bool) -> None:
+        check_memory(self.held + len(data))
+        (self._out if channel == Channel.STDOUT else self._err).write(data)
+        self.held += len(data)
+
+    def drain(self) -> tuple[bytes, bytes]:
+        out, err = self._out.getvalue(), self._err.getvalue()
+        self._out, self._err = BytesIO(), BytesIO()
+        self.held = 0
+        return out, err
 
 
 class JobSide(JobConsole):

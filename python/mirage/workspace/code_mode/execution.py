@@ -59,7 +59,7 @@ def judged_control(control: CodeControl, terminal: Terminal) -> CodeControl:
         if kind == "yield":
             return control(kind, "0")
         if kind == "limit":
-            terminal.put_back(b"", f"{text}\n".encode())
+            terminal.note(text)
         return kind == "notify"
 
     return told

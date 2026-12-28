@@ -74,6 +74,7 @@ from mirage.shell.call_stack import CallStack
 from mirage.shell.console import (
     Capture,
     Channel,
+    Held,
     JobConsole,
     JobOutput,
     Terminal,
@@ -400,7 +401,7 @@ async def recurse(
                     else None
                 )
                 capture = Capture(limit, errors=errors)
-                written = capture if route is None else Terminal()
+                written = capture if route is None else Held()
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
                     ws.registry,
@@ -812,7 +813,7 @@ async def execute_line(
             frame.judged = True
         if tty is None:
             onto = sink
-            tty = Terminal()
+            tty = Held()
         sink = None
         if record and line_handle.code_control is not None:
             line_handle.code_control = judged_control(
@@ -1635,11 +1636,16 @@ async def _run_apart(work: Coroutine[Any, Any, T], due: bool) -> T:
         try:
             await FirstDone([task])
         except asyncio.CancelledError:
-            if not due:
-                task.cancel()
-                await asyncio.wait({task})
-                raise
-            due = False
+            if due:
+                due = False
+                continue
+            task.cancel()
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    logger.debug("a cancelled line waits for its policies")
+            raise
     return task.result()
 
 

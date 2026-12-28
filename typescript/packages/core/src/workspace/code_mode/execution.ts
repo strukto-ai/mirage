@@ -14,7 +14,6 @@
 
 import { currentRequest } from '../../io/web/request.ts'
 import type { CodeControl } from '../../runtime/types.ts'
-import { encodeText } from '../../shell/bytes.ts'
 import type { Terminal } from '../../shell/console/terminal.ts'
 import { hasAborted, makeAbortError, sleep } from '../../utils/abort.ts'
 import type { IdSource } from '../../utils/ids.ts'
@@ -43,7 +42,7 @@ export interface Observation {
 export function judgedControl(control: CodeControl, terminal: Terminal): CodeControl {
   return (kind, text) => {
     if (kind === 'yield') return control(kind, '0')
-    if (kind === 'limit') terminal.putBack(new Uint8Array(), encodeText(`${text}\n`))
+    if (kind === 'limit') terminal.note(text)
     return kind === 'notify'
   }
 }

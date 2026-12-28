@@ -476,6 +476,35 @@ describe('Policies', () => {
     expect(messages).toEqual(['preCommand policy Raising raised Error'])
   })
 
+  it('names what a policy threw by its class, not by a name it set', async () => {
+    class Refused extends RangeError {}
+    const named = Object.assign(new Refused('SECRET'), { name: 'SECRET' })
+    const throws = Object.defineProperty(new TypeError('SECRET'), 'name', {
+      get: () => {
+        throw new Error('SECRET')
+      },
+    })
+    const messages: string[] = []
+    const stop = onLog('mirage.policy.policies', 'error', (message) => messages.push(message))
+    try {
+      for (const thrown of [named, throws]) {
+        const policies = new Policies()
+        policies.add({
+          preCommand: () => {
+            throw thrown
+          },
+        })
+        expect((await policies.preCommand(ctx('ls')))?.kind).toBe('deny')
+      }
+    } finally {
+      stop()
+    }
+    expect(messages.map((message) => message.split(' raised ')[1])).toEqual([
+      'Refused',
+      'TypeError',
+    ])
+  })
+
   it('an illegal return throws PolicyError', async () => {
     const policies = new Policies()
     policies.add(new IllegalReturn())

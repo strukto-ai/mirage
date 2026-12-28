@@ -74,6 +74,12 @@ const LIVE = new Set(['session', 'vfs', 'read', 'grammar'])
 // What CPython and monty both start the report of an uncaught error with.
 const TRACEBACK = 'Traceback (most recent call last):\n'
 
+// What CPython prints between two errors, one of which led to the other.
+const CHAINED = [
+  '\nDuring handling of the above exception, another exception occurred:\n',
+  '\nThe above exception was the direct cause of the following exception:\n',
+]
+
 /**
  * A context's caller as a program reads it: the facts a policy reads of
  * it, its session's id and working directory. Mirrors the Python
@@ -748,16 +754,24 @@ export class ScriptPolicy implements Policy, SessionScopedMixin {
  *
  * The rest of a traceback can quote what the program was judging: the error's
  * message (`int(ctx["output"])`), and the text a SyntaxError shows
- * (`ast.literal_eval(ctx["output"])`). Mirrors the Python `_loggable`.
+ * (`ast.literal_eval(ctx["output"])`). Of errors that led to one another it
+ * names the first and says that another followed: the first one's message can
+ * hold anything, a traceback of its own included. Mirrors the Python
+ * `_loggable`.
  */
 function loggable(stderr: string): string {
   const at = stderr.indexOf(TRACEBACK)
   if (at === -1) return stderr
   const start = at + TRACEBACK.length
+  const rest = stderr.slice(start)
+  // An exception group draws its traceback behind a bar.
+  const bar = stderr.slice(0, at).endsWith('Exception Group ') ? '  | ' : ''
+  const more = CHAINED.some((mark) => rest.includes(mark)) ? ', then another error' : ''
   let said = stderr.slice(0, start)
-  for (const line of stderr.slice(start).split('\n')) {
+  for (const drawn of rest.split('\n')) {
+    const line = drawn.startsWith(bar) ? drawn.slice(bar.length) : drawn
     if (line.startsWith('  File "')) said += `${line}\n`
-    else if (!line.startsWith(' ')) return said + (line.split(/[\s:]/, 1)[0] ?? '')
+    else if (!line.startsWith(' ')) return said + (line.split(/[\s:]/, 1)[0] ?? '') + more
   }
   return said
 }

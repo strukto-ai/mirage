@@ -854,7 +854,7 @@ _RAISED = (
             f"{_RAISED}KeyError: 'SECRET'\n\nDuring handling of the above "
             "exception, another exception occurred:\n\n"
             f"{_RAISED}RuntimeError: SECRET\n",
-            f"{_RAISED}KeyError",
+            f"{_RAISED}KeyError, then another error",
         ),
         (
             "  + Exception Group Traceback (most recent call last):\n"
@@ -863,7 +863,9 @@ _RAISED = (
             "  +-+---------------- 1 ----------------\n"
             "    | ValueError: SECRET\n"
             "    +------------------------------------\n",
-            "  + Exception Group Traceback (most recent call last):\n",
+            "  + Exception Group Traceback (most recent call last):\n"
+            '  File "<string>", line 2, in pre_command\n'
+            "ExceptionGroup",
         ),
         # Longer than what the log keeps of it.
         (f"{_RAISED}ValueError: {'SECRET ' * 400}\n", f"{_RAISED}ValueError"),

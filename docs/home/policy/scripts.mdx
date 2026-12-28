@@ -534,6 +534,9 @@ Traceback (most recent call last):
 ValueError
 ```
 
+When one error led to another, the log names the first and adds
+`, then another error`.
+
 Mirage leaves the error's message out, because it can quote what the
 program was judging, such as a key the agent printed. To see a value while
 you debug, print it to stderr yourself.
