@@ -80,7 +80,27 @@ def _instruments() -> tuple[metrics.Counter, metrics.Histogram]:
     meter = metrics.get_meter(TRACER_NAME)
     return (
         meter.create_counter("mirage.operation.count", unit="{operation}"),
-        meter.create_histogram("mirage.operation.duration", unit="s"),
+        meter.create_histogram(
+            "mirage.operation.duration",
+            unit="s",
+            # The default bounds group all positive subsecond calls together.
+            explicit_bucket_boundaries_advisory=(
+                0.001,
+                0.005,
+                0.01,
+                0.025,
+                0.05,
+                0.1,
+                0.25,
+                0.5,
+                1,
+                2.5,
+                5,
+                10,
+                30,
+                60,
+            ),
+        ),
     )
 
 

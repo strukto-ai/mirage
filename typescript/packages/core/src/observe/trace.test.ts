@@ -35,6 +35,7 @@ function capture() {
 
 describe('tool metrics without a recording tracer', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
   })
@@ -50,6 +51,23 @@ describe('tool metrics without a recording tracer', () => {
     })
     expect(provider).not.toHaveBeenCalled()
     expect(now).not.toHaveBeenCalled()
+  })
+
+  it('still invokes tools on hosts with missing, typed or restricted environment bindings', async () => {
+    const clock = new ManualClock()
+    const meter = vi.spyOn(metrics, 'getMeterProvider')
+    const denied = {
+      get MIRAGE_TOOL_METRICS(): never {
+        throw new Error('private-value')
+      },
+    }
+    for (const host of [undefined, { env: { MIRAGE_TOOL_METRICS: 1 } }, { env: denied }]) {
+      vi.stubGlobal('process', host)
+      const answer = await toolSpan(clock, 'tool.call', {}, () => Promise.resolve(42))
+      vi.unstubAllGlobals()
+      expect(answer).toBe(42)
+    }
+    expect(meter).not.toHaveBeenCalled()
   })
 
   it('counts nested failures independently and never tags data from calls', async () => {
@@ -80,6 +98,11 @@ describe('tool metrics without a recording tracer', () => {
     })
     expect(meter.createHistogram).toHaveBeenCalledExactlyOnceWith('mirage.operation.duration', {
       unit: 's',
+      advice: {
+        explicitBucketBoundaries: [
+          0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+        ],
+      },
     })
     const results = [
       { operation: 'tool.call', outcome: 'success' },
@@ -92,6 +115,37 @@ describe('tool metrics without a recording tracer', () => {
     expect(meter.record).toHaveBeenCalledTimes(results.length)
     for (const [i, labels] of results.entries()) {
       expect(meter.record).toHaveBeenNthCalledWith(i + 1, expect.any(Number), labels)
+    }
+  })
+
+  it('counts a yielded program once at its first response, even if the cell later fails', async () => {
+    vi.stubEnv('MIRAGE_TOOL_METRICS', '1')
+    const meter = capture()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      // Validation before dispatch starts no operation.
+      for (const key of ['yield_time_ms', 'max_output_tokens']) {
+        const invalid = await ws.tools.call('code_execute', { code: '1', [key]: null })
+        expect(invalid.isError).toBe(true)
+        expect(invalid.content[0]?.text).toContain(key)
+      }
+      for (const name of ['write', 'edit']) {
+        expect((await ws.tools.call(name, {})).isError).toBe(true)
+      }
+      expect(meter.getMeter).not.toHaveBeenCalled()
+      const first = await ws.tools.codeExecute('monty', 'yield_control()\n1 / 0')
+      if (!first.cellId) throw new Error('expected a yielded cell')
+      const labels = { operation: 'code.execute', outcome: 'success' }
+      expect(meter.add).toHaveBeenCalledExactlyOnceWith(1, labels)
+      const last = await ws.tools.codeWait(first.cellId)
+      expect(last.isError).toBe(true)
+      expect(meter.add).toHaveBeenCalledTimes(1)
+      expect(meter.record).toHaveBeenCalledExactlyOnceWith(expect.any(Number), labels)
+    } finally {
+      await ws.close()
     }
   })
 

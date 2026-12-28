@@ -88,7 +88,15 @@ const instruments = (() => {
       cached = {
         provider,
         count: meter.createCounter('mirage.operation.count', { unit: '{operation}' }),
-        duration: meter.createHistogram('mirage.operation.duration', { unit: 's' }),
+        duration: meter.createHistogram('mirage.operation.duration', {
+          unit: 's',
+          // Default SDK buckets group subsecond calls together.
+          advice: {
+            explicitBucketBoundaries: [
+              0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+            ],
+          },
+        }),
       }
     }
     return cached
@@ -103,8 +111,16 @@ export function toolSpan<T>(
   run: (span: Span, fail: () => void) => Promise<T>,
   observer?: WeakKey | null,
 ): Promise<T> {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-  const flag = proc?.env?.MIRAGE_TOOL_METRICS?.trim().toLowerCase()
+  // Some hosts restrict environment access or provide non-string bindings.
+  // A missing or inaccessible opt-in must never block the tool itself.
+  let flag: string | undefined
+  try {
+    const proc = (globalThis as { process?: { env?: { MIRAGE_TOOL_METRICS?: unknown } } }).process
+    const value = proc?.env?.MIRAGE_TOOL_METRICS
+    if (typeof value === 'string') flag = value.trim().toLowerCase()
+  } catch {
+    logger.debug?.('Could not read MIRAGE_TOOL_METRICS')
+  }
   if (
     (flag !== '1' && flag !== 'true') ||
     !['tool.call', 'code.execute'].includes(name) ||
