@@ -56,15 +56,19 @@ export function runWithLineAbort<T>(
   )
 }
 
-/** `line`, which `signal` stops, noted on the line that runs it until it ends. */
+/**
+ * `line`, which `signal` stops, noted on the line that runs it until it ends.
+ * On the fallback storage that is any line live as it starts, so each of them
+ * notes it: the newest may be one of a stage beside it, which ends first.
+ */
 export function runAsInner<T>(line: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  const inner = currentCaller().lineAbort?.inner
-  if (inner === undefined) return line
+  const frames = lineFrames()
+  if (frames.length === 0) return line
   const settled = (): void => {
-    inner.delete(entry)
+    for (const { inner } of frames) inner.delete(entry)
   }
   const entry = { signal, ended: line.then(settled, settled) }
-  inner.add(entry)
+  for (const { inner } of frames) inner.add(entry)
   return line
 }
 

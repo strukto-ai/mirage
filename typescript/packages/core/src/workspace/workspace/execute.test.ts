@@ -1066,13 +1066,41 @@ describe('a nested line under a postExecute policy', () => {
     expect([...shown, ...judge.said.slice(1)].join()).not.toContain('secret')
   })
 
-  it('waits to be judged when its outer line stops with it', async () => {
+  it.each([
+    ["eval 'echo hi; kill $$'", 'hi\n', ''],
+    ["echo a | xargs -I{} sh -c 'echo hi >&2; kill '$$'; sleep 9'", '', 'hi\n'],
+  ])('waits to be judged when its outer line stops with it: %s', async (line, out, err) => {
     const slowly = async (): Promise<null> => {
       await sleep(ABORT_JOIN_MS + 50)
       return null
     }
-    const [code, out] = await answered(judgedWs(new Judge(slowly)), "eval 'echo hi; kill $$'")
-    expect([code, out]).toEqual([143, 'hi\n'])
+    const ws = judgedWs(new Judge(slowly))
+    expect(await answered(ws, line)).toEqual([143, out, err])
+    expect(await answered(ws, 'echo next')).toEqual([0, 'next\n', ''])
+  })
+
+  // A stopped pipeline is over before the lines its stages run have ended. What
+  // those wrote is the stopped line's still, and never the next one's.
+  it.each([
+    ['allowed', null, 'secret\n'],
+    ['refused', holds, 'echo: Permission denied\n'],
+  ])('says what it wrote with the line stopped with it: %s', async (_, answer, said) => {
+    const inner = `'echo secret >&2; ${ON_AND_ON}'`
+    const lines = [
+      `echo a | sh -c ${inner}`,
+      `echo a | xargs -I{} sh -c ${inner}`,
+      `echo a | while read l; do bash -c ${inner}; done`,
+      `eval "echo a | sh -c ${inner}"`,
+      `: | tee >(sh -c ${inner})`,
+    ]
+    const shown = await Promise.all(
+      lines.map(async (line) => {
+        const ws = judgedWs(new Judge(answer), line)
+        return [await answered(ws, line), await answered(ws, 'echo next')]
+      }),
+    )
+    const stopped = [124, '', `${said}line: timed out after 1s\n`]
+    expect(shown).toEqual(lines.map(() => [stopped, [0, 'next\n', '']]))
   })
 
   it.each(['eval yes', 'echo a | xargs yes', 'bash -c yes', "eval 'yes >&2'"])(
@@ -1132,22 +1160,26 @@ describe('a stopped line whose write never settles', () => {
   }
 
   // The stop bound of ten seconds is for the policies of a line inside it.
-  it.each(['echo a; echo x > /slow/f', "eval 'echo a; echo x > /slow/f'"])(
-    'is left behind once it had its grace: %s',
+  it.each([
+    ['echo a; echo x > /slow/f', 'a\n'],
+    ["eval 'echo a; echo x > /slow/f'", 'a\n'],
+    ["echo a | sh -c 'echo x > /slow/f'", ''],
+  ])('is left behind once it had its grace: %s', async (line, out) => {
+    const [got, took] = await run(line)
+    expect(got).toEqual([124, out])
+    expect(took).toBeLessThan(5000)
+  })
+
+  it.each(["eval 'echo a; echo x > /slow/f'", "echo a | sh -c 'echo x > /slow/f'"])(
+    'is left at once when its caller aborts it meanwhile: %s',
     async (line) => {
-      const [got, took] = await run(line)
-      expect(got).toEqual([124, 'a\n'])
+      const abort = new AbortController()
+      setTimeout(() => {
+        abort.abort()
+      }, 400)
+      const [got, took] = await run(line, abort.signal)
+      expect(got).toBe('AbortError')
       expect(took).toBeLessThan(5000)
     },
   )
-
-  it('is left at once when its caller aborts it meanwhile', async () => {
-    const abort = new AbortController()
-    setTimeout(() => {
-      abort.abort()
-    }, 400)
-    const [got, took] = await run("eval 'echo a; echo x > /slow/f'", abort.signal)
-    expect(got).toBe('AbortError')
-    expect(took).toBeLessThan(5000)
-  })
 })

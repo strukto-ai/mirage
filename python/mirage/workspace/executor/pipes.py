@@ -522,7 +522,7 @@ async def handle_pipe(
         processes is not None,
     )
     tasks: list[asyncio.Task[int]] = []
-    failed = False
+    failed = stopped = False
     # What a stage writes without waiting, a process has written by the time
     # its reader can leave.
     let_run_first()
@@ -562,15 +562,22 @@ async def handle_pipe(
             ),
         )
         last_stdout = output_task.result()
-    except BaseException:
+    except BaseException as error:
         failed = True
+        stopped = isinstance(error, asyncio.CancelledError)
         raise
     finally:
         for pipe in pipes:
             pipe.close_reader()
         for task, stage in zip(tasks, stages):
-            # A stage running its EXIT action for the signal ends on its own.
-            if not task.done() and (stage is None or not stage.exiting):
+            # The stop of a pipeline cancels its stages, and a second cancel
+            # would leave behind what one is waiting for. A stage running its
+            # EXIT action for the signal ends on its own.
+            if not (
+                task.done()
+                or (stopped and task.cancelling())
+                or (stage is not None and stage.exiting)
+            ):
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         if failed:

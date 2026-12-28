@@ -63,6 +63,7 @@ import {
   isProgramInvocation,
   setCurrentEvaluation,
   type InnerLine,
+  type LineAbortFrame,
   syntaxHead,
   voiceName,
 } from '../../context/session_context.ts'
@@ -1633,25 +1634,30 @@ function joinGrace(killed: AbortSignal | undefined, judged: boolean): number {
 }
 
 /**
+ * Wait until the lines stopped with the one of `frame` have ended, each once
+ * its own policies have judged it: the stop bound at the longest, and not at
+ * all when nobody waits for that line any more. `done` ends the wait.
+ */
+async function innerEnded(frame: LineAbortFrame, done?: AbortSignal): Promise<void> {
+  const inner = [...frame.inner].filter((one) => hasAborted(one.signal))
+  if (inner.length === 0) return
+  const ended = Promise.all(inner.map((one) => one.ended))
+  await settledWithin(abortable(ended, mergeSignals(frame.caller, done)), STOP_WAIT_SECONDS)
+}
+
+/**
  * How long the tree of a stopped line gets: `joinGrace`, or for one its
- * policies judge, the stop bound for the lines stopped with it, whose own
- * policies are asked first, then an aborted line's grace, unless nobody waits
- * for it any more. `done` ends the wait.
+ * policies judge, whose `frame` this is, until the lines stopped with it have
+ * ended, then an aborted line's grace. `done` ends the wait.
  */
 function treeGrace(
   killed: AbortSignal | undefined,
-  judged: boolean,
+  frame: LineAbortFrame | null,
   done: AbortSignal,
 ): number | Promise<void> {
-  const frame = currentCaller().lineAbort
   const grace = joinGrace(killed, false)
-  if (!judged || frame === null || grace > ABORT_JOIN_MS) return grace
-  const inner = [...frame.inner].filter((one) => hasAborted(one.signal)).map((one) => one.ended)
-  if (inner.length === 0) return grace
-  const bound = Promise.race([Promise.all(inner), sleep(STOP_WAIT_SECONDS * 1000, done)])
-  return abortable(bound, frame.caller)
-    .catch(() => undefined)
-    .then(() => sleep(ABORT_JOIN_MS, done))
+  if (frame === null || grace > ABORT_JOIN_MS) return grace
+  return innerEnded(frame, done).then(() => sleep(ABORT_JOIN_MS, done))
 }
 
 /**
@@ -1671,6 +1677,7 @@ async function runLimited<T>(
   deadline: LineDeadline | null,
   judged = false,
 ): Promise<T> {
+  const frame = judged ? currentCaller().lineAbort : null
   // atDeadline, as `timeout` arms its own: a deadline past one timer's
   // reach is waited out in turns. What the passes before the run spent
   // is gone from it, and a budget they spent whole stops the run before
@@ -1701,15 +1708,24 @@ async function runLimited<T>(
         session.sessionId,
       )
     const running = Promise.resolve(timed ? runWithDeadline(left, expire, limited) : limited())
+    // A pipeline that fails is over before the lines its stages run have ended,
+    // which would say what they wrote once this one has been judged.
+    const whole =
+      frame === null
+        ? running
+        : running.catch(async (error: unknown) => {
+            await innerEnded(frame)
+            throw error
+          })
     // The one cancellation seam, the twin of Python's run_cancellable: a
     // responsive tree unwinds at its checkpoints and reports its own error; a
     // leaf blocked past the grace is left behind and the caller is released
     // here. Leaf checks below this point exist to stop side effects and free
     // producers, not to release the caller.
     const result = await runCancellable(
-      running,
+      whole,
       mergeSignals(killed, deadline?.expiry.signal),
-      (done) => treeGrace(killed, judged, done),
+      (done) => treeGrace(killed, frame, done),
     )
     if (hasAborted(killed)) throw makeAbortError(killed)
     return result
