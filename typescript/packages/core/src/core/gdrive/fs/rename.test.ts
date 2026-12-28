@@ -266,9 +266,14 @@ describe('a name two items share', () => {
     expect(item.parents).toEqual([folder])
   })
 
-  // Twin of test_a_move_undone_gives_the_slash_back.
-  it.each([false, true])('gives the slash back when undone, beside a twin: %s', async (twin) => {
-    const src = await account.upload('a/b.txt', 'new')
+  // Twin of test_a_move_undone_gives_the_drive_name_back.
+  it.each([
+    ['a/b.txt', false],
+    ['a/b.txt', true],
+    ['a∕b.txt', false],
+    ['a∕b.txt', true],
+  ])('gives the Drive name %s back when undone, beside a twin: %s', async (name, twin) => {
+    const src = await account.upload(name, 'new')
     if (twin) {
       const newer = await account.upload('a/b.txt', 'newer')
       await account.patch(src, { modifiedTime: EARLY })
@@ -278,7 +283,7 @@ describe('a name two items share', () => {
     await account.refuse('DELETE', FILE, 403, DENIED, { reason: REASON })
     const path = twin ? `/a∕b__${src}.txt` : '/a∕b.txt'
     await expect(renamed(path, '/dst.txt')).rejects.toMatchObject({ code: 'EACCES' })
-    expect((await account.item(src)).name).toBe('a/b.txt')
+    expect((await account.item(src)).name).toBe(name)
   })
 
   // Twin of test_a_move_onto_a_stand_in_keeps_the_path_from_a_slash: the

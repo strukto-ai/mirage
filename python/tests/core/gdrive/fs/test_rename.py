@@ -409,8 +409,11 @@ async def test_a_move_keeps_the_slash_in_a_drive_name(google_account):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("twin", [False, True])
-async def test_a_move_undone_gives_the_slash_back(google_account, twin):
-    src_id = await google_account.upload("a/b.txt", b"new")
+@pytest.mark.parametrize("name", ["a/b.txt", "a∕b.txt"])
+async def test_a_move_undone_gives_the_drive_name_back(
+    google_account, name, twin
+):
+    src_id = await google_account.upload(name, b"new")
     path = "/a∕b.txt"
     if twin:
         newer = await google_account.upload("a/b.txt", b"newer")
@@ -427,7 +430,7 @@ async def test_a_move_undone_gives_the_slash_back(google_account, twin):
             spec(path),
             dst=spec("/dst.txt"),
         )
-    assert (await google_account.item(src_id))["name"] == "a/b.txt"
+    assert (await google_account.item(src_id))["name"] == name
 
 
 @pytest.mark.asyncio

@@ -253,6 +253,7 @@ export class GDriveDeltaHook implements DeltaHook {
         if (placed !== null) seen[itemId] = virtualOf(root, placed)
       }
     }
+    const before = new Places(drive, top, scoped, { ...places.folders })
     for (const [itemId, item, gone] of entries) {
       if (item !== null && isFolder(item)) {
         places.folders[itemId] = [vfsName(item), item.parents?.[0] ?? '']
@@ -268,7 +269,7 @@ export class GDriveDeltaHook implements DeltaHook {
       const listed = shares.listed.get(itemId)
       if (folder !== undefined && listed !== undefined) folder[0] = listed
     }
-    await shares.follow(places, root, seen, moves)
+    await shares.follow(before, places, root, seen, moves)
     for (const [itemId, item, gone] of entries) {
       let where: string | null = null
       if (item !== null) {
@@ -410,11 +411,14 @@ class Shares {
    * Carry what the read did not name to the names it lists under now: a kept
    * folder's name, and a placed item's path, a folder's new path among `moves`
    * so what it holds follows. Each path it writes is where the item is now, so
-   * it joins `placed`, which the read's folder moves leave as it is. Every kept
-   * folder's name is settled before any path is read, so a path below a folder
-   * the read renamed is the folder's new one, and so is a crowded folder's.
+   * it joins `placed`, which the read's folder moves leave as it is. A kept
+   * folder no read has named is placed first where the last read left it, since
+   * paths below it are kept. Every kept folder's name is settled before any
+   * path is read, so a path below a folder the read renamed is the folder's new
+   * one, and so is a crowded folder's.
    */
   async follow(
+    before: Places,
     places: Places,
     root: PathSpec,
     seen: Record<string, string>,
@@ -422,7 +426,12 @@ class Shares {
   ): Promise<void> {
     for (const [folder, sibling] of this.siblings) {
       const name = this.listed.get(sibling.id) ?? vfsName(sibling)
-      if (Object.hasOwn(places.folders, sibling.id)) places.folders[sibling.id] = [name, folder]
+      if (!Object.hasOwn(places.folders, sibling.id)) continue
+      if (!Object.hasOwn(seen, sibling.id) && Object.hasOwn(before.folders, sibling.id)) {
+        const placed = await before.folder(sibling.id)
+        if (placed !== null) seen[sibling.id] = virtualOf(root, placed)
+      }
+      places.folders[sibling.id] = [name, folder]
     }
     for (const folder of this.crowdedFolders) {
       const path = await places.under([folder])

@@ -58,30 +58,34 @@ export async function deleteReplaced(drive: DriveApi, row: FileStat): Promise<vo
     parents !== undefined && (now.size !== then.size || [...then].some((id) => !now.has(id)))
   const shared = row.extra.shared_name
   const held = typeof shared === 'string' ? shared : row.name
-  if (there.name !== held || moved) return
+  const respelled = there.extra.drive_name !== row.extra.drive_name
+  if (there.name !== held || respelled || moved) return
   await drive.deleteFile(fileId)
 }
 
 /**
  * The copy a copy onto `name` landed in `folderId`: an item of that name there,
- * other than the one it replaces, with the source's md5. Null when there is
- * none, or no md5 (a Google file) to tell it by. Mirrors Python's `_copied_as`.
+ * other than the source and the one it replaces, with the source's md5. Null
+ * when there is none, or no md5 (a Google file) to tell it by. Mirrors Python's
+ * `_copied_as`.
  */
 async function copiedAs(
   drive: DriveApi,
-  md5: unknown,
+  src: FileStat,
   name: string,
   folderId: string,
   replaced: FileStat,
 ): Promise<DriveFile | null> {
+  const md5 = src.extra.md5_checksum
   if (typeof md5 !== 'string' || md5 === '') return null
   const driveId = replaced.extra.drive_id
+  const known = [src.extra.file_id, replaced.extra.file_id]
   const listed = await drive.listFiles({
     folderId,
     driveId: typeof driveId === 'string' ? driveId : null,
   })
   const found = listed.find(
-    (item) => item.name === name && item.id !== replaced.extra.file_id && item.md5Checksum === md5,
+    (item) => item.name === name && !known.includes(item.id) && item.md5Checksum === md5,
   )
   return found ?? null
 }
@@ -161,7 +165,7 @@ export const copy = eaccesOnDenied(async function (
     },
     () => gone(drive, dstEntry.extra.file_id as string),
     undefined,
-    () => copiedAs(drive, entry.extra.md5_checksum, target, dstParentId, dstEntry),
+    () => copiedAs(drive, entry, target, dstParentId, dstEntry),
   )
   const copied: unknown = item
   return typeof copied === 'object' && copied !== null ? statFromItem(item) : null

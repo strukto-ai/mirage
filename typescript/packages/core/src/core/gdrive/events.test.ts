@@ -347,4 +347,23 @@ describe('GDriveDeltaHook', () => {
       ['unknown', '/drive'],
     ])
   })
+
+  // Twin of test_a_folder_no_read_named_carries_its_children_to_its_name:
+  // only the child was ever listed, so its folder is known by its lookup.
+  it('carries the children of a folder no read named to its name', async () => {
+    const old = await account.folder('Q3∕Q4')
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const newer = await account.folder('Q3/Q4')
+    const inside = await account.upload('f.txt', 'f', old)
+    const hook = buildDeltaHook(account.driveClient())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(inside, { modifiedTime: EDITED })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    await account.patch(newer, { trashed: true })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    await account.patch(inside, { trashed: true })
+    const third = await hook.pull(ROOT, second.checkpoint)
+    expect(kinds(first)).toEqual([['update', `/drive/Q3∕Q4__${old}/f.txt`]])
+    expect(kinds(third)).toEqual([['delete', '/drive/Q3∕Q4/f.txt']])
+  })
 })

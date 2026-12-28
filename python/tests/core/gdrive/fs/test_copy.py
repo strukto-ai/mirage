@@ -16,6 +16,7 @@ import pytest
 
 from mirage.core.gdrive.fs.copy import copy
 from mirage.core.gdrive.fs.readdir import readdir
+from mirage.core.google.client import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.handed import call, entry_at
 
@@ -301,3 +302,41 @@ async def test_copy_whose_landing_went_through_is_finished(google_account):
     assert sorted(item["name"] for item in items) == ["dst.txt", "src.txt"]
     (made,) = (item for item in items if item["name"] == "dst.txt")
     assert await google_account.content(made["id"]) == b"new"
+
+
+@pytest.mark.asyncio
+async def test_copy_leaves_a_destination_respelled_meanwhile(google_account):
+    # Both spellings list as one path, yet the file was renamed.
+    await google_account.upload("src.txt", b"new")
+    dst_id = await google_account.upload("a∕b.txt", b"old")
+    await google_account.run.before_next(
+        [("POST", COPY)], lambda: google_account.patch(dst_id, name="a/b.txt")
+    )
+    await call(
+        copy,
+        readdir,
+        google_account.drive_client(),
+        spec("/src.txt"),
+        dst=spec("/a∕b.txt"),
+    )
+    assert await google_account.content(dst_id) == b"old"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_copy_is_not_found_in_its_own_source(google_account):
+    # The older of two files that list as one path is copied onto the newer,
+    # and no copy lands: the source holds the name and md5 looked for.
+    src_id = await google_account.upload("a/b.txt", b"source")
+    await google_account.patch(src_id, modifiedTime="2020-01-01T00:00:00.000Z")
+    dst_id = await google_account.upload("a∕b.txt", b"old")
+    await google_account.refuse("POST", COPY, 502, "Bad Gateway", "relay")
+    with pytest.raises(GoogleApiError):
+        await call(
+            copy,
+            readdir,
+            google_account.drive_client(),
+            spec(f"/a∕b__{src_id}.txt"),
+            dst=spec("/a∕b.txt"),
+        )
+    assert await google_account.content(src_id) == b"source"
+    assert await google_account.content(dst_id) == b"old"

@@ -203,8 +203,9 @@ export function uniqueSharedDriveName(driveName: string, existingNames: Set<stri
  * Pure, so an upload's reply parses the same as a stat. A missing `mimeType`
  * reads as a plain file: natives are refused before any upload, so a reply
  * without one names bytes. `extra` carries what the functions handed the stat
- * act on: the file id, its shared drive, its MIME type, and the md5 and head
- * revision a read checks. Mirrors Python's `stat_from_item`.
+ * act on: the file id, its shared drive, its MIME type, the Drive name when it
+ * holds a `∕` its path cannot tell from a `/`, and the md5 and head revision a
+ * read checks. Mirrors Python's `stat_from_item`.
  *
  * @param item a Drive file resource with `ITEM_FIELDS`
  */
@@ -215,6 +216,7 @@ export function statFromItem(item: DriveFile): FileStat {
   const extra: Record<string, unknown> = { file_id: item.id, mime_type: mime }
   if (item.driveId !== undefined && item.driveId !== '') extra.drive_id = item.driveId
   if (item.parents !== undefined && item.parents.length > 0) extra.parents = [...item.parents]
+  if (item.name.includes(SLASH)) extra.drive_name = item.name
   if (mime === FOLDER_MIME) {
     return new FileStat({ name, type: FileType.DIRECTORY, modified, extra })
   }

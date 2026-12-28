@@ -370,3 +370,26 @@ async def test_a_change_to_an_older_file_of_a_slash_name_is_at_its_id(
         (FileChangeKind.UPDATE, f"/drive/a∕b__{old}.txt"),
         (FileChangeKind.UNKNOWN, "/drive"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_no_read_named_carries_its_children_to_its_name(
+    google_account,
+):
+    # Only the child was ever listed, so its folder is known by its lookup.
+    old = await google_account.folder("Q3∕Q4")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    new = await google_account.folder("Q3/Q4")
+    inside = await google_account.upload("f.txt", b"f", old)
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(inside, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(new, trashed=True)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(inside, trashed=True)
+    third = await hook.pull(ROOT, second.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, f"/drive/Q3∕Q4__{old}/f.txt")
+    ]
+    assert _kinds(third) == [(FileChangeKind.DELETE, "/drive/Q3∕Q4/f.txt")]

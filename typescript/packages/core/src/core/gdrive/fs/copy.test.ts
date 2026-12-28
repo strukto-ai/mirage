@@ -222,4 +222,25 @@ describe('gdrive copy', () => {
     const made = items.find((item) => item.name === 'dst.txt')
     expect(await account.content(made?.id ?? '')).toBe('new')
   })
+
+  it('leaves a destination respelled while the copy landed', async () => {
+    // Both spellings list as one path, yet the file was renamed.
+    await account.upload('src.txt', 'new')
+    const dst = await account.upload('a∕b.txt', 'old')
+    await account.run.beforeNext([['POST', COPY]], () => account.patch(dst, { name: 'a/b.txt' }))
+    await copied('/src.txt', '/a∕b.txt')
+    expect(await account.content(dst)).toBe('old')
+  })
+
+  it('does not find a failed copy in its own source', async () => {
+    // The older of two files that list as one path is copied onto the newer,
+    // and no copy lands: the source holds the name and md5 looked for.
+    const src = await account.upload('a/b.txt', 'source')
+    await account.patch(src, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const dst = await account.upload('a∕b.txt', 'old')
+    await account.refuse('POST', COPY, 502, 'Bad Gateway', { reason: 'relay' })
+    await expect(copied(`/a∕b__${src}.txt`, '/a∕b.txt')).rejects.toMatchObject({ status: 502 })
+    expect(await account.content(src)).toBe('source')
+    expect(await account.content(dst)).toBe('old')
+  })
 })

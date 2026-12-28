@@ -245,7 +245,8 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
     ``mimeType`` reads as a plain file: natives are refused before any
     upload, so a reply without one names bytes. ``extra`` carries what
     the functions handed the stat act on: the file id, its shared drive,
-    its MIME type, the folders it was filed in, and the md5 and head
+    its MIME type, the folders it was filed in, the Drive name when it
+    holds a ``∕`` its path cannot tell from a ``/``, and the md5 and head
     revision a read checks.
 
     Args:
@@ -259,6 +260,8 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
         extra["drive_id"] = item["driveId"]
     if item.get("parents"):
         extra["parents"] = list(item["parents"])
+    if SLASH in item.get("name", ""):
+        extra["drive_name"] = item["name"]
     if mime == FOLDER_MIME:
         return FileStat(
             name=name, type=FileType.DIRECTORY, modified=modified, extra=extra

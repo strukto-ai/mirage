@@ -310,6 +310,7 @@ class GDriveDeltaHook:
                 placed = await places.folder(item_id)
                 if placed is not None:
                     seen[item_id] = virtual_of(root, placed)
+        before = _Places(drive, top, scoped, dict(places.folders))
         for item_id, item, gone in entries:
             if item is not None and _is_folder(item):
                 parents = item.get("parents") or [""]
@@ -321,7 +322,7 @@ class GDriveDeltaHook:
         for item_id, item, _ in entries:
             if item_id in places.folders and item_id in shares.listed:
                 places.folders[item_id][0] = shares.listed[item_id]
-        await shares.follow(places, root, seen, moves)
+        await shares.follow(before, places, root, seen, moves)
         for item_id, item, gone in entries:
             where = None
             if item is not None:
@@ -469,6 +470,7 @@ class _Shares:
 
     async def follow(
         self,
+        before: _Places,
         places: _Places,
         root: PathSpec,
         seen: dict[str, str],
@@ -478,12 +480,14 @@ class _Shares:
         now: a kept folder's name, and a placed item's path, a folder's
         new path among ``moves`` so what it holds follows. Each path it
         writes is where the item is now, so it joins ``placed``, which
-        the read's folder moves leave as it is. Every kept folder's name
-        is settled before any path is read, so a path below a folder the
-        read renamed is the folder's new one, and so is a crowded
-        folder's.
+        the read's folder moves leave as it is. A kept folder no read has
+        named is placed first where the last read left it, since paths
+        below it are kept. Every kept folder's name is settled before any
+        path is read, so a path below a folder the read renamed is the
+        folder's new one, and so is a crowded folder's.
 
         Args:
+            before (_Places): Where folders sat when the last read ended.
             places (_Places): Where folders sit.
             root (PathSpec): Event root.
             seen (dict[str, str]): Each placed item's path, by id.
@@ -492,6 +496,13 @@ class _Shares:
         """
         for folder, sibling in self._siblings:
             if sibling["id"] in places.folders:
+                if (
+                    sibling["id"] not in seen
+                    and sibling["id"] in before.folders
+                ):
+                    placed = await before.folder(sibling["id"])
+                    if placed is not None:
+                        seen[sibling["id"]] = virtual_of(root, placed)
                 places.folders[sibling["id"]] = [
                     self.listed[sibling["id"]],
                     folder,
