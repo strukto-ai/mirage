@@ -133,7 +133,7 @@ const logger = getLogger('mirage.workspace.snapshot.state')
 
 // What a saved tool is rebuilt from, each with whether a snapshot saves it
 // as text or as an object; an entry with none names a CLI.
-const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'object'])[] = [
+export const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'object'])[] = [
   [ToolKey.MCP, 'object'],
   [ToolKey.GRAPHQL, 'string'],
   [ToolKey.OPENAPI, 'object'],

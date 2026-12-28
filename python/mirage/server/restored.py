@@ -12,11 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from mirage.cache.file.config import CacheType
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
+from mirage.commands.cli.types import CLI
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
@@ -52,11 +54,14 @@ from mirage.workspace.snapshot.keys import (
     VFSStateKey,
 )
 from mirage.workspace.snapshot.state import (
+    TOOL_SOURCES,
     check_format_version,
     check_saved_entries,
     saved_tool_config,
     saved_vfs,
 )
+
+logger = logging.getLogger(__name__)
 
 # The settings a snapshot records, at the values a config that leaves them
 # out gets: the config shown names the others only.
@@ -157,13 +162,14 @@ def restored_config(
     profiles = state[StateKey.PROFILES]
     default = state[StateKey.PROFILE] or DEFAULT_PROFILE in profiles
     own = {}
+    grammars = _grammars_of(state[StateKey.TOOLS], known_cli_names())
     given: dict[str | None, dict[str, Any]] = {}
     for record in state[StateKey.SESSIONS]:
         profile = record.get("profile")
         if not isinstance(profile, str) or profile not in profiles:
             profile = None
         if profile not in given:
-            given[profile] = _rules_under(profile, state)
+            given[profile] = _rules_under(profile, state, grammars)
         held = _own_profile(record, profiles.get(profile), given[profile], env)
         # No session is created outside every profile where one is the
         # default.
@@ -317,23 +323,58 @@ def _tool_of(
     return {"source": source, **{k: v for k, v in block.items() if v}}
 
 
-def _rules_under(name: str | None, state: dict[str, Any]) -> dict[str, Any]:
+def _named_cli(entry: dict[str, Any], known: Collection[str]) -> CLI | None:
+    """The CLI a saved tool names, None for one with a source of its own,
+    whatever its name, and for a CLI this server lacks.
+
+    Args:
+        entry (dict[str, Any]): the ``tools`` entry.
+        known (Collection[str]): the names CLIs go by here.
+    """
+    name = entry[ToolKey.SPEC]
+    if name not in known or any(key in entry for key in TOOL_SOURCES):
+        return None
+    try:
+        return cli_spec_for(name)
+    except ImportError as e:
+        logger.debug("cli %s is not installed: %s", name, e)
+        return None
+
+
+def _grammars_of(
+    tools: list[dict[str, Any]], known: Collection[str]
+) -> dict[str, Grammar]:
+    """The grammars a profile's command rules are read with: the built-in
+    commands' and those of the CLIs the saved tools name. A rule on any
+    other command stays as written.
+
+    Args:
+        tools (list[dict[str, Any]]): the ``tools`` entries.
+        known (Collection[str]): the names CLIs go by here.
+    """
+    grammars = dict(BUILTIN_GRAMMARS)
+    for entry in tools:
+        cli = _named_cli(entry, known)
+        if cli is not None:
+            head = entry.get(ToolKey.ALIAS, entry[ToolKey.NAME])
+            grammars[head] = Grammar(cli.spec, tree=True)
+    return grammars
+
+
+def _rules_under(
+    name: str | None, state: dict[str, Any], grammars: Mapping[str, Grammar]
+) -> dict[str, Any]:
     """What a session created under a saved profile records of its rules.
 
     Args:
         name (str | None): the profile, None for no profile.
         state (dict[str, Any]): the snapshot state.
+        grammars (Mapping[str, Grammar]): what its command rules are read
+            with (``_grammars_of``).
     """
     profile = None
     if name is not None:
         profile = profile_from_dict(state[StateKey.PROFILES][name])
-    grammars = dict(BUILTIN_GRAMMARS)
-    known = known_cli_names()
-    for entry in state[StateKey.TOOLS]:
-        if entry[ToolKey.SPEC] in known:
-            head = entry.get(ToolKey.ALIAS, entry[ToolKey.NAME])
-            spec = cli_spec_for(entry[ToolKey.SPEC]).spec
-            grammars[head] = Grammar(spec, tree=True)
     processes = state[StateKey.PROCESSES]
     if processes is not None:
         processes = ProcessPermissions.model_validate(processes)

@@ -13,10 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
+import type { CLI } from '@struktoai/mirage-core/commands/cli/types'
+import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
+import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
+import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { statedProcesses } from '@struktoai/mirage-core/execution/process/config'
 import { IOConfig } from '@struktoai/mirage-core/io/config'
 import { MAX_BODY_BYTES, MAX_MEMORY } from '@struktoai/mirage-core/io/memory'
 import { profileFromDict } from '@struktoai/mirage-core/policy/profile'
+import type { Grammar } from '@struktoai/mirage-core/policy/types'
 import { CODE_MODE, IN_PROCESS } from '@struktoai/mirage-core/runtime/constants'
 import {
   type Ceilings,
@@ -43,6 +48,7 @@ import { SessionState } from '@struktoai/mirage-core/workspace/session/session'
 import { BUILTIN_GRAMMARS } from '@struktoai/mirage-core/workspace/session/validate'
 import { StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
 import {
+  TOOL_SOURCES,
   checkFormatVersion,
   checkSavedEntries,
   savedToolConfig,
@@ -53,7 +59,10 @@ import type {
   MountSnapshot,
   WorkspaceStateDict,
 } from '@struktoai/mirage-core/workspace/snapshot/types'
+import * as z from '@struktoai/mirage-core/zod'
 import { type OverrideShape, overrideTools } from './clone.ts'
+import { writtenConfig } from './resources/fields.ts'
+import type { ServerHost } from './routes.ts'
 
 // The settings a snapshot records, at the values a config that leaves them
 // out gets: the config shown names the others only.
@@ -101,7 +110,7 @@ function stated(block: JsonObject): JsonObject {
   )
 }
 
-/** A saved config under the keys a config file spells, where a snapshot here holds its options' own. */
+/** A config no schema reads under the keys a config file writes, where a snapshot here holds its options' own. */
 function snakeKeys(config: JsonObject): JsonObject {
   return Object.fromEntries(
     Object.entries(config).map(([key, value]) => [
@@ -119,14 +128,16 @@ function snakeKeys(config: JsonObject): JsonObject {
  * A snapshot is the caller's own file, so what it holds is judged as a
  * config they wrote. Anything a restore builds from the state has to show
  * here. The server's `ceilings` hold the defaults too. Throws when the
- * state holds what no workspace saves, or the override is malformed.
- * Mirrors Python's `restored_config`.
+ * state holds what no workspace saves, or the override is malformed. The
+ * `host` knows the names its backends write their settings under. Mirrors
+ * Python's `restored_config`.
  */
-export function restoredConfig(
+export async function restoredConfig(
   state: WorkspaceStateDict,
   override: OverrideShape | undefined,
   ceilings: Ceilings,
-): Record<string, JsonValue> {
+  host: Pick<ServerHost, 'vfsSchemas'>,
+): Promise<Record<string, JsonValue>> {
   checkFormatVersion(state)
   checkSavedEntries(state)
   const written = { ...override } as JsonObject
@@ -153,11 +164,13 @@ export function restoredConfig(
   if (limit > 0) {
     view.cache = { type: 'ram', limit, ...(drain == null ? {} : { max_drain_bytes: drain }) }
   }
-  view.mounts = mountsOf(state, view.mounts)
+  view.mounts = await mountsOf(state, view.mounts, host)
   const configs = overrideTools(override)
+  const known = new Set(knownCliNames())
   const tools = state.tools.map((entry) => {
     const kept = savedToolConfig(entry) ?? {}
-    const own = entry.script === undefined ? snakeKeys(kept) : kept
+    const schema = toolSchema(entry, known)
+    const own = schema === null ? kept : writtenConfig(schema, kept)
     const config = Object.hasOwn(configs, entry.name) ? configs[entry.name] : own
     return [entry.name, toolOf(entry, config as JsonObject)] as const
   })
@@ -167,6 +180,7 @@ export function restoredConfig(
   const profiles = state.profiles
   const inherits = state.profile !== null || Object.hasOwn(profiles, DEFAULT_PROFILE)
   const own: JsonObject = {}
+  const grammars = grammarsOf(state.tools, known)
   const given = new Map<string | null, GivenRules>()
   for (const session of state.sessions) {
     const record = session as unknown as JsonObject
@@ -174,7 +188,7 @@ export function restoredConfig(
     const profile = typeof named === 'string' && Object.hasOwn(profiles, named) ? named : null
     let rules = given.get(profile)
     if (rules === undefined) {
-      rules = rulesUnder(profile, state)
+      rules = rulesUnder(profile, state, grammars)
       given.set(profile, rules)
     }
     const stated = profile === null ? undefined : profiles[profile]
@@ -193,7 +207,11 @@ export function restoredConfig(
 }
 
 /** The mounts a load builds, by prefix. */
-function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
+async function mountsOf(
+  state: WorkspaceStateDict,
+  blocks: unknown = {},
+  host: Pick<ServerHost, 'vfsSchemas'>,
+): Promise<JsonObject> {
   if (!isPlainObject(blocks)) throw new Error('override mounts must be a mapping')
   const placed = new Map<string, JsonObject>()
   for (const [prefix, block] of Object.entries(blocks)) {
@@ -204,13 +222,27 @@ function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
   const view: JsonObject = {}
   for (const saved of state.mounts) {
     const prefix = normDir(saved.prefix)
-    view[prefix.slice(0, -1) || '/'] = mountOf(saved, placed.get(prefix), state)
+    view[prefix.slice(0, -1) || '/'] = await mountOf(saved, placed.get(prefix), state, host)
     placed.delete(prefix)
   }
   // A block at a prefix the snapshot lacks mounts nothing, but its VFS is
   // built all the same.
   for (const [prefix, block] of placed) view[prefix.slice(0, -1) || '/'] = block
   return view
+}
+
+/**
+ * A saved backend's config as a config file writes it. One this host does
+ * not ship, a plugin's or a class's, takes its config as written.
+ */
+async function writtenBackend(
+  name: string,
+  config: JsonObject,
+  { vfsSchemas }: Pick<ServerHost, 'vfsSchemas'>,
+): Promise<JsonObject> {
+  const schema = Object.hasOwn(vfsSchemas, name) ? await vfsSchemas[name]?.() : undefined
+  if (schema !== undefined) return writtenConfig(schema, config)
+  return (Object.values(VFSName) as string[]).includes(name) ? snakeKeys(config) : { ...config }
 }
 
 /**
@@ -221,17 +253,18 @@ function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
  * the command limits where it states any. The rest comes back as saved,
  * whatever the override says (`buildMountArgs`).
  */
-function mountOf(
+async function mountOf(
   saved: MountSnapshot,
   placed: JsonObject | undefined,
   state: WorkspaceStateDict,
-): JsonObject {
+  host: Pick<ServerHost, 'vfsSchemas'>,
+): Promise<JsonObject> {
   let backend = placed
   let read: JsonObject = {}
   if (backend === undefined) {
     const name = savedVfs(saved)
     const held = (saved.vfs_state as { config?: unknown }).config
-    const config = snakeKeys(isPlainObject(held) ? held : {})
+    const config = await writtenBackend(name, isPlainObject(held) ? held : {}, host)
     // A disk comes back in RAM, never at the saved root.
     if (name === VFSName.DISK) delete config.root
     backend = { vfs: name, config }
@@ -313,16 +346,49 @@ function givenRules({ mount_modes: modes, ...rest }: JsonObject): GivenRules {
   return { modes: (modes ?? {}) as Record<string, MountMode>, rest: sortedJson(rest) }
 }
 
-/** What a session created under a saved profile, or null for none, records of its rules. */
-function rulesUnder(name: string | null, state: WorkspaceStateDict): GivenRules {
-  const profile = name === null ? null : profileFromDict(state.profiles[name] ?? {})
+/**
+ * The CLI a saved tool names, or null for one with a source of its own,
+ * whatever its name, and for a CLI this server lacks.
+ */
+function namedCli(entry: CLISnapshot, known: ReadonlySet<string>): CLI | null {
+  const sourced = TOOL_SOURCES.some(([key]) => entry[key] !== undefined)
+  return sourced || !known.has(entry.spec) ? null : cliSpecFor(entry.spec)
+}
+
+/** The schema a saved tool's config is read with, or null for a config of its own keys. */
+function toolSchema(entry: CLISnapshot, known: ReadonlySet<string>): z.ZodObject | null {
+  if (entry.mcp !== undefined) return MCPConfig
+  if (entry.openapi !== undefined) return OpenAPIConfig
+  if (entry.graphql !== undefined) return GraphQLConfig
+  const model = namedCli(entry, known)?.configModel
+  return model instanceof z.ZodObject ? model : null
+}
+
+/**
+ * The grammars a profile's command rules are read with: the built-in
+ * commands' and those of the CLIs the saved tools name. A rule on any other
+ * command stays as written.
+ */
+function grammarsOf(
+  tools: readonly CLISnapshot[],
+  known: ReadonlySet<string>,
+): Map<string, Grammar> {
   const grammars = new Map(BUILTIN_GRAMMARS)
-  const known = new Set(knownCliNames())
-  for (const entry of state.tools) {
-    if (!known.has(entry.spec)) continue
-    const { spec } = cliSpecFor(entry.spec)
-    grammars.set(entry.alias ?? entry.name, { spec, tree: true, passthrough: false })
+  for (const entry of tools) {
+    const cli = namedCli(entry, known)
+    if (cli === null) continue
+    grammars.set(entry.alias ?? entry.name, { spec: cli.spec, tree: true, passthrough: false })
   }
+  return grammars
+}
+
+/** What a session created under a saved profile, or null for none, records of its rules. */
+function rulesUnder(
+  name: string | null,
+  state: WorkspaceStateDict,
+  grammars: ReadonlyMap<string, Grammar>,
+): GivenRules {
+  const profile = name === null ? null : profileFromDict(state.profiles[name] ?? {})
   const processes = state.processes === null ? null : statedProcesses(state.processes)
   const commands = commandRules(profile, null, grammars, true)
   const session = new SessionState({ sessionId: '' })

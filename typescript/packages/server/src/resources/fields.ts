@@ -36,7 +36,9 @@ import {
   knownRuntimes,
   runtimeClass,
 } from '@struktoai/mirage-core/runtime/table'
+import type { JsonObject } from '@struktoai/mirage-core/types'
 import { normalizedKey } from '@struktoai/mirage-core/utils/normalize'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import * as z from '@struktoai/mirage-core/zod'
 import { FIELD_NORMALIZERS } from '@struktoai/mirage-core/vfs/secrets'
@@ -87,6 +89,27 @@ function configName(camel: string, schema: Schema): string {
   const renamed = Object.entries(rename).find(([, to]) => to === camel)?.[0]
   const snake = renamed ?? camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
   return normalizedKey(snake, { rename }) === camel ? snake : camel
+}
+
+/**
+ * A saved config as a config file writes it: each key, and those of its
+ * blocks, under the name `typesOf` lists, whichever spelling was saved. A
+ * key the schema lacks stays.
+ */
+export function writtenConfig(schema: Schema, config: JsonObject): JsonObject {
+  const object = unwrap(schema).inner
+  if (!(object instanceof z.ZodObject)) return config
+  const shape = object.shape as Record<string, Schema>
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => {
+      const name = Object.hasOwn(shape, key)
+        ? key
+        : normalizedKey(key, FIELD_NORMALIZERS.get(object))
+      const field = Object.hasOwn(shape, name) ? shape[name] : undefined
+      if (field === undefined) return [key, value]
+      return [configName(name, object), isPlainObject(value) ? writtenConfig(field, value) : value]
+    }),
+  )
 }
 
 /** The field type a config writes for a schema, with its options, or null for one it cannot write. */

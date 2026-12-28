@@ -267,6 +267,15 @@ async def test_a_load_is_judged_as_the_create_that_made_what_it_holds(
                 "mode": "write",
                 "config": {"root": str(tmp_path)},
             },
+            "/s3": {
+                "vfs": "s3",
+                "mode": "read",
+                "config": {
+                    "bucket": "b",
+                    "endpoint_url": "http://127.0.0.1:1",
+                    "path_style": True,
+                },
+            },
         },
         "env": {"PLAIN": "x", "HELD": _POINTER},
         "profiles": {
@@ -297,6 +306,8 @@ async def test_a_load_is_judged_as_the_create_that_made_what_it_holds(
         disk = view["mounts"]["/disk"]
         assert (disk["vfs"], disk["mode"]) == ("disk", "write")
         assert str(tmp_path) not in json.dumps(view["mounts"])
+        s3 = view["mounts"]["/s3"]["config"]
+        assert s3.items() >= config["mounts"]["/s3"]["config"].items()
         assert view["env"] == config["env"]
         assert list(view["profiles"]) == ["p"]
         assert view["tools"] == config["tools"]
