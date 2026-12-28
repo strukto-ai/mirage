@@ -26,6 +26,8 @@ from mirage.commands.builtin.generic.diff import (
 )
 from mirage.commands.spec import SPECS
 from mirage.core.api.errors import ApiError
+from mirage.errors.types import CommandTimeoutError
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import OutputStream
 from mirage.io.types import IOResult, materialize
@@ -354,6 +356,37 @@ async def test_a_stat_asked_ahead_fails_when_its_entry_is_compared():
         "diff: no time of one\n",
         2,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [CommandTimeoutError("diff", 1), MemoryExhausted(), PipeClosed()],
+)
+async def test_a_stat_asked_ahead_ends_the_command_at_once(
+    failure: Exception,
+):
+    async def readdir(path: PathSpec) -> list[str]:
+        return ["one", "two"]
+
+    async def stat(path: PathSpec) -> FileStat:
+        if path.virtual == "/d/sub2/two":
+            raise failure
+        return await _stat(path)
+
+    async def stat_path(path: str | PathSpec) -> FileStat | None:
+        raise RuntimeError("no time of one")
+
+    with pytest.raises(type(failure)):
+        await diff(
+            [_operand("sub", "/d/sub"), _operand("sub2", "/d/sub2")],
+            stream=_unread,
+            readdir_fn=readdir,
+            stat_fn=stat,
+            flags=DiffFlags(DiffOptions(mode="unified"), recursive=True),
+            stat_path=stat_path,
+            reads=lambda files: None,
+        )
 
 
 @pytest.mark.asyncio

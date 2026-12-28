@@ -34,7 +34,7 @@ import type { Context } from '../../config.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { Files } from '../../../workspace/files.ts'
 import { UsageError } from '../../errors.ts'
-import { PipeClosed } from '../../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
@@ -4339,8 +4339,9 @@ it.each([
   }
 })
 
-// Mirrors test_diff.py.
-it('fails a stat asked ahead when its entry is compared', async () => {
+// Compares two folders of `one` and `two`, the second `two` failing its stat
+// as it is asked ahead and the first `one` its header's time.
+function askedAhead(failure: Error): ReturnType<typeof diffGeneric> {
   const flags = parseLineFlags(['-ru', 'sub', 'sub2'], specOf('diff'), 'diff', '/').flagKwargs
   const dispatch: DispatchFn = (op) =>
     op === 'stat'
@@ -4351,18 +4352,33 @@ it('fails a stat asked ahead when its entry is compared', async () => {
     stdin: null,
     vfs: new Files(dispatch, null, null, { logOps: false }),
   } as unknown as Context
-  const [, io] = await diffRun(
+  return diffRun(
     [operand('sub', '/d/sub'), operand('sub2', '/d/sub2')],
     ctx,
     (p) => {
       throw new Error(`read ${p.virtual}`)
     },
     () => Promise.resolve(['one', 'two']),
-    (p) => (p.virtual === '/d/sub2/two' ? Promise.reject(new Error('no stat of two')) : stat(p)),
+    (p) => (p.virtual === '/d/sub2/two' ? Promise.reject(failure) : stat(p)),
     null,
     () => undefined,
   )
+}
+
+// Mirrors test_diff.py.
+it('fails a stat asked ahead when its entry is compared', async () => {
+  const [, io] = await askedAhead(new Error('no stat of two'))
   expect([await io.stderrStr(), io.exitCode]).toEqual(['diff: no time of one\n', 2])
+})
+
+// Mirrors test_diff.py.
+it.each([
+  new CommandTimeoutError('diff', 1),
+  new MemoryExhausted(),
+  new PipeClosed(),
+  new DOMException('execute aborted', 'AbortError'),
+])('ends the command at once for a stat asked ahead, %s', async (failure) => {
+  await expect(askedAhead(failure)).rejects.toBe(failure)
 })
 
 // A switched-off -X in a keyword flag bag is no file at all. Mirrors

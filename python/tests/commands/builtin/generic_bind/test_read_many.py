@@ -1068,6 +1068,7 @@ async def test_cp_asks_for_a_source_in_the_destination_in_its_turn() -> None:
         ),
         ("cp -r --parents /s/x /d/s /d; cat /d/d/s/x", "hi\n"),
         ("mkdir /s/n; cp /s/x /s/n/f; cp -r /s/. /n/f /; cat /f", "hi\n"),
+        ("echo f > /f; cp -r /s /d/s/../../f /d; cat /d/f", "f\n"),
     ],
 )
 async def test_cp_finds_a_source_the_line_made_beside_its_targets(
@@ -1102,6 +1103,7 @@ class FoldersVFS(WholeVFS):
         return await super().stat(path)
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
+        await self._asked("list")
         self.listings.append(path.vfs_path)
         if not path.vfs_path:
             return [
@@ -1155,3 +1157,15 @@ async def test_diff_asks_once_for_an_entry_on_both_sides() -> None:
     assert (await _run(vfs, "diff -y /db/x /db/x"))[2] == 0
     named = [name for name in vfs.stats if "/" in name]
     assert sorted(named) == ["x/a", "x/b", "x/only"]
+
+
+@pytest.mark.parametrize("width", [1, 2])
+async def test_diff_asks_for_no_more_at_once_than_its_mount_takes(
+    width: int,
+) -> None:
+    class NarrowVFS(LiveVFS):
+        concurrent_reads = width
+
+    vfs = NarrowVFS()
+    assert (await _run(vfs, "diff -ru /db/x /db/y"))[2] == 1
+    assert vfs.together["list"] == vfs.together["stat"] == width
