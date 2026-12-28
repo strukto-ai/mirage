@@ -14,12 +14,13 @@
 
 import dataclasses
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
 from mirage.commands.builtin.generic.cmp import (
     CmpFlags,
     cmp_generic,
+    reads_whole,
 )
 from mirage.commands.builtin.generic.cmp import parse_flags as cmp_flags
 from mirage.commands.builtin.generic.diff import (
@@ -150,6 +151,7 @@ async def zcompare_generic(
     stat: StatFn,
     readdir: ReaddirFn,
     command: str,
+    read_operands: Callable[..., None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare files through gzip, ``cmp`` for zcmp and ``diff`` for zdiff.
 
@@ -161,6 +163,7 @@ async def zcompare_generic(
         stat (StatFn): the mount's stat.
         readdir (ReaddirFn): the mount's readdir.
         command (str): ``zcmp`` or ``zdiff``.
+        read_operands (Callable | None): fetches the operands together.
     """
     cmp_parsed = cmp_flags(ctx.flags, texts) if command == "zcmp" else None
     if isinstance(cmp_parsed, IOResult):
@@ -177,6 +180,11 @@ async def zcompare_generic(
             name = paths[0].raw_path
             return _refusal(f"{name}: unknown compressed file extension")
         first, second, lone = paths[0], partner, True
+    if read_operands is not None:
+        if cmp_parsed is None:
+            read_operands(paths)
+        elif reads_whole(cmp_parsed):
+            read_operands(paths, stops=cmp_parsed.verbose)
     checks = [(first, FIRST_LINE)] + ([] if lone else [(second, SECOND_LINE)])
     for operand, line in checks:
         if is_stdin(operand):

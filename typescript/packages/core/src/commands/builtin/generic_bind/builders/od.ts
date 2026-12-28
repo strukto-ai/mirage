@@ -9,6 +9,9 @@ import type { CommandFn } from '../../../config.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 
+// A second operand that od may read as where to start, not as a file.
+const OFFSET = /^\+?(?:0[xX][0-9a-fA-F]+|[0-7]+[bB]?)$/
+
 const od: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
@@ -17,7 +20,8 @@ const od: CommandFn = async (_client, paths, _texts, ctx) => {
   // Python builder.
   const spec = specOf('od')
   const fl = new FlagView(ctx.flags, spec)
-  if (fl.occurrences('N', 'read_bytes', 'j', 'skip_bytes').length === 0)
+  const placed = resolved.length === 2 && OFFSET.test(resolved[1]?.rawPath ?? '')
+  if (!placed && fl.occurrences('N', 'read_bytes', 'j', 'skip_bytes', 'traditional').length === 0)
     files.readOperands(resolved, { stops: true })
   const options = fl
     .occurrences(...specFlagNames(spec))

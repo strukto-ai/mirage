@@ -229,6 +229,14 @@ function namedFile(path: PathSpec, stdin: ByteSource | null | undefined): string
 }
 
 /**
+ * Whether equal files are read from start to end, with no -n or skip. Mirrors
+ * Python's reads_whole.
+ */
+export function readsWhole(parsed: CmpFlags): boolean {
+  return parsed.limit === null && parsed.skip.every((skipped) => skipped === 0)
+}
+
+/**
  * Compare two files byte by byte, GNU cmp semantics. Each file is streamed
  * and the reads stop at the first difference, or at `-n`; only `-l`, which
  * lists every difference, reads both to the end. Under `-s` two regular files
@@ -243,6 +251,7 @@ export async function cmpGeneric(
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   lengthOf = sizeOf,
+  readOperands?: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void,
 ): Promise<[ByteSource | null, IOResult]> {
   const p0 = paths[0]
   if (p0 === undefined) throw missingOperandError(CommandName.CMP, null, ctx.argv ?? [])
@@ -268,6 +277,7 @@ export async function cmpGeneric(
   ) {
     return [null, new IOResult({ exitCode: 1 })]
   }
+  if (readsWhole(parsed)) readOperands?.(paths, { stops: parsed.verbose })
   // GNU cmp reserves exit 1 for "files differ"; trouble is exit 2.
   // diffutils 3.10 opens both operands before it reads either, and -s drops
   // the message only for an operand it cannot open: a directory opens, fails

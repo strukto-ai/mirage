@@ -2954,14 +2954,12 @@ export async function cpGeneric(
         .map(([src]) => src),
     )
   // A copy made earlier on the line may land on a later source, so that one is
-  // asked for in its turn.
+  // asked for in its turn. A backup and --parents make names besides the
+  // targets, so under them every source is.
+  const together =
+    flags.parents || backupDisplaces(flags.backup) ? [] : apartSources(pairs, copies?.links, keyOf)
   const look = destStat(
-    new SiblingReads(concurrentReads).stats(
-      stat,
-      apartSources(pairs, copies?.links, keyOf),
-      null,
-      rootOf,
-    ),
+    new SiblingReads(concurrentReads).stats(stat, together, null, rootOf),
     copies,
   )
   for (const [src, dest] of pairs) {

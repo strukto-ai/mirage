@@ -257,6 +257,11 @@ class FoldersVFS extends WholeVFS {
   }
 }
 
+/** Folders whose listings are not kept, so each entry is stat'ed. */
+class LiveVFS extends FoldersVFS {
+  override readonly indexTtl = 0
+}
+
 async function run(vfs: GroupedVFS, command: string): Promise<[string, string, number]> {
   const workspace = new Workspace({
     '/': [new RAMVFS(), MountMode.WRITE],
@@ -336,16 +341,31 @@ describe('grouped reads through Workspace.shell', () => {
     expect(vfs.stats).toEqual([])
   })
 
-  it('gives a pipe its reader may close no batch', async () => {
+  it.each(['tac /db/a /db/b', 'cmp -l /db/a /db/b', 'zcmp -l /db/a /db/b', 'rg o /db/a /db/b'])(
+    'gives %s no batch into a pipe its reader may close',
+    async (line) => {
+      const vfs = new WholeVFS()
+      const [out, , code] = await run(vfs, `${line} | head -n 1`)
+      expect([out.split('\n').length, code]).toEqual([2, 0])
+      expect(vfs.groups.map(([keys]) => keys)).not.toContainEqual(['a', 'b'])
+      expect(vfs.together.read).toBe(1)
+    },
+  )
+
+  it('reads nothing for cmp -s where the sizes differ', async () => {
     const vfs = new WholeVFS()
-    expect(await run(vfs, 'tac /db/a /db/b | head -n 1')).toEqual(['two\n', '', 0])
-    expect(vfs.groups.map(([keys]) => keys)).not.toContainEqual(['a', 'b'])
+    expect(await run(vfs, 'cmp -s /db/a /db/empty')).toEqual(['', '', 1])
+    expect(vfs.reads).toEqual([])
+    expect(vfs.groups).toEqual([])
   })
 
   it.each([
     'od -N 3 /db/a /db/b',
     'hexdump -n 3 /db/a /db/b',
+    'cd /db; od --traditional a 2',
+    'cd /db; od a +2',
     'cmp -n 2 /db/a /db/b',
+    'zcmp -n 2 /db/a /db/b',
     'zgrep -q o /db/a /db/b',
   ])('starts with the first file of %s, whose read is cut short', async (line) => {
     const vfs = new WholeVFS()
@@ -378,6 +398,17 @@ describe('grouped reads through Workspace.shell', () => {
 
   it.each([
     [
+      'echo old > /d/x; ln -s /d/x~ /alias; cp -L --backup=simple /s/x /alias /d; cat /d/alias',
+      'old\n',
+    ],
+    ['cp -r --parents /s/x /d/s /d; cat /d/d/s/x', 'hi\n'],
+  ])('finds a source the line made beside its targets: %s', async (line, made) => {
+    const told = await run(new WholeVFS(), `mkdir /s /d; echo hi > /s/x; ${line}`)
+    expect(told).toEqual([made, '', 0])
+  })
+
+  it.each([
+    [
       '-r',
       ['x/a', 'x/b', 'y/a', 'y/b'],
       'diff -r /db/x/b /db/y/b\n1c1\n< two\n---\n> four\nOnly in /db/x: only\n',
@@ -388,6 +419,12 @@ describe('grouped reads through Workspace.shell', () => {
     expect(await run(vfs, `diff ${option} /db/x /db/y`)).toEqual([output, '', 1])
     expect(vfs.groups.map(([keys]) => [...keys].sort())).toEqual([read])
     expect(vfs.reads).toEqual([])
+  })
+
+  it('asks once for an entry diff has on both sides', async () => {
+    const vfs = new LiveVFS()
+    expect((await run(vfs, 'diff -y /db/x /db/x'))[2]).toBe(0)
+    expect(vfs.stats.filter((name) => name.includes('/')).sort()).toEqual(['x/a', 'x/b', 'x/only'])
   })
 
   it('keeps streaming counts into a pipe', async () => {

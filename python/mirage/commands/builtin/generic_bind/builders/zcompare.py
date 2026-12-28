@@ -33,7 +33,6 @@ def _comparer(command: str) -> CommandFn:
     ) -> tuple[ByteSource | None, IOResult]:
         files = command_files(ctx, paths)
         resolved = await files.resolve_glob(paths)
-        files.read_operands(resolved)
         return await zcompare_generic(
             resolved,
             texts,
@@ -42,6 +41,7 @@ def _comparer(command: str) -> CommandFn:
             files.stat,
             files.readdir,
             command,
+            files.read_operands,
         )
 
     return compare

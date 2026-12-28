@@ -1,3 +1,5 @@
+import re
+
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -16,6 +18,9 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, PathSpec
 
+# A second operand that od may read as where to start, not as a file.
+OFFSET = re.compile(r"\+?(?:0[xX][0-9a-fA-F]+|[0-7]+[bB]?)")
+
 
 async def od(
     client: BackendClient,
@@ -28,7 +33,10 @@ async def od(
     # mirage-rs reads every option in the order typed, each value as
     # typed, and the operands, which an offset or a label may end.
     fl = FlagView(ctx.flags, spec=SPECS["od"])
-    if not fl.occurrences("N", "read_bytes", "j", "skip_bytes"):
+    placed = len(resolved) == 2 and OFFSET.fullmatch(resolved[1].raw_path)
+    if not placed and not fl.occurrences(
+        "N", "read_bytes", "j", "skip_bytes", "traditional"
+    ):
         files.read_operands(resolved, stops=True)
     config: dict[str, JsonValue] = {
         "options": [

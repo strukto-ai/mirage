@@ -777,17 +777,18 @@ async def _looked_up(
     ]
     if walk.reads is None or not pairs:
         return walk.stat_fn
-    held: dict[str, FileStat | BaseException] = {}
+    held: dict[str, FileStat | Exception] = {}
 
-    async def look(path: PathSpec) -> tuple[str, FileStat | BaseException]:
+    async def look(path: PathSpec) -> tuple[str, FileStat | Exception]:
         try:
             return path.virtual, await walk.stat_fn(path)
-        except FS_ERRORS as exc:
+        except Exception as exc:
             return path.virtual, exc
 
     width = walk.concurrent_reads
+    # A folder compared with itself names each entry on both sides.
     async for name, row in glob_level(
-        [path for pair in pairs for path in pair],
+        list({path.virtual: path for pair in pairs for path in pair}.values()),
         look,
         None if width is None else lambda path: width(path.virtual),
     ):
@@ -812,10 +813,10 @@ async def _looked_up(
     walk.reads(path for pair in pairs if read(pair) for path in pair)
 
     async def stat(path: PathSpec) -> FileStat:
-        row = held.pop(path.virtual, None)
+        row = held.get(path.virtual)
         if row is None:
             return await walk.stat_fn(path)
-        if isinstance(row, BaseException):
+        if isinstance(row, Exception):
             raise row
         return row
 

@@ -4339,6 +4339,29 @@ it.each([
   }
 })
 
+// Mirrors test_diff.py.
+it('fails a stat asked ahead when its entry is compared', async () => {
+  const flags = parseLineFlags(['-ru', 'sub', 'sub2'], specOf('diff'), 'diff', '/').flagKwargs
+  const dispatch: DispatchFn = () => Promise.reject(new Error('no time of one'))
+  const ctx = {
+    flags,
+    stdin: null,
+    vfs: new Files(dispatch, null, null, { logOps: false }),
+  } as unknown as Context
+  const compared = diffRun(
+    [operand('sub', '/d/sub'), operand('sub2', '/d/sub2')],
+    ctx,
+    (p) => {
+      throw new Error(`read ${p.virtual}`)
+    },
+    () => Promise.resolve(['one', 'two']),
+    (p) => (p.virtual === '/d/sub2/two' ? Promise.reject(new Error('no stat of two')) : stat(p)),
+    null,
+    () => undefined,
+  )
+  await expect(compared).rejects.toThrow('no time of one')
+})
+
 // A switched-off -X in a keyword flag bag is no file at all. Mirrors
 // test_diff.py.
 it('takes a switched-off exclude file as absent', async () => {

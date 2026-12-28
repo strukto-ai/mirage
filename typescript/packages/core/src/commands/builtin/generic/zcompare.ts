@@ -20,7 +20,7 @@ import { gunzipStream } from '../../../utils/compress.ts'
 import type { Context } from '../../config.ts'
 import { quoteText } from '../../quote.ts'
 import { isStdin, resolveSource, stdinStat, stdinStream } from '../utils/stream.ts'
-import { cmpGeneric, parseFlags as cmpFlags } from './cmp.ts'
+import { cmpGeneric, parseFlags as cmpFlags, readsWhole } from './cmp.ts'
 import { diffGeneric, readFlags as diffFlags } from './diff.ts'
 
 const COMPRESSED_NAME = /(?:[-.]gz[^]*|[-.][zZ]|\.t[ga]z)$/
@@ -97,6 +97,7 @@ export async function zcompareGeneric(
   stat: StatFn,
   readdir: ReaddirFn,
   command: 'zcmp' | 'zdiff',
+  readOperands?: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void,
 ): Promise<[ByteSource | null, IOResult]> {
   const cmpParsed = command === 'zcmp' ? cmpFlags(ctx.flags, texts) : null
   if (cmpParsed instanceof IOResult) return [null, cmpParsed]
@@ -112,6 +113,8 @@ export async function zcompareGeneric(
     second = found
     first = only
   }
+  if (cmpParsed === null) readOperands?.(paths)
+  else if (readsWhole(cmpParsed)) readOperands?.(paths, { stops: cmpParsed.verbose })
   const checks: [PathSpec, number][] = lone
     ? [[first, FIRST_LINE]]
     : [

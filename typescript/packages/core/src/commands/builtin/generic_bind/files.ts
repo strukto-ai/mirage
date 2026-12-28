@@ -526,7 +526,8 @@ export class ReadAhead {
     left: ((path: string) => number | null) | null = null,
   ): void {
     this.every = true
-    this.everyOperand = true
+    // A reader that may leave early gets the named files one at a time.
+    this.everyOperand ||= this.readsOn(true)
     this.reads = reads
     this.left = left
     this.width = Math.max(this.width, this.warmWidth)

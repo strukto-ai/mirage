@@ -935,14 +935,14 @@ async function lookedUp(
   const look = async (path: PathSpec): Promise<[string, PromiseSettledResult<FileStat>]> => {
     try {
       return [path.virtual, { status: 'fulfilled', value: await walk.stat(path) }]
-    } catch (err) {
-      if (!isFsError(err)) throw err
-      return [path.virtual, { status: 'rejected', reason: err }]
+    } catch (reason) {
+      return [path.virtual, { status: 'rejected', reason }]
     }
   }
   const width = walk.concurrentReads
+  // A folder compared with itself names each entry on both sides.
   const asked = globLevel(
-    pairs.flat(),
+    [...new Map(pairs.flat().map((path) => [path.virtual, path])).values()],
     look,
     width === undefined ? undefined : (path) => width(path.virtual),
   )
@@ -963,7 +963,6 @@ async function lookedUp(
   return async (path) => {
     const row = held.get(path.virtual)
     if (row === undefined) return walk.stat(path)
-    held.delete(path.virtual)
     if (row.status === 'rejected') throw row.reason
     return row.value
   }
