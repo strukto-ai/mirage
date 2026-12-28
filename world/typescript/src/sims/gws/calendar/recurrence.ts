@@ -16,6 +16,7 @@ import type { JsonValue } from '../../../engine/index.ts'
 import type { CalendarEvent, EventTime } from '../store/types.ts'
 import { asObj, asStr } from '../wire/json.ts'
 import {
+  isDated,
   isIanaZone,
   parseDate,
   parseDateTime,
@@ -389,7 +390,9 @@ export function instancesOf(
   const begin = slotMs(ev.start, zone) ?? 0
   const length = (slotMs(ev.end, zone) ?? begin) - begin
   const first = begin + zoneOffsetMs(begin, zone)
-  const given = new Set([first, ...recurrence.added].filter((wall) => wall <= LAST))
+  const instantOf = (wall: number): number => (allDay ? wall : wallClockMs(wall, zone))
+  const added = recurrence.added.filter((wall) => isDated(instantOf(wall)))
+  const given = new Set([first, ...added].filter((wall) => wall <= LAST))
   // A day over, since a wall clock can be that far from its instant.
   const limit = before === null ? LAST : Math.min(before + DAY_MS, LAST)
   for (const rule of recurrence.rules) {
@@ -406,7 +409,7 @@ export function instancesOf(
     .sort((a, b) => a - b)
     .map((wall): CalendarEvent => {
       // The first is the instant the start names, which a clock may show twice.
-      const at = allDay ? wall : wall === first ? begin : wallClockMs(wall, zone)
+      const at = !allDay && wall === first ? begin : instantOf(wall)
       const slot = (instant: number, from: EventTime): EventTime => {
         const iso = new Date(instant).toISOString()
         return allDay ? { date: iso.slice(0, 10) } : { ...from, dateTime: iso }

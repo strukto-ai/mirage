@@ -3518,10 +3518,12 @@ async function calendarEdgesHttp(at: string): Promise<void> {
   const get = (id: string): Promise<Obj> => good(api(`${events}/${id}`, 't1'))
   const list = async (query: string): Promise<Obj[]> =>
     arr((await good(api(`${events}?${query}`, 't1'))).items).map(obj)
-  const instances = async (ev: Obj): Promise<string[]> =>
-    (await list(`singleEvents=true&iCalUID=${String(ev.iCalUID)}`)).map(({ id }) =>
-      String(id).replace(`${String(ev.id)}_`, ''),
-    )
+  const instances = async ({ id, iCalUID }: Obj): Promise<string[]> => {
+    assert.ok(typeof id === 'string' && id !== '', 'an event with an id')
+    assert.ok(typeof iCalUID === 'string' && iCalUID !== '', 'an event with an iCalUID')
+    const found = await list(`singleEvents=true&iCalUID=${iCalUID}`)
+    return found.map((one) => String(one.id).replace(`${id}_`, ''))
+  }
   const slot = (dateTime: string, timeZone = tz): Obj => ({ dateTime, timeZone })
   const timed = { start: slot('2026-06-03T09:00:00'), end: slot('2026-06-03T10:00:00') }
   const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }
@@ -3630,6 +3632,16 @@ async function calendarEdgesHttp(at: string): Promise<void> {
     const busy = await api(`${v3}/freeBusy`, 't1', { method: 'POST', body: asked })
     eq('edges: nor is a calendar busy then', busy.status, 400)
   }
+
+  const early = await make({
+    start: slot('0000-01-02T01:00:00Z', 'Etc/GMT-1'),
+    end: slot('0000-01-02T02:00:00Z', 'Etc/GMT-1'),
+    recurrence: ['RDATE;TZID=Etc/GMT-1:00000101T003000,00000103T003000'],
+  })
+  eq('edges: a date before the year 0000 gives no instance', await instances(early), [
+    '00000102T010000Z',
+    '00000102T233000Z',
+  ])
 
   const auckland = 'Pacific/Auckland'
   const dated = await make({
