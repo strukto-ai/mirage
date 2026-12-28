@@ -548,6 +548,7 @@ function thrownKind(error: unknown): string {
     const name: unknown = typeof constructor === 'function' ? constructor.name : undefined
     return typeof name === 'string' && name !== '' ? name : 'Error'
   } catch {
+    logger.debug?.("the class of a policy's error could not be read")
     return 'Error'
   }
 }

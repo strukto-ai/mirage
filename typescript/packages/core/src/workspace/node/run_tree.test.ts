@@ -141,20 +141,28 @@ const CUT =
   'output truncated at limit (4 bytes); narrow the selection or raise ' +
   'command_limits for this command\n'
 
-// A bound cuts, or drops, the stream that is past it.
+const LONG = ['longer\n', 'longer\n']
+const ERRORS = new Limit({ maxBytes: 4, onExceed: OnExceed.ERROR })
+
+// A bound cuts the stream that is past it. One that errors leaves the line no
+// output when either stream is, and a stderr within it says why.
 it.each([
-  [null, null, ['longer\n', 'longer\n', 0]],
-  [new Limit({ maxBytes: 4 }), null, ['long', `long${CUT}`, 0]],
-  [new Limit({ maxBytes: 9 }), null, ['longer\n', 'longer\n', 0]],
-  [new Limit({ maxBytes: 4, onExceed: OnExceed.ERROR }), null, ['', CUT, 1]],
+  [null, null, LONG, ['longer\n', 'longer\n', 0]],
+  [new Limit({ maxBytes: 4 }), null, LONG, ['long', `long${CUT}`, 0]],
+  [new Limit({ maxBytes: 9 }), null, LONG, ['longer\n', 'longer\n', 0]],
+  [ERRORS, null, LONG, ['', CUT, 1]],
+  [ERRORS, null, ['ok\n', 'longer\n'], ['', CUT, 1]],
+  [ERRORS, null, ['longer\n', 'no\n'], ['', `no\n${CUT}`, 1]],
+  [ERRORS, null, ['ok\n', 'no\n'], ['ok\n', 'no\n', 0]],
   // One besides the policies' is for what the line prints.
-  [null, new Limit({ maxBytes: 4 }), ['long', `longer\n${CUT}`, 0]],
-])('judgeLine bounds each stream (%#)', async (answer, limit, expected) => {
+  [null, new Limit({ maxBytes: 4 }), LONG, ['long', `longer\n${CUT}`, 0]],
+  [null, ERRORS, ['ok\n', 'longer\n'], ['ok\n', 'longer\n', 0]],
+])('judgeLine bounds each stream (%#)', async (answer, limit, wrote, expected) => {
   const mounts = registry()
-  const text = new TextEncoder().encode('longer\n')
+  const [stdout, stderr] = wrote.map((text) => new TextEncoder().encode(text))
   mounts.policies.add({
     postExecute(ctx) {
-      expect([ctx.output, ctx.stderr]).toEqual([text, text])
+      expect([ctx.output, ctx.stderr]).toEqual([stdout, stderr])
       return answer
     },
   })
@@ -162,7 +170,7 @@ it.each([
   const io = await judgeLine(
     mounts,
     { line: "bash -c 'rg x'", commands: [], sessionId: 'test' },
-    new IOResult({ stdout: text, stderr: text, producer }),
+    new IOResult({ stdout: stdout ?? null, stderr: stderr ?? null, producer }),
     new ExecutionNode({}),
     null,
     undefined,

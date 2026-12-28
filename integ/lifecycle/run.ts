@@ -25,7 +25,13 @@ import {
   buildVfs as buildBrowserVfs,
   registerVfs as registerBrowserVfs,
 } from '@struktoai/mirage-browser'
-import { Limit, MountMode, type PathSpec, type PolicyDecision } from '@struktoai/mirage-core/types'
+import {
+  Limit,
+  MountMode,
+  type OnExceed,
+  type PathSpec,
+  type PolicyDecision,
+} from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
@@ -173,7 +179,7 @@ type RuleAnswer =
   | { deny: string }
   | { ask: string }
   | { route: string }
-  | { limit: { max_bytes?: number; max_lines?: number } }
+  | { limit: { max_bytes?: number; max_lines?: number; on_exceed?: OnExceed } }
 
 type RuleHooks = Partial<
   Record<
@@ -199,6 +205,7 @@ class RulePolicy implements Policy {
       return new Limit({
         maxBytes: answer.limit.max_bytes ?? null,
         maxLines: answer.limit.max_lines ?? null,
+        ...(answer.limit.on_exceed !== undefined ? { onExceed: answer.limit.on_exceed } : {}),
       })
     }
     return null

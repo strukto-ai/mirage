@@ -27,7 +27,7 @@ import { Channel, Terminal } from '../../shell/console/index.ts'
 import { joined } from '../../shell/console/terminal.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { Limit, PathSpec } from '../../types.ts'
+import { Limit, OnExceed, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
@@ -163,7 +163,8 @@ export async function runCommandTree(
  * The boundary consultation, the one way what a line wrote leaves under such
  * a policy: what preExecute saw, the envelope's producer facts, both streams
  * and each command's result become the postExecute context; the policies answer
- * with Limits (tightest merged), enforced by guardOutput on each stream. A Deny
+ * with Limits (tightest merged), enforced by guardOutput on each stream. One
+ * that errors leaves the line no output when either stream is past it. A Deny
  * or an Ask the host has not approved drops both; an Ask is claimed on the
  * line's hand-off as a preExecute one is. The line's own result is left as it
  * was, so an answer that comes too late changes nothing.
@@ -218,8 +219,9 @@ export async function judgeLine(
   let exitCode = io.exitCode
   if (refused === null) {
     const [said, cut, saidCode] = await guardOutput(errors, null, exitCode, bound)
+    const failed = cut !== null && bound?.onExceed === OnExceed.ERROR
     const [guarded, notice, guardedCode] = await guardOutput(
-      output,
+      failed ? null : output,
       null,
       saidCode,
       Limit.aggr([limit, bound]),

@@ -36,7 +36,7 @@ from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
-from mirage.types import Limit, PathSpec, Producer
+from mirage.types import Limit, OnExceed, PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -198,7 +198,8 @@ async def judge_line(
     such a policy: what pre_execute saw, the envelope's producer facts,
     both streams and each command's result become the post_execute context;
     the policies answer with Limits (tightest merged), enforced by
-    guard_output on each stream. A Deny or an Ask the host has not approved
+    guard_output on each stream. One that errors leaves the line no output
+    when either stream is past it. A Deny or an Ask the host has not approved
     drops both; an Ask is claimed on the line's hand-off as a pre_execute
     one is.
 
@@ -239,6 +240,8 @@ async def judge_line(
         said, cut, exit_code = await guard_output(
             errors, None, exit_code, bound
         )
+        if cut and bound and bound.on_exceed is OnExceed.ERROR:
+            output = b""
         stdout, notice, exit_code = await guard_output(
             output, None, exit_code, Limit.aggr([limit, bound])
         )

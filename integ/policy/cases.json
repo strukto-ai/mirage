@@ -447,7 +447,7 @@
    "id": "post_execute_answers_for_what_a_line_says_on_stderr",
    "settings": {"mode": "write", "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "mounts": {"/data": {"vfs": "ram", "config": {}}}},
    "steps": [
-    {"op": "register_policy", "id": "lines", "post_execute": {"hidden": {"deny": "output withheld"}, "capped": {"limit": {"max_bytes": 4}}}},
+    {"op": "register_policy", "id": "lines", "post_execute": {"hidden": {"deny": "output withheld"}, "capped": {"limit": {"max_bytes": 4}}, "strict": {"limit": {"max_bytes": 4, "on_exceed": "error"}}}},
     {"op": "session", "id": "agent", "profile": {"policy": {"post_execute": [{"script": {"source": "def post_execute(ctx):\n    if 'KEY=' in ctx['output'] + ctx['stderr']:\n        return {'kind': 'deny', 'reason': 'holds a key'}\n", "language": "python"}, "runtime": "monty"}]}}},
     {"op": "exec", "session": "agent", "command": "k=KEY; echo $k=abc > /data/f; echo fine >&2", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "fine\n", "decision": null}}},
     {"op": "exec", "session": "agent", "command": "cat /data/f >&2", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
@@ -457,6 +457,9 @@
     {"op": "exec", "session": "agent", "command": "bash -c 'cat /data/f >&2; exit 3'; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "126\n", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
     {"op": "exec", "session": "agent", "command": "x=$(cat /data/f >&2); echo $?", "expect": {"value": {"exit_code": 0, "stdout": "126\n", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
     {"op": "exec", "command": "echo capped; echo longer >&2", "expect": {"value": {"exit_code": 0, "stdout": "capp", "stderr": "longoutput truncated at limit (4 bytes); narrow the selection or raise command_limits for this command\n", "decision": null}}},
+    {"op": "exec", "command": "echo ok; echo strict >&2", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "output truncated at limit (4 bytes); narrow the selection or raise command_limits for this command\n", "decision": null}}},
+    {"op": "exec", "command": "echo strict; echo no >&2", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "no\noutput truncated at limit (4 bytes); narrow the selection or raise command_limits for this command\n", "decision": null}}},
+    {"op": "exec", "command": ": strict; echo ok; echo no >&2", "expect": {"value": {"exit_code": 0, "stdout": "ok\n", "stderr": "no\n", "decision": null}}},
     {"op": "exec", "command": "cat /data/f >&2", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "KEY=abc\n", "decision": null}}},
     {"op": "exec", "command": "a=hid; eval \"read -r x < /data/f; : ${a}den; exit \\\"\\$x\\\"\"", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "read: Permission denied\n", "decision": "output withheld"}}}
    ]

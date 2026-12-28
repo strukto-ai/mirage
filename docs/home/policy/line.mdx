@@ -80,7 +80,8 @@ const firstHundredLines: Policy = {
 
 A longer output stops at 100 lines, and stderr says
 `output truncated at limit (100 lines); ...`. The bound applies to stderr
-too, on its own.
+too, on its own. With `on_exceed` set to error, a line past the bound on either
+stream returns no stdout and exits 1, and stderr says why.
 
 A Deny here drops everything the line wrote, to stdout and to stderr. The
 agent reads the same refusal as from `pre_execute`: `cat: Permission denied`
