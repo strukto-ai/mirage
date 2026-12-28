@@ -307,10 +307,12 @@ export async function joinGeneric(
   ctx: Context,
   resolveGlob: (targets: PathSpec[]) => Promise<PathSpec[]>,
   read: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  readOperands?: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void,
 ): Promise<CommandOutput> {
   const groups: PathSpec[][] = []
   for (const path of paths) groups.push(await resolveGlob([path]))
   const resolved = groups.flat()
+  readOperands?.(resolved, { stops: true })
   const flags = spreadOperands(
     ctx.flags,
     groups.map((group) => group.map((path) => path.rawPath)),

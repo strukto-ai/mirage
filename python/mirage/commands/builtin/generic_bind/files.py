@@ -509,7 +509,7 @@ class ReadAhead:
                 the walk may read once it has read this one, None for no
                 bound.
         """
-        self.every = True
+        self.every = self.every_operand = True
         self.reads = reads
         self.left = left
         self.width = max(self.width, self.warm_width)

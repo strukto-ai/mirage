@@ -37,8 +37,11 @@ async def zcat(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    parsed = parse_flags(ctx.flags, "zcat")
+    if not parsed.recursive:
+        files.read_operands(resolved, stops=True)
     return await gzip_generic(
-        parse_flags(ctx.flags, "zcat"),
+        parsed,
         resolved,
         ctx,
         read_bytes=dir_aware_stream(files, ctx),

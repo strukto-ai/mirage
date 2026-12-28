@@ -115,7 +115,8 @@ from mirage.utils.mode import DEFAULT_DIR_MODE, DEFAULT_FILE_MODE
 from mirage.utils.path import CycleError, parent, resolve_path
 from mirage.utils.quote import shell_quote_always
 from mirage.view.namespace_view import followed_stat
-from mirage.view.types import LinkView
+from mirage.view.types import LinkView, MountRoot
+from mirage.workspace.planner.walk import SiblingReads
 
 _logger = logging.getLogger(__name__)
 
@@ -2246,6 +2247,43 @@ def within(path: str, root: str) -> bool:
     return path.rstrip("/") == base or path.startswith(f"{base}/")
 
 
+def _apart_sources(
+    pairs: Sequence[tuple[PathSpec, PathSpec]],
+    links: LinkView | None,
+    key_of: Callable[[PathSpec], str],
+) -> list[PathSpec]:
+    """The sources no copy on the line can change: none is, or is inside, a
+    path a copy makes, by its name, by what links lead to or by the store
+    that holds it.
+
+    Args:
+        pairs (Sequence[tuple[PathSpec, PathSpec]]): each source and its
+            target.
+        links (LinkView | None): the namespace's links.
+        key_of (Callable[[PathSpec], str]): an operand's storage identity.
+    """
+
+    def named(path: PathSpec) -> set[str]:
+        virtual = path.virtual
+        try:
+            real = virtual if links is None else links.resolve(virtual)
+        except CycleError:
+            real = virtual
+        return {name.rstrip("/") for name in (virtual, real, key_of(path))}
+
+    made = {name for _, target in pairs for name in named(target)}
+
+    def apart(path: PathSpec) -> bool:
+        for name in named(path):
+            while name:
+                if name in made:
+                    return False
+                name = name.rpartition("/")[0]
+        return True
+
+    return [src for src, _ in pairs if src.walk_error is None and apart(src)]
+
+
 async def _copy_entry(
     strategy: NativeCopy,
     copies: TransferLinks | None,
@@ -3175,6 +3213,7 @@ async def walk(
     errors: list[str] | None = None,
     links: LinkView | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
+    kind: FileType | None = None,
 ) -> list[tuple[PathSpec, FileType]]:
     """List a tree as ``(path, kind)`` pairs, parents before children.
 
@@ -3201,10 +3240,13 @@ async def walk(
             this byte traversal skips instead of opening as regular files.
         concurrent_reads (Callable[[str], int] | None): how many folders
             the mount serving a path lists at once; None lists one.
+        kind (FileType | None): what the caller found the root to be; None
+            stats it here.
     """
-    info = await stat(root)
-    if info.type != FileType.DIRECTORY:
-        return [(root, info.type)]
+    if kind is None:
+        kind = (await stat(root)).type
+    if kind != FileType.DIRECTORY:
+        return [(root, kind)]
     entries = [(root, FileType.DIRECTORY)]
     queue = deque([root])
     width = concurrent_reads or (lambda _: 1)
@@ -3561,6 +3603,7 @@ async def cp_generic(
     duplicates: Callable[[PathSpec, PathSpec], bool] | None = None,
     reads: Callable[[Iterable[PathSpec]], None] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
+    root_of: MountRoot | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Copy sources to a destination, fanning out into a directory.
 
@@ -3607,7 +3650,10 @@ async def cp_generic(
         reads (Callable[[Iterable[PathSpec]], None] | None): told the
             files a copy that skips none is about to read, in order.
         concurrent_reads (Callable[[str], int] | None): how many folders
-            the mount serving a path lists at once.
+            the mount serving a path lists at once, and how many sources
+            it is asked for together.
+        root_of (MountRoot | None): the mount serving a path; None where
+            one serves every source.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -3808,6 +3854,19 @@ async def cp_generic(
             if key_of(src) != key_of(target)
             and not (duplicates is not None and duplicates(src, target))
         )
+    # A copy made earlier on the line may land on a later source, so that
+    # one is asked for in its turn.
+    look = partial(
+        dest_stat,
+        SiblingReads(concurrent_reads).stats(
+            stat,
+            _apart_sources(
+                pairs, copies.links if copies is not None else None, key_of
+            ),
+            root_of=root_of,
+        ),
+        copies,
+    )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
         # holds, so the policy copies it as it does a namespace link.
@@ -3860,7 +3919,7 @@ async def cp_generic(
             ):
                 created.add(key_of(target))
             continue
-        src_kind, src_err = await source_kind(following, src)
+        src_kind, src_err = await source_kind(look, src)
         if src_err is not None:
             errors.append(
                 f"cp: cannot stat '{src.raw_path}': {posix_phrase(src_err)}"
@@ -4152,6 +4211,7 @@ async def cp_generic(
                     errors,
                     copies.links if copies is not None else None,
                     concurrent_reads,
+                    src_kind,
                 )
                 if into_itself:
                     entries = [

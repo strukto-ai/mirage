@@ -158,6 +158,7 @@ async def cp(
         cwd=cwd,
         reads=files.reads_files,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
+        root_of=mounts.root_of if mounts else None,
     )
 
 

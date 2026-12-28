@@ -19,8 +19,10 @@ import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
 
 const zcat: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
+  const parsed = parseFlags(ctx.flags, 'zcat')
   const resolved = await resolveOrEmpty(files, paths)
-  return gzipGeneric(parseFlags(ctx.flags, 'zcat'), resolved, ctx, {
+  if (!parsed.recursive) files.readOperands(resolved, { stops: true })
+  return gzipGeneric(parsed, resolved, ctx, {
     read: dirAwareStream(files, ctx),
     stat: files.stat,
     readdir: files.readdir,

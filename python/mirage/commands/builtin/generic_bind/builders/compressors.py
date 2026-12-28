@@ -50,6 +50,7 @@ def _compressor(command: str) -> CommandFn:
     ) -> tuple[ByteSource | None, IOResult]:
         files = command_files(ctx, paths)
         resolved = await files.resolve_glob(paths) if paths else []
+        files.read_operands(resolved, stops=True)
         return await GENERICS[command](
             resolved,
             ctx,

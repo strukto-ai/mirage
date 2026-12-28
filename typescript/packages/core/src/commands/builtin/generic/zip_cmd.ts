@@ -36,6 +36,7 @@ import {
   linkTime,
   recordedStamp,
   scanOperand,
+  statOperands,
   type WalkFn,
 } from './archive/walk.ts'
 import type { Entry } from './archive/types.ts'
@@ -184,6 +185,9 @@ export async function zipGeneric(
     lines = await stdinLines(stdin)
   }
   const links = linksOf(ctx) ?? null
+  // Every mount nested under an operand bounds the scan, a relayed run's too.
+  const mounts = mountView(ctx.vfs) ?? null
+  const stat = statOperands(deps.stat, operands, links, mounts)
   for (const path of flags.delete ? [] : operands) {
     const raw = path.rawPath
     if (path.walkError !== null) {
@@ -194,11 +198,10 @@ export async function zipGeneric(
     }
     const base = rstripSlash(path.virtual) || '/'
     const scan = await scanOperand(path, {
-      stat: deps.stat,
+      stat,
       walk: deps.walk,
       links,
-      // Every mount nested under an operand bounds the scan, a relayed run's too.
-      mounts: mountView(ctx.vfs) ?? null,
+      mounts,
       dereference: !flags.storeLinks,
       recurse: flags.recursive,
     })

@@ -55,6 +55,7 @@ import { beforeFullWalk, depthFirst, type Nested } from '../utils/tree.ts'
 import { CommandName, type FlagValue, type ParsedFlagValue } from '../../spec/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
+import { globLevel } from '../../../utils/glob_walk.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { contextTime, fullIsoTime } from '../utils/formatting.ts'
 import { zoneFromEnv, type Zone } from '../../../utils/timezone.ts'
@@ -439,6 +440,10 @@ interface Walk {
   links: LinkView | undefined
   // What standard input held, read once, when it is named on both sides.
   held: Uint8Array | null
+  // Told the files the comparison is about to read, in order.
+  reads: ((files: readonly PathSpec[]) => void) | undefined
+  // How many entries the mount serving a path is asked for together.
+  concurrentReads: ((path: string) => number) | undefined
 }
 
 type Absent = readonly [boolean, boolean]
@@ -491,6 +496,15 @@ export function quoteHeaderName(name: string): string {
     else out += ch
   }
   return `"${out}"`
+}
+
+// The two sides asked together, the first side's failure raised first. Mirrors
+// Python's `_both_sides`.
+async function bothSides<T>(first: Promise<T>, second: Promise<T>): Promise<[T, T]> {
+  const [one, two] = await Promise.allSettled([first, second])
+  if (one.status === 'rejected') throw one.reason
+  if (two.status === 'rejected') throw two.reason
+  return [one.value, two.value]
 }
 
 // The time a unified or context header gives one side, as diffutils prints
@@ -697,17 +711,13 @@ async function diffPair(
   const name1 = labelled(walk, path1, 0)
   const name2 = labelled(walk, path2, 1)
   const headed = options.mode === 'unified' || options.mode === 'context'
-  const headers: string[] = []
-  const sides: readonly (readonly [PathSpec, boolean])[] = [
-    [path1, absent[0]],
-    [path2, absent[1]],
-  ]
-  for (const [side, [path, gone]] of sides.entries()) {
-    const label = labels[side]
-    if (!headed) headers.push('')
-    else if (label !== undefined) headers.push(label)
-    else headers.push(`${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, gone)}`)
+  const header = async (at: 0 | 1, path: PathSpec): Promise<string> => {
+    if (!headed) return ''
+    return (
+      labels[at] ?? `${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, absent[at])}`
+    )
   }
+  const headers = await bothSides(header(0, path1), header(1, path2))
   // Two names for one file are one file, which GNU never reads.
   const same =
     !absent[0] && !absent[1] && sameFile(walk.real, path1, path2) && !showsCommon(options)
@@ -720,8 +730,8 @@ async function diffPair(
             ...options,
             old_label: byteView(name1),
             new_label: byteView(name2),
-            old_header: byteView(headers[0] ?? ''),
-            new_header: byteView(headers[1] ?? ''),
+            old_header: byteView(headers[0]),
+            new_header: byteView(headers[1]),
           },
           () => side(walk, path1, absent[0]),
           () => side(walk, path2, absent[1]),
@@ -905,14 +915,68 @@ function noSuch(path: PathSpec): Uint8Array {
   return encodeText(`diff: ${path.rawPath}: ${posixPhrase('ENOENT')}\n`)
 }
 
+// The walk's stat, with the entries both directories hold asked together, and
+// the files among them read ahead of their comparison. Each answer or failure
+// is given when the comparison comes to it. Mirrors Python's _looked_up.
+async function lookedUp(
+  walk: Walk,
+  dirA: PathSpec,
+  dirB: PathSpec,
+  names: readonly (readonly [string | null, string | null])[],
+): Promise<StatFn> {
+  const pairs: [PathSpec, PathSpec][] = []
+  for (const [nameA, nameB] of names) {
+    if (nameA === null || nameB === null) continue
+    const pair: [PathSpec, PathSpec] = [childSpec(dirA, nameA), childSpec(dirB, nameB)]
+    if (pair.every((path) => linkText(walk, path) === null)) pairs.push(pair)
+  }
+  if (walk.reads === undefined || pairs.length === 0) return walk.stat
+  const held = new Map<string, PromiseSettledResult<FileStat>>()
+  const look = async (path: PathSpec): Promise<[string, PromiseSettledResult<FileStat>]> => {
+    try {
+      return [path.virtual, { status: 'fulfilled', value: await walk.stat(path) }]
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      return [path.virtual, { status: 'rejected', reason: err }]
+    }
+  }
+  const width = walk.concurrentReads
+  const asked = globLevel(
+    pairs.flat(),
+    look,
+    width === undefined ? undefined : (path) => width(path.virtual),
+  )
+  for await (const [name, row] of asked) held.set(name, row)
+  const read = (pair: readonly [PathSpec, PathSpec]): boolean => {
+    const files = pair.flatMap((path) => {
+      const row = held.get(path.virtual)
+      return row?.status === 'fulfilled' && row.value.type === FileType.FILE ? [row.value] : []
+    })
+    const [one, two] = files
+    if (one === undefined || two === undefined || sameFile(walk.real, ...pair)) return false
+    // -q answers a pair whose known sizes differ without its bytes.
+    return (
+      !walk.flags.options.brief || one.size === null || two.size === null || one.size === two.size
+    )
+  }
+  walk.reads(pairs.filter(read).flat())
+  return async (path) => {
+    const row = held.get(path.virtual)
+    if (row === undefined) return walk.stat(path)
+    held.delete(path.virtual)
+    if (row.status === 'rejected') throw row.reason
+    return row.value
+  }
+}
+
 // An entry's stat, as diff's stat follows it; null, and the entry named in
 // `trouble`, for one it cannot stat or a link that leads nowhere. GNU names
 // each such entry on each side and goes on with the rest, the pair left
 // uncompared (exit 2). Mirrors Python's _entry_row.
-async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
+async function entryRow(walk: Walk, stat: StatFn, path: PathSpec): Promise<FileStat | null> {
   let row: FileStat
   try {
-    row = await walk.stat(path)
+    row = await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
     walk.trouble.push(encodeText(`diff: ${path.rawPath}: ${String(fsStrerror(err))}\n`))
@@ -954,11 +1018,15 @@ async function* diffDirs(
           absent[0] ? above[0] : [...above[0], real(dirA.virtual)],
           absent[1] ? above[1] : [...above[1], real(dirB.virtual)],
         ]
-  const namesA = await entries(walk, dirA, absent[0], start)
-  const namesB = await entries(walk, dirB, absent[1], start)
+  const [namesA, namesB] = await bothSides(
+    entries(walk, dirA, absent[0], start),
+    entries(walk, dirB, absent[1], start),
+  )
   const left = rstripSlash(dirA.rawPath)
   const right = rstripSlash(dirB.rawPath)
-  for (const [nameA, nameB] of paired(namesA, namesB, flags.ignoreNameCase)) {
+  const names = [...paired(namesA, namesB, flags.ignoreNameCase)]
+  const stat = await lookedUp(walk, dirA, dirB, names)
+  for (const [nameA, nameB] of names) {
     const inA = nameA !== null
     const inB = nameB !== null
     if (nameB === null && !flags.newFile) {
@@ -984,8 +1052,8 @@ async function* diffDirs(
         continue
       }
       const peers = [
-        texts[0] === null ? await entryRow(walk, childA) : null,
-        texts[1] === null ? await entryRow(walk, childB) : null,
+        texts[0] === null ? await entryRow(walk, stat, childA) : null,
+        texts[1] === null ? await entryRow(walk, stat, childB) : null,
       ] as const
       if (texts.some((text, i) => text === null && peers[i] === null)) continue
       const [said, changed] = linkPair(walk, childA, childB, texts, peers)
@@ -993,8 +1061,8 @@ async function* diffDirs(
       yield changed
       continue
     }
-    const rowA = inA ? await entryRow(walk, childA) : null
-    const rowB = inB ? await entryRow(walk, childB) : null
+    const rowA = inA ? await entryRow(walk, stat, childA) : null
+    const rowB = inB ? await entryRow(walk, stat, childB) : null
     if ((inA && rowA === null) || (inB && rowB === null)) continue
     const kindA = rowA?.type ?? null
     const kindB = rowB?.type ?? null
@@ -1091,12 +1159,16 @@ interface DiffDeps {
   readdir: ReaddirFn
   backendStat: StatFn
   sizeOf: ((p: PathSpec) => Promise<number | null>) | null
+  reads: ((files: readonly PathSpec[]) => void) | undefined
+  concurrentReads: ((path: string) => number) | undefined
 }
 
 /**
  * Compare two operands, or, under `--from-file` or `--to-file`, that file with
  * each operand in turn: each comparison's output in order, its errors in
- * order, and the worst status of them.
+ * order, and the worst status of them. `reads` is told the files of two
+ * folders the comparison is about to read, in order, and `concurrentReads` is
+ * how many entries the mount serving a path is asked for together.
  */
 export async function diffGeneric(
   flags: DiffFlags,
@@ -1106,8 +1178,10 @@ export async function diffGeneric(
   readdir: ReaddirFn,
   backendStat: StatFn,
   sizeOf: ((p: PathSpec) => Promise<number | null>) | null = null,
+  reads?: (files: readonly PathSpec[]) => void,
+  concurrentReads?: (path: string) => number,
 ): Promise<[ByteSource | null, IOResult]> {
-  const deps = { read, readdir, backendStat, sizeOf }
+  const deps = { read, readdir, backendStat, sizeOf, reads, concurrentReads }
   const common = flags.fromFile ?? flags.toFile
   if (common == null) {
     try {
@@ -1195,7 +1269,7 @@ async function compare(
   flags: DiffFlags,
   paths: PathSpec[],
   ctx: Context,
-  { read, readdir, backendStat, sizeOf }: DiffDeps,
+  { read, readdir, backendStat, sizeOf, reads, concurrentReads }: DiffDeps,
 ): Promise<[ByteSource | null, IOResult]> {
   if (paths.length > 2) throw extraOperandError(CommandName.DIFF, paths[2]?.rawPath ?? '')
   if (paths.length < 2)
@@ -1235,13 +1309,15 @@ async function compare(
       trouble,
       real: links === undefined ? null : (virtual: string) => links.resolve(virtual),
       sizeOf,
+      reads,
+      concurrentReads,
       links,
       held: both ? await materialize(stream(p0), ctx.signal) : null,
     }
     // GNU stats both operands before it reads either: a missing one is named
     // at once, and a directory beside anything else stands for its entry of
     // that one's name.
-    const probes = [await operandRow(walk, stat, p0), await operandRow(walk, stat, p1)] as const
+    const probes = await bothSides(operandRow(walk, stat, p0), operandRow(walk, stat, p1))
     const rows: [FileStat | null, FileStat | null] = [probes[0][0], probes[1][0]]
     if ((rows[0] === null && rows[1] === null) || probes.some(([, said]) => said !== null)) {
       // GNU names every operand it could not stat, -N or not.
@@ -1337,8 +1413,11 @@ async function compare(
     if (directories && flags.options.mode === 'merged')
       throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
     if (directories) {
-      for (const [side, path] of [a, b].entries())
-        if (flags.recursive && !absent[side]) await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
+      if (flags.recursive)
+        await bothSides(
+          beforeFullWalk(absent[0] ? undefined : dispatchOf(ctx), a, 'diff', 2),
+          beforeFullWalk(absent[1] ? undefined : dispatchOf(ctx), b, 'diff', 2),
+        )
       const entries: ByteSource[] = []
       try {
         const walked = diffDirs(walk, entries, a, b, absent, [[], []], flags.startingFile)

@@ -22,6 +22,7 @@ export function bindGzip(command: 'gzip' | 'gunzip'): CommandFn {
     const parsed = parseFlags(ctx.flags, command)
     const files = commandFiles(ctx, paths, { consumeAll: parsed.listing })
     const resolved = await resolveOrEmpty(files, paths)
+    if (!parsed.recursive) files.readOperands(resolved, { stops: true })
     return gzipGeneric(parsed, resolved, ctx, files)
   }
 }

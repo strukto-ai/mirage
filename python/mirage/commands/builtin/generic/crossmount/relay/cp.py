@@ -206,4 +206,5 @@ async def run_cp(
         ),
         reads=reads,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
+        root_of=mounts.root_of if mounts else None,
     )

@@ -34,6 +34,7 @@ async def join(
         ctx,
         files.resolve_glob,
         files.read,
+        files.read_operands,
     )
 
 

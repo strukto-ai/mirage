@@ -29,12 +29,16 @@ async def file(
 ) -> CommandOutput:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
+    ranged = files.answers("read_range")
+    if not ranged:
+        # A mount with no ranged read sends each file whole for its header.
+        files.read_operands(resolved)
     return await file_generic(
         resolved,
         ctx,
         files.stat,
         files.read,
-        (files.read if files.answers("read_range") else None),
+        files.read if ranged else None,
     )
 
 

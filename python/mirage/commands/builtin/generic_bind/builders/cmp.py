@@ -35,6 +35,8 @@ async def cmp_cmd(
         return None, parsed
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
+    if parsed.limit is None and not any(parsed.skip):
+        files.read_operands(resolved)
     return await cmp_generic(
         parsed,
         resolved,

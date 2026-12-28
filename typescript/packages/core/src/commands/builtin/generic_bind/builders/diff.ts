@@ -15,7 +15,7 @@
 import { diffGeneric, facts, readFlags, sameFile } from '../../generic/diff.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { ensureStream } from '../../../../io/stream.ts'
-import { linksOf } from '../../utils/links.ts'
+import { linksOf, mountsOf } from '../../utils/links.ts'
 import { stdinStream } from '../../utils/stream.ts'
 import { utf8Locale } from '../../../../shell/bytes.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -60,6 +60,8 @@ const diff: CommandFn = async (_client, paths, _texts, given) => {
     files.readdir,
     files.stat,
     fileSize(files, ctx),
+    files.readsFiles,
+    mountsOf(ctx)?.concurrentReads,
   )
 }
 

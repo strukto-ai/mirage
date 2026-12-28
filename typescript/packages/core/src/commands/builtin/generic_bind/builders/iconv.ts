@@ -20,6 +20,7 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const iconv: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  files.readOperands(resolved, { stops: true })
   return iconvGeneric(resolved, ctx, files.read, (p, d) => files.write(p, d))
 }
 
