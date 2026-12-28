@@ -55,7 +55,7 @@ import {
   tagged,
   zoneIn,
 } from './request.ts'
-import { ROLES, fmtEvent, isVisible, uidOf } from './resource.ts'
+import { ROLES, fmtEvent, isVisible, strictness, uidOf, withVisibility } from './resource.ts'
 import { eventEndMs, eventStartMs, formatEventTime, isIanaZone, renderIn, slotMs } from './zone.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
@@ -232,20 +232,6 @@ function keep(ctx: GwsCtx, cal: CalendarEntry, was: CalendarEvent, is: CalendarE
   eventsOf(ctx.db, cal.id).set(is.id, is)
   followSeries(ctx.db, cal, was, is)
   noteEventChange(ctx.db, cal, was, is)
-}
-
-// How much an event's visibility hides. Calendar gives a series a stricter one
-// set on an instance, and ignores a looser one.
-function strictness({ details }: CalendarEvent): number {
-  return ['public', 'default', 'private', 'confidential'].indexOf(
-    asStr(details.visibility) ?? 'default',
-  )
-}
-
-function withVisibility({ details }: CalendarEvent, from: CalendarEvent): JsonObj {
-  const { visibility } = from.details
-  const { visibility: _, ...rest } = details
-  return visibility === undefined ? rest : { ...rest, visibility }
 }
 
 // Whether a write changes an event's own data, which its reminders are not:

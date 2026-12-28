@@ -49,7 +49,16 @@ import {
   wholeIn,
   zoneIn,
 } from './request.ts'
-import { asRead, cancelledStub, fmtEvent, isVisible, organizerOf, uidOf } from './resource.ts'
+import {
+  asRead,
+  cancelledStub,
+  fmtEvent,
+  isVisible,
+  organizerOf,
+  strictness,
+  uidOf,
+  withVisibility,
+} from './resource.ts'
 import type { View } from './resource.ts'
 import { eventEndMs, eventStartMs, isIanaZone, parseDate, parseDateTime, slotMs } from './zone.ts'
 
@@ -183,6 +192,10 @@ function followed(one: CalendarEvent, was: CalendarEvent, is: CalendarEvent): Ca
   const names = new Set([...Object.keys(was.details), ...Object.keys(is.details)])
   names.delete('recurrence')
   next.details = withChanges(one.details, was.details, is.details, [...names])
+  // One loaded as stricter than its series is not opened by it.
+  if (strictness(one) > Math.max(strictness(was), strictness(is))) {
+    next.details = withVisibility(next, one)
+  }
   if (sequenceOf(next) < sequenceOf(one)) next.details.sequence = sequenceOf(one)
   if (lengthOf(was) !== lengthOf(is)) next.end = endAfter(one.start, lengthOf(is), one.end)
   if (isDeepStrictEqual(next, one)) return one

@@ -3498,13 +3498,18 @@ async function calendarEdgesHttp(at: string): Promise<void> {
   const events = `${v3}/calendars/${own}/events`
   const send = (method: string, url: string, body: string): ReturnType<typeof api> =>
     api(url, 't1', { method, body })
-  const make = async (body: Obj): Promise<Obj> =>
-    obj((await send('POST', events, JSON.stringify(body))).body)
-  const patch = async (id: string, body: Obj): Promise<Obj> =>
-    obj((await send('PATCH', `${events}/${id}`, JSON.stringify(body))).body)
-  const get = async (id: string): Promise<Obj> => obj((await api(`${events}/${id}`, 't1')).body)
+  // An answer that is refused would look like an event with nothing in it.
+  const good = async (asked: ReturnType<typeof api>): Promise<Obj> => {
+    const { status, body } = await asked
+    assert.equal(status, 200, JSON.stringify(body))
+    return obj(body)
+  }
+  const make = (body: Obj): Promise<Obj> => good(send('POST', events, JSON.stringify(body)))
+  const patch = (id: string, body: Obj): Promise<Obj> =>
+    good(send('PATCH', `${events}/${id}`, JSON.stringify(body)))
+  const get = (id: string): Promise<Obj> => good(api(`${events}/${id}`, 't1'))
   const list = async (query: string): Promise<Obj[]> =>
-    arr(obj((await api(`${events}?${query}`, 't1')).body).items).map(obj)
+    arr((await good(api(`${events}?${query}`, 't1'))).items).map(obj)
   const instances = async (ev: Obj): Promise<string[]> =>
     (await list(`singleEvents=true&iCalUID=${String(ev.iCalUID)}`)).map(({ id }) =>
       String(id).replace(`${String(ev.id)}_`, ''),
@@ -3521,6 +3526,9 @@ async function calendarEdgesHttp(at: string): Promise<void> {
     const whole = await send('POST', events, raw(`"sequence":${value}`))
     eq(`edges: ${value} is no number`, whole.status, 400)
   }
+  const open = await make({ ...timed, guestsCanModify: true })
+  const same = await patch(String(open.id), { guestsCanModify: {} })
+  eq('edges: a flag that is no text changes nothing', same.guestsCanModify ?? null, true)
   const odd = await send(
     'POST',
     events,
@@ -3577,6 +3585,28 @@ async function calendarEdgesHttp(at: string): Promise<void> {
     [],
   )
 
+  for (const [year, next] of [
+    ['0000', '0001'],
+    ['0099', '0100'],
+  ] as const) {
+    const old = await make({
+      start: slot(`${year}-12-31T12:00:00Z`, 'UTC'),
+      end: slot(`${year}-12-31T13:00:00Z`, 'UTC'),
+      ...daily,
+    })
+    // New York's own time was 4:56:02 behind until 1883.
+    eq(
+      `edges: the year ${year} is read as it is`,
+      obj(old.start).dateTime ?? null,
+      `${year}-12-31T07:04:00-04:56`,
+    )
+    eq(`edges: and a series runs on from ${year}`, await instances(old), [
+      `${year}1231T120000Z`,
+      `${next}0101T120000Z`,
+      `${next}0102T120000Z`,
+    ])
+  }
+
   const auckland = 'Pacific/Auckland'
   const dated = await make({
     start: slot('2026-06-03T09:00:00', auckland),
@@ -3600,26 +3630,36 @@ async function calendarEdgesHttp(at: string): Promise<void> {
     [[own.toUpperCase(), true]],
   )
 
-  const shown = {
-    id: 'shown0',
+  const at9 = {
     calendarId: own,
     startDateTime: '2026-09-11T13:00:00Z',
     endDateTime: '2026-09-11T14:00:00Z',
     created: EPOCH,
     updated: EPOCH,
-    details: JSON.stringify({
+  }
+  const one9 = { dateTime: at9.startDateTime }
+  const stored = (id: string, details: Obj): Obj => ({
+    ...at9,
+    id,
+    details: JSON.stringify(details),
+  })
+  const rows = [
+    stored('shown0', {
       visibility: 'public',
       recurringEventId: 'hidden0',
-      originalStartTime: { dateTime: '2026-09-11T13:00:00Z' },
+      originalStartTime: one9,
     }),
-  }
-  eq('edges: a row', (await post(`${base}/_world/rows`, 't1', { events: [shown] })).status, 200)
+    stored('open0', { visibility: 'public', ...daily }),
+    stored('shut0', { visibility: 'private', recurringEventId: 'open0', originalStartTime: one9 }),
+  ]
+  eq('edges: rows', (await post(`${base}/_world/rows`, 't1', { events: rows })).status, 200)
+  const seen = async (id: string): Promise<JsonValue> => (await get(id)).visibility ?? null
   await patch('shown0', { visibility: 'default' })
-  eq(
-    'edges: an instance does not open its series',
-    (await get('hidden0')).visibility ?? null,
-    'private',
-  )
+  eq('edges: an instance does not open its series', await seen('hidden0'), 'private')
+  await patch('open0', { visibility: 'default' })
+  eq('edges: nor a series an instance', await seen('shut0'), 'private')
+  await patch('open0', { visibility: 'confidential' })
+  eq('edges: which it may close', await seen('shut0'), 'confidential')
 
   const calendarList = `${v3}/users/me/calendarList`
   const page = async (query: string): Promise<{ status: number; body: Obj }> => {

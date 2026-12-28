@@ -50,6 +50,23 @@ export function isVisible(cal: CalendarEntry, ev: CalendarEvent): boolean {
 }
 
 /**
+ * How much an event's visibility hides. Calendar gives a series a stricter one
+ * set on an instance, and ignores a looser one.
+ */
+export function strictness({ details }: CalendarEvent): number {
+  return ['public', 'default', 'private', 'confidential'].indexOf(
+    asStr(details.visibility) ?? 'default',
+  )
+}
+
+/** An event's details with the visibility of another. */
+export function withVisibility({ details }: CalendarEvent, from: CalendarEvent): JsonObj {
+  const { visibility } = from.details
+  const { visibility: _, ...rest } = details
+  return visibility === undefined ? rest : { ...rest, visibility }
+}
+
+/**
  * Live, twice the microseconds of the event's last write. A write of reminders
  * alone does not move `updated`, so it tells here in the part of a millisecond.
  */

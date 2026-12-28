@@ -105,7 +105,17 @@ function clockIn(timeZone: string): Intl.DateTimeFormat {
   return clock
 }
 
-export function zoneOffsetMs(instant: number, timeZone: string): number {
+/** Midnight UTC of a day, whose parts may run over. `Date.UTC` takes a year below 100 for 19xx. */
+export function utcDay(year: number, month: number, day: number): number {
+  return new Date(0).setUTCFullYear(year, month, day)
+}
+
+// The Gregorian calendar repeats itself after so many days.
+const YEARS_400 = 146_097 * 86_400_000
+
+export function zoneOffsetMs(at: number, timeZone: string): number {
+  // The formatter has no year 0, and no zone had changed its clocks by 500.
+  const instant = at < Date.UTC(101, 0, 1) ? at + YEARS_400 : at
   const parts = clockIn(timeZone).formatToParts(new Date(instant))
   const get = (t: string): number => Number(parts.find((p) => p.type === t)?.value ?? '0')
   const asUtc = Date.UTC(

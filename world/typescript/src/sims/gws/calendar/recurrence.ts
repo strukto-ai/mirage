@@ -15,7 +15,15 @@
 import type { JsonValue } from '../../../engine/index.ts'
 import type { CalendarEvent, EventTime } from '../store/types.ts'
 import { asObj, asStr } from '../wire/json.ts'
-import { isIanaZone, parseDate, parseDateTime, slotMs, wallClockMs, zoneOffsetMs } from './zone.ts'
+import {
+  isIanaZone,
+  parseDate,
+  parseDateTime,
+  slotMs,
+  utcDay,
+  wallClockMs,
+  zoneOffsetMs,
+} from './zone.ts'
 
 const DAY_MS = 86_400_000
 // Live Calendar gives a series 730 instances, whatever its rules and RDATEs, and
@@ -238,12 +246,11 @@ function seriesOf(
 function period(rule: Rule, first: number, n: number): [number, number] {
   const day = new Date(first)
   const [year, month] = [day.getUTCFullYear(), day.getUTCMonth()]
-  if (rule.freq === 'YEARLY') return [Date.UTC(year + n, 0, 1), Date.UTC(year + n + 1, 0, 1)]
-  if (rule.freq === 'MONTHLY')
-    return [Date.UTC(year, month + n, 1), Date.UTC(year, month + n + 1, 1)]
+  if (rule.freq === 'YEARLY') return [utcDay(year + n, 0, 1), utcDay(year + n + 1, 0, 1)]
+  if (rule.freq === 'MONTHLY') return [utcDay(year, month + n, 1), utcDay(year, month + n + 1, 1)]
   const span = rule.freq === 'WEEKLY' ? 7 : 1
   const back = span === 7 ? (day.getUTCDay() - rule.weekStart + 7) % 7 : 0
-  const from = Date.UTC(year, month, day.getUTCDate() - back + n * span)
+  const from = utcDay(year, month, day.getUTCDate() - back + n * span)
   return [from, from + span * DAY_MS]
 }
 
@@ -267,15 +274,15 @@ function filled(rule: Rule, first: number): Rule {
 // four of its days.
 function weekOf(at: number, weekStart: number): number {
   const middle = at + (3 - ((new Date(at).getUTCDay() - weekStart + 7) % 7)) * DAY_MS
-  return Math.floor((middle - Date.UTC(new Date(middle).getUTCFullYear(), 0, 1)) / DAY_MS / 7) + 1
+  return Math.floor((middle - utcDay(new Date(middle).getUTCFullYear(), 0, 1)) / DAY_MS / 7) + 1
 }
 
 function falls(rule: Rule, at: number): boolean {
   const day = new Date(at)
   const [year, month] = [day.getUTCFullYear(), day.getUTCMonth()]
-  const [open, close] = [Date.UTC(year, month, 1), Date.UTC(year, month + 1, 1)]
+  const [open, close] = [utcDay(year, month, 1), utcDay(year, month + 1, 1)]
   if (rule.months.length > 0 && !rule.months.includes(month + 1)) return false
-  const [newYear, nextYear] = [Date.UTC(year, 0, 1), Date.UTC(year + 1, 0, 1)]
+  const [newYear, nextYear] = [utcDay(year, 0, 1), utcDay(year + 1, 0, 1)]
   const inYear = [(at - newYear) / DAY_MS + 1, (at - nextYear) / DAY_MS]
   if (rule.yearDays.length > 0 && !rule.yearDays.some((n) => inYear.includes(n))) return false
   if (rule.weeks.length > 0 && !rule.weeks.includes(weekOf(at, rule.weekStart))) return false

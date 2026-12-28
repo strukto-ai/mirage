@@ -143,10 +143,10 @@ export function asSent(body: JsonObj): JsonObj {
     const kind = Object.hasOwn(kinds, name) ? kinds[name] : undefined
     let read: JsonValue | undefined = value
     if (value !== null && kind !== undefined) {
-      if (kind === 'text') read = textOf(value)
-      else if (kind === 'flag') read = String(textOf(value)).toLowerCase() === 'true'
+      if (kind === 'text' || kind === 'flag') read = textOf(value)
       else if (kind === 'whole') read = wholeOf(value, name)
       else if (!isOf(kind, value)) read = undefined
+      if (kind === 'flag' && read !== undefined) read = String(read).toLowerCase() === 'true'
     }
     if (read !== undefined) out[name] = read
   }
