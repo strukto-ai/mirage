@@ -2275,10 +2275,13 @@ def _apart_sources(
 
     def apart(path: PathSpec) -> bool:
         for name in named(path):
-            while name:
-                if name in made:
-                    return False
+            # The root, which every path is inside, is the empty name.
+            while name not in made:
+                if not name:
+                    break
                 name = name.rpartition("/")[0]
+            else:
+                return False
         return True
 
     return [src for src, _ in pairs if src.walk_error is None and apart(src)]

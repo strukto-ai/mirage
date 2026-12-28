@@ -1067,6 +1067,7 @@ async def test_cp_asks_for_a_source_in_the_destination_in_its_turn() -> None:
             "old\n",
         ),
         ("cp -r --parents /s/x /d/s /d; cat /d/d/s/x", "hi\n"),
+        ("mkdir /s/n; cp /s/x /s/n/f; cp -r /s/. /n/f /; cat /f", "hi\n"),
     ],
 )
 async def test_cp_finds_a_source_the_line_made_beside_its_targets(
