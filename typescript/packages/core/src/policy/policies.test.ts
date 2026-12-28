@@ -478,6 +478,12 @@ describe('Policies', () => {
 
   it('names what a policy threw by its class, not by a name it set', async () => {
     class Refused extends RangeError {}
+    class Trap extends Error {}
+    Object.defineProperty(Trap.prototype, 'constructor', {
+      get: () => {
+        throw new Error('SECRET')
+      },
+    })
     const named = Object.assign(new Refused('SECRET'), { name: 'SECRET' })
     const throws = Object.defineProperty(new TypeError('SECRET'), 'name', {
       get: () => {
@@ -487,7 +493,7 @@ describe('Policies', () => {
     const messages: string[] = []
     const stop = onLog('mirage.policy.policies', 'error', (message) => messages.push(message))
     try {
-      for (const thrown of [named, throws]) {
+      for (const thrown of [named, throws, new Trap('SECRET')]) {
         const policies = new Policies()
         policies.add({
           preCommand: () => {
@@ -502,6 +508,7 @@ describe('Policies', () => {
     expect(messages.map((message) => message.split(' raised ')[1])).toEqual([
       'Refused',
       'TypeError',
+      'Error',
     ])
   })
 

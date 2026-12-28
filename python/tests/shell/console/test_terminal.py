@@ -381,15 +381,18 @@ async def test_held_output_fits_in_max_memory():
 
 
 @pytest.mark.asyncio
-async def test_the_hosts_notes_follow_what_the_line_wrote_while_they_fit():
-    tty = Terminal()
+@pytest.mark.parametrize("kind", [Terminal, Held])
+async def test_the_hosts_notes_follow_what_the_line_wrote_while_they_fit(kind):
+    tty = kind()
 
     async def write() -> None:
+        await tty.emit(Channel.STDOUT, b"a\n")
         await tty.emit(Channel.STDERR, b"warn\n")
         for note in ("one", "two", "three"):
             tty.note(note)
 
-    await run_with_memory(MemoryBudget(16, lambda: 0), write())
-    assert tty.drain() == (b"", b"warn\none\ntwo\n")
+    await run_with_memory(MemoryBudget(18, lambda: 0), write())
+    assert tty.held == 15
+    assert tty.drain() == (b"a\n", b"warn\none\ntwo\n")
     tty.note("free")
     assert tty.take() == (b"", b"free\n")
