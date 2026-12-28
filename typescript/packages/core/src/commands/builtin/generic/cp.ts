@@ -2054,9 +2054,13 @@ function apartSources(
   const made = new Set(pairs.flatMap(([, target]) => named(target)))
   const apart = (path: PathSpec): boolean =>
     named(path).every((name) => {
-      for (let at = name; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
-        if (made.has(at)) return false
-      return true
+      let at = name
+      while (!made.has(at)) {
+        // The root, which every path is inside, is the empty name.
+        if (at === '') return true
+        at = at.slice(0, Math.max(0, at.lastIndexOf('/')))
+      }
+      return false
     })
   return pairs.map(([src]) => src).filter((src) => src.walkError === null && apart(src))
 }

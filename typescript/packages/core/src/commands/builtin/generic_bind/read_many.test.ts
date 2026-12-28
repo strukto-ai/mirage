@@ -402,6 +402,7 @@ describe('grouped reads through Workspace.shell', () => {
       'old\n',
     ],
     ['cp -r --parents /s/x /d/s /d; cat /d/d/s/x', 'hi\n'],
+    ['mkdir /s/n; cp /s/x /s/n/f; cp -r /s/. /n/f /; cat /f', 'hi\n'],
   ])('finds a source the line made beside its targets: %s', async (line, made) => {
     const told = await run(new WholeVFS(), `mkdir /s /d; echo hi > /s/x; ${line}`)
     expect(told).toEqual([made, '', 0])

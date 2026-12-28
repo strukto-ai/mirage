@@ -4342,13 +4342,16 @@ it.each([
 // Mirrors test_diff.py.
 it('fails a stat asked ahead when its entry is compared', async () => {
   const flags = parseLineFlags(['-ru', 'sub', 'sub2'], specOf('diff'), 'diff', '/').flagKwargs
-  const dispatch: DispatchFn = () => Promise.reject(new Error('no time of one'))
+  const dispatch: DispatchFn = (op) =>
+    op === 'stat'
+      ? Promise.reject(new Error('no time of one'))
+      : Promise.resolve([null, new IOResult()])
   const ctx = {
     flags,
     stdin: null,
     vfs: new Files(dispatch, null, null, { logOps: false }),
   } as unknown as Context
-  const compared = diffRun(
+  const [, io] = await diffRun(
     [operand('sub', '/d/sub'), operand('sub2', '/d/sub2')],
     ctx,
     (p) => {
@@ -4359,7 +4362,7 @@ it('fails a stat asked ahead when its entry is compared', async () => {
     null,
     () => undefined,
   )
-  await expect(compared).rejects.toThrow('no time of one')
+  expect([await io.stderrStr(), io.exitCode]).toEqual(['diff: no time of one\n', 2])
 })
 
 // A switched-off -X in a keyword flag bag is no file at all. Mirrors
