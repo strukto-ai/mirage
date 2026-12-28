@@ -248,6 +248,15 @@ def parse_flags(
     )
 
 
+def reads_whole(parsed: CmpFlags) -> bool:
+    """Whether equal files are read from start to end, with no -n or skip.
+
+    Args:
+        parsed (CmpFlags): the options.
+    """
+    return parsed.limit is None and not any(parsed.skip)
+
+
 async def cmp_generic(
     parsed: CmpFlags,
     paths: list[PathSpec],
@@ -256,6 +265,7 @@ async def cmp_generic(
     stream: PolymorphicReadFn,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     length_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    read_operands: Callable[..., None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare two files byte by byte, GNU cmp semantics.
 
@@ -277,6 +287,7 @@ async def cmp_generic(
         size_of (Callable | None): a regular file's size, for ``-s``.
         length_of (Callable | None): a file's size for ``-l``; size_of
             when None.
+        read_operands (Callable | None): fetches the operands together.
     """
     silent, verbose, limit = parsed.silent, parsed.verbose, parsed.limit
     skip = parsed.skip
@@ -306,6 +317,8 @@ async def cmp_generic(
         and await _sizes_differ(size_of, (p0, p1), skip, limit)
     ):
         return None, IOResult(exit_code=1)
+    if read_operands is not None and reads_whole(parsed):
+        read_operands(paths, stops=verbose)
     # GNU cmp reserves exit 1 for "files differ"; trouble is exit 2.
     # diffutils 3.10 opens both operands before it reads either, and -s
     # drops the message only for an operand it cannot open: a directory

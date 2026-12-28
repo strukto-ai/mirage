@@ -985,10 +985,27 @@ async def test_a_command_reads_its_files_in_one_batch(line: str) -> None:
     assert not vfs.reads and not vfs.stats
 
 
-async def test_a_pipe_its_reader_may_close_gets_no_batch() -> None:
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tac /db/a /db/b",
+        "cmp -l /db/a /db/b",
+        "zcmp -l /db/a /db/b",
+        "rg o /db/a /db/b",
+    ],
+)
+async def test_a_pipe_its_reader_may_close_gets_no_batch(line: str) -> None:
     vfs = WholeVFS()
-    assert await _run(vfs, "tac /db/a /db/b | head -n 1") == ("two\n", "", 0)
+    out, _, code = await _run(vfs, f"{line} | head -n 1")
+    assert out.count("\n") == 1 and code == 0
     assert ["a", "b"] not in [group[0] for group in vfs.groups]
+    assert vfs.together["read"] == 1
+
+
+async def test_cmp_s_reads_nothing_where_the_sizes_differ() -> None:
+    vfs = WholeVFS()
+    assert await _run(vfs, "cmp -s /db/a /db/empty") == ("", "", 1)
+    assert not vfs.reads and not vfs.groups
 
 
 @pytest.mark.parametrize(
@@ -996,7 +1013,10 @@ async def test_a_pipe_its_reader_may_close_gets_no_batch() -> None:
     [
         "od -N 3 /db/a /db/b",
         "hexdump -n 3 /db/a /db/b",
+        "cd /db; od --traditional a 2",
+        "cd /db; od a +2",
         "cmp -n 2 /db/a /db/b",
+        "zcmp -n 2 /db/a /db/b",
         "zgrep -q o /db/a /db/b",
     ],
 )
@@ -1034,6 +1054,30 @@ async def test_cp_asks_for_a_source_in_the_destination_in_its_turn() -> None:
             await result.stderr_str()
             == "cp: '/d/x' and '/d/x' are the same file\n"
         )
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("line", "made"),
+    [
+        (
+            "echo old > /d/x; ln -s /d/x~ /alias;"
+            " cp -L --backup=simple /s/x /alias /d; cat /d/alias",
+            "old\n",
+        ),
+        ("cp -r --parents /s/x /d/s /d; cat /d/d/s/x", "hi\n"),
+    ],
+)
+async def test_cp_finds_a_source_the_line_made_beside_its_targets(
+    line: str, made: str
+) -> None:
+    workspace = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await workspace.shell("mkdir /s /d; echo hi > /s/x")
+        result = await workspace.shell(line)
+        assert await result.stdout_str() == made
+        assert await result.stderr_str() == ""
     finally:
         await workspace.close()
 
@@ -1097,3 +1141,16 @@ async def test_diff_reads_two_folders_files_together(
     assert await _run(vfs, f"diff {option} /db/x /db/y") == (output, "", 1)
     assert [sorted(group[0]) for group in vfs.groups] == [read]
     assert not vfs.reads
+
+
+class LiveVFS(FoldersVFS):
+    """Folders whose listings are not kept, so each entry is stat'ed."""
+
+    index_ttl = 0
+
+
+async def test_diff_asks_once_for_an_entry_on_both_sides() -> None:
+    vfs = LiveVFS()
+    assert (await _run(vfs, "diff -y /db/x /db/x"))[2] == 0
+    named = [name for name in vfs.stats if "/" in name]
+    assert sorted(named) == ["x/a", "x/b", "x/only"]

@@ -509,7 +509,9 @@ class ReadAhead:
                 the walk may read once it has read this one, None for no
                 bound.
         """
-        self.every = self.every_operand = True
+        self.every = True
+        # A reader that may leave early gets the named files one at a time.
+        self.every_operand |= self.reads_on(True)
         self.reads = reads
         self.left = left
         self.width = max(self.width, self.warm_width)

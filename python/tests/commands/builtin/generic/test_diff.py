@@ -329,6 +329,34 @@ async def test_unified_headers_read_the_time_the_namespace_keeps():
 
 
 @pytest.mark.asyncio
+async def test_a_stat_asked_ahead_fails_when_its_entry_is_compared():
+    async def readdir(path: PathSpec) -> list[str]:
+        return ["one", "two"]
+
+    async def stat(path: PathSpec) -> FileStat:
+        if path.virtual == "/d/sub2/two":
+            raise RuntimeError("no stat of two")
+        return await _stat(path)
+
+    async def stat_path(path: str | PathSpec) -> FileStat | None:
+        raise RuntimeError("no time of one")
+
+    _, io = await diff(
+        [_operand("sub", "/d/sub"), _operand("sub2", "/d/sub2")],
+        stream=_unread,
+        readdir_fn=readdir,
+        stat_fn=stat,
+        flags=DiffFlags(DiffOptions(mode="unified"), recursive=True),
+        stat_path=stat_path,
+        reads=lambda files: None,
+    )
+    assert (await io.stderr_str(), io.exit_code) == (
+        "diff: no time of one\n",
+        2,
+    )
+
+
+@pytest.mark.asyncio
 async def test_unified_headers_read_in_the_tz_zone_with_every_digit():
     async def read(path: PathSpec) -> bytes:
         return b"x\n"

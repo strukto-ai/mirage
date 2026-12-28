@@ -3855,16 +3855,18 @@ async def cp_generic(
             and not (duplicates is not None and duplicates(src, target))
         )
     # A copy made earlier on the line may land on a later source, so that
-    # one is asked for in its turn.
+    # one is asked for in its turn. A backup and --parents make names besides
+    # the targets, so under them every source is.
+    together = (
+        []
+        if flags.parents or backup_displaces(flags.backup)
+        else _apart_sources(
+            pairs, copies.links if copies is not None else None, key_of
+        )
+    )
     look = partial(
         dest_stat,
-        SiblingReads(concurrent_reads).stats(
-            stat,
-            _apart_sources(
-                pairs, copies.links if copies is not None else None, key_of
-            ),
-            root_of=root_of,
-        ),
+        SiblingReads(concurrent_reads).stats(stat, together, root_of=root_of),
         copies,
     )
     for src, target in pairs:
