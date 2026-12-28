@@ -71,6 +71,9 @@ export function formatNumber(value: number, format: JsonObj): string | null {
   if (pick === null) return '#####'
   const section = parseSection(numbers[pick] ?? '')
   if (section === null) return null
+  // Unconfirmed: a fraction with a part too large to be a number shows as if it had no format.
+  const { denominator, shift } = section
+  if (denominator !== null && !Number.isFinite(value * 10 ** shift * denominator)) return null
   const conditional = numbers.some((one) => CONDITION.test(one))
   const shown = render(Math.abs(value), section)
   // What rounds to nothing has no sign.
@@ -154,8 +157,7 @@ function parseSection(text: string): Section | null {
       s.pieces.push({ text: '.' })
     } else if (i === slash) {
       part = 'under'
-      const named = Number(/^[1-9]/.test(parts[i + 1] ?? '') ? parts[i + 1] : 0)
-      s.denominator = Math.min(named, Number.MAX_VALUE)
+      s.denominator = Number(/^[1-9]/.test(parts[i + 1] ?? '') ? parts[i + 1] : 0)
       s.pieces.push({ text: '/', part })
     } else if (piece === ',' && s.pieces.some((one) => one.part !== undefined)) {
       const next = parts.slice(i).find((one) => one !== ',')

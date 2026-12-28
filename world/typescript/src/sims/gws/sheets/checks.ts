@@ -1505,7 +1505,16 @@ async function corners(client: Client): Promise<void> {
   assert.deepEqual(await numbered(1.5, '0 #/9007199254740992'), [
     ['1 4503599627370496/9007199254740992'],
   ])
-  await numbered(1.5, `0 #/${'9'.repeat(309)}`)
+  // A fraction with a part too large to be a number shows none.
+  for (const [value, asked, shown] of [
+    [0, `#/${'9'.repeat(309)}`, '0'],
+    [2, `#/${'9'.repeat(309)}`, '2'],
+    [1.5, `0 #/${'9'.repeat(309)}`, '1.5'],
+    [2, `#/${'9'.repeat(308)}`, '2'],
+    [1e308, '#/2', '1E+308'],
+  ] as const)
+    assert.deepEqual(await numbered(value, asked), [[shown]])
+  assert.deepEqual(await numbered(1e308, '0%'), [[`1${'0'.repeat(310)}%`]])
   const [nines, letters] = ['9'.repeat(309), 'Z'.repeat(300)]
   for (const place of [`R1C${nines}`, `R${nines}C1`, `${letters}1`, `A${nines}`]) {
     const { status } = await client.send('GET', `/${book.id}/values/S!${place}`)
