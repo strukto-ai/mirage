@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from collections import deque
@@ -251,20 +250,38 @@ def quote_header_name(name: str) -> str:
 
 
 async def _both_sides[T](
-    first: Awaitable[T], second: Awaitable[T]
+    walk: _Walk,
+    paths: Sequence[PathSpec],
+    ask: Callable[[int], Awaitable[T]],
 ) -> tuple[T, T]:
-    """The two sides asked together, the first side's failure raised first.
+    """What each side answers, the two asked together where their mounts
+    take two calls at once, and the first side's failure raised first.
 
     Args:
-        first (Awaitable[T]): what the first side answers.
-        second (Awaitable[T]): what the second side answers.
+        walk (_Walk): the comparison's reads.
+        paths (Sequence[PathSpec]): the two sides.
+        ask (Callable[[int], Awaitable[T]]): asks for a side, 0 or 1.
     """
-    one, two = await asyncio.gather(first, second, return_exceptions=True)
-    if isinstance(one, BaseException):
-        raise one
-    if isinstance(two, BaseException):
-        raise two
+    width = walk.concurrent_reads
+    one, two = [
+        answer
+        async for answer in glob_level(
+            (0, 1),
+            ask,
+            None if width is None else lambda side: width(paths[side].virtual),
+        )
+    ]
     return one, two
+
+
+def _reported(exc: Exception) -> bool:
+    """Whether diff reports a failure as trouble of its own, where any
+    other ends the command.
+
+    Args:
+        exc (Exception): the failure.
+    """
+    return isinstance(exc, (*FS_ERRORS, ApiError, RuntimeError))
 
 
 async def _header_time(walk: _Walk, path: PathSpec, absent: bool) -> str:
@@ -479,7 +496,8 @@ async def _diff_pair(
     name2 = _labelled(walk, path2, 1)
     headed = flags.options.mode in ("unified", "context")
 
-    async def header(side: int, path: PathSpec) -> str:
+    async def header(side: int) -> str:
+        path = (path1, path2)[side]
         if not headed:
             return ""
         if side < len(flags.labels):
@@ -490,7 +508,7 @@ async def _diff_pair(
             + await _header_time(walk, path, absent[side])
         )
 
-    headers = await _both_sides(header(0, path1), header(1, path2))
+    headers = await _both_sides(walk, (path1, path2), header)
     options = replace(
         flags.options,
         old_label=byte_view(name1),
@@ -783,6 +801,8 @@ async def _looked_up(
         try:
             return path.virtual, await walk.stat_fn(path)
         except Exception as exc:
+            if not _reported(exc):
+                raise
             return path.virtual, exc
 
     width = walk.concurrent_reads
@@ -892,9 +912,11 @@ async def _diff_dirs(
             above[1] if absent[1] else (*above[1], real(dir_b.virtual)),
         )
     )
+    dirs = (dir_a, dir_b)
     names_a, names_b = await _both_sides(
-        _entries(walk, dir_a, absent[0], start),
-        _entries(walk, dir_b, absent[1], start),
+        walk,
+        dirs,
+        lambda side: _entries(walk, dirs[side], absent[side], start),
     )
     left = _name(dir_a).rstrip("/")
     right = _name(dir_b).rstrip("/")
@@ -1221,8 +1243,7 @@ async def _compare(
         # is named at once, and a directory beside anything else stands
         # for its entry of that one's name.
         probes = await _both_sides(
-            _operand_row(walk, stat_fn, paths[0]),
-            _operand_row(walk, stat_fn, paths[1]),
+            walk, paths, lambda side: _operand_row(walk, stat_fn, paths[side])
         )
         rows = [row for row, _ in probes]
         if (rows[0] is None and rows[1] is None) or any(e for _, e in probes):
@@ -1335,15 +1356,14 @@ async def _compare(
         if all(dirs):
             if flags.recursive:
                 await _both_sides(
-                    *(
-                        before_full_walk(
-                            None if gone else dispatch,
-                            path,
-                            "diff",
-                            exit_code=2,
-                        )
-                        for path, gone in zip(paths, absent, strict=True)
-                    )
+                    walk,
+                    paths,
+                    lambda side: before_full_walk(
+                        None if absent[side] else dispatch,
+                        paths[side],
+                        "diff",
+                        exit_code=2,
+                    ),
                 )
             output: list[ByteSource] = []
             try:

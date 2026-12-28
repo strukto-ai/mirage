@@ -2036,7 +2036,7 @@ export function within(path: string, root: string): boolean {
 
 // The sources no copy on the line can change: none is, or is inside, a path a
 // copy makes, by its name, by what links lead to or by the store that holds
-// it. Mirrors Python's _apart_sources.
+// it, nor spelled through one (`dotted`). Mirrors Python's _apart_sources.
 function apartSources(
   pairs: readonly (readonly [PathSpec, PathSpec])[],
   links: LinkView | undefined,
@@ -2062,7 +2062,9 @@ function apartSources(
       }
       return false
     })
-  return pairs.map(([src]) => src).filter((src) => src.walkError === null && apart(src))
+  return pairs
+    .map(([src]) => src)
+    .filter((src) => src.walkError === null && src.dotted === null && apart(src))
 }
 
 // Recreate a source tree's directories under the destination root, for the

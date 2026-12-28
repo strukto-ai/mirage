@@ -2254,7 +2254,7 @@ def _apart_sources(
 ) -> list[PathSpec]:
     """The sources no copy on the line can change: none is, or is inside, a
     path a copy makes, by its name, by what links lead to or by the store
-    that holds it.
+    that holds it, nor spelled through one (``dotted``).
 
     Args:
         pairs (Sequence[tuple[PathSpec, PathSpec]]): each source and its
@@ -2284,7 +2284,11 @@ def _apart_sources(
                 return False
         return True
 
-    return [src for src, _ in pairs if src.walk_error is None and apart(src)]
+    return [
+        src
+        for src, _ in pairs
+        if src.walk_error is None and src.dotted is None and apart(src)
+    ]
 
 
 async def _copy_entry(

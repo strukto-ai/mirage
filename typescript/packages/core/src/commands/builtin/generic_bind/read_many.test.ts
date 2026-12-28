@@ -191,10 +191,10 @@ class ListedPastBudgetVFS extends GroupedVFS {
 
 /** A mount that sends each file whole, and counts the most stats and the most reads it was asked for at once. */
 class WholeVFS extends GroupedVFS {
-  private readonly asking = { stat: 0, read: 0 }
-  readonly together = { stat: 0, read: 0 }
+  private readonly asking = { stat: 0, read: 0, list: 0 }
+  readonly together = { stat: 0, read: 0, list: 0 }
 
-  private async asked(kind: 'stat' | 'read'): Promise<void> {
+  protected async asked(kind: 'stat' | 'read' | 'list'): Promise<void> {
     this.asking[kind] += 1
     this.together[kind] = Math.max(this.together[kind], this.asking[kind])
     for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve))
@@ -235,25 +235,22 @@ class FoldersVFS extends WholeVFS {
     return super.stat(path)
   }
 
-  override readdir(path: PathSpec): Promise<FileStat[]> {
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    await this.asked('list')
     this.listings.push(path.vfsPath)
     if (path.vfsPath === '')
-      return Promise.resolve(
-        ['x', 'y'].map((name) => new FileStat({ name, type: FileType.DIRECTORY })),
-      )
+      return ['x', 'y'].map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
     const folder = `${path.vfsPath}/`
-    return Promise.resolve(
-      [...this.files]
-        .filter(([key]) => key.startsWith(folder))
-        .map(
-          ([key, data]) =>
-            new FileStat({
-              name: key.slice(folder.length),
-              type: FileType.FILE,
-              size: data.length,
-            }),
-        ),
-    )
+    return [...this.files]
+      .filter(([key]) => key.startsWith(folder))
+      .map(
+        ([key, data]) =>
+          new FileStat({
+            name: key.slice(folder.length),
+            type: FileType.FILE,
+            size: data.length,
+          }),
+      )
   }
 }
 
@@ -384,7 +381,7 @@ describe('grouped reads through Workspace.shell', () => {
     expect(vfs.stats).toHaveLength(3)
     // The first file goes out beside the batch of the others.
     expect(vfs.reads[0]).toBe('a')
-    expect(vfs.together).toEqual({ stat: 3, read: 2 })
+    expect(vfs.together).toEqual({ stat: 3, read: 2, list: 0 })
   })
 
   it('asks for a source cp has just made in its turn', async () => {
@@ -403,6 +400,7 @@ describe('grouped reads through Workspace.shell', () => {
     ],
     ['cp -r --parents /s/x /d/s /d; cat /d/d/s/x', 'hi\n'],
     ['mkdir /s/n; cp /s/x /s/n/f; cp -r /s/. /n/f /; cat /f', 'hi\n'],
+    ['echo f > /f; cp -r /s /d/s/../../f /d; cat /d/f', 'f\n'],
   ])('finds a source the line made beside its targets: %s', async (line, made) => {
     const told = await run(new WholeVFS(), `mkdir /s /d; echo hi > /s/x; ${line}`)
     expect(told).toEqual([made, '', 0])
@@ -420,6 +418,15 @@ describe('grouped reads through Workspace.shell', () => {
     expect(await run(vfs, `diff ${option} /db/x /db/y`)).toEqual([output, '', 1])
     expect(vfs.groups.map(([keys]) => [...keys].sort())).toEqual([read])
     expect(vfs.reads).toEqual([])
+  })
+
+  it.each([1, 2])('has diff ask for %i at once where its mount takes no more', async (width) => {
+    class NarrowVFS extends LiveVFS {
+      override readonly concurrentReads = width
+    }
+    const vfs = new NarrowVFS()
+    expect((await run(vfs, 'diff -ru /db/x /db/y'))[2]).toBe(1)
+    expect([vfs.together.list, vfs.together.stat]).toEqual([width, width])
   })
 
   it('asks once for an entry diff has on both sides', async () => {

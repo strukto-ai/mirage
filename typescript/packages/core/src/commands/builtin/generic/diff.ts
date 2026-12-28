@@ -498,13 +498,38 @@ export function quoteHeaderName(name: string): string {
   return `"${out}"`
 }
 
-// The two sides asked together, the first side's failure raised first. Mirrors
-// Python's `_both_sides`.
-async function bothSides<T>(first: Promise<T>, second: Promise<T>): Promise<[T, T]> {
-  const [one, two] = await Promise.allSettled([first, second])
-  if (one.status === 'rejected') throw one.reason
-  if (two.status === 'rejected') throw two.reason
-  return [one.value, two.value]
+// What each side answers, the two asked together where their mounts take two
+// calls at once, and the first side's failure thrown first. Mirrors Python's
+// `_both_sides`.
+async function bothSides<T>(
+  walk: Walk,
+  paths: readonly [PathSpec, PathSpec],
+  ask: (side: 0 | 1) => Promise<T>,
+): Promise<[T, T]> {
+  const width = walk.concurrentReads
+  const sides: readonly (0 | 1)[] = [0, 1]
+  const answers: T[] = []
+  const asked = globLevel(
+    sides,
+    ask,
+    width === undefined ? undefined : (side) => width(paths[side].virtual),
+  )
+  for await (const answer of asked) answers.push(answer)
+  return answers as [T, T]
+}
+
+// Whether diff reports a failure as trouble of its own, where any other ends
+// the command. Mirrors Python's `_reported`.
+function reported(err: unknown): boolean {
+  if (isFsError(err)) return true
+  return !(
+    err instanceof Fatal ||
+    err instanceof UsageError ||
+    err instanceof CommandTimeoutError ||
+    err instanceof MemoryExhausted ||
+    err instanceof PipeClosed ||
+    (err instanceof Error && err.name === 'AbortError')
+  )
 }
 
 // The time a unified or context header gives one side, as diffutils prints
@@ -711,13 +736,14 @@ async function diffPair(
   const name1 = labelled(walk, path1, 0)
   const name2 = labelled(walk, path2, 1)
   const headed = options.mode === 'unified' || options.mode === 'context'
-  const header = async (at: 0 | 1, path: PathSpec): Promise<string> => {
+  const header = async (at: 0 | 1): Promise<string> => {
     if (!headed) return ''
+    const path = at === 0 ? path1 : path2
     return (
       labels[at] ?? `${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, absent[at])}`
     )
   }
-  const headers = await bothSides(header(0, path1), header(1, path2))
+  const headers = await bothSides(walk, [path1, path2], header)
   // Two names for one file are one file, which GNU never reads.
   const same =
     !absent[0] && !absent[1] && sameFile(walk.real, path1, path2) && !showsCommon(options)
@@ -936,6 +962,7 @@ async function lookedUp(
     try {
       return [path.virtual, { status: 'fulfilled', value: await walk.stat(path) }]
     } catch (reason) {
+      if (!reported(reason)) throw reason
       return [path.virtual, { status: 'rejected', reason }]
     }
   }
@@ -1017,9 +1044,9 @@ async function* diffDirs(
           absent[0] ? above[0] : [...above[0], real(dirA.virtual)],
           absent[1] ? above[1] : [...above[1], real(dirB.virtual)],
         ]
-  const [namesA, namesB] = await bothSides(
-    entries(walk, dirA, absent[0], start),
-    entries(walk, dirB, absent[1], start),
+  const dirs = [dirA, dirB] as const
+  const [namesA, namesB] = await bothSides(walk, dirs, (side) =>
+    entries(walk, dirs[side], absent[side], start),
   )
   const left = rstripSlash(dirA.rawPath)
   const right = rstripSlash(dirB.rawPath)
@@ -1316,7 +1343,9 @@ async function compare(
     // GNU stats both operands before it reads either: a missing one is named
     // at once, and a directory beside anything else stands for its entry of
     // that one's name.
-    const probes = await bothSides(operandRow(walk, stat, p0), operandRow(walk, stat, p1))
+    const probes = await bothSides(walk, [p0, p1], (side) =>
+      operandRow(walk, stat, side === 0 ? p0 : p1),
+    )
     const rows: [FileStat | null, FileStat | null] = [probes[0][0], probes[1][0]]
     if ((rows[0] === null && rows[1] === null) || probes.some(([, said]) => said !== null)) {
       // GNU names every operand it could not stat, -N or not.
@@ -1413,9 +1442,8 @@ async function compare(
       throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
     if (directories) {
       if (flags.recursive)
-        await bothSides(
-          beforeFullWalk(absent[0] ? undefined : dispatchOf(ctx), a, 'diff', 2),
-          beforeFullWalk(absent[1] ? undefined : dispatchOf(ctx), b, 'diff', 2),
+        await bothSides(walk, [a, b], (side) =>
+          beforeFullWalk(absent[side] ? undefined : dispatchOf(ctx), side === 0 ? a : b, 'diff', 2),
         )
       const entries: ByteSource[] = []
       try {
@@ -1440,16 +1468,8 @@ async function compare(
         err.output,
         new IOResult({ exitCode: 2, stderr: encodeText(`diff: ${err.message}\n`) }),
       ]
+    if (!reported(err)) throw err
     if (!isFsError(err)) {
-      if (
-        err instanceof Fatal ||
-        err instanceof UsageError ||
-        err instanceof CommandTimeoutError ||
-        err instanceof MemoryExhausted ||
-        err instanceof PipeClosed ||
-        (err instanceof Error && err.name === 'AbortError')
-      )
-        throw err
       return [
         null,
         new IOResult({
