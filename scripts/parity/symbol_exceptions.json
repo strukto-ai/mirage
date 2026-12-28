@@ -1430,6 +1430,14 @@
     "STATES": "Fastify checks the state filter against the record's states by hand; FastAPI validates it against the state enum."
    }
   },
+  "shell/console/terminal": {
+   "python_only": {
+    "Held": "Python collects what a nested line wrote in one growing buffer, so it is not there twice when its policies ask for it whole; a JavaScript byte array cannot grow in place, so TypeScript joins the pieces of a Terminal."
+   },
+   "typescript_only": {
+    "joined": "TypeScript's concat always copies, so joined hands over an output that is in one piece as it is; Python's bytes do that by themselves."
+   }
+  },
   "shell/console/sql": {
    "python_only": {
     "_resolve": "Python wakes a waiter parked on its own loop through call_soon_threadsafe, so it resolves the waiter's future in a module function; TypeScript runs on one loop and resolves its promise directly."
@@ -1462,6 +1470,11 @@
     "PROVIDERS": "Python imports a provider's module by path on first use; TypeScript has no import by name, so each provider module registers its class as it loads.",
     "registerMachine": "Python imports a provider's module by path on first use; TypeScript has no import by name, so each provider module registers its class as it loads.",
     "NODE_PROVIDERS": "The providers @struktoai/mirage-node registers, named for the hint when core is used alone; every Python provider ships in one package."
+   }
+  },
+  "policy/policies": {
+   "typescript_only": {
+    "thrownKind": "A JavaScript error's name is a property its thrower can set, so TypeScript reads the class's own name in one place; Python's type(exc).__name__ is that already."
    }
   },
   "policy/composition": {

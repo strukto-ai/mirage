@@ -85,6 +85,12 @@ _LIVE = frozenset({"session", "vfs", "read", "grammar", "select_lines"})
 # What CPython and monty both start the report of an uncaught error with.
 _TRACEBACK = "Traceback (most recent call last):\n"
 
+# What CPython prints between two errors, one of which led to the other.
+_CHAINED = (
+    "\nDuring handling of the above exception, another exception occurred:\n",
+    "\nThe above exception was the direct cause of the following exception:\n",
+)
+
 
 def _caller_data(caller: PolicyCaller | None) -> JsonValue:
     """A context's caller as a program reads it: the facts a policy
@@ -870,17 +876,24 @@ def _loggable(stderr: str) -> str:
 
     The rest of a traceback can quote what the program was judging: the
     error's message (``int(ctx["output"])``), and the text a SyntaxError
-    shows (``ast.literal_eval(ctx["output"])``).
+    shows (``ast.literal_eval(ctx["output"])``). Of errors that led to one
+    another it names the first and says that another followed: the first
+    one's message can hold anything, a traceback of its own included.
 
     Args:
         stderr (str): all the program wrote.
     """
     said, traceback, rest = stderr.partition(_TRACEBACK)
+    # An exception group draws its traceback behind a bar.
+    bar = "  | " if said.endswith("Exception Group ") else ""
+    more = ", then another error" if any(c in rest for c in _CHAINED) else ""
     for line in rest.split("\n"):
+        line = line.removeprefix(bar)
         if line.startswith('  File "'):
             traceback += f"{line}\n"
         elif not line.startswith(" "):
-            return said + traceback + re.split(r"[\s:]", line, maxsplit=1)[0]
+            kind = re.split(r"[\s:]", line, maxsplit=1)[0]
+            return said + traceback + kind + more
     return said + traceback
 
 

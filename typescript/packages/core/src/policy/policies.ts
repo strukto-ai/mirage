@@ -535,6 +535,17 @@ export async function postVfsGate(
   await refuseOp(ctx, await apart(() => policies.postVfs(ctx)), line ? null : decisions, caller)
 }
 
+/**
+ * What a policy threw, by its class, as Python's `type(exc).__name__` names
+ * it. An error's own `name` is a property a policy can set, to what it was
+ * judging or to a getter that throws.
+ */
+function thrownKind(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error
+  const { constructor } = Object.getPrototypeOf(error) as { constructor?: unknown }
+  return typeof constructor === 'function' && constructor.name !== '' ? constructor.name : 'Error'
+}
+
 /** The line selectors a host policy registers during one postExecute gate. */
 export class LineSelection {
   private readonly selectors: LineSelector[] = []
@@ -595,7 +606,7 @@ export class LineSelection {
           data = concat(parts)
         } catch (error) {
           if (hasAborted(signal)) throw makeAbortError(signal)
-          failure = error instanceof Error ? error.name : typeof error
+          failure = thrownKind(error)
           return {
             kind: 'deny',
             reason: 'line selection failed',
@@ -983,7 +994,7 @@ export class Policies {
         if (hasAborted(signal)) throw makeAbortError(signal)
         if (policy === placement) throw error
         // Its type alone: the message can quote what was judged.
-        const failure = error instanceof Error ? error.name : typeof error
+        const failure = thrownKind(error)
         logger.error?.(`${method} policy ${name} raised ${failure}`)
         answered = { kind: 'deny', reason: `${name} failed`, policy: name, failed: true }
       }

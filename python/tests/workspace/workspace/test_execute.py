@@ -45,6 +45,7 @@ from mirage.utils.abort import ABORT_JOIN_SECONDS, MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.record.types import RecordFields
+from mirage.workspace.workspace.execute import _run_apart
 from tests.fixtures.apply_marks import caching_ram_workspace, capture_marks
 
 
@@ -1638,3 +1639,28 @@ async def test_only_the_typed_lines_output_is_selected():
         ]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_policies_end_before_a_caller_that_is_cancelled_twice():
+    asked, release, ended = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def judge() -> None:
+        asked.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await release.wait()
+            ended.set()
+
+    caller = asyncio.create_task(_run_apart(judge(), due=False))
+    await asked.wait()
+    for _ in range(2):
+        caller.cancel()
+        for _ in range(5):
+            await asyncio.sleep(0)
+    assert not caller.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert ended.is_set()

@@ -24,6 +24,7 @@ import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Channel, Terminal } from '../../shell/console/index.ts'
+import { joined } from '../../shell/console/terminal.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { Limit, PathSpec } from '../../types.ts'
@@ -224,7 +225,7 @@ export async function judgeLine(
       Limit.aggr([limit, bound]),
     )
     stdout = await materialize(guarded)
-    stderr = concat([await materialize(said), await materialize(notice ?? cut)])
+    stderr = joined([await materialize(said), await materialize(notice ?? cut)])
     exitCode = guardedCode
     if (selection !== null && exitCode === 0 && stdout.byteLength > 0) {
       const selected = await selection.apply(stdout, timeout, budgetStart)

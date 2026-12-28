@@ -16,9 +16,19 @@ import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { concat } from '../../utils/bytes.ts'
 import { keptOutputBytes } from '../../observe/observer.ts'
-import { checkMemory } from '../../io/memory.ts'
+import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import { JobConsole, type Outside } from './job_console.ts'
 import { Channel, type OwnedStream, type StreamOwner } from './types.ts'
+
+/**
+ * `pieces` in one array: the piece itself when no other holds anything, so a
+ * big output is not copied again. Mirrors Python's `_joined`.
+ */
+export function joined(pieces: readonly Uint8Array[]): Uint8Array {
+  const held = pieces.filter((piece) => piece.byteLength > 0)
+  const [only] = held
+  return held.length === 1 && only !== undefined ? only : concat(held)
+}
 
 /**
  * A shell's screen: what its lines and its background jobs wrote, in the
@@ -208,14 +218,26 @@ export class Terminal extends JobConsole {
     return this.chunks.some(([c, , job]) => job && c === Channel.STDOUT)
   }
 
+  /**
+   * Keep a line of the host's own on stderr, after what the line wrote, unless
+   * `max_memory` has no room left for it.
+   */
+  note(text: string): void {
+    const data = new TextEncoder().encode(`${text}\n`)
+    const room = memoryRoom()
+    if (room !== null && this.held + data.byteLength > room) return
+    this.chunks.push([Channel.STDERR, data, false])
+    this.held += data.byteLength
+  }
+
   /** What reached the terminal so far, taken out to be bounded and put back. */
   drain(): [Uint8Array, Uint8Array] {
     const chunks = this.chunks
     this.chunks = []
     this.held = 0
     this.taken = 0
-    const out = concat(chunks.filter(([c]) => c === Channel.STDOUT).map(([, data]) => data))
-    const err = concat(chunks.filter(([c]) => c === Channel.STDERR).map(([, data]) => data))
+    const out = joined(chunks.filter(([c]) => c === Channel.STDOUT).map(([, data]) => data))
+    const err = joined(chunks.filter(([c]) => c === Channel.STDERR).map(([, data]) => data))
     return [out, err]
   }
 

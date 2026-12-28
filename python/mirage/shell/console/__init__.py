@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from mirage.shell.console.store import ConsoleStore
     from mirage.shell.console.terminal import (
         Capture,
+        Held,
         JobOutput,
         JobSide,
         Tee,
@@ -44,6 +45,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.shell.console.store": ("ConsoleStore",),
     "mirage.shell.console.terminal": (
         "Capture",
+        "Held",
         "JobOutput",
         "JobSide",
         "Tee",
@@ -66,6 +68,7 @@ __all__ = [
     "Channel",
     "ConsoleChunk",
     "ConsoleStore",
+    "Held",
     "JobConsole",
     "JobOutput",
     "JobSide",
