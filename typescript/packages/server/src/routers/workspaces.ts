@@ -40,6 +40,8 @@ import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
 import * as z from '@struktoai/mirage-core/zod'
 import { SharedStorageError, WritePolicyError } from '@struktoai/mirage-core/workspace/mount/errors'
 import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
+import { openedSnapshot } from '@struktoai/mirage-core/workspace/snapshot/api'
+import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
@@ -86,6 +88,7 @@ import type { OverrideShape } from '../clone.ts'
 import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { withPolicies } from '../resources/policies.ts'
 import { openConnections, openEntries, withEntries } from '../resources/strukto.ts'
+import { restoredConfig } from '../restored.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
 import { NO_WORKSPACE_ID, requireOneAccount, stored, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
@@ -461,7 +464,8 @@ async function connectionView(
 /**
  * Refuse a workspace about to be built with policy_refused and the reason
  * when the server's policies refuse it, before any of it is built or any
- * secret it names is read. Mirrors Python's `_admit`.
+ * secret it names is read: a create's config, a clone's override, or what a
+ * load rebuilds. Mirrors Python's `_admit`.
  */
 async function admit(
   deps: WorkspaceRoutesDeps,
@@ -994,55 +998,28 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
   ) {
     throw new HttpError('already_exists', 'workspace id already exists')
   }
-  await admit(deps, req.account, override)
   const store = typeof source === 'string' ? snapshotStore(deps) : undefined
   const wid = workspaceId ?? newWorkspaceId()
-  // What the snapshot holds is built under the server's network; its own
-  // setting is not known until it is read.
-  const rule = deps.registry.ruleFor()
   return building(deps, req, reply, wid, async () => {
-    let overrides: Record<string, VFS | Mount>
-    let systemTime: string | undefined
-    let tools: ToolOverrides
-    try {
-      // An override mount's credential may be a pointer at one of
-      // these declarations; a container the constructor will reject
-      // is left for it to reject. Mirrors the python load route.
-      overrides = await runWithNetwork(rule, () =>
-        buildOverrideMounts(override ?? null, override?.secrets, (name, config, sources) =>
-          deps.host.buildVfs(name, config, sources),
-        ),
-      )
-      systemTime = overrideSystemTime(override)
-      tools = overrideTools(override)
-    } catch (e) {
-      throw refusedBuild(e, 'override could not be built')
-    }
     let ws: Workspace
-    let restoredWith: readonly Policy[] = []
+    let restoredWith: readonly Policy[]
     try {
-      // The snapshot's saved values meet the server's policies as a live
-      // write does, before any of them lands.
-      ws = await deps.registry.restoring((policies) => {
-        restoredWith = policies
-        return runWithNetwork(rule, () =>
-          deps.host.Workspace.load(
-            source,
-            {
-              maxSnapshotBytes: MAX_SNAPSHOT_BYTES,
-              maxSnapshotEncodedBytes: MAX_SNAPSHOT_PART,
-              ...(override?.secrets !== undefined ? { secrets: override.secrets } : {}),
-              ...(store !== undefined ? { s3: store } : {}),
-              ...(systemTime !== undefined ? { systemTime } : {}),
-              policies,
-              ceilings: deps.registry.ceilings,
-            },
-            overrides,
-            tools,
-          ),
-        )
-      })
+      ;[ws, restoredWith] = await openedSnapshot(
+        source,
+        {
+          maxBytes: MAX_SNAPSHOT_BYTES,
+          maxEncodedBytes: MAX_SNAPSHOT_PART,
+          ...(store !== undefined ? { s3: store } : {}),
+        },
+        async (state) => {
+          // A snapshot is the caller's file, so what it brings back is
+          // judged as a config of theirs before any of it builds.
+          await admit(deps, req.account, restoredConfig(state, override))
+          return restore(deps, state, override)
+        },
+      )
     } catch (e) {
+      if (e instanceof HttpError) throw e
       if (e instanceof PolicyDenied) {
         throw new HttpError('policy_refused', e.decision?.reason ?? e.message, {
           decision: decisionToDict(e.decision ?? null),
@@ -1072,6 +1049,57 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
     await deps.registry.dropConfig(wid)
     return answer(reply, 201, await makeDetail(entry))
   })
+}
+
+/**
+ * Build the workspace an admitted snapshot holds, with the policies the
+ * restore ran under.
+ */
+async function restore(
+  deps: WorkspaceRoutesDeps,
+  state: WorkspaceStateDict,
+  override: OverrideShape | undefined,
+): Promise<[Workspace, readonly Policy[]]> {
+  // What the snapshot holds is built under the server's network, never its
+  // own setting.
+  const rule = deps.registry.ruleFor()
+  let overrides: Record<string, VFS | Mount>
+  let systemTime: string | undefined
+  let tools: ToolOverrides
+  try {
+    // An override mount's credential may be a pointer at one of
+    // these declarations; a container the constructor will reject
+    // is left for it to reject. Mirrors the python load route.
+    overrides = await runWithNetwork(rule, () =>
+      buildOverrideMounts(override ?? null, override?.secrets, (name, config, sources) =>
+        deps.host.buildVfs(name, config, sources),
+      ),
+    )
+    systemTime = overrideSystemTime(override)
+    tools = overrideTools(override)
+  } catch (e) {
+    throw refusedBuild(e, 'override could not be built')
+  }
+  let restoredWith: readonly Policy[] = []
+  // The snapshot's saved values meet the server's policies as a live
+  // write does, before any of them lands.
+  const ws = await deps.registry.restoring((policies) => {
+    restoredWith = policies
+    return runWithNetwork(rule, () =>
+      deps.host.Workspace.fromState(
+        state,
+        {
+          ...(override?.secrets !== undefined ? { secrets: override.secrets } : {}),
+          ...(systemTime !== undefined ? { systemTime } : {}),
+          policies,
+          ceilings: deps.registry.ceilings,
+        },
+        overrides,
+        tools,
+      ),
+    )
+  })
+  return [ws, restoredWith]
 }
 
 async function getWorkspace(

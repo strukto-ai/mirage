@@ -46,7 +46,7 @@ import { BoxVFS } from '../vfs/box/box.ts'
 import type { GoogleDriveConfig } from '../vfs/gdrive/config.ts'
 import { RAMVFS, type RAMVFSState } from '../vfs/ram/ram.ts'
 import { REDACTED_SECRET, secretStr } from '../vfs/secrets.ts'
-import type { VFSStateBase } from '../vfs/types.ts'
+import { HostFile, type VFSStateBase } from '../vfs/types.ts'
 import { Mount } from './mount/spec.ts'
 import { setCwd } from './session/shell_dirs.ts'
 import { seedVar } from './session/state.ts'
@@ -267,7 +267,9 @@ describe('toStateDict / applyStateDict', () => {
     const state = await toStateDict(ws)
     for (const m of state.mounts) {
       const file = { '/d/': captured, '/s/': join(tempDir, 'gone') }[m.prefix]
-      if (file !== undefined) m.vfs_state = { type: 'disk', files: { 'sub/f': file } } as never
+      if (file !== undefined) {
+        m.vfs_state = { type: 'disk', files: { 'sub/f': new HostFile(file) } } as never
+      }
     }
     await applyStateDict(ws, state)
     expect(await read('/d/sub/f')).toBe('mine')
@@ -959,6 +961,9 @@ describe('savedVfsBuild', () => {
       saved('disk', null),
       saved('disk', 'disk'),
       saved('disk', 'mydisk'),
+      // A state naming another type never reopens the root it names.
+      saved('x', 'disk', { root: '/' }),
+      saved('ram', 'disk', { root: '/' }),
     ]
     for (const entry of local) {
       expect(restoresAsFreshRAM(entry)).toBe(true)

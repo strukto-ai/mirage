@@ -79,6 +79,7 @@ import {
   type WritePolicy,
 } from '../../types.ts'
 import { normDir } from '../../utils/path.ts'
+import { isPlainObject } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { VFS } from '../../vfs/base.ts'
@@ -89,7 +90,7 @@ import {
   redactedConfigDump,
   vfsStateRequiresOverride,
 } from '../../vfs/secrets.ts'
-import type { VFSStateBase } from '../../vfs/types.ts'
+import { HostFile, type VFSStateBase } from '../../vfs/types.ts'
 import { commandFor, sourceOf, toolName } from '../tools/registry.ts'
 import type { ToolRegistration, ToolInstall } from '../tools/types.ts'
 import type { Documents } from '../documentation/documents.ts'
@@ -129,6 +130,17 @@ import { FORMAT_VERSION } from './utils.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.snapshot.state')
+
+// What a saved tool is rebuilt from, each with whether a snapshot saves it
+// as text or as an object; an entry with none names a CLI.
+const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'object'])[] = [
+  [ToolKey.MCP, 'object'],
+  [ToolKey.GRAPHQL, 'string'],
+  [ToolKey.OPENAPI, 'object'],
+  [ToolKey.FUNCTIONS, 'string'],
+  [ToolKey.PROGRAM, 'string'],
+  [ToolKey.SCRIPT, 'object'],
+]
 
 /**
  * Per-name overrides for restoring installed CLIs: a plain mapping is a
@@ -381,7 +393,14 @@ async function cliSpecFromEntry(
       machine: entry.machine ?? IN_PROCESS,
     })
   }
-  if (entry.script === undefined) return entry.spec
+  if (entry.script === undefined) {
+    // A snapshot saves a CLI under its name, so a code reference here was
+    // never written by one.
+    if (entry.spec.includes(':')) {
+      throw new Error(`snapshot cli '${entry.spec}' is not a CLI's name`)
+    }
+    return entry.spec
+  }
   const language = entry.script.language
   if (language !== 'python' && language !== 'js') {
     throw new Error(`snapshot cli '${entry.spec}': unknown script language '${language}'`)
@@ -537,6 +556,44 @@ export function checkFormatVersion(state: WorkspaceStateDict): void {
   }
 }
 
+/**
+ * Refuse entries no workspace saves: two mounts at one prefix, two tools or
+ * sessions under one name, or a tool with two sources. Both would be read,
+ * where whoever judges the state sees one of them. Mirrors Python's
+ * `check_saved_entries`.
+ */
+export function checkSavedEntries(state: WorkspaceStateDict): void {
+  const { tools } = state
+  for (const [what, names] of [
+    ['mount', state.mounts.map((m) => normDir(m.prefix))],
+    ['tool', tools.map((entry) => entry.name)],
+    ['session', state.sessions.map((record) => record.session_id)],
+  ] as const) {
+    const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at))
+    if (twice.size > 0) {
+      const listed = [...twice].sort(compareCodePoints).join(', ')
+      throw new Error(`the snapshot saves a ${what} twice: ${listed}`)
+    }
+  }
+  for (const entry of tools) {
+    const sources = TOOL_SOURCES.filter(([key]) => entry[key] !== undefined)
+    if (sources.length > 1) {
+      throw new Error(
+        `snapshot tool '${entry.name}' has more than one source: ` +
+          sources.map(([key]) => key).join(', '),
+      )
+    }
+    const shaped =
+      entry.config === null ? sources : [...sources, [ToolKey.CONFIG, 'object'] as const]
+    for (const [key, kind] of shaped) {
+      const held = entry[key]
+      if (kind === 'string' ? typeof held !== 'string' : !isPlainObject(held)) {
+        throw new Error(`snapshot tool '${entry.name}' has a malformed ${key}`)
+      }
+    }
+  }
+}
+
 /** A snapshot must specify a write policy, even for unconditional writes. */
 function savedWritePolicy(value: unknown, prefix?: string): WritePolicy {
   if (value === undefined || value === null || value === '') {
@@ -641,6 +698,7 @@ export async function buildMountArgs(
   userOverrides?: ReadonlySet<string>,
 ): Promise<MountArgs> {
   checkFormatVersion(state)
+  checkSavedEntries(state)
   const normalized: Record<string, VFS | Mount> = {}
   for (const [prefix, vfs] of Object.entries(overrides)) {
     normalized[normDir(prefix)] = vfs
@@ -851,44 +909,52 @@ function placedVfs(override: VFS | Mount, entry: MountSnapshot): [VFS, string | 
 }
 
 /**
- * Whether `buildMountArgs` restores a saved mount itself, into a fresh
- * RAMVFS, so no registry is asked about it: `disk` (its content
- * rides the state, and reopening the original root is exactly what a
- * restore must not do), and `ram` declared by its builtin name or
- * constructed in code. A `ram` mount whose ref points elsewhere is an
- * alias registered over RAMVFS, and rebuilds through that alias so
- * the subclass survives; Python's `_construct_vfs` calls `cls()` on
- * the class its ladder found for the same reason.
- */
-export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
-  const type = entry.vfs_state.type
-  if (type === 'disk') return true
-  return type === 'ram' && (entry.vfs_ref === null || entry.vfs_ref === type)
-}
-
-/**
- * What a saved mount asks a registry to build: the name and config, or
- * null when the registry has nothing to say. The `vfs_ref` the
- * registry built the mount from when one was recorded (a registered name,
- * or a code reference, which is how a mount declared as
- * `./wiki.mjs:WikiVFS` comes back), else the VFS's `type`, the
+ * What a saved mount is rebuilt from: the name a config's `vfs` would give
+ * it. The `vfs_ref` the registry built the mount from when one was
+ * recorded (a registered name, or a code reference, which is how a mount
+ * declared as `./wiki.mjs:WikiVFS` comes back), else the VFS's `type`, the
  * one locator a VFS constructed in code leaves. The ref comes first
  * because `type` is the class's `name` and a subclass inherits it: an
  * alias registered over a builtin reports the builtin's type and would
- * rebuild as the builtin. A recorded ref this
- * registry cannot resolve is not a reason to fall back to that guess: the
- * answer is null, and `buildMountArgs` then asks for the mount live.
+ * rebuild as the builtin.
+ *
+ * A server's `preWorkspace` policies judge this name, so nothing may
+ * rebuild a mount from anything else. Mirrors Python's `saved_vfs`.
+ */
+export function savedVfs(entry: MountSnapshot): string {
+  return entry.vfs_ref ?? entry.vfs_state.type
+}
+
+/**
+ * Whether `buildMountArgs` restores a saved mount itself, into a fresh
+ * RAMVFS, so no registry is asked about it: `disk`, named by its state or
+ * by its ref (its content rides the state, and reopening the root its
+ * config names is exactly what a restore must not do), and `ram` declared
+ * by its builtin name or constructed in code. A `ram` mount whose ref
+ * points elsewhere is an alias registered over RAMVFS, and rebuilds
+ * through that alias so the subclass survives; Python's `_construct_vfs`
+ * calls `cls()` on the class its ladder found for the same reason.
+ */
+export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
+  const type = entry.vfs_state.type
+  const name = savedVfs(entry)
+  return type === 'disk' || name === 'disk' || (type === 'ram' && name === type)
+}
+
+/**
+ * What a saved mount asks a registry to build: the name (`savedVfs`) and
+ * config, or null when the registry has nothing to say. A recorded ref
+ * this registry cannot resolve is not a reason to fall back to the type:
+ * the answer is null, and `buildMountArgs` then asks for the mount live.
  */
 export function savedVfsBuild(
   entry: MountSnapshot,
   known: (name: string) => boolean,
 ): { name: string; config: Record<string, unknown> } | null {
   if (restoresAsFreshRAM(entry)) return null
-  const type = entry.vfs_state.type
-  const ref = entry.vfs_ref
-  const name =
-    ref !== null ? (known(ref) || ref.includes(':') ? ref : null) : known(type) ? type : null
-  if (name === null) return null
+  const name = savedVfs(entry)
+  const recorded = (entry.vfs_ref ?? null) !== null
+  if (!known(name) && !(recorded && name.includes(':'))) return null
   const config = (entry.vfs_state as VFSStateBase).config
   return {
     name,
@@ -911,6 +977,7 @@ export async function withRebuiltMounts(
   build: (entry: MountSnapshot) => Promise<VFS | null>,
 ): Promise<Record<string, VFS | Mount>> {
   checkFormatVersion(state)
+  checkSavedEntries(state)
   const merged: Record<string, VFS | Mount> = { ...overrides }
   const held = new Set(Object.keys(overrides).map(normDir))
   for (const m of state.mounts) {
@@ -1267,10 +1334,10 @@ async function diskStateAsRam(vfsState: Record<string, unknown>): Promise<RAMVFS
   const dirs = new Set<string>(['/'])
   const modes = (vfsState.modes as Record<string, number> | undefined) ?? {}
   for (const [rel, data] of Object.entries(
-    (vfsState.files as Record<string, Uint8Array | string> | undefined) ?? {},
+    (vfsState.files as Record<string, Uint8Array | HostFile> | undefined) ?? {},
   )) {
     const key = `/${rel}`
-    files[key] = typeof data === 'string' ? await readRegular(data) : data
+    files[key] = data instanceof HostFile ? await readRegular(data.path) : data
     const mode = modes[rel]
     if (mode !== undefined) attrs[key] = { mode }
     for (let at = key.lastIndexOf('/'); at > 0; at = key.lastIndexOf('/', at - 1)) {

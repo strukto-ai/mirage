@@ -58,6 +58,18 @@ def test_bytes_left_in_manifest_are_refused():
         write_tar(io.BytesIO(), {"nested": [b"payload"]}, {})
 
 
+@pytest.mark.parametrize("file", ["/etc/hosts", None, [1]])
+def test_a_disk_file_that_is_not_a_blob_is_refused(file):
+    manifest = _disk_manifest("b/f")
+    vfs_state = manifest[StateKey.MOUNTS][0][MountKey.VFS_STATE]
+    vfs_state[VFSStateKey.FILES] = {"f": file}
+    buffer = io.BytesIO()
+    write_tar(buffer, manifest, {"b/f": b"data"})
+    buffer.seek(0)
+    with pytest.raises(ValueError, match="disk file names no blob: 'f'"):
+        read_tar(buffer)
+
+
 def test_a_blob_path_tar_spells_otherwise_reads_back(tmp_path):
     buffer = io.BytesIO()
     write_tar(buffer, {"k": {BLOB_REF_KEY: "./b//f"}}, {"./b//f": b"data"})

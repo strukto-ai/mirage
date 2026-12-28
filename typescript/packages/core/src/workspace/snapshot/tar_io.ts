@@ -18,6 +18,8 @@ import { closeStream, openStream, serveRequests, type Served } from '../../rs/st
 import { byteView, textView } from '../../shell/bytes.ts'
 import { VFSName } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
+import { isPlainObject } from '../../utils/records.ts'
+import { HostFile } from '../../vfs/types.ts'
 import { fileChunks, fileSize, regularChunks, stagedPath, writeStreamToFile } from './fs.ts'
 import { MountKey, StateKey, VFSStateKey } from './keys.ts'
 import { resolveManifest } from './manifest.ts'
@@ -40,7 +42,7 @@ const CODECS = new Map<CompressMode, string>([['gz', 'gzip']])
  */
 export async function writeSnapshotTar(
   manifest: Record<string, unknown>,
-  blobs: Record<string, Uint8Array | string>,
+  blobs: Record<string, Uint8Array | HostFile>,
   compress: CompressMode = null,
 ): Promise<Uint8Array> {
   const parts: Uint8Array[] = []
@@ -67,7 +69,7 @@ export async function readSnapshotTar(
 export async function writeTar(
   target: string,
   manifest: Record<string, unknown>,
-  blobs: Record<string, Uint8Array | string>,
+  blobs: Record<string, Uint8Array | HostFile>,
 ): Promise<number> {
   const [writer, written] = fileWriter(target)
   try {
@@ -143,11 +145,11 @@ function jsonDefault(this: Record<string, unknown>, key: string, value: unknown)
 /** The manifest, then each blob, as tar's -c writes them to `write`. */
 async function pack(
   manifest: Record<string, unknown>,
-  blobs: Record<string, Uint8Array | string>,
+  blobs: Record<string, Uint8Array | HostFile>,
   compress: CompressMode,
   write: (data: Uint8Array) => Promise<void>,
 ): Promise<void> {
-  const entries: [string, Uint8Array | string][] = [
+  const entries: [string, Uint8Array | HostFile][] = [
     [MANIFEST_NAME, ENC.encode(JSON.stringify(manifest, jsonDefault, 2))],
     ...Object.entries(blobs),
   ]
@@ -158,7 +160,7 @@ async function pack(
   }
   const members: util.JSONType[] = []
   for (const [index, [name, data]] of entries.entries()) {
-    const size = typeof data === 'string' ? await fileSize(data) : data.byteLength
+    const size = data instanceof HostFile ? await fileSize(data.path) : data.byteLength
     const encoded = byteView(name)
     members.push({ name: encoded, path: encoded, operand: index + 2, size })
   }
@@ -179,7 +181,7 @@ async function pack(
         const fd = request.fd as number
         if (typeof request.operand === 'number') {
           const blob = entries[request.operand - 2]?.[1] ?? new Uint8Array()
-          inputs.set(fd, typeof blob === 'string' ? regularChunks(blob) : yieldBytes(blob))
+          inputs.set(fd, blob instanceof HostFile ? regularChunks(blob.path) : yieldBytes(blob))
         }
         const next = await inputs.get(fd)?.next()
         if (next === undefined || next.done === true) {
@@ -286,7 +288,7 @@ async function unpack(
   manifest ??= manifestOf(held)
   for (const [map, rel, blobPath] of diskFileRefs(manifest)) {
     const path = staged.get(memberName(blobPath))
-    if (path !== undefined) map[rel] = path
+    if (path !== undefined) map[rel] = new HostFile(path)
   }
   return resolveManifest(manifest, (blobPath: string): Uint8Array => {
     if (!isSafeBlobPath(blobPath)) throw new Error(`Unsafe blob path: ${String(blobPath)}`)
@@ -344,7 +346,8 @@ function manifestOf(held: Map<string, Uint8Array[]>): Record<string, unknown> {
 
 /**
  * Every disk mount file's blob reference in the manifest, as the files map
- * holding it, its key and its tar path: what a restore stages on disk.
+ * holding it, its key and its tar path: what a restore stages on disk. A
+ * disk file that is anything but a blob of the archive is refused.
  */
 function diskFileRefs(
   manifest: Record<string, unknown>,
@@ -355,8 +358,9 @@ function diskFileRefs(
     if (vfsState?.[VFSStateKey.TYPE] !== VFSName.DISK) continue
     const files = (vfsState[VFSStateKey.FILES] as Record<string, unknown> | undefined) ?? {}
     for (const [rel, ref] of Object.entries(files)) {
-      const blobPath = (ref as Record<string, string | undefined>)[BLOB_REF_KEY]
-      if (blobPath !== undefined) refs.push([files, rel, blobPath])
+      const blobPath = isPlainObject(ref) ? ref[BLOB_REF_KEY] : undefined
+      if (typeof blobPath !== 'string') throw new Error(`Manifest disk file names no blob: ${rel}`)
+      refs.push([files, rel, blobPath])
     }
   }
   return refs

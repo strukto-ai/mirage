@@ -100,45 +100,34 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
 }
 
 /**
- * The reason a loaded export cannot serve as a VFS, or null when it
- * can.
+ * Whether a loaded export is a VFS class, asked before it is called: a
+ * reference loads whatever its module exports, and calling a function to
+ * see what it returns has already run it. A class may build itself through a
+ * static `create`.
  *
- * A string rather than a boolean because a colon reference loads whatever
- * the file exports, and "did not build a VFS" does not tell the author
- * what is wrong.
- *
- * The check is the `VFS` brand, which is the same contract the python
- * twin enforces with `isinstance`. It is a brand rather than `instanceof`
- * because a script file may load its own copy of the package, and a real
- * subclass of that copy must pass; and a brand rather than a member list
- * because every member of the contract has a default, so nothing but
- * `name` could be probed for anyway.
+ * The check is the `VFS` brand, the contract the python twin enforces
+ * with `issubclass`. It is a brand because a script file may load its own
+ * copy of the package, and a real subclass of that copy must pass.
  */
-function vfsDefect(value: unknown): string | null {
-  if (value === null || typeof value !== 'object') return `built a ${typeof value}`
-  const node = value as Record<PropertyKey, unknown>
-  if (node[VFS_BRAND] !== true) return 'does not extend VFS'
-  // A VFS is keyed by `name`: it is how a command or op registered for
-  // this backend is found, so an empty one silently registers nothing.
-  if (typeof node.name !== 'string' || node.name === '') return 'has no name'
-  return null
+function isVfsClass(value: unknown): value is {
+  create?: (config: Record<string, unknown>) => VFS | Promise<VFS>
+  new (config: Record<string, unknown>): VFS
+} {
+  return typeof value === 'function' && (value as { [VFS_BRAND]?: unknown })[VFS_BRAND] === true
 }
 
 async function buildFromRef(ref: string, config: Record<string, unknown>): Promise<VFS> {
-  const exported = await loadAttr(ref)
-  if (typeof exported !== 'function') {
-    throw new Error(`VFS ref ${JSON.stringify(ref)} must name a class, got ${typeof exported}`)
-  }
-  const cls = exported as {
-    create?: (config: Record<string, unknown>) => unknown
-    new (config: Record<string, unknown>): unknown
+  const cls = await loadAttr(ref)
+  if (!isVfsClass(cls)) {
+    throw new Error(`VFS ref ${JSON.stringify(ref)} names what is not a VFS subclass`)
   }
   const built = await (typeof cls.create === 'function' ? cls.create(config) : new cls(config))
-  const defect = vfsDefect(built)
-  if (defect !== null) {
-    throw new Error(`VFS ref ${JSON.stringify(ref)} ${defect}`)
+  // A VFS is keyed by `name`: it is how a command or op registered for
+  // this backend is found, so an empty one silently registers nothing.
+  if (typeof built.name !== 'string' || built.name === '') {
+    throw new Error(`VFS ref ${JSON.stringify(ref)} has no name`)
   }
-  return built as VFS
+  return built
 }
 
 export const { buildVfs, knownVfsNames, registerVfs } = createVfsRegistry(REGISTRY, {

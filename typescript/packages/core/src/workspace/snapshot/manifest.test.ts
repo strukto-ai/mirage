@@ -18,6 +18,7 @@ import { CacheKey, JobKey, MountKey, StateKey } from './keys.ts'
 import { resolveManifest, splitManifestAndBlobs } from './manifest.ts'
 import { readSnapshotTar, writeSnapshotTar } from './tar_io.ts'
 import { BLOB_REF_KEY, FORMAT_VERSION } from './utils.ts'
+import { HostFile } from '../../vfs/types.ts'
 
 // Mirrors python/tests/workspace/snapshot/test_manifest.py.
 
@@ -134,16 +135,17 @@ describe('splitManifestAndBlobs', () => {
 describe('splitManifestAndBlobs mount files', () => {
   it('round-trips all filenames and record keys in a disk snapshot', () => {
     const state = makeState()
+    const source = new HostFile('/source')
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
-        [MountKey.VFS_STATE]: { type: 'disk', files: { ['__proto__']: '/source' } },
+        [MountKey.VFS_STATE]: { type: 'disk', files: { ['__proto__']: source } },
       },
     ]
     const bytes = Uint8Array.of(12)
     const [manifest, blobs] = splitManifestAndBlobs(state)
     const restored = resolveManifest(manifest, (path) => {
-      expect(blobs[path]).toBe('/source')
+      expect(blobs[path]).toBe(source)
       return bytes
     }) as AnyDict
     const [mount] = restored[StateKey.MOUNTS] as [AnyDict]

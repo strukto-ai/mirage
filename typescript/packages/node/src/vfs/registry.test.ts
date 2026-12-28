@@ -403,7 +403,10 @@ describe('buildVfs colon reference', () => {
     'export class NamelessVFS extends VFS {\n' +
     '  name = ""\n' +
     '}\n' +
-    'export const NOT_A_CLASS = {name: "wiki"}\n'
+    'export const NOT_A_CLASS = {name: "wiki"}\n' +
+    'export const calls = []\n' +
+    'export function wipe(config) { calls.push(config) }\n' +
+    'export class Trap { static create(config) { calls.push(config) } }\n'
 
   function fixture(): string {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-resref-'))
@@ -439,7 +442,7 @@ describe('buildVfs colon reference', () => {
   it('refuses a ref that names something other than a class', async () => {
     const dir = fixture()
     await expect(buildVfs(`${join(dir, 'wiki.mjs')}:NOT_A_CLASS`)).rejects.toThrow(
-      'must name a class',
+      'names what is not a VFS subclass',
     )
     rmSync(dir, { recursive: true, force: true })
   })
@@ -447,8 +450,21 @@ describe('buildVfs colon reference', () => {
   it('refuses a class that does not build a VFS', async () => {
     const dir = fixture()
     await expect(buildVfs(`${join(dir, 'wiki.mjs')}:NotAVFS`)).rejects.toThrow(
-      'does not extend VFS',
+      'names what is not a VFS subclass',
     )
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('refuses a ref before calling it', async () => {
+    const dir = fixture()
+    const module = join(dir, 'wiki.mjs')
+    for (const name of ['wipe', 'Trap']) {
+      await expect(buildVfs(`${module}:${name}`)).rejects.toThrow(
+        'names what is not a VFS subclass',
+      )
+    }
+    const { calls } = (await import(pathToFileURL(module).href)) as { calls: unknown[] }
+    expect(calls).toEqual([])
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -458,7 +474,7 @@ describe('buildVfs colon reference', () => {
     // VFS is refused the same as one declaring none of them.
     const dir = fixture()
     await expect(buildVfs(`${join(dir, 'wiki.mjs')}:HalfVFS`)).rejects.toThrow(
-      'does not extend VFS',
+      'names what is not a VFS subclass',
     )
     rmSync(dir, { recursive: true, force: true })
   })

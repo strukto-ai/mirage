@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { VFSName } from '../../types.ts'
+import { HostFile } from '../../vfs/types.ts'
 import { MountKey, StateKey, VFSStateKey } from './keys.ts'
 import {
   readSnapshotTar,
@@ -155,9 +156,11 @@ describe('snapshot tars of disk files', () => {
       const captured = join(dir, 'f')
       await symlink(secret, captured)
       await expect(
-        writeFileTar(join(dir, 's.tar'), diskManifest('b/f'), { 'b/f': captured }),
+        writeFileTar(join(dir, 's.tar'), diskManifest('b/f'), { 'b/f': new HostFile(captured) }),
       ).rejects.toThrow()
-      await expect(writeSnapshotTar(diskManifest('b/f'), { 'b/f': captured })).rejects.toThrow()
+      await expect(
+        writeSnapshotTar(diskManifest('b/f'), { 'b/f': new HostFile(captured) }),
+      ).rejects.toThrow()
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -175,11 +178,30 @@ describe('snapshot tars of disk files', () => {
       await mkdir(staging)
       const state = (await readFileTar(tar, staging)) as Record<string, unknown>
       const mount = (state[StateKey.MOUNTS] as Record<string, Record<string, unknown>>[])[0]
-      const files = mount?.[MountKey.VFS_STATE]?.[VFSStateKey.FILES] as Record<string, string>
-      expect(DEC.decode(await readFile(files.f ?? ''))).toBe('data')
+      const files = mount?.[MountKey.VFS_STATE]?.[VFSStateKey.FILES] as Record<string, HostFile>
+      expect(DEC.decode(await readFile(files.f?.path ?? ''))).toBe('data')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it.each([
+    ['a host path', '/etc/hosts'],
+    ['nothing', null],
+    ['bytes', [1]],
+  ])('refuses a disk file that is %s, not a blob', async (_what, file) => {
+    const manifest = {
+      [StateKey.MOUNTS]: [
+        {
+          [MountKey.VFS_STATE]: {
+            [VFSStateKey.TYPE]: VFSName.DISK,
+            [VFSStateKey.FILES]: { f: file },
+          },
+        },
+      ],
+    }
+    const tar = await writeSnapshotTar(manifest, { 'b/f': ENC.encode('data') })
+    await expect(readSnapshotTar(tar)).rejects.toThrow('Manifest disk file names no blob: f')
   })
 
   it('refuses blob paths that name one member', async () => {

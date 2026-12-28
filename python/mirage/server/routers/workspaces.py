@@ -95,6 +95,7 @@ from mirage.server.resources.strukto import (
     open_entries,
     with_entries,
 )
+from mirage.server.restored import restored_config
 from mirage.server.routers.templates import (
     NO_WORKSPACE_ID,
     require_one_account,
@@ -127,6 +128,7 @@ from mirage.utils.dates import ms_to_rfc3339
 from mirage.utils.ids import check_name, new_workspace_id
 from mirage.vfs.errors import UnknownVFSError
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.snapshot.api import opened_snapshot
 from mirage.workspace.snapshot.utils import is_safe_blob_path
 from mirage.workspace.store import DiskWorkspaceStateStore
 from mirage.workspace.store.base import WorkspaceStateStore
@@ -630,7 +632,8 @@ async def _admit(request: Request, config: dict[str, Any]) -> None:
 
     Args:
         request (Request): the request, for the registry and its account.
-        config (dict[str, Any]): the public connection view or a clone/load override.
+        config (dict[str, Any]): the public connection view, a clone's
+            override, or what a load rebuilds.
 
     Raises:
         HttpError: 403 with the refusal's reason.
@@ -1486,68 +1489,25 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
         raise HttpError(
             ErrorCode.ALREADY_EXISTS, "workspace id already exists"
         )
-    await _admit(request, req.override or {})
     store: S3Config | None = None
     source: Any = tar
     if tar is None and req.key is not None:
         store = _snapshot_store(request)
         source = store_key(request, req.key)
     wid = req.id or new_workspace_id()
-    # What the snapshot holds is built under the server's network; its own
-    # setting is not known until it is read.
-    rule = registry.rule_for()
+    restored: list[Policy] = []
     async with _building(request, wid):
-        # A snapshot never carries the `secrets:` block, the deployment's
-        # credentials, so a restored pointer at a declared instance needs
-        # it named here. It passes through as it arrived, even when it is
-        # not a mapping: the constructor is the one place that judges it.
-        secrets = req.override.get("secrets") if req.override else None
         try:
-            # An override mount's credential may be a pointer at one of
-            # these declarations; a container the constructor will reject
-            # is left for it to reject.
-            mounts = await run_with_network(
-                rule, build_override_mounts(req.override, secrets)
-            )
-            system_time = override_system_time(req.override)
-            tools = override_tools(req.override)
-        except (KeyError, TypeError, ValueError, SecretsError) as e:
-            # An override naming a VFS the daemon cannot build (an
-            # unknown name, an unloadable ref, a ref that is not a VFS,
-            # a secrets source it cannot resolve) is the caller's mistake,
-            # the answer the TypeScript daemon gives too.
-            raise refused_build(e, "override could not be built")
-        restored: list[Policy] = []
-
-        # The snapshot's saved values meet the server's policies as a live
-        # write does, before any of them lands; the restore runs on the
-        # loop the workspace will run on.
-        async def restore() -> Workspace:
-            async with registry.restoring() as policies:
-                restored.extend(policies)
-                ws = await run_with_network(
-                    rule,
-                    Workspace.load(
-                        source,
-                        mounts=mounts,
-                        secrets=secrets,
-                        s3=store,
-                        max_snapshot_bytes=MAX_SNAPSHOT_BYTES,
-                        max_snapshot_encoded_bytes=MAX_SNAPSHOT_PART,
-                        policies=policies,
-                        ceilings=registry.ceilings,
-                        system_time=system_time,
-                        tools=tools or None,
-                    ),
-                )
-            past = _past_session_cap(ws, registry.max_sessions, "the snapshot")
-            if past is not None:
-                await ws.close()
-                raise ValueError(past)
-            return ws
-
-        try:
-            runner = await WorkspaceRunner.build(restore())
+            async with opened_snapshot(
+                source,
+                s3=store,
+                max_bytes=MAX_SNAPSHOT_BYTES,
+                max_encoded_bytes=MAX_SNAPSHOT_PART,
+            ) as state:
+                # A snapshot is the caller's file, so what it brings back
+                # is judged as a config of theirs before any of it builds.
+                await _admit(request, restored_config(state, req.override))
+                runner = await _restore(request, state, req.override, restored)
         except PolicyDenied as e:
             raise HttpError(
                 ErrorCode.POLICY_REFUSED,
@@ -1581,6 +1541,73 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
             raise HttpError(ErrorCode.CONFLICT, str(e))
         await registry.drop_config(wid)
     return await make_detail(entry)
+
+
+async def _restore(
+    request: Request,
+    state: dict[str, Any],
+    override: dict[str, Any] | None,
+    restored: list[Policy],
+) -> WorkspaceRunner:
+    """Build the workspace an admitted snapshot holds.
+
+    Args:
+        request (Request): the load request.
+        state (dict[str, Any]): the snapshot's state.
+        override (dict[str, Any] | None): the load's override.
+        restored (list[Policy]): filled with the policies the restore ran
+            under.
+    """
+    registry: WorkspaceRegistry = request.app.state.registry
+    # What the snapshot holds is built under the server's network, never
+    # its own setting.
+    rule = registry.rule_for()
+    # A snapshot never carries the `secrets:` block, the deployment's
+    # credentials, so a restored pointer at a declared instance needs
+    # it named here. It passes through as it arrived, even when it is
+    # not a mapping: the constructor is the one place that judges it.
+    secrets = override.get("secrets") if override else None
+    try:
+        # An override mount's credential may be a pointer at one of
+        # these declarations; a container the constructor will reject
+        # is left for it to reject.
+        mounts = await run_with_network(
+            rule, build_override_mounts(override, secrets)
+        )
+        system_time = override_system_time(override)
+        tools = override_tools(override)
+    except (KeyError, TypeError, ValueError, SecretsError) as e:
+        # An override naming a VFS the daemon cannot build (an
+        # unknown name, an unloadable ref, a ref that is not a VFS,
+        # a secrets source it cannot resolve) is the caller's mistake,
+        # the answer the TypeScript daemon gives too.
+        raise refused_build(e, "override could not be built")
+
+    # The snapshot's saved values meet the server's policies as a live
+    # write does, before any of them lands; the restore runs on the
+    # loop the workspace will run on.
+    async def build() -> Workspace:
+        async with registry.restoring() as policies:
+            restored.extend(policies)
+            ws = await run_with_network(
+                rule,
+                Workspace.from_state(
+                    state,
+                    mounts=mounts,
+                    secrets=secrets,
+                    policies=list(policies),
+                    ceilings=registry.ceilings,
+                    system_time=system_time,
+                    tools=tools or None,
+                ),
+            )
+        past = _past_session_cap(ws, registry.max_sessions, "the snapshot")
+        if past is not None:
+            await ws.close()
+            raise ValueError(past)
+        return ws
+
+    return await WorkspaceRunner.build(build())
 
 
 def _snapshot_store(request: Request) -> S3Config:

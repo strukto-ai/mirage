@@ -21,6 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SignJWT } from 'jose'
 import { describe, expect, it, vi } from 'vitest'
 import { DiskWorkspaceStateStore, Workspace } from '@struktoai/mirage-node'
+import { openedSnapshot } from '@struktoai/mirage-core/workspace/snapshot/api'
+import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { readSnapshotTar, writeSnapshotTar } from '@struktoai/mirage-core/workspace/snapshot/tar_io'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode, type JsonValue } from '@struktoai/mirage-core/types'
@@ -34,6 +36,7 @@ import { openProgramPipe } from '@struktoai/mirage-node/machine/program'
 import { buildApp } from '../app.ts'
 import * as metrics from '../metrics.ts'
 import type * as multipart from '../multipart.ts'
+import type * as snapshots from '@struktoai/mirage-core/workspace/snapshot/api'
 import * as z from '@struktoai/mirage-core/zod'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
@@ -65,6 +68,11 @@ vi.mock('../multipart.ts', async (importOriginal) => {
       return limits.snapshot ?? actual.MAX_SNAPSHOT_PART
     },
   }
+})
+
+vi.mock('@struktoai/mirage-core/workspace/snapshot/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof snapshots>()
+  return { ...actual, openedSnapshot: vi.fn(actual.openedSnapshot) }
 })
 
 const LoadAccountConfig = z.strictObject({ account: z.string().default('default') })
@@ -649,9 +657,7 @@ describe('workspaces router', () => {
       expect(ran.json<{ exit_code: number }>().exit_code).toBe(126)
       const override = { mounts: { '/host': { vfs: 'disk', config: { root: '/' } } } }
       expect((await post(`/v1/workspaces/${id}/clone`, { override })).statusCode).toBe(403)
-      expect((await post('/v1/workspaces/load', { key: 'snap.tar', override })).statusCode).toBe(
-        403,
-      )
+      expect((await upload(app, await download(app, id), { override })).statusCode).toBe(403)
     } finally {
       await app.close()
       rmSync(root, { recursive: true, force: true })
@@ -1573,7 +1579,9 @@ describe('workspaces router', () => {
       })
       expect(snap.json()).toEqual({ id: 'w', key: 'a.tar', size: 42 })
       expect(save).toHaveBeenCalledWith('a.tar', { s3: STORE })
-      const load = vi.spyOn(Workspace, 'load').mockResolvedValueOnce(ws)
+      const state = await toStateDict(ws)
+      const open = vi.mocked(openedSnapshot)
+      open.mockImplementationOnce((_source, _options, run) => run(state))
       await app.inject({ method: 'DELETE', url: '/v1/workspaces/w' })
       const res = await app.inject({
         method: 'POST',
@@ -1581,15 +1589,11 @@ describe('workspaces router', () => {
         payload: { key: 'a.tar', id: 'back' },
       })
       expect(res.statusCode).toBe(201)
-      expect(load.mock.calls[0]?.[0]).toBe('a.tar')
-      expect(load.mock.calls[0]?.[1]).toEqual({
-        s3: STORE,
-        maxSnapshotBytes: MAX_SNAPSHOT_BYTES,
-        maxSnapshotEncodedBytes: 1024 * 1024 * 1024,
-        policies: [],
-        ceilings: app.registry.ceilings,
-      })
-      load.mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }))
+      expect(open.mock.lastCall?.slice(0, 2)).toEqual([
+        'a.tar',
+        { s3: STORE, maxBytes: MAX_SNAPSHOT_BYTES, maxEncodedBytes: 1024 * 1024 * 1024 },
+      ])
+      open.mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }))
       const missing = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/load',

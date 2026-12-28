@@ -32,7 +32,7 @@ import {
 import { LOCAL_WALK_LIMIT } from '@struktoai/mirage-core/vfs/constants'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import type { FileSearchControls, Handed, ReadDirOptions } from '@struktoai/mirage-core/vfs/types'
-import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
+import { HostFile, type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
 import { createWriteStream, mkdirSync, realpathSync } from 'node:fs'
 import { chmod, stat as fsStat, statfs as fsStatfs, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -74,10 +74,10 @@ export interface DiskVFSState {
   type: string
   config?: { root: string; folderVersions: boolean; capacity?: number }
   /**
-   * Each file as bytes, or as a host path read by whoever consumes the
+   * Each file as bytes, or by its host path, read by whoever consumes the
    * state (a snapshot tar, a copy).
    */
-  files: Record<string, Uint8Array | string>
+  files: Record<string, Uint8Array | HostFile>
   modes?: Record<string, number>
 }
 
@@ -328,7 +328,7 @@ export class DiskVFS extends VFS {
 
   override async getState(): Promise<DiskVFSState> {
     await mkdir(this.root, { recursive: true })
-    const files = Object.create(null) as Record<string, string>
+    const files = Object.create(null) as Record<string, HostFile>
     const modes = Object.create(null) as Record<string, number>
     const fileList: string[] = []
     await walkFiles(this.root, fileList)
@@ -337,7 +337,7 @@ export class DiskVFS extends VFS {
       // By reference: the consumer reads each file, one at a time, so
       // capturing a large tree costs no memory. It keeps the files still
       // until it has read them.
-      files[rel] = full
+      files[rel] = new HostFile(full)
       // Capture the real inode mode: it is the base truth for disk
       // permissions (the sidecar is gone), so restore must reapply it or
       // a chmod would reset to the host umask.
@@ -364,9 +364,9 @@ export class DiskVFS extends VFS {
       // A host path (a staged restore, another disk mount's state) is
       // copied; one that already is the target (a copy over the same root)
       // is left alone.
-      if (typeof data !== 'string') await writeFile(full, data)
-      else if (path.resolve(data) !== path.resolve(full)) {
-        const source = await openRegular(data)
+      if (!(data instanceof HostFile)) await writeFile(full, data)
+      else if (path.resolve(data.path) !== path.resolve(full)) {
+        const source = await openRegular(data.path)
         await pipeline(source.createReadStream(), createWriteStream(full))
       }
       const mode = state.modes?.[rel]

@@ -526,9 +526,8 @@ class WorkspaceRegistry:
         when its policies let it.
 
         Args:
-            config (dict[str, JsonValue]): the config as the caller wrote
-                it: a create's whole config, a clone's or a load's
-                override.
+            config (dict[str, JsonValue]): a create's whole config, a
+                clone's override, or what a load rebuilds.
             account (str | None): the account the request signed in as.
         """
         return await self._admission.pre_workspace(

@@ -54,7 +54,7 @@ describe('every exported VFS inherits the VFS contract', () => {
 
 describe('a browser VFS honors the base contract', () => {
   it('carries the brand', () => {
-    expect(slack()[VFS_BRAND]).toBe(true)
+    expect((slack().constructor as typeof VFS)[VFS_BRAND]).toBe(true)
   })
 
   it('runs under the index the workspace asked for', async () => {

@@ -15,14 +15,15 @@
 import { isPlainObject } from '../../utils/records.ts'
 import type { JsonObject } from '../../types.ts'
 import { VFSName } from '../../types.ts'
+import type { HostFile } from '../../vfs/types.ts'
 import { CacheKey, JobKey, MountKey, StateKey, VFSStateKey } from './keys.ts'
 import { BLOB_REF_KEY, isSafeBlobPath } from './utils.ts'
 
 class BlobAllocator {
-  readonly blobs: Record<string, Uint8Array | string> = {}
+  readonly blobs: Record<string, Uint8Array | HostFile> = {}
   private readonly counters = new Map<string, number>()
 
-  add(directory: string, data: Uint8Array | string, name?: string): JsonObject {
+  add(directory: string, data: Uint8Array | HostFile, name?: string): JsonObject {
     if (name === undefined) {
       const index = this.counters.get(directory) ?? 0
       this.counters.set(directory, index + 1)
@@ -41,7 +42,7 @@ class BlobAllocator {
  */
 export function splitManifestAndBlobs(
   state: JsonObject,
-): [JsonObject, Record<string, Uint8Array | string>] {
+): [JsonObject, Record<string, Uint8Array | HostFile>] {
   const archive = new BlobAllocator()
   const cache = state[StateKey.CACHE] as JsonObject
   const cacheEntries = cache[CacheKey.ENTRIES] as JsonObject[]
@@ -94,7 +95,7 @@ function mountToManifest(mount: JsonObject, archive: BlobAllocator): JsonObject 
   ) {
     const folder = type === VFSName.REDIS ? 'data' : 'files'
     const directory = `mounts/${String(index)}/${folder}`
-    const files = (vfs[VFSStateKey.FILES] ?? {}) as Record<string, Uint8Array | string>
+    const files = (vfs[VFSStateKey.FILES] ?? {}) as Record<string, Uint8Array | HostFile>
     vfs[VFSStateKey.FILES] = Object.fromEntries(
       Object.entries(files).map(([key, data]) => [
         key,

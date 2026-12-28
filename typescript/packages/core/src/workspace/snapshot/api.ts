@@ -15,12 +15,14 @@
 import { S3StorageClient } from '../../core/s3/client.ts'
 import { read as readObject } from '../../core/s3/fs/read.ts'
 import { write as writeObject } from '../../core/s3/fs/write.ts'
+import { runWithNetwork } from '../../io/network.ts'
 import { PathSpec } from '../../types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
-import { readFileBytes } from './fs.ts'
+import { makeStagingDir, readFileBytes, removeDir } from './fs.ts'
 import { splitManifestAndBlobs } from './manifest.ts'
 import { toStateDict, type WorkspaceLike } from './state.ts'
 import { readSnapshotTar, readTar, writeSnapshotTar, writeTar } from './tar_io.ts'
+import type { WorkspaceStateDict } from './types.ts'
 
 function keyPath(key: string): PathSpec {
   return PathSpec.fromStrPath(`/${key.replace(/^\/+/, '')}`)
@@ -82,4 +84,29 @@ export async function readSnapshot(
   }
   if (options.staging !== undefined) return readTar(source, options.staging, options.maxBytes)
   return readSnapshotTar(await readFileBytes(source), null, options.maxBytes)
+}
+
+/**
+ * Hand `run` a snapshot's state, read but not yet built, while its disk
+ * mount files are staged on disk rather than held in memory: a restore
+ * copies them in before this ends. Takes what `readSnapshot` takes.
+ * Mirrors Python's `opened_snapshot`.
+ */
+export async function openedSnapshot<T>(
+  source: string | Uint8Array,
+  options: { s3?: S3Config; maxBytes?: number; maxEncodedBytes?: number },
+  run: (state: WorkspaceStateDict) => Promise<T>,
+): Promise<T> {
+  const staging =
+    typeof source === 'string' && options.s3 === undefined ? await makeStagingDir() : null
+  try {
+    // The store is the loader's to reach, not the workspace's: a rule
+    // bound to the restore leaves the read of its tar alone.
+    const state = await runWithNetwork(null, () =>
+      readSnapshot(source, { ...options, ...(staging !== null ? { staging } : {}) }),
+    )
+    return await run(state as WorkspaceStateDict)
+  } finally {
+    if (staging !== null) await removeDir(staging)
+  }
 }

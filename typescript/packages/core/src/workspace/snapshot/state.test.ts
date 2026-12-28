@@ -29,8 +29,8 @@ import { IOResult } from '../../io/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
-import { resolveToolOverrides, toStateDict } from './state.ts'
-import type { WorkspaceStateDict } from './types.ts'
+import { checkSavedEntries, resolveToolOverrides, toStateDict } from './state.ts'
+import type { CLISnapshot, WorkspaceStateDict } from './types.ts'
 
 const fruit = {
   title: 'Fruit',
@@ -81,6 +81,41 @@ it('restoring a RAM capacity uses the mount size parser', async () => {
   }
   mount.vfs_state.config = { capacity: 'bad' }
   await expect(Workspace.fromState(state)).rejects.toThrow(/capacity must be a size/)
+})
+
+describe('checkSavedEntries', () => {
+  const tool = (fields: Record<string, unknown>): CLISnapshot =>
+    ({ name: 'x', spec: 'x', config: null, ...fields }) as CLISnapshot
+
+  it.each<[string, readonly string[], readonly CLISnapshot[], string]>([
+    ['a prefix twice', ['/a/', '/a'], [], 'saves a mount twice: /a/'],
+    ['a tool twice', ['/a/'], [tool({}), tool({})], 'saves a tool twice: x'],
+    [
+      'two sources',
+      ['/a/'],
+      [tool({ functions: 'def x(): ...', script: { source: '', language: 'python' } })],
+      "snapshot tool 'x' has more than one source: functions, script",
+    ],
+    ['a source of another shape', ['/a/'], [tool({ script: 'x' })], 'has a malformed script'],
+    ['a null source', ['/a/'], [tool({ mcp: null })], 'has a malformed mcp'],
+    ['a config of another shape', ['/a/'], [tool({ config: [1] })], 'has a malformed config'],
+  ])('refuses %s', (_what, prefixes, tools, message) => {
+    const state = { mounts: prefixes.map((prefix) => ({ prefix })), tools, sessions: [] }
+    expect(() => {
+      checkSavedEntries(state as unknown as WorkspaceStateDict)
+    }).toThrow(message)
+  })
+
+  it('refuses a session twice', () => {
+    const state = {
+      mounts: [],
+      tools: [],
+      sessions: [{ session_id: 's' }, { session_id: 's' }],
+    }
+    expect(() => {
+      checkSavedEntries(state as unknown as WorkspaceStateDict)
+    }).toThrow('saves a session twice: s')
+  })
 })
 
 describe('toStateDict', () => {
