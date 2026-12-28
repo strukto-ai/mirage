@@ -538,12 +538,18 @@ export async function postVfsGate(
 /**
  * What a policy threw, by its class, as Python's `type(exc).__name__` names
  * it. An error's own `name` is a property a policy can set, to what it was
- * judging or to a getter that throws.
+ * judging or to a getter that throws. Reading the class never throws: what
+ * escaped here would answer for the refusal, its message included.
  */
 function thrownKind(error: unknown): string {
-  if (!(error instanceof Error)) return typeof error
-  const { constructor } = Object.getPrototypeOf(error) as { constructor?: unknown }
-  return typeof constructor === 'function' && constructor.name !== '' ? constructor.name : 'Error'
+  try {
+    if (!(error instanceof Error)) return typeof error
+    const { constructor } = Object.getPrototypeOf(error) as { constructor?: unknown }
+    const name: unknown = typeof constructor === 'function' ? constructor.name : undefined
+    return typeof name === 'string' && name !== '' ? name : 'Error'
+  } catch {
+    return 'Error'
+  }
 }
 
 /** The line selectors a host policy registers during one postExecute gate. */

@@ -131,8 +131,7 @@ class Terminal(JobConsole):
                 raise LineEnded(closed.written) from closed
             return
         check_memory(self.held + len(data))
-        self.chunks.append((channel, data, job))
-        self.held += len(data)
+        self._keep(channel, data, job)
         if reader is not None:
             self.reader = None
             self._draining = owned_task(self._pass(reader))
@@ -218,8 +217,11 @@ class Terminal(JobConsole):
         data = f"{text}\n".encode()
         room = memory_room()
         if room is None or self.held + len(data) <= room:
-            self.chunks.append((Channel.STDERR, data, False))
-            self.held += len(data)
+            self._keep(Channel.STDERR, data, False)
+
+    def _keep(self, channel: Channel, data: bytes, job: bool) -> None:
+        self.chunks.append((channel, data, job))
+        self.held += len(data)
 
     def drain(self) -> tuple[bytes, bytes]:
         """What reached the terminal so far, stdout and stderr, taken out
@@ -387,8 +389,7 @@ class Held(Terminal):
         super().__init__()
         self._out, self._err = BytesIO(), BytesIO()
 
-    async def put(self, channel: Channel, data: bytes, job: bool) -> None:
-        check_memory(self.held + len(data))
+    def _keep(self, channel: Channel, data: bytes, job: bool) -> None:
         (self._out if channel == Channel.STDOUT else self._err).write(data)
         self.held += len(data)
 
