@@ -86,9 +86,10 @@ function creatorOf(st: GwsState, cal: CalendarEntry, ev: CalendarEvent): JsonObj
 
 function guestsOf(cal: CalendarEntry, ev: CalendarEvent, most?: number): JsonObj {
   if (ev.attendees === undefined) return {}
+  const own = cal.id.toLowerCase()
   const guests = asObjArr(ev.attendees).map((guest): JsonObj => ({
     ...guest,
-    ...(guest.email === cal.id ? { organizer: true, self: true } : {}),
+    ...(asStr(guest.email)?.toLowerCase() === own ? { organizer: true, self: true } : {}),
     responseStatus: guest.responseStatus ?? 'needsAction',
   }))
   return most === undefined || guests.length <= most

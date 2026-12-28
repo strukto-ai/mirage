@@ -68,8 +68,10 @@ export function parseDateTime(value: string): ParsedDateTime | null {
 }
 
 // Whether `name` is a zone the runtime's IANA table resolves. The
-// constructor is the check: it raises RangeError for anything else.
+// constructor is the check: it raises RangeError for anything else but an
+// offset such as +01:00, which is no name.
 export function isIanaZone(name: string): boolean {
+  if (/^[+-]/.test(name)) return false
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name })
     return true
@@ -80,11 +82,13 @@ export function isIanaZone(name: string): boolean {
 }
 
 // Kept, since making one costs ten times what using it does and a series asks
-// for every instance.
+// for every instance. A zone in any case is one, so there are only as many as
+// there are zones.
 const CLOCKS = new Map<string, Intl.DateTimeFormat>()
 
 function clockIn(timeZone: string): Intl.DateTimeFormat {
-  let clock = CLOCKS.get(timeZone)
+  const key = timeZone.toLowerCase()
+  let clock = CLOCKS.get(key)
   if (clock === undefined) {
     clock = new Intl.DateTimeFormat('en-US', {
       timeZone,
@@ -96,7 +100,7 @@ function clockIn(timeZone: string): Intl.DateTimeFormat {
       minute: '2-digit',
       second: '2-digit',
     })
-    CLOCKS.set(timeZone, clock)
+    CLOCKS.set(key, clock)
   }
   return clock
 }

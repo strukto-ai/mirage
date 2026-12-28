@@ -187,13 +187,18 @@ export function pageOf(
   // A list that changed since is asked for whole again, which Calendar may do
   // to any token, instead of the entries that changed.
   if (synced !== null && synced !== hashOf(held)) throw staleToken()
-  const token = query.get('pageToken') ?? '0'
-  if (!/^\d+$/.test(token)) throw badPage()
+  // Each page carries what the first one was of, so that a list which moved
+  // between two of them is asked for again.
+  const paging = /^([\w-]{22})\.(\d+)$/.exec(query.get('pageToken') ?? `${hashOf(held)}.0`)
+  if (paging === null) throw badPage()
+  const [, version = '', offset = '0'] = paging
   const rows = synced === null ? asked : []
-  const next = Number(token) + size
+  const next = Number(offset) + size
   return tagged({
     kind,
-    ...(next < rows.length ? { nextPageToken: String(next) } : { nextSyncToken: hashOf(held) }),
-    items: rows.slice(Number(token), next),
+    ...(next < rows.length
+      ? { nextPageToken: `${version}.${String(next)}` }
+      : { nextSyncToken: version }),
+    items: rows.slice(Number(offset), next),
   })
 }

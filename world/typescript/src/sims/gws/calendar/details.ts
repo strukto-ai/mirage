@@ -98,12 +98,12 @@ const PRIMARY_TYPES: Record<string, [string, string]> = {
  */
 export function patched(held: JsonValue | undefined, sent: JsonValue): JsonValue {
   if (!isObj(sent)) return sent
-  const kept: JsonObj = { ...asObj(held) }
+  const kept = new Map(Object.entries(asObj(held)))
   for (const [key, value] of Object.entries(sent)) {
-    if (value === null) delete kept[key]
-    else kept[key] = patched(kept[key], value)
+    if (value === null) kept.delete(key)
+    else kept.set(key, patched(kept.get(key), value))
   }
-  return kept
+  return Object.fromEntries(kept)
 }
 
 function isOf(kind: Kind, value: JsonValue): boolean {
@@ -113,9 +113,11 @@ function isOf(kind: Kind, value: JsonValue): boolean {
 
 /** A whole number a body sends, which may be text. */
 function wholeOf(value: JsonValue, location: string): number {
-  const whole = Number(value)
-  if (value !== '' && Number.isInteger(whole)) return whole
-  throw new Refused(400, 'invalid', `Invalid value for Integer: ${String(value)}`, {
+  const one = typeof value === 'object' ? textOf(value) : value
+  const whole = Number(one)
+  if (one !== '' && Number.isInteger(whole)) return whole
+  const said = String(one ?? JSON.stringify(value))
+  throw new Refused(400, 'invalid', `Invalid value for Integer: ${said}`, {
     locationType: 'other',
     location,
   })
@@ -142,7 +144,7 @@ export function asSent(body: JsonObj): JsonObj {
     let read: JsonValue | undefined = value
     if (value !== null && kind !== undefined) {
       if (kind === 'text') read = textOf(value)
-      else if (kind === 'flag') read = String(value).toLowerCase() === 'true'
+      else if (kind === 'flag') read = String(textOf(value)).toLowerCase() === 'true'
       else if (kind === 'whole') read = wholeOf(value, name)
       else if (!isOf(kind, value)) read = undefined
     }

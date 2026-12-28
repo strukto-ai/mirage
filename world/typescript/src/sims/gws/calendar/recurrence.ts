@@ -185,6 +185,8 @@ export function heldRecurrence(lines: JsonValue[], { timeZone }: EventTime): Jso
     const walls = times.map((time) =>
       new Date(wallOf(time, timeZone)?.at ?? 0).toISOString().replace(/[-:]|\.\d+Z/g, ''),
     )
+    // A time that has no year of four digits in the zone stays in UTC.
+    if (!walls.every((wall) => VALUE.test(wall))) return `${name}:${times.join(',')}`
     return `${name};TZID=${timeZone}:${walls.join(',')}`
   })
   return held.sort((a, b) => (a.split(/[;:]/)[0] ?? '').localeCompare(b.split(/[;:]/)[0] ?? ''))
@@ -380,7 +382,7 @@ export function instancesOf(
   const begin = slotMs(ev.start, zone) ?? 0
   const length = (slotMs(ev.end, zone) ?? begin) - begin
   const first = begin + zoneOffsetMs(begin, zone)
-  const given = new Set([first, ...recurrence.added.filter((wall) => wall <= LAST)])
+  const given = new Set([first, ...recurrence.added].filter((wall) => wall <= LAST))
   // A day over, since a wall clock can be that far from its instant.
   const limit = before === null ? LAST : Math.min(before + DAY_MS, LAST)
   for (const rule of recurrence.rules) {
@@ -396,7 +398,8 @@ export function instancesOf(
   return [...walls]
     .sort((a, b) => a - b)
     .map((wall): CalendarEvent => {
-      const at = allDay ? wall : wallClockMs(wall, zone)
+      // The first is the instant the start names, which a clock may show twice.
+      const at = allDay ? wall : wall === first ? begin : wallClockMs(wall, zone)
       const slot = (instant: number, from: EventTime): EventTime => {
         const iso = new Date(instant).toISOString()
         return allDay ? { date: iso.slice(0, 10) } : { ...from, dateTime: iso }

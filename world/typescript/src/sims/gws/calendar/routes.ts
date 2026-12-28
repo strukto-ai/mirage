@@ -282,7 +282,7 @@ function patchEvent(ctx: GwsCtx, replace = false): Reply {
   // Live, a whole event sent back as it was is an update all the same.
   if (replace || isUpdate(ctx.db, cal, ev, next)) next.updated = ctx.db.now()
   keep(ctx, cal, ev, next)
-  if (series !== undefined && stricter > 0) {
+  if (series !== undefined && stricter > 0 && strictness(next) > strictness(series)) {
     const { updated } = next
     keep(ctx, cal, series, { ...series, details: withVisibility(series, next), updated })
   }

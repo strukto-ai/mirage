@@ -166,22 +166,25 @@ function withChanges<T extends object>(one: T, was: T, is: T, names: (keyof T)[]
   return out
 }
 
-const startOf = (ev: CalendarEvent): number => eventStartMs(ev, 'UTC')
-const lengthOf = (ev: CalendarEvent): number => eventEndMs(ev, 'UTC') - startOf(ev)
+const lengthOf = (ev: CalendarEvent): number => eventEndMs(ev, 'UTC') - eventStartMs(ev, 'UTC')
+
+// `end` moved to `length` after `start`, counted in days for a whole day.
+function endAfter(start: EventTime, length: number, end: EventTime): EventTime {
+  const dateTime = new Date((slotMs(start, 'UTC') ?? 0) + length).toISOString()
+  return start.date === undefined ? { ...end, dateTime } : { date: dateTime.slice(0, 10) }
+}
 
 // A changed instance after a write to its series: it takes what the write
-// really changed, a new length too, and keeps its own start and the rest.
+// really changed, a new length too, and keeps its own start and the rest. One
+// somebody deleted stays so.
 function followed(one: CalendarEvent, was: CalendarEvent, is: CalendarEvent): CalendarEvent {
   const next = withChanges(one, was, is, ['summary', 'description', 'location', 'attendees'])
+  if (one.status !== 'cancelled' && was.status !== is.status) next.status = is.status
   const names = new Set([...Object.keys(was.details), ...Object.keys(is.details)])
   names.delete('recurrence')
   next.details = withChanges(one.details, was.details, is.details, [...names])
   if (sequenceOf(next) < sequenceOf(one)) next.details.sequence = sequenceOf(one)
-  if (lengthOf(was) !== lengthOf(is)) {
-    const end = new Date(startOf(one) + lengthOf(is)).toISOString()
-    next.end =
-      one.end.date === undefined ? { ...one.end, dateTime: end } : { date: end.slice(0, 10) }
-  }
+  if (lengthOf(was) !== lengthOf(is)) next.end = endAfter(one.start, lengthOf(is), one.end)
   if (isDeepStrictEqual(next, one)) return one
   return { ...next, updated: was.updated === is.updated ? one.updated : is.updated }
 }
@@ -389,10 +392,9 @@ export function listCalendarEvents(
   const wasDue = (ev: CalendarEvent): boolean => {
     if (isSeries(ev)) return instancesOf(ev, cal.timeZone, before).some(isIn)
     const start = asObj(ev.details.originalStartTime)
-    const at = slotMs(start, cal.timeZone)
-    if (at === null) return false
+    if (slotMs(start, cal.timeZone) === null) return false
     const series = eventsOf(st, cal.id).get(instanceOf(ev) ?? '') ?? ev
-    return at + lengthOf(series) > (from ?? -Infinity) && at < (to ?? Infinity)
+    return isIn({ ...ev, start, end: endAfter(start, lengthOf(series), {}) })
   }
   if (from !== null || to !== null) {
     rows = rows.filter((ev) => (!isSeries(ev) && isIn(ev)) || (!single && wasDue(ev)))

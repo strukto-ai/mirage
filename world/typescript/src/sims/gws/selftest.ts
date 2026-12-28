@@ -3185,10 +3185,9 @@ async function calendarLiveHttp(at: string): Promise<void> {
   const filed = await make({ ...timed, attachments: files }, 'supportsAttachments=TRUE')
   eq(
     'live: the first 25 files are kept',
-    arr(filed.attachments),
-    arr(filed.attachments).slice(0, 25),
+    field(filed.attachments, 'fileUrl'),
+    files.slice(0, 25).map(({ fileUrl }) => fileUrl),
   )
-  eq('live: of however many', arr(filed.attachments).length, 25)
   const asked = await make(
     { ...timed, conferenceData: { createRequest: {} } },
     'conferenceDataVersion=1',
@@ -3478,6 +3477,164 @@ async function calendarLiveHttp(at: string): Promise<void> {
     'The requested time range is too long.',
     'timeMax',
   ])
+}
+
+// The edges of a calendar: odd values, clock changes, and lists that move.
+async function calendarEdgesHttp(at: string): Promise<void> {
+  const base = `${at}/_run/edges`
+  const own = 'own@group.calendar.google.com'
+  const tz = 'America/New_York'
+  const hidden = {
+    id: 'hidden0',
+    summary: 'Hidden',
+    start: { dateTime: '2026-09-10T09:00:00-04:00' },
+    end: { dateTime: '2026-09-10T10:00:00-04:00' },
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=3'],
+    visibility: 'private',
+  }
+  const calendars = [{ id: own, summary: 'Own', timeZone: tz, events: [hidden] }]
+  await reset(base, { tenants: ['t1'], epoch: EPOCH, extras: { calendars } })
+  const v3 = `${base}/calendar/v3`
+  const events = `${v3}/calendars/${own}/events`
+  const send = (method: string, url: string, body: string): ReturnType<typeof api> =>
+    api(url, 't1', { method, body })
+  const make = async (body: Obj): Promise<Obj> =>
+    obj((await send('POST', events, JSON.stringify(body))).body)
+  const patch = async (id: string, body: Obj): Promise<Obj> =>
+    obj((await send('PATCH', `${events}/${id}`, JSON.stringify(body))).body)
+  const get = async (id: string): Promise<Obj> => obj((await api(`${events}/${id}`, 't1')).body)
+  const list = async (query: string): Promise<Obj[]> =>
+    arr(obj((await api(`${events}?${query}`, 't1')).body).items).map(obj)
+  const instances = async (ev: Obj): Promise<string[]> =>
+    (await list(`singleEvents=true&iCalUID=${String(ev.iCalUID)}`)).map(({ id }) =>
+      String(id).replace(`${String(ev.id)}_`, ''),
+    )
+  const slot = (dateTime: string, timeZone = tz): Obj => ({ dateTime, timeZone })
+  const timed = { start: slot('2026-06-03T09:00:00'), end: slot('2026-06-03T10:00:00') }
+  const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }
+
+  // Written as text, since an object literal would set a prototype instead.
+  const raw = (fields: string): string => `${JSON.stringify(timed).slice(0, -1)},${fields}}`
+  for (const value of ['{"toString":null}', '[{"toString":null}]']) {
+    const flag = await send('POST', events, raw(`"guestsCanModify":${value}`))
+    eq(`edges: ${value} is no flag`, flag.status, 200)
+    const whole = await send('POST', events, raw(`"sequence":${value}`))
+    eq(`edges: ${value} is no number`, whole.status, 400)
+  }
+  const odd = await send(
+    'POST',
+    events,
+    raw('"extendedProperties":{"private":{"__proto__":"v","normal":"n"}}'),
+  )
+  eq(
+    'edges: a property may have any name',
+    Object.entries(obj(obj(obj(odd.body).extendedProperties).private)),
+    [
+      ['__proto__', 'v'],
+      ['normal', 'n'],
+    ],
+  )
+
+  const series = await make({ ...timed, ...daily })
+  const [first, second, third] = ['03', '04', '05'].map(
+    (day) => `${String(series.id)}_202606${day}T130000Z`,
+  ) as [string, string, string]
+  await patch(first, { summary: 'Changed' })
+  await api(`${events}/${second}`, 't1', { method: 'DELETE' })
+  await patch(String(series.id), { status: 'tentative' })
+  eq(
+    "edges: a series' new status reaches each instance but a deleted one",
+    await Promise.all([first, second, third].map(async (id) => (await get(id)).status ?? null)),
+    ['tentative', 'cancelled', 'tentative'],
+  )
+
+  // The day the clocks go forward has 23 hours, the day they go back 25.
+  for (const [day, next, open, over] of [
+    ['2026-03-08', '2026-03-09', '03:00:00Z', '04:30:00Z'],
+    ['2026-11-01', '2026-11-02', '04:30:00Z', '05:30:00Z'],
+  ] as const) {
+    const whole = await make({ start: { date: day }, end: { date: next }, ...daily })
+    const id = `${String(whole.id)}_${day.replaceAll('-', '')}`
+    await patch(id, { start: { date: '2026-12-20' }, end: { date: '2026-12-21' } })
+    const due = async (time: string): Promise<boolean> => {
+      const found = await list(`timeMin=${next}T${time}&timeMax=${next}T06:00:00Z`)
+      return found.some((ev) => ev.id === id)
+    }
+    eq(`edges: ${day} ends at midnight there`, [await due(open), await due(over)], [true, false])
+  }
+
+  const again = { start: '2026-11-01T01:30:00-05:00', end: '2026-11-01T01:45:00-05:00' }
+  const late = await make({ start: slot(again.start), end: slot(again.end), ...daily })
+  eq('edges: a series begins at the instant it names', await instances(late), [
+    '20261101T063000Z',
+    '20261102T063000Z',
+    '20261103T063000Z',
+  ])
+  const beyond = { start: slot('2101-01-01T09:00:00'), end: slot('2101-01-01T10:00:00') }
+  eq(
+    'edges: nor has one an instance past 2099',
+    await instances(await make({ ...beyond, ...daily })),
+    [],
+  )
+
+  const auckland = 'Pacific/Auckland'
+  const dated = await make({
+    start: slot('2026-06-03T09:00:00', auckland),
+    end: slot('2026-06-03T10:00:00', auckland),
+    recurrence: ['RDATE:20260604T210000Z,99991231T235959Z'],
+  })
+  eq('edges: a date in the year 10000 there stays in UTC', dated.recurrence ?? null, [
+    'RDATE:20260604T210000Z,99991231T235959Z',
+  ])
+  eq('edges: and is read', await instances(dated), ['20260602T210000Z', '20260604T210000Z'])
+  const offset = { start: slot('2026-06-03T09:00:00', '+01:00'), end: timed.end }
+  const zone = await send('POST', events, JSON.stringify({ ...offset, ...daily }))
+  eq('edges: an offset is no zone', zone.status, 400)
+
+  const guests = [{ email: own.toUpperCase() }, { email: 'guest@example.com' }]
+  const met = await make({ ...timed, attendees: guests })
+  const { body: few } = await api(`${events}/${String(met.id)}?maxAttendees=1`, 't1')
+  eq(
+    'edges: a calendar is a guest in any case',
+    arr(obj(few).attendees).map((guest) => [obj(guest).email ?? null, obj(guest).self ?? null]),
+    [[own.toUpperCase(), true]],
+  )
+
+  const shown = {
+    id: 'shown0',
+    calendarId: own,
+    startDateTime: '2026-09-11T13:00:00Z',
+    endDateTime: '2026-09-11T14:00:00Z',
+    created: EPOCH,
+    updated: EPOCH,
+    details: JSON.stringify({
+      visibility: 'public',
+      recurringEventId: 'hidden0',
+      originalStartTime: { dateTime: '2026-09-11T13:00:00Z' },
+    }),
+  }
+  eq('edges: a row', (await post(`${base}/_world/rows`, 't1', { events: [shown] })).status, 200)
+  await patch('shown0', { visibility: 'default' })
+  eq(
+    'edges: an instance does not open its series',
+    (await get('hidden0')).visibility ?? null,
+    'private',
+  )
+
+  const calendarList = `${v3}/users/me/calendarList`
+  const page = async (query: string): Promise<{ status: number; body: Obj }> => {
+    const { status, body } = await api(`${calendarList}?${query}`, 't1')
+    return { status, body: obj(body) }
+  }
+  const one = await page('maxResults=1')
+  await send('PATCH', `${v3}/calendars/${own}`, JSON.stringify({ summary: 'Renamed' }))
+  const two = await page(`maxResults=250&pageToken=${String(one.body.nextPageToken)}`)
+  const stale = await page(`syncToken=${String(two.body.nextSyncToken)}`)
+  eq('edges: a list that moved between its pages is asked for again', stale.status, 410)
+  const all = await page('')
+  const synced = await page(`syncToken=${String(all.body.nextSyncToken)}`)
+  eq('edges: and one that did not is not', [synced.status, synced.body.items ?? null], [200, []])
+  eq('edges: a page token of no list', (await page('pageToken=1')).status, 400)
 }
 
 async function calendarSeriesHttp(at: string): Promise<void> {
@@ -3936,6 +4093,7 @@ async function main(): Promise<void> {
     await calendarEditsHttp(at)
     await calendarAsksHttp(at)
     await calendarLiveHttp(at)
+    await calendarEdgesHttp(at)
     // ---- the base world is fixture rows, not constructor state
     check('a bare /reset seeds', (await reset(at, { tenants: ['t1'], epoch: EPOCH })) === 200)
     const labels = await api(`${at}/gmail/v1/users/me/labels`, 't1')
