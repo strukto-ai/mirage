@@ -186,11 +186,9 @@ export interface CalendarEvent {
   location?: string
   start: EventTime
   end: EventTime
-  // Opaque and echoed back exactly as it arrived, list or not: the sim never
-  // reads into an attendee, and narrowing a non-list to [] would answer with a
-  // field the caller did not send.
+  // The guests as they came; an answer adds who each one is.
   attendees?: JsonValue
-  // The other fields a caller set, echoed back the same way.
+  // The other fields of the event, with who made it and the series it is of.
   details: JsonObj
   created: string
   updated: string

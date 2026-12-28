@@ -445,8 +445,8 @@ CREATE TABLE "Calendar" (
 -- start/end are stored as the three EventTime fields rather than as an
 -- instant: an all-day event carries a floating `date` with no zone, and a
 -- timed one may name its own zone, so collapsing them to a timestamp loses
--- exactly what the day-bucketing tests exercise. `attendees` is opaque JSON
--- echoed back verbatim.
+-- exactly what the day-bucketing tests exercise. `attendees` is the
+-- guests as they came, in JSON.
 CREATE TABLE "Event" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,

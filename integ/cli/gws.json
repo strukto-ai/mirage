@@ -670,7 +670,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\"}' | jq -r '.items[].summary'",
+      "command": "gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"singleEvents\":true,\"orderBy\":\"startTime\"}' | jq -r '.items[].summary'",
       "expect": {
         "exit": 0,
         "stdout": "Conference Offsite\nPublic Holiday\nPhD Dissertation Defense\nAcademic Committee Meeting\n",
@@ -738,7 +738,7 @@
       "command": "gws calendar freebusy query --json '{\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"items\":[{\"id\":\"primary\"}]}' | jq -r '.calendars.primary.busy | length'",
       "expect": {
         "exit": 0,
-        "stdout": "4\n",
+        "stdout": "1\n",
         "stderr": ""
       }
     },
@@ -891,7 +891,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items | length'",
+      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"singleEvents\":true,\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items | length'",
       "expect": {
         "exit": 0,
         "stdout": "2\n1\n",
@@ -956,7 +956,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items[].summary'",
+      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"singleEvents\":true,\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items[].summary'",
       "expect": {
         "exit": 0,
         "stdout": "Conference Offsite\nPublic Holiday\nPhD Dissertation Defense\n",
@@ -2134,7 +2134,7 @@
       "command": "gws calendar settings list | jq -r '.items[].id' | sort | head -n 3; gws calendar settings get --params '{\"setting\":\"timezone\"}' | jq -r .value; gws calendar settings get --params '{\"setting\":\"nope\"}'",
       "expect": {
         "exit": 1,
-        "stdout": "autoAddHangouts\ndateFieldOrder\ndefaultEventLength\nAsia/Hong_Kong\n{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"Not Found\",\n    \"reason\": \"unknown\"\n  }\n}\n",
+        "stdout": "autoAddHangouts\ndateFieldOrder\ndefaultEventLength\nAsia/Hong_Kong\n{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"Not Found\",\n    \"reason\": \"notFound\"\n  }\n}\n",
         "stderr": "error[api]: Not Found\n"
       }
     },
@@ -2515,6 +2515,227 @@
       "expect": {
         "exit": 0,
         "stdout": "true\n7761726e696e673a20756e6b6e6f776e206f757470757420666f726d61742027ff273b2066616c6c696e67206261636b20746f206a736f6e202876616c6964206f7074696f6e733a206a736f6e2c207461626c652c2079616d6c2c20637376290a",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_event_has_the_fields_google_gives_it",
+      "seq": 110000600,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"plain0\",\"summary\":\"Shown\",\"attendees\":[{\"email\":\"ann@example.com\"},{\"email\":\"integ@example.com\"}],\"start\":{\"dateTime\":\"2026-08-01T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-01T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[.eventType,.sequence,.reminders,.creator,.organizer,.iCalUID],.attendees,((.htmlLink | split(\"eid=\"))[1] | @base64d),(.etag | length)'; gws calendar events list --params '{\"calendarId\":\"primary\",\"iCalUID\":\"plain0@google.com\"}' | jq -c '[(.etag | length),(.updated | length),.defaultReminders]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"default\",0,{\"useDefault\":true},{\"email\":\"integ@example.com\",\"self\":true},{\"email\":\"integ@example.com\",\"self\":true},\"plain0@google.com\"]\n[{\"email\":\"ann@example.com\",\"responseStatus\":\"needsAction\"},{\"email\":\"integ@example.com\",\"organizer\":true,\"responseStatus\":\"needsAction\",\"self\":true}]\n\"plain0 integ@example.com\"\n18\n[24,24,[]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_events_list_filters",
+      "seq": 110000601,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "list() { gws calendar events list --params \"{\\\"calendarId\\\":\\\"primary\\\"$1}\" | jq -c '[.items[].summary]'; }; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Focus\",\"iCalUID\":\"focus@example.org\",\"eventType\":\"focusTime\",\"focusTimeProperties\":{\"chatStatus\":\"doNotDisturb\"},\"extendedProperties\":{\"private\":{\"team\":\"a\",\"n\":\"1\"},\"shared\":{\"room\":\"x=y\"}},\"start\":{\"dateTime\":\"2026-08-02T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-02T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c .focusTimeProperties; U=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"other0\",\"summary\":\"Other\",\"attendees\":[{\"email\":\"ann@example.com\"},{\"email\":\"bo@example.com\"}],\"extendedProperties\":{\"private\":{\"team\":\"a\",\"n\":\"2\"}},\"start\":{\"dateTime\":\"2026-08-03T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-03T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -r .updated); list ',\"iCalUID\":\"focus@example.org\"'; list ',\"iCalUID\":\"nobody@example.org\"'; list ',\"eventTypes\":\"focusTime\"'; list ',\"eventTypes\":[\"focusTime\",\"workingLocation\"]'; list ',\"privateExtendedProperty\":\"team=a\"'; list ',\"privateExtendedProperty\":[\"team=a\",\"n=2\"]'; list ',\"sharedExtendedProperty\":\"room=x=y\"'; list ',\"sharedExtendedProperty\":\"team=a\"'; list ',\"q\":\"integ@example.com focus\"'; list ',\"timeMin\":\"2026-08-02T00:00:00Z\",\"timeMax\":\"2026-08-03T09:00:00.500Z\"'; list ',\"timeMin\":\"2026-08-03T00:00:00Z\",\"timeMax\":\"2026-08-02T00:00:00Z\"'; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"other0\"}'; list \",\\\"updatedMin\\\":\\\"$U\\\"\"; list \",\\\"updatedMin\\\":\\\"$U\\\",\\\"showDeleted\\\":true\"; gws calendar events list --params '{\"calendarId\":\"primary\",\"iCalUID\":\"plain0@google.com\",\"maxAttendees\":1}' | jq -c '.items[] | [[.attendees[].email],.attendeesOmitted]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"chatStatus\":\"doNotDisturb\"}\n[\"Focus\"]\n[]\n[\"Focus\"]\n[\"Focus\"]\n[\"Focus\",\"Other\"]\n[\"Other\"]\n[\"Focus\"]\n[]\n[\"Focus\"]\n[\"Focus\"]\n[]\n[null]\n[\"Other\"]\n[[\"integ@example.com\"],true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_events_list_refusals",
+      "seq": 110000602,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events list --params '{\"calendarId\":\"primary\",\"orderBy\":\"startTime\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"orderBy\":\"bogus\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-05-01\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"updatedMin\":\"yesterday\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"maxResults\":0}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"maxResults\":\"abc\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"maxAttendees\":0}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"eventTypes\":\"party\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"privateExtendedProperty\":\"team\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[400,\"invalid\",\"The requested ordering is not available for the particular query.\"]\n[400,\"invalidParameter\",\"Invalid string value: 'bogus'. Allowed values: [startTime, updated]\"]\n[400,\"badRequest\",\"Bad Request\"]\n[400,\"badRequest\",\"Bad Request\"]\n[400,\"invalidParameter\",\"Invalid value '0'. Values must be within the range: [1, ∞)\"]\n[400,\"invalidParameter\",\"Invalid integer value: 'abc'.\"]\n[400,\"invalidParameter\",\"Invalid value '0'. Values must be within the range: [1, ∞)\"]\n[400,\"invalidParameter\",\"Invalid string value: 'party'. Allowed values: [birthday, default, focusTime, fromGmail, outOfOffice, workingLocation]\"]\n[400,\"incompleteExtendedPropertyMatch\",\"A key or value missing in the extended_properties_match.\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_sync_names_a_deleted_event",
+      "seq": 110000603,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "sync() { gws calendar events list --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"syncToken\\\":\\\"$1\\\"$2}\" 2>/dev/null; }; T=$(gws calendar events list --params '{\"calendarId\":\"primary\",\"iCalUID\":\"nobody\"}' | jq -r .nextSyncToken); gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"late0\",\"summary\":\"Late\",\"start\":{\"dateTime\":\"2026-08-04T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-04T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"late0\"}'; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"late1\",\"summary\":\"Later\",\"start\":{\"dateTime\":\"2026-08-04T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-04T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; sync $T ',\"eventTypes\":\"focusTime\"' | jq -c '[.items[].id]'; sync $T | jq -c '[.items[] | select(.status == \"cancelled\") | del(.etag)]'; sync $T ',\"showDeleted\":true' | jq -c '[.items[] | [.status,.summary]]'; sync 999999 | jq -c '[.error.code,.error.reason,.error.message]'; sync nope | jq -c '[.error.code,.error.reason,.error.message]'; for with in '\"q\":\"x\"' '\"timeMin\":\"2026-08-01T00:00:00Z\"' '\"orderBy\":\"updated\"' '\"showDeleted\":false'; do sync $T \",$with\" | jq -c '[.error.code,.error.reason,.error.message]'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"late0\"]\n[{\"id\":\"late0\",\"kind\":\"calendar#event\",\"status\":\"cancelled\"}]\n[[\"cancelled\",\"Late\"],[\"confirmed\",\"Later\"]]\n[410,\"fullSyncRequired\",\"Sync token is no longer valid, a full sync is required.\"]\n[410,\"fullSyncRequired\",\"Sync token is no longer valid, a full sync is required.\"]\n[400,\"syncTokenWithRequestRestrictions\",\"Sync token cannot be used with other request restrictions.\"]\n[400,\"syncTokenWithRequestRestrictions\",\"Sync token cannot be used with other request restrictions.\"]\n[400,\"syncTokenWithNonDefaultOrdering\",\"Sync token cannot be used with non-default ordering.\"]\n[400,\"syncTokenWithRequestRestrictions\",\"Sync token cannot be used with other request restrictions.\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_patch_merges_and_deletes",
+      "seq": 110000604,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"merge0\",\"summary\":\"Merge\",\"description\":\"d\",\"location\":\"Hall\",\"attendees\":[{\"email\":\"ann@example.com\"}],\"start\":{\"dateTime\":\"2026-08-05T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-05T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"merge0\"}' --json '{\"summary\":null,\"description\":null,\"location\":null,\"attendees\":null,\"end\":{\"dateTime\":\"2026-08-05T10:00:00Z\"}}' | jq -c '[has(\"summary\",\"description\",\"location\",\"attendees\")],.end'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"merge0\"}' --json '{\"start\":{\"date\":\"2026-08-05\"},\"end\":{\"date\":\"2026-08-06\"}}' 2>/dev/null | jq -c '[.error.code,.error.message]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"merge0\"}' --json '{\"start\":{\"date\":\"2026-08-05\",\"dateTime\":null,\"timeZone\":null},\"end\":{\"date\":\"2026-08-06\",\"dateTime\":null,\"timeZone\":null}}' | jq -c '[.start,.end]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[false,false,false,false]\n{\"dateTime\":\"2026-08-05T18:00:00+08:00\",\"timeZone\":\"UTC\"}\n[400,\"Invalid start time.\"]\n[{\"date\":\"2026-08-05\"},{\"date\":\"2026-08-06\"}]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_conference_and_attachments_need_asking_for",
+      "seq": 110000605,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"meet0\",\"conferenceData\":{\"createRequest\":{\"requestId\":\"r1\"}},\"attachments\":[{\"fileUrl\":\"https://example.com/a.pdf\",\"title\":\"a\"}],\"start\":{\"dateTime\":\"2026-08-06T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-06T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[.conferenceData,.hangoutLink,.attachments]'; E=$(gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"meet0\",\"conferenceDataVersion\":1,\"supportsAttachments\":true}' --json '{\"conferenceData\":{\"createRequest\":{\"requestId\":\"r1\"}},\"attachments\":[{\"fileUrl\":\"https://example.com/a.pdf\",\"title\":\"a\"}]}'); echo \"$E\" | jq -c '[.conferenceData.createRequest.status,.conferenceData.conferenceSolution.key.type,.attachments]'; echo \"$E\" | jq -c '[.hangoutLink == \"https://meet.google.com/\" + .conferenceData.conferenceId,.hangoutLink == .conferenceData.entryPoints[0].uri]'; gws calendar events update --params '{\"calendarId\":\"primary\",\"eventId\":\"meet0\"}' --json '{\"summary\":\"Put\",\"start\":{\"dateTime\":\"2026-08-06T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-06T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[has(\"hangoutLink\",\"attachments\")]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[null,null,null]\n[{\"statusCode\":\"success\"},\"hangoutsMeet\",[{\"fileUrl\":\"https://example.com/a.pdf\",\"iconLink\":\"\",\"title\":\"a\"}]]\n[true,true]\n[true,true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_insert_refuses_what_it_cannot_keep",
+      "seq": 110000606,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"date\":\"2026-08-07\"}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"attendees\":[{\"displayName\":\"Nobody\"}]}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"visibility\":\"secret\"}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"transparency\":\"glass\"}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"eventType\":\"party\"}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"status\":\"maybe\"}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":1},{\"method\":\"popup\",\"minutes\":2},{\"method\":\"popup\",\"minutes\":3},{\"method\":\"popup\",\"minutes\":4},{\"method\":\"popup\",\"minutes\":5},{\"method\":\"popup\",\"minutes\":6}]}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"reminders\":{\"useDefault\":true,\"overrides\":[{\"method\":\"popup\",\"minutes\":5}]}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"reminders\":{\"overrides\":[{\"method\":\"popup\",\"minutes\":5}]}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"reminders\":{\"useDefault\":false,\"overrides\":[{\"minutes\":5}]}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\",\"conferenceDataVersion\":2}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\",\"sendUpdates\":\"some\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"}}' 2>/dev/null | jq -r .error.code; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Refused\",\"start\":{\"dateTime\":\"2026-08-07T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-07T09:30:00Z\",\"timeZone\":\"UTC\"},\"id\":\"plain0\"}' 2>/dev/null | jq -r .error.code; gws calendar events list --params '{\"calendarId\":\"primary\",\"q\":\"Refused\"}' | jq -c .items",
+      "expect": {
+        "exit": 0,
+        "stdout": "400\n400\n400\n400\n400\n400\n400\n400\n400\n400\n400\n400\n409\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_event_reads_in_the_zone_asked_for",
+      "seq": 110000607,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\",\"timeZone\":\"Asia/Tokyo\"}' | jq -r .start.dateTime; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\",\"timeZone\":\"Mars/Olympus\"}' | jq -c .start.dateTime; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\",\"maxAttendees\":1}' | jq -c '[[.attendees[].email],.attendeesOmitted]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\"}' --json '{\"attendees\":[{\"email\":\"integ@example.com\",\"responseStatus\":\"accepted\"}],\"attendeesOmitted\":true}' | jq -c '[.attendees[].responseStatus]'; U=$(gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\"}' | jq -r .updated); gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"plain0\"}' --json '{\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":5}]}}' | jq -c \"[.reminders.overrides, .updated == \\\"$U\\\"]\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-08-01T18:00:00+09:00\n\"2026-08-01T17:00:00+08:00\"\n[[\"integ@example.com\"],true]\n[\"needsAction\",\"accepted\"]\n[[{\"method\":\"popup\",\"minutes\":5}],true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_keeps_the_instances_a_series_lost",
+      "seq": 110000608,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "list() { gws calendar events list --params \"{\\\"calendarId\\\":\\\"primary\\\"$1}\" | jq -c '[.items[].summary]'; }; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"lost0\",\"summary\":\"Lost\",\"recurrence\":[\"RRULE:FREQ=DAILY;COUNT=4\"],\"start\":{\"dateTime\":\"2026-08-10T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-10T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"lost0_20260811T090000Z\"}' --json '{\"summary\":\"Own\"}' > /dev/null; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"lost0\"}' --json '{\"location\":\"Hall\"}' > /dev/null; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"lost0_20260811T090000Z\"}' | jq -c '[.summary,.location]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"lost0\"}' --json '{\"recurrence\":[\"RRULE:FREQ=DAILY;COUNT=1\"]}' > /dev/null; for day in 11 12; do gws calendar events get --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"lost0_202608${day}T090000Z\\\"}\" | jq -c '[.status,.summary,.originalStartTime]'; done; list ',\"timeMin\":\"2026-08-10T00:00:00Z\",\"timeMax\":\"2026-08-15T00:00:00Z\"'; list ',\"timeMin\":\"2026-08-10T00:00:00Z\",\"timeMax\":\"2026-08-15T00:00:00Z\",\"singleEvents\":true'; list ',\"timeMin\":\"2026-08-10T00:00:00Z\",\"timeMax\":\"2026-08-15T00:00:00Z\",\"showDeleted\":true'; list ',\"timeMin\":\"2026-08-10T00:00:00Z\",\"timeMax\":\"2026-08-15T00:00:00Z\",\"singleEvents\":true,\"showDeleted\":true'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Own\",\"Hall\"]\n[\"cancelled\",\"Own\",null]\n[\"cancelled\",\"CANCELLED\",null]\n[\"Lost\"]\n[\"Lost\"]\n[\"Lost\",\"Own\"]\n[\"Lost\",\"Own\",\"CANCELLED\",\"CANCELLED\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_series_leaves_days_out_and_splits",
+      "seq": 110000609,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"odd00\",\"summary\":\"Odd\",\"recurrence\":[\"RRULE:FREQ=DAILY;COUNT=4\",\"EXRULE:FREQ=DAILY;INTERVAL=2\"],\"start\":{\"dateTime\":\"2026-08-17T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-17T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-08-17T00:00:00Z\",\"timeMax\":\"2026-08-22T00:00:00Z\",\"singleEvents\":true}' | jq -c '[.items[].id]'; gws calendar events update --params '{\"calendarId\":\"primary\",\"eventId\":\"odd00\"}' --json '{\"summary\":\"Before\",\"recurrence\":[\"RRULE:FREQ=DAILY;UNTIL=20260818T235959Z\"],\"start\":{\"dateTime\":\"2026-08-17T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-17T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"After\",\"recurrence\":[\"RRULE:FREQ=DAILY;COUNT=2\"],\"start\":{\"dateTime\":\"2026-08-19T11:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-19T11:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-08-17T00:00:00Z\",\"timeMax\":\"2026-08-22T00:00:00Z\",\"singleEvents\":true,\"orderBy\":\"startTime\"}' | jq -c '[.items[] | .summary + \" \" + .start.dateTime]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"odd00_20260818T090000Z\",\"odd00_20260820T090000Z\"]\n[\"Before 2026-08-17T17:00:00+08:00\",\"Before 2026-08-18T17:00:00+08:00\",\"After 2026-08-19T19:00:00+08:00\",\"After 2026-08-20T19:00:00+08:00\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_deleted_event_is_gone_until_confirmed",
+      "seq": 110000610,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"gone0\",\"summary\":\"Gone\",\"start\":{\"dateTime\":\"2026-08-24T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-24T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"gone0\"}'; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"gone0\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"nobody\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"gone0\"}' | jq -r .status; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"gone0\"}' --json '{\"status\":\"confirmed\"}' | jq -c '[.status,.summary]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[410,\"deleted\",\"Resource has been deleted\"]\n[404,\"notFound\",\"Not Found\"]\ncancelled\n[\"confirmed\",\"Gone\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_freebusy_zones_and_refusals",
+      "seq": 110000611,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"},{\"id\":\"nobody@example.com\"}],\"timeMin\":\"2026-08-24T00:00:00Z\",\"timeMax\":\"2026-08-25T00:00:00Z\"}' | jq -c .calendars; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"},{\"id\":\"nobody@example.com\"}],\"timeMin\":\"2026-08-24T00:00:00Z\",\"timeMax\":\"2026-08-25T00:00:00Z\",\"timeZone\":\"Asia/Tokyo\"}' | jq -c .calendars.primary; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"},{\"id\":\"nobody@example.com\"}],\"timeMin\":\"2026-08-24T00:00:00Z\"}' 2>/dev/null | jq -c '[.error.code,.error.reason]'; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"},{\"id\":\"nobody@example.com\"}],\"timeMin\":\"2026-08-24\",\"timeMax\":\"2026-08-25T00:00:00Z\"}' 2>/dev/null | jq -c '[.error.code,.error.reason]'; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"},{\"id\":\"nobody@example.com\"}],\"timeMin\":\"2026-08-25T00:00:00Z\",\"timeMax\":\"2026-08-24T00:00:00Z\"}' 2>/dev/null | jq -c '[.error.code,.error.reason]'; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"}],\"timeMin\":\"2026-08-24T00:00:00Z\",\"timeMax\":\"2026-11-24T00:00:01Z\"}' 2>/dev/null | jq -c '[.error.code,.error.reason]'; gws calendar freebusy query --json '{\"items\":[{\"id\":\"primary\"}],\"timeMin\":\"2026-08-24T00:00:00Z\",\"timeMax\":\"2026-08-25T00:00:00Z\",\"timeZone\":\"Mars/Olympus\"}' | jq -c .calendars.primary; gws calendar freebusy query --json '{\"items\":[\"primary\"],\"timeMin\":\"2026-08-24T08:00:00+08:00\",\"timeMax\":\"2026-08-25T00:00:00Z\"}' | jq -c .",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"nobody@example.com\":{\"busy\":[],\"errors\":[{\"domain\":\"global\",\"reason\":\"notFound\"}]},\"primary\":{\"busy\":[{\"end\":\"2026-08-24T09:30:00Z\",\"start\":\"2026-08-24T09:00:00Z\"}]}}\n{\"busy\":[{\"end\":\"2026-08-24T18:30:00+09:00\",\"start\":\"2026-08-24T18:00:00+09:00\"}]}\n[400,\"required\"]\n[400,\"badRequest\"]\n[400,\"timeRangeEmpty\"]\n[400,\"timeRangeTooLong\"]\n{\"busy\":[{\"end\":\"2026-08-24T09:30:00Z\",\"start\":\"2026-08-24T09:00:00Z\"}]}\n{\"kind\":\"calendar#freeBusy\",\"timeMax\":\"2026-08-25T00:00:00.000Z\",\"timeMin\":\"2026-08-24T00:00:00.000Z\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_list_pages_filters_and_syncs",
+      "seq": 110000612,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar calendarList list --page-all --page-delay 0 --params '{\"maxResults\":2}' | jq -c '[.items[].accessRole]'; gws calendar settings list --page-all --page-delay 0 --params '{\"maxResults\":5}' | jq -c '.items | length'; gws calendar calendarList list --params '{\"minAccessRole\":\"writer\"}' | jq -c '[.items[].accessRole]'; gws calendar calendarList list --params '{\"minAccessRole\":\"writerWithoutPrivateAccess\"}' | jq -c '[.items[].accessRole]'; gws calendar calendarList list --params '{\"minAccessRole\":\"boss\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar calendarList list --params '{\"maxResults\":0}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; T=$(gws calendar calendarList list | jq -r .nextSyncToken); gws calendar calendarList list --params \"{\\\"syncToken\\\":\\\"$T\\\"}\" | jq -c .items; gws calendar calendarList list --params '{\"syncToken\":\"old\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"owner\",\"writer\"]\n[\"reader\"]\n5\n5\n2\n[\"owner\",\"writer\"]\n[\"owner\",\"writer\"]\n[400,\"invalidParameter\",\"Invalid string value: 'boss'. Allowed values: [freeBusyReader, owner, reader, writer, writerWithoutPrivateAccess]\"]\n[400,\"invalidParameter\",\"Invalid value '0'. Values must be within the range: [1, ∞)\"]\n[]\n[410,\"fullSyncRequired\",\"Sync token is no longer valid, a full sync is required.\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_series_and_its_changed_instances_agree",
+      "seq": 110000613,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"back0\",\"summary\":\"Back\",\"visibility\":\"public\",\"attendees\":[{\"email\":\"ann@example.com\"}],\"recurrence\":[\"RRULE:FREQ=DAILY;COUNT=2\"],\"start\":{\"dateTime\":\"2026-08-26T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-08-26T09:30:00Z\",\"timeZone\":\"UTC\"}}' > /dev/null; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"back0_20260827T090000Z\"}' --json '{\"attendees\":[{\"email\":\"ann@example.com\"},{\"email\":\"bo@example.com\"}]}' > /dev/null; B=$(gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"back0\"}' | jq -c '.colorId = \"5\"'); gws calendar events update --params '{\"calendarId\":\"primary\",\"eventId\":\"back0\"}' --json \"$B\" > /dev/null; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"back0_20260827T090000Z\"}' | jq -c '[.colorId,[.attendees[].email]]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"back0_20260827T090000Z\"}' --json '{\"visibility\": \"private\"}' | jq -r .visibility; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"back0\"}' | jq -r .visibility; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"back0_20260827T090000Z\"}' --json '{\"visibility\": \"public\"}' | jq -r .visibility; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"back0\"}' | jq -r .visibility",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"5\",[\"ann@example.com\",\"bo@example.com\"]]\nprivate\nprivate\nprivate\nprivate\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_delete_takes_one_instance_of_a_series",
+      "seq": 110000614,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "list() { gws calendar events list --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"timeMin\\\":\\\"2026-02-17T00:00:00Z\\\",\\\"timeMax\\\":\\\"2026-03-10T00:00:00Z\\\",\\\"singleEvents\\\":true,\\\"orderBy\\\":\\\"startTime\\\",\\\"iCalUID\\\":\\\"standup1@google.com\\\"}\" | jq -c '[.items[].id]'; }; gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"standup1\",\"summary\":\"Standup\",\"recurrence\":[\"RRULE:FREQ=WEEKLY;COUNT=3\"],\"start\":{\"dateTime\":\"2026-02-17T09:00:00\",\"timeZone\":\"Asia/Hong_Kong\"},\"end\":{\"dateTime\":\"2026-02-17T09:15:00\",\"timeZone\":\"Asia/Hong_Kong\"}}' > /dev/null; list; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"standup1_20260224T010000Z\"}' | jq -c '[.recurringEventId,.originalStartTime.dateTime,.recurrence]'; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"standup1_20260224T010000Z\"}' > /dev/null; list; gws calendar events delete --params '{\"calendarId\":\"primary\",\"eventId\":\"standup1\"}' > /dev/null; list",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"standup1_20260217T010000Z\",\"standup1_20260224T010000Z\",\"standup1_20260303T010000Z\"]\n[\"standup1\",\"2026-02-24T09:00:00+08:00\",null]\n[\"standup1_20260217T010000Z\",\"standup1_20260303T010000Z\"]\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_reads_a_loose_body",
+      "seq": 110000615,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"loose0\",\"summary\":5,\"colorId\":5,\"guestsCanModify\":\"true\",\"visibility\":\"default\",\"description\":{\"a\":1},\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":40321},{\"method\":\"popup\",\"minutes\":\"40320\"},{\"method\":\"sms\",\"minutes\":5}]},\"start\":{\"dateTime\":\"2026-09-01T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-09-01T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[.summary,.colorId,.guestsCanModify,has(\"visibility\"),has(\"description\"),.reminders]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"loose0\"}' --json '{\"colorId\":\"12\"}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"loose0\"}' --json '{\"colorId\":\"0\"}' | jq -c 'has(\"colorId\")'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"5\",\"5\",true,false,false,{\"overrides\":[{\"method\":\"popup\",\"minutes\":40320}],\"useDefault\":false}]\n[400,\"invalid\",\"Invalid color id value.\"]\nfalse\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_counts_changes_in_sequence",
+      "seq": 110000616,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"moves0\",\"summary\":\"Moves\",\"start\":{\"dateTime\":\"2026-09-02T09:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-09-02T09:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[.sequence,.recurrence]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"moves0\"}' --json '{\"summary\":\"Moved\"}' | jq -c '[.sequence,.recurrence]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"moves0\"}' --json '{\"start\":{\"dateTime\":\"2026-09-02T10:00:00Z\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-09-02T10:30:00Z\",\"timeZone\":\"UTC\"}}' | jq -c '[.sequence,.recurrence]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"moves0\"}' --json '{\"recurrence\":[\"RRULE:FREQ=DAILY;INTERVAL=2;COUNT=2\",\"EXDATE:20260904T100000Z\"]}' | jq -c '[.sequence,.recurrence]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"moves0\"}' --json '{\"recurrence\":[\"RRULE:FREQ=HOURLY\"]}' 2>/dev/null | jq -c '[.error.code,.error.reason,.error.message]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"iCalUID\":\"moves0@google.com\",\"singleEvents\":true}' | jq -c '[.items[] | [.id,.sequence]]'; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"moves0\"}' --json '{\"sequence\":0}' 2>/dev/null | jq -c .error.code",
+      "expect": {
+        "exit": 0,
+        "stdout": "[0,null]\n[0,null]\n[1,null]\n[2,[\"EXDATE;TZID=UTC:20260904T100000\",\"RRULE:FREQ=DAILY;COUNT=2;INTERVAL=2\"]]\n[400,\"invalid\",\"Invalid recurrence rule.\"]\n[[\"moves0_20260902T100000Z\",2]]\n400\n",
         "stderr": ""
       }
     }

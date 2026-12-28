@@ -24,7 +24,7 @@ import { sheetsRoutes } from './sheets/routes.ts'
 import { slidesRoutes } from './slides/routes.ts'
 import { applyExtras } from './seed.ts'
 import { dropTenants, prepareRows } from './store/cache.ts'
-import { loadState } from './store/load.ts'
+import { loadState, refuseUnreadable } from './store/load.ts'
 import { saveState } from './store/save.ts'
 import { googleError, header, noRoute, ok, unauthenticated } from './wire/reply.ts'
 import { route } from './wire/route.ts'
@@ -132,6 +132,19 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - a key naming no person sends mail that reaches no one
 //   - Gmail search matches whole words, not their stems, and knows no AROUND,
 //     size or list operators
+//   - an event repeats daily, weekly, monthly or yearly, as in Calendar, and
+//     BYHOUR, BYMINUTE and BYSECOND change nothing
+//   - an instance its series no longer has is there again, as the series has it,
+//     once the series' rule reaches it again
+//   - Calendar sends no mail, puts no copy of an event on a guest's calendar and
+//     makes a Meet conference at once; a calendar list or settings sync token is
+//     dead once anything in the list changed
+//   - a rule sent to one instance of a series is left out, a calendar keeps no
+//     description, location, color or label, and an event's reminders stay in
+//     the order they were sent, where Calendar has an order of its own
+//   - Calendar does not read If-Match, If-None-Match, an event's label or
+//     `privateCopy`, `showOwnOrganizationOnly`, or free/busy's
+//     `groupExpansionMax` and `calendarExpansionMax`
 //
 // Known-absent surface, listed so a 404 here reads as "not built yet" rather
 // than "mirage sent the wrong request":
@@ -148,6 +161,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType and Sheets no defaultFormat/spreadsheetTheme
+//   - Calendar events.instances; events.list with singleEvents names the same
 //   - People sync tokens, photos, batch writes and domain contacts; a search
 //     needs no warmup request
 //
@@ -217,6 +231,7 @@ export const gwsSim: Sim = {
   requestToken: refreshToken,
   requestTokenReadsBody: refreshTokenReadsBody,
   afterRows: async (sql, tenant, written) => {
+    refuseUnreadable(sql, tenant)
     // Rows a rows call wrote leave the cached world stale, as a reset does.
     if (!written.reset) {
       dropTenants(sql, [tenant])
