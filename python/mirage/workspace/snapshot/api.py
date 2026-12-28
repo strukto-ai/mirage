@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import io
+import shutil
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +22,7 @@ from typing import Any, BinaryIO, Literal, cast
 
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.s3.client import S3StorageClient
+from mirage.io.network import run_with_network
 from mirage.types import PathSpec
 from mirage.utils.loader import load_attr
 from mirage.vfs.s3.config import S3Config
@@ -179,3 +182,42 @@ async def read_snapshot(
             source = io.BytesIO(data)
 
     return await run_blocking(read_tar, source, staging, max_bytes=max_bytes)
+
+
+@asynccontextmanager
+async def opened_snapshot(
+    source: str | Path | BinaryIO,
+    *,
+    s3: S3Config | None = None,
+    max_bytes: int | None = None,
+    max_encoded_bytes: int | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """A snapshot's state, read but not yet built, while its disk mount
+    files are staged on disk rather than held in memory: a restore copies
+    them in before this ends.
+
+    Args:
+        source (str | Path | BinaryIO): as ``read_snapshot`` takes it.
+        s3 (S3Config | None): as ``read_snapshot`` takes it.
+        max_bytes (int | None): maximum expanded archive size.
+        max_encoded_bytes (int | None): maximum encoded size fetched
+            from the snapshot store.
+    """
+    staging = Path(
+        await run_blocking(tempfile.mkdtemp, prefix="mirage-restore-")
+    )
+    try:
+        # The store is the loader's to reach, not the workspace's: a rule
+        # bound to the restore leaves the read of its tar alone.
+        yield await run_with_network(
+            None,
+            read_snapshot(
+                source,
+                s3=s3,
+                staging=staging,
+                max_bytes=max_bytes,
+                max_encoded_bytes=max_encoded_bytes,
+            ),
+        )
+    finally:
+        await run_blocking(shutil.rmtree, staging, ignore_errors=True)

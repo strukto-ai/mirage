@@ -898,7 +898,8 @@
   },
   "vfs/types": {
    "typescript_only": {
-    "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object."
+    "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object.",
+    "HostFile": "Python names a disk state's file with pathlib.Path, which a state read back from JSON never holds; a TypeScript path is a string, which JSON does hold, so the state names its files with a class of its own."
    }
   },
   "core/s3/transport": {
@@ -1886,6 +1887,12 @@
   "commands/cli/builtin/git/reflog": {
    "typescript_only": {
     "merged": "Merges several logs newest first; Python has heapq.merge."
+   }
+  },
+  "server/restored": {
+   "typescript_only": {
+    "stated": "Python drops what a block leaves empty on each value's truth, inline; an empty object is truthy in JavaScript, so the test is one helper.",
+    "snakeKeys": "A TypeScript snapshot holds a mount's config under its options' camelCase keys, which this writes as a config file does; Python's state already holds the config file's keys."
    }
   }
  }

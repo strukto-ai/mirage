@@ -61,6 +61,7 @@ from mirage.server.routers import workspaces as workspaces_router
 from mirage.types import JsonValue
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.snapshot import api as snapshot_api
 from mirage.workspace.snapshot.tar_io import write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
@@ -472,9 +473,8 @@ async def test_the_server_policies_refuse_a_workspace_before_it_is_built(
             f"/v1/workspaces/{wid}/clone", json={"override": override}
         )
         assert r.status_code == 403
-        r = await client.post(
-            "/v1/workspaces/load",
-            json={"key": "snap.tar", "override": override},
+        r = await _upload(
+            client, await _download(client, wid), {"override": override}
         )
         assert r.status_code == 403
 
@@ -1168,28 +1168,26 @@ async def test_a_create_waits_out_a_load_of_the_same_id(
     # A slow release still frees the id before the load answers.
     secret = "s" * 32
     app = _jwt_app(secret, tmp_path / "state", snapshot_store=snapshot_store)
-    # The load runs on the loop its workspace would run on, a thread of its
-    # own, so it is held with thread-safe events.
-    loading = threading.Event()
-    finish = threading.Event()
+    loading = asyncio.Event()
+    finish = asyncio.Event()
     release = WorkspaceRegistry.release
 
-    async def held_load(*args, **kwargs):
+    async def held_read(*args, **kwargs):
         loading.set()
-        await asyncio.to_thread(finish.wait)
+        await finish.wait()
         raise ValueError("not a snapshot")
 
     async def slow_release(self, workspace_id):
         await asyncio.sleep(0.05)
         await release(self, workspace_id)
 
-    monkeypatch.setattr(Workspace, "load", held_load)
+    monkeypatch.setattr(snapshot_api, "read_snapshot", held_read)
     monkeypatch.setattr(WorkspaceRegistry, "release", slow_release)
     async with _account(app, secret, "alice") as alice:
         load = asyncio.create_task(
             alice.post("/v1/workspaces/load", json={"key": "s.tar", "id": "w"})
         )
-        await asyncio.to_thread(loading.wait)
+        await loading.wait()
         r = await alice.post(
             "/v1/workspaces", json={**_minimal_config(), "id": "w"}
         )

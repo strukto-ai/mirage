@@ -217,7 +217,7 @@ function ramWithout(store: RAMStore, names: readonly string[], name = 'custom'):
 
 describe('VFS contract', () => {
   it('carries the brand the loader checks', () => {
-    expect(new Probe()[VFS_BRAND]).toBe(true)
+    expect(Probe[VFS_BRAND]).toBe(true)
   })
 
   it('serves nothing', () => {

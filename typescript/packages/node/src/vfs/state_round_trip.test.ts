@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
+import { HostFile } from '@struktoai/mirage-core/vfs/types'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { buildVfs } from './registry.ts'
@@ -88,8 +89,8 @@ describe('Disk state round-trip', () => {
     expect(state).not.toHaveProperty('needsOverride')
     expect(state).not.toHaveProperty('redactedFields')
     // By reference: each file is its host path, read by the consumer.
-    expect(state.files['a.txt']).toBe(join(src, 'a.txt'))
-    expect(state.files['sub/b.txt']).toBe(join(src, 'sub', 'b.txt'))
+    expect(state.files['a.txt']).toEqual(new HostFile(join(src, 'a.txt')))
+    expect(state.files['sub/b.txt']).toEqual(new HostFile(join(src, 'sub', 'b.txt')))
   })
 
   it('loadState copies paths, writes bytes and leaves the same file alone', async () => {
@@ -99,7 +100,10 @@ describe('Disk state round-trip', () => {
     const dst = join(root, 'dst')
     await new DiskVFS({ root: dst }).loadState({
       type: 'disk',
-      files: { 'a.txt': join(src, 'a.txt'), 'b.txt': new TextEncoder().encode('bytes') },
+      files: {
+        'a.txt': new HostFile(join(src, 'a.txt')),
+        'b.txt': new TextEncoder().encode('bytes'),
+      },
     })
     expect(readFileSync(join(dst, 'a.txt'), 'utf8')).toBe('from a path')
     expect(readFileSync(join(dst, 'b.txt'), 'utf8')).toBe('bytes')

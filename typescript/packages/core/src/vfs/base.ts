@@ -53,9 +53,10 @@ import type {
 const NO_CLIENT = new ConfigClient()
 
 /**
- * The brand every driver carries, keyed through the symbol registry so a
- * script file that loaded its own copy of this package still passes the
- * loader's check: the class identity may differ, the brand does not.
+ * The brand every driver class carries, keyed through the symbol registry so
+ * a script file that loaded its own copy of this package still passes the
+ * loader's check: the class identity may differ, the brand does not. It is a
+ * static, so a class answers for it before it is called.
  */
 export const VFS_BRAND: unique symbol = Symbol.for('mirage.VFS')
 
@@ -137,7 +138,7 @@ export interface VFSOptions<A extends BackendClient = BackendClient> {
  * back. Mirrors Python's `VFS`.
  */
 export class VFS<A extends BackendClient = BackendClient> {
-  readonly [VFS_BRAND] = true as const
+  static readonly [VFS_BRAND] = true as const
   readonly name: string = 'base'
   get conditionSupport(): ConditionSupport {
     return {}

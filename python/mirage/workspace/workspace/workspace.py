@@ -16,9 +16,7 @@ import asyncio
 import dataclasses
 import errno
 import logging
-import shutil
 import socket
-import tempfile
 import threading
 from collections import deque
 from collections.abc import (
@@ -60,12 +58,7 @@ from mirage.commands.cli.types import StructuredSource
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
-from mirage.concurrency.limiter import (
-    on_loop,
-    owned_task,
-    run_blocking,
-    settle,
-)
+from mirage.concurrency.limiter import on_loop, owned_task, settle
 from mirage.context import (
     Caller,
     bind_caller,
@@ -303,7 +296,7 @@ from mirage.workspace.snapshot import (
     apply_state_dict,
     build_mount_args,
     install_fingerprints,
-    read_snapshot,
+    opened_snapshot,
     to_state_dict,
 )
 from mirage.workspace.snapshot import snapshot as _write_snapshot
@@ -2972,24 +2965,12 @@ class Workspace:
                 clock starts at, in place of the ``system_time`` the
                 snapshot recorded; None keeps the recorded one.
         """
-        # Disk mount files are staged on disk, not held in memory, until
-        # the restored mounts have copied them in.
-        staging = Path(
-            await run_blocking(tempfile.mkdtemp, prefix="mirage-restore-")
-        )
-        try:
-            # The store is the loader's to reach, not the workspace's: a
-            # rule bound to the restore leaves the read of its tar alone.
-            state = await run_with_network(
-                None,
-                read_snapshot(
-                    source,
-                    s3=s3,
-                    staging=staging,
-                    max_bytes=max_snapshot_bytes,
-                    max_encoded_bytes=max_snapshot_encoded_bytes,
-                ),
-            )
+        async with opened_snapshot(
+            source,
+            s3=s3,
+            max_bytes=max_snapshot_bytes,
+            max_encoded_bytes=max_snapshot_encoded_bytes,
+        ) as state:
             return await cls.from_state(
                 state,
                 mounts=mounts,
@@ -3006,8 +2987,6 @@ class Workspace:
                 ids=ids,
                 system_time=system_time,
             )
-        finally:
-            await run_blocking(shutil.rmtree, staging, ignore_errors=True)
 
     @classmethod
     async def from_state(

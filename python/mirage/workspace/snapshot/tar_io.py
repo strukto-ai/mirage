@@ -362,6 +362,9 @@ def _disk_file_refs(
 
     Args:
         manifest (dict[str, Any]): the parsed manifest.
+
+    Raises:
+        ValueError: a disk file is anything but a blob of the archive.
     """
     refs = []
     for mount in manifest.get(StateKey.MOUNTS) or []:
@@ -370,8 +373,9 @@ def _disk_file_refs(
             continue
         files = vfs_state.get(VFSStateKey.FILES) or {}
         for rel, ref in files.items():
-            if isinstance(ref, dict) and set(ref) == {BLOB_REF_KEY}:
-                refs.append((files, rel, ref[BLOB_REF_KEY]))
+            if not isinstance(ref, dict) or set(ref) != {BLOB_REF_KEY}:
+                raise ValueError(f"Manifest disk file names no blob: {rel!r}")
+            refs.append((files, rel, ref[BLOB_REF_KEY]))
     return refs
 
 

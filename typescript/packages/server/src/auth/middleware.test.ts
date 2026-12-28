@@ -21,7 +21,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Workspace } from '@struktoai/mirage-node'
 import { onLog } from '@struktoai/mirage-core/test-utils'
 
 import { buildApp, type BuildAppOptions } from '../app.ts'
@@ -30,6 +29,13 @@ import { DaemonToolOperations } from '../mcp/http.ts'
 import { MirageRpcServer } from '../rpc/server.ts'
 import { UploadStdin } from '../stdin.ts'
 import type { AuthConfig, JWTConfig } from './config.ts'
+import { openedSnapshot } from '@struktoai/mirage-core/workspace/snapshot/api'
+import type * as snapshots from '@struktoai/mirage-core/workspace/snapshot/api'
+
+vi.mock('@struktoai/mirage-core/workspace/snapshot/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof snapshots>()
+  return { ...actual, openedSnapshot: vi.fn(actual.openedSnapshot) }
+})
 
 interface KeyMaterial {
   privatePem: string
@@ -761,9 +767,8 @@ describe('AuthMiddleware integration', () => {
           payload: { key: '../x.tar' },
         })
         expect(r.statusCode).toBe(400)
-        const load = vi
-          .spyOn(Workspace, 'load')
-          .mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }))
+        const open = vi.mocked(openedSnapshot)
+        open.mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }))
         r = await app.inject({
           method: 'POST',
           url: '/v1/workspaces/load',
@@ -771,7 +776,7 @@ describe('AuthMiddleware integration', () => {
           payload: { key: 's.tar' },
         })
         expect(r.statusCode).toBe(400)
-        expect(load.mock.calls[0]?.[0]).toBe('accounts/bob/s.tar')
+        expect(open.mock.lastCall?.[0]).toBe('accounts/bob/s.tar')
       } finally {
         vi.restoreAllMocks()
         await app.close()
@@ -813,7 +818,7 @@ describe('AuthMiddleware integration', () => {
       const held = new Promise<void>((resolve) => {
         finish = resolve
       })
-      vi.spyOn(Workspace, 'load').mockImplementation(async () => {
+      vi.mocked(openedSnapshot).mockImplementationOnce(async () => {
         loading()
         await held
         throw new Error('not a snapshot')

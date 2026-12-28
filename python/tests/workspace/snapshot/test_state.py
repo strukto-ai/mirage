@@ -91,6 +91,7 @@ from mirage.workspace.snapshot.keys import (
 from mirage.workspace.snapshot.state import (
     apply_state_dict,
     build_mount_args,
+    check_saved_entries,
     requires_vfs_override,
     resolve_tool_overrides,
     to_state_dict,
@@ -98,6 +99,51 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.store import RAMWorkspaceStateStore
 from mirage.workspace.types import ExecutionNode
 from mirage.workspace.workspace.types import VFSMount
+
+
+def _saved_tool(**fields: Any) -> dict[str, Any]:
+    return {"name": "x", "spec": "x", "config": None, **fields}
+
+
+@pytest.mark.parametrize(
+    ("prefixes", "tools", "message"),
+    [
+        (["/a/", "/a"], [], "saves a mount twice: ['/a/']"),
+        (["/a/"], [_saved_tool(), _saved_tool()], "saves a tool twice: ['x']"),
+        (
+            ["/a/"],
+            [
+                _saved_tool(
+                    functions="def x(): ...",
+                    script={"source": "", "language": "python"},
+                )
+            ],
+            "snapshot tool 'x' has more than one source: "
+            "['functions', 'script']",
+        ),
+        (["/a/"], [_saved_tool(script="x")], "has a malformed script"),
+        (["/a/"], [_saved_tool(mcp=None)], "has a malformed mcp"),
+        (["/a/"], [_saved_tool(config=[1])], "has a malformed config"),
+    ],
+)
+def test_entries_no_workspace_saves_are_refused(prefixes, tools, message):
+    state = {
+        StateKey.MOUNTS: [{MountKey.PREFIX: prefix} for prefix in prefixes],
+        StateKey.TOOLS: tools,
+        StateKey.SESSIONS: [],
+    }
+    with pytest.raises(ValueError, match=re.escape(message)):
+        check_saved_entries(state)
+
+
+def test_a_session_saved_twice_is_refused():
+    state = {
+        StateKey.MOUNTS: [],
+        StateKey.TOOLS: [],
+        StateKey.SESSIONS: [{"session_id": "s"}, {"session_id": "s"}],
+    }
+    with pytest.raises(ValueError, match=r"saves a session twice: \['s'\]"):
+        check_saved_entries(state)
 
 
 @pytest.mark.asyncio

@@ -1312,9 +1312,10 @@ class WorkspaceContext:
 
     Args:
         config (dict[str, JsonValue]): the validated workspace config,
-            live tool registration, or clone or load override. Named
-            connections expose their backend and public destinations.
-            Secret pointers remain unresolved.
+            live tool registration, clone override, or the config a load
+            rebuilds from its snapshot and override. Named connections
+            expose their backend and public destinations. Secret pointers
+            remain unresolved.
         caller (PolicyCaller | None): who asks, read only: its
             ``account`` is the account the request signed in as.
     """

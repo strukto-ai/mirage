@@ -15,9 +15,26 @@ TypeScript spells the method in camelCase (`preWorkspace`).
 
 Only a server asks `pre_workspace`, with the policies it was started with
 (see [Server policies](/home/access/http#server-policies)). It sees the
-config before any mount is built or any secret is read: a create's whole
-config, a clone's or a load's `override`. `ctx` carries `config` and
-`caller` only.
+config before any mount is built or any secret is read. `ctx` carries
+`config` and `caller` only.
+
+| Request | `config` holds |
+| --- | --- |
+| create | the whole config, as the caller wrote it |
+| add tools | the `tools` to add |
+| clone | the `override`; the source workspace was judged when it was made |
+| load | everything the snapshot brings back, with the `override` in place of what it replaces |
+
+A snapshot is a file the caller uploads, so a load is judged as if they had
+written its contents as a config: its mounts, tools, env, profiles and
+network setting appear under the keys a create uses. A pointer or a policy
+program that only a saved session holds appears under `profiles`, as
+`session:<id>`. A saved disk mount shows no `root`, because a load never
+reopens it: the files come back from the snapshot.
+
+A rule is safest when it lists the mounts it allows. A mount's `vfs` can also
+name a class in code (`my_pkg.backends:Wiki`), so a rule that refuses only
+`disk` lets other ways to the host through.
 
 ## Example
 
@@ -26,25 +43,33 @@ config, a clone's or a load's `override`. `ctx` carries `config` and
 ```python Python
 from mirage.policy import Deny, Policy, WorkspaceContext
 
-class NoHostFiles(Policy):
+OFFERED = {"ram", "s3", "slack"}
+
+class OfferedMounts(Policy):
     async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
         mounts = ctx.config.get("mounts") or {}
-        if any(block.get("vfs") == "disk" for block in mounts.values()):
-            return Deny("disk mounts are not offered here")
-        if "machines" in ctx.config:
-            return Deny("machines are set by the operator")
+        for prefix, block in mounts.items():
+            if block.get("vfs") not in OFFERED:
+                return Deny(f"{prefix}: only {sorted(OFFERED)} mounts are offered")
+        for key in ("machines", "tools"):
+            if key in ctx.config:
+                return Deny(f"{key} are set by the operator")
         return None
 ```
 
 ```typescript TypeScript
-const noHostFiles: Policy = {
+const OFFERED = ['ram', 's3', 'slack']
+
+const offeredMounts: Policy = {
   preWorkspace(ctx) {
     const mounts = (ctx.config.mounts ?? {}) as Record<string, { vfs?: string }>
-    if (Object.values(mounts).some((block) => block.vfs === 'disk')) {
-      return { kind: 'deny', reason: 'disk mounts are not offered here' }
+    for (const [prefix, block] of Object.entries(mounts)) {
+      if (!OFFERED.includes(block.vfs ?? '')) {
+        return { kind: 'deny', reason: `${prefix}: only ${OFFERED.join(', ')} mounts are offered` }
+      }
     }
-    if ('machines' in ctx.config) {
-      return { kind: 'deny', reason: 'machines are set by the operator' }
+    for (const key of ['machines', 'tools']) {
+      if (key in ctx.config) return { kind: 'deny', reason: `${key} are set by the operator` }
     }
     return null
   },
@@ -53,4 +78,4 @@ const noHostFiles: Policy = {
 
 </CodeGroup>
 
-The create answers 403 with the reason, and nothing is built.
+The request answers 403 with the reason, and nothing is built.

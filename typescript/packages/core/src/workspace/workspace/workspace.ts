@@ -226,10 +226,9 @@ import { type SessionState, varsFromEntries, varsFromEnv } from '../session/sess
 import { envSnapshot, sessionView } from '../session/state.ts'
 import { BUILTIN_GRAMMARS, renormalized } from '../session/validate.ts'
 import { ShellExecution } from '../shell_execution.ts'
-import { readSnapshot, snapshot as writeSnapshot } from '../snapshot/api.ts'
+import { openedSnapshot, snapshot as writeSnapshot } from '../snapshot/api.ts'
 import { indexConfigDump } from '../snapshot/config.ts'
 import { DriftQueue, installFingerprints } from '../snapshot/drift.ts'
-import { makeStagingDir, removeDir } from '../snapshot/fs.ts'
 import {
   applyStateDict,
   buildMountArgs,
@@ -3565,26 +3564,17 @@ export class Workspace {
     toolOverrides: ToolOverrides = {},
   ): Promise<InstanceType<T>> {
     const { s3, maxSnapshotBytes, maxSnapshotEncodedBytes, ...rest } = options
-    // A tar file's disk mount files are staged on disk, not held in
-    // memory, until the restored mounts have copied them in.
-    const staging = typeof source === 'string' && s3 === undefined ? await makeStagingDir() : null
-    try {
-      // The store is the loader's to reach, not the workspace's: a rule
-      // bound to the restore leaves the read of its tar alone.
-      const state = (await runWithNetwork(null, () =>
-        readSnapshot(source, {
-          ...(maxSnapshotBytes !== undefined ? { maxBytes: maxSnapshotBytes } : {}),
-          ...(maxSnapshotEncodedBytes !== undefined
-            ? { maxEncodedBytes: maxSnapshotEncodedBytes }
-            : {}),
-          ...(s3 !== undefined ? { s3 } : {}),
-          ...(staging !== null ? { staging } : {}),
-        }),
-      )) as WorkspaceStateDict
-      return await this.fromState(state, rest, overrides, toolOverrides)
-    } finally {
-      if (staging !== null) await removeDir(staging)
-    }
+    return openedSnapshot(
+      source,
+      {
+        ...(maxSnapshotBytes !== undefined ? { maxBytes: maxSnapshotBytes } : {}),
+        ...(maxSnapshotEncodedBytes !== undefined
+          ? { maxEncodedBytes: maxSnapshotEncodedBytes }
+          : {}),
+        ...(s3 !== undefined ? { s3 } : {}),
+      },
+      (state) => this.fromState(state, rest, overrides, toolOverrides),
+    )
   }
 
   static async fromState<T extends typeof Workspace>(

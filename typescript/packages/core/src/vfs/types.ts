@@ -13,6 +13,16 @@ export type MountCommandSpec = MountCommand['spec']
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> implementations cannot override Promise<undefined>.
 export type WriteResult = FileStat | null | void
 
+/**
+ * A file of a VFS's state by its host path, read by whoever consumes the
+ * state (a snapshot tar, a copy). A class of its own, as Python's `Path`
+ * is: a state read back from JSON can hold a string, never one of these,
+ * so a snapshot cannot name a host file for its restore to read.
+ */
+export class HostFile {
+  constructor(readonly path: string) {}
+}
+
 /** A direct async iterable, or a factory result that can decline the batch. */
 export type BatchStream<T> = AsyncIterable<T> | Promise<AsyncIterable<T> | null> | null
 

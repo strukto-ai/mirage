@@ -379,14 +379,17 @@ holds no session:
 
 | Field | What it is |
 | --- | --- |
-| `config` | the config as the caller wrote it: a create's whole config, a clone's or a load's override, secrets still pointers |
+| `config` | a create's whole config, the tools being added, a clone's override, or everything a load's snapshot brings back with its override on top; secrets still pointers |
 | `caller` | `account`, the account the request signed in as, or `null` |
 
-```python no_disk.py
+```python offered_mounts.py
+OFFERED = ["ram", "s3", "slack"]
+
 def pre_workspace(ctx):
     mounts = ctx["config"].get("mounts") or {}
-    if any(block.get("vfs") == "disk" for block in mounts.values()):
-        return {"kind": "deny", "reason": "disk mounts are not offered here"}
+    for prefix, block in mounts.items():
+        if block.get("vfs") not in OFFERED:
+            return {"kind": "deny", "reason": prefix + ": this mount is not offered"}
 ```
 
 A deny answers the request with 403 and its reason. See

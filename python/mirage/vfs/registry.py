@@ -17,7 +17,7 @@ import inspect
 import logging
 from collections.abc import Mapping
 from functools import cache
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, TypeGuard, cast
 
 from pydantic import ValidationError
 
@@ -231,6 +231,22 @@ def resolve_class(ref: str | type) -> type:
     return ref if isinstance(ref, type) else load_attr(ref)
 
 
+def is_vfs_class(value: Any) -> TypeGuard[type[VFS]]:
+    """Whether a loaded attribute is a VFS class, asked before it is
+    called: a reference loads whatever its module exports, and calling a
+    function to see what it returns has already run it.
+
+    The subclass check is the contract mounting enforces
+    (``workspace/workspace/mounts.py::check_vfs``). The TypeScript twin
+    reads a brand instead, since a script file there may load its own
+    copy of the package.
+
+    Args:
+        value (Any): the loaded attribute.
+    """
+    return isinstance(value, type) and issubclass(value, VFS)
+
+
 def resolve_entry(name: str) -> VFSEntry | None:
     """Find the entry a mount's ``vfs`` value names, or None.
 
@@ -256,22 +272,6 @@ def resolve_entry(name: str) -> VFSEntry | None:
     if ":" in name:
         return VFSEntry(name, None)
     return _load_entry_point_vfs().get(name)
-
-
-def _vfs_defect(built: VFS) -> str | None:
-    """Validate a directly loaded class using the same contract as mounting.
-
-    Args:
-        built (VFS): the instance the referenced class produced.
-    """
-    if not isinstance(built, VFS):
-        return f"built a {type(built).__name__}, which is not a VFS subclass"
-    # A VFS is keyed by its name: it is how a command or op
-    # registered for this backend is found, so an empty one silently
-    # registers nothing.
-    if not isinstance(built.name, str) or not built.name:
-        return "has no name"
-    return None
 
 
 def unknown_kwargs(vfs_cls: type, config: Mapping[str, Any]) -> list[str]:
@@ -346,6 +346,8 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
             f"unknown VFS {name!r}; known: {known_vfs_names()}"
         )
     vfs_cls = resolve_class(entry.vfs_path)
+    if ":" in name and not is_vfs_class(vfs_cls):
+        raise TypeError(f"VFS ref {name!r} names what is not a VFS subclass")
     cfg_dict = vfs_input(name, dict(config or {}))
     try:
         config_cls = entry.config_class(vfs_cls)
@@ -369,8 +371,8 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
         # caller whose only way to name it was a pointer. The chain is
         # cut for the same reason; a logged traceback prints `__cause__`.
         raise VFSConfigError(f"{name}: {error_summary(exc)}") from None
-    if ":" in name:
-        defect = _vfs_defect(built)
-        if defect is not None:
-            raise TypeError(f"VFS ref {name!r} {defect}")
+    # A VFS is keyed by its name: it is how a command or op registered for
+    # this backend is found, so an empty one silently registers nothing.
+    if ":" in name and not (isinstance(built.name, str) and built.name):
+        raise TypeError(f"VFS ref {name!r} has no name")
     return cast(VFS, built)

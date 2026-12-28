@@ -115,6 +115,7 @@ from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.registry import (
     REGISTRY,
     VFSEntry,
+    is_vfs_class,
     resolve_class,
     resolve_entry,
     unknown_kwargs,
@@ -178,6 +179,17 @@ from mirage.workspace.tools.types import (
 )
 
 logger = logging.getLogger(__name__)
+
+# What a saved tool is rebuilt from, each with the shape a snapshot saves
+# it in; an entry with none names a CLI.
+TOOL_SOURCES: dict[ToolKey, type] = {
+    ToolKey.MCP: dict,
+    ToolKey.GRAPHQL: str,
+    ToolKey.OPENAPI: dict,
+    ToolKey.FUNCTIONS: str,
+    ToolKey.PROGRAM: str,
+    ToolKey.SCRIPT: dict,
+}
 
 
 class WorkspaceLike(Protocol):
@@ -493,9 +505,13 @@ def cli_spec_from_entry(
             machine=entry.get(ToolKey.MACHINE, IN_PROCESS),
         )
     script = entry.get(ToolKey.SCRIPT)
-    if not isinstance(script, dict):
-        return str(entry[ToolKey.SPEC])
     name = str(entry[ToolKey.SPEC])
+    if not isinstance(script, dict):
+        # A snapshot saves a CLI under its name, so a code reference here
+        # was never written by one.
+        if ":" in name:
+            raise ValueError(f"snapshot cli {name!r} is not a CLI's name")
+        return name
     language = script.get(ScriptKey.LANGUAGE)
     if language not in get_args(Language):
         raise ValueError(
@@ -730,6 +746,44 @@ def check_format_version(state: dict[str, Any]) -> None:
         )
 
 
+def check_saved_entries(state: dict[str, Any]) -> None:
+    """Refuse entries no workspace saves: two mounts at one prefix, two
+    tools or sessions under one name, or a tool with two sources. Both
+    would be read, where whoever judges the state sees one of them.
+
+    Args:
+        state (dict[str, Any]): the snapshot state.
+
+    Raises:
+        ValueError: such an entry.
+    """
+    tools = state[StateKey.TOOLS]
+    for what, names in (
+        (
+            "mount",
+            [norm_dir(m[MountKey.PREFIX]) for m in state[StateKey.MOUNTS]],
+        ),
+        ("tool", [tool[ToolKey.NAME] for tool in tools]),
+        ("session", [s["session_id"] for s in state[StateKey.SESSIONS]]),
+    ):
+        twice = sorted({name for name in names if names.count(name) > 1})
+        if twice:
+            raise ValueError(f"the snapshot saves a {what} twice: {twice}")
+    for tool in tools:
+        sources = [key.value for key in TOOL_SOURCES if key in tool]
+        if len(sources) > 1:
+            raise ValueError(
+                f"snapshot tool {tool[ToolKey.NAME]!r} has more than one "
+                f"source: {sources}"
+            )
+        for key, kind in {**TOOL_SOURCES, ToolKey.CONFIG: dict | None}.items():
+            if key in tool and not isinstance(tool[key], kind):
+                raise ValueError(
+                    f"snapshot tool {tool[ToolKey.NAME]!r} has a malformed "
+                    f"{key.value}"
+                )
+
+
 async def resolve_tool_overrides(
     state: dict[str, Any],
     tools: ToolOverrides | None,
@@ -874,6 +928,7 @@ def build_mount_args(
             if the snapshot is from an unsupported format version.
     """
     check_format_version(state)
+    check_saved_entries(state)
 
     overrides = {norm_dir(k): v for k, v in (mounts or {}).items()}
 
@@ -1556,8 +1611,20 @@ def _construct_vfs(
         cls (type): the saved VFS class.
         entry (VFSEntry | None): the matching registry entry, if any.
     """
+    if not is_vfs_class(cls):
+        raise ValueError(
+            f"cannot rebuild the mount at {mount_state[MountKey.PREFIX]}: "
+            f"{mount_state[MountKey.VFS_CLASS]} is not a VFS subclass"
+        )
     vfs_state = mount_state[MountKey.VFS_STATE]
     ptype = vfs_state.get(VFSStateKey.TYPE, "")
+    # A store's content rides the state, so its class alone decides that
+    # it comes back empty: a state naming another type would otherwise
+    # reopen the root its config names.
+    if cls.name in (VFSName.RAM, VFSName.DISK, VFSName.REDIS):
+        ptype = cls.name
+    # Each class takes its own arguments.
+    build: Any = cls
 
     if ptype in (VFSName.RAM, VFSName.DISK):
         saved = vfs_state.get(VFSStateKey.CONFIG) or {}
@@ -1569,9 +1636,11 @@ def _construct_vfs(
         for key in unknown_kwargs(cls, knobs):
             del knobs[key]
         if ptype == VFSName.RAM:
-            built = cls(**knobs)
+            built: VFS = build(**knobs)
         else:
-            built = cls(root=tempfile.mkdtemp(prefix="mirage-disk-"), **knobs)
+            built = build(
+                root=tempfile.mkdtemp(prefix="mirage-disk-"), **knobs
+            )
     elif ptype == VFSName.REDIS:
         raise ValueError(
             f"Redis mount at {mount_state[MountKey.PREFIX]} requires "
@@ -1581,12 +1650,12 @@ def _construct_vfs(
         config = vfs_state.get(VFSStateKey.CONFIG)
         config_cls = (entry or VFSEntry(cls, None)).config_class(cls)
         if config is None:
-            built = cls()
+            built = build()
         elif config_cls is not None:
-            built = cls(config_cls(**config))
+            built = build(config_cls(**config))
         else:
-            built = cls(**config)
-    return cast(VFS, built)
+            built = build(**config)
+    return built
 
 
 def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
@@ -1671,10 +1740,9 @@ def reusable_mounts(
     }
 
 
-def _saved_vfs_build(
-    mount_state: dict[str, Any],
-) -> tuple[type, VFSEntry | None] | None:
-    """The class a saved mount is rebuilt from, with its registry entry.
+def saved_vfs(mount_state: dict[str, Any]) -> tuple[str, VFSEntry | None]:
+    """What a saved mount is rebuilt from: the name a config's ``vfs``
+    would give it, and its registry entry.
 
     The entry is the one the ``vfs_ref`` the registry built the mount from
     names when one was recorded (a registered name, or a colon reference,
@@ -1691,8 +1759,47 @@ def _saved_vfs_build(
     narrowing by class name so only that candidate is imported), never
     the type's, whose config class refuses keys it does not know. A
     recorded ref this process cannot resolve is not a reason to fall back
-    to that guess; with no entry, the class the snapshot names is
-    imported as the last resort.
+    to that guess; with no entry, the name is the saved class as a colon
+    reference, which ``_saved_vfs_build`` imports as the last resort.
+
+    A server's ``pre_workspace`` policies judge this name, so nothing may
+    rebuild a mount from anything else.
+
+    Args:
+        mount_state (dict[str, Any]): one captured ``mounts`` entry.
+    """
+    cls_path = mount_state[MountKey.VFS_CLASS]
+    mod_name, separator, cls_name = cls_path.rpartition(".")
+    scripted = not separator or mod_name == SCRIPT_MODULE_NAME
+    ref = mount_state[MountKey.VFS_REF]
+    if ref:
+        entry = resolve_entry(ref)
+        if entry is not None:
+            return ref, entry
+    else:
+        for known, candidate in () if scripted else REGISTRY.items():
+            path = candidate.vfs_path
+            name = (
+                path.__name__
+                if isinstance(path, type)
+                else path.rsplit(":")[-1]
+            )
+            if name == cls_name:
+                cls = resolve_class(path)
+                if f"{cls.__module__}.{cls.__name__}" == cls_path:
+                    return known, candidate
+        ptype = mount_state[MountKey.VFS_STATE].get(VFSStateKey.TYPE, "")
+        entry = resolve_entry(ptype) if ptype else None
+        if entry is not None:
+            return ptype, entry
+    return f"{mod_name}:{cls_name}", None
+
+
+def _saved_vfs_build(
+    mount_state: dict[str, Any],
+) -> tuple[type, VFSEntry | None] | None:
+    """The class a saved mount is rebuilt from, with its registry entry
+    (``saved_vfs``).
 
     A synced mount, redacted state or unreachable class needs a live
     override. Check the state before importing the saved class.
@@ -1703,34 +1810,16 @@ def _saved_vfs_build(
     vfs_state = mount_state[MountKey.VFS_STATE]
     if MountKey.SYNC in mount_state or vfs_state_requires_override(vfs_state):
         return None
-    cls_path = mount_state[MountKey.VFS_CLASS]
-    mod_name, separator, cls_name = cls_path.rpartition(".")
-    scripted = not separator or mod_name == SCRIPT_MODULE_NAME
-    ref = mount_state[MountKey.VFS_REF]
-    if ref:
-        entry = resolve_entry(ref)
-    else:
-        for candidate in () if scripted else REGISTRY.values():
-            path = candidate.vfs_path
-            name = (
-                path.__name__
-                if isinstance(path, type)
-                else path.rsplit(":")[-1]
-            )
-            if name == cls_name:
-                cls = resolve_class(path)
-                if f"{cls.__module__}.{cls.__name__}" == cls_path:
-                    return cls, candidate
-        ptype = vfs_state.get(VFSStateKey.TYPE, "")
-        entry = resolve_entry(ptype) if ptype else None
+    name, entry = saved_vfs(mount_state)
     if entry is not None:
         return resolve_class(entry.vfs_path), entry
-    if scripted:
+    mod_name, _, cls_name = name.rpartition(":")
+    if mod_name in ("", SCRIPT_MODULE_NAME):
         return None
     try:
         module = importlib.import_module(mod_name)
     except ImportError as exc:
-        logger.debug("saved VFS class %s is not importable: %s", cls_path, exc)
+        logger.debug("saved VFS class %s is not importable: %s", name, exc)
         return None
     resolved = getattr(module, cls_name, None)
     return None if resolved is None else (resolved, None)

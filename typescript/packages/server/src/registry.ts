@@ -426,8 +426,8 @@ export class WorkspaceRegistry {
 
   /**
    * The server's refusal of a workspace about to be built, null when its
-   * policies let it. `config` is the config as the caller wrote it: a
-   * create's whole config, a clone's or a load's override.
+   * policies let it. `config` is a create's whole config, a clone's
+   * override, or what a load rebuilds.
    */
   async refusal(config: Record<string, JsonValue>, account: string | null): Promise<Deny | null> {
     return this.admission.preWorkspace(workspaceContext(config, account))
