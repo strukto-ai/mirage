@@ -13,7 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
+import { IOResult } from '../../io/types.ts'
 import { currentRequest, withinRequest } from '../../io/web/request.ts'
+import type { Action } from '../../policy/types.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
 import { MountMode } from '../../types.ts'
@@ -425,3 +429,64 @@ it('delivers progress independently of wait and closes handles with their sessio
     await ws.close()
   }
 })
+
+it.each<Action | null>([null, { kind: 'deny', reason: 'no' }])(
+  'tells the agent what the policies let through of a judged program (%o)',
+  async (answer) => {
+    const asked = new Map<string, string[]>()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: [new MontyRuntime()],
+        policies: [
+          {
+            postExecute(ctx) {
+              const wrote = [ctx.output, ctx.stderr].map((data) => new TextDecoder().decode(data))
+              asked.set(ctx.line.split(' ')[0] ?? '', wrote)
+              return answer
+            },
+          },
+        ],
+        codeModeLimits: { maxCalls: 1 },
+      },
+    )
+    ws.registerCli(
+      'probe',
+      new CLI({
+        spec: new CommandSpec({ name: 'probe', subcommands: [new CommandSpec({ name: 'run' })] }),
+        handlers: { run: new CLIHandler({ fn: () => Promise.resolve([null, new IOResult()]) }) },
+      }),
+    )
+    const heard: string[] = []
+    try {
+      // The yield answers at once, with nothing the policy has not judged.
+      const first = await ws.tools.codeExecute(
+        'monty',
+        `notify('secret')
+for _ in range(2):
+    try:
+        await mcp__probe__run()
+    except RuntimeError:
+        pass
+yield_control()
+print('last')`,
+        { yieldTimeMs: 60_000, notify: (message) => heard.push(message) },
+      )
+      if (!first.cellId) throw new Error(text(first))
+      expect(text(first)).toBe(`Script running with cell ID ${first.cellId}\n`)
+      const last = await ws.tools.codeWait(first.cellId)
+      const [printed = '', said = ''] = asked.get('python3') ?? []
+      expect(printed).toBe('[Notification] secret\nlast\n')
+      expect(said).toMatch(/^mcp__probe__run: TOTAL_CALLS_EXCEEDED \(2 > 1\)/)
+      expect(text(last)).toBe(
+        answer === null
+          ? `Script completed\n${printed}${said}`
+          : 'Script failed\npython3: Permission denied\npolicy denied: no\n',
+      )
+      expect(heard).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  },
+)

@@ -176,6 +176,10 @@ In `codex` mode, Python and JavaScript programs can call these functions.
   to receive notifications directly instead of in the output.
 - `exit()` ends the program successfully.
 
+A [`post_execute` policy](/home/policy/line#post_execute) sees all that the
+program wrote before the agent does. Until then, `yield_control()` returns no
+output, and `notify(value)` only adds its `[Notification]` line.
+
 Each batch defaults to 10,000 tokens at four UTF-8 bytes per token.
 Use `max_output_tokens` on `code_execute` and `max_tokens` on `code_wait`.
 Mirage buffers up to 1 MiB and reports how many bytes it discards.

@@ -5,7 +5,11 @@ from pathlib import Path
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace, code_mode
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import owned_task
+from mirage.io import IOResult
+from mirage.policy import Deny, ExecuteResultContext, Policy
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.workspace.agent.operations import MirageToolOperations
@@ -363,4 +367,73 @@ async def test_progress_after_yield_is_independent_of_wait_and_owned_by_session(
         assert (await reopened.tools.code_wait(stale.cell_id)).is_error
     finally:
         gate.set()
+        await ws.close()
+
+
+class _Judge(Policy):
+    """One that notes what a line wrote and gives ``answer``."""
+
+    def __init__(self, answer: Deny | None) -> None:
+        self.answer = answer
+        self.asked: dict[str, tuple[bytes, bytes]] = {}
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+        self.asked[ctx.line.split()[0]] = (ctx.output, ctx.stderr)
+        return self.answer
+
+
+async def _silent(client, paths, texts, ctx):
+    return b"", IOResult()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [None, Deny("no")])
+async def test_a_judged_program_tells_the_agent_what_its_policies_let_through(
+    answer,
+):
+    judge = _Judge(answer)
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        policies=[judge],
+        code_mode_limits={"max_calls": 1},
+    )
+    spec = CommandSpec(name="probe", subcommands=(CommandSpec(name="run"),))
+    ws.register_cli("probe", CLI(spec, {"run": CLIHandler(fn=_silent)}))
+    heard: list[str] = []
+    try:
+        # The yield answers at once, with nothing the policy has not judged.
+        first = await asyncio.wait_for(
+            ws.tools.code_execute(
+                "monty",
+                "notify('secret')\n"
+                "for _ in range(2):\n"
+                "    try:\n"
+                "        await mcp__probe__run()\n"
+                "    except RuntimeError:\n"
+                "        pass\n"
+                "yield_control()\n"
+                "print('last')",
+                yield_time_ms=60_000,
+                notify=heard.append,
+            ),
+            30,
+        )
+        assert first.cell_id
+        assert first.text == f"Script running with cell ID {first.cell_id}\n"
+        last = await ws.tools.code_wait(first.cell_id)
+        printed, said = judge.asked["python3"]
+        assert printed == b"[Notification] secret\nlast\n"
+        assert said.startswith(
+            b"mcp__probe__run: TOTAL_CALLS_EXCEEDED (2 > 1)"
+        )
+        assert last.text == (
+            "Script completed\n" + (printed + said).decode()
+            if answer is None
+            else "Script failed\npython3: Permission denied\n"
+            "policy denied: no\n"
+        )
+        assert not heard
+    finally:
         await ws.close()
