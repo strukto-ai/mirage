@@ -60,7 +60,15 @@ import {
   withVisibility,
 } from './resource.ts'
 import type { View } from './resource.ts'
-import { eventEndMs, eventStartMs, isIanaZone, parseDate, parseDateTime, slotMs } from './zone.ts'
+import {
+  eventEndMs,
+  eventStartMs,
+  isDated,
+  isIanaZone,
+  parseDate,
+  parseDateTime,
+  slotMs,
+} from './zone.ts'
 
 const DEFAULT_MAX_RESULTS = 250
 const MOST_RESULTS = 2500
@@ -494,6 +502,7 @@ function checkSlot(slot: EventTime, which: 'start' | 'end'): void {
     if (parsed.offset === null && slot.timeZone === undefined) {
       throw required(`Missing time zone definition for ${which} time.`)
     }
+    if (!isDated(slotMs(slot, 'UTC') ?? 0)) throw badRequest()
   }
   if (slot.date !== undefined && parseDate(slot.date) === null) throw badRequest()
 }

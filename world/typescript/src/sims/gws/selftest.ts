@@ -2261,6 +2261,13 @@ async function calendarAsksHttp(at: string): Promise<void> {
     `${String(halves[0]?.id)} half@g`,
   )
   const busy = `${v3}/calendars/busy@group.calendar.google.com/events`
+  const [shut] = arr((await get(busy)).items).map(obj)
+  const veiled = arr((await get(read)).items).map(obj)[1]
+  eq(
+    'asks: who may only see when a calendar is busy sees no rule, a reader does',
+    show((await get(`${busy}/${String(shut?.recurringEventId)}`)).recurrence, veiled?.recurrence),
+    [null, ['RRULE:FREQ=DAILY;COUNT=2']],
+  )
   eq(
     'asks: a free/busy reader sees single events, only the public ones whole',
     seen(arr((await get(busy)).items).map(obj)),
@@ -3479,6 +3486,13 @@ async function calendarLiveHttp(at: string): Promise<void> {
   ])
 }
 
+// An answer that is refused would look like an event with nothing in it.
+async function good(asked: ReturnType<typeof api>): Promise<Obj> {
+  const { status, body } = await asked
+  assert.equal(status, 200, JSON.stringify(body))
+  return obj(body)
+}
+
 // The edges of a calendar: odd values, clock changes, and lists that move.
 async function calendarEdgesHttp(at: string): Promise<void> {
   const base = `${at}/_run/edges`
@@ -3498,12 +3512,6 @@ async function calendarEdgesHttp(at: string): Promise<void> {
   const events = `${v3}/calendars/${own}/events`
   const send = (method: string, url: string, body: string): ReturnType<typeof api> =>
     api(url, 't1', { method, body })
-  // An answer that is refused would look like an event with nothing in it.
-  const good = async (asked: ReturnType<typeof api>): Promise<Obj> => {
-    const { status, body } = await asked
-    assert.equal(status, 200, JSON.stringify(body))
-    return obj(body)
-  }
   const make = (body: Obj): Promise<Obj> => good(send('POST', events, JSON.stringify(body)))
   const patch = (id: string, body: Obj): Promise<Obj> =>
     good(send('PATCH', `${events}/${id}`, JSON.stringify(body)))
@@ -3605,6 +3613,22 @@ async function calendarEdgesHttp(at: string): Promise<void> {
       `${next}0101T120000Z`,
       `${next}0102T120000Z`,
     ])
+  }
+
+  // A zone may put these in a year RFC 3339 has no digits for.
+  for (const [from, to] of [
+    ['0000-01-01T00:30:00+01:00', '0000-01-02T01:00:00Z'],
+    ['9999-12-30T00:30:00Z', '9999-12-31T23:30:00-01:00'],
+  ] as const) {
+    const made = await send(
+      'POST',
+      events,
+      JSON.stringify({ start: slot(from), end: slot(to), ...daily }),
+    )
+    eq(`edges: no event runs from ${from} to ${to}`, made.status, 400)
+    const asked = JSON.stringify({ timeMin: from, timeMax: to, items: [{ id: own }] })
+    const busy = await api(`${v3}/freeBusy`, 't1', { method: 'POST', body: asked })
+    eq('edges: nor is a calendar busy then', busy.status, 400)
   }
 
   const auckland = 'Pacific/Auckland'

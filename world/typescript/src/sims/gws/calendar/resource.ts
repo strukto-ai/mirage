@@ -164,7 +164,7 @@ export function fmtEvent(
     iCalUID: uidOf(ev),
     htmlLink: `https://www.google.com/calendar/event?eid=${Buffer.from(link).toString('base64url')}`,
     eventType: 'default',
-    ...(recurrence === undefined ? {} : { recurrence }),
+    ...(recurrence === undefined || cal.accessRole === 'freeBusyReader' ? {} : { recurrence }),
     ...seriesFields(ev, tz),
   }
   // The rest never reaches a caller who may only see when the event is, which

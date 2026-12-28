@@ -110,6 +110,11 @@ export function utcDay(year: number, month: number, day: number): number {
   return new Date(0).setUTCFullYear(year, month, day)
 }
 
+/** Whether an instant has a year of four digits in every zone, as RFC 3339 needs. */
+export function isDated(instant: number): boolean {
+  return instant >= utcDay(0, 0, 2) && instant < utcDay(9999, 11, 31)
+}
+
 // The Gregorian calendar repeats itself after so many days.
 const YEARS_400 = 146_097 * 86_400_000
 

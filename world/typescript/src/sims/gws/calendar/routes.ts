@@ -56,7 +56,15 @@ import {
   zoneIn,
 } from './request.ts'
 import { ROLES, fmtEvent, isVisible, strictness, uidOf, withVisibility } from './resource.ts'
-import { eventEndMs, eventStartMs, formatEventTime, isIanaZone, renderIn, slotMs } from './zone.ts'
+import {
+  eventEndMs,
+  eventStartMs,
+  formatEventTime,
+  isDated,
+  isIanaZone,
+  renderIn,
+  slotMs,
+} from './zone.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
 const SEND_UPDATES = ['all', 'externalOnly', 'none']
@@ -317,6 +325,7 @@ function freeBusy(ctx: GwsCtx): Reply {
   if (lo === null || hi === null) {
     throw required(`Missing ${lo === null ? 'timeMin' : 'timeMax'} parameter.`)
   }
+  if (!isDated(lo) || !isDated(hi)) throw badRequest()
   if (hi <= lo) throw emptyRange()
   if (hi - lo > MOST_BUSY_MS) {
     throw new Refused(400, 'timeRangeTooLong', 'The requested time range is too long.', {
