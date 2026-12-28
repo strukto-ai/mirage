@@ -18,9 +18,10 @@ import { bearerConfig, servedMcp } from '../../tests/fixtures/mcp_server.ts'
 import { MontyRuntime } from '../runtime/python/monty/index.ts'
 import { Tool } from '../tools/base.ts'
 import { MountMode } from '../types.ts'
+import { configureLogging } from '../utils/log.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
-import { Workspace } from '../workspace/workspace/workspace.ts'
+import { Session, Workspace } from '../workspace/workspace/workspace.ts'
 import { toolSpan } from './trace.ts'
 
 function capture() {
@@ -221,6 +222,111 @@ describe('tool metrics without a recording tracer', () => {
       [1, { operation: 'tool.call', outcome: 'error' }],
       [1, { operation: 'tool.call', outcome: 'success' }],
     ])
+  })
+
+  it.each(['start', 'finish', 'meter'])(
+    'keeps the cell handle when %s and logging fail',
+    async (fault) => {
+      vi.stubEnv('MIRAGE_TOOL_METRICS', '1')
+      const meter = capture()
+      const clock = new ManualClock()
+      const broken = (): never => {
+        throw new Error('private-value')
+      }
+      if (fault === 'meter') meter.add.mockImplementation(broken)
+      else {
+        const read = vi.spyOn(clock, 'monotonic')
+        if (fault === 'finish') read.mockReturnValueOnce(0)
+        read.mockImplementationOnce(broken)
+      }
+      // Inject only the measurement clock. Monty still has its execution clock.
+      vi.spyOn(Session.prototype, 'recordClock', 'get').mockReturnValue(clock)
+      const debug = vi.fn(broken)
+      const prior = configureLogging({
+        levels: { 'mirage.observe.trace': 'debug' },
+        sink: { debug, info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      })
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+      )
+      try {
+        const first = await ws.tools.codeExecute('monty', "yield_control()\nprint('done')")
+        if (!first.cellId) throw new Error('expected a yielded cell')
+        const last = await ws.tools.codeWait(first.cellId)
+        expect(last.content[0]?.text).toContain('done')
+        expect(debug).toHaveBeenCalledExactlyOnceWith('Could not record tool metrics', {
+          logger: 'mirage.observe.trace',
+        })
+        expect(meter.add).toHaveBeenCalledTimes(fault === 'meter' ? 1 : 0)
+      } finally {
+        configureLogging(prior)
+        await ws.close()
+      }
+    },
+  )
+
+  it('preserves the original cancellation if the final clock read throws', async () => {
+    vi.stubEnv('MIRAGE_TOOL_METRICS', 'true')
+    const clock = new ManualClock()
+    vi.spyOn(clock, 'monotonic')
+      .mockReturnValueOnce(0)
+      .mockImplementationOnce(() => {
+        throw new Error('private-clock')
+      })
+    const reason = new DOMException('cancelled', 'AbortError')
+    await expect(toolSpan(clock, 'tool.call', {}, () => Promise.reject(reason))).rejects.toBe(
+      reason,
+    )
+  })
+
+  it('counts a cancelled Monty write once even while its cache cleanup is blocked', async () => {
+    vi.stubEnv('MIRAGE_TOOL_METRICS', '1')
+    const meter = capture()
+    const mcp = await servedMcp()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let entered = false
+    let cleaned = false
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const agent = await ws.session('agent')
+      const drop = ws.registry.dropCaches.bind(ws.registry)
+      vi.spyOn(ws.registry, 'dropCaches').mockImplementation(async (client) => {
+        if (client == null) return drop(client)
+        entered = true
+        await gate
+        await drop(client)
+        cleaned = true
+      })
+      const running = agent.tools.codeExecute('monty', 'await mcp__fruit__add_item(name="pear")')
+      const aborted = expect(running).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => {
+        expect(entered).toBe(true)
+      })
+      await ws.cancel('agent')
+      await aborted
+      expect(cleaned).toBe(false)
+      const labels = { operation: 'tool.call', outcome: 'error' }
+      expect(meter.add).toHaveBeenCalledWith(1, labels)
+      expect(meter.record).toHaveBeenCalledWith(expect.any(Number), labels)
+      release()
+      await vi.waitFor(() => {
+        expect(cleaned).toBe(true)
+      })
+    } finally {
+      release()
+      await ws.close()
+      await mcp.close()
+    }
+    expect(meter.add).toHaveBeenCalledTimes(2)
+    expect(meter.record).toHaveBeenCalledTimes(2)
   })
 
   it('does not let a broken meter replace a result or exception', async () => {

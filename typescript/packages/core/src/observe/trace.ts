@@ -103,6 +103,14 @@ const instruments = (() => {
   }
 })()
 
+function metricFailure(): void {
+  try {
+    logger.debug?.('Could not record tool metrics')
+  } catch {
+    // A broken host sink cannot report its own failure.
+  }
+}
+
 /** Measure the outcome independently of span sampling and of any nested calls. */
 export function toolSpan<T>(
   clock: Clock,
@@ -110,25 +118,30 @@ export function toolSpan<T>(
   attributes: Attributes,
   run: (span: Span, fail: () => void) => Promise<T>,
   observer?: WeakKey | null,
+  guestStop?: AbortSignal,
 ): Promise<T> {
-  // Some hosts restrict environment access or provide non-string bindings.
-  // A missing or inaccessible opt-in must never block the tool itself.
-  let flag: string | undefined
+  let started: number | undefined
   try {
     const proc = (globalThis as { process?: { env?: { MIRAGE_TOOL_METRICS?: unknown } } }).process
     const value = proc?.env?.MIRAGE_TOOL_METRICS
-    if (typeof value === 'string') flag = value.trim().toLowerCase()
+    const flag = typeof value === 'string' ? value.trim().toLowerCase() : undefined
+    if (
+      (flag === '1' || flag === 'true') &&
+      ['tool.call', 'code.execute'].includes(name) &&
+      !(
+        attributes['mirage.tool.kind'] === 'builtin' &&
+        ['code_wait', 'tool_search', 'tools_list', 'tools_search'].includes(
+          String(attributes['mirage.tool.name']),
+        )
+      )
+    ) {
+      started = clock.monotonic()
+    }
   } catch {
-    logger.debug?.('Could not read MIRAGE_TOOL_METRICS')
+    // Hosts can restrict environment access or supply a custom clock.
+    metricFailure()
   }
-  if (
-    (flag !== '1' && flag !== 'true') ||
-    !['tool.call', 'code.execute'].includes(name) ||
-    (attributes['mirage.tool.kind'] === 'builtin' &&
-      ['code_wait', 'tool_search', 'tools_list', 'tools_search'].includes(
-        String(attributes['mirage.tool.name']),
-      ))
-  ) {
+  if (started === undefined) {
     return operationSpan(
       name,
       attributes,
@@ -144,28 +157,41 @@ export function toolSpan<T>(
     name,
     attributes,
     async (span) => {
-      const started = clock.monotonic()
       let failed = false
       const fail = () => {
         failed = true
         failOperation(span)
       }
+      // When the guest stops accepting replies, its host call may still be
+      // unwinding. Record cancellation once without interrupting that cleanup.
+      let recorded = false
+      const finish = (error: boolean) => {
+        if (recorded) return
+        recorded = true
+        try {
+          const elapsed = clock.monotonic() - started
+          const { count, duration } = instruments()
+          // Span attributes can contain identifiers. Use only bounded labels.
+          const labels = { operation: name, outcome: error ? 'error' : 'success' }
+          count.add(1, labels)
+          duration.record(elapsed, labels)
+        } catch {
+          metricFailure()
+        }
+      }
+      const stopped = () => {
+        finish(true)
+      }
+      if (guestStop?.aborted) stopped()
+      else guestStop?.addEventListener('abort', stopped, { once: true })
       try {
         return await run(span, fail)
       } catch (error) {
         failed = true
         throw error
       } finally {
-        // Span attributes can contain identifiers. Only use bounded labels here.
-        const labels = { operation: name, outcome: failed ? 'error' : 'success' }
-        const elapsed = clock.monotonic() - started
-        try {
-          const { count, duration } = instruments()
-          count.add(1, labels)
-          duration.record(elapsed, labels)
-        } catch {
-          logger.debug?.('Could not record tool metrics')
-        }
+        guestStop?.removeEventListener('abort', stopped)
+        finish(failed)
       }
     },
     observer,
