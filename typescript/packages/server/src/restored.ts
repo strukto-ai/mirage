@@ -51,6 +51,7 @@ import {
   TOOL_SOURCES,
   checkFormatVersion,
   checkSavedEntries,
+  restoresAsFreshRAM,
   savedToolConfig,
   savedVfs,
 } from '@struktoai/mirage-core/workspace/snapshot/state'
@@ -266,7 +267,7 @@ async function mountOf(
     const held = (saved.vfs_state as { config?: unknown }).config
     const config = await writtenBackend(name, isPlainObject(held) ? held : {}, host)
     // A disk comes back in RAM, never at the saved root.
-    if (name === VFSName.DISK) delete config.root
+    if (restoresAsFreshRAM(saved)) delete config.root
     backend = { vfs: name, config }
     if (saved.read !== DEFAULT_READ_SPEC.policy || saved.ttl !== DEFAULT_READ_SPEC.ttl) {
       read = { read: saved.read, ttl: saved.ttl }

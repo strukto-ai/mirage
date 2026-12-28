@@ -16,7 +16,7 @@ import './clis/index.ts'
 import { CacheType } from '@struktoai/mirage-core/cache/file/config'
 import type { ConfigHost } from '@struktoai/mirage-core/config'
 import { HOST as NODE_TOOL_HOST } from './config.ts'
-import { KERNEL_BACKENDS, MountBackend } from '@struktoai/mirage-core/types'
+import { KERNEL_BACKENDS, MountBackend, VFSName } from '@struktoai/mirage-core/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import { registerFileCacheStore } from '@struktoai/mirage-core/workspace/workspace/cache'
 import { Workspace as CoreWorkspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
@@ -79,9 +79,16 @@ export class Workspace extends CoreWorkspace {
     return NODE_TOOL_HOST
   }
 
-  /** A saved mount rebuilds through this package's VFS registry. */
+  /**
+   * A saved mount rebuilds through this package's VFS registry, but for a
+   * disk, whose files come back from the snapshot and never from the root it
+   * names.
+   */
   protected static override async buildSavedVfs(entry: MountSnapshot): Promise<VFS | null> {
-    const build = savedVfsBuild(entry, (name) => knownVfsNames().includes(name))
+    const build = savedVfsBuild(
+      entry,
+      (name) => name !== VFSName.DISK && knownVfsNames().includes(name),
+    )
     return build === null ? null : buildVfs(build.name, build.config)
   }
 

@@ -147,6 +147,21 @@ def test_a_session_saved_twice_is_refused():
 
 
 @pytest.mark.asyncio
+async def test_saved_entries_are_checked_before_a_live_workspace_changes():
+    ws = Workspace({"/data": (RAMVFS(), MountMode.WRITE)})
+    try:
+        await ws.shell("echo old > /data/f")
+        state = await to_state_dict(ws)
+        await ws.shell("echo new > /data/f")
+        state[StateKey.MOUNTS] = [*state[StateKey.MOUNTS]] * 2
+        with pytest.raises(ValueError, match="saves a mount twice"):
+            await apply_state_dict(ws, state)
+        assert (await ws.shell("cat /data/f")).stdout == b"new\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("shell", [False, True])
 async def test_snapshot_keeps_the_resolved_openapi_output_schema(
     shell: bool,

@@ -29,7 +29,7 @@ import { IOResult } from '../../io/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
-import { checkSavedEntries, resolveToolOverrides, toStateDict } from './state.ts'
+import { applyStateDict, checkSavedEntries, resolveToolOverrides, toStateDict } from './state.ts'
 import type { CLISnapshot, WorkspaceStateDict } from './types.ts'
 
 const fruit = {
@@ -115,6 +115,20 @@ describe('checkSavedEntries', () => {
     expect(() => {
       checkSavedEntries(state as unknown as WorkspaceStateDict)
     }).toThrow('saves a session twice: s')
+  })
+
+  it('runs before a state is applied to a live workspace', async () => {
+    const ws = new Workspace({ '/data': [new RAMVFS(), MountMode.WRITE] })
+    try {
+      await ws.shell('echo old > /data/f')
+      const state = await toStateDict(ws)
+      await ws.shell('echo new > /data/f')
+      const mounts = [...state.mounts, ...state.mounts]
+      await expect(applyStateDict(ws, { ...state, mounts })).rejects.toThrow('saves a mount twice')
+      expect(new TextDecoder().decode((await ws.shell('cat /data/f')).stdout)).toBe('new\n')
+    } finally {
+      await ws.close()
+    }
   })
 })
 

@@ -887,7 +887,7 @@ describe('cli registry snapshot', () => {
 })
 
 describe('savedVfsBuild', () => {
-  const known = (name: string): boolean => ['ram', 'disk', 'redis', 'seeded'].includes(name)
+  const known = (name: string): boolean => ['ram', 'redis', 'seeded'].includes(name)
 
   function saved(type: string, ref: string | null, config?: unknown): MountSnapshot {
     return {
@@ -961,13 +961,20 @@ describe('savedVfsBuild', () => {
       saved('disk', null),
       saved('disk', 'disk'),
       saved('disk', 'mydisk'),
-      // A state naming another type never reopens the root it names.
-      saved('x', 'disk', { root: '/' }),
-      saved('ram', 'disk', { root: '/' }),
     ]
     for (const entry of local) {
       expect(restoresAsFreshRAM(entry)).toBe(true)
       expect(savedVfsBuild(entry, known)).toBeNull()
+    }
+  })
+
+  it('leaves a ref named disk to the registry that knows one', () => {
+    // No RAM stands in for a backend registered as `disk`, and the root a
+    // state names stays closed where the host's own disk has the name.
+    for (const entry of [saved('pages', 'disk'), saved('ram', 'disk')]) {
+      expect(restoresAsFreshRAM(entry)).toBe(false)
+      expect(savedVfsBuild(entry, known)).toBeNull()
+      expect(savedVfsBuild(entry, () => true)?.name).toBe('disk')
     }
   })
 

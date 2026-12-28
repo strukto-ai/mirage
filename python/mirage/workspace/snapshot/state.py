@@ -755,7 +755,8 @@ def check_format_version(state: dict[str, Any]) -> None:
 def check_saved_entries(state: dict[str, Any]) -> None:
     """Refuse entries no workspace saves: two mounts at one prefix, two
     tools or sessions under one name, or a tool with two sources. Both
-    would be read, where whoever judges the state sees one of them.
+    would be read, where whoever judges the state sees one of them. Both
+    entry points run it, as they do ``check_format_version``.
 
     Args:
         state (dict[str, Any]): the snapshot state.
@@ -1228,6 +1229,7 @@ async def apply_state_dict(
             state is loaded into them.
     """
     check_format_version(state)
+    check_saved_entries(state)
     _refuse_machine_changes(ws)
     sessions, seed_vars = _read_restored_state(state)
     manager = ws._session_mgr

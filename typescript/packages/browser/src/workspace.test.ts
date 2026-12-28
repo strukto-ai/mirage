@@ -13,9 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
+import { RAMVFS, type RAMVFSState } from '@struktoai/mirage-core/vfs/ram/ram'
+import type { VFSStateBase } from '@struktoai/mirage-core/vfs/types'
 import { MountMode } from '@struktoai/mirage-core/types'
+import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
+import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { installFakeNavigator, makeMockRoot } from '../tests/test-utils.ts'
+import { buildVfs, registerVfs } from './vfs/registry.ts'
 import { Workspace } from './workspace.ts'
 
 let restoreNav: () => void
@@ -54,6 +58,30 @@ describe('@struktoai/mirage-browser Workspace', () => {
     expect(ws.sessionManager.defaultId).toBe('pinned')
     await ws.close()
   })
+})
+
+/** Keeps its content under a key of its own. */
+class PagesVFS extends RAMVFS {
+  override getState(): RAMVFSState {
+    return { type: 'pages', pages: super.getState() } as unknown as RAMVFSState
+  }
+
+  override loadState(state: VFSStateBase): void {
+    super.loadState((state as unknown as { pages: RAMVFSState }).pages)
+  }
+}
+
+it('restores a backend registered as disk through its own factory', async () => {
+  registerVfs('disk', () => Promise.resolve(new PagesVFS()))
+  const pages = new Mount(await buildVfs('disk'), { vfsRef: 'disk' })
+  const ws = new Workspace({ '/p': pages }, { mode: MountMode.WRITE })
+  await ws.shell('echo one > /p/a')
+  const state = await toStateDict(ws)
+  await ws.close()
+  expect(state.mounts[0]).toMatchObject({ vfs_ref: 'disk', vfs_state: { type: 'pages' } })
+  const restored = await Workspace.fromState(state)
+  expect((await restored.shell('cat /p/a')).stdoutText).toBe('one\n')
+  await restored.close()
 })
 
 it('refuses to deny an address in any network setting, as a page never sees one', async () => {

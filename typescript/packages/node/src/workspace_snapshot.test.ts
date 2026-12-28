@@ -279,6 +279,18 @@ describe('snapshot rebuild through the registry', () => {
     await expect(Workspace.fromState(state)).rejects.toThrow(/mounts= must include/)
   })
 
+  it('never reopens the root a saved disk names', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mirage-named-root-'))
+    try {
+      const state = await savedState({ '/b': new RAMVFS() })
+      const saved = { vfs_ref: 'disk', vfs_state: { type: 'x', config: { root } } }
+      Object.assign(state.mounts[0] ?? {}, saved)
+      await expect(Workspace.fromState(state)).rejects.toThrow(/mounts= must include/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   // A config-only state loads into an override of another backend that
   // keeps content: the loader finds no files in it and loads none, where
   // disk and redis threw on the missing files. Mirrors the Python test of
