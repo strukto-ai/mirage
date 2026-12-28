@@ -12,115 +12,286 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isDeepStrictEqual } from 'node:util'
+
 import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
 import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, invalidArgument, isReply, noContent, ok } from '../wire/reply.ts'
+import { noContent, ok } from '../wire/reply.ts'
+import { asSent, patched, writtenDetails } from './details.ts'
+import { heldRecurrence, instanceOf, instancesOf, isSeries } from './recurrence.ts'
 import {
   calendarOr404,
-  detailsOf,
   eventIdTaken,
+  eventNamed,
   eventsOf,
-  fmtEvent,
+  followSeries,
+  freeEventId,
   isEventId,
   listCalendarEvents,
-  makeEvent,
+  noteEventChange,
   readEventTimes,
+  sequenceOf,
+  singleEventsOf,
   statusOf,
+  viewOf,
 } from './event.ts'
-import { eventEndMs, eventStartMs, isIanaZone } from './zone.ts'
+import type { EventTimes } from './event.ts'
+import {
+  Refused,
+  badRequest,
+  choicesIn,
+  emptyRange,
+  flagIn,
+  instantIn,
+  invalid,
+  notFound,
+  pageOf,
+  required,
+  syncAlone,
+  tagged,
+  zoneIn,
+} from './request.ts'
+import { ROLES, fmtEvent, isVisible, strictness, uidOf, withVisibility } from './resource.ts'
+import {
+  eventEndMs,
+  eventStartMs,
+  formatEventTime,
+  isDated,
+  isIanaZone,
+  renderIn,
+  slotMs,
+} from './zone.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
-const NOT_FOUND = googleError(404, 'Not Found', 'NOT_FOUND')
-const NEED_WRITER = 'You need to have writer access.'
-// Calendar's access roles, the least first.
-const ROLES = ['freeBusyReader', 'reader', 'writer', 'owner']
+const SEND_UPDATES = ['all', 'externalOnly', 'none']
+const MOST_BUSY_MS = 92 * 86_400_000
+const MEET = { allowedConferenceSolutionTypes: ['hangoutsMeet'] }
 
-function writable(cal: CalendarEntry): boolean {
-  return cal.accessRole === 'owner' || cal.accessRole === 'writer'
+function calendarIn(ctx: GwsCtx): CalendarEntry {
+  const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
+  if (cal === null) throw notFound()
+  return cal
+}
+
+// Refuses a write the account's role on the calendar does not allow: `ev` is
+// the event it is to, undefined for a new one.
+function checkWriter(cal: CalendarEntry, ev?: CalendarEvent): void {
+  if (
+    ROLES.indexOf(cal.accessRole) < ROLES.indexOf('writerWithoutPrivateAccess') ||
+    (ev !== undefined && !isVisible(cal, ev))
+  ) {
+    throw new Refused(
+      403,
+      'requiredAccessLevel',
+      'You need to have writer access to this calendar.',
+      { domain: 'calendar' },
+    )
+  }
+}
+
+// The guests a write leaves. A caller who says some may be missing changes only
+// the ones it names.
+function guestsLeft(body: JsonObj, held?: CalendarEvent): JsonValue | undefined {
+  const { attendees } = body
+  if (body.attendeesOmitted !== true || held?.attendees === undefined) return attendees
+  const key = (guest: JsonObj): string => (asStr(guest.email) ?? '').toLowerCase()
+  const named = new Map(asObjArr(attendees).map((guest) => [key(guest), guest]))
+  const others = asObjArr(held.attendees).map((guest) => {
+    const sent = named.get(key(guest)) ?? {}
+    named.delete(key(guest))
+    return { ...guest, ...sent, email: guest.email ?? null }
+  })
+  return [...others, ...named.values()]
+}
+type Written = Omit<CalendarEvent, 'id' | 'created' | 'updated'>
+
+// The zones a write leaves its times in. A series has the one its start names.
+// Live, a time that names none is in the other end's, or in UTC on a secondary
+// calendar (2026-12-28); a primary one's was seen in the calendar's (2026-09-15).
+function zoned(cal: CalendarEntry, { start, end }: EventTimes, repeats: boolean): EventTimes {
+  if (start.dateTime === undefined) return { start, end }
+  const other = cal.primary === true ? undefined : 'UTC'
+  const zone = start.timeZone ?? end.timeZone ?? other
+  if (zone === undefined) return { start, end }
+  const started = { ...start, timeZone: zone }
+  if (!repeats) return { start: started, end: { ...end, timeZone: end.timeZone ?? zone } }
+  const dateTime = renderIn(slotMs({ timeZone: zone, ...end }, zone) ?? 0, zone)
+  return { start: started, end: { dateTime, timeZone: zone } }
+}
+
+// Live, `sequence` rises with a new start, a new status, and a recurrence that
+// begins, ends or gives an instance it did not.
+function moves(cal: CalendarEntry, was: CalendarEvent, is: CalendarEvent): boolean {
+  if (was.status !== is.status || isSeries(was) !== isSeries(is)) return true
+  if (eventStartMs(was, cal.timeZone) !== eventStartMs(is, cal.timeZone)) return true
+  if (!isSeries(is) || isDeepStrictEqual(was.details.recurrence, is.details.recurrence))
+    return false
+  const had = new Set(instancesOf(was, cal.timeZone, null).map(({ id }) => id))
+  return instancesOf(is, cal.timeZone, null).some(({ id }) => !had.has(id))
+}
+
+function withSequence(cal: CalendarEntry, was: CalendarEvent, is: CalendarEvent): CalendarEvent {
+  const [held, sent] = [sequenceOf(was), sequenceOf(is)]
+  // The wording is from public error reports.
+  if (is.details.sequence !== undefined && sent < held) {
+    throw invalid(
+      'Invalid sequence value. The specified sequence number is below the current sequence number of the resource. Re-fetch the resource and use its sequence number on the following request.',
+    )
+  }
+  const sequence = Math.max(held, sent) + (moves(cal, was, is) ? 1 : 0)
+  const { sequence: _, ...details } = is.details
+  return { ...is, details: sequence === 0 ? details : { ...details, sequence } }
+}
+
+// What a write leaves of an event's fields: a patch keeps what it does not name
+// and deletes what it sets to null, a replacement starts from nothing.
+function written(ctx: GwsCtx, cal: CalendarEntry, held?: CalendarEvent, replace = false): Written {
+  const body = asSent(asObj(ctx.json()))
+  choicesIn(ctx.query, 'sendUpdates', SEND_UPDATES)
+  flagIn(ctx.query, 'sendNotifications')
+  const was = replace ? undefined : held
+  const sent = { ...body }
+  for (const name of ['start', 'end'] as const) {
+    const shown = was === undefined ? {} : { ...formatEventTime(was[name], cal.timeZone) }
+    if (isObj(body[name])) sent[name] = patched(shown, body[name])
+  }
+  const times = readEventTimes(sent, cal.timeZone, was)
+  const where = { primary: cal.primary === true, allDay: times.start.date !== undefined }
+  const details = writtenDetails(
+    body,
+    ctx.query,
+    held,
+    replace,
+    where,
+    String(ctx.db.calendarChanges.length),
+  )
+  const { recurrence } = details
+  // A repeating event says which zone it repeats in; one it already had may say none.
+  for (const name of ['start', 'end'] as const) {
+    const { dateTime, timeZone } = times[name]
+    if (Array.isArray(recurrence) && isObj(body[name]) && dateTime !== undefined && !timeZone) {
+      throw required(`Missing time zone definition for ${name} time.`)
+    }
+  }
+  const names = isObj(body.start) || isObj(body.end)
+  const { start, end } = names ? zoned(cal, times, Array.isArray(recurrence)) : times
+  if (Array.isArray(recurrence) && Array.isArray(body.recurrence)) {
+    details.recurrence = heldRecurrence(recurrence, { timeZone: cal.timeZone, ...start })
+  }
+  const next: Written = {
+    status: statusOf(body, was?.status ?? 'confirmed'),
+    start,
+    end,
+    details,
+  }
+  for (const name of ['summary', 'description', 'location'] as const) {
+    const text = body[name] === undefined ? was?.[name] : asStr(body[name])
+    if (text !== undefined) next[name] = text
+  }
+  const guests = guestsLeft(body, held)
+  const attendees = guests === undefined ? was?.attendees : guests
+  if (attendees !== undefined && attendees !== null) next.attendees = attendees
+  return next
 }
 
 function createEvent(ctx: GwsCtx): Reply {
-  const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
-  if (cal === null) return NOT_FOUND
-  if (!writable(cal)) return googleError(403, NEED_WRITER, 'PERMISSION_DENIED')
-  const body = asObj(ctx.json())
+  const cal = calendarIn(ctx)
+  checkWriter(cal)
+  const view = viewOf(ctx.query, cal.timeZone)
   // A caller may name the event: base32hex (0-9 and a-v), 5 to 1024
   // characters, as Calendar takes one. Calendar asks it to be unique in the
   // calendar; here every calendar's events share one table, so it is unique
   // in the account.
-  const pinned = asStr(body.id)
-  if (pinned !== undefined && !isEventId(pinned)) {
-    return invalidArgument('Invalid resource id value.')
+  const { iCalUID, ...body } = asSent(asObj(ctx.json()))
+  const pinned = asStr(body.id) || undefined
+  const uid = asStr(iCalUID)
+  if (pinned !== undefined && (uid !== undefined || !isEventId(pinned)))
+    throw invalid('Invalid resource id value.')
+  const held = [...eventsOf(ctx.db, cal.id).values()]
+  if (
+    (pinned !== undefined && eventIdTaken(ctx.db, pinned)) ||
+    (uid !== undefined && held.some((ev) => uidOf(ev) === uid))
+  ) {
+    throw new Refused(409, 'duplicate', 'The requested identifier already exists.')
   }
-  if (pinned !== undefined && eventIdTaken(ctx.db, pinned)) {
-    return googleError(409, 'The requested identifier already exists.', 'ALREADY_EXISTS')
-  }
-  const times = readEventTimes(body, cal.timeZone)
-  if (isReply(times)) return times
-  const status = statusOf(body, 'confirmed')
-  if (typeof status !== 'string') return status
-  const ev = makeEvent(ctx.db, body, times, pinned)
+  const next = written(ctx, cal)
+  next.details.creator = { email: ctx.db.account().emailAddress }
+  const now = ctx.db.now()
+  const ev = { ...next, id: pinned ?? freeEventId(ctx.db), created: now, updated: now }
+  if (isSeries(ev) && instancesOf(ev, cal.timeZone, null).length === 0) ev.status = 'cancelled'
+  else if (ev.status === 'cancelled') ev.details.sequence = sequenceOf(ev) + 1
   eventsOf(ctx.db, cal.id).set(ev.id, ev)
-  ctx.db.noteCalendarChange(cal.id, ev.id)
-  return ok(fmtEvent(cal, ev))
+  noteEventChange(ctx.db, cal, undefined, ev)
+  return ok(fmtEvent(ctx.db, cal, ev, view))
 }
 
-function withEvent(
-  ctx: GwsCtx,
-): { cal: CalendarEntry; ev: CalendarEvent; bucket: Map<string, CalendarEvent> } | Reply {
-  const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
-  if (cal === null) return NOT_FOUND
-  const bucket = eventsOf(ctx.db, cal.id)
-  const ev = bucket.get(ctx.params.eventId ?? '')
-  if (ev === undefined) return NOT_FOUND
-  return { cal, ev, bucket }
+function eventIn(ctx: GwsCtx): { cal: CalendarEntry; ev: CalendarEvent } {
+  const cal = calendarIn(ctx)
+  const ev = eventNamed(ctx.db, cal, ctx.params.eventId ?? '')
+  if (ev === undefined) throw notFound()
+  return { cal, ev }
 }
 
-// What a patch leaves of a field: an object keeps the keys the patch does not
-// name and loses the ones it sets to null; a list or a value is replaced.
-function patched(held: JsonValue | undefined, sent: JsonValue): JsonValue {
-  if (!isObj(sent)) return sent
-  const kept: JsonObj = { ...asObj(held) }
-  for (const [key, value] of Object.entries(sent)) {
-    if (value === null) delete kept[key]
-    else kept[key] = patched(kept[key], value)
-  }
-  return kept
+function keep(ctx: GwsCtx, cal: CalendarEntry, was: CalendarEvent, is: CalendarEvent): void {
+  eventsOf(ctx.db, cal.id).set(is.id, is)
+  followSeries(ctx.db, cal, was, is)
+  noteEventChange(ctx.db, cal, was, is)
+}
+
+// Whether a write changes an event's own data, which its reminders are not:
+// Calendar's `updated` is the time of the last such write.
+function isUpdate(
+  st: GwsState,
+  cal: CalendarEntry,
+  was: CalendarEvent,
+  is: CalendarEvent,
+): boolean {
+  const view = { tz: cal.timeZone, maxAttendees: undefined }
+  const [before, after] = [was, is].map((ev) => ({
+    ...fmtEvent(st, cal, ev, view),
+    etag: null,
+    reminders: null,
+  }))
+  return !isDeepStrictEqual(before, after)
 }
 
 function patchEvent(ctx: GwsCtx, replace = false): Reply {
-  const found = withEvent(ctx)
-  if (isReply(found)) return found
-  if (!writable(found.cal)) return googleError(403, NEED_WRITER, 'PERMISSION_DENIED')
-  const body = asObj(ctx.json())
-  const times = readEventTimes(body, found.cal.timeZone, replace ? undefined : found.ev)
-  if (isReply(times)) return times
-  const status = statusOf(body, replace ? 'confirmed' : found.ev.status)
-  if (typeof status !== 'string') return status
-  const next: CalendarEvent = {
-    ...(replace ? { id: found.ev.id, created: found.ev.created } : found.ev),
-    status,
-    start: times.start,
-    end: times.end,
-    details: replace
-      ? detailsOf(body)
-      : (patched(found.ev.details, detailsOf(body)) as CalendarEvent['details']),
-    updated: ctx.db.now(),
+  const { cal, ev } = eventIn(ctx)
+  checkWriter(cal, ev)
+  const view = viewOf(ctx.query, cal.timeZone)
+  const { id, created } = ev
+  const next = withSequence(cal, ev, {
+    ...written(ctx, cal, ev, replace),
+    id,
+    created,
+    updated: ev.updated,
+  })
+  const series = eventsOf(ctx.db, cal.id).get(instanceOf(ev) ?? '')
+  const stricter = strictness(next) - strictness(ev)
+  if (series !== undefined && stricter < 0) next.details = withVisibility(next, ev)
+  // Live, a whole event sent back as it was is an update all the same.
+  if (replace || isUpdate(ctx.db, cal, ev, next)) next.updated = ctx.db.now()
+  keep(ctx, cal, ev, next)
+  if (series !== undefined && stricter > 0 && strictness(next) > strictness(series)) {
+    const { updated } = next
+    keep(ctx, cal, series, { ...series, details: withVisibility(series, next), updated })
   }
-  const summary = asStr(body.summary)
-  const description = asStr(body.description)
-  const location = asStr(body.location)
-  if (summary !== undefined) next.summary = summary
-  if (description !== undefined) next.description = description
-  if (location !== undefined) next.location = location
-  if (body.attendees !== undefined) next.attendees = body.attendees
-  found.bucket.set(found.ev.id, next)
-  ctx.db.noteCalendarChange(found.cal.id, found.ev.id)
-  return ok(fmtEvent(found.cal, next))
+  return ok(fmtEvent(ctx.db, cal, next, view))
+}
+
+function deleteEvent(ctx: GwsCtx): Reply {
+  const { cal, ev } = eventIn(ctx)
+  checkWriter(cal, ev)
+  choicesIn(ctx.query, 'sendUpdates', SEND_UPDATES)
+  if (ev.status === 'cancelled') throw new Refused(410, 'deleted', 'Resource has been deleted')
+  flagIn(ctx.query, 'sendNotifications')
+  const details = { ...ev.details, sequence: sequenceOf(ev) + 1 }
+  keep(ctx, cal, ev, { ...ev, status: 'cancelled', details, updated: ctx.db.now() })
+  return noContent()
 }
 
 // calendars.patch: the owner changes a calendar's title or zone. The zone is
@@ -129,49 +300,75 @@ function patchEvent(ctx: GwsCtx, replace = false): Reply {
 // generic one, not a probed wording, as is the one for a zone Intl cannot
 // resolve.
 function patchCalendar(ctx: GwsCtx): Reply {
-  const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
-  if (cal === null) return NOT_FOUND
-  if (cal.accessRole !== 'owner') return googleError(403, 'Forbidden', 'PERMISSION_DENIED')
+  const cal = calendarIn(ctx)
+  if (cal.accessRole !== 'owner') throw new Refused(403, 'forbidden', 'Forbidden')
   const body = asObj(ctx.json())
   const summary = asStr(body.summary)
-  const timeZone = asStr(body.timeZone)
-  if (timeZone !== undefined && !isIanaZone(timeZone)) {
-    return invalidArgument('Bad Request')
-  }
+  const timeZone = asStr(body.timeZone) ?? cal.timeZone
+  if (!isIanaZone(timeZone)) throw badRequest()
   if (summary !== undefined) cal.summary = summary
-  if (timeZone !== undefined) cal.timeZone = timeZone
+  cal.timeZone = timeZone
   return ok(calendarResource(cal))
 }
 
 function calendarResource(cal: CalendarEntry): JsonValue {
-  return { kind: 'calendar#calendar', id: cal.id, summary: cal.summary, timeZone: cal.timeZone }
+  const { id, summary, timeZone } = cal
+  return tagged({ kind: 'calendar#calendar', id, summary, timeZone, conferenceProperties: MEET })
 }
 
 function freeBusy(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
-  const timeMin = String(body.timeMin ?? '')
-  const timeMax = String(body.timeMax ?? '')
-  const lo = Date.parse(timeMin)
-  const hi = Date.parse(timeMax)
+  const { timeMin = null, timeMax = null } = body
+  const items = asObjArr(body.items)
+  const lo = instantIn(asStr(timeMin) ?? null)
+  const hi = instantIn(asStr(timeMax) ?? null)
+  if (lo === null || hi === null) {
+    throw required(`Missing ${lo === null ? 'timeMin' : 'timeMax'} parameter.`)
+  }
+  if (!isDated(lo) || !isDated(hi)) throw badRequest()
+  if (hi <= lo) throw emptyRange()
+  if (hi - lo > MOST_BUSY_MS) {
+    throw new Refused(400, 'timeRangeTooLong', 'The requested time range is too long.', {
+      domain: 'calendar',
+      locationType: 'parameter',
+      location: 'timeMax',
+    })
+  }
+  const zone = zoneIn(asStr(body.timeZone) ?? null, 'UTC')
+  const at = (instant: number): string => renderIn(instant, zone).replace('+00:00', 'Z')
   const calendars: Record<string, JsonValue> = {}
-  for (const item of asObjArr(body.items)) {
+  for (const item of items) {
     const wanted = String(item.id ?? '')
     const cal = calendarOr404(ctx.db, wanted)
     if (cal === null) {
-      calendars[wanted] = { errors: [{ domain: 'global', reason: 'notFound' }] }
+      calendars[wanted] = { errors: [{ domain: 'global', reason: 'notFound' }], busy: [] }
       continue
     }
-    const busy = [...eventsOf(ctx.db, cal.id).values()]
+    const busy = singleEventsOf(ctx.db, cal, hi)
       .filter((ev) => ev.status !== 'cancelled' && ev.details.transparency !== 'transparent')
       .filter((ev) => eventEndMs(ev, cal.timeZone) > lo && eventStartMs(ev, cal.timeZone) < hi)
-      .sort((a, b) => eventStartMs(a, cal.timeZone) - eventStartMs(b, cal.timeZone))
-      .map((ev): JsonValue => ({
-        start: new Date(eventStartMs(ev, cal.timeZone)).toISOString(),
-        end: new Date(eventEndMs(ev, cal.timeZone)).toISOString(),
-      }))
-    calendars[wanted] = { busy }
+      .map((ev) => [
+        Math.max(eventStartMs(ev, cal.timeZone), lo),
+        Math.min(eventEndMs(ev, cal.timeZone), hi),
+      ])
+      .sort(([a = 0], [b = 0]) => a - b)
+    // Times that touch are one.
+    const joined: { start: number; end: number }[] = []
+    for (const [start = 0, end = 0] of busy) {
+      const last = joined.at(-1)
+      if (last !== undefined && start <= last.end) last.end = Math.max(last.end, end)
+      else joined.push({ start, end })
+    }
+    calendars[wanted] = {
+      busy: joined.map(({ start, end }) => ({ start: at(start), end: at(end) })),
+    }
   }
-  return ok({ kind: 'calendar#freeBusy', timeMin, timeMax, calendars })
+  return ok({
+    kind: 'calendar#freeBusy',
+    timeMin: new Date(lo).toISOString(),
+    timeMax: new Date(hi).toISOString(),
+    ...(items.length > 0 ? { calendars } : {}),
+  })
 }
 
 // What the account's calendar settings page holds; the time zone is its own
@@ -191,77 +388,85 @@ function settingsOf(st: GwsState): JsonObj[] {
     useKeyboardShortcuts: 'true',
     weekStart: '0',
   }
-  return Object.entries(values).map(([id, value]) => ({ kind: 'calendar#setting', id, value }))
+  return Object.entries(values).map(([id, value]) =>
+    tagged({ kind: 'calendar#setting', id, value }),
+  )
+}
+
+function listCalendars(ctx: GwsCtx): Reply {
+  const { query } = ctx
+  const [least = 'freeBusyReader'] = choicesIn(query, 'minAccessRole', ROLES)
+  const hidden = flagIn(query, 'showHidden')
+  flagIn(query, 'showDeleted')
+  if (query.get('syncToken')) {
+    const other = ['minAccessRole', 'showDeleted', 'showHidden'].find((name) =>
+      name === 'minAccessRole' ? query.has(name) : query.get(name)?.toLowerCase() === 'false',
+    )
+    if (other !== undefined) throw syncAlone(other)
+  }
+  const held = [...ctx.db.calendars.values()]
+  const asked = held
+    .filter((cal) => hidden || cal.hidden !== true)
+    .filter((cal) => ROLES.indexOf(cal.accessRole) >= ROLES.indexOf(least))
+  return ok(pageOf('calendar#calendarList', query, held.map(entryOf), asked.map(entryOf)))
+}
+
+function entryOf({ id, summary, timeZone, accessRole, primary, hidden }: CalendarEntry): JsonObj {
+  return tagged({
+    kind: 'calendar#calendarListEntry',
+    id,
+    summary,
+    timeZone,
+    accessRole,
+    ...(primary === true ? { primary } : {}),
+    ...(hidden === true ? { hidden } : {}),
+    defaultReminders: [],
+    conferenceProperties: MEET,
+  })
+}
+
+function served(
+  method: string,
+  path: string,
+  handler: (ctx: GwsCtx) => Reply,
+  write = false,
+): Route {
+  const answer = (ctx: GwsCtx): Reply => {
+    try {
+      return handler(ctx)
+    } catch (err) {
+      if (err instanceof Refused) return err.reply()
+      throw err
+    }
+  }
+  return route(method, `/calendar/v3${path}`, answer, { write })
 }
 
 export function calendarRoutes(): Route[] {
+  const events = '/calendars/:calendarId/events'
   return [
-    route('GET', '/calendar/v3/users/me/settings', (ctx) =>
-      ok({ kind: 'calendar#settings', items: settingsOf(ctx.db) }),
-    ),
-    route('GET', '/calendar/v3/users/me/settings/:setting', (ctx) => {
+    served('GET', '/users/me/settings', (ctx) => {
+      const held = settingsOf(ctx.db)
+      return ok(pageOf('calendar#settings', ctx.query, held, held))
+    }),
+    served('GET', '/users/me/settings/:setting', (ctx) => {
       const held = settingsOf(ctx.db).find((setting) => setting.id === ctx.params.setting)
-      return held === undefined ? NOT_FOUND : ok(held)
+      if (held === undefined) throw notFound()
+      return ok(held)
     }),
-    route('GET', '/calendar/v3/users/me/calendarList', (ctx) => {
-      const showHidden = ctx.query.get('showHidden') === 'true'
-      // minAccessRole keeps the calendars the account holds at least that
-      // role on.
-      const least = ROLES.indexOf(ctx.query.get('minAccessRole') ?? 'freeBusyReader')
-      const items = [...ctx.db.calendars.values()]
-        .filter((c) => showHidden || c.hidden !== true)
-        .filter((c) => ROLES.indexOf(c.accessRole) >= least)
-      return ok({
-        kind: 'calendar#calendarList',
-        items: items.map((c): JsonValue => ({
-          kind: 'calendar#calendarListEntry',
-          id: c.id,
-          summary: c.summary,
-          timeZone: c.timeZone,
-          accessRole: c.accessRole,
-          ...(c.primary === true ? { primary: true } : {}),
-        })),
-      })
+    served('GET', '/users/me/calendarList', listCalendars),
+    served('POST', '/freeBusy', freeBusy),
+    served('GET', events, (ctx) => listCalendarEvents(ctx.db, calendarIn(ctx), ctx.query)),
+    served('POST', events, createEvent, true),
+    served('GET', `${events}/:eventId`, (ctx) => {
+      const { cal, ev } = eventIn(ctx)
+      const view = viewOf(ctx.query, zoneIn(ctx.query.get('timeZone'), cal.timeZone))
+      return ok(fmtEvent(ctx.db, cal, ev, view))
     }),
-    route('POST', '/calendar/v3/freeBusy', freeBusy),
-    route('GET', '/calendar/v3/calendars/:calendarId/events', (ctx) => {
-      const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
-      if (cal === null) return NOT_FOUND
-      return listCalendarEvents(ctx.db, cal, ctx.query)
-    }),
-    route('POST', '/calendar/v3/calendars/:calendarId/events', createEvent, { write: true }),
-    route('GET', '/calendar/v3/calendars/:calendarId/events/:eventId', (ctx) => {
-      const found = withEvent(ctx)
-      if (isReply(found)) return found
-      return ok(fmtEvent(found.cal, found.ev))
-    }),
-    route(
-      'PUT',
-      '/calendar/v3/calendars/:calendarId/events/:eventId',
-      (ctx) => patchEvent(ctx, true),
-      { write: true },
-    ),
-    route('PATCH', '/calendar/v3/calendars/:calendarId/events/:eventId', patchEvent, {
-      write: true,
-    }),
-    route(
-      'DELETE',
-      '/calendar/v3/calendars/:calendarId/events/:eventId',
-      (ctx) => {
-        const found = withEvent(ctx)
-        if (isReply(found)) return found
-        if (!writable(found.cal)) return googleError(403, NEED_WRITER, 'PERMISSION_DENIED')
-        found.bucket.delete(found.ev.id)
-        ctx.db.noteCalendarChange(found.cal.id, found.ev.id)
-        return noContent()
-      },
-      { write: true },
-    ),
-    route('GET', '/calendar/v3/calendars/:calendarId', (ctx) => {
-      const cal = calendarOr404(ctx.db, ctx.params.calendarId ?? '')
-      if (cal === null) return NOT_FOUND
-      return ok(calendarResource(cal))
-    }),
-    route('PATCH', '/calendar/v3/calendars/:calendarId', patchCalendar, { write: true }),
+    served('PUT', `${events}/:eventId`, (ctx) => patchEvent(ctx, true), true),
+    served('PATCH', `${events}/:eventId`, patchEvent, true),
+    served('DELETE', `${events}/:eventId`, deleteEvent, true),
+    served('GET', '/calendars/:calendarId', (ctx) => ok(calendarResource(calendarIn(ctx)))),
+    served('PATCH', '/calendars/:calendarId', patchCalendar, true),
   ]
 }

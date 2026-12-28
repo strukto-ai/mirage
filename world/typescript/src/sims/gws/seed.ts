@@ -16,16 +16,16 @@ import { ResetBodyError } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { createDriveItem } from './drive/item.ts'
 import { eventIdTaken, eventsOf, isEventId, makeEvent, readEventTimes } from './calendar/event.ts'
+import { ROLES } from './calendar/resource.ts'
 import { DEFAULT_CALENDAR_TZ } from './store/state.ts'
 import { isIanaZone } from './calendar/zone.ts'
 import type { GwsState } from './store/state.ts'
-import type { DocTab, FormDoc } from './store/types.ts'
+import type { CalendarEvent, DocTab, FormDoc } from './store/types.ts'
 import { newFormItem } from './forms/form.ts'
 import { addPerson, hasSource, writable } from './people/person.ts'
 import { asBool, asObjArr, asStr, isObj } from './wire/json.ts'
 import type { JsonObj } from './wire/json.ts'
 import { DOC_MIME, FORM_MIME } from './wire/mime.ts'
-import { isReply } from './wire/reply.ts'
 
 // A secondary calendar and a form carrying responses are both harness state
 // rather than anything the API can mint: you own every calendar you create,
@@ -50,25 +50,30 @@ function seedCalendars(st: GwsState, entries: JsonObj[]): void {
         `seed calendar ${entry.id ?? ''} timeZone is not a zone: ${timeZone}`,
       )
     }
+    const accessRole = asStr(entry.accessRole) ?? 'owner'
+    if (!ROLES.includes(accessRole)) {
+      throw new ResetBodyError(`seed calendar ${id} accessRole is no role: ${accessRole}`)
+    }
     st.calendars.set(id, {
       id,
       summary: asStr(entry.summary) ?? '',
       timeZone,
-      accessRole: asStr(entry.accessRole) ?? 'owner',
+      accessRole,
       ...(asBool(entry.hidden) === true ? { hidden: true } : {}),
     })
     const bucket = eventsOf(st, id)
     for (const raw of asObjArr(entry.events)) {
-      const times = readEventTimes(raw, timeZone)
-      if (isReply(times)) {
-        throw new Error(`seed event ${JSON.stringify(raw)} refused: ${JSON.stringify(times.body)}`)
-      }
       // A seeded event may name its id, as a caller of events.insert may.
       const pinned = asStr(raw.id)
       if (pinned !== undefined && (!isEventId(pinned) || eventIdTaken(st, pinned))) {
         throw new ResetBodyError(`seed event id is no free event id: ${pinned}`)
       }
-      const ev = makeEvent(st, raw, times, pinned)
+      let ev: CalendarEvent
+      try {
+        ev = makeEvent(st, raw, readEventTimes(raw, timeZone), pinned)
+      } catch (err) {
+        throw new ResetBodyError(`seed event ${JSON.stringify(raw)} refused: ${String(err)}`)
+      }
       bucket.set(ev.id, ev)
       st.noteCalendarChange(id, ev.id)
     }

@@ -68,8 +68,10 @@ export function parseDateTime(value: string): ParsedDateTime | null {
 }
 
 // Whether `name` is a zone the runtime's IANA table resolves. The
-// constructor is the check: it raises RangeError for anything else.
+// constructor is the check: it raises RangeError for anything else but an
+// offset such as +01:00, which is no name.
 export function isIanaZone(name: string): boolean {
+  if (/^[+-]/.test(name)) return false
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name })
     return true
@@ -79,17 +81,47 @@ export function isIanaZone(name: string): boolean {
   }
 }
 
-function zoneOffsetMs(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instant))
+// Kept, since making one costs ten times what using it does and a series asks
+// for every instance. A zone in any case is one, so there are only as many as
+// there are zones.
+const CLOCKS = new Map<string, Intl.DateTimeFormat>()
+
+function clockIn(timeZone: string): Intl.DateTimeFormat {
+  const key = timeZone.toLowerCase()
+  let clock = CLOCKS.get(key)
+  if (clock === undefined) {
+    clock = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+    CLOCKS.set(key, clock)
+  }
+  return clock
+}
+
+/** Midnight UTC of a day, whose parts may run over. `Date.UTC` takes a year below 100 for 19xx. */
+export function utcDay(year: number, month: number, day: number): number {
+  return new Date(0).setUTCFullYear(year, month, day)
+}
+
+/** Whether an instant has a year of four digits in every zone, as RFC 3339 needs. */
+export function isDated(instant: number): boolean {
+  return instant >= utcDay(0, 0, 2) && instant < utcDay(9999, 11, 31)
+}
+
+// The Gregorian calendar repeats itself after so many days.
+const YEARS_400 = 146_097 * 86_400_000
+
+export function zoneOffsetMs(at: number, timeZone: string): number {
+  // The formatter has no year 0, and no zone had changed its clocks by 500.
+  const instant = at < Date.UTC(101, 0, 1) ? at + YEARS_400 : at
+  const parts = clockIn(timeZone).formatToParts(new Date(instant))
   const get = (t: string): number => Number(parts.find((p) => p.type === t)?.value ?? '0')
   const asUtc = Date.UTC(
     get('year'),
@@ -103,12 +135,14 @@ function zoneOffsetMs(instant: number, timeZone: string): number {
 }
 
 // A wall-clock reading (as UTC millis) resolved in `timeZone`, as an
-// absolute instant. Two passes because the offset itself depends on the
-// instant: on a DST boundary the first guess lands in the wrong offset and
-// corrects on retry.
-function wallClockMs(wall: number, timeZone: string): number {
-  const once = wall - zoneOffsetMs(wall, timeZone)
-  return wall - zoneOffsetMs(once, timeZone)
+// absolute instant. Near a DST change two offsets are in play: a reading the
+// clocks show twice is the first of the two, and one they skip is read by the
+// offset before the change, as RFC 5545 has it.
+export function wallClockMs(wall: number, timeZone: string): number {
+  const before = wall - zoneOffsetMs(wall - 86_400_000, timeZone)
+  const after = wall - zoneOffsetMs(wall + 86_400_000, timeZone)
+  const reads = (instant: number): boolean => instant + zoneOffsetMs(instant, timeZone) === wall
+  return reads(before) || !reads(after) ? before : after
 }
 
 function zonedMidnight(date: string, timeZone: string): number {
@@ -176,7 +210,7 @@ export function eventEndMs(ev: CalendarEvent, tz: string): number {
 export function formatEventTime(slot: EventTime, calendarTz: string): EventTime {
   if (slot.dateTime === undefined) return { ...slot }
   const instant = dateTimeMs(slot)
-  // Unreachable for a stored slot (`slotRefusal` runs before anything is
+  // Unreachable for a stored slot (`checkSlot` runs before anything is
   // stored), but rendering a NaN would be worse than rendering the input.
   if (instant === null) return { ...slot }
   return {
@@ -188,7 +222,7 @@ export function formatEventTime(slot: EventTime, calendarTz: string): EventTime 
 
 // An instant as RFC3339 in `timeZone`: seconds precision with a ±hh:mm
 // offset, which is the only dateTime shape the live API emits.
-function renderIn(instant: number, timeZone: string): string {
+export function renderIn(instant: number, timeZone: string): string {
   // Whole minutes, and the SAME rounded number on both halves below. A
   // zone's historical offset can carry seconds -- Europe/Paris ran at
   // +00:09:21 until 1911, which Intl reports as 9.35 minutes -- and

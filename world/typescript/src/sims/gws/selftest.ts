@@ -132,7 +132,8 @@ function searchesAsGoogle(): void {
   const st = new GwsState(Date.parse(EPOCH))
   const file = createDriveItem(st, 'a.txt', 'text/plain', [])
   file.content = Buffer.from(text)
-  const event = { summary: text } as CalendarEvent
+  const event = { summary: text, details: {} } as CalendarEvent
+  const calendar = { id: 'team', summary: 'Team', timeZone: 'UTC', accessRole: 'owner' }
   const message = {
     id: 'm1',
     threadId: 'm1',
@@ -170,7 +171,7 @@ function searchesAsGoogle(): void {
   }
   for (const [q, want] of Object.entries(finds)) {
     const mail = gmailQuery(st, q)(message) ? 'm' : '.'
-    const cal = matchesQ(event, q) ? 'e' : '.'
+    const cal = matchesQ(calendar, event, q) ? 'e' : '.'
     const drive = matchQuery(st, file, parseDriveQuery(`fullText contains '${q}'`)) ? 'f' : '.'
     eq(`Google finds by ${q}`, want.length === 2 ? mail + drive : mail + cal + drive, want)
   }
@@ -717,15 +718,13 @@ async function compatibilityHttp(at: string): Promise<void> {
     dateTime: '2026-09-25T19:59:00+08:00',
     timeZone: 'Asia/Hong_Kong',
   })
-  // events.list renders in the zone its `timeZone` parameter asks for,
-  // which is also the zone it reports. Rendering in the calendar's while
-  // reporting the asked-for one hands a caller times it cannot group by
-  // the local date it was told to read them in.
+  // events.list renders in the zone its `timeZone` parameter asks for, and
+  // reports the calendar's own whatever was asked (live, 2026-12-28).
   const inUtc = await api(`${events}?timeZone=UTC&q=zoneless request`, 't1')
   eq(
-    'HTTP Calendar list reports the zone it was asked for',
+    'HTTP Calendar list reports the zone of the calendar',
     obj(inUtc.body).timeZone ?? null,
-    'UTC',
+    'Asia/Hong_Kong',
   )
   eq('HTTP Calendar list renders its items in that zone', startsOf(inUtc.body), [
     '2026-09-25T11:59:00+00:00',
@@ -734,10 +733,10 @@ async function compatibilityHttp(at: string): Promise<void> {
   eq('and falls back to the calendar zone when none was asked for', startsOf(perCal.body), [
     '2026-09-25T19:59:00+08:00',
   ])
-  // Rendering in a zone means handing it to Intl, which throws for one
-  // it cannot resolve; the request is refused rather than crashing the read.
-  const badZone = await api(`${events}?timeZone=Not/AZone`, 't1')
-  eq('HTTP Calendar list refuses a zone it cannot resolve', badZone.status, 400)
+  const badZone = await api(`${events}?timeZone=Not/AZone&q=zoneless request`, 't1')
+  eq('HTTP Calendar list does not read a zone it cannot resolve', startsOf(badZone.body), [
+    '2026-09-25T19:59:00+08:00',
+  ])
 }
 
 // spreadsheets.get narrows to `ranges` the way the live API does: a small
@@ -1945,9 +1944,9 @@ async function calendarSyncHttp(at: string): Promise<void> {
     [],
   )
   eq(
-    'sync: a token that is not one is a 400',
+    'sync: a token that is not one is a 410',
     (await api(`${events}?syncToken=nope`, 't1')).status,
-    400,
+    410,
   )
   const primary = `${base}/calendar/v3/calendars/integ@example.com`
   const patch = (url: string, body: Record<string, string>) =>
@@ -2026,6 +2025,2127 @@ async function calendarSyncHttp(at: string): Promise<void> {
   )
 }
 
+// Every answer here is one live Calendar gave to the same requests on 2026-12-22.
+async function calendarEditsHttp(at: string): Promise<void> {
+  const base = `${at}/_run/edits`
+  await reset(base, { tenants: ['t1'], epoch: EPOCH })
+  const events = `${base}/calendar/v3/calendars/primary/events`
+  const at9 = (day: string, from = '09:00', to = '10:00'): Obj => ({
+    start: { dateTime: `2026-05-${day}T${from}:00Z`, timeZone: 'UTC' },
+    end: { dateTime: `2026-05-${day}T${to}:00Z`, timeZone: 'UTC' },
+  })
+  const make = async (body: Obj): Promise<string> =>
+    String(obj((await post(events, 't1', body)).body).id)
+  const send = (method: string, id: string, body?: Obj): ReturnType<typeof api> =>
+    api(`${events}/${id}`, 't1', {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const listed = async (query: string): Promise<Obj[]> =>
+    arr(obj((await api(`${events}?timeZone=UTC&${query}`, 't1')).body).items).map(obj)
+  const refusal = async (query: string): Promise<JsonValue> => {
+    const { status, body } = await api(`${events}?${query}`, 't1')
+    return [status, obj(obj(body).error).message ?? null]
+  }
+  const five = { recurrence: ['RRULE:FREQ=DAILY;COUNT=5'], summary: 'S', description: 'base' }
+
+  // An edit of a series reaches a changed instance in what it really changes.
+  const s1 = await make({ ...at9('03'), ...five })
+  const of = (day: string): string => `${s1}_202605${day}T090000Z`
+  await send('PATCH', of('04'), { summary: 'mine' })
+  await send('PATCH', of('05'), { description: 'mine' })
+  await send('PATCH', of('06'), at9('06', '15:00', '16:00'))
+  const shown = async (): Promise<JsonValue> =>
+    (await listed('singleEvents=true&orderBy=startTime')).map((ev) => [
+      ev.summary ?? null,
+      ev.description ?? null,
+      ev.location ?? null,
+      String(obj(ev.start).dateTime).slice(8, 16),
+      String(obj(ev.end).dateTime).slice(11, 16),
+    ])
+  const rows = (notes: [string, string][], end = '10:00', late = '16:00'): JsonValue =>
+    notes.map(([summary, description], i) =>
+      i === 3
+        ? [summary, description, 'Room 1', '06T15:00', late]
+        : [summary, description, 'Room 1', `0${String(i + 3)}T09:00`, end],
+    )
+  await send('PATCH', s1, { location: 'Room 1', summary: 'S' })
+  const own: [string, string][] = [
+    ['S', 'base'],
+    ['mine', 'base'],
+    ['S', 'mine'],
+    ['S', 'base'],
+    ['S', 'base'],
+  ]
+  assert.deepEqual(await shown(), rows(own))
+  await send('PATCH', s1, { description: 'new' })
+  const told = own.map(([summary]): [string, string] => [summary, 'new'])
+  assert.deepEqual(await shown(), rows(told))
+  await send('PATCH', s1, { end: { dateTime: '2026-05-03T09:30:00Z', timeZone: 'UTC' } })
+  assert.deepEqual(await shown(), rows(told, '09:30', '15:30'))
+  await send('PATCH', s1, { summary: 'all' })
+  const same = told.map(([, description]): [string, string] => ['all', description])
+  assert.deepEqual(await shown(), rows(same, '09:30', '15:30'))
+
+  // A list of whole series has one where an instance was due, and a changed
+  // instance where it was due and where it is. A cancelled one is a stub.
+  await send('DELETE', of('07'))
+  await send('PATCH', of('06'), at9('20'))
+  const day = (from: string, to: string): string =>
+    `timeMin=2026-05-${from}:00Z&timeMax=2026-05-${to}:00Z`
+  const ids = (found: Obj[]): JsonValue[] => found.map((ev) => ev.id ?? null)
+  assert.deepEqual(ids(await listed(day('04T00:00', '05T00:00'))), [s1, of('04')])
+  assert.deepEqual(ids(await listed(day('04T12:00', '05T00:00'))), [])
+  assert.deepEqual(ids(await listed(day('06T00:00', '07T00:00'))), [s1, of('06')])
+  assert.deepEqual(ids(await listed(day('20T00:00', '21T00:00'))), [of('06')])
+  const [, stub] = await listed(day('07T00:00', '08T00:00'))
+  assert.deepEqual(stub, {
+    kind: 'calendar#event',
+    etag: stub?.etag ?? null,
+    id: of('07'),
+    status: 'cancelled',
+    recurringEventId: s1,
+    originalStartTime: { dateTime: '2026-05-07T09:00:00+00:00', timeZone: 'UTC' },
+  })
+  assert.match(String(stub?.etag), /^"\d+"$/)
+  const [, whole] = await listed(`showDeleted=true&${day('07T00:00', '08T00:00')}`)
+  assert.equal(whole?.summary, 'all')
+
+  // A deleted event is still there to be read, but not to be deleted again.
+  const once = await make({ ...at9('10'), summary: 'once' })
+  for (const id of [once, of('03'), s1]) {
+    assert.equal((await send('DELETE', id)).status, 204)
+    const again = await send('DELETE', id)
+    assert.deepEqual(
+      [again.status, obj(obj(again.body).error).message],
+      [410, 'Resource has been deleted'],
+    )
+    const read = await api(`${events}/${id}`, 't1')
+    assert.deepEqual([read.status, obj(read.body).status], [200, 'cancelled'])
+  }
+  assert.deepEqual([await listed(''), await listed('singleEvents=true')], [[], []])
+  // With the changed instances, which stay as cancelled events of their own.
+  const all = [s1, ...['04', '05', '06', '07'].map(of), once, of('03')]
+  assert.deepEqual(ids(await listed('showDeleted=true')), all)
+  await send('PATCH', once, { summary: 'renamed' })
+  assert.deepEqual(await listed(''), [])
+
+  // An all-day series hands on its guests and its color too, and stays all-day.
+  const allDay = (day: string, to: string): Obj => ({
+    start: { date: `2026-06-${day}` },
+    end: { date: `2026-06-${to}` },
+  })
+  const days = await make({ ...allDay('01', '02'), recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
+  const second = `${days}_20260602`
+  await send('PATCH', second, { summary: 'mine' })
+  const guests = [{ email: 'guest@example.com' }]
+  await send('PATCH', days, { attendees: guests, colorId: '5', end: { date: '2026-06-03' } })
+  const { summary, attendees, colorId, end } = obj((await send('GET', second)).body)
+  assert.deepEqual(
+    [summary, attendees, colorId, end],
+    ['mine', [{ ...guests[0], responseStatus: 'needsAction' }], '5', { date: '2026-06-04' }],
+  )
+
+  // A series is not due on a day it leaves out, its first one too.
+  await make({ ...at9('28'), recurrence: ['RRULE:FREQ=DAILY;COUNT=3', 'EXDATE:20260528T090000Z'] })
+  const on = (day: string): string =>
+    `timeMin=2026-05-${day}T00:00:00Z&timeMax=2026-05-${day}T23:00:00Z`
+  assert.equal((await listed(on('28'))).length, 0)
+  assert.equal((await listed(on('29'))).length, 1)
+
+  assert.equal(arr(await refusal('syncToken=0&maxResults=abc'))[0], 400)
+  for (const [query, message] of [
+    ['orderBy=startTime', 'The requested ordering is not available for the particular query.'],
+    ['orderBy=bogus', "Invalid string value: 'bogus'. Allowed values: [startTime, updated]"],
+    ['timeMin=2026-05-01', 'Bad Request'],
+    ['timeMax=2026-05-01T00:00:00', 'Bad Request'],
+    ['maxResults=0', "Invalid value '0'. Values must be within the range: [1, ∞)"],
+    ['syncToken=0&maxResults=0', "Invalid value '0'. Values must be within the range: [1, ∞)"],
+  ] as const) {
+    assert.deepEqual(await refusal(query), [400, message])
+  }
+}
+
+// What Google's reference gives each parameter and field of Calendar's methods,
+// and what live Calendar answered on 2026-12-22 where the note says so.
+async function calendarAsksHttp(at: string): Promise<void> {
+  const base = `${at}/_run/asks`
+  const v3 = `${base}/calendar/v3`
+  const events = `${v3}/calendars/primary/events`
+  const shared = (id: string, accessRole: string): Obj => ({
+    id: `${id}@group.calendar.google.com`,
+    summary: id,
+    timeZone: 'UTC',
+    accessRole,
+    events: ['default', 'private', 'public', 'confidential'].map((visibility, i) => ({
+      id: `${id.replaceAll(/[^a-v]/g, '')}${visibility.replaceAll(/[^a-v]/g, '')}`,
+      summary: `Budget ${visibility}`,
+      visibility,
+      extendedProperties: { private: { team: visibility } },
+      recurrence: ['RRULE:FREQ=DAILY;COUNT=2'],
+      start: { dateTime: `2026-03-0${String(i + 1)}T09:00:00Z`, timeZone: 'UTC' },
+      end: { dateTime: `2026-03-0${String(i + 1)}T10:00:00Z`, timeZone: 'UTC' },
+    })),
+  })
+  const calendars = [
+    shared('busy', 'freeBusyReader'),
+    shared('read', 'reader'),
+    shared('half', 'writerWithoutPrivateAccess'),
+    { ...shared('hid', 'owner'), hidden: true },
+  ]
+  await reset(base, { tenants: ['t1'], epoch: EPOCH, extras: { calendars } })
+  const get = async (url: string): Promise<Obj> => obj((await api(url, 't1')).body)
+  const send = async (method: string, url: string, body?: Obj): Promise<Obj> => {
+    const init = body === undefined ? { method } : { method, body: JSON.stringify(body) }
+    return obj((await api(url, 't1', init)).body)
+  }
+  const make = (body: Obj, query = ''): Promise<Obj> => send('POST', `${events}?${query}`, body)
+  const summaries = async (query: string): Promise<string[]> =>
+    field((await get(`${events}?${query}`)).items, 'summary')
+  const show = (...held: (JsonValue | undefined)[]): JsonValue[] => held.map((one) => one ?? null)
+  const refusal = (body: Obj): JsonValue => {
+    const { code, errors } = obj(body.error)
+    return [code ?? null, obj(arr(errors)[0]).reason ?? null]
+  }
+  const timed = (day: string, hour = '09'): Obj => ({
+    start: { dateTime: `2026-05-${day}T${hour}:00:00Z`, timeZone: 'UTC' },
+    end: { dateTime: `2026-05-${day}T${hour}:30:00Z`, timeZone: 'UTC' },
+  })
+
+  // The fields every event answers with. Live, an etag is twice the update's
+  // time in microseconds, the organizer is the calendar and the link names both.
+  const plain = await make({ ...timed('01'), id: 'plain', summary: 'Plain' })
+  const whose = (ev: Obj): JsonValue => [ev.creator ?? null, ev.organizer ?? null]
+  eq('asks: an event has the fields Google gives it', show(plain.etag, plain.eventType), [
+    `"${String(Date.parse(String(plain.updated)) * 2000)}"`,
+    'default',
+  ])
+  eq('asks: its reminders and its sequence', show(plain.reminders, plain.sequence), [
+    { useDefault: true },
+    0,
+  ])
+  const me = { email: 'integ@example.com', self: true }
+  eq('asks: its creator and its organizer', whose(plain), [me, me])
+  const eid = String(plain.htmlLink).split('eid=')[1] ?? ''
+  eq(
+    'asks: its link names it and its calendar',
+    Buffer.from(eid, 'base64url').toString(),
+    'plain integ@example.com',
+  )
+  const half = `${v3}/calendars/half@group.calendar.google.com/events`
+  const halves = arr((await get(half)).items).map(obj)
+  eq('asks: a secondary calendar organizes its events', whose(halves[0] ?? {}), [
+    { email: 'integ@example.com' },
+    { email: 'half@group.calendar.google.com', displayName: 'half', self: true },
+  ])
+
+  // Who may see what a shared calendar holds.
+  const seen = (rows: Obj[]): JsonValue[] =>
+    rows.map((ev) => [ev.summary ?? null, ev.recurringEventId === undefined])
+  eq('asks: a private event keeps its details from some writers', seen(halves), [
+    ['Budget default', true],
+    [null, true],
+    ['Budget public', true],
+    [null, true],
+  ])
+  const read = `${v3}/calendars/read@group.calendar.google.com/events`
+  eq('asks: and from a reader', seen(arr((await get(read)).items).map(obj)), seen(halves))
+  eq('asks: whose search does not find it either', (await summariesAt(read, 'q=budget')).length, 2)
+  const [first] = arr((await get(read)).items).map(obj)
+  const reader = { email: 'read@group.calendar.google.com', self: true }
+  eq('asks: nobody else made what a reader sees', obj(first).creator ?? null, reader)
+  const link = String(halves[0]?.htmlLink).split('eid=')[1] ?? ''
+  eq(
+    "asks: a secondary calendar's link shortens its address",
+    Buffer.from(link, 'base64url').toString(),
+    `${String(halves[0]?.id)} half@g`,
+  )
+  const busy = `${v3}/calendars/busy@group.calendar.google.com/events`
+  const [shut] = arr((await get(busy)).items).map(obj)
+  const veiled = arr((await get(read)).items).map(obj)[1]
+  eq(
+    'asks: who may only see when a calendar is busy sees no rule, a reader does',
+    show((await get(`${busy}/${String(shut?.recurringEventId)}`)).recurrence, veiled?.recurrence),
+    [null, ['RRULE:FREQ=DAILY;COUNT=2']],
+  )
+  eq(
+    'asks: a free/busy reader sees single events, only the public ones whole',
+    seen(arr((await get(busy)).items).map(obj)),
+    [
+      [null, false],
+      [null, false],
+      [null, false],
+      [null, false],
+      ['Budget public', false],
+      ['Budget public', false],
+      [null, false],
+      [null, false],
+    ],
+  )
+  eq('asks: and searches those', (await summariesAt(busy, 'q=budget')).length, 2)
+  eq(
+    'asks: nor finds a hidden event by its properties',
+    [
+      await summariesAt(read, 'privateExtendedProperty=team=private'),
+      await summariesAt(read, 'privateExtendedProperty=team=default'),
+    ],
+    [[], ['Budget default']],
+  )
+  eq(
+    'asks: a writer without private access may write',
+    (await send('POST', half, timed('01'))).status ?? null,
+    'confirmed',
+  )
+  eq(
+    'asks: but not to a private event',
+    [
+      refusal(await send('PATCH', `${half}/${String(halves[1]?.id)}`, { summary: 'x' })),
+      refusal(await send('DELETE', `${half}/${String(halves[1]?.id)}`)),
+    ],
+    Array(2).fill([403, 'requiredAccessLevel']),
+  )
+
+  async function summariesAt(url: string, query: string): Promise<string[]> {
+    return field((await get(`${url}?${query}`)).items, 'summary')
+  }
+
+  // Each filter of a listing.
+  const { id: mineId } = await make({
+    ...timed('02'),
+    summary: 'Mine',
+    iCalUID: 'abc@example.org',
+    eventType: 'focusTime',
+    focusTimeProperties: { chatStatus: 'doNotDisturb' },
+    extendedProperties: { private: { team: 'a', n: '1' }, shared: { room: 'x=y' } },
+  })
+  await make({
+    ...timed('03'),
+    id: 'other0',
+    summary: 'Other',
+    extendedProperties: { private: { team: 'a', n: '2' } },
+  })
+  for (const [query, want] of [
+    ['iCalUID=abc@example.org', ['Mine']],
+    ['iCalUID=plain@google.com', ['Plain']],
+    ['iCalUID=nobody@google.com', []],
+    ['eventTypes=focusTime', ['Mine']],
+    ['eventTypes=default', ['Plain', 'Other']],
+    ['eventTypes=default&eventTypes=focusTime', ['Plain', 'Mine', 'Other']],
+    ['privateExtendedProperty=team%3Da', ['Mine', 'Other']],
+    ['privateExtendedProperty=team%3Da&privateExtendedProperty=n%3D2', ['Other']],
+    ['sharedExtendedProperty=room%3Dx%3Dy', ['Mine']],
+    ['sharedExtendedProperty=team%3Da', []],
+    ['q=INTEG@example.com', ['Plain', 'Mine', 'Other']],
+    ['timeMax=2026-05-02T09:00:00Z', ['Plain']],
+    ['timeMax=2026-05-02T09:00:00.500Z', ['Plain']],
+    ['timeMin=2026-05-03T00:00:00Z&timeMax=2026-05-01T00:00:00Z', []],
+  ] as const) {
+    eq(`asks: a listing with ${query}`, await summaries(query), [...want])
+  }
+  const mine = await get(`${events}/${String(mineId)}`)
+  eq('asks: a focus time keeps its properties', mine.focusTimeProperties ?? null, {
+    chatStatus: 'doNotDisturb',
+  })
+
+  // What changed since a time, and what was deleted since it.
+  const mark = String((await make({ ...timed('04'), id: 'gone0', summary: 'Gone' })).updated)
+  await send('DELETE', `${events}/gone0`)
+  const since = arr((await get(`${events}?updatedMin=${mark}`)).items).map(obj)
+  eq('asks: updatedMin names a deleted event, without its details', since, [
+    { kind: 'calendar#event', etag: since[0]?.etag ?? null, id: 'gone0', status: 'cancelled' },
+  ])
+  eq(
+    'asks: and with them for showDeleted',
+    await summaries(`updatedMin=${mark}&showDeleted=true`),
+    ['Gone'],
+  )
+  const full = await get(events)
+  eq(
+    'asks: a listing has its etag, update and reminders',
+    [typeof full.etag, ...show(full.updated, full.defaultReminders)],
+    show('string', (await get(`${events}/gone0`)).updated, []),
+  )
+  const start = String(full.nextSyncToken)
+  await send('PATCH', `${events}/plain`, { summary: null, location: 'Hall' })
+  await make({ ...timed('05'), id: 'late0', summary: 'Late' })
+  await send('DELETE', `${events}/late0`)
+  eq(
+    'asks: a sync names a deleted event',
+    arr((await get(`${events}?syncToken=${start}`)).items).map((ev) => {
+      const { id, status, summary } = obj(ev)
+      return show(id, status, summary)
+    }),
+    [
+      ['plain', 'confirmed', null],
+      ['late0', 'cancelled', null],
+    ],
+  )
+  eq(
+    'asks: with its details for showDeleted',
+    await summaries(`syncToken=${start}&showDeleted=true`),
+    ['', 'Late'],
+  )
+
+  eq(
+    'asks: a sync keeps to the event types asked for',
+    [
+      await summaries(`syncToken=${start}&showDeleted=true&eventTypes=default`),
+      await summaries(`syncToken=${start}&showDeleted=true&eventTypes=focusTime`),
+      refusal(await get(`${events}?syncToken=${start}&eventTypes=party`)),
+    ],
+    [['', 'Late'], ['Late'], [400, 'invalidParameter']],
+  )
+
+  // A patch deletes what it sets to null, and merges into start and end.
+  await send('PATCH', `${events}/plain`, {
+    description: 'd',
+    attendees: [{ email: 'g@example.com' }],
+  })
+  const emptied = await send('PATCH', `${events}/plain`, {
+    description: null,
+    location: null,
+    attendees: null,
+  })
+  eq(
+    'asks: a patch deletes what is null',
+    ['summary', 'description', 'location', 'attendees'].filter((name) => name in emptied),
+    [],
+  )
+  await make({
+    ...timed('26'),
+    id: 'repeat0',
+    summary: 'Daily',
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=2'],
+  })
+  const later = await send('PATCH', `${events}/repeat0`, {
+    end: { dateTime: '2026-05-26T10:00:00Z' },
+  })
+  await make({
+    id: 'offset0',
+    start: { dateTime: '2026-05-27T09:00:00+02:00' },
+    end: { dateTime: '2026-05-27T10:00:00+02:00' },
+  })
+  const bare = await send('PATCH', `${events}/offset0`, {
+    end: { dateTime: '2026-05-27T16:00:00' },
+  })
+  eq('asks: or the one its calendar gives it', bare.end ?? null, {
+    dateTime: '2026-05-27T16:00:00+08:00',
+    timeZone: 'Asia/Hong_Kong',
+  })
+  eq(
+    'asks: an event keeps its type and its shared id',
+    show(
+      ...(await Promise.all(
+        [{ eventType: 'default' }, { eventType: 'focusTime' }].map(async (body) =>
+          refusal(await send('PATCH', `${events}/${String(mineId)}`, body)),
+        ),
+      )),
+      (await send('PATCH', `${events}/${String(mineId)}`, { iCalUID: 'other@example.org' }))
+        .iCalUID,
+    ),
+    [[400, 'eventTypeRestriction'], [null, null], 'abc@example.org'],
+  )
+  eq('asks: a patch of an end keeps its zone', obj(later.end).timeZone ?? null, 'UTC')
+  eq(
+    'asks: a patch cannot add a date to a time',
+    refusal(await send('PATCH', `${events}/${String(mineId)}`, { start: { date: '2026-05-02' } })),
+    [400, 'invalid'],
+  )
+  const wholeDay = {
+    start: { date: '2026-05-02', dateTime: null, timeZone: null },
+    end: { date: '2026-05-03', dateTime: null, timeZone: null },
+  }
+  eq(
+    'asks: but can put one in its place',
+    (await send('PATCH', `${events}/${String(mineId)}`, wholeDay)).start ?? null,
+    { date: '2026-05-02' },
+  )
+
+  // Guests.
+  const guests = ['a@example.com', 'integ@example.com', 'c@example.com'].map((email) => ({ email }))
+  const party = await make({ ...timed('07'), id: 'guests0', attendees: guests })
+  const asked = { responseStatus: 'needsAction' }
+  eq('asks: a guest has not answered, and one is the organizer', party.attendees ?? null, [
+    { email: 'a@example.com', ...asked },
+    { email: 'integ@example.com', organizer: true, self: true, ...asked },
+    { email: 'c@example.com', ...asked },
+  ])
+  const kept = (ev: Obj): JsonValue => [arr(ev.attendees).length, ev.attendeesOmitted ?? null]
+  eq('asks: maxAttendees keeps them all', kept(await get(`${events}/guests0?maxAttendees=3`)), [
+    3,
+    null,
+  ])
+  eq('asks: or only the reader', kept(await get(`${events}/guests0?maxAttendees=2`)), [1, true])
+  const [few] = arr((await get(`${events}?maxAttendees=2&iCalUID=guests0@google.com`)).items).map(
+    obj,
+  )
+  eq('asks: in a listing too', kept(few ?? {}), [1, true])
+
+  const answer = { email: 'Integ@example.com', responseStatus: 'accepted' }
+  const answered = { attendees: [answer], attendeesOmitted: true }
+  await send('PATCH', `${events}/guests0`, answered)
+  eq(
+    'asks: a reader who saw some guests answers for one',
+    arr((await get(`${events}/guests0`)).attendees)
+      .map(obj)
+      .map((one) => show(one.email, one.self, one.responseStatus)),
+    [
+      ['a@example.com', null, 'needsAction'],
+      ['integ@example.com', true, 'accepted'],
+      ['c@example.com', null, 'needsAction'],
+    ],
+  )
+  const rings = { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 5 }] } }
+  const rung = await send('PATCH', `${events}/guests0`, rings)
+  const { updated } = await send('PATCH', `${events}/guests0`, {
+    reminders: { useDefault: true, overrides: null },
+  })
+  eq('asks: new reminders are no update', updated ?? null, rung.updated ?? null)
+
+  const whole = await get(`${events}/guests0`)
+  const returned = await send('PUT', `${events}/guests0`, { ...whole, ...rings })
+  check('asks: but an event sent back whole is one (live)', returned.updated !== rung.updated)
+  const both = await send('PATCH', `${events}/guests0`, {
+    summary: 'Both',
+    reminders: { useDefault: true, overrides: null },
+  })
+  check('asks: and a new title beside them is one', both.updated !== returned.updated)
+  await make({ ...timed('07', '11'), id: 'ring0', recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] })
+  const one = `${events}/ring0_20260508T110000Z`
+  const own = await send('PATCH', one, { summary: 'Own' })
+  await send('PATCH', `${events}/ring0`, rings)
+  const now = await get(one)
+  eq(
+    'asks: nor in the changed instances of a series, which take them',
+    show(now.updated, now.reminders),
+    show(own.updated, rings.reminders),
+  )
+  await send('DELETE', `${events}/ring0`)
+
+  // A series read, changed and sent back whole says nothing new of its guests or
+  // reminders, so its changed instances keep their own.
+  const c = 'c@example.com'
+  const team = { attendees: [{ email: 'a@example.com' }] }
+  const weekly = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+  await make({ ...timed('07', '12'), ...team, ...weekly, id: 'back0' })
+  const exception = `${events}/back0_20260508T120000Z`
+  await send('PATCH', exception, { attendees: [...team.attendees, { email: c }], ...rings })
+  const series = await get(`${events}/back0`)
+  await send('PUT', `${events}/back0`, { ...series, colorId: '5' })
+  const stays = await get(exception)
+  eq(
+    'asks: a series sent back whole leaves what its instances changed',
+    [field(stays.attendees, 'email'), ...show(stays.reminders, stays.colorId)],
+    [['a@example.com', c], rings.reminders, '5'],
+  )
+  const visibilities = async (): Promise<JsonValue[]> =>
+    Promise.all(
+      [`${events}/back0`, `${events}/back0_20260507T120000Z`, exception].map(
+        async (url) => (await get(url)).visibility ?? null,
+      ),
+    )
+  await send('PATCH', `${events}/back0`, { visibility: 'public' })
+  await send('PATCH', exception, { visibility: 'private' })
+  eq('asks: a stricter instance makes its series so', await visibilities(), [
+    'private',
+    'private',
+    'private',
+  ])
+  await send('PATCH', exception, { visibility: 'public' })
+  eq('asks: a looser one stays as it was', await visibilities(), ['private', 'private', 'private'])
+  const secret = await send('PATCH', exception, { visibility: 'confidential' })
+  eq('asks: confidential hides as much as private', secret.visibility ?? null, 'confidential')
+  await send('DELETE', `${events}/back0`)
+
+  // Conferences and attachments are written only by a caller that says so.
+  const meet = { conferenceData: { createRequest: { requestId: 'r1' } } }
+  const file = { attachments: [{ fileUrl: 'https://example.com/a.pdf', title: 'a' }] }
+  const quiet = await make({ ...timed('08'), id: 'quiet0', ...meet, ...file })
+  eq(
+    'asks: else they are left out',
+    [quiet.conferenceData, quiet.attachments].map((v) => v ?? null),
+    [null, null],
+  )
+  const loud = await send(
+    'PATCH',
+    `${events}/quiet0?conferenceDataVersion=1&supportsAttachments=true`,
+    { ...meet, ...file },
+  )
+  const { createRequest, conferenceId, entryPoints, conferenceSolution } = obj(loud.conferenceData)
+  eq(
+    'asks: a conference is made on request',
+    show(obj(createRequest).status, obj(obj(conferenceSolution).key).type),
+    [{ statusCode: 'success' }, 'hangoutsMeet'],
+  )
+  check(
+    'asks: with a meeting code',
+    /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(String(conferenceId)),
+    String(conferenceId),
+  )
+  eq(
+    'asks: and a link to it',
+    show(obj(arr(entryPoints)[0]).uri, loud.hangoutLink),
+    Array(2).fill(`https://meet.google.com/${String(conferenceId)}`),
+  )
+  const filed = file.attachments.map((one) => ({ iconLink: '', ...one }))
+  eq('asks: beside the attachment', loud.attachments ?? null, filed)
+  const again = await send('PATCH', `${events}/quiet0?conferenceDataVersion=1`, meet)
+  eq('asks: the same request makes no other', again.hangoutLink ?? null, loud.hangoutLink ?? null)
+  const other = { conferenceData: { createRequest: { requestId: 'r2' } } }
+  const next = await send('PATCH', `${events}/quiet0?conferenceDataVersion=1`, other)
+  check('asks: another does', next.hangoutLink !== loud.hangoutLink)
+  const after = await send('PUT', `${events}/quiet0`, { ...timed('08'), summary: 'Put' })
+  eq(
+    'asks: a replacement that says nothing of them keeps them',
+    show(after.hangoutLink, after.attachments),
+    show(next.hangoutLink, filed),
+  )
+
+  // One event read in another zone.
+  eq(
+    'asks: an event reads in the zone asked for',
+    obj((await get(`${events}/guests0?timeZone=Asia/Tokyo`)).start).dateTime ?? null,
+    '2026-05-07T18:00:00+09:00',
+  )
+  // An instance its series lost stays, cancelled: a changed one as it was, any
+  // other under a name of Google's own (live).
+  const lost = await make({
+    ...timed('11'),
+    id: 'lost0',
+    summary: 'Lost',
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=4'],
+  })
+  const [second, last] = ['lost0_20260512T090000Z', 'lost0_20260514T090000Z']
+  await send('PATCH', `${events}/${second}`, { summary: 'Own' })
+  await send('PATCH', `${events}/lost0`, { recurrence: ['RRULE:FREQ=DAILY;COUNT=1'] })
+  const named = async (id: string): Promise<JsonValue> => {
+    const ev = await get(`${events}/${id}`)
+    return [
+      ev.status ?? null,
+      ev.summary ?? null,
+      obj(ev.start).dateTime ?? null,
+      ev.originalStartTime ?? null,
+    ]
+  }
+  eq('asks: a changed instance its series lost', await named(second), [
+    'cancelled',
+    'Own',
+    '2026-05-12T17:00:00+08:00',
+    null,
+  ])
+  eq('asks: and one never changed', await named(last), [
+    'cancelled',
+    'CANCELLED',
+    '2026-05-14T17:00:00+08:00',
+    null,
+  ])
+  const near = 'timeMin=2026-05-11T00:00:00Z&timeMax=2026-05-15T00:00:00Z'
+  const lists = async (query: string): Promise<string[]> =>
+    (await summaries(`${near}&${query}`)).sort()
+  eq(
+    'asks: a listing of single events has both when asked for deleted ones',
+    await lists('singleEvents=true&showDeleted=true'),
+    ['CANCELLED', 'CANCELLED', 'Lost', 'Own'],
+  )
+  eq('asks: one of whole series only the changed one', await lists('showDeleted=true'), [
+    'Lost',
+    'Own',
+  ])
+  eq(
+    'asks: and no other listing any',
+    [await lists(''), await lists('singleEvents=true')],
+    [['Lost'], ['Lost']],
+  )
+  await send('PATCH', `${events}/lost0`, { recurrence: lost.recurrence ?? null })
+  eq(
+    'asks: a rule that grows back has its instances again',
+    await lists('singleEvents=true&showDeleted=true'),
+    Array(4).fill('Lost'),
+  )
+  await send('PATCH', `${events}/lost0`, { recurrence: ['RRULE:FREQ=DAILY;COUNT=1'] })
+  await send('PATCH', `${events}/${last}`, { status: 'confirmed', summary: 'Taken' })
+  await send('PATCH', `${events}/lost0`, { recurrence: lost.recurrence ?? null })
+  eq('asks: but one confirmed meanwhile', await lists('singleEvents=true'), [
+    'Lost',
+    'Lost',
+    'Lost',
+    'Taken',
+  ])
+  await send('DELETE', `${events}/${last}`)
+  await send('DELETE', `${events}/lost0`)
+  await make({
+    ...timed('11'),
+    id: 'odd00',
+    summary: 'Odd',
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=4', 'EXRULE:FREQ=DAILY;INTERVAL=2'],
+  })
+  eq(
+    'asks: an EXRULE takes its days out',
+    field((await get(`${events}?${near}&singleEvents=true`)).items, 'id'),
+    ['odd00_20260512T090000Z', 'odd00_20260514T090000Z'],
+  )
+
+  const rules = ['RRULE:FREQ=WEEKLY;COUNT=200', 'EXRULE:FREQ=DAILY']
+  await make({ ...timed('11'), id: 'none0', summary: 'None', recurrence: rules })
+  eq('asks: however long it runs', await summaries('q=none&singleEvents=true'), [])
+  const place = { type: 'officeLocation', officeLocation: { buildingId: 'annex' } }
+  await make({
+    ...timed('12'),
+    summary: 'Desk',
+    eventType: 'workingLocation',
+    workingLocationProperties: place,
+  })
+  eq('asks: a search finds where someone works', await summaries('q=annex'), ['Desk'])
+
+  // Free and busy.
+  const free = (body: Obj): Promise<Obj> =>
+    send('POST', `${v3}/freeBusy`, {
+      items: [{ id: 'primary' }, { id: 'nobody@example.com' }],
+      ...body,
+    })
+  const window = { timeMin: '2026-05-07T00:00:00Z', timeMax: '2026-05-08T00:00:00Z' }
+  const utc = await free(window)
+  eq('asks: free/busy answers in UTC', obj(utc.calendars).primary ?? null, {
+    busy: [{ start: '2026-05-07T09:00:00Z', end: '2026-05-07T09:30:00Z' }],
+  })
+  eq(
+    'asks: and says which calendar it cannot find',
+    obj(utc.calendars)['nobody@example.com'] ?? null,
+    { errors: [{ domain: 'global', reason: 'notFound' }], busy: [] },
+  )
+  const tokyo = await free({ ...window, timeZone: 'Asia/Tokyo' })
+  eq('asks: or in the zone asked for', obj(tokyo.calendars).primary ?? null, {
+    busy: [{ start: '2026-05-07T18:00:00+09:00', end: '2026-05-07T18:30:00+09:00' }],
+  })
+  for (const [body, reason] of [
+    [{ timeMin: window.timeMin }, 'required'],
+    [{ timeMax: window.timeMax }, 'required'],
+    [{ ...window, timeMin: '2026-05-07' }, 'badRequest'],
+    [{ ...window, timeMin: window.timeMax }, 'timeRangeEmpty'],
+  ] as [Obj, string][]) {
+    eq(`asks: free/busy refuses ${JSON.stringify(body)}`, refusal(await free(body)), [400, reason])
+  }
+
+  // The account's calendars and settings.
+  const list = `${v3}/users/me/calendarList`
+  const ids = async (query: string): Promise<string[]> =>
+    field((await get(`${list}?${query}`)).items, 'summary')
+  eq(
+    'asks: a role lists the calendars of it and above',
+    [await ids('minAccessRole=writerWithoutPrivateAccess'), await ids('minAccessRole=writer')],
+    [['Integ User', 'half'], ['Integ User']],
+  )
+  const hidden = arr((await get(`${list}?showHidden=true`)).items).map(obj)
+  eq(
+    'asks: a hidden calendar says so',
+    hidden.map((cal) => cal.hidden ?? null),
+    [null, null, null, null, true],
+  )
+  for (const [url, count] of [
+    [list, 4],
+    [`${v3}/users/me/settings`, 12],
+  ] as const) {
+    const pages: number[] = []
+    let from = ''
+    let page: Obj = {}
+    do {
+      page = await get(`${url}?maxResults=3${from}`)
+      pages.push(arr(page.items).length)
+      from = `&pageToken=${String(page.nextPageToken)}`
+    } while (page.nextPageToken !== undefined)
+    eq(
+      `asks: a page of ${url.split('/').at(-1) ?? ''} is as long as asked`,
+      [pages.reduce((a, b) => a + b), Math.max(...pages)],
+      [count, 3],
+    )
+    const again = await get(`${url}?syncToken=${String(page.nextSyncToken)}`)
+    eq(
+      'asks: and a sync from its end names nothing',
+      show(again.items, again.nextSyncToken),
+      show([], page.nextSyncToken),
+    )
+    eq('asks: a token this list never gave is dead', refusal(await get(`${url}?syncToken=1`)), [
+      410,
+      'fullSyncRequired',
+    ])
+  }
+
+  // A listing of whole series has the changed instance that was due as it opens.
+  await make({ ...timed('20'), id: 'slots0', recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] })
+  await send('PATCH', `${events}/slots0_20260521T090000Z`, timed('28'))
+  eq(
+    'asks: a window that opens in the slot an instance left has it',
+    field(
+      (await get(`${events}?timeMin=2026-05-21T09:10:00Z&timeMax=2026-05-21T10:00:00Z`)).items,
+      'id',
+    ),
+    ['slots0', 'slots0_20260521T090000Z'],
+  )
+  eq(
+    'asks: an event that never repeats has no instance',
+    refusal(await get(`${events}/late0_20260505T090000Z`)),
+    [404, 'notFound'],
+  )
+  const most = [40320, 3, 2, 1, 0].map((minutes) => ({ method: 'popup', minutes }))
+  const reminded = await make({ ...timed('21'), reminders: { useDefault: false, overrides: most } })
+  eq('asks: five reminders are kept, one four weeks ahead', obj(reminded.reminders).overrides, most)
+  const coloured = { ...timed('22'), id: 'put00', colorId: '5' }
+  await make(coloured)
+  const plainly = await send('PUT', `${events}/put00`, timed('22'))
+  eq('asks: a replacement drops what it leaves out', plainly.colorId ?? null, null)
+
+  // What is refused, and why.
+  const query = async (url: string): Promise<JsonValue> => refusal(await get(url))
+  for (const with_ of [
+    'q=x',
+    'orderBy=updated',
+    'timeMin=2026-05-01T00:00:00Z',
+    'timeMax=2026-05-01T00:00:00Z',
+    'updatedMin=2026-05-01T00:00:00Z',
+    'iCalUID=x',
+    'privateExtendedProperty=a%3Db',
+    'sharedExtendedProperty=a%3Db',
+    'showDeleted=false',
+  ]) {
+    eq(
+      `asks: a sync refuses ${with_}`,
+      arr(await query(`${events}?syncToken=${start}&${with_}`))[0] ?? null,
+      400,
+    )
+  }
+  eq('asks: a sync token past the last change is dead', await query(`${events}?syncToken=99999`), [
+    410,
+    'fullSyncRequired',
+  ])
+  for (const [url, reason] of [
+    [`${events}?eventTypes=party`, 'invalidParameter'],
+    [`${events}?updatedMin=yesterday`, 'badRequest'],
+    [`${events}?privateExtendedProperty=team`, 'incompleteExtendedPropertyMatch'],
+    [`${events}?maxResults=2.5`, 'invalidParameter'],
+    [`${events}?maxResults=-1`, 'invalidParameter'],
+    [`${events}?maxAttendees=0`, 'invalidParameter'],
+    [`${list}?minAccessRole=boss`, 'invalidParameter'],
+    [`${list}?maxResults=0`, 'invalidParameter'],
+    [`${list}?pageToken=x`, 'invalid'],
+    [`${list}?syncToken=1&minAccessRole=reader`, 'syncTokenWithRequestRestrictions'],
+    [`${list}?syncToken=1&showHidden=false`, 'syncTokenWithRequestRestrictions'],
+  ] as const) {
+    eq(`asks: ${url.slice(v3.length)} is a 400`, await query(url), [400, reason])
+  }
+  const reminders = (...overrides: Obj[]): Obj => ({ reminders: { useDefault: false, overrides } })
+  const bell = { method: 'popup', minutes: 5 }
+  for (const [body, asks] of [
+    [{ start: { date: '2026-05-01' } }, ''],
+    [{ attendees: [{ displayName: 'Nobody' }] }, ''],
+    [{ visibility: 'secret' }, ''],
+    [{ transparency: 'glass' }, ''],
+    [{ eventType: 'party' }, ''],
+    [reminders(...[1, 2, 3, 4, 5, 6].map((minutes) => ({ ...bell, minutes }))), ''],
+    [{ attendees: [{ email: 'a@example.com', responseStatus: 'maybe' }] }, ''],
+    [{ attachments: [{ title: 'a' }] }, 'supportsAttachments=true'],
+    [
+      {
+        conferenceData: {
+          createRequest: { requestId: 'r', conferenceSolutionKey: { type: 'eventHangout' } },
+        },
+      },
+      'conferenceDataVersion=1',
+    ],
+    [reminders({ minutes: 5 }), ''],
+    [{ eventType: 'fromGmail' }, ''],
+    [{ reminders: { useDefault: false, overrides: 'none' } }, ''],
+    [{ reminders: { useDefault: true, overrides: [bell] } }, ''],
+    [{ reminders: { overrides: [bell] } }, ''],
+    [{}, 'conferenceDataVersion=2'],
+    [{}, 'sendUpdates=some'],
+  ] as [Obj, string][]) {
+    const said = await make({ ...timed('20'), summary: 'Refused', ...body }, asks)
+    eq(
+      `asks: an insert of ${JSON.stringify(body).slice(0, 80)} ${asks} is a 400`,
+      obj(said.error).code ?? null,
+      400,
+    )
+  }
+  eq('asks: and leaves nothing', await summaries('q=Refused'), [])
+  eq('asks: a refusal is worded as Calendar words one', await get(`${events}/nobody`), {
+    error: {
+      errors: [{ domain: 'global', reason: 'notFound', message: 'Not Found' }],
+      code: 404,
+      message: 'Not Found',
+    },
+  })
+  eq(
+    'asks: overrides beside the defaults have a reason of their own',
+    refusal(await make({ ...timed('21'), reminders: { overrides: [bell] } })),
+    [400, 'cannotUseDefaultRemindersAndSpecifyOverride'],
+  )
+  eq('asks: a taken id is a duplicate', refusal(await make({ ...timed('21'), id: 'plain' })), [
+    409,
+    'duplicate',
+  ])
+  eq(
+    'asks: a delete refuses to tell some guests',
+    refusal(await send('DELETE', `${events}/plain?sendUpdates=some`)),
+    [400, 'invalidParameter'],
+  )
+  eq('asks: a deleted event is gone', refusal(await send('DELETE', `${events}/gone0`)), [
+    410,
+    'deleted',
+  ])
+  eq('asks: a reader writes nothing', refusal(await send('POST', read, timed('01'))), [
+    403,
+    'requiredAccessLevel',
+  ])
+}
+
+// Google's answers on a temporary calendar of its own, 2026-12-28.
+async function calendarLiveHttp(at: string): Promise<void> {
+  const base = `${at}/_run/live`
+  const own = 'own@group.calendar.google.com'
+  const tz = 'America/New_York'
+  const zoned = { id: own, summary: 'Own', timeZone: tz, accessRole: 'owner' }
+  const stored = {
+    id: 'loaded0',
+    summary: 'Loaded',
+    start: { dateTime: '2026-08-03T09:00:00-04:00' },
+    end: { dateTime: '2026-08-03T10:00:00-04:00' },
+  }
+  const repeats = {
+    ...stored,
+    id: 'loaded1',
+    start: { dateTime: '2026-09-10T09:00:00-04:00' },
+    end: { dateTime: '2026-09-10T10:00:00-04:00' },
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=3'],
+  }
+  const seed = {
+    tenants: ['t1'],
+    epoch: EPOCH,
+    extras: { calendars: [{ ...zoned, events: [stored, repeats] }] },
+  }
+  await reset(base, seed)
+  const v3 = `${base}/calendar/v3`
+  const events = `${v3}/calendars/${own}/events`
+  const send = async (method: string, url: string, body?: JsonValue): Promise<Obj> => {
+    const init = body === undefined ? { method } : { method, body: JSON.stringify(body) }
+    return obj((await api(url, 't1', init)).body)
+  }
+  const make = (body: Obj, query = ''): Promise<Obj> => send('POST', `${events}?${query}`, body)
+  const patch = (ev: Obj, body: Obj): Promise<Obj> =>
+    send('PATCH', `${events}/${String(ev.id)}`, body)
+  const refusal = (body: Obj): JsonValue => {
+    const { code, errors } = obj(body.error)
+    const [first] = arr(errors).map(obj)
+    return [code, first?.domain, first?.reason, first?.message, first?.location].map(
+      (one) => one ?? null,
+    )
+  }
+  const slot = (hour: string, day = '03', timeZone = 'America/New_York'): Obj => ({
+    dateTime: `2026-06-${day}T${hour}:00`,
+    timeZone,
+  })
+  const timed: Obj = { start: slot('09:00'), end: slot('10:00') }
+  const day: Obj = { start: { date: '2026-06-05' }, end: { date: '2026-06-06' } }
+  const bell = (minutes: JsonValue, method: JsonValue = 'popup'): Obj => ({ method, minutes })
+  const bells = (...overrides: Obj[]): Obj => ({ reminders: { useDefault: false, overrides } })
+  const twice = {
+    domain: 'calendar',
+    reason: 'cannotUseDefaultRemindersAndSpecifyOverride',
+    message: 'Cannot specify both default reminders and overrides at the same time.',
+  }
+
+  // A body Google refuses, with the domain, reason and message it gives.
+  const bad = ['global', 'badRequest', 'Bad Request']
+  const rule = ['global', 'invalid', 'Invalid recurrence rule.']
+  const ends = 'Start and end times must either both be date or both be dateTime.'
+  const refusedBodies: [Obj, (string | null)[]][] = [
+    [{ visibility: 'secret' }, bad],
+    [{ transparency: 'clear' }, bad],
+    [{ eventType: 'party' }, bad],
+    [{ eventType: 'fromGmail' }, bad],
+    [{ status: 'maybe' }, bad],
+    [{ colorId: '12' }, ['global', 'invalid', 'Invalid color id value.']],
+    [{ colorId: 'red' }, ['global', 'invalid', 'Invalid color id value.']],
+    [{ source: { url: 'nowhere' } }, ['global', 'invalid', 'Invalid source url: nowhere.']],
+    [{ start: { date: '2026-06-03' } }, ['global', 'invalid', ends]],
+    [{ start: {} }, ['global', 'invalid', ends]],
+    [{ end: {} }, ['global', 'required', 'Missing end time.']],
+    [
+      { start: { dateTime: '2026-06-03T09:00:00' } },
+      ['global', 'required', 'Missing time zone definition for start time.'],
+    ],
+    [{ reminders: { useDefault: true, overrides: [bell(5)] } }, Object.values(twice)],
+    [{ reminders: { overrides: [bell(5)] } }, Object.values(twice)],
+    [
+      bells(...[1, 2, 3, 4, 5, 6].map((n) => bell(n))),
+      [
+        'calendar',
+        'eventRemindersCountExceedsLimit',
+        'The event exceeds the allowed maximum number of reminders.',
+      ],
+    ],
+    [bells({ minutes: 5 }), ['global', 'required', 'Missing override reminder method.']],
+    [bells({ method: 'popup' }), ['global', 'required', 'Missing override reminder minutes.']],
+    [
+      bells(bell(1.5)),
+      ['global', 'invalid', 'Invalid value for Integer: 1.5', 'reminders.overrides.minutes'],
+    ],
+    [bells(bell(5, 'Popup')), bad],
+    [
+      { eventType: 'focusTime' },
+      [
+        'calendar',
+        'malformedFocusTimeEvent',
+        'A focus time event can only be created on a primary calendar.',
+      ],
+    ],
+    [
+      { eventType: 'outOfOffice' },
+      [
+        'calendar',
+        'malformedOutOfOfficeEvent',
+        'An out of office event can only be created on a primary calendar.',
+      ],
+    ],
+    [
+      { eventType: 'birthday' },
+      [
+        'calendar',
+        'eventTypeRestriction',
+        "'birthday' event type can only be created on a primary calendar.",
+      ],
+    ],
+    [
+      { id: 'pinned', iCalUID: 'u@example.com' },
+      ['global', 'invalid', 'Invalid resource id value.'],
+    ],
+    ...[
+      'RRULE:FREQ=SOMETIMES',
+      'RRULE:FREQ=HOURLY;COUNT=3',
+      'FREQ=DAILY;COUNT=2',
+      'rrule:freq=daily;count=2',
+      'DTSTART:20260601T090000Z',
+      'RRULE:FREQ=DAILY;COUNT=2;UNTIL=20260610T130000Z',
+      'RRULE:FREQ=DAILY;UNTIL=20260603T090000',
+    ].map((line): [Obj, string[]] => [{ recurrence: [line] }, rule]),
+  ]
+  for (const [body, want] of refusedBodies) {
+    const { error, ...made } = await make({ ...timed, ...body })
+    const got = refusal({ error: error ?? null })
+    const [code, domain, reason, message, location = null] = [400, ...want]
+    const wanted = [code, domain ?? null, reason ?? null, message ?? null, location]
+    eq(`live: refused ${JSON.stringify(body).slice(0, 70)}`, [got, made], [wanted, {}])
+  }
+  const unlinked = await make(
+    { ...timed, attachments: [{ title: 'a' }] },
+    'supportsAttachments=true',
+  )
+  eq('live: an attachment names its file', refusal(unlinked), [
+    400,
+    'global',
+    'required',
+    'Missing attachment URL.',
+    null,
+  ])
+
+  // A query Google refuses.
+  const parameter = (message: string, location: string): JsonValue => [
+    400,
+    'global',
+    'invalidParameter',
+    message,
+    location,
+  ]
+  const restricted = (reason: string, message: string): JsonValue => [
+    400,
+    'calendar',
+    reason,
+    message,
+    null,
+  ]
+  const token = String((await send('GET', `${events}?maxResults=2500`)).nextSyncToken)
+  const others = restricted(
+    'syncTokenWithRequestRestrictions',
+    'Sync token cannot be used with other request restrictions.',
+  )
+  const lists = `${v3}/users/me/calendarList`
+  const roles = 'freeBusyReader, owner, reader, writer, writerWithoutPrivateAccess'
+  const paged = [400, 'global', 'invalid', 'Invalid page token value.', null]
+  const refusedQueries: [string, JsonValue][] = [
+    ['singleEvents=1', parameter("Invalid boolean value: '1'.", 'singleEvents')],
+    ['singleEvents=', parameter("Invalid boolean value: ''.", 'singleEvents')],
+    ['showDeleted=maybe', parameter("Invalid boolean value: 'maybe'.", 'showDeleted')],
+    ['alwaysIncludeEmail=x', parameter("Invalid boolean value: 'x'.", 'alwaysIncludeEmail')],
+    ['maxResults=abc', parameter("Invalid integer value: 'abc'.", 'maxResults')],
+    ['maxResults=2.5', parameter("Invalid integer value: '2.5'.", 'maxResults')],
+    ['pageToken=nonsense', paged],
+    [
+      'privateExtendedProperty=a',
+      restricted(
+        'incompleteExtendedPropertyMatch',
+        'A key or value missing in the extended_properties_match.',
+      ),
+    ],
+    [
+      'updatedMin=2025-12-01T00:00:00Z',
+      [
+        410,
+        'calendar',
+        'updatedMinTooLongAgo',
+        'The requested minimum modification time lies too far in the past.',
+        'updatedMin',
+      ],
+    ],
+    [
+      'syncToken=nonsense',
+      [
+        410,
+        'calendar',
+        'fullSyncRequired',
+        'Sync token is no longer valid, a full sync is required.',
+        'syncToken',
+      ],
+    ],
+    [`syncToken=${token}&q=a`, others],
+    [`syncToken=${token}&showDeleted=false`, others],
+    [
+      `syncToken=${token}&orderBy=updated`,
+      restricted(
+        'syncTokenWithNonDefaultOrdering',
+        'Sync token cannot be used with non-default ordering.',
+      ),
+    ],
+  ]
+  for (const [query, want] of refusedQueries) {
+    eq(`live: refused ?${query}`, refusal(await send('GET', `${events}?${query}`)), want)
+  }
+  const odd = refusal(await send('GET', `${events}?eventTypes=default&eventTypes=party`))
+  eq('live: a refused choice says which one it is', arr(odd)[4] ?? null, 'eventTypes[1]')
+  eq(
+    'live: roles are named in order',
+    refusal(await send('GET', `${lists}?minAccessRole=boss`)),
+    parameter(`Invalid string value: 'boss'. Allowed values: [${roles}]`, 'minAccessRole'),
+  )
+  eq('live: a calendar list page', refusal(await send('GET', `${lists}?pageToken=x`)), paged)
+  eq(
+    'live: a flag of a write',
+    refusal(await make(timed, 'supportsAttachments=maybe')),
+    parameter("Invalid boolean value: 'maybe'.", 'supportsAttachments'),
+  )
+
+  // What Google takes, and what it makes of it.
+  const kept = async (body: Obj, ...names: string[]): Promise<JsonValue> => {
+    const made = await make({ ...timed, ...body })
+    return names.map((name) => made[name] ?? null)
+  }
+  const standard = { useDefault: true }
+  eq('live: text is made of a number', await kept({ summary: 5 }, 'summary'), ['5'])
+  eq('live: a flag is made of text', await kept({ guestsCanModify: 'true' }, 'guestsCanModify'), [
+    true,
+  ])
+  eq(
+    'live: a field of the wrong kind is left out',
+    await kept(
+      { recurrence: 'RRULE:FREQ=DAILY', reminders: 'x', source: 'x', extendedProperties: 'x' },
+      'recurrence',
+      'reminders',
+      'source',
+      'extendedProperties',
+    ),
+    [null, standard, null, null],
+  )
+  eq(
+    'live: a property is text',
+    await kept({ extendedProperties: { private: { n: 5 } } }, 'extendedProperties'),
+    [{ private: { n: '5' } }],
+  )
+  eq(
+    'live: a default is not said',
+    await kept(
+      { visibility: 'default', transparency: 'opaque', guestsCanModify: false, colorId: '0' },
+      'visibility',
+      'transparency',
+      'guestsCanModify',
+      'colorId',
+    ),
+    [null, null, null, null],
+  )
+  const rung = async (...overrides: Obj[]): Promise<JsonValue> =>
+    obj((await make({ ...timed, ...bells(...overrides) })).reminders).overrides ?? null
+  eq('live: minutes stop at four weeks', await rung(bell(40_321)), [bell(40_320)])
+  eq('live: and at the start', await rung(bell(-1)), [bell(0)])
+  eq('live: text minutes are read', await rung(bell('5')), [bell(5)])
+  eq('live: a reminder said twice is one', await rung(bell(5), bell(5)), [bell(5)])
+  eq('live: a text message is no reminder now', await rung(bell(5, 'sms')), null)
+  eq('live: reminders with nothing in them', await kept({ reminders: {} }, 'reminders'), [standard])
+  const whole = await make({ ...day, reminders: standard })
+  eq('live: an all-day event has no default ones', whole.reminders ?? null, { useDefault: false })
+  const hour = {
+    start: { ...slot('09:00', '05'), date: null },
+    end: { ...slot('10:00', '05'), date: null },
+  }
+  eq('live: nor once it has a time', (await patch(whole, hour)).reminders ?? null, {
+    useDefault: false,
+  })
+  const files = Array.from({ length: 26 }, (_, i) => ({
+    fileUrl: `https://example.com/${String(i)}`,
+  }))
+  const filed = await make({ ...timed, attachments: files }, 'supportsAttachments=TRUE')
+  eq(
+    'live: the first 25 files are kept',
+    field(filed.attachments, 'fileUrl'),
+    files.slice(0, 25).map(({ fileUrl }) => fileUrl),
+  )
+  const asked = await make(
+    { ...timed, conferenceData: { createRequest: {} } },
+    'conferenceDataVersion=1',
+  )
+  eq('live: a meeting with no request id is none', asked.conferenceData ?? null, null)
+  const uid = { ...timed, iCalUID: 'one@example.com' }
+  await make(uid)
+  eq('live: an iCalUID is taken once', refusal(await make(uid)), [
+    409,
+    'global',
+    'duplicate',
+    'The requested identifier already exists.',
+    null,
+  ])
+
+  // A time that names no zone is in the other end's, or in UTC.
+  const offset = (time: string, more: Obj = {}): Obj => ({
+    dateTime: `2026-06-03T${time}+02:00`,
+    ...more,
+  })
+  const zones = (ev: Obj): JsonValue => [ev.start, ev.end].map((one) => obj(one).timeZone ?? null)
+  const bare = await make({ start: offset('09:00:00'), end: offset('10:00:00') })
+  eq(
+    'live: a time with only an offset is in UTC',
+    [zones(bare), obj(bare.start).dateTime ?? null],
+    [['UTC', 'UTC'], '2026-06-03T03:00:00-04:00'],
+  )
+  const paris = offset('09:00:00', { timeZone: 'Europe/Paris' })
+  eq(
+    'live: or in the zone of the other end',
+    zones(await make({ start: paris, end: offset('10:00:00') })),
+    ['Europe/Paris', 'Europe/Paris'],
+  )
+  const apart = await make({
+    start: slot('09:00'),
+    end: slot('10:00', '03', 'America/Chicago'),
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=2'],
+  })
+  eq('live: a series ends in the zone it starts in, at the same time', apart.end ?? null, {
+    dateTime: '2026-06-03T11:00:00-04:00',
+    timeZone: 'America/New_York',
+  })
+  const loaded = await send('PATCH', `${events}/loaded0`, { summary: 'Renamed' })
+  eq('live: a new title leaves the zone of a loaded event', obj(loaded.start).timeZone ?? null, tz)
+  const begun = await send('PATCH', `${events}/loaded0`, {
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=2', 'EXDATE:20260804T130000Z'],
+  })
+  eq(
+    'a loaded event with no zone may repeat, in the zone of its calendar',
+    begun.recurrence ?? null,
+    [`EXDATE;TZID=${tz}:20260804T090000`, 'RRULE:FREQ=DAILY;COUNT=2'],
+  )
+  const later = `${events}/loaded1_20260911T130000Z`
+  for (const hour of ['11:00', '12:00', '13:00']) {
+    await send('PATCH', later, {
+      start: { dateTime: `2026-09-11T${hour}:00`, timeZone: tz },
+      end: { dateTime: '2026-09-11T14:00:00', timeZone: tz },
+    })
+  }
+  await send('PATCH', `${events}/loaded1`, { recurrence: ['RRULE:FREQ=DAILY;COUNT=9'] })
+  eq(
+    'a longer series does not lower what an instance counts',
+    (await send('GET', later)).sequence ?? null,
+    3,
+  )
+  const far = await make({ ...timed, recurrence: ['RDATE:20260604T130000Z,99991231T235959Z'] })
+  const dates = await send('GET', `${events}?singleEvents=true&iCalUID=${String(far.iCalUID)}`)
+  eq('a date past 2099 gives no instance, and listings go on', arr(dates.items).length, 2)
+  await send('DELETE', `${events}/${String(far.id)}`)
+  const crossing = { ...timed, end: slot('10:00', '03', 'America/Chicago') }
+  eq(
+    'live: a series has one zone',
+    zones(await make({ ...crossing, recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] })),
+    ['America/New_York', 'America/New_York'],
+  )
+  const plain = `${events}/${String(bare.id)}`
+  eq('live: an unknown zone is not read', zones(await send('GET', `${plain}?timeZone=Mars/Base`)), [
+    'UTC',
+    'UTC',
+  ])
+  eq(
+    "live: a listing names the calendar's own zone",
+    (await send('GET', `${events}?timeZone=Asia/Tokyo&maxResults=1`)).timeZone ?? null,
+    'America/New_York',
+  )
+  const within = '2026-06-03T13:30:00Z'
+  const none = await send('GET', `${events}?timeMin=${within}&timeMax=${within}`)
+  eq('live: a window with nothing in it', none.items ?? null, [])
+
+  // `sequence` counts the changes a guest has to answer again.
+  const counts = async (first: Obj, ...changes: Obj[]): Promise<JsonValue> => {
+    const ev = await make({ ...timed, ...first })
+    const seen = [ev.sequence ?? null]
+    for (const change of changes) seen.push((await patch(ev, change)).sequence ?? null)
+    return seen
+  }
+  const daily = (count: number): Obj => ({
+    recurrence: [`RRULE:FREQ=DAILY;COUNT=${String(count)}`],
+  })
+  eq('live: a start moves the sequence', await counts({}, { start: slot('09:15') }), [0, 1])
+  eq('live: an end does not', await counts({}, { end: slot('10:30') }), [0, 0])
+  eq(
+    'live: nor does the same instant, or text',
+    await counts({}, { start: slot('08:00', '03', 'America/Chicago') }, { summary: 'q' }),
+    [0, 0, 0],
+  )
+  const states = ['tentative', 'cancelled', 'confirmed'].map((status) => ({ status }))
+  eq('live: each status moves it', await counts({}, ...states), [0, 1, 2, 3])
+  eq(
+    'live: a rule does where it adds an instance',
+    await counts(daily(3), daily(5), daily(2), { start: slot('08:00') }, { summary: 'q' }),
+    [0, 1, 1, 2, 2],
+  )
+  eq(
+    'live: or makes a series of an event, or ends one',
+    [await counts({}, daily(2)), await counts(daily(2), { recurrence: null })],
+    [
+      [0, 1],
+      [0, 1],
+    ],
+  )
+  eq(
+    'live: a sequence sent is kept',
+    await counts({}, { sequence: 7 }, { start: slot('09:20') }),
+    [0, 7, 8],
+  )
+  eq('live: an event made cancelled has moved', await counts({ status: 'cancelled' }), [1])
+
+  // `updated` and the etag.
+  const marks = ({ updated = null, etag = null }: Obj): JsonValue[] => [updated, etag]
+  const still = await make({ ...timed, summary: 'Still' })
+  const [when, mark] = marks(still)
+  const rang = marks(await patch(still, bells(bell(7))))
+  eq('live: reminders alone move the etag', [rang[0] === when, rang[1] === mark], [true, false])
+  const same = marks(await patch(still, { summary: 'Still' }))
+  eq('live: a patch of nothing moves neither', same, rang)
+  const put = marks(await send('PUT', `${events}/${String(still.id)}`, await patch(still, {})))
+  eq(
+    'live: a whole event sent back moves both',
+    [put[0] === when, put[1] === rang[1]],
+    [false, false],
+  )
+
+  // Rules.
+  const series = async (...recurrence: string[]): Promise<[JsonValue, string[]]> => {
+    const ev = await make({ start: slot('09:00', '02'), end: slot('10:00', '02'), recurrence })
+    const window = `iCalUID=${String(ev.iCalUID)}&singleEvents=true&orderBy=startTime`
+    const { items } = await send('GET', `${events}?${window}&timeMin=2026-05-01T00:00:00Z`)
+    const days = arr(items).map((one) => String(obj(obj(one).start).dateTime).slice(5, 10))
+    return [ev.recurrence ?? null, days]
+  }
+  const three = 'RRULE:FREQ=DAILY;COUNT=3'
+  const tenth = 'RDATE;TZID=America/New_York:20260610T090000'
+  // 2026-06-02 is a Tuesday, in week 23 and day 153 of its year.
+  const rules: [string[], string[], string[]][] = [
+    [
+      ['RRULE:FREQ=DAILY;COUNT=2;BYHOUR=9,15'],
+      ['RRULE:FREQ=DAILY;COUNT=2;BYHOUR=9,15'],
+      ['06-02', '06-03'],
+    ],
+    [
+      ['RRULE:FREQ=DAILY;COUNT=2;BYMINUTE=0,30'],
+      ['RRULE:FREQ=DAILY;COUNT=2;BYMINUTE=0,30'],
+      ['06-02', '06-03'],
+    ],
+    [
+      ['RRULE:FREQ=YEARLY;COUNT=2;BYYEARDAY=153,160'],
+      ['RRULE:FREQ=YEARLY;COUNT=2;BYYEARDAY=153,160'],
+      ['06-02', '06-09'],
+    ],
+    [
+      ['RRULE:FREQ=YEARLY;COUNT=2;BYWEEKNO=24'],
+      ['RRULE:FREQ=YEARLY;COUNT=2;BYWEEKNO=24'],
+      ['06-02', '06-08', '06-09'],
+    ],
+    [['RRULE:FREQ=DAILY;INTERVAL=0;COUNT=2'], ['RRULE:FREQ=DAILY;COUNT=2'], ['06-02', '06-03']],
+    [
+      ['RRULE:FREQ=WEEKLY;COUNT=2;BYDAY=FR'],
+      ['RRULE:FREQ=WEEKLY;COUNT=2;BYDAY=FR'],
+      ['06-02', '06-05', '06-12'],
+    ],
+    [['RRULE:FREQ=DAILY;UNTIL=20260604'], ['RRULE:FREQ=DAILY;UNTIL=20260604'], ['06-02', '06-03']],
+    [
+      [three, 'EXDATE:20260603T130000Z'],
+      ['EXDATE;TZID=America/New_York:20260603T090000', three],
+      ['06-02', '06-04'],
+    ],
+    [
+      [three, 'EXDATE;VALUE=DATE:20260603'],
+      ['EXDATE;VALUE=DATE:20260603', three],
+      ['06-02', '06-03', '06-04'],
+    ],
+    [
+      [three, 'RDATE;VALUE=PERIOD:20260610T130000Z/PT3H'],
+      [tenth, three],
+      ['06-02', '06-03', '06-04', '06-10'],
+    ],
+    [
+      [three, 'EXRULE:FREQ=DAILY;INTERVAL=2;COUNT=2'],
+      ['EXRULE:FREQ=DAILY;COUNT=2;INTERVAL=2', three],
+      ['06-03'],
+    ],
+  ]
+  for (const [sent, held, days] of rules) {
+    eq(`live: the rule ${sent.join(' ')}`, await series(...sent), [held, days])
+  }
+  eq('live: a count of none is no count', (await series('RRULE:FREQ=DAILY;COUNT=0'))[0], [
+    'RRULE:FREQ=DAILY',
+  ])
+  const two = await series('RRULE:FREQ=DAILY;INTERVAL=2', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR')
+  eq('live: a series ends at 730 instances whatever its rules', two[1].length, 250)
+  const empty = {
+    ...timed,
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=1', 'EXDATE;TZID=America/New_York:20260603T090000'],
+  }
+  eq(
+    'live: a series with no instance is cancelled',
+    (await make(empty)).status ?? null,
+    'cancelled',
+  )
+
+  // An instance's visibility: only a stricter one counts, and its series takes it.
+  const levels = async (was: string, to: string): Promise<JsonValue> => {
+    const ev = await make({ ...timed, ...daily(2), visibility: was })
+    const first = `${String(ev.id)}_20260603T130000Z`
+    const one = await patch({ id: first }, { visibility: to })
+    const all = await send('GET', `${events}/${String(ev.id)}`)
+    return [one.visibility ?? null, all.visibility ?? null]
+  }
+  eq('live: from public to default', await levels('public', 'default'), [null, null])
+  eq('live: confidential is stricter than private', await levels('private', 'confidential'), [
+    'confidential',
+    'confidential',
+  ])
+  eq('live: and private is looser', await levels('confidential', 'private'), [
+    'confidential',
+    'confidential',
+  ])
+
+  // Free/busy.
+  const spot = (from: string, to: string, more: Obj = {}): Obj => ({
+    start: slot(from, '20'),
+    end: slot(to, '20'),
+    ...more,
+  })
+  const spots = [
+    spot('09:00', '11:00'),
+    spot('10:00', '12:00'),
+    spot('12:00', '13:00'),
+    spot('15:00', '16:00'),
+    spot('17:00', '17:00'),
+  ]
+  for (const one of spots) await make(one)
+  const busy = async (timeMin: string, timeMax: string, more: Obj = {}): Promise<Obj> =>
+    send('POST', `${v3}/freeBusy`, { timeMin, timeMax, items: [{ id: own }], ...more })
+  const span = (from: string, to: string): Obj => ({
+    start: `2026-06-20T${from}:00Z`,
+    end: `2026-06-20T${to}:00Z`,
+  })
+  const cut = await busy('2026-06-20T10:30:00-04:00', '2026-06-20T19:15:00Z')
+  eq('live: busy times are joined and cut to the window', cut, {
+    kind: 'calendar#freeBusy',
+    timeMin: '2026-06-20T14:30:00.000Z',
+    timeMax: '2026-06-20T19:15:00.000Z',
+    calendars: { [own]: { busy: [span('14:30', '17:00'), span('19:00', '19:15')] } },
+  })
+  const [from, to] = ['2026-06-20T00:00:00Z', '2026-06-21T00:00:00Z']
+  const all = [span('13:00', '17:00'), span('19:00', '20:00'), span('21:00', '21:00')]
+  const lost = await busy(from, to, { timeZone: 'Mars/Base' })
+  eq('live: an unknown zone is UTC', lost.calendars ?? null, { [own]: { busy: all } })
+  for (const items of ['x', ['x'], {}, []]) {
+    const answer = await busy(from, to, { items })
+    eq(`live: free/busy of ${JSON.stringify(items)}`, answer.calendars ?? null, null)
+  }
+  const nobody = await busy(from, to, { items: [{ id: 'nobody' }, {}] })
+  const unknown = { errors: [{ domain: 'global', reason: 'notFound' }], busy: [] }
+  eq('live: free/busy of nobody', nobody.calendars ?? null, { nobody: unknown, '': unknown })
+  eq(
+    'live: free/busy reads 92 days',
+    (await busy(from, '2026-09-20T00:00:00Z')).error ?? null,
+    null,
+  )
+  eq('live: and no more', refusal(await busy(from, '2026-09-20T00:00:01Z')), [
+    400,
+    'calendar',
+    'timeRangeTooLong',
+    'The requested time range is too long.',
+    'timeMax',
+  ])
+}
+
+// An answer that is refused would look like an event with nothing in it.
+async function good(asked: ReturnType<typeof api>): Promise<Obj> {
+  const { status, body } = await asked
+  assert.equal(status, 200, JSON.stringify(body))
+  return obj(body)
+}
+
+// The edges of a calendar: odd values, clock changes, and lists that move.
+async function calendarEdgesHttp(at: string): Promise<void> {
+  const base = `${at}/_run/edges`
+  const own = 'own@group.calendar.google.com'
+  const tz = 'America/New_York'
+  const hidden = {
+    id: 'hidden0',
+    summary: 'Hidden',
+    start: { dateTime: '2026-09-10T09:00:00-04:00' },
+    end: { dateTime: '2026-09-10T10:00:00-04:00' },
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=3'],
+    visibility: 'private',
+  }
+  const calendars = [{ id: own, summary: 'Own', timeZone: tz, events: [hidden] }]
+  await reset(base, { tenants: ['t1'], epoch: EPOCH, extras: { calendars } })
+  const v3 = `${base}/calendar/v3`
+  const events = `${v3}/calendars/${own}/events`
+  const send = (method: string, url: string, body: string): ReturnType<typeof api> =>
+    api(url, 't1', { method, body })
+  const make = (body: Obj): Promise<Obj> => good(send('POST', events, JSON.stringify(body)))
+  const patch = (id: string, body: Obj): Promise<Obj> =>
+    good(send('PATCH', `${events}/${id}`, JSON.stringify(body)))
+  const get = (id: string): Promise<Obj> => good(api(`${events}/${id}`, 't1'))
+  const list = async (query: string): Promise<Obj[]> =>
+    arr((await good(api(`${events}?${query}`, 't1'))).items).map(obj)
+  const instances = async ({ id, iCalUID }: Obj): Promise<string[]> => {
+    assert.ok(typeof id === 'string' && id !== '', 'an event with an id')
+    assert.ok(typeof iCalUID === 'string' && iCalUID !== '', 'an event with an iCalUID')
+    const found = await list(`singleEvents=true&iCalUID=${iCalUID}`)
+    return found.map((one) => String(one.id).replace(`${id}_`, ''))
+  }
+  const slot = (dateTime: string, timeZone = tz): Obj => ({ dateTime, timeZone })
+  const timed = { start: slot('2026-06-03T09:00:00'), end: slot('2026-06-03T10:00:00') }
+  const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }
+
+  // Written as text, since an object literal would set a prototype instead.
+  const raw = (fields: string): string => `${JSON.stringify(timed).slice(0, -1)},${fields}}`
+  for (const value of ['{"toString":null}', '[{"toString":null}]']) {
+    const flag = await send('POST', events, raw(`"guestsCanModify":${value}`))
+    eq(`edges: ${value} is no flag`, flag.status, 200)
+    const whole = await send('POST', events, raw(`"sequence":${value}`))
+    eq(`edges: ${value} is no number`, whole.status, 400)
+  }
+  const open = await make({ ...timed, guestsCanModify: true })
+  const same = await patch(String(open.id), { guestsCanModify: {} })
+  eq('edges: a flag that is no text changes nothing', same.guestsCanModify ?? null, true)
+  const odd = await send(
+    'POST',
+    events,
+    raw('"extendedProperties":{"private":{"__proto__":"v","normal":"n"}}'),
+  )
+  eq(
+    'edges: a property may have any name',
+    Object.entries(obj(obj(obj(odd.body).extendedProperties).private)),
+    [
+      ['__proto__', 'v'],
+      ['normal', 'n'],
+    ],
+  )
+
+  const series = await make({ ...timed, ...daily })
+  const [first, second, third] = ['03', '04', '05'].map(
+    (day) => `${String(series.id)}_202606${day}T130000Z`,
+  ) as [string, string, string]
+  await patch(first, { summary: 'Changed' })
+  await api(`${events}/${second}`, 't1', { method: 'DELETE' })
+  await patch(String(series.id), { status: 'tentative' })
+  eq(
+    "edges: a series' new status reaches each instance but a deleted one",
+    await Promise.all([first, second, third].map(async (id) => (await get(id)).status ?? null)),
+    ['tentative', 'cancelled', 'tentative'],
+  )
+
+  // The day the clocks go forward has 23 hours, the day they go back 25.
+  for (const [day, next, open, over] of [
+    ['2026-03-08', '2026-03-09', '03:00:00Z', '04:30:00Z'],
+    ['2026-11-01', '2026-11-02', '04:30:00Z', '05:30:00Z'],
+  ] as const) {
+    const whole = await make({ start: { date: day }, end: { date: next }, ...daily })
+    const id = `${String(whole.id)}_${day.replaceAll('-', '')}`
+    await patch(id, { start: { date: '2026-12-20' }, end: { date: '2026-12-21' } })
+    const due = async (time: string): Promise<boolean> => {
+      const found = await list(`timeMin=${next}T${time}&timeMax=${next}T06:00:00Z`)
+      return found.some((ev) => ev.id === id)
+    }
+    eq(`edges: ${day} ends at midnight there`, [await due(open), await due(over)], [true, false])
+  }
+
+  const again = { start: '2026-11-01T01:30:00-05:00', end: '2026-11-01T01:45:00-05:00' }
+  const late = await make({ start: slot(again.start), end: slot(again.end), ...daily })
+  eq('edges: a series begins at the instant it names', await instances(late), [
+    '20261101T063000Z',
+    '20261102T063000Z',
+    '20261103T063000Z',
+  ])
+  const beyond = { start: slot('2101-01-01T09:00:00'), end: slot('2101-01-01T10:00:00') }
+  eq(
+    'edges: nor has one an instance past 2099',
+    await instances(await make({ ...beyond, ...daily })),
+    [],
+  )
+
+  for (const [year, next] of [
+    ['0000', '0001'],
+    ['0099', '0100'],
+  ] as const) {
+    const old = await make({
+      start: slot(`${year}-12-31T12:00:00Z`, 'UTC'),
+      end: slot(`${year}-12-31T13:00:00Z`, 'UTC'),
+      ...daily,
+    })
+    // New York's own time was 4:56:02 behind until 1883.
+    eq(
+      `edges: the year ${year} is read as it is`,
+      obj(old.start).dateTime ?? null,
+      `${year}-12-31T07:04:00-04:56`,
+    )
+    eq(`edges: and a series runs on from ${year}`, await instances(old), [
+      `${year}1231T120000Z`,
+      `${next}0101T120000Z`,
+      `${next}0102T120000Z`,
+    ])
+  }
+
+  // A zone may put these in a year RFC 3339 has no digits for.
+  for (const [from, to] of [
+    ['0000-01-01T00:30:00+01:00', '0000-01-02T01:00:00Z'],
+    ['9999-12-30T00:30:00Z', '9999-12-31T23:30:00-01:00'],
+  ] as const) {
+    const made = await send(
+      'POST',
+      events,
+      JSON.stringify({ start: slot(from), end: slot(to), ...daily }),
+    )
+    eq(`edges: no event runs from ${from} to ${to}`, made.status, 400)
+    const asked = JSON.stringify({ timeMin: from, timeMax: to, items: [{ id: own }] })
+    const busy = await api(`${v3}/freeBusy`, 't1', { method: 'POST', body: asked })
+    eq('edges: nor is a calendar busy then', busy.status, 400)
+  }
+
+  const early = await make({
+    start: slot('0000-01-02T01:00:00Z', 'Etc/GMT-1'),
+    end: slot('0000-01-02T02:00:00Z', 'Etc/GMT-1'),
+    recurrence: ['RDATE;TZID=Etc/GMT-1:00000101T003000,00000103T003000'],
+  })
+  eq('edges: a date before the year 0000 gives no instance', await instances(early), [
+    '00000102T010000Z',
+    '00000102T233000Z',
+  ])
+
+  const auckland = 'Pacific/Auckland'
+  const dated = await make({
+    start: slot('2026-06-03T09:00:00', auckland),
+    end: slot('2026-06-03T10:00:00', auckland),
+    recurrence: ['RDATE:20260604T210000Z,99991231T235959Z'],
+  })
+  eq('edges: a date in the year 10000 there stays in UTC', dated.recurrence ?? null, [
+    'RDATE:20260604T210000Z,99991231T235959Z',
+  ])
+  eq('edges: and is read', await instances(dated), ['20260602T210000Z', '20260604T210000Z'])
+  const offset = { start: slot('2026-06-03T09:00:00', '+01:00'), end: timed.end }
+  const zone = await send('POST', events, JSON.stringify({ ...offset, ...daily }))
+  eq('edges: an offset is no zone', zone.status, 400)
+
+  const guests = [{ email: own.toUpperCase() }, { email: 'guest@example.com' }]
+  const met = await make({ ...timed, attendees: guests })
+  const { body: few } = await api(`${events}/${String(met.id)}?maxAttendees=1`, 't1')
+  eq(
+    'edges: a calendar is a guest in any case',
+    arr(obj(few).attendees).map((guest) => [obj(guest).email ?? null, obj(guest).self ?? null]),
+    [[own.toUpperCase(), true]],
+  )
+
+  const at9 = {
+    calendarId: own,
+    startDateTime: '2026-09-11T13:00:00Z',
+    endDateTime: '2026-09-11T14:00:00Z',
+    created: EPOCH,
+    updated: EPOCH,
+  }
+  const one9 = { dateTime: at9.startDateTime }
+  const stored = (id: string, details: Obj): Obj => ({
+    ...at9,
+    id,
+    details: JSON.stringify(details),
+  })
+  const rows = [
+    stored('shown0', {
+      visibility: 'public',
+      recurringEventId: 'hidden0',
+      originalStartTime: one9,
+    }),
+    stored('open0', { visibility: 'public', ...daily }),
+    stored('shut0', { visibility: 'private', recurringEventId: 'open0', originalStartTime: one9 }),
+  ]
+  eq('edges: rows', (await post(`${base}/_world/rows`, 't1', { events: rows })).status, 200)
+  const seen = async (id: string): Promise<JsonValue> => (await get(id)).visibility ?? null
+  await patch('shown0', { visibility: 'default' })
+  eq('edges: an instance does not open its series', await seen('hidden0'), 'private')
+  await patch('open0', { visibility: 'default' })
+  eq('edges: nor a series an instance', await seen('shut0'), 'private')
+  await patch('open0', { visibility: 'confidential' })
+  eq('edges: which it may close', await seen('shut0'), 'confidential')
+
+  const calendarList = `${v3}/users/me/calendarList`
+  const page = async (query: string): Promise<{ status: number; body: Obj }> => {
+    const { status, body } = await api(`${calendarList}?${query}`, 't1')
+    return { status, body: obj(body) }
+  }
+  const one = await page('maxResults=1')
+  await send('PATCH', `${v3}/calendars/${own}`, JSON.stringify({ summary: 'Renamed' }))
+  const two = await page(`maxResults=250&pageToken=${String(one.body.nextPageToken)}`)
+  const stale = await page(`syncToken=${String(two.body.nextSyncToken)}`)
+  eq('edges: a list that moved between its pages is asked for again', stale.status, 410)
+  const all = await page('')
+  const synced = await page(`syncToken=${String(all.body.nextSyncToken)}`)
+  eq('edges: and one that did not is not', [synced.status, synced.body.items ?? null], [200, []])
+  eq('edges: a page token of no list', (await page('pageToken=1')).status, 400)
+}
+
+async function calendarSeriesHttp(at: string): Promise<void> {
+  const base = `${at}/_run/series`
+  check('series world seeds', (await reset(base, { tenants: ['t1'], epoch: EPOCH })) === 200)
+  const events = `${base}/calendar/v3/calendars/integ@example.com/events`
+  const zone = 'America/New_York'
+  const daily = (hour: string): Obj => ({
+    start: { dateTime: `2026-03-06T${hour}:00:00`, timeZone: zone },
+    end: { dateTime: `2026-03-06T${hour}:30:00`, timeZone: zone },
+  })
+  const made = async (body: Obj): Promise<Obj> => obj((await post(events, 't1', body)).body)
+  const change = (id: string, body: Obj, method = 'PATCH') =>
+    api(`${events}/${id}`, 't1', { method, body: JSON.stringify(body) })
+  const found = async (id: string): Promise<number> => (await api(`${events}/${id}`, 't1')).status
+  const items = async (query: string): Promise<Obj[]> =>
+    arr(obj((await api(`${events}?timeZone=UTC&${query}`, 't1')).body).items).map(obj)
+  const single = (query = ''): Promise<Obj[]> => items(`singleEvents=true${query}`)
+  const starts = (rows: Obj[]): JsonValue[] =>
+    rows.map((ev) => obj(ev.start).dateTime ?? obj(ev.start).date ?? null)
+  const ids = (rows: Obj[]): JsonValue[] => rows.map((ev) => ev.id ?? null)
+
+  const before = String(obj((await api(events, 't1')).body).nextSyncToken)
+  const standup = await made({
+    ...daily('09'),
+    id: 'standup',
+    summary: 'Standup',
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=5', 'EXDATE;TZID=America/New_York:20260307T090000'],
+  })
+  eq('series: an insert answers with the series', standup.recurrence ?? null, [
+    'EXDATE;TZID=America/New_York:20260307T090000',
+    'RRULE:FREQ=DAILY;COUNT=5',
+  ])
+  const each = await single()
+  eq(
+    'series: singleEvents lists each instance at its own wall clock, across a DST change',
+    starts(each),
+    [
+      '2026-03-06T14:00:00+00:00',
+      '2026-03-08T13:00:00+00:00',
+      '2026-03-09T13:00:00+00:00',
+      '2026-03-10T13:00:00+00:00',
+    ],
+  )
+  eq(
+    'series: an instance names its series and first start, and has no recurrence',
+    ['id', 'recurringEventId', 'originalStartTime', 'iCalUID', 'summary', 'recurrence'].map(
+      (name) => each[1]?.[name] ?? null,
+    ),
+    [
+      'standup_20260308T130000Z',
+      'standup',
+      { dateTime: '2026-03-08T13:00:00+00:00', timeZone: zone },
+      standup.iCalUID ?? null,
+      'Standup',
+      null,
+    ],
+  )
+  eq('series: without singleEvents the series is one row', ids(await items('')), ['standup'])
+  eq(
+    'series: a window keeps the instances it overlaps',
+    ids(await single('&timeMin=2026-03-08T13:29:00Z&timeMax=2026-03-10T13:00:00Z')),
+    ['standup_20260308T130000Z', 'standup_20260309T130000Z'],
+  )
+  const busy = await post(`${base}/calendar/v3/freeBusy`, 't1', {
+    timeMin: '2026-03-09T00:00:00Z',
+    timeMax: '2026-03-11T00:00:00Z',
+    items: [{ id: 'primary' }],
+  })
+  eq(
+    'series: free/busy counts each instance',
+    field(obj(obj(obj(busy.body).calendars).primary).busy, 'start'),
+    ['2026-03-09T13:00:00Z', '2026-03-10T13:00:00Z'],
+  )
+
+  const pull = (token: string, one = true): string =>
+    `${events}?syncToken=${token}${one ? '&singleEvents=true' : ''}`
+  const states = async (url: string): Promise<JsonValue[]> =>
+    arr(obj((await api(url, 't1')).body).items).map((ev) => [
+      obj(ev).id ?? null,
+      obj(ev).status ?? null,
+    ])
+  const token = async (): Promise<string> =>
+    String(obj((await api(`${events}?singleEvents=true`, 't1')).body).nextSyncToken)
+  eq(
+    'series: a sync of single events names the instances',
+    await states(pull(before)),
+    ids(each).map((id) => [id, 'confirmed']),
+  )
+  eq('series: and one of whole series names the series', await states(pull(before, false)), [
+    ['standup', 'confirmed'],
+  ])
+
+  let mark = await token()
+  const [, second = '', third = '', last = ''] = ids(each).map(String)
+  const moved = obj((await change(second, { summary: 'Late', ...daily('16') })).body)
+  eq(
+    'series: a changed instance keeps its id and original start',
+    [moved.id ?? null, moved.summary ?? null, obj(moved.originalStartTime).dateTime ?? null],
+    [second, 'Late', '2026-03-08T21:00:00+08:00'],
+  )
+  const put = obj((await change(second, { summary: 'Put', ...daily('16') }, 'PUT')).body)
+  eq(
+    'series: and so does a replaced one',
+    [put.recurringEventId ?? null, obj(put.originalStartTime).dateTime ?? null],
+    ['standup', '2026-03-08T21:00:00+08:00'],
+  )
+  eq('series: deleting an instance', (await change(third, {}, 'DELETE')).status, 204)
+  eq('series: leaves it cancelled', await found(third), 200)
+  eq('series: only those two instances differ', await states(pull(mark)), [
+    [second, 'confirmed'],
+    [third, 'cancelled'],
+  ])
+  eq(
+    'series: the listing has the moved one once and not the cancelled one',
+    starts(await single('&orderBy=startTime')),
+    ['2026-03-06T14:00:00+00:00', '2026-03-06T21:00:00+00:00', '2026-03-10T13:00:00+00:00'],
+  )
+  eq('series: showDeleted lists it', (await single('&showDeleted=true')).length, 4)
+  eq('series: whole series list with their changed and cancelled instances', ids(await items('')), [
+    'standup',
+    second,
+    third,
+  ])
+  eq(
+    'series: no instance falls on an excluded day',
+    [
+      await found('standup_20260307T140000Z'),
+      await found('standup_20260306'),
+      await found('nobody_20260306T140000Z'),
+    ],
+    [404, 404, 404],
+  )
+
+  await change('standup', { summary: 'Daily' })
+  eq('series: another edit leaves its changed instances', ids(await items('')), [
+    'standup',
+    second,
+    third,
+  ])
+  mark = await token()
+  await change('standup', { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] })
+  const cut = new Map((await states(pull(mark))).map((row) => row as [string, string]))
+  eq(
+    'series: a sync drops the instances a shorter rule lost, the changed one too',
+    [last, second].map((id) => cut.get(id) ?? null),
+    ['cancelled', 'cancelled'],
+  )
+  const kept = 'standup_20260307T140000Z'
+  await change(kept, { summary: 'Kept' })
+  mark = await token()
+  eq('series: the series goes', (await change('standup', {}, 'DELETE')).status, 204)
+  const gone = new Map((await states(pull(mark))).map((row) => row as [string, string]))
+  eq(
+    'series: with each instance, the changed ones too',
+    ['standup_20260306T140000Z', kept].map((id) => gone.get(id) ?? null),
+    ['cancelled', 'cancelled'],
+  )
+  eq('series: and nothing is left', [await single(), await items('')], [[], []])
+  const left = await single('&showDeleted=true')
+  eq(
+    'series: but what was deleted or lost, when asked for it',
+    [ids(left).sort(), left.every((ev) => ev.status === 'cancelled')],
+    [['standup_20260306T140000Z', kept, second, third, last].sort(), true],
+  )
+
+  // A first day the rule does not give is one more than its count (live).
+  const rules: [string, string[]][] = [
+    ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20260318', ['03-04', '03-16', '03-18']],
+    ['RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3', ['03-04', '03-27', '04-24', '05-29']],
+    [
+      'RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3',
+      ['03-04', '03-31', '04-30', '05-29'],
+    ],
+    [
+      'RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1;COUNT=3',
+      ['03-04', '04-01', '05-01', '06-01'],
+    ],
+    ['RRULE:FREQ=MONTHLY;BYDAY=2TU;COUNT=3', ['03-04', '03-10', '04-14', '05-12']],
+    ['RRULE:FREQ=YEARLY;BYDAY=20MO;COUNT=1', ['03-04', '05-18']],
+    ['RRULE:FREQ=YEARLY;BYMONTH=3,5;COUNT=2', ['03-04', '05-04']],
+    ['RRULE:FREQ=MONTHLY;BYMONTHDAY=31;COUNT=3', ['03-04', '03-31', '05-31', '07-31']],
+    ['RDATE;VALUE=DATE:20260309,20260311', ['03-04', '03-09', '03-11']],
+    ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,WE;WKST=SU;COUNT=3', ['03-04', '03-15', '03-18']],
+    ['RRULE:FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3', ['03-04', '03-31', '04-30', '05-31']],
+  ]
+  for (const [rule, days] of rules) {
+    const day = { start: { date: '2026-03-04' }, end: { date: '2026-03-05' } }
+    const { id } = await made({ ...day, recurrence: [rule] })
+    eq(
+      `series: ${rule}`,
+      starts(await single()),
+      days.map((d) => `2026-${d}`),
+    )
+    eq(
+      'series: an all-day instance id ends in its day',
+      ids(await single())[1] ?? null,
+      `${String(id)}_2026${String(days[1]).replace('-', '')}`,
+    )
+    await change(String(id), {}, 'DELETE')
+  }
+  const night = await made({
+    start: { dateTime: '2026-10-31T01:30:00', timeZone: zone },
+    end: { dateTime: '2026-10-31T02:00:00', timeZone: zone },
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=3'],
+  })
+  eq(
+    'series: an hour the clock repeats is its first',
+    ids(await single()).map((id) => String(id).split('_')[1] ?? ''),
+    ['20261031T053000Z', '20261101T053000Z', '20261102T063000Z'],
+  )
+  await change(String(night.id), {}, 'DELETE')
+  await made({ ...daily('09'), recurrence: ['RRULE:FREQ=YEARLY'] })
+  eq(
+    'series: none goes past 2099',
+    starts(await single('&maxResults=2500')).at(-1) ?? null,
+    '2099-03-06T14:00:00+00:00',
+  )
+  eq(
+    'series: and a window closes it sooner',
+    (await single('&timeMax=2030-01-01T00:00:00Z')).length,
+    4,
+  )
+  for (const recurrence of [
+    ['RRULE:FREQ=HOURLY'],
+    ['RRULE:FREQ=DAILY;BYHOUR=24'],
+    ['RRULE:FREQ=DAILY;BYYEARDAY=9'],
+    ['EXDATE;TZID=Not/AZone:20260307T090000'],
+    ['RRULE:FREQ=DAILY;COUNT=2;UNTIL=20270101'],
+    ['RRULE:FREQ=DAILY;BYDAY=1MO'],
+    ['DTSTART:20260301T000000Z'],
+    ['RDATE;VALUE=DATE:20260307'],
+  ]) {
+    const refused = await post(events, 't1', { ...daily('09'), recurrence })
+    eq(`series: ${JSON.stringify(recurrence)} is a 400`, refused.status, 400)
+  }
+  const zoneless = {
+    start: { dateTime: '2026-03-06T09:00:00Z' },
+    end: { dateTime: '2026-03-06T09:30:00Z' },
+    recurrence: ['RRULE:FREQ=DAILY'],
+  }
+  eq('series: a timed one needs a zone', (await post(events, 't1', zoneless)).status, 400)
+  const halfZoned = { ...daily('09'), end: zoneless.end, recurrence: zoneless.recurrence }
+  eq('series: at its end too', (await post(events, 't1', halfZoned)).status, 400)
+  for (const row of await items('')) await change(String(row.id), {}, 'DELETE')
+
+  const hk = 'Asia/Hong_Kong'
+  await made({
+    start: { dateTime: '2026-03-06T09:00:00', timeZone: hk },
+    end: { dateTime: '2026-03-06T09:30:00', timeZone: hk },
+    id: 'hk001',
+    recurrence: [
+      'RRULE:FREQ=DAILY;UNTIL=20260309T010000Z',
+      'EXDATE;TZID=Europe/London:20260307T010000',
+    ],
+  })
+  const morning = (day: string): string => `2026-03-${day}T01:00:00+00:00`
+  eq('series: UNTIL is inclusive, and a line may name its own zone', starts(await single()), [
+    morning('06'),
+    morning('08'),
+    morning('09'),
+  ])
+  eq(
+    'series: a window ends on the instant, not the wall clock',
+    starts(await single('&timeMax=2026-03-08T02:00:00Z')),
+    [morning('06'), morning('08')],
+  )
+  await change('hk001_20260308T010000Z', { recurrence: ['RRULE:FREQ=DAILY'] })
+  eq('series: an instance repeats nothing itself', (await single()).length, 3)
+  await change('hk001', {}, 'DELETE')
+
+  await made({ ...daily('02'), id: 'gap01', recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
+  eq('series: an hour the clocks skip is read by the offset before it', starts(await single()), [
+    '2026-03-06T07:00:00+00:00',
+    '2026-03-07T07:00:00+00:00',
+    '2026-03-08T07:00:00+00:00',
+  ])
+  const late = 'gap01_20260308T070000Z'
+  for (const [body, left] of [
+    [
+      { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] },
+      ['gap01_20260306T070000Z', 'gap01_20260307T070000Z'],
+    ],
+    [{ recurrence: [] }, ['gap01']],
+    [{ status: 'cancelled' }, []],
+  ] as [Obj, string[]][]) {
+    await change('gap01', { status: 'confirmed', recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
+    await change(late, { summary: 'Changed' })
+    eq('series: a changed instance is listed', ids(await single()).includes(late), true)
+    const from = await token()
+    await change('gap01', body)
+    eq(`series: and goes with ${JSON.stringify(body)}`, ids(await single()), left)
+    const sent = new Map((await states(pull(from))).map((row) => row as [string, string]))
+    eq('series: as a sync says', sent.get(late) ?? null, 'cancelled')
+  }
+  await change('gap01', {}, 'DELETE')
+
+  await made({ ...daily('09'), id: 'once1' })
+  mark = await token()
+  await change('once1', { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] })
+  eq('series: a sync drops the event that became one', await states(pull(mark)), [
+    ['once1', 'cancelled'],
+    ['once1_20260306T140000Z', 'confirmed'],
+    ['once1_20260307T140000Z', 'confirmed'],
+  ])
+  mark = await token()
+  await change('once1', {}, 'DELETE')
+  eq('series: and never names a series that goes', await states(pull(mark)), [
+    ['once1_20260306T140000Z', 'cancelled'],
+    ['once1_20260307T140000Z', 'cancelled'],
+  ])
+
+  const old = { start: { date: '2024-01-05' }, end: { date: '2024-01-06' } }
+  await made({ ...old, id: 'old01', recurrence: ['RRULE:FREQ=WEEKLY'] })
+  eq('series: an old one still runs', starts(await single()).includes('2026-06-05'), true)
+  await change('old01', {}, 'DELETE')
+  await made({ ...old, id: 'far01', recurrence: ['RRULE:FREQ=YEARLY;COUNT=4'] })
+  eq('series: one with an end is listed whole', (await single()).length, 4)
+  for (const rule of ['RRULE:FREQ=DAILY', 'RRULE:FREQ=DAILY;COUNT=1000']) {
+    await change('far01', { recurrence: [rule] })
+    const all = starts(await single('&maxResults=2500'))
+    eq(`series: ${rule} stops at its 730th`, [all.length, all.at(-1) ?? null], [730, '2026-01-03'])
+    eq('series: which is its last anywhere', await found('far01_20260104'), 404)
+    const past = '&timeMin=2026-01-04T00:00:00Z&timeMax=2026-02-01T00:00:00Z'
+    eq('series: whatever the window', await single(past), [])
+  }
+  await change('far01', { recurrence: ['RRULE:FREQ=MONTHLY'] })
+  eq(
+    'series: a window with no end closes 30 years from now',
+    starts(await single('&timeMin=2026-01-01T00:00:00Z&maxResults=2500')).at(-1) ?? null,
+    '2056-01-05',
+  )
+  await change('far01', {}, 'DELETE')
+
+  const load = (rows: Obj): Promise<{ status: number }> =>
+    post(`${base}/_world/rows`, 't1', { events: [rows] })
+  const row = {
+    id: 'row_20260301',
+    calendarId: 'integ@example.com',
+    startDateTime: '2026-03-06T09:00:00Z',
+    endDateTime: '2026-03-06T09:30:00Z',
+    created: EPOCH,
+    updated: EPOCH,
+  }
+  const repeating = (rule: string): Obj => ({
+    ...row,
+    id: 'rowed',
+    details: JSON.stringify({ recurrence: [rule] }),
+  })
+  eq(
+    'series: a row the sim cannot repeat is a 400',
+    (await load(repeating('RRULE:FREQ=HOURLY'))).status,
+    400,
+  )
+  eq(
+    'series: a row may leave its zone out',
+    (await load(repeating('RRULE:FREQ=DAILY;COUNT=2'))).status,
+    200,
+  )
+  eq('series: and still be renamed', (await change('rowed', { summary: 'New' })).status, 200)
+  const lost = { ...repeating('RRULE:FREQ=DAILY'), id: 'lost', startTimeZone: 'Not/AZone' }
+  eq('series: a row in no zone there is is a 400', (await load(lost)).status, 400)
+  const own = { ...row, id: 'moved', details: JSON.stringify({ recurringEventId: 'rowed' }) }
+  eq('series: a changed instance may be a row of any id', (await load(own)).status, 200)
+  await change('rowed', { summary: 'Newer' })
+  const other = async (): Promise<JsonValue> => {
+    const { status, recurrence } = obj((await api(`${events}/moved`, 't1')).body)
+    return [status ?? null, recurrence ?? null]
+  }
+  eq('series: which a rename leaves', await other(), ['confirmed', null])
+  const hourly = { recurrence: ['RRULE:FREQ=HOURLY'] }
+  eq('series: a patch to such a rule is a 400', (await change('rowed', hourly)).status, 400)
+  // One that says which instance it is stands in for that one.
+  const originalStartTime = { dateTime: '2026-03-07T09:00:00Z' }
+  const stands = { recurringEventId: 'rowed', originalStartTime }
+  await load({ ...own, id: 'stands', details: JSON.stringify(stands) })
+  const expanded = async (): Promise<string[]> => {
+    const { body } = await api(`${events}?singleEvents=true`, 't1')
+    const ids = arr(obj(body).items).map((ev) => String(obj(ev).id))
+    return ids.filter((id) => id === 'stands' || id.startsWith('rowed_')).sort()
+  }
+  const first = 'rowed_20260306T090000Z'
+  eq('series: a loaded instance takes its place', await expanded(), [first, 'stands'])
+  const named = await api(`${events}/rowed_20260307T090000Z`, 't1')
+  eq('series: and answers to its name', obj(named.body).id ?? null, 'stands')
+  await change('rowed', {
+    start: { dateTime: row.startDateTime, timeZone: 'UTC' },
+    end: { dateTime: row.endDateTime, timeZone: 'UTC' },
+    recurrence: ['RRULE:FREQ=DAILY;COUNT=1'],
+  })
+  eq('series: until the series loses it', await expanded(), [first])
+  eq('series: a new rule makes no series of a changed instance', await other(), ['confirmed', null])
+  await change('rowed', {}, 'DELETE')
+  const days = { startDate: '2026-03-10', endDate: '2026-03-11' }
+  const everyDay = JSON.stringify({ recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
+  const another = { recurringEventId: 'rowed0', originalStartTime: { date: '2026-03-11' } }
+  const base0 = { calendarId: row.calendarId, created: EPOCH, updated: EPOCH }
+  await load({ ...base0, ...days, id: 'rowed0', details: everyDay })
+  await load({ ...base0, ...days, id: 'standsAllDay', details: JSON.stringify(another) })
+  const { body: allDay } = await api(`${events}?singleEvents=true&q=`, 't1')
+  eq(
+    'series: a loaded all-day one too, east of UTC',
+    arr(obj(allDay).items)
+      .map((ev) => String(obj(ev).id))
+      .filter((id) => id.startsWith('rowed0') || id === 'standsAllDay')
+      .sort(),
+    ['rowed0_20260310', 'rowed0_20260312', 'standsAllDay'],
+  )
+  await change('rowed0', { recurrence: ['RRULE:FREQ=DAILY;COUNT=1'] })
+  const { body: dropped } = await api(`${events}/rowed0_20260312`, 't1')
+  eq(
+    'series: one it loses is cancelled on its day',
+    [obj(dropped).status ?? null, obj(dropped).start ?? null],
+    ['cancelled', { date: '2026-03-12' }],
+  )
+  const text = { ...row, id: 'text0', details: '{"recurrence":"RRULE:FREQ=DAILY"}' }
+  eq('series: a row whose rule is no list is a 400', (await load(text)).status, 400)
+  eq('series: a plain row', (await load(row)).status, 200)
+  const later = { ...row, id: 'later', updated: '2027-01-02T00:00:00Z' }
+  await load(later)
+  await load({ ...row, id: 'sooner', updated: '2027-01-01T00:00:00Z' })
+  const { body: byUpdate } = await api(`${events}?orderBy=updated`, 't1')
+  const order = arr(obj(byUpdate).items).map((ev) => String(obj(ev).id))
+  eq('a listing by update ends with the newest', order.slice(-2), ['sooner', 'later'])
+  mark = await token()
+  await change(row.id, {}, 'DELETE')
+  eq('series: whose id looks like an instance syncs by it', await states(pull(mark, false)), [
+    [row.id, 'cancelled'],
+  ])
+  const many = Array.from({ length: 2501 }, (_, i) => ({ ...row, id: `many${String(i)}` }))
+  await post(`${base}/_world/rows`, 't1', { events: many })
+  const { body: page } = await api(`${events}?maxResults=9999`, 't1')
+  eq('a page ends at 2500 events', arr(obj(page).items).length, 2500)
+}
+
 async function main(): Promise<void> {
   compatibilityDirect()
   searchesAsGoogle()
@@ -2045,6 +4165,11 @@ async function main(): Promise<void> {
     await draftsHttp(at)
     await gmailHistoryHttp(at)
     await calendarSyncHttp(at)
+    await calendarSeriesHttp(at)
+    await calendarEditsHttp(at)
+    await calendarAsksHttp(at)
+    await calendarLiveHttp(at)
+    await calendarEdgesHttp(at)
     // ---- the base world is fixture rows, not constructor state
     check('a bare /reset seeds', (await reset(at, { tenants: ['t1'], epoch: EPOCH })) === 200)
     const labels = await api(`${at}/gmail/v1/users/me/labels`, 't1')
@@ -2085,6 +4210,34 @@ async function main(): Promise<void> {
     // Every timed event renders in its calendar's zone, so a zone Intl
     // cannot resolve would throw a RangeError out of a later read. Both
     // reset fields that set one refuse it here instead.
+    const badRole = await reset(at, {
+      tenants: ['t1'],
+      extras: { calendars: [{ id: 'z@example.com', accessRole: 'readr' }] },
+    })
+    check('a seeded calendar role there is not is a 400', badRole === 400, String(badRole))
+    const day = { start: { date: '2026-05-01' }, end: { date: '2026-05-02' } }
+    for (const bad of [
+      { status: 'canceled' },
+      { recurrence: ['RRULE:FREQ=HOURLY'] },
+      { extendedProperties: [] },
+      { visibility: 'secret' },
+      { attendees: [{}] },
+      { reminders: { useDefault: false, overrides: [{ method: 'fax', minutes: 5 }] } },
+    ]) {
+      const events = [{ ...day, ...bad }]
+      const refused = await reset(at, {
+        tenants: ['t1'],
+        extras: { calendars: [{ id: 'z@example.com', events }] },
+      })
+      check(`a seeded event of ${JSON.stringify(bad)} is a 400`, refused === 400, String(refused))
+    }
+    const mailed = await reset(at, {
+      tenants: ['t1'],
+      extras: {
+        calendars: [{ id: 'z@example.com', events: [{ ...day, eventType: 'fromGmail' }] }],
+      },
+    })
+    check('a seeded event may come from an email', mailed === 200, String(mailed))
     const badDefault = await reset(at, {
       tenants: ['t1'],
       extras: { calendarTimeZone: 'Not/AZone' },
@@ -2259,9 +4412,7 @@ async function main(): Promise<void> {
       const err = obj(obj(r.body).error)
       check(
         name,
-        r.status === 400 &&
-          err.status === 'INVALID_ARGUMENT' &&
-          String(err.message).includes(message),
+        r.status === 400 && arr(err.errors).length === 1 && String(err.message).includes(message),
         `${String(r.status)} ${JSON.stringify(r.body)}`,
       )
     }
@@ -2328,7 +4479,7 @@ async function main(): Promise<void> {
     })
 
     const window = await api(
-      `${events}?timeMin=2026-02-03T00:00:00Z&timeMax=2026-02-04T00:00:00Z&orderBy=startTime`,
+      `${events}?timeMin=2026-02-03T00:00:00Z&timeMax=2026-02-04T00:00:00Z&singleEvents=true&orderBy=startTime`,
       't1',
     )
     eq(
@@ -2342,15 +4493,11 @@ async function main(): Promise<void> {
       items: [{ id: 'primary' }],
     })
     eq(
-      'and free/busy reports each as a finite block',
+      'and free/busy reports them as finite blocks, joined where they overlap',
       arr(obj(obj(obj(fb.body).calendars).primary).busy).map(
         (b) => `${String(obj(b).start)}/${String(obj(b).end)}`,
       ),
-      [
-        '2026-02-03T08:00:00.000Z/2026-02-03T08:30:00.000Z',
-        '2026-02-03T10:00:00.000Z/2026-02-03T11:00:00.000Z',
-        '2026-02-03T10:30:00.000Z/2026-02-03T11:00:00.000Z',
-      ],
+      ['2026-02-03T08:00:00Z/2026-02-03T08:30:00Z', '2026-02-03T10:00:00Z/2026-02-03T11:00:00Z'],
     )
 
     // ---- the cached tenant world, and the four ways it can go stale
@@ -3046,6 +5193,12 @@ async function testSharedWorld(): Promise<void> {
       const body = new URLSearchParams({ refresh_token: `default:${who}` })
       assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
     }
+
+    const day = { start: { date: '2026-03-02' }, end: { date: '2026-03-03' } }
+    const team = `/calendar/v3/calendars/${integ}/events`
+    const { id } = (await as(ana, 'POST', team, day)).body
+    const { creator } = (await as(ben, 'GET', `${team}/${String(id)}`)).body
+    assert.deepEqual(creator, { email: ana }, 'an event says who made it, whoever reads it')
 
     assert.deepEqual(await names(ana), ['Budget', 'Diary', 'Plans'])
     assert.deepEqual(await names(ben), ['Budget', 'Plans'], 'a folder shares what is in it')

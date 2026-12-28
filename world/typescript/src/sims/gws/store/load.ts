@@ -14,6 +14,7 @@
 
 import { SeedError, select } from '../../../engine/index.ts'
 import type { JsonValue } from '../../../engine/index.ts'
+import { isRecurrence } from '../calendar/recurrence.ts'
 import { asObj, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
@@ -112,6 +113,19 @@ function eventTime(
     ...(date === null ? {} : { date }),
     ...(dateTime === null ? {} : { dateTime }),
     ...(timeZone === null ? {} : { timeZone }),
+  }
+}
+
+/** Refuses rows holding a series the calendar could not list. */
+export function refuseUnreadable(db: Db, tenant: string): void {
+  for (const row of select<Model.Event>(db, 'Event', 'tenant = ?', tenant)) {
+    const { recurrence = null } = obj(row.details)
+    const start = eventTime(row.startDate, row.startDateTime, row.startTimeZone)
+    const repeats = Array.isArray(recurrence) ? recurrence.length > 0 : recurrence !== null
+    if (repeats && !isRecurrence(start, recurrence, 'UTC')) {
+      const lines = JSON.stringify(recurrence)
+      throw new SeedError(`events row ${row.id} repeats by lines the sim cannot read: ${lines}`)
+    }
   }
 }
 

@@ -12,17 +12,58 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isDeepStrictEqual } from 'node:util'
+
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent, EventTime } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
 import { holdsPhrase, termsOf } from '../wire/words.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { invalidArgument, ok } from '../wire/reply.ts'
+import { ok } from '../wire/reply.ts'
+import { EVENT_TYPES, seededDetails } from './details.ts'
+import {
+  instanceNamed,
+  instanceOf,
+  instancesOf,
+  isRecurrence,
+  isSeries,
+  lostInstance,
+  seriesIdIn,
+  slotIdOf,
+} from './recurrence.ts'
+import {
+  Refused,
+  badPage,
+  badRequest,
+  choicesIn,
+  emptyRange,
+  flagIn,
+  instantIn,
+  invalid,
+  invalidParameter,
+  required,
+  staleToken,
+  syncAlone,
+  tagged,
+  wholeIn,
+  zoneIn,
+} from './request.ts'
+import {
+  asRead,
+  cancelledStub,
+  fmtEvent,
+  isVisible,
+  organizerOf,
+  strictness,
+  uidOf,
+  withVisibility,
+} from './resource.ts'
+import type { View } from './resource.ts'
 import {
   eventEndMs,
   eventStartMs,
-  formatEventTime,
+  isDated,
   isIanaZone,
   parseDate,
   parseDateTime,
@@ -30,6 +71,20 @@ import {
 } from './zone.ts'
 
 const DEFAULT_MAX_RESULTS = 250
+const MOST_RESULTS = 2500
+// Live, an `updatedMin` 29 days old was read and one 30 days old was not.
+const MOST_DAYS_BACK = 29
+const ENDS_DIFFER = 'Start and end times must either both be date or both be dateTime.'
+const NOT_WITH_SYNC = [
+  'iCalUID',
+  'orderBy',
+  'privateExtendedProperty',
+  'q',
+  'sharedExtendedProperty',
+  'timeMin',
+  'timeMax',
+  'updatedMin',
+]
 
 export function calendarOr404(st: GwsState, id: string): CalendarEntry | null {
   const key = id === 'primary' ? st.account().emailAddress : id
@@ -45,71 +100,254 @@ export function eventsOf(st: GwsState, calendarId: string): Map<string, Calendar
   return bucket
 }
 
-export function fmtEvent(cal: CalendarEntry, ev: CalendarEvent, renderTz?: string): JsonObj {
-  // The calendar's zone is what a single event renders in; a list
-  // renders in the zone its `timeZone` parameter asked for, which is
-  // the only place the two differ.
-  const tz = renderTz ?? cal.timeZone
-  const out: JsonObj = {
-    kind: 'calendar#event',
-    id: ev.id,
-    status: ev.status,
-    start: { ...formatEventTime(ev.start, tz) },
-    end: { ...formatEventTime(ev.end, tz) },
-    created: ev.created,
-    updated: ev.updated,
-    iCalUID: `${ev.id}@google.com`,
-    htmlLink: `https://www.google.com/calendar/event?eid=${ev.id}`,
+// The ids of the instances that are rows of their own, as one somebody changed
+// or cancelled is.
+function slotsHeld(events: Iterable<CalendarEvent>, cal: CalendarEntry): Set<string> {
+  return new Set([...events].map((ev) => slotIdOf(ev, cal.timeZone) ?? ev.id))
+}
+
+/** A calendar's events with each series as its instances, up to `before` when it is not null. */
+export function singleEventsOf(
+  st: GwsState,
+  cal: CalendarEntry,
+  before: number | null,
+): CalendarEvent[] {
+  const events = [...eventsOf(st, cal.id).values()]
+  const held = slotsHeld(events, cal)
+  return events.flatMap((ev) =>
+    isSeries(ev) ? instancesOf(ev, cal.timeZone, before).filter(({ id }) => !held.has(id)) : [ev],
+  )
+}
+
+/**
+ * The instances a calendar's series once had and have no more, which nobody had
+ * changed. Calendar keeps them, cancelled (live); here the change log names them.
+ */
+function lostInstancesOf(st: GwsState, cal: CalendarEntry): CalendarEvent[] {
+  const bucket = eventsOf(st, cal.id)
+  const named = new Set<string>()
+  for (const [, calendarId, id] of st.calendarChanges) if (calendarId === cal.id) named.add(id)
+  const lost = [...named].filter((id) => !bucket.has(id) && bucket.has(seriesIdIn(id) ?? ''))
+  if (lost.length === 0) return []
+  const has = slotsHeld(bucket.values(), cal)
+  for (const { id } of singleEventsOf(st, cal, null)) has.add(id)
+  return lost.flatMap((id) => {
+    const series = bucket.get(seriesIdIn(id) ?? '')
+    return series === undefined || has.has(id) ? [] : [lostInstance(series, id)]
+  })
+}
+
+/** The event an id names: a row, or an instance a series has or once had. */
+export function eventNamed(
+  st: GwsState,
+  cal: CalendarEntry,
+  id: string,
+): CalendarEvent | undefined {
+  const bucket = eventsOf(st, cal.id)
+  const series = bucket.get(seriesIdIn(id) ?? '')
+  return (
+    bucket.get(id) ??
+    [...bucket.values()].find((ev) => slotIdOf(ev, cal.timeZone) === id) ??
+    (series !== undefined && isSeries(series)
+      ? instanceNamed(series, id, cal.timeZone)
+      : undefined) ??
+    (series === undefined ? undefined : lostInstancesOf(st, cal).find((ev) => ev.id === id))
+  )
+}
+
+/**
+ * Records a write for the next sync: the event, and each instance its series
+ * had before it or has now. A row that becomes a series is logged before its
+ * instances, any other after them: `syncedEvents` reads that order.
+ */
+export function noteEventChange(
+  st: GwsState,
+  cal: CalendarEntry,
+  was: CalendarEvent | undefined,
+  is: CalendarEvent,
+): void {
+  const held = slotsHeld(eventsOf(st, cal.id).values(), cal)
+  const ids = new Set(was !== undefined && !isSeries(was) ? [was.id] : [])
+  for (const ev of [was, is]) {
+    if (ev === undefined || !isSeries(ev)) continue
+    for (const { id } of instancesOf(ev, cal.timeZone, null)) if (!held.has(id)) ids.add(id)
   }
-  // freeBusyReader sees availability only: no summary, description or
-  // location ever reaches the caller, which is what makes a day directory
-  // on such a calendar render opaque busy blocks.
-  if (cal.accessRole !== 'freeBusyReader') {
-    if (ev.summary !== undefined) out.summary = ev.summary
-    if (ev.description !== undefined) out.description = ev.description
-    if (ev.location !== undefined) out.location = ev.location
-    if (ev.attendees !== undefined) out.attendees = ev.attendees
-    Object.assign(out, ev.details)
-  }
+  ids.add(is.id)
+  for (const id of ids) st.noteCalendarChange(cal.id, id)
+}
+
+// `one` with each of these fields that differs between `was` and `is`.
+function withChanges<T extends object>(one: T, was: T, is: T, names: (keyof T)[]): T {
+  const out = { ...one }
+  for (const name of names) if (!isDeepStrictEqual(was[name], is[name])) out[name] = is[name]
   return out
 }
 
-// Each word is looked for on its own and whole, among the event's text and its
-// guests.
-export function matchesQ(ev: CalendarEvent, q: string): boolean {
-  const guests = asObjArr(ev.attendees).flatMap((guest) => [guest.displayName, guest.email])
-  const text = [ev.summary, ev.description, ev.location, ...guests].join(' ')
+const lengthOf = (ev: CalendarEvent): number => eventEndMs(ev, 'UTC') - eventStartMs(ev, 'UTC')
+
+// `end` moved to `length` after `start`, counted in days for a whole day.
+function endAfter(start: EventTime, length: number, end: EventTime): EventTime {
+  const dateTime = new Date((slotMs(start, 'UTC') ?? 0) + length).toISOString()
+  return start.date === undefined ? { ...end, dateTime } : { date: dateTime.slice(0, 10) }
+}
+
+// A changed instance after a write to its series: it takes what the write
+// really changed, a new length too, and keeps its own start and the rest. One
+// somebody deleted stays so.
+function followed(one: CalendarEvent, was: CalendarEvent, is: CalendarEvent): CalendarEvent {
+  const next = withChanges(one, was, is, ['summary', 'description', 'location', 'attendees'])
+  if (one.status !== 'cancelled' && was.status !== is.status) next.status = is.status
+  const names = new Set([...Object.keys(was.details), ...Object.keys(is.details)])
+  names.delete('recurrence')
+  next.details = withChanges(one.details, was.details, is.details, [...names])
+  // One loaded as stricter than its series is not opened by it.
+  if (strictness(one) > Math.max(strictness(was), strictness(is))) {
+    next.details = withVisibility(next, one)
+  }
+  if (sequenceOf(next) < sequenceOf(one)) next.details.sequence = sequenceOf(one)
+  if (lengthOf(was) !== lengthOf(is)) next.end = endAfter(one.start, lengthOf(is), one.end)
+  if (isDeepStrictEqual(next, one)) return one
+  return { ...next, updated: was.updated === is.updated ? one.updated : is.updated }
+}
+
+/** How often an event changed in a way its guests answer again. */
+export function sequenceOf(ev: CalendarEvent): number {
+  return Number(ev.details.sequence ?? 0)
+}
+
+// Live Calendar keeps a changed instance its series lost as a cancelled event of
+// its own.
+function lostFrom(one: CalendarEvent, is: CalendarEvent): CalendarEvent {
+  const { originalStartTime: _, recurringEventId: __, ...details } = one.details
+  if (one.status !== 'cancelled') details.sequence = sequenceOf(one) + 1
+  return { ...one, status: 'cancelled', details, updated: is.updated }
+}
+
+/**
+ * Brings a series' changed instances in line with a write to it. One it no
+ * longer has stays as a cancelled event of its own (live), until the series has
+ * one there again.
+ */
+export function followSeries(
+  st: GwsState,
+  cal: CalendarEntry,
+  was: CalendarEvent,
+  is: CalendarEvent,
+): void {
+  const bucket = eventsOf(st, cal.id)
+  const runs = isSeries(is) && is.status !== 'cancelled'
+  const [before, after] = [asRead(cal, was), asRead(cal, is)]
+  const slots = new Set(runs ? instancesOf(is, cal.timeZone, null).map(({ id }) => id) : [])
+  for (const one of [...bucket.values()]) {
+    if (instanceOf(one) === is.id) {
+      // A loaded row need not say which instance it is.
+      const slot = slotIdOf(one, cal.timeZone)
+      const next =
+        runs && (slot === undefined || slots.has(slot))
+          ? followed(one, before, after)
+          : lostFrom(one, is)
+      if (next === one) continue
+      bucket.set(one.id, next)
+    } else if (
+      runs &&
+      one.status === 'cancelled' &&
+      seriesIdIn(one.id) === is.id &&
+      slots.has(one.id)
+    ) {
+      bucket.delete(one.id)
+    } else {
+      continue
+    }
+    st.noteCalendarChange(cal.id, one.id)
+  }
+}
+
+// Where a working location event says it is.
+function placesIn(ev: CalendarEvent): JsonValue[] {
+  const { customLocation, officeLocation } = asObj(ev.details.workingLocationProperties)
+  const { buildingId = '', deskId = '', label = '' } = asObj(officeLocation)
+  return [buildingId, deskId, label, asObj(customLocation).label ?? '']
+}
+
+// Each word is looked for on its own and whole, among the event's text and the
+// people on it.
+export function matchesQ(cal: CalendarEntry, ev: CalendarEvent, q: string): boolean {
+  const people = [organizerOf(cal), ...asObjArr(ev.attendees)]
+  const names = people.flatMap(({ displayName, email }) => [displayName, email])
+  const text = [ev.summary, ev.description, ev.location, ...names, ...placesIn(ev)].join(' ')
   return termsOf(q).every((term) => holdsPhrase(text, term))
 }
 
 const STATUSES = ['confirmed', 'tentative', 'cancelled']
-const DETAILS = [
-  'anyoneCanAddSelf',
-  'attachments',
-  'colorId',
-  'conferenceData',
-  'eventType',
-  'extendedProperties',
-  'guestsCanInviteOthers',
-  'guestsCanModify',
-  'guestsCanSeeOtherGuests',
-  'recurrence',
-  'reminders',
-  'source',
-  'transparency',
-  'visibility',
-]
 
 /** The status a body sets, `fallback` when it sets none, or the 400 for a bad one. */
-export function statusOf(body: JsonObj, fallback: string): string | Reply {
+export function statusOf(body: JsonObj, fallback: string): string {
   if (body.status === undefined) return fallback
   const status = asStr(body.status) ?? ''
-  return STATUSES.includes(status) ? status : invalidArgument('Invalid event status.')
+  if (!STATUSES.includes(status)) throw badRequest()
+  return status
 }
 
-/** The other fields a body sets, kept as they came. */
-export function detailsOf(body: JsonObj): JsonObj {
-  return Object.fromEntries(Object.entries(body).filter(([name]) => DETAILS.includes(name)))
+// Each `name=value` a query asks of one kind of extended property, all of which
+// an event must have.
+function propertiesAsked(query: URLSearchParams, scope: string): [string, string][] {
+  return query.getAll(`${scope}ExtendedProperty`).map((asked) => {
+    const [, name, value] = /^([^=]+)=(.*)$/s.exec(asked) ?? []
+    if (name === undefined || value === undefined) {
+      throw new Refused(
+        400,
+        'incompleteExtendedPropertyMatch',
+        'A key or value missing in the extended_properties_match.',
+        { domain: 'calendar' },
+      )
+    }
+    return [name, value]
+  })
+}
+
+// Whether an event is one the filters of a listing ask for.
+function filterOf(cal: CalendarEntry, query: URLSearchParams): (ev: CalendarEvent) => boolean {
+  const q = query.get('q')
+  const uid = query.get('iCalUID')
+  const types = choicesIn(query, 'eventTypes', EVENT_TYPES, true)
+  const asked = ['private', 'shared'].map(
+    (scope) => [scope, propertiesAsked(query, scope)] as const,
+  )
+  return (ev) => {
+    // What the reader is not shown finds nothing.
+    const visible = isVisible(cal, ev)
+    const { eventType, extendedProperties } = visible ? ev.details : {}
+    const properties = asObj(extendedProperties)
+    return (
+      (uid === null || uidOf(ev) === uid) &&
+      (types.length === 0 || types.includes(asStr(eventType) ?? 'default')) &&
+      (q === null || (visible && matchesQ(cal, ev, q))) &&
+      asked.every(([scope, pairs]) =>
+        pairs.every(([name, value]) => asObj(properties[scope])[name] === value),
+      )
+    )
+  }
+}
+
+export function viewOf(query: URLSearchParams, tz: string): View {
+  return { tz, maxAttendees: wholeIn(query, 'maxAttendees') }
+}
+
+function pageOfEvents(st: GwsState, cal: CalendarEntry, items: JsonValue[], next: JsonObj): Reply {
+  const updated = [...eventsOf(st, cal.id).values()].map((ev) => Date.parse(ev.updated))
+  return ok(
+    tagged({
+      kind: 'calendar#events',
+      summary: cal.summary,
+      description: '',
+      updated: new Date(updated.reduce((a, b) => Math.max(a, b), st.epochMs)).toISOString(),
+      timeZone: cal.timeZone,
+      accessRole: cal.accessRole,
+      defaultReminders: [],
+      items,
+      ...next,
+    }),
+  )
 }
 
 export function listCalendarEvents(
@@ -117,79 +355,114 @@ export function listCalendarEvents(
   cal: CalendarEntry,
   query: URLSearchParams,
 ): Reply {
-  const asked = query.get('timeZone')
-  // Rendering in this zone means handing it to Intl, which throws a
-  // RangeError for anything it cannot resolve. The request is refused
-  // instead of crashing the read. (The generic refusal, not a probed
-  // per-field wording.)
-  if (asked !== null && !isIanaZone(asked)) return invalidFormat()
-  const tz = asked ?? cal.timeZone
+  const view = viewOf(query, zoneIn(query.get('timeZone'), cal.timeZone))
+  const max = Math.min(wholeIn(query, 'maxResults') ?? DEFAULT_MAX_RESULTS, MOST_RESULTS)
+  // Who may read only when a calendar is busy gets each instance on its own.
+  const single = flagIn(query, 'singleEvents') || cal.accessRole === 'freeBusyReader'
+  const showDeleted = flagIn(query, 'showDeleted')
+  for (const name of ['alwaysIncludeEmail', 'showHiddenInvitations']) flagIn(query, name)
+  const [orderBy] = choicesIn(query, 'orderBy', ['startTime', 'updated'])
+  if (orderBy === 'startTime' && !single) {
+    throw invalidParameter(
+      'orderBy',
+      'The requested ordering is not available for the particular query.',
+      'invalid',
+    )
+  }
   const syncToken = query.get('syncToken')
-  if (syncToken !== null) return syncedEvents(st, cal, query, syncToken, tz)
-  const showDeleted = query.get('showDeleted') === 'true'
-  const q = query.get('q')
-  const timeMin = query.get('timeMin')
-  const timeMax = query.get('timeMax')
-  let rows = [...eventsOf(st, cal.id).values()]
-  if (!showDeleted) rows = rows.filter((ev) => ev.status !== 'cancelled')
+  if (syncToken !== null && syncToken !== '')
+    return syncedEvents(st, cal, query, syncToken, view, max, single)
+  // The bounds are read to the second, whatever part of one they name.
+  const [from, to] = ['timeMin', 'timeMax'].map((name) => {
+    const at = instantIn(query.get(name))
+    return at === null ? null : Math.floor(at / 1000) * 1000
+  }) as [number | null, number | null]
+  const updatedMin = instantIn(query.get('updatedMin'))
+  if (updatedMin !== null && updatedMin < Date.parse(st.current()) - MOST_DAYS_BACK * 86_400_000) {
+    throw new Refused(
+      410,
+      'updatedMinTooLongAgo',
+      'The requested minimum modification time lies too far in the past.',
+      { domain: 'calendar', locationType: 'parameter', location: 'updatedMin' },
+    )
+  }
+  // Live Calendar closes single events' window that has a start and no end 30
+  // years from now.
+  const horizon = new Date(st.current())
+  horizon.setUTCFullYear(horizon.getUTCFullYear() + 30)
+  const before = to ?? (single && from !== null ? horizon.getTime() : null)
+  let rows = single ? singleEventsOf(st, cal, before) : [...eventsOf(st, cal.id).values()]
+  if (updatedMin !== null || showDeleted) {
+    if (single) rows.push(...lostInstancesOf(st, cal))
+    rows = rows.filter((ev) => Date.parse(ev.updated) >= (updatedMin ?? -Infinity))
+  } else {
+    // A listing of whole series says which of their instances are cancelled.
+    rows = rows.filter(
+      (ev) => ev.status !== 'cancelled' || (!single && instanceOf(ev) !== undefined),
+    )
+  }
   // timeMin is a lower bound on the event's END and timeMax an upper bound on
   // its START, both exclusive: the pair is an OVERLAP query, not containment,
   // so a multi-day or midnight-crossing event is returned by every day window
   // it touches.
-  if (timeMin !== null) {
-    const bound = Date.parse(timeMin)
-    rows = rows.filter((ev) => eventEndMs(ev, cal.timeZone) > bound)
+  const isIn = (ev: CalendarEvent): boolean =>
+    eventEndMs(ev, cal.timeZone) > (from ?? -Infinity) &&
+    eventStartMs(ev, cal.timeZone) < (before ?? Infinity)
+  // A listing of whole series has one that was due in the window, and a changed
+  // instance that was due in it or is in it now.
+  const wasDue = (ev: CalendarEvent): boolean => {
+    if (isSeries(ev)) return instancesOf(ev, cal.timeZone, before).some(isIn)
+    const start = asObj(ev.details.originalStartTime)
+    if (slotMs(start, cal.timeZone) === null) return false
+    const series = eventsOf(st, cal.id).get(instanceOf(ev) ?? '') ?? ev
+    return isIn({ ...ev, start, end: endAfter(start, lengthOf(series), {}) })
   }
-  if (timeMax !== null) {
-    const bound = Date.parse(timeMax)
-    rows = rows.filter((ev) => eventStartMs(ev, cal.timeZone) < bound)
+  if (from !== null || to !== null) {
+    rows = rows.filter((ev) => (!isSeries(ev) && isIn(ev)) || (!single && wasDue(ev)))
   }
-  if (q !== null) rows = rows.filter((ev) => matchesQ(ev, q))
-  if (query.get('orderBy') === 'startTime') {
+  if (from !== null && to !== null && to <= from) rows = []
+  rows = rows.filter(filterOf(cal, query))
+  if (orderBy === 'startTime') {
     rows.sort((a, b) => eventStartMs(a, cal.timeZone) - eventStartMs(b, cal.timeZone))
+  } else if (orderBy === 'updated') {
+    rows.sort((a, b) => Date.parse(a.updated) - Date.parse(b.updated))
   }
   // The first page fixes the sync token the listing ends with, and each page
   // token carries it beside the next row's index, so an event edited between
   // pages stays after that token and reaches the next pull.
   const paging = /^(\d+)\.(\d+)$/.exec(query.get('pageToken') ?? `${syncTokenOf(st)}.0`)
-  if (paging === null) return invalidArgument('Bad Request')
+  if (paging === null) throw badPage()
   const [, bound = '0', offset = '0'] = paging
-  const max = Number(query.get('maxResults') ?? String(DEFAULT_MAX_RESULTS))
   const start = Number(offset)
   const page = rows.slice(start, start + max)
-  const out: JsonObj = {
-    kind: 'calendar#events',
-    summary: cal.summary,
-    timeZone: tz,
-    accessRole: cal.accessRole,
-    // The list reports `tz` as the collection's zone, so its items are
-    // rendered in it: `?timeZone=UTC` on a non-UTC calendar otherwise
-    // reported UTC and handed back calendar-offset times, and a caller
-    // grouping by local date read the wrong day.
-    items: page.map((ev) => fmtEvent(cal, ev, tz)),
-  }
-  if (start + max < rows.length) out.nextPageToken = `${bound}.${start + max}`
-  else out.nextSyncToken = bound
-  return ok(out)
+  const items = page.map((ev) => shownIn(st, cal, ev, view, showDeleted))
+  return pageOfEvents(
+    st,
+    cal,
+    items,
+    start + max < rows.length
+      ? { nextPageToken: `${bound}.${start + max}` }
+      : { nextSyncToken: bound },
+  )
+}
+
+// An event in a listing: a cancelled one is whole only for a reader who asks
+// for deleted ones.
+function shownIn(
+  st: GwsState,
+  cal: CalendarEntry,
+  ev: CalendarEvent,
+  view: View,
+  showDeleted: boolean,
+): JsonObj {
+  return ev.status === 'cancelled' && !showDeleted
+    ? cancelledStub(ev, view.tz)
+    : fmtEvent(st, cal, ev, view)
 }
 
 export interface EventTimes {
   start: EventTime
   end: EventTime
-}
-
-const MISSING_END = 'Missing end time.'
-const EMPTY_RANGE = 'The specified time range is empty.'
-// Google's refusal for an end that falls strictly before its start. Equal
-// ends are ACCEPTED, for a timed event and an all-day one alike (probed
-// live 2026-09-15), so the comparison here is `<`, never `<=`.
-
-// Google's answer for a value its parser cannot read at all: a bare
-// `Bad Request`, with no mention of the field or the value. Probed live
-// against an unparseable dateTime and an impossible calendar date
-// (2026-02-30), which answer identically.
-function invalidFormat(): Reply {
-  return invalidArgument('Bad Request')
 }
 
 function readSlot(
@@ -208,30 +481,30 @@ function readSlot(
   return slot
 }
 
-// The refusal one slot earns, or null when it is a well-formed event time.
+// Refuses a slot that is no well-formed event time.
 // The Event resource takes `date` as yyyy-mm-dd, `dateTime` as RFC3339 with
 // an offset unless the slot names its own `timeZone`, and never both in
 // one slot. Checked here, before anything is stored, because a value that
 // gets through is one the read side turns into NaN: a bounded list drops
 // the event, orderBy=startTime sorts on garbage, and free/busy skips it.
-function slotRefusal(slot: EventTime, which: 'start' | 'end'): Reply | null {
+function checkSlot(slot: EventTime, which: 'start' | 'end'): void {
   if (slot.date !== undefined && slot.dateTime !== undefined) {
-    return invalidArgument(`Invalid ${which} time.`)
+    throw invalid(`Invalid ${which} time.`)
   }
   if (slot.timeZone !== undefined && !isIanaZone(slot.timeZone)) {
-    return invalidArgument(`Invalid time zone definition for ${which} time.`)
+    throw invalid(`Invalid time zone definition for ${which} time.`)
   }
   if (slot.dateTime !== undefined) {
     const parsed = parseDateTime(slot.dateTime)
-    if (parsed === null) return invalidFormat()
+    if (parsed === null) throw badRequest()
     // A readable wall clock with nothing to resolve it by is a different
     // refusal from an unreadable value, and the live API says so.
     if (parsed.offset === null && slot.timeZone === undefined) {
-      return invalidArgument(`Missing time zone definition for ${which} time.`)
+      throw required(`Missing time zone definition for ${which} time.`)
     }
+    if (!isDated(slotMs(slot, 'UTC') ?? 0)) throw badRequest()
   }
-  if (slot.date !== undefined && parseDate(slot.date) === null) return invalidFormat()
-  return null
+  if (slot.date !== undefined && parseDate(slot.date) === null) throw badRequest()
 }
 
 // The start and end an insert or patch body asks for, or the 400 that
@@ -241,15 +514,16 @@ export function readEventTimes(
   body: JsonObj,
   calendarTz: string,
   fallback?: CalendarEvent,
-): EventTimes | Reply {
+): EventTimes {
   const start = readSlot(body.start, fallback?.start)
   const end = readSlot(body.end, fallback?.end)
-  if (start === undefined || end === undefined) return invalidArgument(MISSING_END)
-  for (const t of [start, end]) {
-    if (t.date === undefined && t.dateTime === undefined) return invalidArgument(MISSING_END)
-  }
-  const refused = slotRefusal(start, 'start') ?? slotRefusal(end, 'end')
-  if (refused !== null) return refused
+  if (end === undefined || (end.date ?? end.dateTime) === undefined)
+    throw required('Missing end time.')
+  if (start === undefined || (start.date ?? start.dateTime) === undefined)
+    throw invalid(ENDS_DIFFER)
+  checkSlot(start, 'start')
+  checkSlot(end, 'end')
+  if ((start.date === undefined) !== (end.date === undefined)) throw invalid(ENDS_DIFFER)
   // Ordering is checked only once both slots are known readable, so a
   // malformed value earns its own refusal rather than an empty-range one.
   // The zone is the calendar's, which is what an all-day slot resolves by
@@ -257,7 +531,17 @@ export function readEventTimes(
   // wall clocks.
   const from = slotMs(start, calendarTz)
   const to = slotMs(end, calendarTz)
-  if (from !== null && to !== null && to < from) return invalidArgument(EMPTY_RANGE)
+  // Equal ends are accepted, timed or all-day (probed live 2026-09-15).
+  if (from !== null && to !== null && to < from) throw emptyRange()
+  // A write that moves neither the times nor the recurrence leaves a loaded
+  // series as it came.
+  const { recurrence = fallback?.details.recurrence ?? null } = body
+  const moves = [body.start, body.end, body.recurrence].some((sent) => sent !== undefined)
+  if (moves && recurrence !== null && !(Array.isArray(recurrence) && recurrence.length === 0)) {
+    if (!isRecurrence(start, recurrence, calendarTz)) {
+      throw invalid('Invalid recurrence rule.')
+    }
+  }
   return { start, end }
 }
 
@@ -270,10 +554,10 @@ export function makeEvent(
   const now = st.now()
   const ev: CalendarEvent = {
     id: id ?? freeEventId(st),
-    status: asStr(body.status) ?? 'confirmed',
+    status: statusOf(body, 'confirmed'),
     start: times.start,
     end: times.end,
-    details: detailsOf(body),
+    details: seededDetails(body),
     created: now,
     updated: now,
   }
@@ -300,7 +584,7 @@ export function eventIdTaken(st: GwsState, id: string): boolean {
 
 // The next minted id no event holds: a caller may pin an id of the minted
 // shape, and a minted one must not replace it.
-function freeEventId(st: GwsState): string {
+export function freeEventId(st: GwsState): string {
   let id = st.nextEventId()
   while (eventIdTaken(st, id)) id = st.nextEventId()
   return id
@@ -312,52 +596,75 @@ function syncTokenOf(st: GwsState): string {
 }
 
 // An events listing asked with a sync token: each event of the calendar made,
-// changed or deleted since, at its newest state, a deleted one as Calendar
-// names it, `cancelled` with its id alone. Every change is kept, so no token
+// changed or deleted since, at its newest state. Every change is kept, so no token
 // is too old; a test that wants Calendar's 410 for one arms it.
 // The first page fixes the last change the pull covers, and each page token
 // carries that bound and the change its page ended at. An event changed
 // between pages leaves this pull, so the pages after it stay where they
 // were, and its change reaches the next pull. A page token that is not one
-// earns the generic refusal, not a probed wording.
+// is refused as one of a plain listing is.
 function syncedEvents(
   st: GwsState,
   cal: CalendarEntry,
   query: URLSearchParams,
   token: string,
-  tz: string,
+  view: View,
+  max: number,
+  single: boolean,
 ): Reply {
-  if (!/^\d+$/.test(token)) return invalidArgument('Invalid sync token value.')
+  const other = NOT_WITH_SYNC.find((name) => query.has(name))
+  if (other !== undefined || query.get('showDeleted')?.toLowerCase() === 'false') {
+    throw syncAlone(other ?? 'showDeleted')
+  }
+  if (!/^\d+$/.test(token) || Number(token) > Number(syncTokenOf(st))) throw staleToken()
   const after = Number(token)
   const page = /^(\d+)\.(\d+)$/.exec(query.get('pageToken') ?? `${syncTokenOf(st)}.${after}`)
-  if (page === null) return invalidArgument('Bad Request')
+  if (page === null) throw badPage()
   const bound = Number(page[1])
   const from = Number(page[2])
+  // A pull of single events names a series by its instances, any other by itself.
+  const bucket = eventsOf(st, cal.id)
+  const held = single
+    ? new Map(
+        [...singleEventsOf(st, cal, null), ...lostInstancesOf(st, cal)].map((ev) => [ev.id, ev]),
+      )
+    : new Map(bucket)
+  const changes = st.calendarChanges.filter(
+    ([seq, calendarId]) => seq > after && calendarId === cal.id,
+  )
+  const written = new Set(changes.map(([, , id]) => id))
+  const wasSeries = new Set<string>()
   const latest = new Map<string, number>()
-  for (const [seq, calendarId, eventId] of st.calendarChanges) {
-    if (seq <= after || calendarId !== cal.id) continue
+  for (const [seq, , eventId] of changes) {
+    const series = seriesIdIn(eventId) ?? ''
+    const instance = bucket.has(series) || written.has(series)
+    // A series whose instances come first in the log was one already, so a
+    // reader of single events never had it.
+    if (instance && !latest.has(series)) wasSeries.add(series)
+    if (!held.has(eventId) && (single ? wasSeries.has(eventId) : instance)) continue
     latest.delete(eventId)
     latest.set(eventId, seq)
   }
-  const due = [...latest].filter(([, seq]) => seq > from && seq <= bound)
-  const max = Number(query.get('maxResults') ?? String(DEFAULT_MAX_RESULTS))
-  const shown = due.slice(0, max)
-  const bucket = eventsOf(st, cal.id)
-  const items: JsonValue[] = shown.map(([id]) => {
-    const ev = bucket.get(id)
-    return ev === undefined
-      ? { kind: 'calendar#event', id, status: 'cancelled' }
-      : fmtEvent(cal, ev, tz)
+  // Every other filter is refused above; a deleted event is named whatever its type.
+  const isAsked = filterOf(cal, query)
+  const due = [...latest].filter(([id, seq]) => {
+    const ev = held.get(id)
+    const named = ev === undefined || ev.status === 'cancelled' || isAsked(ev)
+    return named && seq > from && seq <= bound
   })
-  const out: JsonObj = {
-    kind: 'calendar#events',
-    summary: cal.summary,
-    timeZone: tz,
-    accessRole: cal.accessRole,
-    items,
-  }
+  const shown = due.slice(0, max)
+  const items = shown.map(([id]): JsonValue => {
+    const ev = held.get(id)
+    if (ev === undefined) return { kind: 'calendar#event', id, status: 'cancelled' }
+    return shownIn(st, cal, ev, view, flagIn(query, 'showDeleted'))
+  })
   const last = shown.at(-1)
-  if (due.length > max && last !== undefined) out.nextPageToken = `${bound}.${last[1]}`
-  else out.nextSyncToken = String(bound)
-  return ok(out)
+  return pageOfEvents(
+    st,
+    cal,
+    items,
+    due.length > max && last !== undefined
+      ? { nextPageToken: `${bound}.${last[1]}` }
+      : { nextSyncToken: String(bound) },
+  )
 }
