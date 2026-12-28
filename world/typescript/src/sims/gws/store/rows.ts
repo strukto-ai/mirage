@@ -146,6 +146,7 @@ export interface Spreadsheet {
   id: string
   title: string
   nextSheetId: number
+  properties: string
 }
 
 export interface SheetTab {
@@ -160,6 +161,7 @@ export interface SheetTab {
   bandedRanges: string
   basicFilter: string | null
   conditionalFormats: string
+  properties: string
   seq: number
 }
 

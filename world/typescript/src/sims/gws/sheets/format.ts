@@ -14,18 +14,21 @@
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
-import { asObj, isObj } from '../wire/json.ts'
+import { asObj, asObjArr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
-import { bandColor } from './banding.ts'
+import { bandStyle } from './banding.ts'
 import { ruleFormat } from './conditional.ts'
 import { CELL_DATA, CELL_FORMAT, canonical, merged, ordered } from './fields.ts'
-import { cellText } from './grid.ts'
-import type { Grid } from './grid.ts'
+import { storedFormula } from './formula.ts'
+import type { FormulaEvaluator } from './formula.ts'
+import { cellText, growTo } from './grid.ts'
 import { applyMask, isWhole } from './mask.ts'
 import type { MaskPath } from './mask.ts'
-import { maskOf, rectOf } from './request.ts'
+import { copiedFormula } from './refs.ts'
+import { invalid, maskOf, rectOf } from './request.ts'
 import type { At } from './request.ts'
+import { cellRefused } from './values.ts'
 
 const WHITE = { red: 1, green: 1, blue: 1 }
 
@@ -68,6 +71,13 @@ export const SPREADSHEET_THEME: JsonObj = {
   ],
 }
 
+// A format with the plain color beside a theme's, which is what a cell shows.
+export function themed(format: JsonObj, field: string): JsonObj {
+  const { themeColor: named } = asObj(format[`${field}Style`])
+  const theme = asObjArr(SPREADSHEET_THEME.themeColors).find((one) => one.colorType === named)
+  return theme === undefined ? format : { ...format, [field]: asObj(theme.color).rgbColor ?? {} }
+}
+
 // A cell reports its effective font by the theme's name, not the CSS list
 // the defaultFormat carries.
 const CELL_DEFAULT = merged(DEFAULT_FORMAT, { textFormat: { fontFamily: 'Arial' } }, CELL_FORMAT)
@@ -79,23 +89,25 @@ const ALIGNMENT: Record<string, string> = {
 }
 
 // A cell's effectiveFormat, layered the way the live API layers it: the
-// default, the alignment its value implies, its own format, then a band's
+// default, the alignment its value implies, its own format, the number format a
+// formula takes from what it reads, then a band's
 // color over its fill, then the first conditional rule that holds. A number
 // under a TEXT format aligns as text. A cell holding a value also reports
 // hyperlinkDisplayType; an empty cell reports a format only when it has one
 // of its own or a band or rule reaches it.
 export function effectiveFormat(
   tab: SheetTab,
-  grid: Grid,
   row: number,
   col: number,
   value: JsonObj,
+  evaluator: FormulaEvaluator,
 ): JsonObj | undefined {
+  const numberFormat = evaluator.format(tab, row, col)
   const key = `${String(row)},${String(col)}`
   const own = tab.props.get(key)?.userEnteredFormat
   const kind = Object.keys(asObj(value.effectiveValue))[0]
-  const band = bandColor(tab, grid, row, col)
-  const rule = ruleFormat(tab, grid, row, col, value)
+  const band = bandStyle(tab, row, col)
+  const rule = ruleFormat(tab, row, col, value, evaluator)
   if (kind === undefined && own === undefined && band === undefined && rule === undefined) {
     return undefined
   }
@@ -108,12 +120,18 @@ export function effectiveFormat(
     format = merged(format, implied, CELL_FORMAT)
   }
   format = merged(format, asObj(own), CELL_FORMAT)
+  if (Object.keys(numberFormat).length > 0) format = merged(format, { numberFormat }, CELL_FORMAT)
   if (band !== undefined) {
-    const fill = { backgroundColor: band, backgroundColorStyle: { rgbColor: band } }
+    const fill = canonical({ backgroundColorStyle: band }, CELL_FORMAT)
     format = merged(format, fill, CELL_FORMAT)
   }
   format = merged(format, rule ?? {}, CELL_FORMAT)
-  return ordered(format, CELL_FORMAT)
+  const textFormat = themed(asObj(format.textFormat), 'foregroundColor')
+  const sides = Object.entries(asObj(format.borders)).map(
+    ([side, border]) => [side, themed(asObj(border), 'color')] as const,
+  )
+  const borders = sides.length === 0 ? {} : { borders: Object.fromEntries(sides) }
+  return ordered({ ...themed(format, 'backgroundColor'), textFormat, ...borders }, CELL_FORMAT)
 }
 
 // The CellData fields the live API derives or keeps for itself: a write to
@@ -130,6 +148,7 @@ const DERIVED = [
 // when the mask names it, so an untouched cell keeps the text it was typed
 // as; every other field the mask names lands in the cell's props.
 export function writeCell(
+  tabs: readonly SheetTab[],
   tab: SheetTab,
   key: string,
   source: JsonObj,
@@ -137,13 +156,25 @@ export function writeCell(
 ): void {
   const next = canonical(applyMask(tab.props.get(key) ?? {}, source, paths, CELL_DATA), CELL_DATA)
   if (isWhole(paths) || paths.some((p) => p[0] === 'userEnteredValue')) {
+    const { formulaValue } = asObj(next.userEnteredValue)
+    if (typeof formulaValue === 'string')
+      next.userEnteredValue = { formulaValue: storedFormula(tabs, tab, formulaValue) }
     const text = cellText(next)
-    if (text === null) tab.cells.delete(key)
-    else tab.cells.set(key, text)
+    if (text === null) {
+      tab.cells.delete(key)
+      delete next.userEnteredValue
+    } else tab.cells.set(key, text)
   }
   for (const field of DERIVED) delete next[field]
+  // An empty pattern is none.
+  const { numberFormat } = asObj(next.userEnteredFormat)
+  if (isObj(numberFormat) && numberFormat.pattern === '') delete numberFormat.pattern
   if (Object.keys(next).length === 0) tab.props.delete(key)
-  else tab.props.set(key, next)
+  else {
+    const [row = 0, col = 0] = key.split(',').map(Number)
+    tab.props.set(key, next)
+    growTo(tab, row, col)
+  }
 }
 
 export function repeatCell(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
@@ -152,9 +183,22 @@ export function repeatCell(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
   const paths = maskOf(body.fields, CELL_DATA, at)
   if (isReply(paths)) return paths
   const cell = canonical(asObj(body.cell), CELL_DATA)
+  const refused = cellRefused([cell])
+  if (refused !== null) return invalid(at, refused)
+  const { formulaValue } = asObj(cell.userEnteredValue)
+  // A formula is copied into each cell, its references moved as it is.
+  const copied = (row: number, col: number): JsonObj =>
+    typeof formulaValue !== 'string'
+      ? cell
+      : {
+          ...cell,
+          userEnteredValue: {
+            formulaValue: copiedFormula(formulaValue, row - rect.top, col - rect.left),
+          },
+        }
   for (let row = rect.top; row < rect.bottom; row += 1) {
     for (let col = rect.left; col < rect.right; col += 1) {
-      writeCell(rect.tab, `${String(row)},${String(col)}`, cell, paths)
+      writeCell(sheet.tabs, rect.tab, `${String(row)},${String(col)}`, copied(row, col), paths)
     }
   }
   return {}
@@ -178,7 +222,7 @@ export function updateBorders(sheet: Spreadsheet, body: JsonObj, at: At): JsonOb
       const format = asObj(rect.tab.props.get(key)?.userEnteredFormat)
       const borders = { ...asObj(format.borders) }
       for (const [side, border] of sides) if (isObj(border)) borders[side] = border
-      writeCell(rect.tab, key, { userEnteredFormat: { ...format, borders } }, [
+      writeCell(sheet.tabs, rect.tab, key, { userEnteredFormat: { ...format, borders } }, [
         ['userEnteredFormat'],
       ])
     }

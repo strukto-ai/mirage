@@ -268,6 +268,7 @@ CREATE TABLE "Spreadsheet" (
   "id" TEXT NOT NULL,
   "title" TEXT NOT NULL,
   "nextSheetId" INTEGER NOT NULL DEFAULT 1,
+  "properties" TEXT NOT NULL DEFAULT '{}',
   PRIMARY KEY ("tenant", "id"),
   CONSTRAINT "spreadsheet" FOREIGN KEY ("tenant", "id") REFERENCES "DriveFile" ("tenant", "id")
 );
@@ -278,7 +279,9 @@ CREATE TABLE "Spreadsheet" (
 -- rewrites. The JSON columns hold what the Sheets API reports on a Sheet in
 -- its own wire shape: the DimensionProperties set per row and column, keyed
 -- by index, and the banded ranges, basic filter and conditional format rules,
--- each GridRange stored without the sheetId the tab already is.
+-- each GridRange stored without the sheetId the tab already is. `properties`
+-- here and on Spreadsheet is what is left of its properties message, holding
+-- only what is not at its default.
 --
 -- Keyed by its own (spreadsheet, sheetId) rather than by a surrogate pk so
 -- that SheetCell can name its tab in columns the writer already holds. A
@@ -297,6 +300,7 @@ CREATE TABLE "SheetTab" (
   "bandedRanges" TEXT NOT NULL DEFAULT '[]',
   "basicFilter" TEXT,
   "conditionalFormats" TEXT NOT NULL DEFAULT '[]',
+  "properties" TEXT NOT NULL DEFAULT '{}',
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "spreadsheetId", "sheetId"),
   CONSTRAINT "tabs" FOREIGN KEY ("tenant", "spreadsheetId") REFERENCES "Spreadsheet" ("tenant", "id")

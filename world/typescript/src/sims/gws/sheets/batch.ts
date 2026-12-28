@@ -15,10 +15,10 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
-import type { SheetTab, Spreadsheet } from '../store/types.ts'
-import { asNum, asObj, asStr } from '../wire/json.ts'
+import type { Spreadsheet } from '../store/types.ts'
+import { asNum, asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { invalidArgument, isReply, NOT_FOUND, ok } from '../wire/reply.ts'
+import { invalidArgument, isReply, NO_ENTITY, ok } from '../wire/reply.ts'
 import { addBanding, bandFloor } from './banding.ts'
 import { addConditionalFormatRule, deleteConditionalFormatRule } from './conditional.ts'
 import {
@@ -26,56 +26,66 @@ import {
   deleteDimension,
   growGrid,
   insertDimension,
+  frozenLeft,
+  insertRefused,
   moveDimension,
   resolveDimensionRange,
   updateCells,
   updateDimensionProperties,
 } from './dimension.ts'
-import type { DimensionRange } from './dimension.ts'
+import {
+  BANDED_RANGE,
+  BASIC_FILTER,
+  BORDER,
+  CELL_DATA,
+  CONDITIONAL_RULE,
+  DIMENSION,
+  DIMENSION_PROPERTIES,
+  GRID_RANGE,
+  SHEET_PROPERTIES,
+  SORT_SPECS,
+  SPREADSHEET_PROPERTIES,
+  unionOf,
+} from './fields.ts'
+import type { Field, Fields } from './fields.ts'
 import { clearBasicFilter, setBasicFilter, sortRange } from './filter.ts'
 import { repeatCell, updateBorders } from './format.ts'
-import { GRID_COLUMNS, GRID_ROWS, copyTab, newTab, tabProperties } from './grid.ts'
-import { gridOf, invalid } from './request.ts'
+import { cellsIn, copyTab, tabProperties, tooManyCells } from './grid.ts'
+import {
+  addSheet,
+  freshId,
+  idTaken,
+  newTabRefused,
+  placeTab,
+  titlesOf,
+  updateSheetProperties,
+  updateSpreadsheetProperties,
+} from './properties.ts'
+import { INTERNAL, gridOf, invalid, sheetOf } from './request.ts'
 import type { At } from './request.ts'
+import { fmtSpreadsheet } from './spreadsheet.ts'
+import { rangesOf } from './values.ts'
 
 type Handler = (sheet: Spreadsheet, body: JsonObj, at: At) => JsonObj | Reply
-
-function addSheet(sheet: Spreadsheet, body: JsonObj): JsonObj {
-  const props = asObj(body.properties)
-  const gridProps = asObj(props.gridProperties)
-  const tab = newTab(
-    sheet.nextSheetId,
-    asStr(props.title) ?? `Sheet${String(sheet.tabs.length + 1)}`,
-    asNum(gridProps.rowCount) ?? GRID_ROWS,
-    asNum(gridProps.columnCount) ?? GRID_COLUMNS,
-  )
-  sheet.nextSheetId += 1
-  sheet.tabs.push(tab)
-  // The live API replies with the whole SheetProperties, not just the id
-  // and title.
-  return { addSheet: { properties: tabProperties(tab, sheet.tabs.length - 1) } }
-}
-
-// The sheet requests name a missing tab as a sheet, where every request on
-// a tab's cells names it as a grid.
-function sheetOf(sheet: Spreadsheet, sheetId: number, at: At): SheetTab | Reply {
-  const tab = sheet.tabs.find((t) => t.sheetId === sheetId)
-  return tab ?? invalid(at, `No sheet with id: ${String(sheetId)}`)
-}
 
 function deleteSheet(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
   const tab = sheetOf(sheet, asNum(body.sheetId) ?? 0, at)
   if (isReply(tab)) return tab
-  sheet.tabs = sheet.tabs.filter((t) => t !== tab)
+  const left = sheet.tabs.filter((t) => t !== tab)
+  if (left.length === 0) return invalid(at, "You can't remove all the sheets in a document.")
+  if (left.every((t) => t.properties.hidden === true))
+    return invalid(at, "You can't remove all the visible sheets in a document.")
+  sheet.tabs = left
   return {}
 }
 
-function updateSheetProperties(sheet: Spreadsheet, body: JsonObj): JsonObj {
-  const props = asObj(body.properties)
-  const tab = sheet.tabs.find((t) => t.sheetId === asNum(props.sheetId))
-  const title = asStr(props.title)
-  if (tab !== undefined && title !== undefined) tab.title = title
-  return {}
+// Google calls a copy `Copy of X`, the next ones `Copy of X 1`, `Copy of X 2`, ...
+function copyTitle(sheet: Spreadsheet, title: string): string {
+  const titles = titlesOf(sheet)
+  const name = `Copy of ${title}`
+  let n = 0
+  while (titles.has((n === 0 ? name : `${name} ${String(n)}`).toLowerCase())) n += 1
+  return n === 0 ? name : `${name} ${String(n)}`
 }
 
 // The copy carries everything the tab holds and lands at index 0 when the
@@ -84,44 +94,55 @@ function duplicateSheet(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Re
   const src = sheetOf(sheet, asNum(body.sourceSheetId) ?? 0, at)
   if (isReply(src)) return src
   const newSheetId = asNum(body.newSheetId)
-  const copy = copyTab(
-    src,
-    newSheetId ?? sheet.nextSheetId,
-    asStr(body.newSheetName) ?? `Copy of ${src.title}`,
-    bandFloor(sheet),
-  )
-  if (newSheetId === undefined) sheet.nextSheetId += 1
-  sheet.tabs.splice(asNum(body.insertSheetIndex) ?? 0, 0, copy)
+  const index = asNum(body.insertSheetIndex) ?? 0
+  if (idTaken(sheet, newSheetId) || index < 0) return INTERNAL
+  const title = asStr(body.newSheetName) || copyTitle(sheet, src.title)
+  const refused = newTabRefused(sheet, newSheetId, title)
+  if (refused !== null) return invalid(at, refused)
+  const copy = copyTab(src, newSheetId ?? freshId(sheet), title, bandFloor(sheet))
+  placeTab(sheet, copy, index)
   return { duplicateSheet: { properties: tabProperties(copy, sheet.tabs.indexOf(copy)) } }
 }
 
-function dimensionRequest(apply: (range: DimensionRange) => void): Handler {
-  return (sheet, body, at) => {
-    const range = resolveDimensionRange(sheet, asObj(body.range), at)
-    if (isReply(range)) return range
-    apply(range)
-    return {}
-  }
+function insertDimensionRequest(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
+  const { startIndex, endIndex } = asObj(body.range)
+  if (startIndex === undefined || endIndex === undefined)
+    return invalid(at, `range.${startIndex === undefined ? 'startIndex' : 'endIndex'} must be set`)
+  const range = resolveDimensionRange(sheet, asObj(body.range), at, 'range.')
+  if (isReply(range)) return range
+  const before = body.inheritFromBefore === true
+  const held = cellsIn(sheet.tabs)
+  const { tab, dimension } = range
+  const added = (range.endIndex - range.startIndex) * (dimension === 'ROWS' ? tab.cols : tab.rows)
+  const refused = insertRefused(range, before) ?? tooManyCells(held, held + added)
+  if (refused !== null) return invalid(at, refused)
+  insertDimension(range, before ? range.startIndex - 1 : range.startIndex)
+  return {}
+}
+
+function deleteDimensionRequest(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
+  const range = resolveDimensionRange(sheet, asObj(body.range), at)
+  if (isReply(range)) return range
+  const refused = frozenLeft(range) ?? deleteDimension(range)
+  return refused === null ? {} : invalid(at, refused)
 }
 
 function appendDimension(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
   const tab = gridOf(sheet, asNum(body.sheetId) ?? 0, at)
   if (isReply(tab)) return tab
-  growGrid(tab, asStr(body.dimension) === 'COLUMNS' ? 'COLUMNS' : 'ROWS', asNum(body.length) ?? 0)
+  const { dimension } = body
+  if (dimension !== 'ROWS' && dimension !== 'COLUMNS') return invalid(at, 'No dimension specified')
+  const length = asNum(body.length) ?? 0
+  if (length < 1) return INTERNAL
+  growGrid(tab, dimension, length)
   return {}
 }
 
 function moveDimensionRequest(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
   const range = resolveDimensionRange(sheet, asObj(body.source), at)
   if (isReply(range)) return range
-  moveDimension(range, asNum(body.destinationIndex) ?? 0)
-  return {}
-}
-
-function updateSpreadsheetProperties(sheet: Spreadsheet, body: JsonObj): JsonObj {
-  const title = asStr(asObj(body.properties).title)
-  if (title !== undefined) sheet.title = title
-  return {}
+  const refused = moveDimension(range, asNum(body.destinationIndex) ?? 0)
+  return refused === null ? {} : invalid(at, refused)
 }
 
 const HANDLERS: Record<string, Handler> = {
@@ -129,8 +150,8 @@ const HANDLERS: Record<string, Handler> = {
   deleteSheet,
   updateSheetProperties,
   duplicateSheet,
-  insertDimension: dimensionRequest(insertDimension),
-  deleteDimension: dimensionRequest(deleteDimension),
+  insertDimension: insertDimensionRequest,
+  deleteDimension: deleteDimensionRequest,
   appendDimension,
   moveDimension: moveDimensionRequest,
   autoResizeDimensions,
@@ -150,7 +171,7 @@ const HANDLERS: Record<string, Handler> = {
 // The rest of the Request union the live API documents. The sim refuses
 // these in words of its own rather than accept them and change nothing;
 // a name outside the union gets the live API's own refusal.
-const UNMODELED = new Set([
+const UNMODELED = [
   'updateNamedRange',
   'addNamedRange',
   'deleteNamedRange',
@@ -200,47 +221,175 @@ const UNMODELED = new Set([
   'addTable',
   'updateTable',
   'deleteTable',
+]
+
+const RANGE_LIST: Field = { list: 'string' }
+const DIMENSION_RANGE: Fields = [
+  ['sheetId', 'int32'],
+  ['dimension', DIMENSION],
+  ['startIndex', 'int32'],
+  ['endIndex', 'int32'],
+]
+const ROWS: Field = { list: [['values', { list: CELL_DATA }]] }
+const SHEET_ID = ['sheetId', 'int32'] as const
+const FIELDS = ['fields', 'string'] as const
+
+const REQUEST: Fields = unionOf('kind', [
+  ['addSheet', [['properties', SHEET_PROPERTIES]]],
+  ['deleteSheet', [SHEET_ID]],
+  ['updateSheetProperties', [['properties', SHEET_PROPERTIES], FIELDS]],
+  [
+    'duplicateSheet',
+    [
+      ['sourceSheetId', 'int32'],
+      ['insertSheetIndex', 'int32'],
+      ['newSheetId', 'int32'],
+      ['newSheetName', 'string'],
+    ],
+  ],
+  [
+    'insertDimension',
+    [
+      ['range', DIMENSION_RANGE],
+      ['inheritFromBefore', 'bool'],
+    ],
+  ],
+  ['deleteDimension', [['range', DIMENSION_RANGE]]],
+  ['appendDimension', [SHEET_ID, ['dimension', DIMENSION], ['length', 'int32']]],
+  [
+    'moveDimension',
+    [
+      ['source', DIMENSION_RANGE],
+      ['destinationIndex', 'int32'],
+    ],
+  ],
+  [
+    'autoResizeDimensions',
+    [
+      ['dimensions', DIMENSION_RANGE],
+      ['dataSourceSheetDimensions', null],
+    ],
+  ],
+  [
+    'updateCells',
+    unionOf(
+      'area',
+      [
+        ['rows', ROWS],
+        FIELDS,
+        ['start', [SHEET_ID, ['rowIndex', 'int32'], ['columnIndex', 'int32']]],
+        ['range', GRID_RANGE],
+      ],
+      ['start', 'range'],
+    ),
+  ],
+  ['updateSpreadsheetProperties', [['properties', SPREADSHEET_PROPERTIES], FIELDS]],
+  ['repeatCell', [['range', GRID_RANGE], ['cell', CELL_DATA], FIELDS]],
+  [
+    'updateBorders',
+    [
+      ['range', GRID_RANGE],
+      ['top', BORDER],
+      ['bottom', BORDER],
+      ['left', BORDER],
+      ['right', BORDER],
+      ['innerHorizontal', BORDER],
+      ['innerVertical', BORDER],
+    ],
+  ],
+  [
+    'updateDimensionProperties',
+    [
+      ['range', DIMENSION_RANGE],
+      ['dataSourceSheetRange', null],
+      ['properties', DIMENSION_PROPERTIES],
+      FIELDS,
+    ],
+  ],
+  ['addBanding', [['bandedRange', BANDED_RANGE]]],
+  ['setBasicFilter', [['filter', BASIC_FILTER]]],
+  ['clearBasicFilter', [SHEET_ID]],
+  [
+    'sortRange',
+    [
+      ['range', GRID_RANGE],
+      ['sortSpecs', SORT_SPECS],
+    ],
+  ],
+  [
+    'addConditionalFormatRule',
+    [
+      ['rule', CONDITIONAL_RULE],
+      ['index', 'int32'],
+    ],
+  ],
+  ['deleteConditionalFormatRule', [['index', 'int32'], SHEET_ID]],
+  ...UNMODELED.map((kind) => [kind, null] as const),
 ])
 
-export function sheetsBatchUpdate(st: GwsState, id: string, requests: JsonObj[]): Reply {
+/** The body of spreadsheets.batchUpdate. */
+export const BATCH_UPDATE: Fields = [
+  ['requests', { list: REQUEST }],
+  ['includeSpreadsheetInResponse', 'bool'],
+  ['responseRanges', RANGE_LIST],
+  ['responseIncludeGridData', 'bool'],
+  ['commentsViewMode', 'string'],
+]
+
+/**
+ * Applies every request of a batch, or none.
+ *
+ * @param echo the rest of the body, which may ask for the spreadsheet back.
+ */
+export function sheetsBatchUpdate(
+  st: GwsState,
+  id: string,
+  requests: JsonObj[],
+  echo: JsonObj = {},
+): Reply {
   const current = st.sheets.get(id)
-  if (current === undefined) return NOT_FOUND
+  if (current === undefined) return NO_ENTITY
+  if (requests.length === 0) return invalidArgument('Must specify at least one request.')
   // Later requests may depend on earlier ones, but no change is published
   // until the entire batch succeeds, including the linked Drive metadata.
   const sheet = structuredClone(current)
   const replies: JsonValue[] = []
   for (const [index, request] of requests.entries()) {
-    const kind = Object.keys(request)[0]
+    const [kind] = Object.keys(request)
     if (kind === undefined) {
       return invalidArgument(`Invalid requests[${String(index)}]: No request set.`)
     }
     const handler = Object.hasOwn(HANDLERS, kind) ? HANDLERS[kind] : undefined
-    if (handler === undefined) return unsupported(kind, index)
-    const reply = handler(sheet, asObj(request[kind]), { index, kind })
+    if (handler === undefined) return invalidArgument(`Unsupported request: ${kind}`)
+    const at = { index, kind }
+    const before = cellsIn(sheet.tabs)
+    const reply = handler(sheet, asObj(request[kind]), at)
     if (isReply(reply)) return reply
+    const refused = tooManyCells(before, cellsIn(sheet.tabs))
+    if (refused !== null) return invalid(at, refused)
     replies.push(reply)
   }
+  const ranges = rangesOf(sheet, asStrArr(echo.responseRanges) ?? [])
+  if (isReply(ranges)) return ranges
   st.sheets.set(id, sheet)
   const file = st.files.get(id)
   if (file !== undefined && sheet.title !== current.title) file.name = sheet.title
   touchNative(st, id)
-  return ok({ spreadsheetId: id, replies })
-}
-
-function unsupported(kind: string, index: number): Reply {
-  if (UNMODELED.has(kind)) {
-    return invalidArgument(`Unsupported request: ${kind}`)
-  }
-  const field = `requests[${String(index)}]`
-  const message = `Invalid JSON payload received. Unknown name "${kind}" at '${field}': Cannot find field.`
-  const violation = { field, description: message }
-  const details = [
-    { '@type': 'type.googleapis.com/google.rpc.BadRequest', fieldViolations: [violation] },
-  ]
-  return {
-    status: 400,
-    body: { error: { code: 400, message, status: 'INVALID_ARGUMENT', details } },
-  }
+  return ok({
+    spreadsheetId: id,
+    replies,
+    ...(echo.includeSpreadsheetInResponse === true
+      ? {
+          updatedSpreadsheet: fmtSpreadsheet(
+            sheet,
+            id,
+            echo.responseIncludeGridData === true,
+            ranges,
+          ),
+        }
+      : {}),
+    commentUpdateState: 'NO_UPDATES_REQUESTED',
+  })
 }
 
 // sheets.copyTo copies one tab into another spreadsheet (or back into the
@@ -253,13 +402,16 @@ export function copySheetTo(
 ): Reply {
   const source = st.sheets.get(sourceId)
   const destination = st.sheets.get(destinationId)
-  if (source === undefined || destination === undefined) return NOT_FOUND
+  if (source === undefined) return NO_ENTITY
+  if (destination === undefined)
+    return invalidArgument(`Invalid destinationSpreadsheetId [${destinationId}]`)
   const tab = source.tabs.find((t) => t.sheetId === sheetId)
-  if (tab === undefined) {
-    return invalidArgument(`Invalid sheetId: ${String(sheetId)}`)
-  }
-  const copy = copyTab(tab, destination.nextSheetId, `Copy of ${tab.title}`, bandFloor(destination))
-  destination.nextSheetId += 1
+  if (tab === undefined) return invalidArgument(`The sheet (${String(sheetId)}) does not exist.`)
+  const held = cellsIn(destination.tabs)
+  const refused = tooManyCells(held, held + tab.rows * tab.cols)
+  if (refused !== null) return invalidArgument(refused)
+  const title = copyTitle(destination, tab.title)
+  const copy = copyTab(tab, freshId(destination), title, bandFloor(destination))
   destination.tabs.push(copy)
   touchNative(st, destinationId)
   return ok(tabProperties(copy, destination.tabs.length - 1))

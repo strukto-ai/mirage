@@ -36,6 +36,8 @@ export function unauthenticated(): Reply {
 }
 
 export const NOT_FOUND: Reply = googleError(404, 'File not found.', 'NOT_FOUND')
+// What Sheets says of a spreadsheet that is not there.
+export const NO_ENTITY: Reply = googleError(404, 'Requested entity was not found.', 'NOT_FOUND')
 
 // Drive v3 answers in its older error shape: no `status`, and an `errors`
 // list naming the reason and, for a bad id, the parameter that carried it.

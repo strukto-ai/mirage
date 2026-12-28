@@ -16,13 +16,15 @@ import type { Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 import { asNum, asObj, asObjArr, asStrArr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, isReply } from '../wire/reply.ts'
-import { holds } from './conditional.ts'
+import { isReply } from '../wire/reply.ts'
+import { conditionRefused, holds, workedFor } from './conditional.ts'
 import { BASIC_FILTER, CELL_DATA, CELL_FORMAT, canonical, ordered } from './fields.ts'
 import { FormulaEvaluator } from './formula.ts'
-import { evaluatedCell, tabGrid } from './grid.ts'
-import { boundsOf, gridOf, invalid, rangeOn, rectOf, storedRange } from './request.ts'
+import { evaluatedCell } from './grid.ts'
+import { copiedFormula, setFormula } from './refs.ts'
+import { INTERNAL, boundsOf, gridOf, invalid, rangeOn, rectOf, storedRange } from './request.ts'
 import type { At, Rect } from './request.ts'
+import { enteredValue } from './value.ts'
 
 // The rows a basic filter hides: the data rows of its range (its first row
 // is the header) where a column's criteria hide what the cell shows or a
@@ -30,13 +32,14 @@ import type { At, Rect } from './request.ts'
 export function filterHidden(tab: SheetTab, evaluator: FormulaEvaluator): Set<number> {
   const hidden = new Set<number>()
   if (tab.basicFilter === null) return hidden
-  const b = boundsOf(asObj(tab.basicFilter.range), tabGrid(tab))
+  const b = boundsOf(asObj(tab.basicFilter.range), tab)
   const specs = asObjArr(tab.basicFilter.filterSpecs)
   for (let row = b.top + 1; row < b.bottom; row += 1) {
     const at = (spec: JsonObj): boolean =>
       hides(
         asObj(spec.filterCriteria),
         evaluatedCell(tab, row, asNum(spec.columnIndex) ?? 0, evaluator),
+        workedFor(evaluator, tab, row, asNum(spec.columnIndex) ?? 0, row - b.top - 1),
       )
     if (specs.some(at)) hidden.add(row)
   }
@@ -45,10 +48,10 @@ export function filterHidden(tab: SheetTab, evaluator: FormulaEvaluator): Set<nu
 
 // A hidden value hides a cell showing it in any case, as it does on the
 // live API.
-function hides(criteria: JsonObj, value: JsonObj): boolean {
+function hides(criteria: JsonObj, value: JsonObj, worked: (formula: string) => JsonObj): boolean {
   const shown = String(value.formattedValue ?? '').toLowerCase()
   if ((asStrArr(criteria.hiddenValues) ?? []).some((v) => v.toLowerCase() === shown)) return true
-  return isObj(criteria.condition) && !holds(criteria.condition, value)
+  return isObj(criteria.condition) && !holds(criteria.condition, value, worked)
 }
 
 function userHidden(tab: SheetTab): number[] {
@@ -74,6 +77,18 @@ export function setBasicFilter(sheet: Spreadsheet, body: JsonObj, at: At): JsonO
   if (refused !== null) return refused
   const specs = asObjArr(filter.filterSpecs)
   const criteria = asObj(filter.criteria)
+  // An empty condition is refused too, which the canonical filter leaves out.
+  const asked = asObj(body.filter)
+  for (const one of [
+    ...asObjArr(asked.filterSpecs).map((spec) => spec.filterCriteria),
+    ...Object.values(asObj(asked.criteria)),
+  ]) {
+    const byColor = colored(asObj(one), at)
+    if (byColor !== null) return byColor
+    const { condition } = asObj(one)
+    const unmet = isObj(condition) ? conditionRefused(rect.tab, condition, 'filters', at) : null
+    if (unmet !== null) return unmet
+  }
   if (specs.length > 0) {
     filter.criteria = Object.fromEntries(
       specs.map((s) => [String(asNum(s.columnIndex) ?? 0), asObj(s.filterCriteria)]),
@@ -115,7 +130,7 @@ export function sortRange(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | 
     const col = asNum(s.dimensionIndex) ?? 0
     return col < rect.left || col >= rect.right
   })
-  if (outside) return googleError(500, 'Internal error encountered.', 'INTERNAL')
+  if (outside) return INTERNAL
   const evaluator = new FormulaEvaluator(sheet.tabs)
   sortRows(
     rect,
@@ -126,7 +141,15 @@ export function sortRange(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | 
   return {}
 }
 
+// Cells are told apart by what they hold, never by their colours.
+function colored(message: JsonObj, at: At): Reply | null {
+  const field = Object.keys(message).find((name) => /Color(Style)?$/.test(name))
+  return field === undefined ? null : invalid(at, `Unsupported field: ${field}`)
+}
+
 function unordered(specs: readonly JsonObj[], at: At): Reply | null {
+  const byColor = specs.map((spec) => colored(spec, at)).find((refused) => refused !== null)
+  if (byColor !== undefined) return byColor
   const ok = specs.every((s) => s.sortOrder === 'ASCENDING' || s.sortOrder === 'DESCENDING')
   return ok ? null : invalid(at, 'No sort order specified.')
 }
@@ -160,6 +183,10 @@ function sortRows(
       const moved = keepBorders(props.get(src), props.get(dst))
       if (moved === undefined) tab.props.delete(dst)
       else tab.props.set(dst, moved)
+      // A formula reads the same cells of its new row.
+      const { formulaValue } = enteredValue(tab, dst)
+      if (typeof formulaValue === 'string')
+        setFormula(tab, dst, copiedFormula(formulaValue, to - from, 0))
     }
   })
 }
@@ -212,7 +239,7 @@ function sortKey(
   col: number,
   evaluator: FormulaEvaluator,
 ): SortKey | null {
-  const value = asObj(evaluatedCell(tab, row, col, evaluator).effectiveValue)
+  const value = evaluator.cell(tab, row, col)
   if (typeof value.numberValue === 'number') return { rank: 0, num: value.numberValue, str: '' }
   if (typeof value.stringValue === 'string') {
     return { rank: 1, num: 0, str: value.stringValue.toLowerCase() }

@@ -15,12 +15,16 @@
 import type { JsonValue } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { COLOR, isMessage } from './fields.ts'
+import { COLOR, dropOthers, isMessage, snake } from './fields.ts'
 import type { Field, Fields } from './fields.ts'
 
 // One FieldMask path, a segment per message level. `['*']` is the whole
 // message.
 export type MaskPath = readonly string[]
+
+// A mask may name a field in snake_case, as its message does.
+const camel = (name: string): string =>
+  name.trim().replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
 
 // `a.b(c,d.e),f` read the way the live API reads it: a parenthesized list
 // distributes over the path before it, so this is a.b.c, a.b.d.e and f. In
@@ -39,11 +43,11 @@ export function parseMask(text: string, read = false): MaskPath[] {
         at += 1
         if (ch !== '.' && !(read && ch === '/')) name += ch
         else {
-          path.push(name.trim())
+          path.push(camel(name))
           name = ''
         }
       }
-      if (name.trim() !== '') path.push(name.trim())
+      if (name.trim() !== '') path.push(camel(name))
       if (text.charAt(at) === '(') {
         at += 1
         out.push(...items(path))
@@ -56,14 +60,21 @@ export function parseMask(text: string, read = false): MaskPath[] {
   return items([])
 }
 
+/** The paths a read's `fields` names, null when the message has no such field or a parenthesis is left open. */
+export function readMask(text: string, fields: Fields): MaskPath[] | null {
+  const paths = parseMask(text, true)
+  const balanced = text.split('(').length === text.split(')').length
+  return balanced && badField(paths, fields, true) === null ? paths : null
+}
+
 export function isWhole(paths: readonly MaskPath[]): boolean {
   return paths.some((path) => path.length === 1 && path[0] === '*')
 }
 
 // A read under a `fields` mask, trimmed the way the live API trims it: each
 // path keeps what the resource holds there, through every element of a
-// repeated field, `*` keeps the message whole, and the fields that stay keep
-// the resource's own order.
+// repeated field, `*` keeps the message whole, a message left with nothing is
+// left out, and the fields that stay keep the resource's own order.
 export function pickMask(value: JsonValue, paths: readonly MaskPath[]): JsonValue {
   if (isWhole(paths)) return value
   if (Array.isArray(value)) return value.map((item) => pickMask(item, paths))
@@ -74,7 +85,8 @@ export function pickMask(value: JsonValue, paths: readonly MaskPath[]): JsonValu
   for (const [key, field] of Object.entries(value)) {
     const under = tails.get(key)
     if (under === undefined) continue
-    out[key] = under.some((rest) => rest.length === 0) ? field : pickMask(field, under)
+    const kept = under.some((rest) => rest.length === 0) ? field : pickMask(field, under)
+    if (kept === field || !isObj(kept) || Object.keys(kept).length > 0) out[key] = kept
   }
   return out
 }
@@ -91,17 +103,18 @@ export function badField(paths: readonly MaskPath[], fields: Fields, read = fals
     let node: Field = fields
     for (let i = 0; i < path.length; i += 1) {
       const seg = path[i] ?? ''
-      if (read && (node === null || seg === '*')) break
+      if (read && (!isMessage(node) || seg === '*')) break
       const found: Field | undefined = isMessage(node) ? fieldOf(node, seg) : undefined
       const child: Field | undefined =
-        read && found != null && !isMessage(found)
+        read && typeof found === 'object' && found !== null && !isMessage(found)
           ? 'list' in found
             ? found.list
-            : found.map
+            : 'map' in found
+              ? found.map
+              : found
           : found
       if (child === undefined) {
-        const snake = seg.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
-        return [...path.slice(0, i), snake].join('.')
+        return [...path.slice(0, i), snake(seg)].join('.')
       }
       node = child
     }
@@ -134,13 +147,18 @@ function write(target: JsonObj, source: JsonObj | undefined, path: MaskPath, fie
   const child = fieldOf(fields, head)
   if (rest.length === 0 || !isMessage(child)) {
     if (from === undefined) delete target[head]
-    else target[head] = structuredClone(from)
+    else {
+      dropOthers(target, head, fields)
+      target[head] = structuredClone(from)
+    }
     return
   }
   const inner = isObj(target[head]) ? target[head] : {}
   write(inner, isObj(from) ? from : undefined, rest, child)
-  if (Object.keys(inner).length > 0) target[head] = inner
-  else delete target[head]
+  if (Object.keys(inner).length > 0) {
+    dropOthers(target, head, fields)
+    target[head] = inner
+  } else delete target[head]
 }
 
 function fieldOf(fields: Fields, name: string): Field | undefined {

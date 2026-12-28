@@ -14,76 +14,189 @@
 
 import type { Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
-import { asNum, asObj, asObjArr, asStr } from '../wire/json.ts'
+import { asNum, asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { CONDITIONAL_RULE, canonical } from './fields.ts'
-import type { Grid } from './grid.ts'
-import { boundsOf, covers, gridOf, invalid, rangeOn, rectOf, storedRange } from './request.ts'
-import type { At } from './request.ts'
+import { compared, isReadable, plainOf } from './formula.ts'
+import type { FormulaEvaluator, Scalar } from './formula.ts'
+import { plainNumber } from './number.ts'
+import { copiedFormula } from './refs.ts'
+import {
+  INTERNAL,
+  boundsOf,
+  covers,
+  gridOf,
+  invalid,
+  rangeOn,
+  rectOf,
+  storedRange,
+} from './request.ts'
+import type { At, Rect } from './request.ts'
+import { decimalOf, typedValue } from './typed.ts'
 
-// Whether a BooleanCondition holds for one cell, for the condition types
-// that read the cell's own value: numbers compare as numbers, text compares
-// without case against what the cell shows, and blanks are cells showing
-// nothing. Date, custom-formula, list, URL and email conditions remain
-// unmodeled and never hold here.
-export function holds(condition: JsonObj, value: JsonObj): boolean {
-  const args = asObjArr(condition.values).map((v) => asStr(v.userEnteredValue) ?? '')
-  const shown = String(value.formattedValue ?? '')
-  const text = shown.toLowerCase()
-  const arg = (args[0] ?? '').toLowerCase()
-  const number = asNum(asObj(value.effectiveValue).numberValue)
-  const [low = NaN, high = NaN] = args.map(Number)
-  switch (asStr(condition.type)) {
-    case 'BLANK':
-      return shown === ''
-    case 'NOT_BLANK':
-      return shown !== ''
-    case 'TEXT_CONTAINS':
-      return text.includes(arg)
-    case 'TEXT_NOT_CONTAINS':
-      return !text.includes(arg)
-    case 'TEXT_STARTS_WITH':
-      return text.startsWith(arg)
-    case 'TEXT_ENDS_WITH':
-      return text.endsWith(arg)
-    case 'TEXT_EQ':
-      return text === arg
-    case 'NUMBER_GREATER':
-      return number !== undefined && number > low
-    case 'NUMBER_GREATER_THAN_EQ':
-      return number !== undefined && number >= low
-    case 'NUMBER_LESS':
-      return number !== undefined && number < low
-    case 'NUMBER_LESS_THAN_EQ':
-      return number !== undefined && number <= low
-    case 'NUMBER_EQ':
-      return number !== undefined && number === low
-    case 'NUMBER_NOT_EQ':
-      return number !== undefined && number !== low
-    case 'NUMBER_BETWEEN':
-      return number !== undefined && number >= low && number <= high
-    case 'NUMBER_NOT_BETWEEN':
-      return number !== undefined && (number < low || number > high)
-    default:
-      return false
-  }
+// The types a rule and a filter both take, with how many values each needs.
+const VALUES: Readonly<Record<string, number>> = {
+  NUMBER_GREATER: 1,
+  NUMBER_GREATER_THAN_EQ: 1,
+  NUMBER_LESS: 1,
+  NUMBER_LESS_THAN_EQ: 1,
+  NUMBER_EQ: 1,
+  NUMBER_NOT_EQ: 1,
+  NUMBER_BETWEEN: 2,
+  NUMBER_NOT_BETWEEN: 2,
+  TEXT_CONTAINS: 1,
+  TEXT_NOT_CONTAINS: 1,
+  TEXT_STARTS_WITH: 1,
+  TEXT_ENDS_WITH: 1,
+  TEXT_EQ: 1,
+  DATE_EQ: 1,
+  DATE_BEFORE: 1,
+  DATE_AFTER: 1,
+  BLANK: 0,
+  NOT_BLANK: 0,
+  CUSTOM_FORMULA: 1,
 }
+
+const isFormula = (text: string): boolean => text.length > 1 && text.startsWith('=')
+
+// The number a condition is given, which may be no date, undefined for other text.
+function numberGiven(text: string): number | undefined {
+  const { value, format } = typedValue(text, NaN)
+  const moment = ['DATE', 'TIME', 'DATE_TIME'].includes(format?.type ?? '')
+  return decimalOf(text) ?? (moment ? undefined : asNum(value.numberValue))
+}
+
+/**
+ * Why Sheets refuses a condition, null when it takes it.
+ *
+ * @param where what the condition is for, as the refusal says it.
+ */
+export function conditionRefused(
+  tab: SheetTab,
+  condition: JsonObj,
+  where: string,
+  at: At,
+): Reply | null {
+  const type = asStr(condition.type)
+  if (type === undefined) return invalid(at, 'No conditionType specified.')
+  const needed = VALUES[type]
+  if (needed === undefined)
+    return invalid(at, `ConditionType '${type}' is not supported in ${where}.`)
+  const values = asObjArr(condition.values)
+  if (values.length !== needed) {
+    const needs = [
+      'no ConditionValues',
+      'exactly one ConditionValue',
+      'exactly two ConditionValues',
+    ]
+    const were = values.length === 1 ? 'value was' : 'values were'
+    return invalid(
+      at,
+      `ConditionType '${type}' requires ${needs[needed] ?? ''}, ` +
+        `but ${String(values.length)} ${were} supplied.`,
+    )
+  }
+  if (type.startsWith('DATE_')) return invalid(at, `Unsupported condition: ${type}`)
+  for (const { userEnteredValue } of values) {
+    const text = asStr(userEnteredValue) ?? ''
+    if (text === '' && type.startsWith('NUMBER_')) return INTERNAL
+    const ok = isFormula(text)
+      ? isReadable(tab, text)
+      : type.startsWith('TEXT_') || (type.startsWith('NUMBER_') && numberGiven(text) !== undefined)
+    if (!ok)
+      return invalid(
+        at,
+        `Invalid ConditionValue.userEnteredValue: ${text} for ConditionType: ${type}`,
+      )
+  }
+  return null
+}
+
+/**
+ * Whether a cell meets a condition, as live Sheets had it on 2026-12-28.
+ *
+ * @param cell the cell's effectiveValue and formattedValue.
+ * @param worked what a formula of the condition gives for the cell.
+ */
+export function holds(
+  condition: JsonObj,
+  cell: JsonObj,
+  worked: (formula: string) => JsonObj,
+): boolean {
+  const type = asStr(condition.type) ?? ''
+  const given = asObjArr(condition.values).map(({ userEnteredValue }): JsonObj => {
+    const text = asStr(userEnteredValue) ?? ''
+    if (isFormula(text)) return worked(text)
+    return type.startsWith('TEXT_')
+      ? { stringValue: text }
+      : { numberValue: numberGiven(text) ?? NaN }
+  })
+  const value = asObj(cell.effectiveValue)
+  const failed = value.errorValue !== undefined
+  const [low = null, high = null] = given.map(plainOf)
+  if (type === 'CUSTOM_FORMULA') return low === true || (typeof low === 'number' && low !== 0)
+  const broken = given.some((one) => one.errorValue !== undefined)
+  if (type === 'TEXT_NOT_CONTAINS')
+    return failed || broken || !textHolds('TEXT_CONTAINS', cell, low)
+  if (failed || broken) return false
+  if (type.startsWith('TEXT_')) return textHolds(type, cell, low)
+  const own = plainOf(value)
+  const blank = own === null || own === ''
+  if (type === 'BLANK') return blank
+  if (type === 'NOT_BLANK') return !blank
+  const equal = blank || low === null ? blank && low === null : compared(own, low) === 0
+  if (type === 'NUMBER_EQ') return equal
+  if (type === 'NUMBER_NOT_EQ') return !equal
+  if (blank) return false
+  if (type.endsWith('BETWEEN')) {
+    const [a, b] = [compared(own, low), compared(own, high)]
+    const between = Math.min(a, b) <= 0 && Math.max(a, b) >= 0
+    return between === (type === 'NUMBER_BETWEEN')
+  }
+  // Text is not told apart from a number by being more than it.
+  if (typeof low === 'number' && typeof own !== 'number') return false
+  const order = compared(own, low)
+  if (order === 0) return type.endsWith('_EQ')
+  return type.startsWith('NUMBER_GREATER') ? order > 0 : order < 0
+}
+
+// Compares with the text a cell shows, whatever its case. Only whether a text
+// is in it is asked of a formula's number.
+function textHolds(type: string, cell: JsonObj, given: Scalar): boolean {
+  if (typeof given === 'boolean' || (typeof given === 'number' && type !== 'TEXT_CONTAINS'))
+    return false
+  const shown = (asStr(cell.formattedValue) ?? '').toLowerCase()
+  const text = (typeof given === 'number' ? plainNumber(given) : (given ?? '')).toLowerCase()
+  if (type === 'TEXT_EQ') return shown === text
+  if (shown === '') return false
+  if (type === 'TEXT_STARTS_WITH') return shown.startsWith(text)
+  return type === 'TEXT_ENDS_WITH' ? shown.endsWith(text) : shown.includes(text)
+}
+
+/** What the formulas of a condition give for a cell, written for the first cell it is over. */
+export const workedFor =
+  (evaluator: FormulaEvaluator, tab: SheetTab, row: number, col: number, down: number, right = 0) =>
+  (formula: string): JsonObj =>
+    evaluator.formula(copiedFormula(formula, down, right), tab, row, col)
 
 // The format the first rule covering a cell applies, if its condition holds
 // there. A later rule never adds to an earlier one's. Gradient rules are not
 // modeled.
 export function ruleFormat(
   tab: SheetTab,
-  grid: Grid,
   row: number,
   col: number,
   value: JsonObj,
+  evaluator: FormulaEvaluator,
 ): JsonObj | undefined {
   for (const rule of tab.conditionalFormats) {
-    if (!asObjArr(rule.ranges).some((r) => covers(boundsOf(r, grid), row, col))) continue
-    const boolean = asObj(rule.booleanRule)
-    if (holds(asObj(boolean.condition), value)) return asObj(boolean.format)
+    const over = asObjArr(rule.ranges).map((r) => boundsOf(r, tab))
+    if (!isObj(rule.booleanRule) || !over.some((b) => covers(b, row, col))) continue
+    const boolean = rule.booleanRule
+    const { top = 0, left = 0 } = over[0] ?? {}
+    const worked = workedFor(evaluator, tab, row, col, row - top, col - left)
+    if (holds(asObj(boolean.condition), value, worked)) return asObj(boolean.format)
   }
   return undefined
 }
@@ -115,8 +228,21 @@ export function addConditionalFormatRule(
 ): JsonObj | Reply {
   const rule = canonical(asObj(body.rule), CONDITIONAL_RULE)
   const ranges = asObjArr(rule.ranges)
-  const rect = rectOf(sheet, ranges[0] ?? {}, at)
-  if (isReply(rect)) return rect
+  if (ranges.length === 0) return invalid(at, 'ConditionalFormatRule must have at least one range.')
+  const rects = ranges.map((range) => rectOf(sheet, range, at))
+  const bad = rects.find(isReply)
+  if (bad !== undefined) return bad
+  const [rect, ...others] = rects as [Rect, ...Rect[]]
+  if (others.some(({ tab }) => tab !== rect.tab))
+    return invalid(at, 'ConditionalFormatRule.ranges must all be on the same grid')
+  // Read as sent, since the canonical rule leaves out an empty one.
+  const { booleanRule, gradientRule } = asObj(body.rule)
+  if (!isObj(booleanRule) && !isObj(gradientRule))
+    return invalid(at, 'ConditionalFormatRule must have either booleanRule or gradientRule set.')
+  const refused = isObj(booleanRule)
+    ? conditionRefused(rect.tab, asObj(booleanRule.condition), 'conditional formats', at)
+    : null
+  if (refused !== null) return refused
   const format = asObj(asObj(rule.booleanRule).format)
   const allowed =
     Object.keys(format).every((k) => RULE_FORMAT.has(k)) &&

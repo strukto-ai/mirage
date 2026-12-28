@@ -1,73 +1,130 @@
 import type { SheetTab } from '../store/types.ts'
-import { asObj } from '../wire/json.ts'
+import { asBool, asNum, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { parseCell } from './a1.ts'
+import { cellsOf } from './a1.ts'
+import { plainNumber, roundHalfUp } from './number.ts'
+import { CELLS, QUALIFIER, tidyReferences, titleOf } from './refs.ts'
+import type { Bounds } from './request.ts'
+import { ERRORS, decimalOf, errorNamed, keptNumber, typedValue } from './typed.ts'
 import { enteredValue } from './value.ts'
 
-type Scalar = string | number | boolean | null
-interface RangeValue {
-  values: Scalar[]
+export type Scalar = string | number | boolean | null
+
+// The cells a reference names, each worked out when it is read. A side the
+// grid ends is as long as the grid, and nothing is read past `last`.
+interface Cells extends Bounds {
+  tab: SheetTab
+  last: { row: number; col: number }
 }
-type Value = Scalar | RangeValue
+type Value = Scalar | Cells
+
+interface Place {
+  tab: SheetTab
+  row: number
+  col: number
+}
 
 class FormulaError extends Error {
   constructor(
     readonly kind: string,
-    message: string,
+    message = '',
   ) {
     super(message)
   }
 }
 
-function scalar(value: Value): Scalar {
-  if (typeof value === 'object' && value !== null) {
-    if (value.values.length === 1) return value.values[0] ?? null
-    throw new FormulaError('VALUE', 'Expected a single value.')
+const UNPARSED = 'Formula parse error.'
+const TOO_LARGE = 'Numeric value is greater than 1.79769E+308 and cannot be displayed properly.'
+
+function scalarOf(value: JsonObj): Scalar {
+  if (value.errorValue !== undefined) {
+    const { type, message } = asObj(value.errorValue)
+    throw new FormulaError(asStr(type) ?? '', asStr(message))
   }
-  return value
+  return plainOf(value)
 }
 
-function numeric(value: Value): number {
-  const v = scalar(value)
-  if (v === null || v === '') return 0
-  if (typeof v === 'boolean') return Number(v)
-  if (typeof v === 'number') return v
-  const parsed = inputNumber(v)
-  if (parsed === null) throw new FormulaError('VALUE', 'Expected a number.')
-  return parsed
+/** What a value that is no error holds, null for a blank. */
+export const plainOf = (value: JsonObj): Scalar =>
+  asNum(value.numberValue) ?? asBool(value.boolValue) ?? asStr(value.stringValue) ?? null
+
+// The number a text says when a calculation takes it, as if it were typed.
+// shortcut: a date that names no year is no number here, whatever year it is.
+const spoken = (text: string): number | undefined =>
+  decimalOf(text) ?? asNum(typedValue(text, NaN).value.numberValue)
+
+// Numbers come before text and text before booleans; a blank is the empty one
+// of whatever it is compared with, and case never counts.
+export function compared(left: Scalar, right: Scalar): number {
+  const empty = (other: Scalar): Scalar =>
+    typeof other === 'string' ? '' : typeof other === 'boolean' ? false : 0
+  const [a, b] = [left ?? empty(right), right ?? empty(left)]
+  const rank = (v: Scalar): number => ['number', 'string', 'boolean'].indexOf(typeof v)
+  if (rank(a) !== rank(b)) return rank(a) - rank(b)
+  if (typeof a === 'string' && typeof b === 'string')
+    return a.toLowerCase() < b.toLowerCase() ? -1 : Number(a.toLowerCase() > b.toLowerCase())
+  return Number(a) - Number(b)
 }
 
-function inputNumber(value: string): number | null {
-  return /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value.trim()) &&
-    Number.isFinite(Number(value))
-    ? Number(value)
-    : null
-}
+const isDay = (format: JsonObj | undefined): boolean =>
+  format?.type === 'DATE' || format?.type === 'DATE_TIME'
 
 function extended(value: Scalar): JsonObj {
+  if (value === null) return {}
   if (typeof value === 'string') return { stringValue: value }
   if (typeof value === 'boolean') return { boolValue: value }
-  const number = value ?? 0
-  if (!Number.isFinite(number)) throw new FormulaError('NUM', 'Result is not finite.')
-  return { numberValue: number }
+  if (!Number.isFinite(value)) throw new FormulaError('NUM', TOO_LARGE)
+  return { numberValue: value === 0 ? 0 : value }
 }
 
-/** Read-scoped grid bounds; each root cell gets its own work budget and memo. */
+interface Extent {
+  rows: number
+  cols: number
+  // The last row and column with anything written.
+  lastRow: number
+  lastCol: number
+}
+
+// Thrown to work out first a cell that is too far down a chain of formulas.
+class TooDeep extends Error {
+  constructor(readonly at: readonly [tab: SheetTab, row: number, col: number]) {
+    super('Formula chain is worked out from its far end.')
+  }
+}
+
+const CIRCULAR: JsonObj = {
+  errorValue: {
+    type: 'REF',
+    message:
+      'Circular dependency detected. To resolve with iterative calculation, see File > Settings.',
+  },
+}
+
+const DEPTH = 64
+const NESTING = 256
+
+/** Read-scoped grid bounds and memo; each root cell gets its own work budget. */
 export class FormulaEvaluator {
   private readonly active = new Set<string>()
   private readonly memo = new Map<string, JsonObj>()
+  // The number format each formula takes from what it reads.
+  private readonly formats = new Map<string, JsonObj>()
   private steps = 0
-  private readonly bounds = new Map<SheetTab, { rows: number; cols: number }>()
+  // The parentheses open in every formula being worked out.
+  nesting = 0
+  // Whether the last root cell spent its budget, and the memo holds what only that gave.
+  stale = false
+  private readonly bounds = new Map<SheetTab, Extent>()
   constructor(private readonly tabs: readonly SheetTab[]) {}
 
-  private gridSize(tab: SheetTab): { rows: number; cols: number } {
+  private gridSize(tab: SheetTab): Extent {
     const cached = this.bounds.get(tab)
     if (cached !== undefined) return cached
-    const size = { rows: tab.rows, cols: tab.cols }
+    const size = { rows: tab.rows, cols: tab.cols, lastRow: -1, lastCol: -1 }
     for (const key of tab.cells.keys()) {
       const [row = 0, col = 0] = key.split(',').map(Number)
-      size.rows = Math.max(size.rows, row + 1)
-      size.cols = Math.max(size.cols, col + 1)
+      size.lastRow = Math.max(size.lastRow, row)
+      size.lastCol = Math.max(size.lastCol, col)
     }
     this.bounds.set(tab, size)
     return size
@@ -75,95 +132,167 @@ export class FormulaEvaluator {
 
   tick(): void {
     this.steps += 1
-    if (this.steps > 100_000) throw new FormulaError('ERROR', 'Formula evaluation limit exceeded.')
+    if (this.steps <= 100_000) return
+    this.stale = true
+    throw new FormulaError('ERROR', 'Formula evaluation limit exceeded.')
   }
 
   cell(tab: SheetTab, row: number, col: number): JsonObj {
-    if (this.active.size === 0) {
-      this.steps = 0
+    return this.active.size > 0
+      ? this.worked(tab, row, col)
+      : this.rooted(() => this.worked(tab, row, col))
+  }
+
+  /** What a formula that is in no cell gives, read as if it stood in one. */
+  formula(text: string, tab: SheetTab, row: number, col: number): JsonObj {
+    return this.rooted(() => this.result(text, { tab, row, col }, ''))
+  }
+
+  private rooted(work: () => JsonObj): JsonObj {
+    this.steps = 0
+    if (this.stale) {
       this.memo.clear()
+      this.formats.clear()
+      this.stale = false
     }
+    const waiting: (readonly [SheetTab, number, number])[] = []
+    const names = new Set<string>()
+    for (;;) {
+      const next = waiting.at(-1)
+      try {
+        const value = next === undefined ? work() : this.worked(...next)
+        if (waiting.pop() === undefined) return value
+      } catch (error) {
+        if (!(error instanceof TooDeep)) throw error
+        const [deep, r, c] = error.at
+        const id = `${String(deep.sheetId)}:${String(r)},${String(c)}`
+        if (names.has(id)) this.memo.set(id, CIRCULAR)
+        else waiting.push(error.at)
+        names.add(id)
+      }
+    }
+  }
+
+  private worked(tab: SheetTab, row: number, col: number): JsonObj {
     const key = `${String(row)},${String(col)}`
     const id = `${String(tab.sheetId)}:${key}`
     const entered = enteredValue(tab, key)
     if (typeof entered.formulaValue !== 'string') return entered
     const cached = this.memo.get(id)
     if (cached !== undefined) return cached
-    let value: JsonObj
-    try {
-      this.tick()
-      if (this.active.has(id)) throw new FormulaError('REF', 'Circular dependency detected.')
-      if (this.active.size >= 128)
-        throw new FormulaError('ERROR', 'Formula dependency limit exceeded.')
-      this.active.add(id)
-      try {
-        value = extended(scalar(new Parser(entered.formulaValue.slice(1), this, tab).parse()))
-      } finally {
-        this.active.delete(id)
-      }
-    } catch (error) {
-      if (!(error instanceof FormulaError)) throw error
-      value = { errorValue: { type: error.kind, message: error.message } }
-    }
+    if (this.active.has(id)) return CIRCULAR
+    if (this.active.size >= DEPTH || (this.active.size > 0 && this.nesting > NESTING))
+      throw new TooDeep([tab, row, col])
+    const value = this.result(entered.formulaValue, { tab, row, col }, id)
     this.memo.set(id, value)
     return value
   }
 
-  reference(current: SheetTab, name: string | undefined, first: string, last?: string): Value {
+  private result(text: string, at: Place, id: string): JsonObj {
+    this.active.add(id)
+    try {
+      this.tick()
+      const parser = new Parser(text, this, at)
+      const value = extended(parser.scalar(parser.parse()()))
+      if (parser.format !== undefined) this.formats.set(id, parser.format)
+      return value
+    } catch (error) {
+      if (!(error instanceof FormulaError)) throw error
+      const { kind, message } = error
+      return { errorValue: { type: kind, ...(message === '' ? {} : { message }) } }
+    } finally {
+      this.active.delete(id)
+    }
+  }
+
+  /** The number format a cell is shown in: its own, or the one its formula takes; {} for none. */
+  format(tab: SheetTab, row: number, col: number): JsonObj {
+    const key = `${String(row)},${String(col)}`
+    const own = asObj(tab.props.get(key)?.userEnteredFormat).numberFormat
+    return own === undefined
+      ? (this.formats.get(`${String(tab.sheetId)}:${key}`) ?? {})
+      : asObj(own)
+  }
+
+  reference(current: SheetTab, name: string | undefined, text: string): Cells {
     const tab =
       name === undefined
         ? current
         : this.tabs.find((t) => t.title.toLowerCase() === name.toLowerCase())
-    if (tab === undefined) throw new FormulaError('REF', `Unknown sheet: ${name ?? ''}.`)
-    const bounds = this.gridSize(tab)
-    const start = parseCell(first.replaceAll('$', ''))
-    const end = last === undefined ? start : parseCell(last.replaceAll('$', ''))
-    if (
-      start.row === null ||
-      start.col === null ||
-      end.row === null ||
-      end.col === null ||
-      start.row < 0 ||
-      start.col < 0 ||
-      end.row < start.row ||
-      end.col < start.col ||
-      end.row >= bounds.rows ||
-      end.col >= bounds.cols
-    )
-      throw new FormulaError('REF', 'Invalid cell reference.')
-    const values: Scalar[] = []
-    for (let r = start.row; r <= end.row; r += 1) {
-      for (let c = start.col; c <= end.col; c += 1) {
+    if (tab === undefined) throw new FormulaError('REF', `Unresolved sheet name '${name ?? ''}'.`)
+    const { rows, cols, lastRow, lastCol } = this.gridSize(tab)
+    const cells = cellsOf(text)
+    if (cells === null) throw new FormulaError('ERROR', UNPARSED)
+    const [bottom, right] = [cells.endRow ?? rows - 1, cells.endCol ?? cols - 1]
+    return {
+      tab,
+      top: cells.startRow,
+      left: cells.startCol,
+      bottom: bottom + 1,
+      right: right + 1,
+      // An open end reaches the last cell written, past which there is nothing.
+      last: {
+        row: cells.endRow === null ? lastRow : Math.min(bottom, rows - 1),
+        col: cells.endCol === null ? lastCol : Math.min(right, cols - 1),
+      },
+    }
+  }
+
+  *read({ tab, top, left, last }: Cells): Generator<JsonObj> {
+    for (let row = top; row <= last.row; row += 1) {
+      for (let col = left; col <= last.col; col += 1) {
         this.tick()
-        const v = this.cell(tab, r, c)
-        if (v.errorValue !== undefined) {
-          const error = asObj(v.errorValue)
-          throw new FormulaError(String(error.type), String(error.message))
-        }
-        values.push(
-          typeof v.numberValue === 'number'
-            ? v.numberValue
-            : typeof v.boolValue === 'boolean'
-              ? v.boolValue
-              : typeof v.stringValue === 'string'
-                ? v.stringValue
-                : null,
-        )
+        yield this.cell(tab, row, col)
       }
     }
-    return { values }
   }
 }
+
+const QUALIFIED = new RegExp(`^${QUALIFIER}`)
+const REFERENCED = new RegExp(`^${CELLS}`)
+const ERROR = new RegExp(`^(?:${Object.values(ERRORS).join('|').replaceAll('?', '\\?')})`)
+
+// How many arguments each function takes.
+const FUNCTIONS: Record<string, [least: number, most: number]> = {
+  SUM: [1, Infinity],
+  AVERAGE: [1, Infinity],
+  MIN: [1, Infinity],
+  MAX: [1, Infinity],
+  COUNT: [1, Infinity],
+  ROUND: [1, 2],
+  IF: [2, 3],
+}
+// Some of the functions Sheets has and this mock does not, so it says so.
+const UNMODELED = new Set(
+  'ABS AND ARRAYFORMULA CONCATENATE COUNTA COUNTIF FALSE IFERROR INT LEN MOD NA NOT OR SQRT SUMIF TODAY TRUE UPPER VLOOKUP'.split(
+    ' ',
+  ),
+)
+const OPERATORS: Record<string, string> = {
+  '+': 'ADD',
+  '-': 'MINUS',
+  '*': 'MULTIPLY',
+  '/': 'DIVIDE',
+}
+const EVERY = 'To get the values for the entire range use the ARRAYFORMULA function.'
+
+type Work = () => Value
 
 /** Deliberately bounded grammar; unsupported syntax never executes host code. */
 class Parser {
   private at = 0
   private depth = 0
+  private readonly text: string
+  // The number format of what was worked out last, passed on as live Sheets does (2026-12-28).
+  format: JsonObj | undefined
   constructor(
-    private readonly text: string,
+    formula: string,
     private readonly evaluator: FormulaEvaluator,
-    private readonly tab: SheetTab,
-  ) {}
+    private readonly own: Place,
+  ) {
+    // Only a `+` starts a formula too, and is then its first sign.
+    this.text = formula.startsWith('=') ? formula.slice(1) : formula.startsWith('+') ? formula : ''
+  }
 
   private take(pattern: RegExp): string | undefined {
     this.textSpace()
@@ -176,106 +305,369 @@ class Parser {
     while (/\s/.test(this.text[this.at] ?? '') && this.at < this.text.length) this.at += 1
   }
 
-  parse(): Value {
+  /** Reads the whole formula, whose value the work it gives then finds. */
+  parse(): Work {
     if (this.text.length > 10_000) throw new FormulaError('ERROR', 'Formula is too long.')
-    const value = this.expression()
+    const work = this.comparison()
     this.textSpace()
-    if (this.at !== this.text.length) throw new FormulaError('ERROR', 'Formula parse error.')
-    return value
+    if (this.at !== this.text.length) throw new FormulaError('ERROR', UNPARSED)
+    return work
   }
 
-  private expression(): Value {
-    let value = this.product()
-    let op: string | undefined
-    while ((op = this.take(/^[+-]/)) !== undefined) {
-      const right = numeric(this.product())
-      value = op === '+' ? numeric(value) + right : numeric(value) - right
-    }
-    return value
+  // One value: of a column of cells the one in the formula's row, of a row of
+  // them the one in its column.
+  scalar(value: Value): Scalar {
+    if (value === null || typeof value !== 'object') return value
+    const { tab, top, left, bottom, right } = value
+    const [tall, wide] = [bottom - top > 1, right - left > 1]
+    if (tall && wide)
+      throw new FormulaError('VALUE', `A matching value could not be found. ${EVERY}`)
+    const [row, col] = [tall ? this.own.row : top, wide ? this.own.col : left]
+    if (row < top || row >= bottom || col < left || col >= right)
+      throw new FormulaError(
+        'VALUE',
+        `The default output of this reference is a single cell in the same ${tall ? 'row' : 'column'} ` +
+          `but a matching value could not be found. ${EVERY}`,
+      )
+    const found = scalarOf(this.evaluator.cell(tab, row, col))
+    this.formatOf(tab, row, col)
+    return found
   }
 
-  private product(): Value {
-    let value = this.primary()
-    let op: string | undefined
-    while ((op = this.take(/^[*/]/)) !== undefined) {
-      const right = numeric(this.primary())
-      if (op === '/' && right === 0) throw new FormulaError('DIVIDE_BY_ZERO', 'Division by zero.')
-      value = op === '*' ? numeric(value) * right : numeric(value) / right
-    }
-    return value
+  private formatOf(tab: SheetTab, row: number, col: number): void {
+    const format = this.evaluator.format(tab, row, col)
+    this.format = Object.keys(format).length === 0 ? undefined : format
   }
 
-  private primary(): Value {
-    this.evaluator.tick()
-    this.depth += 1
-    if (this.depth > 128) throw new FormulaError('ERROR', 'Formula nesting limit exceeded.')
-    try {
-      return this.atom()
-    } finally {
-      this.depth -= 1
-    }
+  private numeric(value: Value, name: string, place: number): number {
+    const v = this.scalar(value)
+    if (v === null || v === '') return 0
+    if (typeof v === 'boolean') return Number(v)
+    const number = typeof v === 'number' ? v : spoken(v)
+    if (number === undefined)
+      throw new FormulaError(
+        'VALUE',
+        `Function ${name} parameter ${String(place)} expects number values. ` +
+          `But '${String(v)}' is a text and cannot be coerced to a number.`,
+      )
+    if (!Number.isFinite(number)) throw new FormulaError('NUM', TOO_LARGE)
+    return number
   }
 
-  private atom(): Value {
-    const sign = this.take(/^[+-]/)
-    if (sign !== undefined) return (sign === '-' ? -1 : 1) * numeric(this.primary())
-    if (this.take(/^\(/) !== undefined) {
-      const value = this.expression()
-      if (this.take(/^\)/) === undefined)
-        throw new FormulaError('ERROR', 'Missing closing parenthesis.')
+  // A value as `&` joins it: unformatted, whatever its cell shows.
+  private textOf(value: Value): string {
+    const v = this.scalar(value)
+    if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+    return typeof v === 'number' ? plainNumber(v) : (v ?? '')
+  }
+
+  // The operators found of one precedence, each with what it applies to.
+  private chain(operator: RegExp, operand: () => Work): [string, Work][] {
+    const out: [string, Work][] = []
+    let found: string | undefined
+    while ((found = this.take(operator)) !== undefined) out.push([found, operand()])
+    return out
+  }
+
+  private comparison(): Work {
+    const first = this.joined()
+    const rest = this.chain(/^(?:<=|>=|<>|[<>=])/, () => this.joined())
+    if (rest.length === 0) return first
+    return () => {
+      let value = first()
+      for (const [op, next] of rest) {
+        const order = compared(this.scalar(value), this.scalar(next()))
+        if (op === '=' || op === '<>') value = (order === 0) === (op === '=')
+        else
+          value = (op.endsWith('=') && order === 0) || (op.startsWith('<') ? order < 0 : order > 0)
+      }
+      this.format = undefined
       return value
     }
-    const quoted = this.take(/^"(?:[^"]|"")*"/)
-    if (quoted !== undefined) return quoted.slice(1, -1).replaceAll('""', '"')
-    const qualifier = this.take(/^(?:'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_]*)!/)
-    const ref = this.take(/^\$?[A-Za-z]+\$?\d+(?![A-Za-z0-9_(])/)
-    if (ref !== undefined) {
-      const name = qualifier?.slice(0, -1)
-      const title = name?.startsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name
-      let end: string | undefined
-      if (this.take(/^:/) !== undefined) {
-        end = this.take(/^\$?[A-Za-z]+\$?\d+/)
-        if (end === undefined) throw new FormulaError('ERROR', 'Invalid range.')
+  }
+
+  private joined(): Work {
+    const first = this.expression()
+    const rest = this.chain(/^&/, () => this.expression())
+    if (rest.length === 0) return first
+    return () => {
+      const parts = [first, ...rest.map(([, next]) => next)].map((part) => this.textOf(part()))
+      this.format = undefined
+      return parts.join('')
+    }
+  }
+
+  private expression(): Work {
+    const first = this.product()
+    const rest = this.chain(/^[+-]/, () => this.product())
+    return this.calculated(first, rest, (op, left, right) => {
+      const days = op === '-' && isDay(left) && isDay(right)
+      return days ? undefined : (left ?? right)
+    })
+  }
+
+  private product(): Work {
+    const first = this.power()
+    const rest = this.chain(/^[*/]/, () => this.power())
+    return this.calculated(first, rest, (op, left, right) => {
+      const amounts = [left, right].filter((one) => one !== undefined && one.type !== 'PERCENT')
+      return op === '/' && amounts.length === 2 ? undefined : amounts[0]
+    })
+  }
+
+  private calculated(
+    first: Work,
+    rest: [string, Work][],
+    formatOf: (
+      op: string,
+      left: JsonObj | undefined,
+      right: JsonObj | undefined,
+    ) => JsonObj | undefined,
+  ): Work {
+    if (rest.length === 0) return first
+    return () => {
+      let value = first()
+      for (const [op, next] of rest) {
+        const name = OPERATORS[op] ?? op
+        const left = this.numeric(value, name, 1)
+        const format = this.format
+        const right = this.numeric(next(), name, 2)
+        this.format = formatOf(op, format, this.format)
+        if (op === '/' && right === 0)
+          throw new FormulaError('DIVIDE_BY_ZERO', 'Function DIVIDE parameter 2 cannot be zero.')
+        if (op === '+') value = left + right
+        else if (op === '-') value = left - right
+        else value = op === '*' ? left * right : left / right
       }
-      return this.evaluator.reference(this.tab, title, ref, end)
+      return value
     }
-    if (qualifier !== undefined) throw new FormulaError('REF', 'Invalid sheet reference.')
+  }
+
+  private power(): Work {
+    const base = this.primary()
+    if (this.take(/^\^/) === undefined) return base
+    const exponent = this.deeper(() => this.power())
+    return () => {
+      const value = this.numeric(base(), 'POWER', 1)
+      const { format } = this
+      const powered = value ** this.numeric(exponent(), 'POWER', 2)
+      this.format = format
+      return powered
+    }
+  }
+
+  private deeper(parse: () => Work): Work {
+    this.depth += 1
+    if (this.depth > 128) throw new FormulaError('ERROR', 'Formula nesting limit exceeded.')
+    const work = parse()
+    this.depth -= 1
+    return () => {
+      this.evaluator.tick()
+      this.evaluator.nesting += 1
+      try {
+        return work()
+      } finally {
+        this.evaluator.nesting -= 1
+      }
+    }
+  }
+
+  private primary(): Work {
+    return this.deeper(() => {
+      const atom = this.atom()
+      return this.take(/^%/) === undefined
+        ? atom
+        : () => this.numeric(atom(), 'UNARY_PERCENT', 1) / 100
+    })
+  }
+
+  private atom(): Work {
+    const plain = (value: Scalar) => (): Scalar => {
+      this.format = undefined
+      return value
+    }
+    const sign = this.take(/^[+-]/)
+    if (sign !== undefined) {
+      const signed = this.primary()
+      return sign === '+' ? signed : () => -this.numeric(signed(), 'UNARY_MINUS', 1)
+    }
+    if (this.take(/^\{/) !== undefined)
+      throw new FormulaError('ERROR', 'This mock of Sheets does not have arrays.')
+    if (this.take(/^\(/) !== undefined) {
+      const inner = this.comparison()
+      this.close()
+      return inner
+    }
+    const quoted = this.take(/^"(?:[^"]|"")*"/)
+    if (quoted !== undefined) return plain(quoted.slice(1, -1).replaceAll('""', '"'))
+    const error = this.take(ERROR)
+    if (error !== undefined)
+      return () => {
+        throw new FormulaError(errorNamed(error) ?? 'ERROR')
+      }
+    const qualifier = this.take(QUALIFIED)
+    const cells = this.take(REFERENCED)
+    if (cells !== undefined) {
+      const title = qualifier === undefined ? undefined : titleOf(qualifier)
+      return () => {
+        this.format = undefined
+        return this.evaluator.reference(this.own.tab, title, cells.replace(/[\s$]/g, ''))
+      }
+    }
     const number = this.take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/)
-    if (number !== undefined) return Number(number)
-    const name = this.take(/^[A-Za-z_][A-Za-z0-9_.]*/)?.toUpperCase()
-    if (name === undefined) throw new FormulaError('ERROR', 'Formula parse error.')
-    if (this.take(/^\(/) === undefined) {
-      if (name === 'TRUE' || name === 'FALSE') return name === 'TRUE'
-      throw new FormulaError('NAME', `Unknown name: ${name}.`)
+    if (number !== undefined) return plain(keptNumber(number))
+    const name = this.take(/^[A-Za-z_][A-Za-z0-9_.]*/)
+    if (name === undefined || qualifier !== undefined) throw new FormulaError('ERROR', UNPARSED)
+    const upper = name.toUpperCase()
+    if (this.take(/^\(/) !== undefined) {
+      const args = this.arguments()
+      if (this.take(/^\(/) === undefined) return () => this.called(name, args)
+      this.arguments()
+      return () => {
+        throw new FormulaError('N_A', 'Invalid call to non-function.')
+      }
     }
-    if (!['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'].includes(name))
-      throw new FormulaError('NAME', `Unknown function: ${name}.`)
+    if (upper === 'TRUE' || upper === 'FALSE') return plain(upper === 'TRUE')
+    return () => {
+      throw new FormulaError('NAME', `Unknown range name: '${upper}'.`)
+    }
+  }
+
+  private close(): void {
+    if (this.take(/^\)/) === undefined) throw new FormulaError('ERROR', UNPARSED)
+  }
+
+  // The arguments of a call up to the parenthesis that closes it, null for a blank one.
+  private arguments(): (Work | null)[] {
+    const out: (Work | null)[] = []
+    if (this.take(/^\)/) !== undefined) return out
+    do {
+      this.textSpace()
+      out.push(/^[,)]/.test(this.text.slice(this.at, this.at + 1)) ? null : this.comparison())
+    } while (this.take(/^,/) !== undefined)
+    this.close()
+    return out
+  }
+
+  private called(given: string, args: readonly (Work | null)[]): Value {
+    const name = given.toUpperCase()
+    const [least, most] = FUNCTIONS[name] ?? []
+    if (least === undefined || most === undefined)
+      throw new FormulaError(
+        'NAME',
+        UNMODELED.has(name)
+          ? `This mock of Sheets does not have the function ${name}.`
+          : `Unknown function: '${given}'.`,
+      )
+    if (args.length < least || args.length > most) {
+      const expected =
+        most === Infinity
+          ? `at least ${String(least)}`
+          : `between ${String(least)} and ${String(most)}`
+      throw new FormulaError(
+        'N_A',
+        `Wrong number of arguments to ${name}. Expected ${expected} arguments, ` +
+          `but got ${String(args.length)} arguments.`,
+      )
+    }
+    this.format = undefined
+    if (name === 'IF') return this.chosen(args)
+    return name === 'ROUND' ? this.rounded(args) : this.totalled(name, args)
+  }
+
+  // SUM, AVERAGE, MIN, MAX or COUNT, in the format of what it reads first. A
+  // blank argument is a zero, and only a count passes over an error.
+  private totalled(name: string, args: readonly (Work | null)[]): number {
     const numbers: number[] = []
-    if (this.take(/^\)/) === undefined) {
-      do {
-        const value = this.expression()
-        if (typeof value === 'object' && value !== null) {
-          for (const v of value.values) if (typeof v === 'number') numbers.push(v)
-        } else if (value !== null) {
-          if (name === 'COUNT') {
-            if (
-              typeof value === 'number' ||
-              typeof value === 'boolean' ||
-              (typeof value === 'string' && inputNumber(value) !== null)
-            )
-              numbers.push(numeric(value))
-          } else numbers.push(numeric(value))
+    let first: JsonObj | undefined
+    for (const [i, arg] of args.entries()) {
+      this.format = undefined
+      try {
+        const value = arg === null ? 0 : arg()
+        if (value !== null && typeof value === 'object') {
+          for (const cell of this.evaluator.read(value)) {
+            if (name !== 'COUNT') scalarOf(cell)
+            if (typeof cell.numberValue === 'number') numbers.push(cell.numberValue)
+          }
+          this.formatOf(value.tab, value.top, value.left)
+        } else if (name !== 'COUNT') {
+          if (value !== null) numbers.push(this.numeric(value, name, i + 1))
+        } else if (typeof value === 'string' ? spoken(value) !== undefined : value !== null) {
+          numbers.push(0)
         }
-      } while (this.take(/^,/) !== undefined)
-      if (this.take(/^\)/) === undefined)
-        throw new FormulaError('ERROR', 'Missing closing parenthesis.')
+      } catch (error) {
+        if (name !== 'COUNT' || !(error instanceof FormulaError) || this.evaluator.stale)
+          throw error
+      }
+      first ??= this.format
     }
+    this.format = name === 'COUNT' ? undefined : first
     if (name === 'COUNT') return numbers.length
     if (name === 'AVERAGE' && numbers.length === 0)
-      throw new FormulaError('DIVIDE_BY_ZERO', 'No numeric values to average.')
+      throw new FormulaError(
+        'DIVIDE_BY_ZERO',
+        'Evaluation of function AVERAGE caused a divide by zero error.',
+      )
     if (name === 'MIN') return numbers.length === 0 ? 0 : numbers.reduce((a, b) => Math.min(a, b))
     if (name === 'MAX') return numbers.length === 0 ? 0 : numbers.reduce((a, b) => Math.max(a, b))
     const sum = numbers.reduce((a, b) => a + b, 0)
     return name === 'AVERAGE' ? sum / numbers.length : sum
   }
+
+  // ROUND, in the format of what it rounds.
+  private rounded([of, to]: readonly (Work | null | undefined)[]): number {
+    const value = this.numeric(of?.() ?? null, 'ROUND', 1)
+    const { format } = this
+    const places = Math.trunc(this.numeric(to?.() ?? null, 'ROUND', 2))
+    this.format = format
+    return roundHalfUp(value, Math.max(-308, Math.min(308, places)))
+  }
+
+  // Only the branch IF takes is worked out, so an error in the other is none of its own.
+  private chosen([test, then, otherwise]: readonly (Work | null | undefined)[]): Value {
+    const given = this.scalar(test?.() ?? null)
+    const text = typeof given === 'string' ? given.toUpperCase() : ''
+    if (!['', 'TRUE', 'FALSE'].includes(text))
+      throw new FormulaError(
+        'VALUE',
+        'Function IF parameter 1 expects boolean values. ' +
+          `But '${String(given)}' is a text and cannot be coerced to a boolean.`,
+      )
+    const holds = typeof given === 'string' ? text === 'TRUE' : Boolean(given)
+    this.format = undefined
+    if (holds) return then?.() ?? null
+    return otherwise === undefined ? false : (otherwise?.() ?? null)
+  }
+}
+
+const NUMBER = String.raw`(?<![\w.$])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?`
+const NUMBERS = new RegExp(
+  `"(?:[^"]|"")*"|(?:${QUALIFIER})?${CELLS}|'(?:[^']|'')*'|(${NUMBER})`,
+  'g',
+)
+
+/** Whether Sheets can read a formula, whatever it gives. */
+export function isReadable(tab: SheetTab, formula: string): boolean {
+  try {
+    new Parser(formula, new FormulaEvaluator([]), { tab, row: 0, col: 0 }).parse()
+    return true
+  } catch (error) {
+    if (error instanceof FormulaError) return false
+    throw error
+  }
+}
+
+/** A formula as Sheets keeps the one it is given, which it leaves alone when it cannot read it. */
+export function storedFormula(tabs: readonly SheetTab[], tab: SheetTab, formula: string): string {
+  if (!isReadable(tab, formula)) return formula
+  const kept = formula
+    .trimEnd()
+    .replace(/^=\n/, '= ')
+    // A `+` before a lone name that is no cell is dropped.
+    .replace(/^\+(?![A-Za-z]{1,3}[1-9]\d*$)(?=[A-Za-z_][\w.]*$)/, '=')
+    .replace(NUMBERS, (text: string, number: string | undefined) => {
+      const kept = keptNumber(number ?? '')
+      return number === undefined || !Number.isFinite(kept) ? text : plainNumber(kept)
+    })
+  return tidyReferences(tabs, kept)
 }
