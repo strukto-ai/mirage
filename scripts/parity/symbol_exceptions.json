@@ -1892,7 +1892,8 @@
   "server/restored": {
    "typescript_only": {
     "stated": "Python drops what a block leaves empty on each value's truth, inline; an empty object is truthy in JavaScript, so the test is one helper.",
-    "snakeKeys": "A TypeScript snapshot holds a mount's config under its options' camelCase keys, which this writes as a config file does; Python's state already holds the config file's keys."
+    "snakeKeys": "A TypeScript snapshot holds a mount's config under its options' camelCase keys, which this writes as a config file does; Python's state already holds the config file's keys.",
+    "givenRules": "A profile's rules as text, compared with each of its sessions' without writing them out again; Python compares the mappings themselves."
    }
   }
  }

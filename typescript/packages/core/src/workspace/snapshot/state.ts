@@ -28,7 +28,7 @@ import { GraphQLConfig } from '../../core/graphql/config.ts'
 import { MCPConfig } from '../../core/mcp/config.ts'
 import { OpenAPIConfig } from '../../core/openapi/config.ts'
 import type { Location } from '../../core/openapi/types.ts'
-import { cliSpecFor } from '../../commands/cli/specs.ts'
+import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
@@ -315,7 +315,8 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   }
 }
 
-function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
+/** The config a saved tool is built with when no override replaces it. */
+export function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
   const config = entry.config
   if (entry.graphql === undefined || config === null || entry.schema_sdl === undefined)
     return config
@@ -396,7 +397,7 @@ async function cliSpecFromEntry(
   if (entry.script === undefined) {
     // A snapshot saves a CLI under its name, so a code reference here was
     // never written by one.
-    if (entry.spec.includes(':')) {
+    if (entry.spec.includes(':') && !knownCliNames().includes(entry.spec)) {
       throw new Error(`snapshot cli '${entry.spec}' is not a CLI's name`)
     }
     return entry.spec
@@ -569,7 +570,12 @@ export function checkSavedEntries(state: WorkspaceStateDict): void {
     ['tool', tools.map((entry) => entry.name)],
     ['session', state.sessions.map((record) => record.session_id)],
   ] as const) {
-    const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at))
+    const seen = new Set<string>()
+    const twice = new Set<string>()
+    for (const name of names) {
+      if (seen.has(name)) twice.add(name)
+      seen.add(name)
+    }
     if (twice.size > 0) {
       const listed = [...twice].sort(compareCodePoints).join(', ')
       throw new Error(`the snapshot saves a ${what} twice: ${listed}`)

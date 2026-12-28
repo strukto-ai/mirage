@@ -14,11 +14,14 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { expect, it } from 'vitest'
+import { profileFromDict } from '@struktoai/mirage-core/policy/profile'
+import type { JsonObject } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { StateKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
+import { MountKey, StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
-import { Workspace } from '@struktoai/mirage-node'
+import { Workspace, type WorkspaceOptions } from '@struktoai/mirage-node'
+import type { OverrideShape } from './clone.ts'
 import { restoredConfig } from './restored.ts'
 
 // What a snapshot saves that sets nothing up: what ran, what was read, and
@@ -34,22 +37,89 @@ const RECORDS: readonly string[] = [
   StateKey.LIVE_ONLY_MOUNTS,
   StateKey.NODES,
 ]
+// What a session's record says it may do.
+const RULES: readonly string[] = [
+  'mount_modes',
+  'hidden_paths',
+  'shown_paths',
+  'hide_reasons',
+  'hidden_vars',
+  'command_trees',
+  'scripts',
+  'command_limits',
+  'network',
+  'processes',
+]
+const PLACED: OverrideShape = { mounts: { '/data': { vfs: 'ram' } } }
+const REDIS = { type: 'redis', ttl: 5, url: 'redis://h:1/0' }
+const POINTER = { from: 'env', ref: '', key: 'HOME' }
+const PROFILES = {
+  open: { env: { OWN: POINTER } },
+  rules: {
+    commands: { rm: 'deny', grep: { '-r': 'ask' } },
+    command_limits: { '@line': { timeout_seconds: 5 } },
+    mounts: { '/data': { mode: 'write', commands: { cp: 'deny' } } },
+    network: { allowed_domains: ['a.com'] },
+    paths: {
+      hide: ['/data/x', { patterns: ['*.key'], reason: 'keys' }],
+      show: { '/data/x/y': 'read' },
+    },
+    policy: {
+      pre_command: [
+        {
+          script: { source: 'x = 1', language: 'python' },
+          runtime: 'monty',
+          env: { KEY: POINTER },
+        },
+      ],
+    },
+    processes: { max: 7 },
+    vars: { hide: ['TOKEN', 'AWS_*'] },
+  },
+}
 
-async function saved(options = {}): Promise<WorkspaceStateDict> {
+async function saved(options: WorkspaceOptions = {}): Promise<WorkspaceStateDict> {
   const ws = new Workspace({ '/data': new RAMVFS() }, options)
   try {
-    return await toStateDict(ws)
+    for (const name of Object.keys(options.profiles ?? {})) {
+      ws.createSession(name, { profile: name })
+      ws.createSession(`${name}-read`, { profile: name, mounts: { '/data': 'read' } })
+    }
+    return structuredClone(await toStateDict(ws))
   } finally {
     await ws.close()
   }
 }
 
-/** Whether a load shows the same config whatever `key` holds. */
-function unseen(state: WorkspaceStateDict, key: string): boolean {
-  const shown = restoredConfig(state, undefined)
-  return [2 ** 60, null].every((other) => {
+function view(
+  state: WorkspaceStateDict,
+  override?: OverrideShape,
+  ceilings = {},
+): Record<string, JsonObject> {
+  return restoredConfig(state, override, ceilings) as Record<string, JsonObject>
+}
+
+function record(state: WorkspaceStateDict, id: string): JsonObject {
+  const found = state.sessions.find((session) => session.session_id === id)
+  if (found === undefined) throw new Error(`no session ${id}`)
+  return found as unknown as JsonObject
+}
+
+/** Whether a load shows the same config whatever `key` holds, in the mapping at `path`. */
+function unseen(
+  state: WorkspaceStateDict,
+  path: readonly (string | number)[],
+  key: string,
+  override?: OverrideShape,
+): boolean {
+  const shown = view(state, override)
+  return [2 ** 60, null, false].every((other) => {
+    const changed = structuredClone(state)
+    let held = changed as unknown as JsonObject
+    for (const step of path) held = held[step] as JsonObject
+    held[key] = other
     try {
-      return isDeepStrictEqual(restoredConfig({ ...state, [key]: other }, undefined), shown)
+      return isDeepStrictEqual(view(changed, override), shown)
     } catch {
       // It reads the key, and takes no such value there.
       return false
@@ -57,15 +127,154 @@ function unseen(state: WorkspaceStateDict, key: string): boolean {
   })
 }
 
-it('policy sees every setting a snapshot saves', async () => {
-  const state = await saved()
-  const kept = Object.keys(state).filter((key) => unseen(state, key))
-  expect(kept.sort()).toEqual([...RECORDS].sort())
+it.each<
+  [string, (string | number)[], readonly string[], OverrideShape | undefined, readonly string[]]
+>([
+  ['the state', [], Object.values(StateKey), undefined, RECORDS],
+  ['the cache', ['cache'], ['limit', 'max_drain_bytes', 'entries'], undefined, ['entries']],
+  [
+    'a mount',
+    ['mounts', 0],
+    Object.values(MountKey),
+    undefined,
+    [MountKey.INDEX, MountKey.ANCHOR, MountKey.VFS_CLASS],
+  ],
+  [
+    'an overridden mount',
+    ['mounts', 0],
+    Object.values(MountKey),
+    PLACED,
+    [
+      MountKey.INDEX,
+      MountKey.ANCHOR,
+      MountKey.VFS_CLASS,
+      MountKey.VFS_REF,
+      MountKey.VFS_STATE,
+      MountKey.READ,
+      MountKey.TTL,
+    ],
+  ],
+  ['a tool', ['tools', 0], Object.values(ToolKey), undefined, [ToolKey.SCHEMA_SDL]],
+])('policy sees every setting a snapshot saves: %s', async (_what, path, keys, override, kept) => {
+  const state = await saved({ cache: { limit: '1MB' } })
+  state.tools = [{ name: 'git', spec: 'git', config: null }]
+  expect(state.mounts[0]?.prefix).toBe('/data/')
+  const found = keys.filter((key) => unseen(state, path, key, override))
+  expect(found.sort()).toEqual([...kept].sort())
 })
 
 it('a setting an older snapshot never saved is not shown', async () => {
   const state = await saved({ codeModeLimits: { maxCalls: 8 } })
-  expect(restoredConfig(state, undefined).code_mode_limits).toMatchObject({ max_calls: 8 })
+  expect(view(state).code_mode_limits).toMatchObject({ max_calls: 8 })
   delete state.code_mode_limits
-  expect(restoredConfig(state, undefined)).not.toHaveProperty('code_mode_limits')
+  expect(view(state)).not.toHaveProperty('code_mode_limits')
+})
+
+it("a cap shows where it is not the server's default", async () => {
+  const ceilings = { maxMemory: 1 << 20, maxEnv: 1 << 10 }
+  const state = await saved({ ceilings })
+  expect(Object.keys(view(state, undefined, ceilings))).toEqual(['mounts'])
+  expect(view(state)).toMatchObject({ max_memory: 1 << 20, max_env: 1 << 10 })
+  state.max_memory = null
+  expect(view(state, undefined, ceilings).max_memory).toBeNull()
+})
+
+it('an override hides nothing a mount keeps', async () => {
+  const state = await saved()
+  const limits = { cat: { max_bytes: 1 } }
+  Object.assign(state.mounts[0] ?? {}, {
+    write: 'conditional',
+    read: 'fresh',
+    index_config: REDIS,
+    sync: { mode: 'never' },
+    command_limits: limits,
+  })
+  const block = { vfs: 'ram', index: { type: 'ram' }, mode: 'exec' }
+  const kept = {
+    vfs: 'ram',
+    mode: state.mounts[0]?.mode,
+    write: 'conditional',
+    index: REDIS,
+    sync: { mode: 'never' },
+  }
+  const over = (mount: NonNullable<OverrideShape['mounts']>[string]): OverrideShape => ({
+    mounts: { '/data': mount },
+  })
+  expect(view(state, over(block)).mounts?.['/data']).toEqual({ ...kept, command_limits: limits })
+  const asked = { ls: { max_lines: 2 } }
+  expect(view(state, over({ ...block, command_limits: asked })).mounts?.['/data']).toEqual({
+    ...kept,
+    command_limits: asked,
+  })
+})
+
+it.each<[JsonObject, JsonObject | undefined]>([
+  [{ mcp: {}, mcp_only: true, mcp_enabled: true }, undefined],
+  [{ mcp: {}, mcp_enabled: true }, { cli: true }],
+  [{ mcp: {}, mcp_only: true, mcp_enabled: false }, { mcp: false }],
+  [{ alias: 'x' }, undefined],
+  [
+    { alias: 'y', mcp_enabled: true },
+    { cli: 'y', mcp: true },
+  ],
+  [
+    { shell_enabled: false, code_mode: false },
+    { cli: false, code_mode: false },
+  ],
+  [{ program: 'p', code_mode: false }, undefined],
+  [{ program: 'p', code_mode: true }, { code_mode: true }],
+])("a tool's interfaces show where a config must name them: %j", async (fields, interfaces) => {
+  const state = await saved()
+  Object.assign(state, { tools: [{ name: 'x', spec: 'x', config: null, ...fields }] })
+  expect((view(state).tools?.x as JsonObject).interfaces).toEqual(interfaces)
+})
+
+it('a GraphQL tool shows its own schema', async () => {
+  const state = await saved()
+  state.tools = [
+    {
+      name: 'x',
+      spec: 'graphql',
+      config: { base_url: 'https://h/q' },
+      graphql: 'query Q { a }',
+      schema_sdl: 'type Query { a: Int }',
+    },
+  ]
+  expect((view(state).tools?.x as JsonObject).config).toEqual({
+    base_url: 'https://h/q',
+    schema_sdl: 'type Query { a: Int }',
+  })
+})
+
+it("a session shows when its rules are not its profile's", async () => {
+  const profiles = Object.fromEntries(
+    Object.entries(PROFILES).map(([name, doc]) => [name, profileFromDict(doc)]),
+  )
+  const state = await saved({ profiles })
+  expect(Object.keys(view(state).profiles ?? {})).toEqual(Object.keys(PROFILES))
+  for (const key of RULES) {
+    const changed = structuredClone(state)
+    expect(Reflect.deleteProperty(record(changed, 'rules'), key)).toBe(true)
+    expect(Object.keys(view(changed).profiles ?? {}), key).toContain('session:rules')
+  }
+  // Shown in the shape a profile has.
+  record(state, 'rules').profile = 'open'
+  const shown = view(state).profiles?.['session:rules'] as JsonObject
+  expect(profileFromDict(shown)).toEqual(
+    profileFromDict({
+      ...PROFILES.rules,
+      commands: { rm: 'deny', grep: { '--recursive': 'ask' } },
+      processes: { list: 'session', kill: 'session', max: 7 },
+    }),
+  )
+})
+
+it('a session outside the default profile shows', async () => {
+  const profiles = Object.fromEntries(
+    Object.entries(PROFILES).map(([name, doc]) => [name, profileFromDict(doc)]),
+  )
+  const state = await saved({ profiles, profile: 'rules' })
+  expect(Object.keys(view(state).profiles ?? {})).not.toContain('session:open')
+  Object.assign(record(state, 'open'), { profile: null, managed: {} })
+  expect(view(state).profiles?.['session:open']).toEqual({})
 })

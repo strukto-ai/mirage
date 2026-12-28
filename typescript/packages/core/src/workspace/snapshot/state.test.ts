@@ -465,6 +465,27 @@ describe('resolveToolOverrides', () => {
     ).rejects.toThrow(message)
   })
 
+  it('brings a CLI back by a registered name that holds a colon', async () => {
+    const cli = new CLI({
+      spec: new CommandSpec({ name: 'ops:ping' }),
+      handlers: { '': new CLIHandler({ fn: echo }) },
+    })
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    ws.registerCli('ops', cli)
+    const state = await toStateDict(ws)
+    await ws.close()
+    await expect(Workspace.fromState(state)).rejects.toThrow("'ops:ping' is not a CLI's name")
+    registerCliSpec(cli)
+    let restored
+    try {
+      restored = await Workspace.fromState(state)
+    } finally {
+      unregisterCliSpec('ops:ping')
+    }
+    expect(new TextDecoder().decode((await restored.shell('type -t ops')).stdout)).toBe('file\n')
+    await restored.close()
+  })
+
   it('reads a pointer in a CLI override config', async () => {
     // Unread, the pointer met the CLI's config model as a mapping in place
     // of the string credential it takes.

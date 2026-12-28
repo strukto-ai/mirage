@@ -154,6 +154,8 @@ describe('load admission', () => {
     ],
     ['session-pointer', session({ managed: { K: POINTER } })],
     ['session-program', session({ scripts: { pre_command: [PROGRAM] } })],
+    ['session-network', session({ network: { allowed_domains: ['127.0.0.1'] } })],
+    ['session-limits', session({ command_limits: { '@line': { timeout_seconds: 0 } } })],
     ['network', (m) => (m.network = { allowed_domains: ['127.0.0.1'] })],
     ['cache', (m) => Object.assign(m.cache as JsonObject, { limit: 2 ** 40 })],
     [
@@ -326,6 +328,12 @@ describe('load admission', () => {
         source: { script: 'print(1)' },
         machine: 'host',
       })
+      const index = { type: 'redis', ttl: 5, url: 'redis://127.0.0.1:1/0' }
+      const kept = await load(app, mount({ index_config: index }), {
+        mounts: { '/data': { vfs: 'ram', index: { type: 'ram' } } },
+      })
+      expect(kept.statusCode).toBe(403)
+      expect(policy.seen.at(-1)?.mounts).toMatchObject({ '/data': { index } })
     } finally {
       await app.close()
     }

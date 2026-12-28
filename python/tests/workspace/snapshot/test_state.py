@@ -354,6 +354,26 @@ async def _echo(config, paths, texts, ctx):
 
 
 @pytest.mark.asyncio
+async def test_a_cli_s_registered_name_may_hold_a_colon():
+    cli = CLI(
+        spec=CommandSpec(name="ops:ping"), handlers={"": CLIHandler(fn=_echo)}
+    )
+    ws = Workspace({"/data": RAMVFS()})
+    ws.register_cli("ops", cli)
+    state = await to_state_dict(ws)
+    await ws.close()
+    with pytest.raises(ValueError, match="'ops:ping' is not a CLI's name"):
+        await Workspace.from_state(state)
+    register_cli_spec(cli)
+    try:
+        restored = await Workspace.from_state(state)
+    finally:
+        unregister_cli_spec("ops:ping")
+    assert (await restored.shell("type -t ops")).stdout == b"file\n"
+    await restored.close()
+
+
+@pytest.mark.asyncio
 async def test_a_cli_override_reads_its_pointer():
     """A restored CLI's override config is read as a config's tools are:
     unread, the pointer met the CLI's config model as a mapping in place
