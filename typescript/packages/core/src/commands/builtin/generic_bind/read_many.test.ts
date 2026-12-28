@@ -429,6 +429,25 @@ describe('grouped reads through Workspace.shell', () => {
     expect([vfs.together.list, vfs.together.stat]).toEqual([width, width])
   })
 
+  it('ends a cancelled diff beside a stat that never answers', async () => {
+    const cancel = new AbortController()
+    class StalledVFS extends LiveVFS {
+      override stat(path: PathSpec): Promise<FileStat> {
+        if (path.vfsPath !== 'y/b') return super.stat(path)
+        cancel.abort()
+        return new Promise<FileStat>(() => undefined)
+      }
+    }
+    const workspace = new Workspace({ '/db': [new StalledVFS(), MountMode.READ] })
+    try {
+      await expect(
+        workspace.shell('diff -r /db/x /db/y', { signal: cancel.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      await workspace.close()
+    }
+  })
+
   it('asks once for an entry diff has on both sides', async () => {
     const vfs = new LiveVFS()
     expect((await run(vfs, 'diff -y /db/x /db/x'))[2]).toBe(0)

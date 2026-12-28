@@ -34,6 +34,7 @@ from mirage.io.types import IOResult, materialize
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_types import DiffOptions, PairResult
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.timezone import resolve_tz
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -361,7 +362,12 @@ async def test_a_stat_asked_ahead_fails_when_its_entry_is_compared():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
-    [CommandTimeoutError("diff", 1), MemoryExhausted(), PipeClosed()],
+    [
+        CommandTimeoutError("diff", 1),
+        MemoryExhausted(),
+        MirageAbortError(),
+        PipeClosed(),
+    ],
 )
 async def test_a_stat_asked_ahead_ends_the_command_at_once(
     failure: Exception,
