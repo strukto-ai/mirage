@@ -325,8 +325,9 @@ async function folderWas(
  * leaving gives it back. Each folder an item of the read is in, or left, is
  * asked once for the items that decide those names (`itemsNaming`). A folder where an
  * item the feed did not name holds a name beside another, or one the read's
- * newest left, is crowded: names moved there past what the feed says, so it is
- * reported UNKNOWN for a fresh inventory. Mirrors Python's `_Shares`.
+ * newest left, or whose id a touched name spells, is crowded: names moved there
+ * past what the feed says, so it is reported UNKNOWN for a fresh inventory.
+ * Mirrors Python's `_Shares`.
  */
 class Shares {
   readonly listed = new Map<string, string>()
@@ -401,7 +402,12 @@ class Shares {
       const listed = listedNames(siblings)
       siblings.forEach((sibling, at) => {
         shares.listed.set(sibling.id, listed[at] ?? vfsName(sibling))
-        if (!changed.has(sibling.id)) shares.siblings.push([folder, sibling])
+        if (changed.has(sibling.id)) return
+        shares.siblings.push([folder, sibling])
+        // A touched name may spell this item's alias.
+        if ([...names].some((name) => name.includes(`__${sibling.id}`))) {
+          shares.crowdedFolders.add(folder)
+        }
       })
     }
     return shares

@@ -385,9 +385,9 @@ class _Shares:
     takes the name, the newest leaving gives it back. Each folder an item
     of the read is in, or left, is asked once for the items that decide
     those names (``items_naming``). A folder where an item the feed did not
-    name holds a name beside another, or one the read's newest left, is
-    crowded: names moved there past what the feed says, so it is
-    reported UNKNOWN for a fresh inventory.
+    name holds a name beside another, or one the read's newest left, or
+    whose id a touched name spells, is crowded: names moved there past what
+    the feed says, so it is reported UNKNOWN for a fresh inventory.
     """
 
     def __init__(self) -> None:
@@ -466,6 +466,9 @@ class _Shares:
                 shares.listed[sibling["id"]] = name
                 if sibling["id"] not in changed:
                     shares._siblings.append((folder, sibling))
+                    # A touched name may spell this item's alias.
+                    if any(f"__{sibling['id']}" in one for one in names):
+                        shares._crowded_folders.add(folder)
         return shares
 
     async def follow(

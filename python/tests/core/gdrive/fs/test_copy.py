@@ -340,3 +340,40 @@ async def test_a_failed_copy_is_not_found_in_its_own_source(google_account):
         )
     assert await google_account.content(src_id) == b"source"
     assert await google_account.content(dst_id) == b"old"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("landed", [False, True])
+async def test_a_copy_is_not_mistaken_for_a_file_already_there(
+    google_account, landed
+):
+    # An older file shares the destination's name and the source's bytes,
+    # so md5 alone cannot tell it from the copy whose answer was lost.
+    src_id = await google_account.upload("src.txt", b"new")
+    twin_id = await google_account.upload("dst.txt", b"new")
+    await google_account.patch(
+        twin_id, modifiedTime="2020-01-01T00:00:00.000Z"
+    )
+    dst_id = await google_account.upload("dst.txt", b"old")
+    client = google_account.drive_client()
+    copying = (copy, readdir, client, spec("/src.txt"))
+    if landed:
+        await google_account.run.before_next(
+            [("POST", COPY)],
+            lambda: google_account.run.call(
+                "POST",
+                f"/drive/v3/files/{src_id}/copy",
+                json={"name": "dst.txt"},
+            ),
+            status=502,
+        )
+        made = await call(*copying, dst=spec("/dst.txt"))
+        ids = {item["id"] for item in await google_account.items()}
+        assert made.extra["file_id"] not in {src_id, twin_id, dst_id}
+        assert ids == {src_id, twin_id, made.extra["file_id"]}
+        return
+    await google_account.refuse("POST", COPY, 502, "Bad Gateway", "relay")
+    with pytest.raises(GoogleApiError):
+        await call(*copying, dst=spec("/dst.txt"))
+    ids = {item["id"] for item in await google_account.items()}
+    assert ids == {src_id, twin_id, dst_id}

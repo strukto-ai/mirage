@@ -265,25 +265,41 @@ export async function liveRow(
   path: PathSpec,
   entry: FileStat | null | undefined,
 ): Promise<FileStat | null> {
-  if (entry === null || entry === undefined) return null
+  return (await liveBeside(client, path, entry))[0]
+}
+
+/**
+ * What is at `path` now (`liveRow`), and the ids of the items read to tell it:
+ * every one that shares its name among them. Mirrors Python's `live_beside`.
+ */
+export async function liveBeside(
+  client: GDriveClient,
+  path: PathSpec,
+  entry: FileStat | null | undefined,
+): Promise<[FileStat | null, Set<string>]> {
+  if (entry === null || entry === undefined) return [null, new Set()]
   const folders = entry.extra.parents as string[] | undefined
   const folder = folders?.[0]
-  if (folders === undefined || folder === undefined) return entry
+  if (folders === undefined || folder === undefined) {
+    return [entry, new Set([entry.extra.file_id as string])]
+  }
   const drive = client.drive
   const driveId = (entry.extra.drive_id as string | undefined) ?? null
   const [items, whole] = await itemsNaming(drive, folder, driveId, new Set([entry.name]))
   const row = listedRows(items).find((one) => one.name === entry.name)
-  if (whole) return row ?? null
+  const ids = new Set(items.map((item) => item.id))
+  if (whole) return [row ?? null, ids]
   if (
     row !== undefined &&
     row.extra.file_id === entry.extra.file_id &&
     JSON.stringify(row.extra.parents ?? []) === JSON.stringify(folders)
   ) {
-    return row
+    return [row, ids]
   }
   logger.debug?.(`listed row for ${path.virtual} moved; listing again`)
   const files = await drive.listFiles({ folderId: folder, driveId })
-  return listedRows(files).find((one) => one.name === entry.name) ?? null
+  const now = listedRows(files).find((one) => one.name === entry.name)
+  return [now ?? null, new Set(files.map((item) => item.id))]
 }
 
 /**

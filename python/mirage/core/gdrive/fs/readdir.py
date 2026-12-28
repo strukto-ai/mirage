@@ -318,9 +318,26 @@ async def live_row(
         path (PathSpec): the path about to change.
         entry (FileStat | None): what its folder's listing named there.
     """
-    folders = None if entry is None else entry.extra.get("parents")
-    if entry is None or not folders:
-        return entry
+    row, _ = await live_beside(client, path, entry)
+    return row
+
+
+async def live_beside(
+    client: GDriveClient, path: PathSpec, entry: FileStat | None
+) -> tuple[FileStat | None, set[str]]:
+    """What is at ``path`` now (``live_row``), and the ids of the items
+    read to tell it: every one that shares its name among them.
+
+    Args:
+        client (GDriveClient): Drive client.
+        path (PathSpec): the path about to change.
+        entry (FileStat | None): what its folder's listing named there.
+    """
+    if entry is None:
+        return None, set()
+    folders = entry.extra.get("parents")
+    if not folders:
+        return entry, {entry.extra["file_id"]}
     drive = client.drive
     drive_id = entry.extra.get("drive_id")
     files, whole = await items_naming(
@@ -334,12 +351,13 @@ async def live_row(
         and row.extra["file_id"] == entry.extra["file_id"]
         and row.extra.get("parents") == folders
     ):
-        return row
+        return row, {item["id"] for item in files}
     logger.debug("listed row for %s moved; listing again", path.virtual)
     files = await drive.list_files(folders[0], drive_id=drive_id)
-    return next(
+    row = next(
         (one for one in listed_rows(files) if one.name == entry.name), None
     )
+    return row, {item["id"] for item in files}
 
 
 async def readdir(

@@ -20,7 +20,7 @@ import { landThenRetire } from '../../api/replace.ts'
 import { GoogleApiError } from '../../google/client.ts'
 import { FOLDER_MIME, type DriveFile } from '../../google/drive.ts'
 import type { DriveApi } from '../api.ts'
-import { liveRow, statFromItem } from './readdir.ts'
+import { liveBeside, statFromItem } from './readdir.ts'
 import type { DriveNode } from '../resolve.ts'
 import { driveTargetName, eaccesOnDenied, nodeFromItem, nodeOf, parentFolder } from '../resolve.ts'
 
@@ -64,28 +64,25 @@ export async function deleteReplaced(drive: DriveApi, row: FileStat): Promise<vo
 }
 
 /**
- * The copy a copy onto `name` landed in `folderId`: an item of that name there,
- * other than the source and the one it replaces, with the source's md5. Null
- * when there is none, or no md5 (a Google file) to tell it by. Mirrors Python's
- * `_copied_as`.
+ * The copy a copy onto `name` landed in `folderId`: an item of that name with
+ * the source's md5 that was not there `before`. Null when there is none, or no
+ * md5 (a Google file) to tell it by. Mirrors Python's `_copied_as`.
  */
 async function copiedAs(
   drive: DriveApi,
-  src: FileStat,
+  md5: unknown,
   name: string,
   folderId: string,
-  replaced: FileStat,
+  driveId: unknown,
+  before: ReadonlySet<string>,
 ): Promise<DriveFile | null> {
-  const md5 = src.extra.md5_checksum
   if (typeof md5 !== 'string' || md5 === '') return null
-  const driveId = replaced.extra.drive_id
-  const known = [src.extra.file_id, replaced.extra.file_id]
   const listed = await drive.listFiles({
     folderId,
     driveId: typeof driveId === 'string' ? driveId : null,
   })
   const found = listed.find(
-    (item) => item.name === name && !known.includes(item.id) && item.md5Checksum === md5,
+    (item) => item.name === name && !before.has(item.id) && item.md5Checksum === md5,
   )
   return found ?? null
 }
@@ -125,7 +122,7 @@ export const copy = eaccesOnDenied(async function (
   if (entry === null) throw enoent(src)
   const drive = client.drive
   const srcNode = nodeOf(entry)
-  const dstEntry = await liveRow(client, dst, handed.dstEntry)
+  const [dstEntry, before] = await liveBeside(client, dst, handed.dstEntry)
   const dstKey = dst.vfsPath
   const basename = dstKey.includes('/') ? dstKey.slice(dstKey.lastIndexOf('/') + 1) : dstKey
   const target = driveTargetName(basename, srcNode.mimeType)
@@ -165,7 +162,15 @@ export const copy = eaccesOnDenied(async function (
     },
     () => gone(drive, dstEntry.extra.file_id as string),
     undefined,
-    () => copiedAs(drive, entry, target, dstParentId, dstEntry),
+    () =>
+      copiedAs(
+        drive,
+        entry.extra.md5_checksum,
+        target,
+        dstParentId,
+        dstEntry.extra.drive_id,
+        before,
+      ),
   )
   const copied: unknown = item
   return typeof copied === 'object' && copied !== null ? statFromItem(item) : null

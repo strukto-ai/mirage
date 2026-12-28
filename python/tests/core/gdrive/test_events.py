@@ -393,3 +393,27 @@ async def test_a_folder_no_read_named_carries_its_children_to_its_name(
         (FileChangeKind.UPDATE, f"/drive/Q3∕Q4__{old}/f.txt")
     ]
     assert _kinds(third) == [(FileChangeKind.DELETE, "/drive/Q3∕Q4/f.txt")]
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_like_an_alias_reports_its_folder_unknown(
+    google_account,
+):
+    # It takes the alias of a file the feed does not name, then frees it.
+    old = await google_account.upload("a/b.txt", b"old")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.upload("a∕b.txt", b"new")
+    hook = build_delta_hook(google_account.drive_client())
+    baseline = await hook.pull(ROOT, None)
+    taker = await google_account.upload(f"a∕b__{old}.txt", b"taker")
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(taker, trashed=True)
+    second = await hook.pull(ROOT, first.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.CREATE, f"/drive/a∕b__{old}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]
+    assert _kinds(second) == [
+        (FileChangeKind.DELETE, f"/drive/a∕b__{old}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]

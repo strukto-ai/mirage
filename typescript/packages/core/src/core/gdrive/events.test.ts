@@ -366,4 +366,26 @@ describe('GDriveDeltaHook', () => {
     expect(kinds(first)).toEqual([['update', `/drive/Q3∕Q4__${old}/f.txt`]])
     expect(kinds(third)).toEqual([['delete', '/drive/Q3∕Q4/f.txt']])
   })
+
+  // Twin of test_a_file_named_like_an_alias_reports_its_folder_unknown: it
+  // takes the alias of a file the feed does not name, then frees it.
+  it('reports the folder unknown when a file is named like an alias', async () => {
+    const old = await account.upload('a/b.txt', 'old')
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    await account.upload('a∕b.txt', 'new')
+    const hook = buildDeltaHook(account.driveClient())
+    const baseline = await hook.pull(ROOT, null)
+    const taker = await account.upload(`a∕b__${old}.txt`, 'taker')
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    await account.patch(taker, { trashed: true })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    expect(kinds(first)).toEqual([
+      ['create', `/drive/a∕b__${old}.txt`],
+      ['unknown', '/drive'],
+    ])
+    expect(kinds(second)).toEqual([
+      ['delete', `/drive/a∕b__${old}.txt`],
+      ['unknown', '/drive'],
+    ])
+  })
 })

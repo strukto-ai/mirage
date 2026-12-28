@@ -243,4 +243,32 @@ describe('gdrive copy', () => {
     expect(await account.content(src)).toBe('source')
     expect(await account.content(dst)).toBe('old')
   })
+
+  // Twin of test_a_copy_is_not_mistaken_for_a_file_already_there: an older file
+  // shares the destination's name and the source's bytes, so md5 alone cannot
+  // tell it from the copy whose answer was lost.
+  it.each([false, true])('does not take a file already there, landed: %s', async (landed) => {
+    const src = await account.upload('src.txt', 'new')
+    const twin = await account.upload('dst.txt', 'new')
+    await account.patch(twin, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const dst = await account.upload('dst.txt', 'old')
+    const ids = async (): Promise<string[]> => (await account.items()).map((item) => item.id)
+    if (landed) {
+      await account.run.beforeNext(
+        [['POST', COPY]],
+        () =>
+          account.run.call('POST', `/drive/v3/files/${src}/copy`, { json: { name: 'dst.txt' } }),
+        502,
+      )
+      await copied('/src.txt', '/dst.txt')
+      const left = await ids()
+      expect(left).toHaveLength(3)
+      expect(left).toEqual(expect.arrayContaining([src, twin]))
+      expect(left).not.toContain(dst)
+      return
+    }
+    await account.refuse('POST', COPY, 502, 'Bad Gateway', { reason: 'relay' })
+    await expect(copied('/src.txt', '/dst.txt')).rejects.toMatchObject({ status: 502 })
+    expect((await ids()).sort()).toEqual([src, twin, dst].sort())
+  })
 })
