@@ -152,7 +152,7 @@ function teamSubject(team: Team | undefined): Subject {
 }
 
 export const teams: Op = async (ctx, vars) => {
-  const { filter } = obj(vars)
+  const { filter } = pyDictOr(vars)
   const rows = (await loadTeams(ctx.sql, ctx.tenant)).filter((team) =>
     matches(filter, teamSubject(team)),
   )
@@ -225,7 +225,7 @@ async function issueConnection(
 ): Promise<JsonValue> {
   const refs = await loadRefs(ctx.sql, ctx.tenant)
   const links = await loadLabelLinks(ctx.sql, ctx.tenant)
-  const selected = await filtered(ctx, rows, obj(vars).filter, refs, links)
+  const selected = await filtered(ctx, rows, pyDictOr(vars).filter, refs, links)
   const sort = obj(vars).sort
   if (Array.isArray(sort)) {
     const order = ['triage', 'started', 'unstarted', 'backlog', 'completed', 'canceled']
@@ -328,10 +328,14 @@ export const teamDocuments: Op = async (ctx, vars) => {
   })
 }
 
-// An issue by its id or its key, which live Linear reads in any case.
+// An issue by its id, or by its key, which live Linear reads in any case.
 async function issueById(ctx: Ctx, id: string | null): Promise<Issue | null> {
   if (id === null) return null
-  return issuesWhere(ctx, '(id = ? OR identifier = ? COLLATE NOCASE) LIMIT 1', id, id)[0] ?? null
+  return (
+    issuesWhere(ctx, 'id = ? LIMIT 1', id)[0] ??
+    issuesWhere(ctx, 'identifier = ? COLLATE NOCASE LIMIT 1', id)[0] ??
+    null
+  )
 }
 
 export const issue: Op = async (ctx, vars) => {
@@ -415,7 +419,12 @@ export const issueComments: Op = async (ctx, vars) => {
 }
 
 export const issueLookup: Op = async (ctx, vars) => {
-  const rows = all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
+  // The filter reads the rows; a number is also asked of the table, since every key lookup names one.
+  const number = obj(obj(pyDictOr(vars).filter).number).eq
+  const rows =
+    typeof number === 'number'
+      ? issuesWhere(ctx, 'number = ? ORDER BY seq ASC', number)
+      : issuesWhere(ctx, 'TRUE ORDER BY seq ASC')
   return dataReply({ issues: await issueConnection(ctx, rows, vars) })
 }
 

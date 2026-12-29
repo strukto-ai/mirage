@@ -1579,7 +1579,9 @@ async function filters(at: string): Promise<void> {
       issues: [
         issue(1, { stateId: 'fst_wait', projectId: 'prj_fil', assigneeId: 'usr_fil_kim' }),
         issue(2, { stateId: 'fst_busy', cycleId: 'cyc_fil', createdAt: '2026-03-01T00:00:00Z' }),
-        issue(3, { stateId: 'fst_busy', updatedAt: '2026-03-01T00:00:00Z' }),
+        issue(3, { stateId: 'fst_busy', assigneeId: 'usr_sam', updatedAt: '2026-03-01T00:00:00Z' }),
+        // Its id is the key of another issue, in small letters.
+        issue(4, { stateId: 'fst_busy', id: 'fil-1', teamId: 'team_plat', title: 'Shadow' }),
       ],
       issueLabels: [
         { issueId: 'iss_fil_1', labelId: 'flb_report' },
@@ -1650,14 +1652,17 @@ async function filters(at: string): Promise<void> {
     [{ project: { id: { eq: 'prj_fil' } } }, '1'],
     [{ cycle: { id: { eq: 'cyc_fil' } } }, '2'],
     [{ number: { eq: 3 } }, '3'],
-    [{ assignee: { null: true } }, '2 3'],
-    [{ assignee: { null: false } }, '1'],
+    [{ assignee: { null: true } }, '2'],
+    [{ assignee: { null: false } }, '1 3'],
     [{ assignee: { id: { in: ['usr_fil_kim'] } } }, '1'],
-    [{ assignee: { isMe: { eq: true } } }, ''],
+    [{ assignee: { isMe: { eq: true } } }, '3'],
     // An issue nobody has is not someone else's.
     [{ assignee: { isMe: { eq: false } } }, '1'],
     [{ createdAt: { gte: '2026-02-01T00:00:00Z' } }, '2'],
     [{ updatedAt: { gte: '2026-02-01T00:00:00Z' } }, '3'],
+    // The same instant, in another zone.
+    [{ updatedAt: { gte: '2026-03-01T01:00:00+01:00' } }, '3'],
+    [{ number: { eq: 3 }, project: { id: { eq: 'prj_fil' } } }, ''],
   ]
   for (const [filter, want] of cases) {
     eq(
@@ -1672,16 +1677,18 @@ async function filters(at: string): Promise<void> {
     String: 'nothing',
     Float: 987654321,
   }
-  // One filter for each comparison a type takes, that no row can satisfy.
-  const unmatched = (type: GraphQLInputType, seen: string[] = []): JsonValue[] => {
+  // One filter for each comparison a type takes, that no row can satisfy, or that asks a flag.
+  const unmatched = (type: GraphQLInputType, flag: boolean, seen: string[] = []): JsonValue[] => {
     const named = getNamedType(type)
     if (!isInputObjectType(named)) {
+      if (named.name === 'Boolean') return [flag]
       const value = seen.at(-1) === 'DateComparator' ? '2999-01-01' : nothing[named.name]
-      return value === undefined ? [] : [value]
+      if (value === undefined) throw new Error(`no value for a filter's ${named.name}`)
+      return [value]
     }
     if (seen.includes(named.name)) return []
     return Object.values(named.getFields()).flatMap((one) =>
-      unmatched(one.type, [...seen, named.name]).map((value) => ({ [one.name]: value })),
+      unmatched(one.type, flag, [...seen, named.name]).map((value) => ({ [one.name]: value })),
     )
   }
   const lists = {
@@ -1703,20 +1710,35 @@ async function filters(at: string): Promise<void> {
       return arr(obj(data(body).list).nodes).length
     }
     const unread: JsonValue[] = []
-    const all = unmatched(taken.type)
-    for (const filter of all) if ((await count(filter)) > 0) unread.push(filter)
+    const all = unmatched(taken.type, true)
+    const others = unmatched(taken.type, false)
+    const rows = await count({})
+    for (const [i, filter] of all.entries()) {
+      const other = others[i] ?? null
+      const found = await count(filter)
+      // No row is both one thing and the other.
+      const isFlag = JSON.stringify(filter) !== JSON.stringify(other)
+      if (found > 0 && (!isFlag || found + (await count(other)) > rows)) unread.push(filter)
+    }
     eq(`${name} reads every filter it takes`, unread, [])
-    check(`${name} has rows and filters to try`, (await count({})) > 0 && all.length > 0)
+    check(`${name} has rows and filters to try`, rows > 0 && all.length > 0)
   }
 
   // Live Linear reads an issue's key in any case.
   const cased = await rawGraphql(at, {
-    query: '{ a: issue(id: "fil-1") { identifier } b: issue(id: "FIL-1") { identifier } }',
+    query: `{ a: issue(id: "fil-2") { identifier } b: issue(id: "FIL-2") { identifier }
+      c: issue(id: "fil-1") { identifier } }`,
   })
-  eq('an issue key is read in any case', data(cased.body), {
-    a: { identifier: 'FIL-1' },
-    b: { identifier: 'FIL-1' },
+  eq('an issue key is read in any case, after an id', data(cased.body), {
+    a: { identifier: 'FIL-2' },
+    b: { identifier: 'FIL-2' },
+    c: { identifier: 'FIL-4' },
   })
+  const inline = '{ issues(filter: { team: { key: { eq: "NONE" } } }) { nodes { id } } }'
+  const listed = await rawGraphql(at, { query: inline, variables: [] })
+  eq('empty variables leave an inline filter', data(listed.body), { issues: { nodes: [] } })
+  const odd = await rawGraphql(at, { query: inline, variables: [1] })
+  eq('variables that are no object are refused', odd.status, 500)
 }
 
 function indexes(): void {

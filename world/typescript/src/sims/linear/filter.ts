@@ -16,8 +16,8 @@ import { arr, obj } from '../../engine/json.ts'
 import type { JsonValue } from '../../engine/types.ts'
 
 // What a list filter finds, by the rules live Linear showed on 2026-12-28:
-// everything a filter states must hold, one that states nothing or null holds
-// for every row, and an empty `in` finds nothing. The schema refuses a field it
+// everything a filter states must hold, one that states nothing, or null for a
+// field, holds for every row, and an `eq` of null or an empty `in` finds nothing. The schema refuses a field it
 // does not name, and a field no subject holds throws, so no filter goes unread.
 
 type Held = string | number | boolean | null
