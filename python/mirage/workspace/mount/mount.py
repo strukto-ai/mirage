@@ -65,6 +65,7 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.grep_select import file_admitted
+from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -173,7 +174,7 @@ from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import norm
+from mirage.utils.path import norm, owner_prefix
 from mirage.utils.path import parent as folder_of
 from mirage.utils.ranges import (
     ByteWindow,
@@ -199,6 +200,7 @@ from mirage.workspace.dispatcher.search_batch import (
     index_failure,
 )
 from mirage.workspace.executor.command.handler import (
+    HandlerVoice,
     answered,
     call_leaf,
     cli_voice,
@@ -206,6 +208,7 @@ from mirage.workspace.executor.command.handler import (
     mount_voice,
     run_handler,
 )
+from mirage.workspace.files import reader_of
 from mirage.workspace.lookup.constants import INTERPRETER_NAMES
 from mirage.workspace.mount.constants import (
     HANDED,
@@ -498,6 +501,59 @@ def _tree_command(cli: CLI) -> Command:
             for handler in cli.handlers.values()
         ),
     )
+
+
+def _answers_itself(cmd: Command, flags: Mapping[str, FlagValue]) -> bool:
+    """Whether a line asks for the help or version mirage gives a command
+    that declares none, so its handler never runs.
+
+    Args:
+        cmd (Command): the command.
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return (flags.get("help") is True and has_injected_help(cmd.spec)) or (
+        flags.get("version") is True and has_injected_version(cmd.spec)
+    )
+
+
+def _stdin_slots(cmd_name: str, count: int) -> int:
+    """How many leading operands of a line name standard input by ``-``.
+
+    Args:
+        cmd_name (str): the command.
+        count (int): how many operands the line has.
+    """
+    if cmd_name not in STDIN_DASH_COMMANDS:
+        return 0
+    return STDIN_DASH_LEADING.get(cmd_name, count)
+
+
+def _named_by(flags: Mapping[str, FlagValue]) -> list[PathSpec]:
+    """The files a line's options name, without one the parser read as
+    standard input.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return [
+        item
+        for value in flags.values()
+        for item in (value if isinstance(value, list) else [value])
+        if isinstance(item, PathSpec) and item.virtual != STDIN_OPERAND.virtual
+    ]
+
+
+def _missing(
+    voice: HandlerVoice, path: PathSpec
+) -> tuple[ByteSource | None, IOResult]:
+    """What a command says that met a file that is not there.
+
+    Args:
+        voice (HandlerVoice): how the command words a failure.
+        path (PathSpec): the file, as the line named it.
+    """
+    printed, stderr, code = voice.fail(enoent(path))
+    return printed, IOResult(exit_code=code, stderr=stderr)
 
 
 def _named_spec(cmd: Command, cmd_name: str) -> CommandSpec:
@@ -972,6 +1028,15 @@ class MountEntry:
         commands, _trees = self._accepted(fns)
         for rc in commands:
             self._user_keys.discard(self._put(rc))
+
+    def overrides(self, cmd_name: str) -> bool:
+        """Whether a user command (``_is_user_command``) answers to this name
+        here, for one file type alone or for every file.
+
+        Args:
+            cmd_name (str): the command's name.
+        """
+        return any(name == cmd_name for name, _ in self._user_keys)
 
     def _is_user_command(self, cmd: Command) -> bool:
         """Whether ``cmd`` is a user command: one a VFS was handed
@@ -1505,6 +1570,30 @@ class MountEntry:
             with self._command_scope(ctx):
                 for cmd in handlers:
                     user = self._is_user_command(cmd)
+                    refusal = self._command_refusal(cmd_name, cmd, flag_kwargs)
+                    if refusal is not None:
+                        return None, refusal
+                    if user and not _answers_itself(cmd, flag_kwargs):
+                        slots = _stdin_slots(cmd_name, len(paths))
+                        named = [
+                            path
+                            for index, path in enumerate(paths)
+                            if path.raw_path != "-" or index >= slots
+                        ] + _named_by(flag_kwargs)
+                        unseen = self._unseen(named, ctx)
+                        general = self.general_command(cmd_name)
+                        if unseen and (
+                            len(unseen) < len(named)
+                            or general is None
+                            or not is_builtin_grammar(cmd_name, cmd.spec)
+                        ):
+                            return _missing(
+                                mount_voice(cmd_name, paths), unseen[0]
+                            )
+                        if unseen and general is not None:
+                            # Mirage's own reads the same options, and says
+                            # what each makes of a file that is not there.
+                            cmd, user = general, False
                     operands = (
                         self._keyed_paths(cmd_name, paths, resolve_hint)
                         if user
@@ -1515,9 +1604,6 @@ class MountEntry:
                         if user
                         else virtual_flags(flag_kwargs)
                     )
-                    refusal = self._command_refusal(cmd_name, cmd, flags)
-                    if refusal is not None:
-                        return None, refusal
                     if charge_walk_file is not None and not charge_walk_file(
                         cmd.limit
                     ):
@@ -1741,11 +1827,7 @@ class MountEntry:
                 first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
-        stdin_slots = (
-            STDIN_DASH_LEADING.get(cmd_name, len(paths))
-            if cmd_name in STDIN_DASH_COMMANDS
-            else 0
-        )
+        stdin_slots = _stdin_slots(cmd_name, len(paths))
         return [
             dataclasses.replace(p, virtual=f"{mount_prefix}/-", vfs_path="-")
             if isinstance(p, PathSpec)
@@ -1907,13 +1989,10 @@ class MountEntry:
                     f"{shell_voice()}{cmd_name}: command not found\n"
                 ),
             )
-        info_only = (
-            flags.get("help") is True and has_injected_help(cmd.spec)
-        ) or (flags.get("version") is True and has_injected_version(cmd.spec))
         if (
             cmd.write
             and user
-            and not info_only
+            and not _answers_itself(cmd, flags)
             and strongest_mode_under(self.prefix, self.mode) == MountMode.READ
         ):
             return IOResult(
@@ -1923,6 +2002,30 @@ class MountEntry:
                 ),
             )
         return None
+
+    def _unseen(self, paths: list[PathSpec], ctx: Context) -> list[PathSpec]:
+        """The paths of this mount among these that the session does not see.
+
+        A user command can reach this mount's backend through its own
+        handle, where no gate stands between it and the path, so it is never
+        handed one. The line answers as if the command had met a file that
+        is not there. A path of another mount is its files' to answer.
+
+        Args:
+            paths (list[PathSpec]): the files a line names.
+            ctx (Context): the command's context.
+        """
+        visibility = session_visibility()
+        return [
+            path
+            for path in paths
+            if owner_prefix((self.prefix,), path.virtual) is not None
+            and not (
+                reader_of(ctx.vfs).visible(path)
+                if ctx.vfs is not None
+                else path_visible(visibility, path.virtual)
+            )
+        ]
 
     async def _run_one(
         self,
@@ -2036,6 +2139,10 @@ class MountEntry:
                 refusal = self._command_refusal(prog, leaf, {}, root)
                 if refusal is not None:
                     return None, refusal
+                if self._is_user_command(root):
+                    unseen = self._unseen([*paths, *_named_by(flags)], ctx)
+                    if unseen:
+                        return _missing(cli_voice(prog), unseen[0])
                 token = bind_caller(
                     current_caller().changed({"declared": handler.limit})
                 )

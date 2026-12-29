@@ -44,7 +44,7 @@ function mkMount(prefix: string, cmds: Record<string, Command> = {}): FakeMount 
 }
 
 function mkRegistry(mounts: readonly FakeMount[] = []): MountRegistry {
-  return { tools: new ToolRegistry(), allMounts: () => mounts } as unknown as MountRegistry
+  return { tools: new ToolRegistry(), shownMounts: () => mounts } as unknown as MountRegistry
 }
 
 function cliRegistry(mounts: readonly FakeMount[] = []): MountRegistry {

@@ -23,6 +23,7 @@ from mirage.commands.builtin.generic.crossmount import (
     is_cross_mount,
 )
 from mirage.commands.builtin.generic.crossmount.constants import (
+    FANOUT_COMMANDS,
     RELAY_COMMANDS,
 )
 from mirage.commands.builtin.generic.crossmount.detect import aggregate_for
@@ -42,6 +43,7 @@ from mirage.commands.builtin.generic.program import (
     program_files,
     value_refusal,
 )
+from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.identity import find_ids, identity_from
 from mirage.commands.builtin.utils.paths import dispatch_stat, vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin
@@ -1187,7 +1189,12 @@ def _spanning(
         span_scopes = list(own.paths)
         for value in own.flag_kwargs.values():
             items = value if isinstance(value, list) else [value]
-            span_scopes += [i for i in items if isinstance(i, PathSpec)]
+            span_scopes += [
+                i
+                for i in items
+                if isinstance(i, PathSpec)
+                and i.virtual != STDIN_OPERAND.virtual
+            ]
         if reader is None or reader.is_mount(private_grammar_mount.prefix):
             mount_prefixes.add(private_grammar_mount.prefix)
     for s in span_scopes:
@@ -1196,7 +1203,7 @@ def _spanning(
             if owner is not None:
                 mount_prefixes.add(norm_dir(owner))
         else:
-            m = registry.try_mount_for(s.virtual)
+            m = registry.shown_mount_for(s.virtual, session_access(session))
             if m is not None:
                 mount_prefixes.add(m.prefix)
     if len(mount_prefixes) <= 1:
@@ -1211,6 +1218,33 @@ def _spanning(
         None,
         IOResult(exit_code=code, stderr=encode_text(span_err)),
         ExecutionNode(command=cmd_str, exit_code=code),
+    )
+
+
+def _hides_beside(
+    registry: MountRegistry,
+    reader: NamespaceReader,
+    cmd_name: str,
+    operands: list[PathSpec],
+) -> bool:
+    """Whether a line names a file the session does not see beside one it
+    does, on a mount with its own version of the command. That one takes the
+    files it may be handed, and the line reports the others as missing.
+
+    Args:
+        registry (MountRegistry): the workspace's mounts.
+        reader (NamespaceReader): the session's view of the namespace.
+        cmd_name (str): the line's command.
+        operands (list[PathSpec]): the files it names.
+    """
+    hidden = [
+        path
+        for path in operands
+        if path.walk_error is None and not reader.visible(path)
+    ]
+    owners = [registry.try_mount_for(path.virtual) for path in hidden]
+    return len(hidden) < len(operands) and any(
+        owner is not None and owner.overrides(cmd_name) for owner in owners
     )
 
 
@@ -1254,6 +1288,8 @@ def _failed_to_mount(
 # The commands a line runs over mounts that register their own: each reads
 # only its operands, and the parts of one add up to what a single run prints.
 _COMPOSES_OWN = frozenset({"cat", "stat", "ls", "grep", "rg"})
+# Commands whose mount's own version keeps its files where a line is split.
+_RUNS_EACH = FANOUT_COMMANDS | {"cat", "grep", "rg"}
 
 
 def _composed_reading(
@@ -1606,13 +1642,18 @@ async def handle_command(
             )
         )
     )
+    # These ask every owner for its grammar, so a path the session does not
+    # see picks no mount for the others.
+    binding = operands
+    if cmd_name in {"cat", "ls", "stat"}:
+        binding = [s for s in operands if reader.visible(s)] or operands
     own_mount = (
         search_grammar.search_mount
         if search_grammar is not None
         and search_grammar.search_mount is not None
         else registry.invocation_mount(
             cmd_name,
-            operands,
+            binding,
             session.cwd,
             spelled_words(parts[1:]),
             session_access(session),
@@ -1668,7 +1709,16 @@ async def handle_command(
             and not reader.visible(path)
             for path in composed.paths
         )
-        mixed_search |= hidden_operand and is_search_command(cmd_name)
+    elif not overrides_builtin_grammar and cmd_name in _RUNS_EACH:
+        hidden_operand = _hides_beside(
+            registry,
+            reader,
+            cmd_name,
+            routable_scopes(
+                cmd_name, operand_paths(cmd_name, parts[1:], session.cwd)
+            ),
+        )
+    mixed_search |= hidden_operand and is_search_command(cmd_name)
     if not overrides_builtin_grammar:
         parts = implied
 

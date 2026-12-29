@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
-from mirage.commands.spec import Argument, CommandSpec
+from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.context import reset_caller
 from mirage.errors.types import ReadOnlyError
 from mirage.io.types import IOResult
@@ -98,8 +98,11 @@ async def test_hidden_mounts_never_run_custom_handlers_for_bound_paths_or_cwd():
     )
     try:
         named = await ws.shell("stamp /hidden/file", session_id="agent")
-        assert named.exit_code == 127
-        assert named.stderr == b"bash: line 1: stamp: command not found\n"
+        gone = await ws.shell("stamp /nowhere/file", session_id="agent")
+        assert (named.exit_code, named.stderr) == (
+            gone.exit_code,
+            gone.stderr.replace(b"/nowhere/", b"/hidden/"),
+        )
         session.cwd = "/hidden"
         for line, name in (
             ("stamp", "stamp"),
@@ -112,6 +115,360 @@ async def test_hidden_mounts_never_run_custom_handlers_for_bound_paths_or_cwd():
                 f"bash: line 1: {name}: command not found\n".encode()
             )
         assert called == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cat /b/f",
+        "cat /b/f /a/f",
+        "cat /a/f /b/f",
+        "cat /b/f.log",
+        "cat --help /b/f",
+        "ls /b",
+        "ls --bogus /b",
+        "ls /b /a",
+        "stat -c %n /b/f",
+        "wc -l /b/f /a/f",
+        "rm -f /b/f",
+        "find /b /a",
+        "cp /b/f /a/g",
+        "meter /b/f",
+        "meter read /b/f",
+        "man meter",
+        "xargs cat <<< /b/f",
+    ],
+)
+async def test_a_hidden_mount_reads_the_same_whatever_it_registers(line):
+    called = []
+    files = Argument("paths", type="path", nargs="*")
+
+    def own(name, filetype=None):
+        @command(
+            name,
+            vfs="ram",
+            spec=CommandSpec(arguments=(Argument("-n"), files)),
+            filetype=filetype,
+        )
+        async def handler(client, paths, texts, ctx):
+            called.append(name)
+            return b"own\n", IOResult()
+
+        return handler
+
+    async def answer(*own_commands):
+        ws = Workspace(
+            {"/a": _seed("f", b"x\n"), "/b": _seed("f", b"x\n")},
+            mode=MountMode.WRITE,
+        )
+        ws.mount("/b").register_commands(own_commands)
+        ws.create_session("agent", profile={"paths": {"hide": ["/b"]}})
+        try:
+            io = await ws.shell(line, session_id="agent")
+            return (
+                io.exit_code,
+                await io.stdout_str(),
+                await io.stderr_str(),
+            )
+        finally:
+            await ws.close()
+
+    names = ("ls", "stat", "wc", "rm", "find", "cp", "meter", "meter read")
+    # One of them answers for a file type alone.
+    owned = [own(name) for name in names]
+    for cat in (own("cat"), own("cat", ".log")):
+        assert await answer(*owned, cat) == await answer()
+    assert called == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("wc /own/h", (1, "", "wc: /own/h: No such file or directory\n")),
+        (
+            "wc /own/a /own/h",
+            (1, "", "wc: /own/h: No such file or directory\n"),
+        ),
+        ("wc /own/k/x", (1, "", "wc: /own/k/x: No such file or directory\n")),
+        ("wc /own/l", (1, "", "wc: /own/l: No such file or directory\n")),
+        ("cd /own; meter h", (1, "", "meter: h: No such file or directory\n")),
+        (
+            "meter --from /own/h /own/a",
+            (1, "", "meter: /own/h: No such file or directory\n"),
+        ),
+        (
+            "meter -f /own/a -f /own/h",
+            (1, "", "meter: /own/h: No such file or directory\n"),
+        ),
+        (
+            "tool get /own/h",
+            (1, "", "tool get: /own/h: No such file or directory\n"),
+        ),
+        (
+            "tool get --from /own/h",
+            (1, "", "tool get: /own/h: No such file or directory\n"),
+        ),
+        (
+            "xargs wc <<< /own/h",
+            (123, "", "wc: /own/h: No such file or directory\n"),
+        ),
+        (
+            "cat /own/h /ram/a",
+            (1, "x\n", "cat: /own/h: No such file or directory\n"),
+        ),
+    ],
+)
+async def test_a_hidden_file_is_not_handed_to_its_mounts_own_command(
+    line, answer
+):
+    called = []
+    options = (
+        Argument("--from", type="path"),
+        Argument("-f", type="path", action="append"),
+        Argument("paths", type="path", nargs="*"),
+    )
+
+    async def handler(client, paths, texts, ctx):
+        called.append(paths)
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace(
+        {"/own": own, "/ram": _seed("a", b"x\n")}, mode=MountMode.WRITE
+    )
+    tree = CLI(
+        spec=CommandSpec(
+            name="tool",
+            subcommands=(CommandSpec(name="get", arguments=options),),
+        ),
+        handlers={"get": CLIHandler(handler)},
+    )
+    ws.mount("/own").register_commands(
+        [
+            *(
+                command(name, vfs="ram", spec=CommandSpec(arguments=options))(
+                    handler
+                )
+                for name in ("wc", "cat", "meter")
+            ),
+            tree,
+        ]
+    )
+    ws.create_session(
+        "agent", profile={"paths": {"hide": ["/own/h", "/own/k"]}}
+    )
+    try:
+        await ws.shell("ln -s /own/h /own/l")
+        io = await ws.shell(line, session_id="agent")
+        assert (
+            io.exit_code,
+            await io.stdout_str(),
+            await io.stderr_str(),
+        ) == answer
+        assert called == []
+        for shown in ("wc /own/a", "tool get --from /own/a", "meter"):
+            io = await ws.shell(shown, session_id="agent")
+            assert (io.exit_code, io.stdout) == (0, b"own\n")
+        assert len(called) == 3
+        info = await ws.shell("meter --help /own/h", session_id="agent")
+        assert info.exit_code == 0
+        assert info.stdout == (await ws.shell("meter --help")).stdout
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_root_command_is_not_handed_a_path_of_a_hidden_mount():
+    handed = []
+
+    @command(
+        "stamp",
+        vfs="ram",
+        spec=CommandSpec(
+            arguments=(Argument("paths", type="path", nargs="*"),)
+        ),
+    )
+    async def stamp(client, paths, texts, ctx):
+        handed.append([path.virtual for path in paths])
+        return b"stamp\n", IOResult()
+
+    ws = Workspace(
+        {"/": _seed("a", b"x\n"), "/secret": _seed("b", b"x\n")},
+        mode=MountMode.WRITE,
+    )
+    ws.mount("/").register_commands([stamp])
+    ws.create_session("agent", profile={"paths": {"hide": ["/secret"]}})
+    try:
+        for line in (
+            "stamp /a /secret/b",
+            "stamp /secret/b /a",
+            "stamp /secret/b",
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, io.stderr) == (
+                1,
+                b"stamp: /secret/b: No such file or directory\n",
+            )
+        assert handed == []
+        assert (await ws.shell("stamp /a", session_id="agent")).exit_code == 0
+        assert handed == [["/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_file_answers_as_the_builtin_says_under_its_options():
+    called = []
+
+    async def handler(client, paths, texts, ctx):
+        called.append([path.virtual for path in paths])
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace({"/own": own}, mode=MountMode.WRITE)
+    ws.mount("/own").register_commands(
+        [
+            command(name, vfs="ram", spec=SPECS[name])(handler)
+            for name in ("rm", "ls")
+        ]
+    )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/h"]}})
+    try:
+        for line, answer in (
+            ("rm -f /own/h", (0, "")),
+            (
+                "rm /own/h",
+                (1, "rm: cannot remove '/own/h': No such file or directory\n"),
+            ),
+            (
+                "ls /own/h",
+                (2, "ls: cannot access '/own/h': No such file or directory\n"),
+            ),
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, await io.stderr_str()) == answer
+            assert io.stdout in (None, b"")
+        assert called == []
+        assert own._store.files["/h"] == b"hidden\n"
+        await ws.shell("rm -f /own/a", session_id="agent")
+        assert called == [["/own/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("rm -f /own/h /own/a", (0, "own\n", "")),
+        (
+            "rm /own/a /own/h",
+            (
+                1,
+                "own\n",
+                "rm: cannot remove '/own/h': No such file or directory\n",
+            ),
+        ),
+        (
+            "md5sum /own/h /own/a",
+            (1, "own\n", "md5sum: /own/h: No such file or directory\n"),
+        ),
+        (
+            "cat /own/a /own/h",
+            (1, "own\n", "cat: /own/h: No such file or directory\n"),
+        ),
+        (
+            "grep x /own/a /own/h",
+            (2, "own\n", "grep: /own/h: No such file or directory\n"),
+        ),
+    ],
+)
+async def test_a_mounts_own_command_takes_the_files_beside_a_hidden_one(
+    line, answer
+):
+    called = []
+
+    async def handler(client, paths, texts, ctx):
+        called.append([path.virtual for path in paths])
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace({"/own": own}, mode=MountMode.WRITE)
+    name = line.split()[0]
+    ws.mount("/own").register_commands(
+        [command(name, vfs="ram", spec=SPECS[name])(handler)]
+    )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/h"]}})
+    try:
+        io = await ws.shell(line, session_id="agent")
+        assert (
+            io.exit_code,
+            await io.stdout_str(),
+            await io.stderr_str(),
+        ) == answer
+        assert called == [["/own/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_dash_is_standard_input_only_where_the_command_reads_it():
+    async def handler(client, paths, texts, ctx):
+        return b"own\n", IOResult()
+
+    own = _seed("a", b"x\n")
+    own._store.files["/-"] = b"hidden\n"
+    ws = Workspace(
+        {"/": RAMVFS(), "/own": own, "/ram": RAMVFS()}, mode=MountMode.WRITE
+    )
+    files = Argument("paths", type="path", nargs="*")
+    for name, argument in (
+        ("grep", Argument("-f", type="path", action="append")),
+        ("cp", Argument("-t", type="path")),
+        ("cat", Argument("-n", action="store_true")),
+    ):
+        ws.mount("/own").register_commands(
+            [
+                command(
+                    name,
+                    vfs="ram",
+                    spec=CommandSpec(arguments=(argument, files)),
+                )(handler)
+            ]
+        )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/-"]}})
+    span = (
+        "cp: paths span multiple mounts (/own/, /ram/), "
+        "cross-mount not supported\n"
+    )
+    try:
+        for line, answer in (
+            ("echo x | grep -f - /own/a", (0, "")),
+            ("cd /own; echo x | cat - a", (0, "")),
+            ("cd /ram; cp -t - /own/a", (1, span)),
+            ("cd /own; cp - a", (1, "cp: -: No such file or directory\n")),
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, await io.stderr_str()) == answer
+            assert (io.stdout or b"") == (b"" if answer[0] else b"own\n")
+        tree = CLI(
+            spec=CommandSpec(
+                name="tool",
+                subcommands=(CommandSpec(name="get", arguments=(files,)),),
+            ),
+            handlers={"get": CLIHandler(handler)},
+        )
+        ws.mount("/own").register_commands([tree])
+        for line in ("cp -t - a", "tool get -"):
+            io = await ws.shell(f"cd /own; {line}", session_id="agent")
+            assert (io.exit_code, io.stdout or b"") == (1, b"")
     finally:
         await ws.close()
 

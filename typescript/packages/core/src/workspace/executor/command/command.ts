@@ -13,7 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../shell/voice.ts'
-import { RELAY_COMMANDS } from '../../../commands/builtin/generic/crossmount/constants.ts'
+import {
+  FANOUT_COMMANDS,
+  RELAY_COMMANDS,
+} from '../../../commands/builtin/generic/crossmount/constants.ts'
 import { aggregateFor } from '../../../commands/builtin/generic/crossmount/detect.ts'
 import {
   handleCrossMount,
@@ -23,6 +26,7 @@ import {
 import type { OperandMount } from '../../../commands/builtin/generic/crossmount/types.ts'
 import { execdirRefusal } from '../../../commands/builtin/generic/find.ts'
 import { parseFlags as rgFlags, rgTypeListing } from '../../../commands/builtin/generic/rg.ts'
+import { STDIN_OPERAND } from '../../../commands/builtin/utils/constants.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import {
   prepareProgram,
@@ -513,6 +517,27 @@ function failedToMount(
 // The commands a line runs over mounts that register their own: each reads only
 // its operands, and the parts of one add up to what a single run prints.
 const COMPOSES_OWN: ReadonlySet<string> = new Set(['cat', 'stat', 'ls', 'grep', 'rg'])
+/** Commands whose mount's own version keeps its files where a line is split. */
+const RUNS_EACH: ReadonlySet<string> = new Set([...FANOUT_COMMANDS, 'cat', 'grep', 'rg'])
+
+/**
+ * Whether a line names a file the session does not see beside one it does, on a
+ * mount with its own version of the command. That one takes the files it may be
+ * handed, and the line reports the others as missing. Mirrors Python's
+ * `_hides_beside`.
+ */
+function hidesBeside(
+  registry: MountRegistry,
+  reader: NamespaceReader,
+  cmdName: string,
+  operands: readonly PathSpec[],
+): boolean {
+  const hidden = operands.filter((path) => path.walkError === null && !reader.visible(path))
+  return (
+    hidden.length < operands.length &&
+    hidden.some((path) => registry.tryMountFor(path.virtual)?.overrides(cmdName) === true)
+  )
+}
 
 /**
  * A line over several mounts, one of which has its own command by this name, as
@@ -1000,7 +1025,10 @@ function spanning(
       ...own.paths,
       ...Object.values(own.flagKwargs)
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
-        .filter((item): item is PathSpec => item instanceof PathSpec),
+        .filter(
+          (item): item is PathSpec =>
+            item instanceof PathSpec && item.virtual !== STDIN_OPERAND.virtual,
+        ),
     ]
     if (reader === null || reader.isMount(privateGrammarMount.prefix)) {
       mountPrefixes.add(privateGrammarMount.prefix)
@@ -1011,7 +1039,7 @@ function spanning(
       const owner = reader.visible(s) ? reader.mountOf(s) : null
       if (owner !== null) mountPrefixes.add(normDir(owner))
     } else {
-      const m = registry.tryMountFor(s.virtual)
+      const m = registry.shownMountFor(s.virtual, sessionAccess(session))
       if (m !== null) mountPrefixes.add(m.prefix)
     }
   }
@@ -1252,12 +1280,17 @@ export async function handleCommand(
       searchReader !== null &&
       isBuiltinGrammar(cmdName, searchGrammar.spec) &&
       operandsSpanMounts(routableScopes(cmdName, operands), searchReader))
+  // These ask every owner for its grammar, so a path the session does not see
+  // picks no mount for the others.
+  const seen = ['cat', 'ls', 'stat'].includes(cmdName)
+    ? operands.filter((path) => reader.visible(path))
+    : operands
   const ownMount =
     searchGrammar?.kind === 'local-search'
       ? searchGrammar.mount
       : registry.invocationMount(
           cmdName,
-          operands,
+          seen.length > 0 ? seen : operands,
           session.cwd,
           spelledWords(parts).slice(1),
           sessionAccess(session),
@@ -1296,8 +1329,11 @@ export async function handleCommand(
       composed?.paths.some(
         (path) => path.walkError === null && !isStdin(path) && !reader.visible(path),
       ) ?? false
-    mixedSearch ||= hiddenOperand && isSearchCommand(cmdName)
+  } else if (!overridesBuiltinGrammar && RUNS_EACH.has(cmdName)) {
+    const named = operandPaths(cmdName, parts.slice(1), session.cwd)
+    hiddenOperand = hidesBeside(registry, reader, cmdName, routableScopes(cmdName, named))
   }
+  mixedSearch ||= hiddenOperand && isSearchCommand(cmdName)
   if (!overridesBuiltinGrammar) parts = implied
 
   const pathScopes: PathSpec[] = []

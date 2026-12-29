@@ -27,6 +27,7 @@ import { KeyLock } from '../../cache/lock.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import type { ReplaceRequest } from '../../cache/types.ts'
 import { type Measured, type WriteContext } from '../../cache/types.ts'
+import { STDIN_OPERAND } from '../../commands/builtin/utils/constants.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   parseFlags as grepFlags,
@@ -130,7 +131,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { norm, parent as folderOf } from '../../utils/path.ts'
+import { norm, ownerPrefix, parent as folderOf } from '../../utils/path.ts'
 import {
   type ByteWindow,
   isUnsatisfiableRange,
@@ -162,6 +163,7 @@ import {
   mountVoice,
   runHandler,
 } from '../executor/command/handler.ts'
+import { readerOf } from '../files.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
 import { BatchCollector, indexFailure } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
@@ -486,6 +488,37 @@ function treeCommand(cli: CLI): Command {
       (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
     ),
   })
+}
+
+/**
+ * Whether a line asks for the help or version mirage gives a command that
+ * declares none, so its handler never runs. Mirrors Python's `_answers_itself`.
+ */
+function answersItself(cmd: Command, flags: Record<string, FlagValue>): boolean {
+  return (
+    (flags.help === true && hasInjectedHelp(cmd.spec)) ||
+    (flags.version === true && hasInjectedVersion(cmd.spec))
+  )
+}
+
+/** How many leading operands of a line name standard input by `-`. */
+function stdinSlots(cmdName: string, count: number): number {
+  if (!STDIN_DASH_COMMANDS.has(cmdName)) return 0
+  return STDIN_DASH_LEADING.get(cmdName) ?? count
+}
+
+/** The files a line's options name, without one the parser read as standard
+ * input. Mirrors Python's `_named_by`. */
+function namedBy(flags: Record<string, FlagValue>): PathSpec[] {
+  return (Object.values(flags).flat() as FlagValue[]).filter(
+    (item): item is PathSpec => item instanceof PathSpec && item.virtual !== STDIN_OPERAND.virtual,
+  )
+}
+
+/** What a command says that met a file that is not there. */
+function missing(voice: HandlerVoice, path: PathSpec): [ByteSource | null, IOResult] {
+  const [printed, stderr, exitCode] = voice.fail(enoent(path))
+  return [printed, new IOResult({ exitCode, stderr })]
 }
 
 // The grammar a handler sees at `ctx.spec`, named for the command it runs as
@@ -2363,22 +2396,44 @@ export class MountEntry {
       const access = ctx.session?.access()
       return this.inCommandScope(ctx, async (): Promise<[ByteSource | null, IOResult]> => {
         for (const cmd of handlers) {
-          const user = this.isUserCommand(cmd)
+          const refusal = this.commandRefusal(cmdName, cmd, flags, access)
+          if (refusal !== null) return [null, refusal]
+          let run = cmd
+          if (this.isUserCommand(cmd) && !answersItself(cmd, flags)) {
+            const slots = stdinSlots(cmdName, paths.length)
+            const named = [
+              ...paths.filter((path, index) => path.rawPath !== '-' || index >= slots),
+              ...namedBy(flags),
+            ]
+            const unseen = this.unseen(named, ctx)
+            const first = unseen[0]
+            if (first !== undefined) {
+              const general = this.generalCommand(cmdName)
+              if (
+                unseen.length < named.length ||
+                general === null ||
+                !isBuiltinGrammar(cmdName, cmd.spec)
+              )
+                return missing(mountVoice(cmdName, paths), first)
+              // Mirage's own reads the same options, and says what each makes
+              // of a file that is not there.
+              run = general
+            }
+          }
+          const user = this.isUserCommand(run)
           const operands = user
             ? this.keyedPaths(cmdName, paths, resolveHint)
             : paths.map(virtualKey)
           const runCtx = user
             ? this.commandCtx(this.keyedFlags(flags), ctx, this.prefix)
             : this.commandCtx(virtualFlags(flags), ctx, '')
-          const refusal = this.commandRefusal(cmdName, cmd, flags, access)
-          if (refusal !== null) return [null, refusal]
-          if (chargeWalkFile?.(cmd.limit) === false) return [null, new IOResult({ exitCode: 2 })]
+          if (chargeWalkFile?.(run.limit) === false) return [null, new IOResult({ exitCode: 2 })]
           const result = await this.runOne(
             cmdName,
-            cmd,
+            run,
             operands,
             texts,
-            { ...runCtx, spec: namedSpec(cmd, cmdName) },
+            { ...runCtx, spec: namedSpec(run, cmdName) },
             access,
             paths,
           )
@@ -2510,11 +2565,9 @@ export class MountEntry {
     resolveHint: PathSpec | null = null,
   ): PathSpec[] {
     const mountPrefix = rstripSlash(this.prefix)
-    const stdinSlots = STDIN_DASH_COMMANDS.has(cmdName)
-      ? (STDIN_DASH_LEADING.get(cmdName) ?? paths.length)
-      : 0
+    const slots = stdinSlots(cmdName, paths.length)
     return paths.map((p, index) =>
-      index < stdinSlots && p.rawPath === '-'
+      index < slots && p.rawPath === '-'
         ? new PathSpec({
             virtual: `${mountPrefix}/-`,
             directory: p.directory,
@@ -2644,13 +2697,10 @@ export class MountEntry {
         stderr: encodeText(`${shellVoice()}${cmdName}: command not found\n`),
       })
     }
-    const infoOnly =
-      (flags.help === true && hasInjectedHelp(cmd.spec)) ||
-      (flags.version === true && hasInjectedVersion(cmd.spec))
     if (
       cmd.write &&
       this.isUserCommand(served ?? cmd) &&
-      !infoOnly &&
+      !answersItself(cmd, flags) &&
       strongestModeUnder(this.prefix, this.mode, access) === MountMode.READ
     ) {
       return new IOResult({
@@ -2659,6 +2709,33 @@ export class MountEntry {
       })
     }
     return null
+  }
+
+  /**
+   * The paths of this mount among these that the session does not see.
+   *
+   * A user command can reach this mount's backend through its own handle, where
+   * no gate stands between it and the path, so it is never handed one. The line
+   * answers as if the command had met a file that is not there. A path of
+   * another mount is its files' to answer. Mirrors Python's `MountEntry._unseen`.
+   */
+  private unseen(paths: readonly PathSpec[], ctx: Partial<Context>): PathSpec[] {
+    const visibility = sessionVisibility(ctx.session?.access())
+    return paths.filter(
+      (path) =>
+        ownerPrefix([this.prefix], path.virtual) !== null &&
+        !(ctx.vfs !== undefined
+          ? readerOf(ctx.vfs).visible(path)
+          : pathVisible(visibility, path.virtual)),
+    )
+  }
+
+  /**
+   * Whether a user command (`isUserCommand`) answers to this name here, for one
+   * file type alone or for every file. Mirrors Python's MountEntry.overrides.
+   */
+  overrides(cmdName: string): boolean {
+    return [...this.userKeys].some((key) => this.cmds.get(key)?.name === cmdName)
   }
 
   /**
@@ -2748,6 +2825,10 @@ export class MountEntry {
         // tree's own help, and the leaf is handed the rest.
         const refusal = this.commandRefusal(prog, leaf, {}, access, root)
         if (refusal !== null) return [null, refusal]
+        if (this.isUserCommand(root)) {
+          const first = this.unseen([...paths, ...namedBy(flags)], ctx)[0]
+          if (first !== undefined) return missing(cliVoice(prog), first)
+        }
         const client = this.viewFor(access).client
         return this.runIn(
           prog,
