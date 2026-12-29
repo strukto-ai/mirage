@@ -57,6 +57,40 @@ async def test_head_and_list_timestamp_format(input, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "listing", [DRIVER.list_children, DRIVER.list_subtree]
+)
+async def test_cancelling_a_listing_stops_the_paginator(listing):
+    second_page = asyncio.Event()
+    seen = []
+
+    async def pages():
+        yield {
+            "Contents": [{"Key": "a.txt"}],
+            "IsTruncated": True,
+            "NextContinuationToken": "next",
+        }
+        second_page.set()
+        await asyncio.Event().wait()
+        yield {"Contents": [{"Key": "b.txt"}]}
+
+    client = Mock()
+    client.get_paginator.return_value.paginate.return_value = pages()
+    conn = S3Conn(client, S3Config(bucket="b"))
+
+    async def collect():
+        async for entry in listing(conn, ""):
+            seen.append(entry.key)
+
+    task = asyncio.create_task(collect())
+    await asyncio.wait_for(second_page.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert seen == ["a.txt"]
+
+
+@pytest.mark.asyncio
 async def test_a_listing_merges_files_and_prefixes_in_raw_key_order():
     client = Mock()
     pages = MagicMock()
