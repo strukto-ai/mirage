@@ -135,6 +135,40 @@
         "stdout": "",
         "stderr": "getfattr: invalid option -- 'Z'\nUsage: getfattr [-hRLP] [-n name|-d] [-e en] [-m pattern] path...\nTry `getfattr --help' for more information.\n"
       }
+    },
+    {
+      "id": "xattr_getfattr_RL_stops_at_a_loop",
+      "seq": 900014,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(set -o pipefail; mkdir -p /data/xrl/d/sub && printf 'x\\n' > /data/xrl/d/f && printf 'x\\n' > /data/xrl/d/sub/g && cd /data/xrl && setfattr -n user.k -v 1 d d/f d/sub && ln -s .. d/sub/up && getfattr -RL d | grep '^#' | sort)",
+      "expect": {
+        "exit": 0,
+        "stdout": "# file: d\n# file: d/f\n# file: d/sub\n# file: d/sub/up\n",
+        "stderr": ""
+      }
     }
   ]
 }

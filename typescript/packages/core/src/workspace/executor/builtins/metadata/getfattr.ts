@@ -70,9 +70,10 @@ export function encodeValue(value: Uint8Array, encoding: string | null): Uint8Ar
  * A subtree in pre-order, the way nftw hands it to getfattr -R. Every
  * entry is reported, links included. A link to a directory is descended
  * only when `deref` says so: for every entry under `-L`, and for an
- * operand itself unless `-P`. Under `--one-file-system` a mount nested below
- * is neither reported nor descended, as nftw skips another device: `home` is
- * the operand's mount root, or null to cross into any mount. `calls` are the
+ * operand itself unless `-P`, but never one the walk is `inside`, the loop it
+ * would repeat. Under `--one-file-system` a mount nested below is neither
+ * reported nor descended, as nftw skips another device: `home` is the
+ * operand's mount root, or null to cross into any mount. `calls` are the
  * walk's readdir and lstat, answered from a mount's `readTree` where one
  * answers; `dispatch` follows a link. Mirrors Python's `_walk`.
  */
@@ -99,6 +100,7 @@ async function* walk(
   deref: boolean,
   budget: WalkBudget,
   home: string | null = null,
+  inside: readonly string[] = [],
 ): Nested<[PathSpec, string]> {
   const [readdir, lstat] = calls
   yield [path, shown]
@@ -115,6 +117,7 @@ async function* walk(
   }
   if (!(stat instanceof FileStat) || stat.type !== FileType.DIRECTORY) return
   const here = links.follow(path.virtual)
+  if (inside.includes(here)) return
   // A directory a link leads onto another mount is reported, not listed, as
   // nftw stays on the operand's device.
   if (home !== null && budget.mounts?.rootOf(here) !== home) return
@@ -137,6 +140,7 @@ async function* walk(
       logical,
       budget,
       home,
+      [...inside, here],
     )
   }
 }

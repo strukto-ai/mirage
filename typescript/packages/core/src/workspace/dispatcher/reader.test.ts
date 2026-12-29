@@ -15,9 +15,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { readers } from '../../test-utils.ts'
-import { DEFAULT_VISIBILITY } from '../../types.ts'
+import { DEFAULT_VISIBILITY, MountMode } from '../../types.ts'
 import { classifyPaths } from '../../utils/hidden.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
+import { readerOf } from '../files.ts'
+import { Workspace } from '../workspace/workspace.ts'
 
 /** A link table holding one link. */
 function links(link: string, target: string): NamespaceLinks {
@@ -47,4 +50,36 @@ describe('NamespaceReader.hidesUnder', () => {
     expect(reader.hidesUnder('/repo/link/secret.txt')).toBe(true)
     expect(reader.hidesUnder('/elsewhere')).toBe(false)
   })
+})
+
+it('a path lands where every link on it leads', async () => {
+  const ws = new Workspace({ '/a/': new RAMVFS(), '/b/': new RAMVFS() }, { mode: MountMode.WRITE })
+  await ws.shell('mkdir -p /b/d/e; ln -s /b/d /a/l; ln -s loop /a/loop')
+  const mounts = readerOf(ws.vfs).mounts(false)
+  const paths = ['/a/l/e/f', '/a/l', '/a/x', '/a/loop/y']
+  expect(paths.map((path) => mounts.landing?.(path))).toEqual([
+    '/b/d/e/f',
+    '/b/d',
+    '/a/x',
+    '/a/loop/y',
+  ])
+  await ws.close()
+})
+
+it('a link is found below the links that lead to it', async () => {
+  // As lstat reaches it: the table keys a link by its resolved folder.
+  const ws = new Workspace({ '/a/': new RAMVFS() }, { mode: MountMode.WRITE })
+  await ws.shell('mkdir -p /a/d/e; ln -s /a/d /a/l; ln -s gone /a/d/e/lost')
+  await ws.shell('echo hi > /a/d/f; ln -s loop /a/loop')
+  const reader = readerOf(ws.vfs)
+  const names = (paths: string[]) => paths.map((path) => reader.linkStatAt(path)?.name ?? null)
+  expect(names(['/a/d/e/lost', '/a/l/e/lost', '/a/l', '/a/loop'])).toEqual([
+    'lost',
+    'lost',
+    'l',
+    'loop',
+  ])
+  expect(names(['/a/l/f', '/a/l/e', '/a/loop/x'])).toEqual([null, null, null])
+  expect((await ws.shell('cd /a; find -L l -xtype l')).stdoutText).toBe('l/e/lost\n')
+  await ws.close()
 })

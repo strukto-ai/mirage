@@ -92,6 +92,22 @@ const absentDir = (p: string) => Promise.reject(enoent(spec(p)))
 const deniedDir = (p: string) => Promise.reject(eacces(spec(p)))
 
 describe('mountParentReaddir', () => {
+  it.each([
+    ['/in/out/d', ['a.txt']],
+    ['/in/d', []],
+    ['/in/round', []],
+  ])('lists %s by where its links lead', async (path, names) => {
+    // A mount below serves what is under it, but not what a link there leads
+    // out of it to, which is this mount's own to list.
+    const leads = new Map([
+      ['/in/out/d', '/d'],
+      ['/in/round', '/in/d'],
+    ])
+    const mounts = { ...mountsOf(['/in']), landing: (p: string) => leads.get(p) ?? p }
+    const rd = mountParentReaddir(() => Promise.resolve(['a.txt']), mounts, '')
+    expect(await rd(path)).toEqual(names)
+  })
+
   it('lists a mount parent as empty', async () => {
     const rd = mountParentReaddir(absentDir, mountsOf(['/ghost/deep']), '')
     expect(await rd('/ghost')).toEqual([])

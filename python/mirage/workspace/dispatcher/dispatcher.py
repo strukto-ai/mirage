@@ -1201,19 +1201,22 @@ def _retracted(virtual: str) -> bool:
 def _spelled_under(call: "_Call", entries: list[str]) -> list[str]:
     """A listing's names spelled under the directory the caller asked for.
 
-    Listing a link to a directory lists the directory it reaches, and
-    readdir names its children under the path it was handed, as a walk
-    through the link spells them. A caller that handed the directory the
-    link reaches, its typed spelling riding along, asked for that one.
+    Listing a link to a directory, or a directory below one, lists the
+    directory it reaches, and readdir names its children under the path
+    it was handed, every link on it kept, as a walk through the links
+    spells them. A path typed with ``..`` may name another directory once
+    its links are followed first, so its children keep the walked name.
 
     Args:
         call (_Call): the readdir that ran.
         entries (list[str]): its names, under the followed directory.
     """
     reached = call.path.virtual.rstrip("/")
-    if call.walked is None or call.typed.virtual.rstrip("/") == reached:
+    asked = call.typed.virtual.rstrip("/")
+    if asked != reached and ".." in (call.typed.dotted or "").split("/"):
+        asked = (call.walked or call.path).virtual.rstrip("/")
+    if asked == reached:
         return entries
-    asked = call.walked.virtual.rstrip("/")
     return [
         asked + entry[len(reached) :]
         if entry.startswith(reached + "/")

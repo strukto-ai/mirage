@@ -197,6 +197,7 @@ function table(targets: Record<string, string>): NamespaceLinks {
       : null
   return {
     follow: (path: string) => targets[path] ?? path,
+    followParent: (path: string) => path,
     linkStatAt: row,
     linkStatsBelow: (directory: string) =>
       Object.keys(targets)

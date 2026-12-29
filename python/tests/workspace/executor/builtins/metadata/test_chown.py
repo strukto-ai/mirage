@@ -52,6 +52,17 @@ async def test_chown_recursive_does_not_follow_a_link_operand():
 
 
 @pytest.mark.asyncio
+async def test_chown_logical_ends_at_a_loop_below_a_link():
+    ws = _make_ws()
+    await _run(ws, "mkdir -p /data/tree /data/far; echo x > /data/far/f")
+    await _run(ws, "ln -s /data/far /data/tree/l; ln -s ../tree /data/far/up")
+    code, _, err = await _run(ws, "chown -RL nobody /data/tree")
+    assert (code, err) == (0, "")
+    _, out, _ = await _run(ws, "stat -c %U /data/tree /data/far /data/far/f")
+    assert out == "nobody\n" * 3
+
+
+@pytest.mark.asyncio
 async def test_chown_h_ownership_reaches_ls_and_stat():
     ws = _make_ws()
     await _run(ws, "ln -s /data/f.txt /data/link")

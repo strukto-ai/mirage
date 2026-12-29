@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import posixpath
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -20,10 +21,12 @@ from mirage.context.session_context import current_caller
 from mirage.policy.builtin.output_cap import exclude_bound, walk_bound
 from mirage.types import FileStat, Limit, PathSpec, Visibility
 from mirage.utils.hidden import hidden_under, leads_hidden, path_visible
-from mirage.utils.path import norm, norm_dir, owner_prefix
+from mirage.utils.path import CycleError, norm, norm_dir, owner_prefix
 from mirage.view.namespace_view import namespace_names
 from mirage.view.types import MountView, NamespaceLinks
 from mirage.workspace.types import MountRow
+
+logger = logging.getLogger(__name__)
 
 
 def sees(
@@ -216,15 +219,20 @@ class NamespaceReader:
         )
 
     def link_stat_at(self, path: str) -> FileStat | None:
-        """The link standing at a path, its own row; None where none
-        stands or the session cannot see it.
+        """The link standing at a path, its own row, the links above its
+        name followed as lstat follows them; None where none stands or the
+        session cannot see it.
 
         Args:
             path (str): absolute virtual path.
         """
         if self._links is None or not self.visible(path):
             return None
-        return self._links.link_stat_at(path)
+        try:
+            return self._links.link_stat_at(self._links.follow_parent(path))
+        except CycleError as exc:
+            logger.debug("no link stands at %s: %s", path, exc)
+            return None
 
     def symlink_targets(self) -> Mapping[str, str]:
         """Every link the session sees, to its stored target."""
@@ -401,6 +409,13 @@ class NamespaceReader:
             row = owner(virtual)
             return row.prefix if row is not None else "/"
 
+        def landing(virtual: str) -> str:
+            try:
+                return posixpath.normpath(self.follow(virtual))
+            except CycleError as exc:
+                logger.debug("%s lands nowhere: %s", virtual, exc)
+                return virtual
+
         def answers(virtual: str, name: str) -> bool:
             row = None if crossing else owner(virtual)
             return row is not None and name in row.calls
@@ -473,6 +488,7 @@ class NamespaceReader:
             visible_descendants=visible_below,
             is_root=is_root,
             root_of=root_of,
+            landing=landing,
             answers=answers,
             searchable=searchable,
             unsearchable=unsearchable,

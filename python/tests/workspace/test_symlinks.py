@@ -2063,3 +2063,50 @@ async def test_an_operand_the_walk_refused_names_no_file(name):
     r = await ws.shell(line)
     assert r.stdout == b"1\n" * len(tests)
     await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", ["", "/data/"], ids=["relative", "absolute"])
+async def test_a_walk_names_what_it_reaches_by_the_links_it_took(base):
+    # own/sub/one leads to own/plain, whose two leads to another mount,
+    # whose back leads to own/sub: each name keeps every link before it.
+    ws = Workspace(
+        {
+            "/": (RAMVFS(), MountMode.WRITE),
+            "/data/": (RAMVFS(), MountMode.WRITE),
+        }
+    )
+    await ws.shell(
+        "mkdir -p /data/own/sub /data/own/plain/d /far/k; cd /data; "
+        "echo hit | tee own/plain/d/f /far/k/g > /far/h; "
+        "ln -s ../plain own/sub/one; ln -s /far own/plain/two; "
+        "ln -s /data/own/sub /far/back"
+    )
+    top = f"{base}own/sub"
+    files = [f"{top}/one/{n}" for n in ("d/f", "two/h", "two/k/g")]
+    folders = [f"{top}/one{n}" for n in ("", "/d", "/two", "/two/k")]
+    loop = f"{top}/one/two/back"
+
+    r = await ws.shell(f"cd /data; grep -R hit {top}")
+    assert sorted((await r.stdout_str()).splitlines()) == [
+        f"{name}:hit" for name in files
+    ]
+    assert await r.stderr_str() == (
+        f"grep: {loop}: warning: recursive directory loop\n"
+    )
+    r = await ws.shell(f"cd /data; find -L {top}")
+    assert sorted((await r.stdout_str()).splitlines()) == sorted(
+        [top, *folders, *files]
+    )
+    assert await r.stderr_str() == (
+        f"find: File system loop detected; '{loop}' is part of the same "
+        f"file system loop as '{top}'.\n"
+    )
+    r = await ws.shell(f"cd /data; du -aL {top} | cut -f2")
+    assert sorted((await r.stdout_str()).splitlines()) == sorted(
+        [top, *folders, *files]
+    )
+    # The other way round: a mount's own folder leads out to the root's.
+    r = await ws.shell("ln -s /far /data/out; grep -Rl hit /data/out/k /data")
+    assert "/data/out/k/g" in (await r.stdout_str()).splitlines()[1:]
+    await ws.close()

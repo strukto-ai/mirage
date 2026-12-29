@@ -1074,16 +1074,20 @@ function joined(call: Call, served: Uint8Array, token: string | null): void {
 
 /**
  * A listing's names spelled under the directory the caller asked for.
- * Listing a link to a directory lists the directory it reaches, and readdir
- * names its children under the path it was handed, as a walk through the
- * link spells them. A caller that handed the directory the link reaches, its
- * typed spelling riding along, asked for that one. Mirrors Python's
+ * Listing a link to a directory, or a directory below one, lists the
+ * directory it reaches, and readdir names its children under the path it was
+ * handed, every link on it kept, as a walk through the links spells them. A
+ * path typed with `..` may name another directory once its links are followed
+ * first, so its children keep the walked name. Mirrors Python's
  * `_spelled_under`.
  */
 function spelledUnder(call: Call, entries: string[]): string[] {
   const reached = rstripSlash(call.path.virtual)
-  if (call.walked === null || rstripSlash(call.typed.virtual) === reached) return entries
-  const asked = rstripSlash(call.walked.virtual)
+  let asked = rstripSlash(call.typed.virtual)
+  if (asked !== reached && (call.typed.dotted ?? '').split('/').includes('..')) {
+    asked = rstripSlash((call.walked ?? call.path).virtual)
+  }
+  if (asked === reached) return entries
   return entries.map((entry) =>
     entry.startsWith(`${reached}/`) ? asked + entry.slice(reached.length) : entry,
   )

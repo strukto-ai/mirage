@@ -61,7 +61,8 @@ def mount_parent_readdir(
 
     A directory a mount below this one serves lists as empty too,
     whatever the backend holds there: the mount shadows those keys, as a
-    kernel mount does, and the fan-out walks it in a run of its own.
+    kernel mount does, and the fan-out walks it in a run of its own. One
+    reached through a link there that leads back out is listed.
 
     Args:
         readdir (Callable): the bound readdir the walk uses.
@@ -74,13 +75,18 @@ def mount_parent_readdir(
     if mounts is None:
         return readdir
 
+    def shadowed(virtual: str) -> bool:
+        return any(
+            virtual == root or virtual.startswith(root.rstrip("/") + "/")
+            for root in mounts.descendants(home or "/")
+        )
+
     async def listing(
         path: str | PathSpec, limit: int | None = None
     ) -> list[str]:
         virtual = path.virtual if isinstance(path, PathSpec) else path
-        if any(
-            virtual == root or virtual.startswith(root.rstrip("/") + "/")
-            for root in mounts.descendants(home or "/")
+        if shadowed(virtual) and (
+            mounts.landing is None or shadowed(mounts.landing(virtual))
         ):
             return []
         try:
