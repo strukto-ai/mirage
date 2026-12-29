@@ -15,9 +15,12 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import type { GwsCtx } from '../wire/route.ts'
+import { invalidArgument, isReply, ok } from '../wire/reply.ts'
+import type { GwsCtx, GwsHandler } from '../wire/route.ts'
 import { UNIONS, isMessage, snake } from './fields.ts'
 import type { Enumerated, Field, Fields, Scalar } from './fields.ts'
+import { pickMask, readMask } from './mask.ts'
+import type { MaskPath } from './mask.ts'
 
 const PAYLOAD = 'Invalid JSON payload received.'
 
@@ -47,8 +50,8 @@ export const invalidValue = (field: string, type: string, value: string): Violat
   description: `Invalid value at '${field}' (${type}), ${value}`,
 })
 
-export const enumType = ({ type }: Enumerated): string =>
-  `type.googleapis.com/google.apps.sheets.v4.${type}`
+export const enumType = ({ type, service = 'sheets.v4' }: Enumerated): string =>
+  `type.googleapis.com/google.apps.${service}.${type}`
 
 // What Google's API frontend takes on any method, whatever its message.
 const STANDARD = new Set([
@@ -66,16 +69,12 @@ const STANDARD = new Set([
   'upload_protocol',
   'userIp',
 ])
-const YES = ['true', 'yes', '1']
-const NO = ['false', 'no', '0']
+const YES = /^(true|t|yes|y|1)$/i
+const NO = /^(false|f|no|n|0)$/i
 
 // A query parameter's text as the JSON its field would be sent as.
 function sentAs(text: string, child: Field): JsonValue {
-  if (child === 'bool') {
-    const said = text.toLowerCase()
-    return YES.includes(said) ? true : NO.includes(said) ? false : text
-  }
-  return child !== 'string' && /^\d+$/.test(text) ? Number(text) : text
+  return child !== 'string' && child !== 'bool' && /^\d+$/.test(text) ? Number(text) : text
 }
 
 /**
@@ -155,12 +154,19 @@ function readMessage(raw: JsonObj, fields: Fields, at: string, bad: Violation[])
         bad.push({ field: at, description: `Invalid value at '${at}' (oneof), ${already}` })
       taken = true
     }
-    out[key] = readField(value, child, at === '' ? snake(key) : `${at}.${snake(key)}`, bad)
+    out[key] = readField(value, child, at === '' ? snake(key) : `${at}.${snake(key)}`, bad, name)
   }
   return out
 }
 
-function readField(value: JsonValue, child: Field, at: string, bad: Violation[]): JsonValue {
+// `name` is the field's as it was sent.
+function readField(
+  value: JsonValue,
+  child: Field,
+  at: string,
+  bad: Violation[],
+  name = at.slice(at.lastIndexOf('.') + 1),
+): JsonValue {
   if (child === null) return value
   if (typeof child === 'object' && 'list' in child) {
     if (!Array.isArray(value)) return [readField(value, child.list, at, bad)]
@@ -179,7 +185,7 @@ function readField(value: JsonValue, child: Field, at: string, bad: Violation[])
     const dot = at.lastIndexOf('.')
     const where = dot === -1 ? '' : ` at '${at.slice(0, dot)}'`
     const description =
-      `${PAYLOAD} Unknown name "${at.slice(dot + 1)}"${where}: ` +
+      `${PAYLOAD} Unknown name "${name}"${where}: ` +
       'Proto field is not repeating, cannot start list.'
     bad.push({ field: dot === -1 ? '' : at.slice(0, dot), description })
     return value
@@ -213,12 +219,34 @@ function readField(value: JsonValue, child: Field, at: string, bad: Violation[])
 
 function readScalar(value: JsonValue, child: Exclude<Scalar, 'row'>): JsonValue | undefined {
   if (child === 'string') return typeof value === 'string' ? value : undefined
-  if (child === 'bool') return typeof value === 'boolean' ? value : undefined
-  // An int32 as text is digits alone, as live Docs and Sheets read one: no space and no point.
-  if (child === 'int32' && typeof value === 'string' && !/^-?\d+$/.test(value)) return undefined
+  // As live Docs and Sheets read them: a bool may be text or a number, an int32 as text is digits alone.
+  if (child === 'bool')
+    return YES.test(String(value)) || (NO.test(String(value)) ? false : undefined)
+  if (child === 'int32' && typeof value === 'string' && !/^[+-]?\d+$/.test(value)) return undefined
   const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
   if (typeof number !== 'number' || !Number.isFinite(number)) return undefined
   return child !== 'int32' || (number | 0) === number ? number : undefined
+}
+
+/**
+ * One method: its query read as the message it fills, and its answer cut down
+ * to what `fields` names, whose paths the method is told.
+ */
+export function method(
+  query: Fields,
+  answer: Fields,
+  run: (ctx: GwsCtx, asked: JsonObj, paths: readonly MaskPath[]) => Reply,
+): GwsHandler {
+  return (ctx) => {
+    const asked = queryOf(ctx, query)
+    if (isReply(asked)) return asked
+    const paths = readMask(ctx.query.get('fields') ?? '', answer)
+    if (paths === null) return invalidArgument('Request contains an invalid argument.')
+    const reply = run(ctx, asked, paths)
+    return paths.length === 0 || reply.status !== 200
+      ? reply
+      : ok(pickMask(reply.body as JsonValue, paths))
+  }
 }
 
 // Protobuf's text form of a value, which Sheets names a cell it cannot hold in.

@@ -6146,6 +6146,25 @@ async function testSharedWorld(): Promise<void> {
     const insert = { requests: [{ insertText: { location: { index: 1 }, text: 'July ' } }] }
     const edit = '/v1/documents/doc:batchUpdate'
     assert.equal((await as(ben, 'POST', edit, insert)).status, 403, 'a reader changes nothing')
+    const reads = async (who: string): Promise<boolean> =>
+      'revisionId' in (await as(who, 'GET', '/v1/documents/doc')).body
+    assert.deepEqual(
+      [await reads(ana), await reads(ben)],
+      [true, false],
+      'a reader sees no revision',
+    )
+    const comments = { role: 'commenter', type: 'user', emailAddress: eve }
+    const lent = await as(ana, 'POST', '/drive/v3/files/doc/permissions', comments)
+    assert.equal(await reads(eve), true, 'a commenter does')
+    const held = await as(eve, 'POST', edit, insert)
+    assert.deepEqual(
+      [held.status, obj(held.body.error).message],
+      [
+        403,
+        'Forbidden requests[0].insertText: Write access is required, comment-only access is not sufficient.',
+      ],
+    )
+    await as(ana, 'DELETE', `/drive/v3/files/doc/permissions/${String(lent.body.id)}`)
     assert.equal((await as(ben, 'POST', '/drive/v3/files/doc/copy', {})).status, 200)
     const share = { role: 'writer', type: 'user', emailAddress: ben }
     const shared = await as(ana, 'POST', '/drive/v3/files/doc/permissions', share)
@@ -6344,16 +6363,53 @@ async function testDocsRevisions(): Promise<void> {
     assert.equal(stale.status, 400)
     assert.equal(
       String(obj(obj(stale.body).error).message),
-      'The required revision ID is not the latest revision of the document; the request was not processed.',
+      "The required revision ID 'rev-0' does not match the latest revision.",
     )
-    const refused = [
-      { requiredRevisionId: 'rev-1', targetRevisionId: 'rev-1' },
-      { requiredRevisionId: '' },
-      { revision: 'rev-1' },
+    const unmatched = (id: string): string =>
+      `The required revision ID '${id}' does not match the latest revision.`
+    const missing = { insertText: { text: 'x' } }
+    const refused: [JsonValue, JsonValue[], string][] = [
+      [
+        { targetRevisionId: 'rev-1', requiredRevisionId: 'rev-1' },
+        insert('x'),
+        "Invalid value at 'write_control' (oneof), oneof field 'control' is already set. Cannot set 'requiredRevisionId'",
+      ],
+      [{ requiredRevisionId: '' }, insert('x'), unmatched('')],
+      [{ requiredRevisionId: 'junk' }, [], 'Must specify at least one request.'],
+      [
+        { requiredRevisionId: 'junk' },
+        [missing],
+        'Invalid requests[0].insertText: No insertion location set.',
+      ],
+      [{ requiredRevisionId: 'junk' }, insert(''), unmatched('junk')],
+      [
+        { requiredRevisionId: 5 },
+        insert('x'),
+        "Invalid value at 'write_control.required_revision_id' (TYPE_STRING), 5",
+      ],
+      [{ targetRevisionId: 'junk' }, insert('x'), 'Invalid revision ID: junk'],
+      [{ targetRevisionId: '' }, insert('x'), 'Invalid revision ID: '],
+      [
+        { revision: 'rev-1' },
+        insert('x'),
+        'Invalid JSON payload received. Unknown name "revision" at \'write_control\': Cannot find field.',
+      ],
+      [
+        [],
+        insert('x'),
+        'Invalid JSON payload received. Unknown name "writeControl": Proto field is not repeating, cannot start list.',
+      ],
+      [
+        { writeMode: 'bogus' },
+        insert('x'),
+        'Invalid value at \'write_control.write_mode\' (type.googleapis.com/google.apps.docs.v1.WriteControl.WriteMode), "bogus"',
+      ],
+      [{ writeMode: 'SUGGEST' }, insert('x'), 'Unsupported writeMode: SUGGEST'],
     ]
-    for (const writeControl of refused) {
-      const answer = await post(batch, 'default', { requests: insert('x'), writeControl })
+    for (const [writeControl, requests, want] of refused) {
+      const answer = await post(batch, 'default', { requests, writeControl })
       assert.equal(answer.status, 400, JSON.stringify(writeControl))
+      assert.equal(obj(obj(answer.body).error).message, want)
     }
     assert.equal((await read()).revisionId, 'rev-1', 'refused batches write nothing')
     const target = await post(batch, 'default', {
@@ -6365,12 +6421,158 @@ async function testDocsRevisions(): Promise<void> {
       [obj(target.body).writeControl, obj(bare.body).writeControl],
       [{ requiredRevisionId: 'rev-2' }, { requiredRevisionId: 'rev-3' }],
     )
+    const snake = { required_revision_id: 'rev-3', write_mode: 'EDIT' }
+    const spelled = await post(batch, 'default', {
+      requests: insert('five '),
+      write_control: snake,
+    })
+    assert.deepEqual(spelled.body, {
+      replies: [{}],
+      writeControl: { requiredRevisionId: 'rev-4' },
+      documentId: id,
+      suggestionResponses: [{}],
+      commentUpdateState: 'NO_UPDATES_REQUESTED',
+    })
     const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
     const copy = obj(
       (await api(`${at}/v1/documents/${String(obj(copied.body).id)}`, 'default')).body,
     )
     assert.equal(copy.revisionId, 'rev-0', 'a copy starts its own revisions')
     process.stdout.write('  ok   docs revisions: writeControl, refusals, copies\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What a document answers, however it is asked for: as live Docs did on 2026-12-28.
+async function testDocsReads(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = `${home.endpoint}/v1/documents`
+    const said = (answer: { body: JsonValue }): JsonValue | undefined =>
+      obj(obj(answer.body).error).message
+    const payload = 'Invalid JSON payload received. Unknown name'
+    const unbound = (name: string): string =>
+      `${payload} "${name}": Cannot bind query parameter. Field '${name}' could not be found in request message.`
+    for (const [body, want] of [
+      [{ title: 'Plan', body: { content: [{ paragraph: {} }] }, documentId: 'mine' }, 'Plan'],
+      [{}, 'Untitled document'],
+      [{ title: '' }, 'Untitled document'],
+      [{ title: null }, 'Untitled document'],
+    ] as [Obj, string][]) {
+      const made = await post(at, 'default', body)
+      assert.equal(obj(made.body).title, want)
+      assert.notEqual(obj(made.body).documentId, 'mine')
+    }
+    for (const [url, body, want] of [
+      [at, { title: 5 }, "Invalid value at 'title' (TYPE_STRING), 5"],
+      [at, { nope: 1 }, `${payload} "nope": Cannot find field.`],
+      [at, [], `${payload} "": Root element must be a message.`],
+      [`${at}?includeTabsContent=true`, {}, unbound('includeTabsContent')],
+    ] as [string, JsonValue, string][]) {
+      const answer = await post(url, 'default', body)
+      assert.deepEqual([answer.status, said(answer)], [400, want])
+    }
+
+    const made = await post(at, 'default', { title: 'Plan' })
+    const one = `${at}/${String(obj(made.body).documentId)}`
+    const requests = [{ insertText: { text: 'hi', location: { index: 1 } } }]
+    const narrow = await post(`${one}:batchUpdate?fields=replies`, 'default', { requests })
+    assert.deepEqual(narrow.body, { replies: [{}] })
+    const { status } = await post(`${one}:batchUpdate?nope=1`, 'default', { requests })
+    assert.equal(status, 400)
+
+    const read = async (query: string): Promise<{ status: number; body: Obj }> => {
+      const answer = await api(`${one}${query}`, 'default')
+      return { status: answer.status, body: obj(answer.body) }
+    }
+    const whole = (await read('')).body
+    const modes = {
+      suggestionsViewMode: 'SUGGESTIONS_INLINE',
+      commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',
+    }
+    assert.partialDeepStrictEqual(whole, { title: 'Plan', revisionId: 'rev-1', ...modes })
+    const [section] = arr(obj(whole.body).content)
+    assert.deepEqual(Object.keys(obj(section)), ['endIndex', 'sectionBreak'])
+    for (const [query, tabs] of [
+      ['includeTabsContent=true', true],
+      ['includeTabsContent=TRUE', true],
+      ['includeTabsContent=1', true],
+      ['includeTabsContent=t', true],
+      ['include_tabs_content=yes', true],
+      ['includeTabsContent=false', false],
+      ['suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', false],
+    ] as [string, boolean][]) {
+      const { body } = await read(`?${query}`)
+      assert.deepEqual(['tabs' in body, 'body' in body], [tabs, !tabs], query)
+    }
+    const run = { content: 'hi\n' }
+    for (const [fields, want] of [
+      ['title', { title: 'Plan' }],
+      ['title,revisionId', { title: 'Plan', revisionId: 'rev-1' }],
+      ['body/content/endIndex', { body: { content: [{ endIndex: 1 }, { endIndex: 4 }] } }],
+      [
+        'body(content(startIndex,endIndex))',
+        { body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 4 }] } },
+      ],
+      [
+        'tabs.tabProperties',
+        { tabs: [{ tabProperties: { tabId: 't.0', title: 'Tab 1', index: 0 } }] },
+      ],
+      [
+        'tabs.documentTab.body.content.paragraph.elements.textRun.content',
+        {
+          tabs: [
+            {
+              documentTab: {
+                body: { content: [{}, { paragraph: { elements: [{ textRun: run }] } }] },
+              },
+            },
+          ],
+        },
+      ],
+    ] as [string, Obj][]) {
+      assert.deepEqual((await read(`?fields=${fields}`)).body, want, fields)
+    }
+    const mode =
+      "Invalid value at 'suggestions_view_mode' (type.googleapis.com/google.apps.docs.v1.SuggestionsViewMode)"
+    for (const [query, want] of [
+      ['fields=nope', 'Request contains an invalid argument.'],
+      ['fields=body.content.nope', 'Request contains an invalid argument.'],
+      ['nope=1', unbound('nope')],
+      ['includeTabsContent=x', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), "x"'],
+      ['includeTabsContent=', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), ""'],
+      ['suggestionsViewMode=bogus', `${mode}, "bogus"`],
+      [
+        'commentsViewMode=COMMENTS_VIEW_MODE_OMITTED',
+        'Comments view mode may only be specified if tabs content is also requested.',
+      ],
+    ] as [string, string][]) {
+      const answer = await read(`?${query}`)
+      assert.deepEqual([answer.status, said(answer)], [400, want], query)
+    }
+
+    const drive = `${home.endpoint}/drive/v3/files`
+    const kind = async (mimeType: string): Promise<string> =>
+      String(obj((await post(drive, 'default', { name: 'Other', mimeType })).body).id)
+    for (const [id, want] of [
+      ['nosuchdocument12345', [404, 'Requested entity was not found.']],
+      [
+        await kind('application/vnd.google-apps.spreadsheet'),
+        [404, 'Requested entity was not found.'],
+      ],
+      [await kind('text/plain'), [400, 'Request contains an invalid argument.']],
+      [
+        await kind('application/vnd.google-apps.folder'),
+        [400, 'Request contains an invalid argument.'],
+      ],
+    ] as [string, [number, string]][]) {
+      const got = await api(`${at}/${id}`, 'default')
+      assert.deepEqual([got.status, said(got)], want)
+    }
+    const nowhere = await post(`${at}/nosuchdocument12345:batchUpdate`, 'default', { requests: [] })
+    assert.deepEqual([nowhere.status, said(nowhere)], [404, 'Requested entity was not found.'])
+    process.stdout.write('  ok   docs reads: titles, queries, masks, other files\n')
   } finally {
     await home.close()
   }
@@ -6534,6 +6736,81 @@ async function testDocsPositions(): Promise<void> {
       ['a null request', [null], none],
       ['an empty batch', [], none],
       ['no batch', null, none],
+      // With two things wrong, the one Google names.
+      [
+        'a bad tab and segment',
+        [place({ index: 1, tabId: 'no', segmentId: 'nope' })],
+        `${put}${badTab}`,
+      ],
+      ['a bad segment and index', [place({ index: 99, segmentId: 'nope' })], `${put}${badSegment}`],
+      [
+        'a negative index in a bad segment',
+        [place({ index: -1, segmentId: 'nope' })],
+        `${put}${negative}`,
+      ],
+      [
+        'no text for a bad tab',
+        [{ insertText: { location: { index: 1, tabId: 'no' } } }],
+        `${put}${badTab}`,
+      ],
+      [
+        'no text for a bad segment',
+        [{ insertText: { location: { index: 1, segmentId: 'nope' } } }],
+        noText,
+      ],
+      ['no text at a negative index', [{ insertText: { location: { index: -1 } } }], noText],
+      ['no bounds in a bad tab', [range({ tabId: 'no' })], `${drop}${badTab}`],
+      [
+        'a reversed cut in a bad segment',
+        [range({ startIndex: 3, endIndex: 2, segmentId: 'nope' })],
+        reversed,
+      ],
+      [
+        'a negative cut in a bad segment',
+        [range({ startIndex: -1, endIndex: 2, segmentId: 'nope' })],
+        `${drop}${negative}`,
+      ],
+      [
+        'a cut past the end of a bad segment',
+        [range({ startIndex: 50, endIndex: 60, segmentId: 'nope' })],
+        `${drop}${badSegment}`,
+      ],
+      ['an empty cut at a negative index', [cut(-1, -1)], `${drop}${negative}`],
+      ['a cut of the whole document', [cut(0, 11)], section],
+      // Every request says what it is and where before the first is applied.
+      ['a bad index, then no kind', [into(500), {}], 'Invalid requests[1]: No request set.'],
+      [
+        'a bad index, then no place',
+        [into(500), insert({})],
+        'Invalid requests[1].insertText: No insertion location set.',
+      ],
+      [
+        'a bad index, then no text',
+        [into(500), { insertText: { location: { index: 1 } } }],
+        `${put}${outside(500)}`,
+      ],
+      ['an index with a plus', [place({ index: '+1' })], { text: 'Xab😀cd\nef' }],
+      ['an index with an exponent', [place({ index: '1e0' })], noInt('"1e0"')],
+      [
+        'characters Docs drops',
+        [
+          insert({
+            text: '1\u00002\u00083\t4\u000b5\f6\r7\r\n8\u001f9\u007f\ue000A\uf8ffB',
+            location: { index: 1 },
+          }),
+        ],
+        { text: '123\t4\u000b567\n89\u007fABab😀cd\nef' },
+      ],
+      [
+        'nothing but those',
+        [insert({ text: '\u0000', location: { index: 1 } })],
+        { text: 'ab😀cd\nef' },
+      ],
+      [
+        'half an emoji',
+        [insert({ text: '\ud83d', location: { index: 1 } })],
+        { text: '\ufffdab😀cd\nef' },
+      ],
       // These two Google takes, and this sim says it does not.
       ['a kind not kept', [{ insertPageBreak: {} }], 'Unsupported request: insertPageBreak'],
       [
@@ -6564,6 +6841,38 @@ async function testDocsPositions(): Promise<void> {
         assert.equal(answer.status, 200, `${where}: ${JSON.stringify(answer.body)}`)
         assert.equal(held, `${want.text}\n`, where)
       }
+    }
+
+    // A flag may come as text or as a number, in Sheets as well.
+    for (const [matchCase, status, changed] of [
+      ['true', 200, undefined],
+      ['TRUE', 200, undefined],
+      ['yes', 200, undefined],
+      [1, 200, undefined],
+      ['false', 200, 1],
+      ['0', 200, 1],
+      [0, 200, 1],
+      [null, 200, 1],
+      ['', 400, undefined],
+      ['maybe', 400, undefined],
+    ] as [JsonValue, number, number | undefined][]) {
+      const flags = await post(`${at}/v1/documents`, 'default', { title: 'Flags' })
+      const answer = await post(
+        `${at}/v1/documents/${String(obj(flags.body).documentId)}:batchUpdate`,
+        'default',
+        {
+          requests: [
+            insert({ text: 'ab', location: { index: 1 } }),
+            { replaceAllText: { containsText: { text: 'AB', matchCase }, replaceText: 'x' } },
+          ],
+        },
+      )
+      assert.equal(answer.status, status, `matchCase ${JSON.stringify(matchCase)}`)
+      if (status === 200)
+        assert.deepEqual(obj(answer.body).replies, [
+          {},
+          { replaceAllText: changed === undefined ? {} : { occurrencesChanged: changed } },
+        ])
     }
 
     // Sheets reads a whole number sent as text by the same rule.
@@ -7218,5 +7527,6 @@ await testSharedWorld()
 await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
+await testDocsReads()
 await testDocsPositions()
 passed('gws')

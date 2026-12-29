@@ -36,6 +36,8 @@ export function isMessage(child: Field | undefined): child is Fields {
 export const snake = (name: string): string => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 
 export interface Enumerated {
+  /** The API the enum is in, Sheets when not said. */
+  service?: string
   type: string
   values: readonly string[]
 }

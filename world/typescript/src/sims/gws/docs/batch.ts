@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
+import { may } from '../drive/access.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
-import { asBool, asObj, asStr, asStrArr, isObj } from '../wire/json.ts'
+import { asBool, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { invalidArgument, NOT_FOUND, ok } from '../wire/reply.ts'
+import { googleError, invalidArgument, NO_ENTITY, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
 import {
   allDocTabs,
@@ -28,30 +29,17 @@ import {
   revisionIdOf,
 } from './body.ts'
 
-const WRITE_CONTROL_KEYS = ['requiredRevisionId', 'targetRevisionId']
-const BAD_WRITE_CONTROL =
-  'Invalid writeControl: must be an object with requiredRevisionId or targetRevisionId ' +
-  'as a non-empty string'
-const STALE_REVISION =
-  'The required revision ID is not the latest revision of the document; ' +
-  'the request was not processed.'
-
-// Why a batch's writeControl refuses it, or null: none, or an empty one, is
-// no control; requiredRevisionId must name the document's revision now, and
-// targetRevisionId applies the batch to the latest.
-function writeControlRefusal(control: JsonValue | undefined, current: string): string | null {
-  if (control === undefined || control === null) return null
-  if (!isObj(control)) return BAD_WRITE_CONTROL
-  const keys = Object.keys(control)
-  const unknown = keys.find((key) => !WRITE_CONTROL_KEYS.includes(key))
-  if (unknown !== undefined)
-    return `Invalid JSON payload received. Unknown name "${unknown}" at 'write_control': Cannot find field.`
-  if (keys.length === WRITE_CONTROL_KEYS.length)
-    return 'Invalid writeControl: requiredRevisionId and targetRevisionId are mutually exclusive'
-  if (keys.some((key) => typeof control[key] !== 'string' || control[key] === ''))
-    return BAD_WRITE_CONTROL
-  const required = control.requiredRevisionId
-  return required !== undefined && required !== current ? STALE_REVISION : null
+// Why a batch's writeControl refuses it, or null. A document keeps no revision
+// but its latest, so an older target is taken for that one.
+function writeControlRefusal(control: JsonObj, doc: DocBody): string | null {
+  const { requiredRevisionId: required, targetRevisionId: target } = control
+  if (required !== undefined && required !== revisionIdOf(doc))
+    return `The required revision ID '${String(required)}' does not match the latest revision.`
+  if (target === undefined) return null
+  const revision = /^rev-(\d+)$/.exec(String(target))?.[1]
+  return revision !== undefined && Number(revision) <= doc.revision
+    ? null
+    : `Invalid revision ID: ${String(target)}`
 }
 
 // The tab a location-bearing request applies to. A request that names no
@@ -106,8 +94,10 @@ function pastEnd(index: number, end: number): string {
 }
 
 // Why text cannot go in at an index, or null.
-function insertRefusal(text: string, index: number): string | null {
+function insertRefusal(at: JsonObj, text: string, index: number): string | null {
   if (index < 0) return NEGATIVE
+  const segment = segmentRefusal(at)
+  if (segment !== null) return segment
   if (index === 0)
     return (
       'The insertion index must be inside the bounds of an existing paragraph. ' +
@@ -121,9 +111,11 @@ function insertRefusal(text: string, index: number): string | null {
 }
 
 // Why a range cannot be deleted, or null.
-function deleteRefusal(text: string, start: number, stop: number): string | null {
+function deleteRefusal(range: JsonObj, text: string, start: number, stop: number): string | null {
   if (stop < start) return 'Invalid range: end index cannot be less than start index'
   if (start < 0) return NEGATIVE
+  const segment = segmentRefusal(range)
+  if (segment !== null) return segment
   const end = endIndexOf(text)
   if (start >= end) return pastEnd(start, end)
   if (stop > end) return pastEnd(stop - 1, end)
@@ -134,6 +126,15 @@ function deleteRefusal(text: string, start: number, stop: number): string | null
   return splitsPair(text, start) || splitsPair(text, stop)
     ? 'Invalid deletion range. Cannot delete the requested range.'
     : null
+}
+
+// eslint-disable-next-line no-control-regex
+const DROPPED = /[\u0000-\u0008\u000c-\u001f\ue000-\uf8ff]/g
+
+// Text as Docs keeps it: without control characters but tab, newline and
+// vertical tab, without private-use ones, and with half an emoji replaced.
+function kept(text: string): string {
+  return Buffer.from(text).toString().replace(DROPPED, '')
 }
 
 /**
@@ -147,15 +148,34 @@ function deleteRefusal(text: string, start: number, stop: number): string | null
  * unconditionally, so a caller retrying the failed batch would have
  * duplicated it.
  */
-export function docsBatchUpdate(
-  st: GwsState,
-  id: string,
-  requests: JsonValue[],
-  writeControl?: JsonValue,
-): Reply {
+export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply {
   const live = st.docs.get(id)
-  if (live === undefined) return NOT_FOUND
-  const refusal = writeControlRefusal(writeControl, revisionIdOf(live))
+  if (live === undefined) return NO_ENTITY
+  const requests = asObjArr(body.requests)
+  if (requests.length === 0) return invalidArgument('Must specify at least one request.')
+  // Every request says what it is, and text where it goes, before any is applied.
+  for (const [i, request] of requests.entries()) {
+    const [kind] = Object.keys(request)
+    if (kind === undefined)
+      return invalidArgument(`Invalid requests[${String(i)}]: No request set.`)
+    const { location, endOfSegmentLocation } = asObj(request.insertText)
+    if (kind === 'insertText' && location === undefined && endOfSegmentLocation === undefined)
+      return invalidArgument(
+        `Invalid requests[${String(i)}].insertText: No insertion location set.`,
+      )
+  }
+  const item = st.files.get(id)
+  if (item !== undefined && !may(st, item, 'writer')) {
+    const [kind = ''] = Object.keys(requests[0] ?? {})
+    return googleError(
+      403,
+      `Forbidden requests[0].${kind}: Write access is required, comment-only access is not sufficient.`,
+      'PERMISSION_DENIED',
+    )
+  }
+  const control = asObj(body.writeControl)
+  if (control.writeMode === 'SUGGEST') return invalidArgument('Unsupported writeMode: SUGGEST')
+  const refusal = writeControlRefusal(control, live)
   if (refusal !== null) return invalidArgument(refusal)
   const doc: DocBody = {
     title: live.title,
@@ -163,41 +183,35 @@ export function docsBatchUpdate(
     revision: live.revision,
   }
   const replies: JsonValue[] = []
-  if (requests.length === 0) return invalidArgument('Must specify at least one request.')
-  for (const [i, sent] of requests.entries()) {
-    const request = asObj(sent)
-    const [kind] = Object.keys(request)
-    if (kind === undefined)
-      return invalidArgument(`Invalid requests[${String(i)}]: No request set.`)
+  for (const [i, request] of requests.entries()) {
+    const [kind = ''] = Object.keys(request)
     const refuse = (why: string): Reply =>
       invalidArgument(`Invalid requests[${String(i)}].${kind}: ${why}`)
     if ('insertText' in request) {
       const r = asObj(request.insertText)
       // Whichever of the two location shapes the request used carries the
       // tabId, so both are consulted rather than only the indexed one.
-      const place = r.location ?? r.endOfSegmentLocation
-      if (place === undefined) return refuse('No insertion location set.')
-      const text = asStr(r.text) ?? ''
-      if (text === '') return refuse('Insert text requests must specify text to insert.')
-      const at = asObj(place)
+      const at = asObj(r.location ?? r.endOfSegmentLocation)
       const tab = tabFor(doc, at)
       if (tab === null) return refuse(UNKNOWN_TAB)
+      const text = asStr(r.text) ?? ''
+      if (text === '') return refuse('Insert text requests must specify text to insert.')
       const index = r.location === undefined ? endIndexOf(tab.text) - 1 : Number(at.index ?? 0)
-      const refused = segmentRefusal(at) ?? insertRefusal(tab.text, index)
+      const refused = insertRefusal(at, tab.text, index)
       if (refused !== null) return refuse(refused)
-      tab.text = tab.text.slice(0, index - 1) + text + tab.text.slice(index - 1)
+      tab.text = tab.text.slice(0, index - 1) + kept(text) + tab.text.slice(index - 1)
       replies.push({})
     } else if ('deleteContentRange' in request) {
       const { range: sentRange } = asObj(request.deleteContentRange)
       if (sentRange === undefined)
         return refuse('Delete content range requests must include a range to delete.')
       const range = asObj(sentRange)
-      if (range.startIndex === undefined || range.endIndex === undefined)
-        return refuse('Invalid range: must contain a start and end index')
       const tab = tabFor(doc, range)
       if (tab === null) return refuse(UNKNOWN_TAB)
+      if (range.startIndex === undefined || range.endIndex === undefined)
+        return refuse('Invalid range: must contain a start and end index')
       const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
-      const refused = segmentRefusal(range) ?? deleteRefusal(tab.text, start, stop)
+      const refused = deleteRefusal(range, tab.text, start, stop)
       if (refused !== null) return refuse(refused)
       tab.text = tab.text.slice(0, start - 1) + tab.text.slice(stop - 1)
       replies.push({})
@@ -228,13 +242,15 @@ export function docsBatchUpdate(
         const [text, changed] = replaceAllText(
           tab.text,
           needle,
-          asStr(r.replaceText) ?? '',
+          kept(asStr(r.replaceText) ?? ''),
           asBool(contains.matchCase) ?? false,
         )
         tab.text = text
         occurrences += changed
       }
-      replies.push({ replaceAllText: { occurrencesChanged: occurrences } })
+      replies.push({
+        replaceAllText: occurrences === 0 ? {} : { occurrencesChanged: occurrences },
+      })
     } else {
       return invalidArgument(`Unsupported request: ${kind}`)
     }
@@ -244,8 +260,10 @@ export function docsBatchUpdate(
   live.revision += 1
   touchNative(st, id)
   return ok({
-    documentId: id,
     replies,
     writeControl: { requiredRevisionId: revisionIdOf(live) },
+    documentId: id,
+    suggestionResponses: requests.map(() => ({})),
+    commentUpdateState: 'NO_UPDATES_REQUESTED',
   })
 }

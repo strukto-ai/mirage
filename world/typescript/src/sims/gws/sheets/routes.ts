@@ -35,7 +35,7 @@ import { BATCH_UPDATE, copySheetTo, sheetsBatchUpdate } from './batch.ts'
 import { insertDimension } from './dimension.ts'
 import { clearRange, newTab, rangeLabelFor, rangeValues } from './grid.ts'
 import type { Render } from './grid.ts'
-import { parseMask, pickMask, readMask } from './mask.ts'
+import { parseMask } from './mask.ts'
 import type { MaskPath } from './mask.ts'
 import {
   DATES_OPTION,
@@ -49,7 +49,7 @@ import {
 } from './fields.ts'
 import type { Fields } from './fields.ts'
 import { UNTITLED, WHOLE, writeBookProperties, writeTabs } from './properties.ts'
-import { bodyOf, invalidValue, queryOf, unreadable } from './proto.ts'
+import { bodyOf, invalidValue, method, unreadable } from './proto.ts'
 import { COMMENTS_OMITTED, fmtSpreadsheet } from './spreadsheet.ts'
 import { tableIn } from './table.ts'
 import {
@@ -68,7 +68,7 @@ import {
   writeSent,
 } from './values.ts'
 import type { WriteAs } from './values.ts'
-import type { GwsCtx, GwsHandler } from '../wire/route.ts'
+import type { GwsCtx } from '../wire/route.ts'
 
 // A spreadsheet id holds no colon. A values range is the rest of the path, and
 // it holds colons of its own.
@@ -120,27 +120,6 @@ const BATCH_REPLY: Fields = [
   ['updatedSpreadsheet', SPREADSHEET],
   ['commentUpdateState', 'string'],
 ]
-
-/**
- * One method: its query read as the message it fills, and its answer cut down
- * to what `fields` names.
- */
-function method(
-  query: Fields,
-  answer: Fields,
-  run: (ctx: GwsCtx, asked: JsonObj) => Reply,
-): GwsHandler {
-  return (ctx) => {
-    const asked = queryOf(ctx, query)
-    if (isReply(asked)) return asked
-    const paths = readMask(ctx.query.get('fields') ?? '', answer)
-    if (paths === null) return invalidArgument('Request contains an invalid argument.')
-    const reply = run(ctx, asked)
-    return paths.length === 0 || reply.status !== 200
-      ? reply
-      : ok(pickMask(reply.body as JsonValue, paths))
-  }
-}
 
 const rendering = (option: JsonValue | undefined, dates: JsonValue | undefined): Render => ({
   option: asStr(option) ?? 'FORMATTED_VALUE',

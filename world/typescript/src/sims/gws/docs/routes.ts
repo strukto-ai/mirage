@@ -15,57 +15,54 @@
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { Route } from '../../../engine/index.ts'
-import { createDriveItem } from '../drive/item.ts'
-import { asArr, asObj } from '../wire/json.ts'
+import { createDriveItem, isEditorMime } from '../drive/item.ts'
+import { asStr } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
-import { NOT_FOUND, idVerbOf, isReply, ok, unknownRoute } from '../wire/reply.ts'
-import { bodyOf } from '../sheets/proto.ts'
+import { NO_ENTITY, idVerbOf, invalidArgument, isReply, ok, unknownRoute } from '../wire/reply.ts'
+import { bodyOf, method } from '../sheets/proto.ts'
 import { docsBatchUpdate } from './batch.ts'
-import { BATCH_UPDATE } from './fields.ts'
+import { BATCH_REPLY, BATCH_UPDATE, DOCUMENT, GET } from './fields.ts'
 import { fmtDocument } from './body.ts'
-
-// Only the literal "true" turns it on, which is how a Discovery boolean
-// query parameter is spelled on the wire; anything else reads as unset.
-function wantsTabs(url: URL): boolean {
-  return url.searchParams.get('includeTabsContent') === 'true'
-}
 
 // A document id holds no colon.
 const ID: RouteOpts = { classes: { id: 'id' } }
 
+const createDocument = method([], DOCUMENT, (ctx) => {
+  const body = bodyOf(ctx, DOCUMENT)
+  if (isReply(body)) return body
+  const title = asStr(body.title) ?? ''
+  const item = createDriveItem(ctx.db, title === '' ? 'Untitled document' : title, DOC_MIME, [])
+  return ok(fmtDocument(ctx.db, item.id, false))
+})
+
+const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
+  const id = ctx.params.id ?? ''
+  if (!ctx.db.docs.has(id)) {
+    const other = ctx.db.files.get(id)
+    return other === undefined || isEditorMime(other.mimeType)
+      ? NO_ENTITY
+      : invalidArgument('Request contains an invalid argument.')
+  }
+  // A mask that names the tabs asks for them.
+  const tabs = asked.includeTabsContent === true || paths.some(([head]) => head === 'tabs')
+  if (!tabs && asked.commentsViewMode !== undefined)
+    return invalidArgument(
+      'Comments view mode may only be specified if tabs content is also requested.',
+    )
+  return ok(fmtDocument(ctx.db, id, tabs))
+})
+
+const updateDocument = method([], BATCH_REPLY, (ctx) => {
+  const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate')
+  if (id === null) return unknownRoute('POST', ctx.url.pathname)
+  const body = bodyOf(ctx, BATCH_UPDATE)
+  return isReply(body) ? body : docsBatchUpdate(ctx.db, id, body)
+})
+
 export function docsRoutes(): Route[] {
   return [
-    route(
-      'POST',
-      '/v1/documents',
-      (ctx) => {
-        const title = String(asObj(ctx.json()).title ?? 'Untitled document')
-        const item = createDriveItem(ctx.db, title, DOC_MIME, [], Buffer.alloc(0))
-        return ok(fmtDocument(ctx.db, item.id, wantsTabs(ctx.url)))
-      },
-      { write: true },
-    ),
-    route(
-      'GET',
-      '/v1/documents/:id',
-      (ctx) => {
-        const id = ctx.params.id ?? ''
-        if (!ctx.db.docs.has(id)) return NOT_FOUND
-        return ok(fmtDocument(ctx.db, id, wantsTabs(ctx.url)))
-      },
-      ID,
-    ),
-    route(
-      'POST',
-      '/v1/documents/:target',
-      (ctx) => {
-        const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate')
-        if (id === null) return unknownRoute('POST', ctx.url.pathname)
-        const body = bodyOf(ctx, BATCH_UPDATE)
-        if (isReply(body)) return body
-        return docsBatchUpdate(ctx.db, id, asArr(body.requests), body.writeControl)
-      },
-      { write: true },
-    ),
+    route('POST', '/v1/documents', createDocument, { write: true }),
+    route('GET', '/v1/documents/:id', getDocument, ID),
+    route('POST', '/v1/documents/:target', updateDocument, { write: true }),
   ]
 }

@@ -27,7 +27,7 @@ function md5(data: Buffer): string {
 }
 
 // An editor file (Docs, Sheets, Slides, Forms), which Drive stores no bytes of.
-function isEditorMime(mime: string): boolean {
+export function isEditorMime(mime: string): boolean {
   return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME || mime === FORM_MIME
 }
 

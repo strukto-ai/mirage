@@ -125,7 +125,9 @@ export function refuseAccess(
   if (item === undefined) return null
   const removes = method === 'DELETE' && route === '/drive/v3/files/:id'
   const changes = write && !(method === 'POST' && COPIES.includes(route))
-  if (may(st, item, removes ? 'owner' : changes ? 'writer' : 'reader')) return null
+  // A commenter's Docs batch is refused by Docs, which names the request.
+  const writer = route === '/v1/documents/:target' ? 'commenter' : 'writer'
+  if (may(st, item, removes ? 'owner' : changes ? writer : 'reader')) return null
   if (!route.includes('/drive/')) {
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
   }

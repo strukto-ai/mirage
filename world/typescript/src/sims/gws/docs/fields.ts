@@ -13,7 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { unionOf } from '../sheets/fields.ts'
-import type { Fields } from '../sheets/fields.ts'
+import type { Enumerated, Fields } from '../sheets/fields.ts'
+
+const oneOf = (type: string, values: string): Enumerated => ({
+  service: 'docs.v1',
+  type,
+  values: values.split(' '),
+})
 
 const LOCATION: Fields = [
   ['segmentId', 'string'],
@@ -76,8 +82,121 @@ const REQUEST: Fields = unionOf('request', [
   ...UNSUPPORTED.split(' ').map((kind) => [kind, null] as const),
 ])
 
+const WRITE_CONTROL: Fields = unionOf(
+  'control',
+  [
+    ['requiredRevisionId', 'string'],
+    ['targetRevisionId', 'string'],
+    ['writeMode', oneOf('WriteControl.WriteMode', 'WRITE_MODE_UNSPECIFIED EDIT SUGGEST')],
+  ],
+  ['requiredRevisionId', 'targetRevisionId'],
+)
+
 /** The body of documents.batchUpdate. */
 export const BATCH_UPDATE: Fields = [
   ['requests', { list: REQUEST }],
-  ['writeControl', null],
+  ['writeControl', WRITE_CONTROL],
+]
+
+/** The answer to documents.batchUpdate. */
+export const BATCH_REPLY: Fields = [
+  ['replies', null],
+  ['writeControl', WRITE_CONTROL],
+  ['documentId', 'string'],
+  ['suggestionResponses', null],
+  ['commentUpdateState', 'string'],
+]
+
+/** The query of documents.get. */
+export const GET: Fields = [
+  [
+    'suggestionsViewMode',
+    oneOf(
+      'SuggestionsViewMode',
+      'DEFAULT_FOR_CURRENT_ACCESS SUGGESTIONS_INLINE PREVIEW_SUGGESTIONS_ACCEPTED PREVIEW_WITHOUT_SUGGESTIONS',
+    ),
+  ],
+  ['includeTabsContent', 'bool'],
+  [
+    'commentsViewMode',
+    oneOf(
+      'CommentsViewMode',
+      'COMMENTS_VIEW_MODE_UNSPECIFIED COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS ' +
+        'COMMENTS_VIEW_MODE_OMITTED COMMENTS_VIEW_MODE_INCLUDED',
+    ),
+  ],
+]
+
+const unread = (names: string): Fields => names.split(' ').map((name) => [name, null] as const)
+
+const PARAGRAPH_ELEMENT: Fields = [
+  ['startIndex', 'int32'],
+  ['endIndex', 'int32'],
+  [
+    'textRun',
+    [
+      ['content', 'string'],
+      ...unread('textStyle suggestedInsertionIds suggestedDeletionIds suggestedTextStyleChanges'),
+    ],
+  ],
+  ...unread(
+    'autoText pageBreak columnBreak footnoteReference horizontalRule equation inlineObjectElement ' +
+      'person richLink dateElement dropdown',
+  ),
+]
+
+const STRUCTURAL_ELEMENT: Fields = [
+  ['startIndex', 'int32'],
+  ['endIndex', 'int32'],
+  [
+    'paragraph',
+    [
+      ['elements', { list: PARAGRAPH_ELEMENT }],
+      ...unread(
+        'paragraphStyle suggestedParagraphStyleChanges bullet suggestedBulletChanges ' +
+          'positionedObjectIds suggestedPositionedObjectIds',
+      ),
+    ],
+  ],
+  ...unread('sectionBreak table tableOfContents'),
+]
+
+const DOCUMENT_TAB: Fields = [
+  ['body', [['content', { list: STRUCTURAL_ELEMENT }]]],
+  ...unread(
+    'headers footers footnotes documentStyle suggestedDocumentStyleChanges namedStyles ' +
+      'suggestedNamedStylesChanges lists namedRanges inlineObjects positionedObjects ' +
+      'dropdownDefinitions commentAnchors',
+  ),
+]
+
+/** A document, as a body creates one and a mask names one: what is null is not looked into. */
+export const DOCUMENT: Fields = [
+  ['title', 'string'],
+  ...DOCUMENT_TAB.filter(([key]) => !['dropdownDefinitions', 'commentAnchors'].includes(key)),
+  ['revisionId', 'string'],
+  ['suggestionsViewMode', 'string'],
+  ['documentId', 'string'],
+  [
+    'tabs',
+    {
+      list: [
+        [
+          'tabProperties',
+          [
+            ['tabId', 'string'],
+            ['title', 'string'],
+            ['parentTabId', 'string'],
+            ['index', 'int32'],
+            ['nestingLevel', 'int32'],
+            ['iconEmoji', 'string'],
+          ],
+        ],
+        ['childTabs', null],
+        ['documentTab', DOCUMENT_TAB],
+      ],
+    },
+  ],
+  ['commentsViewMode', 'string'],
+  ...unread('comments suggestions'),
 ]

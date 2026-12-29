@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../../engine/index.ts'
+import { may } from '../drive/access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -23,7 +24,6 @@ import type { JsonObj } from '../wire/json.ts'
 function buildDocBody(text: string): { content: JsonValue[] } {
   const content: JsonValue[] = [
     {
-      startIndex: 1,
       endIndex: 1,
       sectionBreak: {
         sectionStyle: {
@@ -138,20 +138,17 @@ export function revisionIdOf(doc: DocBody): string {
 
 export function fmtDocument(st: GwsState, id: string, includeTabsContent: boolean): JsonObj {
   const doc = st.docs.get(id) as DocBody
-  const revisionId = revisionIdOf(doc)
-  if (includeTabsContent) {
-    return {
-      documentId: id,
-      title: doc.title,
-      tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)),
-      revisionId,
-    }
-  }
+  const item = st.files.get(id)
+  // Whoever may only read a document is not told its revision.
+  const commenter = item === undefined || may(st, item, 'commenter')
   return {
-    documentId: id,
     title: doc.title,
-    body: buildDocBody(firstTabOf(doc).text),
-    revisionId,
+    ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc).text) }),
+    ...(commenter ? { revisionId: revisionIdOf(doc) } : {}),
+    suggestionsViewMode: 'SUGGESTIONS_INLINE',
+    documentId: id,
+    ...(includeTabsContent ? { tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)) } : {}),
+    commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',
   }
 }
 
