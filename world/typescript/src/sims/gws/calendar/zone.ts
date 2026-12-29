@@ -71,7 +71,8 @@ export function parseDateTime(value: string): ParsedDateTime | null {
 // constructor is the check: it raises RangeError for anything else but an
 // offset such as +01:00, which is no name.
 export function isIanaZone(name: string): boolean {
-  if (/^[+-]/.test(name)) return false
+  // Calendar takes no zone in small letters (live).
+  if (/^[+\-a-z]/.test(name)) return false
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name })
     return true
@@ -118,7 +119,21 @@ export function isDated(instant: number): boolean {
 // The Gregorian calendar repeats itself after so many days.
 const YEARS_400 = 146_097 * 86_400_000
 
+// The offsets read last: a series asks for the same ones for each of its guests.
+const OFFSETS = new Map<string, number>()
+const MOST_OFFSETS = 100_000
+
 export function zoneOffsetMs(at: number, timeZone: string): number {
+  const key = `${timeZone} ${String(at)}`
+  const known = OFFSETS.get(key)
+  if (known !== undefined) return known
+  if (OFFSETS.size >= MOST_OFFSETS) OFFSETS.clear()
+  const offset = readOffset(at, timeZone)
+  OFFSETS.set(key, offset)
+  return offset
+}
+
+function readOffset(at: number, timeZone: string): number {
   // The formatter has no year 0, and no zone had changed its clocks by 500.
   const instant = at < Date.UTC(101, 0, 1) ? at + YEARS_400 : at
   const parts = clockIn(timeZone).formatToParts(new Date(instant))
@@ -220,8 +235,8 @@ export function formatEventTime(slot: EventTime, calendarTz: string): EventTime 
   }
 }
 
-// An instant as RFC3339 in `timeZone`: seconds precision with a ±hh:mm
-// offset, which is the only dateTime shape the live API emits.
+// An instant as RFC3339 in `timeZone`, to the second and with a ±hh:mm offset,
+// or a Z where that is none (live, 2026-12-28).
 export function renderIn(instant: number, timeZone: string): string {
   // Whole minutes, and the SAME rounded number on both halves below. A
   // zone's historical offset can carry seconds -- Europe/Paris ran at
@@ -237,7 +252,7 @@ export function renderIn(instant: number, timeZone: string): string {
   const minutes = Math.abs(offset)
   const hh = String(Math.floor(minutes / 60)).padStart(2, '0')
   const mm = String(minutes % 60).padStart(2, '0')
-  const suffix = `${offset < 0 ? '-' : '+'}${hh}:${mm}`
+  const suffix = offset === 0 ? 'Z' : `${offset < 0 ? '-' : '+'}${hh}:${mm}`
   const wall = new Date(instant + offset * 60_000).toISOString().slice(0, 19)
   return `${wall}${suffix}`
 }

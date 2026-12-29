@@ -198,13 +198,33 @@ export interface CalendarEvent {
   updated: string
 }
 
+export interface CalendarRule {
+  scope: string
+  value: string
+  role: string
+}
+
+export interface CalendarListing {
+  listed: boolean
+  settings: JsonObj
+}
+
+/** A calendar as the world holds it; `accessRole` and `hidden` are its own account's. */
 export interface CalendarEntry {
   id: string
   summary: string
+  description?: string
+  location?: string
   timeZone: string
+  // Who made it: undefined for the world's own account, and for a person's own calendar.
+  owner?: string
   accessRole: string
   primary?: boolean
   hidden?: boolean
+  // The sharing rules made, by id.
+  rules: Map<string, CalendarRule>
+  // What each person did to it in their list, by addressKey.
+  listings: Map<string, CalendarListing>
 }
 
 export interface FormItem extends JsonObj {

@@ -64,13 +64,14 @@ function isFileTable(name: keyof Rows): name is keyof typeof FILE_KEYS {
   return Object.hasOwn(FILE_KEYS, name)
 }
 
-// For Drive tables (`files`, `parents`, `revisions`, `permissions`) and
-// `changes`, an incremental flush populates only the delta written by that
+// For Drive tables (`files`, `parents`, `revisions`, `permissions`), `changes`
+// and `calendarChanges`, an incremental flush populates only the delta written by that
 // request; those tables never pass through `diffTable`. Every other table holds
 // the full row set from the last flush so `diffTable` can compare against it.
 export interface Flushed {
   rows: Rows
   changeCount: number
+  calendarChangeCount: number
   full: boolean
   needsNumbering: boolean
 }
@@ -94,7 +95,9 @@ export async function saveState(
   if (flushed === undefined) {
     // Every table cleared of the tenant, as statements of this transaction.
     for (const table of tables) statements.push(...remove(table, tenant, 'all'))
-    for (const [name, model] of TABLES) statements.push(...insert(model, rows[name]))
+    // One by one: a spread passes each as an argument, and a call takes only so many.
+    for (const [name, model] of TABLES)
+      for (const row of insert(model, rows[name])) statements.push(row)
   } else {
     const delta = st.driveChanges()
     needsNumbering =
@@ -146,8 +149,8 @@ export async function saveState(
         inserts.push(...insert(model, rows.permissions))
         continue
       }
-      if (name === 'changes') {
-        inserts.push(...insert(model, rows.changes))
+      if (name === 'changes' || name === 'calendarChanges') {
+        for (const row of insert(model, rows[name])) inserts.push(row)
         continue
       }
       if (rows[name] === flushed.rows[name]) continue
@@ -155,9 +158,9 @@ export async function saveState(
       const change = diffTable(table, flushed.rows[name], rows[name])
       if (change === null) continue
       statements.push(...remove(table, tenant, change.gone), ...renumber(table, change.moved))
-      inserts.push(...insert(model, change.put))
+      for (const row of insert(model, change.put)) inserts.push(row)
     }
-    statements.push(...inserts)
+    for (const row of inserts) statements.push(row)
   }
   if (statements.length > 0) transact(db, statements)
   if (flushed === undefined) st.renumberFiles()
@@ -165,6 +168,7 @@ export async function saveState(
   return {
     rows,
     changeCount: st.changes.length,
+    calendarChangeCount: st.calendarChanges.length,
     full: flushed === undefined,
     needsNumbering,
   }
@@ -219,6 +223,8 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
   ['attachments', 'Attachment'],
   ['drafts', 'Draft'],
   ['calendars', 'Calendar'],
+  ['calendarRules', 'CalendarRule'],
+  ['calendarListings', 'CalendarListing'],
   ['events', 'Event'],
   ['forms', 'Form'],
   ['formItems', 'FormItem'],
@@ -278,7 +284,7 @@ function diffTable(table: Table, before: readonly Row[], after: readonly Row[]):
       put.push(row)
     } else if (was[SEQ] !== row[SEQ]) moved.push(row)
   }
-  gone.push(...old.values())
+  for (const row of old.values()) gone.push(row)
   return gone.length + moved.length + put.length === 0 ? null : { gone, moved, put }
 }
 
@@ -527,10 +533,29 @@ export interface Rows {
     tenant: string
     id: string
     summary: string
+    description: string | null
+    location: string | null
     timeZone: string
+    owner: string | null
     accessRole: string
     primary: boolean
     hidden: boolean
+    seq: number
+  }[]
+  calendarRules: {
+    tenant: string
+    calendarId: string
+    scope: string
+    value: string
+    role: string
+    seq: number
+  }[]
+  calendarListings: {
+    tenant: string
+    calendarId: string
+    person: string
+    listed: boolean
+    settings: string
     seq: number
   }[]
   events: {
@@ -650,6 +675,8 @@ export function buildRows(
     attachments: [],
     drafts: [],
     calendars: [],
+    calendarRules: [],
+    calendarListings: [],
     events: [],
     forms: [],
     formItems: [],
@@ -661,6 +688,10 @@ export function buildRows(
   for (const [seq, fileId, time, audience] of st.changes.slice(flushed?.changeCount ?? 0)) {
     const who = audience === undefined ? '' : JSON.stringify(audience)
     rows.changes.push({ tenant, seq, fileId, time, audience: who })
+  }
+  const calendarChanges = st.calendarChanges.slice(flushed?.calendarChangeCount ?? 0)
+  for (const [seq, calendarId, eventId] of calendarChanges) {
+    rows.calendarChanges.push({ tenant, seq, calendarId, eventId })
   }
   let seq = 0
   let parentSeq = 0
@@ -778,6 +809,7 @@ export function buildRows(
       meta: rows.meta,
       counters: rows.counters,
       changes: rows.changes,
+      calendarChanges: rows.calendarChanges,
       files: rows.files,
       parents: rows.parents,
       revisions: rows.revisions,
@@ -801,9 +833,6 @@ export function buildRows(
         mailbox: box.address,
       })
     }
-  }
-  for (const [seq, calendarId, eventId] of st.calendarChanges) {
-    rows.calendarChanges.push({ tenant, seq, calendarId, eventId })
   }
 
   seq = 0
@@ -957,17 +986,35 @@ export function buildRows(
 
   seq = 0
   let eventSeq = 0
+  let ruleSeq = 0
+  let listingSeq = 0
   for (const cal of st.calendars.values()) {
     rows.calendars.push({
       tenant,
       id: cal.id,
       summary: cal.summary,
+      description: orNull(cal.description),
+      location: orNull(cal.location),
       timeZone: cal.timeZone,
+      owner: orNull(cal.owner),
       accessRole: cal.accessRole,
       primary: cal.primary === true,
       hidden: cal.hidden === true,
       seq: (seq += 1),
     })
+    for (const rule of cal.rules.values()) {
+      rows.calendarRules.push({ tenant, calendarId: cal.id, ...rule, seq: (ruleSeq += 1) })
+    }
+    for (const [person, { listed, settings }] of cal.listings) {
+      rows.calendarListings.push({
+        tenant,
+        calendarId: cal.id,
+        person,
+        listed,
+        settings: JSON.stringify(settings),
+        seq: (listingSeq += 1),
+      })
+    }
     for (const ev of st.events.get(cal.id)?.values() ?? []) {
       rows.events.push({
         tenant,
