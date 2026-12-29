@@ -792,6 +792,7 @@ async def sort_generic(
     cwd: PathSpec = ROOT_CWD,
     ids: IdSource | None = None,
     env: Mapping[str, str] | None = None,
+    read_operands: Callable[[list[PathSpec]], None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """GNU sort over the given inputs.
 
@@ -818,6 +819,8 @@ async def sort_generic(
             when no ``--random-source`` names a file.
         env (Mapping[str, str] | None): the command's environment, whose
             locale ``--debug`` names.
+        read_operands (Callable[[list[PathSpec]], None] | None): told every
+            input, typed or listed, before the first is read.
     """
     fl = FlagView(flags, spec=SPECS["sort"])
     listed = fl.as_path("files0_from")
@@ -832,6 +835,8 @@ async def sort_generic(
         parsed = parse_flags(flags, paths, env)
         if isinstance(parsed, IOResult):
             return b"", parsed
+    if read_operands is not None:
+        read_operands(paths)
     ordered, io = await _sorted(
         paths, parsed, fl, read, write_bytes, stdin, ids
     )

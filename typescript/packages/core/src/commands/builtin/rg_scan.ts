@@ -248,9 +248,9 @@ export async function dirRules(
  * The rules of one directory a walk came through before the run that carries it
  * on, or of one above it, null when it holds none or cannot be listed.
  * `repoOnly` counts only whether a repository stands there, as above a walk's
- * root with parents off. Mirrors Python's _listed_rules.
+ * root with parents off. Mirrors Python's listed_rules.
  */
-async function listedRules(
+export async function listedRules(
   dir: string,
   sources: IgnoreSources,
   reader: IgnoreReader,

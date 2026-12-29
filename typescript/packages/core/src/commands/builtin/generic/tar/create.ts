@@ -27,7 +27,7 @@ import {
   scanOperand,
   statOperands,
   type DirProbe,
-  type WalkFn,
+  type OperandWalk,
 } from '../archive/walk.ts'
 import {
   CREATE_ERROR_EXIT,
@@ -198,7 +198,7 @@ export async function planCreate(
     exclude: readonly Exclusion[]
     dereference: boolean
     stat: StatFn
-    walk: WalkFn
+    walk: OperandWalk
     isDir: DirProbe
     // Every `-C` the operands were based on, in order, checked inside
     // the plan because GNU chdirs at each one before reading anything.
@@ -248,7 +248,15 @@ export async function planCreate(
     dropped.push(prefix)
     say(removingLeading(prefix))
   }
-  const stat = statOperands(deps.stat, paths, deps.links ?? null, deps.mounts ?? null)
+  const alone = new Set(paths.filter((_, index) => deps.recursion?.[index] === false))
+  const stat = statOperands(
+    deps.stat,
+    paths,
+    deps.links ?? null,
+    deps.mounts ?? null,
+    deps.walk.reads,
+    (path) => !alone.has(path),
+  )
   for (const [index, path] of paths.entries()) {
     if (path.walkError !== null) {
       // The walk refused the operand before tar ran (the empty name, a
@@ -270,7 +278,7 @@ export async function planCreate(
     const base = rstripSlash(path.virtual) || '/'
     const scan = await scanOperand(path, {
       stat,
-      walk: deps.walk,
+      walk: deps.walk.subtree,
       links: deps.links ?? null,
       mounts: deps.mounts ?? null,
       dereference: deps.dereference,
@@ -349,7 +357,11 @@ export async function planCreate(
         say(`tar: ${spelled}: ${SELF_DUMP}`)
         continue
       }
-      const [recorded, mode] = await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
+      const [recorded, mode] = await recordedStamp(
+        deps.stat,
+        read ?? entry.stamped ?? null,
+        entry.found,
+      )
       const mtime = entry.kind === 'link' ? linkTime(deps.links ?? null, entry.namePath) : recorded
       members.push({
         name,

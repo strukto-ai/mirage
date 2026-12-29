@@ -1,6 +1,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.archive.types import Walked
+from mirage.commands.builtin.generic.archive.walk import OperandWalk
 from mirage.commands.builtin.generic.tar import (
     excluded,
     member_name,
@@ -17,6 +18,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.key_prefix import mount_key
+from mirage.workspace.planner.walk import SiblingReads
 from tests.fixtures.vfs_io import link_view as _links
 from tests.fixtures.vfs_io import mount_view as _mounts
 
@@ -100,7 +102,7 @@ async def _plan(
         exclude=None,
         dereference=dereference,
         stat=tree.stat,
-        walk=tree.walk,
+        walk=OperandWalk(tree.walk, SiblingReads(None)),
         is_dir=tree.is_dir,
         **options,
     )

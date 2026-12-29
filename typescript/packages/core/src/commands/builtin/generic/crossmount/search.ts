@@ -51,7 +51,16 @@ import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../../../workspace/planner/walk.ts'
-import { walkErrorLine, walkHaystacks, type Haystack } from '../../rg_scan.ts'
+import type { IgnoreStack } from '../../rg_glob.ts'
+import { parent } from '../../../../utils/path.ts'
+import {
+  listedRules,
+  rootStack,
+  walkErrorLine,
+  walkHaystacks,
+  type Haystack,
+  type WalkFilter,
+} from '../../rg_scan.ts'
 import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
@@ -84,7 +93,56 @@ export interface SearchContext {
   readonly utf8: boolean
   readonly signal: AbortSignal | undefined
   readonly requiresFileScopes?: ((virtual: string) => boolean) | undefined
+  readonly searchesWhole?: ((virtual: string) => boolean) | undefined
   readonly operandOrigin?: OperandOrigin | undefined
+}
+
+/**
+ * Whether a search each mount makes of its own part finds what one search of
+ * them all does: not where rg orders the files of the whole walk, counts its
+ * depth from the operand or judges a path from there, nor where it searches
+ * nothing. Mirrors Python's
+ * `searches_apart`.
+ */
+export function searchesApart(name: string, bag: Record<string, FlagValue>): boolean {
+  if (name !== 'rg') return true
+  const view = new FlagView(bag, specOf('rg'))
+  const rg = parseRgFlags(view)
+  return !(
+    rg.typeList ||
+    rg.sort !== null ||
+    rg.maxDepth !== null ||
+    rg.follow ||
+    rg.oneFileSystem ||
+    filtersFiles(rg) ||
+    view.raw('ignore_file') !== undefined
+  )
+}
+
+/** Filter the way to each nested mount as one walk from the operand. */
+function admitRg(
+  root: string,
+  files: Files | undefined,
+  rg: RgFlags,
+  walk: WalkFilter,
+): (path: PathSpec) => Promise<boolean> {
+  const reader = ignoreReader(files, root)
+  const sources = rg.ignoreSources
+  const stacks = new Map<string, IgnoreStack>()
+  return async (path) => {
+    const directory = parent(path.virtual)
+    const name = path.virtual.split('/').at(-1) ?? ''
+    if (reader === null || !(sources.vcs || sources.dot))
+      return walk.admits(path.virtual, name, true)
+    let stack = stacks.get(directory)
+    if (stack === undefined) {
+      stack = stacks.get(parent(directory)) ?? (await rootStack(directory, sources, reader))
+      const own = await listedRules(directory, sources, reader)
+      if (own !== null) stack = stack.within(own)
+      stacks.set(directory, stack)
+    }
+    return walk.admits(path.virtual, name, true, stack.verdict(path.virtual, true))
+  }
 }
 
 const RECORD_SWITCHES: ReadonlySet<string> = new Set(['ignore_case', 'line_number'])
@@ -276,7 +334,6 @@ export async function runSearch(
     } else if (Array.isArray(view.raw('file'))) return [null, new IOResult({ exitCode: 1 })]
   }
   const admit = (path: PathSpec, stat: FileStat): boolean => {
-    // rg's own walker filters what lies below its operands.
     if (grep === null) throw new Error(`No traversal filter for ${name}`)
     return admitGrep(grep, path, stat, excluded)
   }
@@ -502,7 +559,7 @@ export async function runSearch(
           original ?? path,
           dispatch,
           files,
-          admit,
+          rg !== null && walk !== null ? admitRg(path.virtual, files, rg, walk) : admit,
           false,
           grep?.dereference === true,
           [],
@@ -512,6 +569,7 @@ export async function runSearch(
           original === undefined ? undefined : path.virtual,
           known,
           rg === null ? undefined : (operand) => splitScopes(operand, budget),
+          context.searchesWhole,
         )) {
           const target = scope.resolveHint ?? scope.path
           // Siblings on the same mount share the operand's limit.

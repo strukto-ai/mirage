@@ -58,6 +58,8 @@ function checksum(command: string): CommandFn {
       dirAwareStat(files, ctx),
       dirAwareStream(files, ctx),
       files.answers('checksum') ? files.checksum : undefined,
+      files.read,
+      files.readsWindow,
     )
   }
 }

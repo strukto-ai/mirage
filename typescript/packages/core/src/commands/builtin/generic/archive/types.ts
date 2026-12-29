@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PathSpec } from '../../../../types.ts'
+import type { FileStat, PathSpec } from '../../../../types.ts'
 
 // What a member is, which is the whole of what an archive records beyond
 // its name: a regular file carries bytes, a directory carries none and
@@ -23,7 +23,8 @@ export type MemberKind = 'file' | 'dir' | 'link'
 // `namePath` and `read` are two different paths whenever a link is being
 // followed: the member keeps the link's own name while its bytes come
 // from the target. `stamped` is where a directory's time and mode come
-// from.
+// from. `found` is an operand's own stat, which its time and mode are taken
+// from; absent for an entry a listing named.
 export interface Entry {
   namePath: string
   kind: MemberKind
@@ -31,6 +32,7 @@ export interface Entry {
   read?: PathSpec | null
   size?: number | null
   stamped?: PathSpec | null
+  found?: FileStat
 }
 
 // One thing the scan could not archive, in the order it was met.

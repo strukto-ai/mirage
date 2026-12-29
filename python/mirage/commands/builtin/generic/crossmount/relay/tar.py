@@ -14,6 +14,7 @@
 
 import functools
 from collections.abc import Callable, Iterable
+from contextlib import aclosing
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
@@ -97,28 +98,30 @@ async def run_tar(
         )
     )
     operands = scopes if parsed.sources and parsed.archive else []
-    return await tar(
-        flat_scopes(operands),
-        list(text_args),
-        parsed,
-        stream=file_stream_op(dispatch),
-        stat=stat_op(dispatch),
-        walk=relay_walk_of(
-            dispatch,
-            functools.partial(owed_names, vfs),
-            "tar",
-            tree,
-            mount_view(vfs),
-        ),
-        is_dir=relay_is_dir_of(dispatch),
-        dispatch=dispatch,
-        cwd=PathSpec.from_str_path(cwd),
-        stdin=stdin,
-        links=links,
-        mounts=mount_view(vfs),
-        relay=True,
-        set_attrs=set_attrs if vfs is not None else None,
-        zone=zone_from_env(env),
-        umask=session_umask(),
-        reads=reads,
+    walk = relay_walk_of(
+        dispatch,
+        functools.partial(owed_names, vfs),
+        "tar",
+        tree,
+        mount_view(vfs),
     )
+    async with aclosing(walk.reads):
+        return await tar(
+            flat_scopes(operands),
+            list(text_args),
+            parsed,
+            stream=file_stream_op(dispatch),
+            stat=stat_op(dispatch),
+            walk=walk,
+            is_dir=relay_is_dir_of(dispatch),
+            dispatch=dispatch,
+            cwd=PathSpec.from_str_path(cwd),
+            stdin=stdin,
+            links=links,
+            mounts=mount_view(vfs),
+            relay=True,
+            set_attrs=set_attrs if vfs is not None else None,
+            zone=zone_from_env(env),
+            umask=session_umask(),
+            reads=reads,
+        )

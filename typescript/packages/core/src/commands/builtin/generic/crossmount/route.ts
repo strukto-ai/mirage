@@ -111,6 +111,8 @@ export async function handleCrossMount(
   shell?: ShellFn,
   requiresFileScopes?: (virtual: string) => boolean,
   operandOrigin?: OperandOrigin,
+  // Whether a directory's owner searches it with a command of its own.
+  searchesWhole?: (virtual: string) => boolean,
 ): Promise<CrossResult> {
   try {
     const searchName = aggregate === null && isSearchCommand(cmdName) ? cmdName : null
@@ -137,6 +139,7 @@ export async function handleCrossMount(
           utf8: utf8Locale(sessionView?.snapshot()),
           signal,
           requiresFileScopes,
+          searchesWhole,
           operandOrigin,
         },
       )

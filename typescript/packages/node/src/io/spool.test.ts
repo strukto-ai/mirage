@@ -12,7 +12,7 @@ import { expect, it, vi } from 'vitest'
 import { ByteSpool } from '@struktoai/mirage-core/io/spool'
 import { IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { shufGeneric } from '@struktoai/mirage-core/commands/builtin/generic/shuf'
-import { PathSpec } from '@struktoai/mirage-core/types'
+import { FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import type { Context } from '@struktoai/mirage-core/commands/config'
 import { SeededIdSource } from '@struktoai/mirage-core/utils/ids'
 import './spool.ts'
@@ -174,7 +174,7 @@ it('streams a checksum list larger than the default memory budget', async () => 
       parsed,
       [PathSpec.fromStrPath('/sums')],
       { flags: { check: true }, stdin: null, cwd: PathSpec.fromStrPath('/') },
-      unexpected,
+      (path) => Promise.resolve(new FileStat({ name: path.virtual, type: FileType.FILE, size: 1 })),
       read,
     )
     expect(new TextDecoder().decode(await materialize(out))).toBe('/f: OK\n')

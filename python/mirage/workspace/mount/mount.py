@@ -1184,6 +1184,32 @@ class MountEntry:
         """Get the spec for a command name."""
         return self._cmd_specs.get(cmd_name)
 
+    def own_grammar(self, cmd_name: str) -> CommandSpec | None:
+        """The grammar this mount reads a builtin's name by in place of the
+        builtin's, None where it has none and for a name no builtin has.
+
+        None as well where its commands by that name differ, as one it
+        registers for a file type alone can: no one of them then reads a line
+        for the others.
+
+        Args:
+            cmd_name (str): the builtin's name.
+        """
+        spec = self.spec_for(cmd_name)
+        if (
+            spec is None
+            or cmd_name not in SPECS
+            or is_builtin_grammar(cmd_name, spec)
+        ):
+            return None
+        commands = [
+            cmd for (name, _), cmd in self._cmds.items() if name == cmd_name
+        ]
+        plain = self.resolve_command(cmd_name)
+        if plain is not None:
+            commands.append(plain)
+        return spec if all(cmd.spec == spec for cmd in commands) else None
+
     def all_commands(self) -> list[Command]:
         """All registered commands (per-mount + general), deduped by name."""
         seen: set[str] = set()

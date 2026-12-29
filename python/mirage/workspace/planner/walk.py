@@ -608,6 +608,9 @@ class SiblingReads:
             (``subtree``), so it is those that are read ahead.
         by_name (bool): the walk opens a folder's directories in name
             order; False in the order the folder's listing names them.
+        levels (SiblingReads | None): where ``whole``, what reads ahead
+            below an operand whose subtree declines, a level at a time;
+            None reads none ahead there.
     """
 
     width: Callable[[str], int] | None
@@ -616,6 +619,7 @@ class SiblingReads:
     enters: Callable[[str, FileStat], bool] | None = None
     whole: bool = False
     by_name: bool = True
+    levels: "SiblingReads | None" = None
     pending: dict[tuple[int, str], LevelOutcome] = field(default_factory=dict)
     # By operand, then by path component, which sort as the walk opens them:
     # a directory after the one holding it, before that one's next sibling.
@@ -699,6 +703,8 @@ class SiblingReads:
                         and (opens is None or opens(each.virtual, row))
                     ):
                         self._add(each)
+                        if self.levels is not None:
+                            self.levels._add(each)
             if id(path) not in held:
                 return await stat(path)
             row = held.pop(id(path))
@@ -724,6 +730,10 @@ class SiblingReads:
             limit (int | None): the listing's limit.
             remaining_depth (int): useful descendant levels for this walk.
         """
+        if self.whole and self.levels is not None:
+            return await self.levels.level(
+                read_tree, path, limit, remaining_depth
+            )
         if self.width is None or self.whole:
             return await _level(read_tree, path, limit, remaining_depth)
         key = self._enter(path)
@@ -923,7 +933,7 @@ class SiblingReads:
             held = (
                 min(width, self._room) if self.whole else width * LISTINGS_HELD
             )
-            if self._limit is not None:
+            if self._limit is not None and self._limit >= 0:
                 held = min(held, self._limit - 2)
             if passed and waiting + len(passed) >= held:
                 self._drop(passed)
@@ -963,6 +973,8 @@ class SiblingReads:
             task.add_done_callback(_log_failure)
 
     async def aclose(self) -> None:
+        if self.levels is not None:
+            await self.levels.aclose()
         self._met.clear()
         while self.pending or self._running:
             tasks = {*self.pending.values(), *self._running}
@@ -1249,6 +1261,38 @@ def tree_walk(
         return await stat(path, *args, **kwargs)
 
     return tree_readdir, tree_stat
+
+
+def subtree_walk(
+    read_tree: ReadTree,
+    readdir: WalkCall,
+    stat: WalkCall,
+    mounts: MountView | None,
+) -> tuple[WalkCall, WalkCall]:
+    """A ``readdir`` and a ``stat`` for one walk of one tree, answered from a
+    single ``read_tree`` where the mount has one and no other mount sits below
+    the tree, and otherwise the walk's own. Each walk takes a pair of its own,
+    so several run at once.
+
+    Args:
+        read_tree (ReadTree): the walk's subtree read.
+        readdir (WalkCall): the walk's own readdir.
+        stat (WalkCall): the walk's own stat.
+        mounts (MountView | None): the mount boundaries.
+    """
+
+    async def whole(
+        path: PathSpec,
+        limit: int | None = None,
+        level: bool = False,
+        *,
+        remaining_depth: int = 1,
+    ) -> dict[str, FileStat] | None:
+        if level or (mounts is not None and mounts.descendants(path.virtual)):
+            return None
+        return await read_tree(path, limit=limit)
+
+    return tree_walk(whole, readdir, stat)
 
 
 def paged_subtrees(

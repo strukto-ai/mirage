@@ -57,6 +57,7 @@ import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { stderrStr, stdoutStr } from '../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { subtreeWalk } from '../../../workspace/planner/walk.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
@@ -1541,6 +1542,61 @@ it('lists no more folders together than the mount of each reads', async () => {
     ['/t/n/z'],
   ])
 })
+
+it.each([false, true])(
+  'stops before a child stat when a listing finishes after cancellation (subtree: %s)',
+  async (subtree) => {
+    const { stat, strategy } = makePrimitive(new Map(), new Set(['/a', '/b', '/dst']), {})
+    const failure = new Error('first walk failed')
+    let started!: () => void
+    const listing = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let finish!: (names: string[]) => void
+    const pending = new Promise<string[]>((resolve) => {
+      finish = resolve
+    })
+    const readdir: ReaddirFn = async (path) => {
+      if (path.virtual === '/a') {
+        await listing
+        throw failure
+      }
+      started()
+      return pending
+    }
+    const children: string[] = []
+    const look: StatFn = (path) => {
+      if (path.virtual.startsWith('/b/')) children.push(path.virtual)
+      return stat(path)
+    }
+    const copy = cpGeneric(
+      [spec('/a'), spec('/b'), spec('/dst')],
+      look,
+      { ...strategy, readdir },
+      cpFlags({ recursive: true }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => 2,
+      undefined,
+      subtree
+        ? () => subtreeWalk(() => Promise.resolve(null), readdir, look, undefined)
+        : undefined,
+    )
+    await expect(copy).rejects.toBe(failure)
+    finish(['/b/late'])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(children).toEqual([])
+  },
+)
 
 it('reports a failed folder without waiting for later ones', async () => {
   const walked = walk(

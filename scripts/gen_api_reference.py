@@ -25,6 +25,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "docs" / "openapi.yaml"
 PAGE = ROOT / "docs" / "api" / "reference.mdx"
+DESCRIPTIONS = PAGE.with_name("descriptions.json")
 OVERLAY = ROOT / "docs" / "api-display.overlay.json"
 TAG_ORDER = (
     "Workspaces",
@@ -343,36 +344,53 @@ def response_content(doc: dict[str, Any], op: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def render_overlay(doc: dict[str, Any]) -> str:
+def render_overlay(
+    doc: dict[str, Any], descriptions: dict[str, str] | None = None
+) -> str:
     """Presentation changes that leave the source API contract complete.
 
     A request sample that must differ from the generated one comes from
     `SAMPLES`. An operation that also streams NDJSON documents the stream
     in its description, so its response pane shows the JSON example only.
-    A description moves below the method and path: it leads the page
-    content, and the description field itself is removed.
+    The full operation description moves below the method and path.
+    Mintlify gets a short page description separately in its frontmatter.
 
     Args:
         doc (dict[str, Any]): the OpenAPI document.
+        descriptions (dict[str, str] | None): page summaries by method and
+            path. Defaults to the published endpoint catalog.
     """
+    if descriptions is None:
+        descriptions = json.loads(DESCRIPTIONS.read_text())
+    visible = operations(doc)
+    keys = {f"{method.upper()} {path}" for path, method, _ in visible}
+    if changed := keys.symmetric_difference(descriptions):
+        raise ValueError(f"Update {DESCRIPTIONS.name} for {sorted(changed)}")
+    if len(set(descriptions.values())) != len(keys) or any(
+        not value.strip() for value in descriptions.values()
+    ):
+        raise ValueError("Each endpoint needs a unique page description")
     actions: list[dict[str, Any]] = []
-    for path, method, op in operations(doc):
-        update: dict[str, Any] = {}
+    for path, method, op in visible:
+        metadata = {
+            **op.get("x-mint", {}).get("metadata", {}),
+            "description": descriptions[f"{method.upper()} {path}"],
+        }
+        update: dict[str, Any] = {"x-mint": {"metadata": metadata}}
         description = op.get("description", "").strip()
         content = "\n\n".join(
             part for part in (description, response_content(doc, op)) if part
         )
         if content:
-            update["x-mint"] = {"content": content}
+            update["x-mint"]["content"] = content
         if (path, method) in SAMPLES:
             update["x-codeSamples"] = SAMPLES[(path, method)]
-        if update:
-            actions.append(
-                {
-                    "target": f"$.paths[{json.dumps(path)}].{method}",
-                    "update": update,
-                }
-            )
+        actions.append(
+            {
+                "target": f"$.paths[{json.dumps(path)}].{method}",
+                "update": update,
+            }
+        )
         if description:
             actions.append(
                 {
@@ -485,10 +503,16 @@ def selftest() -> None:
         "content": {"application/json": {"example": {"id": "demo"}}}
     }
     op["responses"]["409"] = {"$ref": "#/components/responses/409"}
+    op["x-mint"] = {"metadata": {"sidebarTitle": "read"}}
+    summaries = {"GET /visible": "Read workspace files over HTTP."}
     original = json.dumps(doc)
-    overlay = json.loads(render_overlay(doc))
+    overlay = json.loads(render_overlay(doc, summaries))
     assert json.dumps(doc) == original
     assert len(overlay["actions"]) == 3
+    assert overlay["actions"][0]["update"]["x-mint"]["metadata"] == {
+        "sidebarTitle": "read",
+        "description": summaries["GET /visible"],
+    }
     content = overlay["actions"][0]["update"]["x-mint"]["content"]
     assert content.startswith(op["description"] + "\n\n")
     assert "201 Created" in content and "Conflicting configuration" in content
@@ -507,7 +531,7 @@ def selftest() -> None:
         "Run a line.\n\n| Mode | Use |\n| --- | --- |\n\n## Examples\n"
     )
     assert "examples" in render(doc)
-    overlay = json.loads(render_overlay(doc))
+    overlay = json.loads(render_overlay(doc, summaries))
     update = overlay["actions"][0]["update"]
     assert "description" not in update
     content = update["x-mint"]["content"]
@@ -527,7 +551,8 @@ def selftest() -> None:
                         }
                     }
                 }
-            }
+            },
+            {"GET /bare": "Check for a missing resource."},
         )
     )
     assert [action["target"] for action in bare["actions"]] == [
@@ -549,13 +574,19 @@ def selftest() -> None:
                         }
                     }
                 }
-            }
+            },
+            {"GET /lone": "Read the guide."},
         )
     )
     assert lone["actions"] == [
         {
             "target": '$.paths["/lone"].get',
-            "update": {"x-mint": {"content": "Lead.\n\nMore."}},
+            "update": {
+                "x-mint": {
+                    "metadata": {"description": "Read the guide."},
+                    "content": "Lead.\n\nMore.",
+                }
+            },
         },
         {"target": '$.paths["/lone"].get.description', "remove": True},
     ]

@@ -2153,7 +2153,7 @@
             "stdout": "",
             "stderr": "",
             "backend_reads": {"/db/d/a.txt": 1, "/db/d/sub/b.txt": 0, "/db/d/sub/c.log": 0},
-            "backend_counts": {"read_tree": 0, "readdir": 2, "copy": 0, "read_many": 1, "batch_files": 2, "read": 1}
+            "backend_counts": {"read_tree": 1, "readdir": 0, "copy": 0, "read_many": 1, "batch_files": 2, "read": 1}
           }
         },
         {
@@ -2265,8 +2265,8 @@
             "exit": 0,
             "stdout": " 3 /db/a\n 2 /db/b\n 5 total\n",
             "stderr": "",
-            "backend_reads": {"/db/a": 1, "/db/b": 1, "/db/names": 1},
-            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 3}
+            "backend_reads": {"/db/a": 0, "/db/b": 0, "/db/names": 1},
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 1}
           }
         },
         {

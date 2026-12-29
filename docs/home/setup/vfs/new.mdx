@@ -1,7 +1,7 @@
 ---
 title: Build a custom VFS
 icon: plus
-description: Expose a service as files with three methods on VFS.
+description: Build a custom virtual filesystem in Python or TypeScript with readdir, stat and read to expose each note in a service as a file.
 ---
 
 ## Write one
@@ -161,18 +161,26 @@ on `/notes` by registering a handler with its own command specification.
 | Custom command on `/notes` | `ls -R /notes` | `grep -r hello /notes` |
 | --- | --- | --- |
 | None | Lists both directories | Searches both files |
-| `grep` | Lists both directories | Custom `grep` handler |
-| `ls` | Custom `ls` handler | Searches both files |
-| Both | Custom `ls` handler | Custom `grep` handler |
+| `grep` | Lists both directories | Custom `grep` on `/notes`, builtin on `archive` |
+| `ls` | Custom `ls` on `/notes`, builtin on `archive` | Searches both files |
+| Both | Custom `ls` on `/notes`, builtin on `archive` | Custom `grep` on `/notes`, builtin on `archive` |
 
-The shell does not automatically enter nested mounts on behalf of these
-handlers. A handler that queries its own database directly can still return
-files hidden by a nested mount. Naming the child directly still works. For example,
-`grep -r hello /notes/archive` uses the command available on the archive mount.
+A line can also name files on several mounts. Each mount runs its own
+command on its part, and the shell joins the output.
 
-A custom `grep` can give `-r` a different meaning. Assuming it requests
-recursion could take the search outside its intended scope. A rule that
-blocks directory walks alone may still allow a custom `grep -r` to run.
+```bash
+grep -i hello /notes/hello.txt /notes/archive/old.txt
+```
+
+This works for `cat`, `grep`, `ls`, `rg` and `stat`. The shell reads the line
+with the builtin's options and hands a custom command the ones it declares.
+Declare `-i` or `-r` only if it means what it means to the builtin.
+
+A handler that queries its own database directly can still return files
+hidden by a nested mount. A rule that blocks directory walks alone may
+still allow a custom `grep -r` to run.
+
+### When the shell refuses a line
 
 The shell needs to know which arguments are paths before it can check
 file permissions. Suppose the archive uses builtin `grep`, but your
@@ -187,12 +195,21 @@ grep -e hello -x /notes/archive/old.txt /notes/hello.txt
   Only `/notes/hello.txt` would be a search target.
 
 The shell rejects this command because the two specifications disagree.
+Nothing runs. It also rejects a line over several mounts when:
 
-Running one command per mount can also change the output. If each file
-has one line, `cat -n /notes/hello.txt /notes/archive/old.txt` numbers
-them `1` and `2`. Two separate `cat -n` calls each start at `1`. Likewise,
-if a handler returns a single JSON document, appending another mount's
-output could break it.
+- A custom command does not declare an option the line uses. The error is the
+  one that command gives on its own.
+- `ls` is asked for an order across mounts, such as `ls -t /notes /tasks`.
+- `rg` is asked to sort the files or limit the depth, as with `--sort path`.
+
+### What a custom command prints
+
+The shell joins the outputs as they are. If a handler returns a single
+JSON document, the next mount's output follows it.
+
+`cat -n` numbers the joined lines once. A custom `cat` is asked for the
+contents without `-n`, and the shell numbers them. If each file has one line,
+`cat -n /notes/hello.txt /notes/archive/old.txt` numbers them `1` and `2`.
 
 ### When to register a custom command
 

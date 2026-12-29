@@ -1,7 +1,7 @@
 ---
 title: Cloudflare Quickstart
 icon: cloud
-description: "Run Mirage workspaces and the Mirage server API on Cloudflare Workers."
+description: "On Cloudflare Workers, serve the Mirage API with in-memory state or create a workspace directly to persist files and sessions in SQL."
 keywords: ["Mirage Cloudflare", "@struktoai/mirage-cloudflare", "Cloudflare Workers", "Durable Objects", "serverless terminal"]
 ---
 
@@ -133,10 +133,11 @@ so `codex exec-server forward` runs its tools in a workspace on the Worker.
 
 ## Keep files and sessions
 
-A Worker's memory goes with its isolate. To keep files and sessions, store
-them in SQL: [`SqlVFS`](/typescript/vfs/sql) over a Durable Object's storage
-or a D1 database, and `SqlWorkspaceStateStore` over the same driver for each
-session's directory, variables, functions, jobs and history.
+`createApp` keeps workspace state in memory for the lifetime of the Worker
+isolate. To keep files and sessions across restarts, construct a `Workspace`
+directly. Use [`SqlVFS`](/typescript/vfs/sql) with Durable Object storage or
+a D1 database for files. Use `SqlWorkspaceStateStore` with the same driver
+for each session's directory, variables, functions, jobs and history.
 
 For a stateless Worker, create and close a RAM workspace per request.
 To use `code_execute` and `code_wait` across requests, keep one workspace

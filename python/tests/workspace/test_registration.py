@@ -48,11 +48,9 @@ def ws_two_mounts():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "name, flag", [("cat", "-n"), ("stat", "-t"), ("ls", "-l")]
-)
+@pytest.mark.parametrize("name", ["cat", "stat", "ls"])
 async def test_cross_mount_file_command_checks_both_grammars(
-    ws_two_mounts, name, flag
+    ws_two_mounts, name
 ):
     ws = ws_two_mounts
     calls = []
@@ -61,9 +59,10 @@ async def test_cross_mount_file_command_checks_both_grammars(
         calls.append(paths)
         return b"private\n", IOResult()
 
+    # It reads its first operand as text.
     spec = CommandSpec(
         arguments=(
-            Argument(flag, action="store_true"),
+            Argument("label"),
             Argument("paths", type="path", nargs="*"),
         )
     )
@@ -72,14 +71,14 @@ async def test_cross_mount_file_command_checks_both_grammars(
     )
     assert (await ws.shell("touch /a/file /b/file")).exit_code == 0
     for paths in ("/a/file /b/file", "/b/file /a/file"):
-        result = await ws.shell(f"{name} {flag} {paths}")
+        result = await ws.shell(f"{name} {paths}")
         assert (result.exit_code, result.stdout, result.stderr) == (
             2,
             b"",
             f"{name}: incompatible command grammar for /b/file\n".encode(),
         )
     assert calls == []
-    assert (await ws.shell(f"{name} {flag} /b/file")).stdout == b"private\n"
+    assert (await ws.shell(f"cd /b; {name} x file")).stdout == b"private\n"
 
 
 @pytest.mark.asyncio

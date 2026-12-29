@@ -1352,3 +1352,23 @@ async def test_depth_limited_find_lists_siblings_in_bounded_groups():
     assert vfs.statted == ["/m"]
     assert vfs.trees == []
     assert vfs.peak == 2
+
+
+@pytest.mark.asyncio
+async def test_read_ahead_keeps_only_the_window_it_is_in():
+    async def inner(name, path, **options):
+        assert name == "stat"
+        return FileStat(name=path.virtual, type=FileType.FILE, size=1), (
+            IOResult()
+        )
+
+    ahead = ReadAhead(inner, [_path("/r/list")])
+    for start in range(0, 12, 4):
+        window = [_path(f"/r/f{i}") for i in range(start, start + 4)]
+        ahead.reads_window(window)
+        for path in window:
+            await ahead.dispatch("stat", path)
+        ahead.answered(path.virtual for path in window[:2])
+        assert ahead.next.names == [path.virtual for path in window[2:]]
+        assert ahead.stats.keys() <= {path.virtual for path in window}
+        assert list(ahead.specs) == ahead.operands.names == ["/r/list"]

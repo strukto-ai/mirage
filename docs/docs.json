@@ -9,6 +9,7 @@
     "dark": "#000000"
   },
   "logo": {
+    "href": "/home/introduction",
     "light": "/logo/light.svg",
     "dark": "/logo/dark.svg"
   },
@@ -49,7 +50,7 @@
         "https://www.linkedin.com/company/strukto-ai/",
         "https://x.com/struktoai",
         "https://github.com/strukto-ai",
-        "https://discord.gg/u8BPQ65KsS"
+        "https://discord.com/invite/u8BPQ65KsS"
       ]
     },
     "metatags": {
@@ -3177,7 +3178,7 @@
       {
         "label": "",
         "icon": "discord",
-        "href": "https://discord.gg/u8BPQ65KsS"
+        "href": "https://discord.com/invite/u8BPQ65KsS"
       },
       {
         "label": "",

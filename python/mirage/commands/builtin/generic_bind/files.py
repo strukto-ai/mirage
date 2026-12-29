@@ -21,6 +21,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Iterable,
     Iterator,
     Mapping,
@@ -154,12 +155,16 @@ class CommandFiles:
         read_many (Callable): offer resolved files together before their
             individual opens, optionally for a line window alone, or for
             each file's stat alone (``first_lines=0``). Set ``once`` when
-            the command reads each operand at most once.
+            the command reads each operand at most once. A file a list
+            names (``--files0-from``) joins the operands here.
         read_operands (Callable): say the command reads each of these
             files whole, in order, so they are fetched together once it
             looks at one: a line refused before that reads nothing. Set
             ``stops`` for one that writes as it reads, whose pipe's reader
             can close before the later files open.
+        reads_window (Callable): say the command reads each of these files
+            whole next, in order, and none a window before them named, so a
+            list of any length is read ahead a window at a time.
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
@@ -237,6 +242,7 @@ class CommandFiles:
     ]
     read_many: Callable[..., Awaitable[None]]
     read_operands: Callable[..., None]
+    reads_window: Callable[[Sequence[PathSpec]], None]
     reads_every: Callable[..., None]
     reads_files: Callable[[Iterable[PathSpec]], None]
     reads_next: Callable[[PathSpec, FileStat | None], None]
@@ -359,6 +365,16 @@ class _Run:
         self.sent = max(0, self.sent - count)
         self.order = None
         return dropped
+
+    def leave(self, gone: Collection[str]) -> None:
+        """Let go of these files, wherever they stand.
+
+        Args:
+            gone (Collection[str]): their virtual paths.
+        """
+        self.sent -= sum(name in gone for name in self.names[: self.sent])
+        self.names = [name for name in self.names if name not in gone]
+        self.order = {name: i for i, name in enumerate(self.names)}
 
 
 @dataclass(slots=True)
@@ -551,6 +567,19 @@ class ReadAhead:
         if stat is not None:
             self.stats[path.virtual] = stat
 
+    def reads_window(self, files: Iterable[PathSpec]) -> None:
+        """Say the walk reads these files whole next, and is done with the
+        ones it named before.
+
+        Args:
+            files (Iterable[PathSpec]): the files, in order.
+        """
+        for name in self.next.names:
+            self.stats.pop(name, None)
+        self.next = _Run([])
+        for path in files:
+            self.reads_next(path, None)
+
     def reads_on(self, lines: bool) -> bool:
         """Whether files are still read ahead for the walk: not once the
         reader of its pipe has left, nor, for a command that prints lines,
@@ -625,20 +654,23 @@ class ReadAhead:
         return None
 
     def answered(self, names: Iterable[str]) -> None:
-        """Drop operands from their run (the batch already answered them),
-        so read-ahead skips them.
+        """Drop the files a batch already answered from the operands and from
+        those named next, so read-ahead skips them.
 
         Args:
             names (Iterable[str]): the files' virtual paths.
         """
-        run = self.operands
-        gone = {name for name in names if self.specs.pop(name, None)}
+        named = set(names)
+        read = {name for name in named if self.next.at(name) is not None}
+        if read:
+            self.next.leave(read)
+            for name in read:
+                self.stats.pop(name, None)
+        gone = {name for name in named if self.specs.pop(name, None)}
         if gone:
+            self.operands.leave(gone)
             # The first is read on its own, beside the batch after it.
-            before = sum(name in gone for name in run.names[: run.sent])
-            run.sent = max(1, run.sent - before)
-            run.names = [name for name in run.names if name not in gone]
-            run.order = {name: i for i, name in enumerate(run.names)}
+            self.operands.sent = max(1, self.operands.sent)
 
     async def dispatch(
         self, name: str, path: PathSpec, /, **options: Any
@@ -700,7 +732,10 @@ class ReadAhead:
         if not self.kept:
             return result, io
         folder = path.virtual.rstrip("/") or "/"
-        if name == "stat" and path.virtual in self.specs:
+        if name == "stat" and (
+            path.virtual in self.specs
+            or self.next.at(path.virtual) is not None
+        ):
             if isinstance(result, FileStat):
                 self.stats[path.virtual] = result
         elif name == "readdir" and isinstance(result, list):
@@ -1865,11 +1900,25 @@ def command_files(
         last_lines: int | None = None,
         once: bool = False,
     ) -> None:
+        ahead.noted([path for path in resolved if not is_stdin(path)])
+        await offer(
+            resolved,
+            first_lines=first_lines,
+            last_lines=last_lines,
+            once=once,
+        )
+
+    async def offer(
+        resolved: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        once: bool = False,
+    ) -> None:
         nonlocal offered, prefix, suffix, take_once
-        if not answers("read_many"):
-            return
         operands = [path for path in resolved if not is_stdin(path)]
-        if not operands:
+        # A list names files anywhere, so it is their mount that is asked.
+        if not operands or not answers("read_many", operands[0].virtual):
             return
         batch = await call(
             "read_many",
@@ -1892,12 +1941,21 @@ def command_files(
         if len(resolved) < 2 or (stops and feeds_pipe()):
             return
         ahead.every_operand = True
+        ahead.noted([path for path in resolved if not is_stdin(path)])
         if not crossing:
             operands_due = resolved
 
+    def reads_window(files: Sequence[PathSpec]) -> None:
+        nonlocal operands_due
+        named = [path for path in files if not is_stdin(path)]
+        ahead.reads_window(named)
+        if named and not crossing:
+            operands_due = named
+
     async def fetch_operands() -> None:
-        """Ask for the operands ``read_operands`` named, at the first look
-        at one; a look beside it waits for the same answer. Where the mount
+        """Ask for the files ``read_operands`` or ``reads_window`` named, at
+        the first look at one; a look beside it waits for the same answer.
+        Where the mount
         fails to answer, each operand is read on its own, as it would be
         without the batch."""
         nonlocal operands_due
@@ -1907,7 +1965,7 @@ def command_files(
             if operands_due is not None:
                 named, operands_due = operands_due, None
                 try:
-                    await read_many(named)
+                    await offer(named)
                 except Exception as exc:
                     logger.debug(
                         "read-ahead from %s failed: %s", named[0].virtual, exc
@@ -2032,7 +2090,7 @@ def command_files(
         ahead.searched |= kept
         return batch
 
-    def answers(name: str) -> bool:
+    def answers(name: str, at: str = anchor) -> bool:
         if (
             name in {"read_range", "search_files", "read_many"}
             and reading is not None
@@ -2044,7 +2102,7 @@ def command_files(
         return (
             mounts is not None
             and mounts.answers is not None
-            and mounts.answers(anchor, name)
+            and mounts.answers(at, name)
         )
 
     limit = (
@@ -2102,6 +2160,7 @@ def command_files(
         set_attrs=set_attrs,
         read_many=read_many,
         read_operands=read_operands,
+        reads_window=reads_window,
         reads_every=ahead.reads_every,
         reads_files=ahead.reads_files,
         reads_next=ahead.reads_next,

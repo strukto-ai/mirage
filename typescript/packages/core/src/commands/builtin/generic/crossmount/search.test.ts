@@ -1800,3 +1800,131 @@ describe('rg split over a nested mount', () => {
     }
   })
 })
+
+function registerOwnSearch(ws: Workspace, name: string, ...switches: string[]): void {
+  const spec = new CommandSpec({
+    arguments: [
+      ...switches.map((field) => new Argument(field, { action: 'store_true' })),
+      new Argument('pattern', { nargs: '?' }),
+      new Argument('paths', { type: 'path', nargs: '*' }),
+    ],
+  })
+  ws.mount('/own').registerCommands(
+    registerCommand({
+      name,
+      spec,
+      vfs: null,
+      fn: (_client, paths) => [
+        encodeText(paths.map((path) => path.virtual + ':own\n').join('')),
+        new IOResult(),
+      ],
+    }),
+  )
+}
+
+it('follows foreign links under their own names after a whole grep search', async () => {
+  const ws = new Workspace(
+    { '/own': new RAMVFS(), '/other': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    registerOwnSearch(ws, 'grep', '-R', '-r')
+    const setup = await ws.shell(
+      'echo hit > /other/f; ln -s /other /own/l; echo hit > /own/local; ln -s local /own/same',
+    )
+    expect(setup.exitCode).toBe(0)
+    const result = await ws.shell('grep -R hit /own')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      0,
+      '/own:own\n/own/l/f:hit\n',
+      '',
+    ])
+    const relative = await ws.shell('cd /own && grep -R hit .')
+    expect(relative.stdoutText).toBe('/own:own\n./l/f:hit\n')
+    const plain = await ws.shell('grep -r hit /own /other/f')
+    expect(plain.stdoutText).toBe('/own:own\n/other/f:hit\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each<[string, string[], string]>([
+  ['/own/sub', [], '/own/sub:own\n/own/outside:own\n/own/sub/alias/in/f:hit\n'],
+  [
+    '/own/chain',
+    [],
+    '/own/chain:own\n/own/next:own\n/own/outside:own\n/own/chain/link/hop/in/f:hit\n',
+  ],
+  ['/own', [], '/own:own\n/own/outside/in/f:hit\n'],
+  ['/own/sub', ['/own/outside/in'], '/own/sub:own\n'],
+  ['/own/chain', ['/own/outside/in'], '/own/chain:own\n'],
+])(
+  'reaches nested mounts once through a local alias under %s with hide %j',
+  async (operand, hide, output) => {
+    const store = new BatchedRAM()
+    const ws = new Workspace(
+      { '/own': new RAMVFS(), '/own/outside/in': store },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      registerOwnSearch(ws, 'grep', '-R')
+      const setup = await ws.shell(
+        'mkdir /own/sub /own/chain /own/next; ln -s /own/outside /own/sub/alias; ' +
+          'ln -s /own/next /own/chain/link; ln -s /own/outside /own/next/hop; ' +
+          'echo hit > /own/outside/in/f',
+      )
+      expect(setup.exitCode).toBe(0)
+      ws.createSession('s', { profile: { paths: { hide } } })
+      const result = await ws.shell('grep -R hit ' + operand, { sessionId: 's' })
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([0, output, ''])
+      expect(store.reads.length + store.batches.length > 0).toBe(hide.length === 0)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('applies ancestor ignores before entering mounts after a whole rg search', async () => {
+  const calls: string[] = []
+  const ws = new Workspace(
+    {
+      '/own': new RAMVFS(),
+      '/own/skip/in': new RAMVFS(),
+      '/own/keep/in': new RAMVFS(),
+    },
+    {
+      mode: MountMode.WRITE,
+      policies: [
+        {
+          preVfs(ctx: VfsContext) {
+            calls.push(ctx.path.virtual)
+            return null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    registerOwnSearch(ws, 'rg', '--no-ignore')
+    const setup = await ws.shell(
+      'echo skip/ > /own/.ignore; echo hit > /own/skip/in/f; echo hit > /own/keep/in/f',
+    )
+    expect(setup.exitCode).toBe(0)
+    calls.length = 0
+    const result = await ws.shell('rg hit /own')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      0,
+      '/own:own\n/own/keep/in/f:hit\n',
+      '',
+    ])
+    expect(calls.filter((path) => path.startsWith('/own/skip'))).toEqual([])
+    const allFiles = await ws.shell('rg --no-ignore hit /own')
+    expect(allFiles.stdoutText.trim().split('\n').sort()).toEqual([
+      '/own/keep/in/f:hit',
+      '/own/skip/in/f:hit',
+      '/own:own',
+    ])
+  } finally {
+    await ws.close()
+  }
+})

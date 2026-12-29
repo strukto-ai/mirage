@@ -470,6 +470,9 @@ export class SiblingReads {
   readonly operands: PathSpec[] = []
   readonly whole: boolean
   readonly byName: boolean
+  // Where `whole`, what reads ahead below an operand whose subtree declines, a
+  // level at a time; null reads none ahead there.
+  readonly levels: SiblingReads | null
   readonly pending = new Map<string, { place: Place; answer: Promise<LevelOutcome> }>()
   // By operand, then by component, as the walk opens them, a directory after
   // the one holding it and before that one's next sibling; the one it opens
@@ -503,6 +506,7 @@ export class SiblingReads {
       enters?: ((virtual: string, row: FileStat) => boolean) | null
       whole?: boolean
       byName?: boolean
+      levels?: SiblingReads
       signal?: AbortSignal | undefined
     } = {},
   ) {
@@ -510,6 +514,7 @@ export class SiblingReads {
     this.enters = options.enters ?? null
     this.whole = options.whole ?? false
     this.byName = options.byName ?? true
+    this.levels = options.levels ?? null
     this.signal = options.signal
     if (width !== undefined) this.stopped = mergeSignals(this.signal, this.stop.signal)
     for (const operand of options.operands ?? []) this.add(operand)
@@ -555,8 +560,10 @@ export class SiblingReads {
             row.value?.type === FileType.DIRECTORY &&
             answerable(each) &&
             (opens === null || opens(each.virtual, row.value))
-          )
+          ) {
             this.add(each)
+            this.levels?.add(each)
+          }
         })
       }
       const row = held.get(path)
@@ -574,6 +581,8 @@ export class SiblingReads {
     limit: number | undefined,
     remainingDepth: number | undefined,
   ): Promise<DirectoryLevel> {
+    if (this.whole && this.levels !== null)
+      return this.levels.level(readTree, path, limit, remainingDepth)
     if (this.width === undefined || this.whole) return level(readTree, path, limit, remainingDepth)
     const place = this.enter(path)
     this.limit = limit
@@ -794,7 +803,7 @@ export class SiblingReads {
       const width = Math.floor(this.width(place.virtual))
       const held = Math.min(
         this.whole ? Math.min(width, this.room) : width * LISTINGS_HELD,
-        (this.limit ?? Infinity) - 2,
+        this.limit === undefined || this.limit < 0 ? Infinity : this.limit - 2,
       )
       if (passed.length > 0 && waiting + passed.length >= held) this.drop(passed.splice(0))
       if (this.running.size >= width || waiting >= held) return
@@ -826,6 +835,7 @@ export class SiblingReads {
 
   /** End the walk's reads: abort those still running and wait for them. */
   async close(): Promise<void> {
+    await this.levels?.close()
     this.pending.clear()
     this.stop.abort()
     await Promise.all(this.running)
@@ -1105,6 +1115,24 @@ export function treeWalk<D, S>(
     return stat(path, nofollow)
   }
   return [treeReaddir, treeStat]
+}
+
+/**
+ * A `readdir` and a `stat` for one walk of one tree, answered from a single
+ * `readTree` where the mount has one and no other mount sits below the tree,
+ * and otherwise the walk's own. Each walk takes a pair of its own, so several
+ * run at once. `signal` is the line's abort. Mirrors Python's `subtree_walk`.
+ */
+export function subtreeWalk(
+  readTree: ReadTree,
+  readdir: WalkCall<string[]>,
+  stat: WalkCall<FileStat>,
+  mounts: MountView | undefined,
+  signal?: AbortSignal,
+): [WalkCall<string[]>, WalkCall<FileStat>] {
+  const whole: ReadTree = async (path, limit, level = false) =>
+    level || (mounts?.descendants(path.virtual).length ?? 0) > 0 ? null : readTree(path, limit)
+  return treeWalk(whole, readdir, stat, true, signal)
 }
 
 /**

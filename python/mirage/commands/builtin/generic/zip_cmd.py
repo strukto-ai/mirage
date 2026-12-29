@@ -8,7 +8,7 @@ from datetime import timezone, tzinfo
 from mirage.commands.builtin.generic.archive.types import Entry
 from mirage.commands.builtin.generic.archive.walk import (
     OTHER_FILESYSTEM,
-    WalkFn,
+    OperandWalk,
     link_time,
     recorded_stamp,
     scan_operand,
@@ -117,7 +117,7 @@ async def zip_generic(
     dispatch: DispatchFn | None,
     cwd: PathSpec,
     stat: StatFn,
-    walk: WalkFn,
+    walk: OperandWalk,
     flags: ZipFlags,
     links: LinkView | None = None,
     mounts: MountView | None = None,
@@ -142,7 +142,7 @@ async def zip_generic(
         dispatch (DispatchFn | None): writes the archive.
         cwd (PathSpec): the working directory.
         stat (StatFn): backend stat, raising when nothing is there.
-        walk (WalkFn): subtree listing, by find type.
+        walk (OperandWalk): lists the operands' subtrees, by find type.
         flags (ZipFlags): the parsed flags.
         links (LinkView | None): the namespace's symlink facts.
         mounts (MountView | None): where the mount boundaries are.
@@ -201,7 +201,14 @@ async def zip_generic(
         operands += named
     elif flags.comment_members or flags.comment_archive:
         stdin_lines = await _stdin_lines(stdin)
-    stat_operand = stat_operands(stat, operands, links, mounts)
+    stat_operand = stat_operands(
+        stat,
+        operands,
+        links,
+        mounts,
+        walk.reads,
+        lambda _: flags.recursive,
+    )
     for path in () if flags.delete else operands:
         raw = path.raw_path
         if path.walk_error is not None:
@@ -214,7 +221,7 @@ async def zip_generic(
         scan = await scan_operand(
             path,
             stat=stat_operand,
-            walk=walk,
+            walk=walk.subtree,
             links=links,
             mounts=mounts,
             dereference=not flags.store_links,
@@ -249,7 +256,9 @@ async def zip_generic(
             mtime, mode, size = (
                 (link_time(links, entry.name_path), None, None)
                 if entry.kind == "link"
-                else await recorded_stamp(stat, read or entry.stamped)
+                else await recorded_stamp(
+                    stat, read or entry.stamped, entry.found
+                )
             )
             local = None if mtime is None else local_seconds(mtime, zone)
             stamped.append((entry, (local, mtime, mode, size)))

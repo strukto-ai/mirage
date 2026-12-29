@@ -33,6 +33,83 @@
         "stdout": "/data/sub/nested.txt\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ln_multi_sources_preserve_dangling_link",
+      "seq": 110000352,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(cd /data2; ln -s /data/ln-dangling-first; readlink ln-dangling-first; ln -s /data/ln-second /data/ln-third ln-dangling-first 2>/dev/null; echo not_dir=$?; ln -sT /data/ln-second 2>/dev/null; echo no_name=$?; readlink ln-dangling-first)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/ln-dangling-first\nnot_dir=1\nno_name=1\n/data/ln-dangling-first\n",
+        "stderr": ""
+      },
+      "flags": [
+        "s",
+        "T"
+      ]
+    },
+    {
+      "id": "ln_refuses_mixed_sources_when_destination_is_a_file",
+      "seq": 110000353,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(cd /data2; echo kept > ln-kept-dest; ln -s /data/src src2 ln-kept-dest 2>/dev/null; echo file=$?; ln -sT /data/src src2 ln-kept-dest 2>/dev/null; echo extra=$?; ln -st ln-kept-dest /data/src src2 2>/dev/null; echo target=$?; cat ln-kept-dest)",
+      "expect": {
+        "exit": 0,
+        "stdout": "file=1\nextra=1\ntarget=1\nkept\n",
+        "stderr": ""
+      },
+      "flags": [
+        "s",
+        "T",
+        "t"
+      ]
     }
   ]
 }
