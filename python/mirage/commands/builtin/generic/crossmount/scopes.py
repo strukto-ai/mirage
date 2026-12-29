@@ -139,6 +139,26 @@ def crosses_owners(
     ) or (follow_links and links_cross_mount(virtual, vfs, budget, link_names))
 
 
+def _way_admitted(
+    admit: Callable[[PathSpec, FileStat], bool], top: str, start: PathSpec
+) -> bool:
+    """Whether a walk enters every directory between one it searches and a
+    mount root below it.
+
+    Args:
+        admit (Callable): the command's traversal filter for walked entries.
+        top (str): the directory searched.
+        start (PathSpec): the mount root.
+    """
+    name = parent(start.virtual)
+    while name != top:
+        folder = FileStat(name=name, type=FileType.DIRECTORY)
+        if not admit(PathSpec.from_str_path(name), folder):
+            return False
+        name = parent(name)
+    return True
+
+
 async def owned_scopes(
     path: PathSpec,
     dispatch: DispatchFn,
@@ -264,6 +284,8 @@ async def owned_scopes(
                     parent(start.virtual)
                 ) != mounts.root_of(target):
                     # Inside another of them, which leads to it.
+                    continue
+                if not _way_admitted(admit, held.virtual, start):
                     continue
                 async with aclosing(
                     owned_scopes(

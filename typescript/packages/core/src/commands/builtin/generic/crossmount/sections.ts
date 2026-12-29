@@ -22,9 +22,15 @@ import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
+import { getLogger } from '../../../../utils/log.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
+import type { Files } from '../../../../workspace/files.ts'
+import { linkView, mountView } from '../../utils/links.ts'
 import { isStdin } from '../../utils/stream.ts'
+import { heading, linkMode, parseFlags } from '../ls.ts'
 import type { CrossResult, RunSingle } from './types.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.crossmount.sections')
 
 // Under these ls lays its operands out together or orders them by what a stat
 // says of each, so listings made one at a time do not add up to one.
@@ -66,8 +72,8 @@ async function lists(dispatch: DispatchFn, path: PathSpec, follows: boolean): Pr
     const [info] = await dispatch('stat', path, [], { nofollow: !follows })
     return (info as FileStat).type === FileType.DIRECTORY
   } catch (err) {
-    // The run on it says why.
     if (!isFsError(err)) throw err
+    logger.debug?.(`ls: ${path.virtual} is listed as a name, not looked into: ${String(err)}`)
     return false
   }
 }
@@ -76,56 +82,68 @@ async function lists(dispatch: DispatchFn, path: PathSpec, follows: boolean): Pr
  * ls over mounts that list for themselves: each operand by the ls of the mount
  * that holds it, joined as one ls prints them, the names first and then what
  * each directory holds, both in name order, a directory's name above its
- * listing where there is more than one operand.
+ * listing where there is more than one operand. Names in a row on one mount are
+ * listed together, so their columns line up.
  *
  * Under `-R` the mounts below a directory follow it, each listed by its own ls:
  * `starts` gives an operand and the roots of the mounts below it
- * (`mountStarts`), left off where each run lists those itself. Mirrors Python's
- * `run_listings`.
+ * (`mountStarts`), left off where each run lists those itself. `env` can name
+ * the quoting style. Mirrors Python's `run_listings`.
  */
 export async function runListings(
   paths: readonly PathSpec[],
   bag: Record<string, FlagValue>,
   dispatch: DispatchFn,
   runSingle: RunSingle,
+  vfs: Files | undefined,
+  env: Readonly<Record<string, string>> | undefined,
   starts?: (path: PathSpec) => PathSpec[],
 ): Promise<CrossResult> {
   const view = new FlagView(bag, specOf('ls'))
-  const recursive = view.asBool('recursive')
-  // A long listing shows a link operand rather than what it leads to.
-  const follows =
-    view.asBool('dereference') ||
-    view.asBool('dereference_command_line') ||
-    !(view.asBool('args_l') || view.asBool('classify'))
+  const parsed = parseFlags(view, env)
+  const follows = linkMode(view) !== 'none'
+  const mounts = mountView(vfs)
+  const links = linkView(vfs) ?? null
   const names: PathSpec[] = []
   let folders: PathSpec[] = []
   for (const path of paths) {
     const listed =
-      !view.asBool('directory') &&
+      !parsed.listDir &&
       path.walkError === null &&
       !isStdin(path) &&
       (await lists(dispatch, path, follows))
     ;(listed ? folders : names).push(path)
   }
-  const turn = view.asBool('reverse') ? -1 : 1
+  const turn = parsed.reverse ? -1 : 1
   for (const group of [names, folders])
     group.sort((a, b) => turn * compareCodePoints(a.rawPath, b.rawPath))
-  if (recursive && starts !== undefined) folders = folders.flatMap(starts)
-  const headed = paths.length > 1 && !recursive
+  if (parsed.recursive && starts !== undefined) folders = folders.flatMap(starts)
+  const headed = paths.length > 1 && !parsed.recursive
+  const parts: [PathSpec[], string | null][] = []
+  let mount: string | null | undefined
+  for (const path of names) {
+    const root = mounts?.rootOf(path.virtual)
+    const last = parts.at(-1)
+    if (last === undefined || root !== mount) parts.push([[path], null])
+    else last[0].push(path)
+    mount = root
+  }
+  for (const folder of folders)
+    parts.push([
+      [folder],
+      headed ? `${heading(folder.rawPath, folder.virtual, parsed, links)}\n` : '',
+    ])
   const io = new IOResult()
   async function* body(): AsyncGenerator<Uint8Array> {
     let printed = false
-    for (const path of [...names, ...folders]) {
-      const folder = folders.includes(path)
-      const [out, run] = await runSingle('ls', [path], [], flagBag(bag))
+    // `above` is what a directory's listing goes below, null for names.
+    for (const [part, above] of parts) {
+      const [out, run] = await runSingle('ls', part, [], flagBag(bag))
       let first = true
       try {
         for await (const data of asyncChain(out === null ? [] : [out])) {
           if (data.length === 0) continue
-          if (first && folder) {
-            if (printed) yield encodeText('\n')
-            if (headed) yield encodeText(`${path.rawPath}:\n`)
-          }
+          if (first && above !== null) yield encodeText(`${printed ? '\n' : ''}${above}`)
           first = false
           printed = true
           yield data
@@ -133,9 +151,9 @@ export async function runListings(
       } finally {
         await closeQuietly(out)
       }
-      if (first && folder && headed && run.exitCode === 0) {
+      if (first && above && run.exitCode === 0) {
         // An empty directory is its name alone.
-        yield encodeText(`${printed ? '\n' : ''}${path.rawPath}:\n`)
+        yield encodeText(`${printed ? '\n' : ''}${above}`)
         printed = true
       }
       if (run.stderr !== null) io.addStderr(await materialize(run.stderr))

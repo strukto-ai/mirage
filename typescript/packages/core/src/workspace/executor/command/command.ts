@@ -533,13 +533,22 @@ function composedReading(
   if (shared === null) return null
   const reader = readerOf(files)
   const owners = new Set<MountEntry>()
+  let unseen = 0
   for (const path of shared.paths) {
-    if (path.walkError !== null || isStdin(path) || !reader.visible(path)) continue
+    if (path.walkError !== null || isStdin(path)) continue
+    if (!reader.visible(path)) {
+      // Not there for the session, so on none of these mounts.
+      unseen = 1
+      continue
+    }
     const prefix = reader.mountOf(path)
     const mount = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
     if (mount !== null) owners.add(mount)
   }
-  if (owners.size < 2 && !shouldFanOut(cmdName, shared.paths, parts, session.cwd, registry, files))
+  if (
+    owners.size + unseen < 2 &&
+    !shouldFanOut(cmdName, shared.paths, parts, session.cwd, registry, files)
+  )
     return null
   if (cmdName === 'ls' && shared.paths.length > 1 && !listsApart(shared.flagKwargs)) return null
   if (isSearchCommand(cmdName) && !searchesApart(cmdName, shared.flagKwargs)) return null
@@ -713,7 +722,7 @@ async function runCrossMount(
       cmdName === 'ls' &&
       csScopes.some((path) => readsApart(registry, files, cmdName, path.virtual))
     ) {
-      ;[csStdout, csIo] = await runListings(csScopes, csFlags, dispatch, runOperand)
+      ;[csStdout, csIo] = await runListings(csScopes, csFlags, dispatch, runOperand, files, env)
     } else {
       ;[csStdout, csIo] = await handleCrossMount(
         cmdName,
@@ -1217,7 +1226,7 @@ export async function handleCommand(
   )
   // Admission fixes the grammar, but the followed operands choose where
   // a builtin search runs.
-  const mixedSearch =
+  let mixedSearch =
     searchGrammar?.kind === 'mixed-search' ||
     (searchGrammar?.kind === 'local-search' &&
       searchReader !== null &&
@@ -1260,6 +1269,14 @@ export async function handleCommand(
     if (Array.isArray(reading)) return failed(cmdStr, reading[1], reading[0])
     composed = reading
     overridesBuiltinGrammar &&= composed === null
+    // Admission only sees visible owners. A composed search must
+    // still dispatch each operand, including a missing one.
+    mixedSearch ||=
+      composed !== null &&
+      isSearchCommand(cmdName) &&
+      composed.paths.some(
+        (path) => path.walkError === null && !isStdin(path) && !reader.visible(path),
+      )
   }
   if (!overridesBuiltinGrammar) parts = implied
 

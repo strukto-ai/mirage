@@ -793,7 +793,7 @@ async def _run_cross_mount(
             for s in cross_scopes
         ):
             stdout, io = await run_listings(
-                cross_scopes, cross_flags, dispatch, run_operand
+                cross_scopes, cross_flags, dispatch, run_operand, files, env
             )
         else:
             stdout, io = await handle_cross_mount(
@@ -1254,12 +1254,13 @@ def _composed_reading(
         return None
     reader = reader_of(files)
     owners: dict[str, MountEntry] = {}
+    unseen = False
     for path in shared.paths:
-        if (
-            path.walk_error is not None
-            or is_stdin(path)
-            or not reader.visible(path)
-        ):
+        if path.walk_error is not None or is_stdin(path):
+            continue
+        if not reader.visible(path):
+            # Not there for the session, so on none of these mounts.
+            unseen = True
             continue
         prefix = reader.mount_of(path)
         mount = (
@@ -1269,7 +1270,7 @@ def _composed_reading(
         )
         if mount is not None:
             owners[mount.prefix] = mount
-    if len(owners) < 2 and not _should_fan_out(
+    if len(owners) + unseen < 2 and not _should_fan_out(
         cmd_name, shared.paths, parts, session.cwd, registry, vfs=files
     ):
         return None
@@ -1629,6 +1630,20 @@ async def handle_command(
             return _failed(cmd_str, code, refusal_msg)
         composed = reading
         overrides_builtin_grammar &= composed is None
+        # Admission only sees visible owners. A composed search must
+        # still dispatch each operand, including a missing one.
+        if (
+            not mixed_search
+            and composed is not None
+            and is_search_command(cmd_name)
+            and any(
+                path.walk_error is None
+                and not is_stdin(path)
+                and not reader.visible(path)
+                for path in composed.paths
+            )
+        ):
+            mixed_search = True
     if not overrides_builtin_grammar:
         parts = implied
 
@@ -1712,7 +1727,7 @@ async def handle_command(
                 namespace.session_links(session), [destination]
             )[0]
     if not overrides_builtin_grammar and cmd_name in PROGRAM_FILE_COMMANDS:
-        candidate = parse_flags(
+        candidate = composed or parse_flags(
             parts[1:],
             cmd_spec
             if mixed_search

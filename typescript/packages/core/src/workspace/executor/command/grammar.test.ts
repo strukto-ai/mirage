@@ -36,12 +36,19 @@ const OTHER_GREP = new CommandSpec({
 })
 const CAT = new CommandSpec({ arguments: [...switches('-n'), FILES] })
 const STAT = new CommandSpec({ arguments: [new Argument('-c'), FILES] })
+// -c names a file here, and a text to the builtin.
+const OTHER_STAT = new CommandSpec({ arguments: [new Argument('-c', { type: 'path' }), FILES] })
 const LS = new CommandSpec({ arguments: [...switches('-a', '-l', '-R', '-t'), FILES] })
 
 type Call = [string, Record<string, FlagValue>, string[], string[]]
 
 const given = (flags: Record<string, FlagValue>): Record<string, FlagValue> =>
   Object.fromEntries(Object.entries(flags).filter(([, value]) => Boolean(value)))
+
+const listing = (path: string, flags: Record<string, FlagValue>): string => {
+  if (/\/[ab]$/.test(path)) return `${path}\n`
+  return flags.R === true ? `${path}:\na\nb\n` : 'a\nb\n'
+}
 
 describe('a mount with its own command', () => {
   let ws: Workspace
@@ -68,10 +75,6 @@ describe('a mount with its own command', () => {
 
   beforeEach(async () => {
     calls = []
-    const listing = (path: string, flags: Record<string, FlagValue>): string => {
-      if (/\/[ab]$/.test(path)) return `${path}\n`
-      return flags.R === true ? `${path}:\na\nb\n` : 'a\nb\n'
-    }
     ws = new Workspace({
       '/ram': [new RAMVFS(), MountMode.WRITE],
       '/own': [new RAMVFS(), MountMode.WRITE],
@@ -89,7 +92,10 @@ describe('a mount with its own command', () => {
       ...own('stat', STAT, (path) => `own ${path}\n`),
       ...own('ls', LS, listing),
     ])
-    ws.mount('/other/').registerCommands([...own('grep', OTHER_GREP, (path) => `${path}:other\n`)])
+    ws.mount('/other/').registerCommands([
+      ...own('grep', OTHER_GREP, (path) => `${path}:other\n`),
+      ...own('stat', OTHER_STAT, (path) => `${path}:other\n`),
+    ])
   })
 
   afterEach(() => ws.close())
@@ -125,6 +131,12 @@ describe('a mount with its own command', () => {
     ],
     ['names first', 'ls /ram /own/a', '/own/a\n\n/ram:\na\n', [['ls', {}, [], ['/own/a']]]],
     ['headed', 'ls /ram /own', '/own:\na\nb\n\n/ram:\na\n', [['ls', {}, [], ['/own']]]],
+    [
+      'names together',
+      'ls /own/b /ram/a /own/a',
+      '/own/a\n/own/b\n/ram/a\n',
+      [['ls', {}, [], ['/own/a', '/own/b']]],
+    ],
   ])('runs for its part of a line over mounts: %s', async (_name, line, printed, expected) => {
     const result = await ws.shell(line)
     expect([result.stdoutText, result.exitCode]).toEqual([printed, 0])
@@ -175,6 +187,49 @@ describe('a mount with its own command', () => {
     expect(calls).toEqual(expected)
   })
 
+  it.each<[string, string, string[]]>([
+    ['every folder', 'grep -r needle /top', ['.dot/in', 'skip/in']],
+    ['not one left out', 'grep -r --exclude-dir=skip needle /top', ['.dot/in']],
+    ['not a dot folder', 'rg needle /top', ['skip/in']],
+    ['a dot folder asked for', 'rg --hidden needle /top', ['.dot/in', 'skip/in']],
+  ])('goes on through the folders it enters: %s', async (_name, line, found) => {
+    const top = new Workspace(
+      Object.fromEntries(
+        ['/top', '/top/skip/in', '/top/.dot/in'].map((root) => [
+          root,
+          [new RAMVFS(), MountMode.WRITE] as const,
+        ]),
+      ),
+    )
+    try {
+      await top.shell('echo needle | tee /top/a /top/.dot/in/c > /top/skip/in/c')
+      const specs = {
+        grep: [...switches('-r'), new Argument('--exclude-dir')],
+        rg: switches('--hidden'),
+      }
+      top
+        .mount('/top/')
+        .registerCommands(
+          Object.entries(specs).flatMap(([name, options]) =>
+            own(
+              name,
+              new CommandSpec({ arguments: [...options, PATTERN, FILES] }),
+              (path) => `${path}:own\n`,
+            ),
+          ),
+        )
+      const result = await top.shell(line)
+      expect([result.stdoutText, result.stderrText, result.exitCode]).toEqual([
+        '/top:own\n' + found.map((root) => `/top/${root}/c:needle\n`).join(''),
+        '',
+        0,
+      ])
+      expect(calls.map(([, , , paths]) => paths)).toEqual([['/top']])
+    } finally {
+      await top.close()
+    }
+  })
+
   it('refuses an option it lacks in its own words', async () => {
     const alone = await ws.shell('grep -c needle /own/a')
     expect(alone.exitCode).not.toBe(0)
@@ -193,6 +248,7 @@ describe('a mount with its own command', () => {
     ['a value, own last', 'grep -e needle -x /ram/a /other/a'],
     ['a value, own first', 'grep -e needle -x /other/a /ram/a'],
     ['one order over all', 'ls -t /own /ram'],
+    ['a text or a path', 'stat -c secret /ram/a /other/a'],
   ])('runs nothing on a line the mounts read apart: %s', async (_name, line) => {
     const result = await ws.shell(line)
     expect([result.stdoutText, result.exitCode]).toEqual(['', 2])
@@ -262,6 +318,20 @@ describe('a mount with its own command', () => {
       "ls: cannot access '/own': No such file or directory\n",
     ])
     expect(calls).toEqual([])
+  })
+
+  it.each([
+    ['last', 'cat /own/a /ram/a', 'x\ny\n'],
+    ['first', 'cat /ram/a /own/a', 'x\ny\n'],
+    ['of a search', 'grep needle /own/a /ram/a', '/own/a:own\n'],
+  ])('takes a hidden path beside it as a missing one: %s', async (_name, line, printed) => {
+    ws.createSession('s', { profile: { paths: { hide: ['/ram'] } } })
+    const result = await ws.shell(line, { sessionId: 's' })
+    expect([result.stdoutText, result.stderrText]).toEqual([
+      printed,
+      `${line.split(' ')[0] ?? ''}: /ram/a: No such file or directory\n`,
+    ])
+    expect(calls.map(([, , , paths]) => paths)).toEqual([['/own/a']])
   })
 
   it('is not spoken for by a handler for one file type', () => {

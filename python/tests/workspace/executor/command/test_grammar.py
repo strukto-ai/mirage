@@ -6,10 +6,11 @@ import pytest
 import pytest_asyncio
 
 from mirage import MountMode, Workspace
-from mirage.commands.config import Context, command
+from mirage.commands.config import CommandFn, Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
+from mirage.core.api.base import BackendClient
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -30,6 +31,8 @@ OTHER_GREP = CommandSpec(
 )
 CAT = CommandSpec(arguments=(*_switches("-n"), FILES))
 STAT = CommandSpec(arguments=(Argument("-c"), FILES))
+# -c names a file here, and a text to the builtin.
+OTHER_STAT = CommandSpec(arguments=(Argument("-c", type="path"), FILES))
 LS = CommandSpec(arguments=(*_switches("-a", "-l", "-R", "-t"), FILES))
 
 
@@ -37,8 +40,8 @@ LS = CommandSpec(arguments=(*_switches("-a", "-l", "-R", "-t"), FILES))
 class _Own:
     """A mount's own commands, which note what each run was handed."""
 
-    calls: list[tuple[str, dict[str, object], list[str], list[str]]] = field(
-        default_factory=list
+    calls: list[tuple[str, dict[str, FlagValue], list[str], list[str]]] = (
+        field(default_factory=list)
     )
 
     def command(
@@ -47,9 +50,9 @@ class _Own:
         spec: CommandSpec,
         prints: Callable[..., str],
         filetype: str | None = None,
-    ) -> object:
+    ) -> CommandFn:
         async def handler(
-            client: object,
+            client: BackendClient,
             paths: list[PathSpec],
             texts: list[str],
             ctx: Context,
@@ -62,7 +65,7 @@ class _Own:
         return command(name, vfs="ram", spec=spec, filetype=filetype)(handler)
 
 
-def _listing(path: str, flags: dict[str, object]) -> str:
+def _listing(path: str, flags: dict[str, FlagValue]) -> str:
     if re.search(r"/[ab]$", path):
         return f"{path}\n"
     return f"{path}:\na\nb\n" if flags.get("R") else "a\nb\n"
@@ -93,7 +96,14 @@ async def own() -> AsyncIterator[tuple[Workspace, _Own]]:
         ]
     )
     ws.mount("/other/").register_commands(
-        [said.command("grep", OTHER_GREP, lambda path, _: f"{path}:other\n")]
+        [
+            said.command(
+                "grep", OTHER_GREP, lambda path, _: f"{path}:other\n"
+            ),
+            said.command(
+                "stat", OTHER_STAT, lambda path, _: f"{path}:other\n"
+            ),
+        ]
     )
     yield ws, said
     await ws.close()
@@ -141,6 +151,11 @@ async def own() -> AsyncIterator[tuple[Workspace, _Own]]:
             "/own:\na\nb\n\n/ram:\na\n",
             [("ls", {}, [], ["/own"])],
         ),
+        (
+            "ls /own/b /ram/a /own/a",
+            "/own/a\n/own/b\n/ram/a\n",
+            [("ls", {}, [], ["/own/a", "/own/b"])],
+        ),
     ],
     ids=[
         "own-first",
@@ -150,6 +165,7 @@ async def own() -> AsyncIterator[tuple[Workspace, _Own]]:
         "own-value",
         "names-first",
         "headed",
+        "names-together",
     ],
 )
 async def test_a_line_over_mounts_runs_each_mounts_own_command(
@@ -216,6 +232,53 @@ async def test_a_walk_goes_on_into_the_mounts_below(own, line, printed, calls):
     result = await ws.shell(line)
     assert (await result.stdout_str(), result.exit_code) == (printed, 0)
     assert said.calls == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,found",
+    [
+        ("grep -r needle /top", [".dot/in", "skip/in"]),
+        ("grep -r --exclude-dir=skip needle /top", [".dot/in"]),
+        ("rg needle /top", ["skip/in"]),
+        ("rg --hidden needle /top", [".dot/in", "skip/in"]),
+    ],
+    ids=["search", "left-out-folder", "dot-folder", "dot-folder-asked-for"],
+)
+async def test_a_search_goes_on_only_through_folders_it_enters(line, found):
+    said = _Own()
+    ws = Workspace(
+        {
+            root: (RAMVFS(), MountMode.WRITE)
+            for root in ("/top", "/top/skip/in", "/top/.dot/in")
+        }
+    )
+    try:
+        await ws.shell(
+            "echo needle | tee /top/a /top/.dot/in/c > /top/skip/in/c"
+        )
+        specs = {
+            "grep": (*_switches("-r"), Argument("--exclude-dir")),
+            "rg": _switches("--hidden"),
+        }
+        ws.mount("/top/").register_commands(
+            [
+                said.command(
+                    name,
+                    CommandSpec(arguments=(*options, PATTERN, FILES)),
+                    lambda path, _: f"{path}:own\n",
+                )
+                for name, options in specs.items()
+            ]
+        )
+        result = await ws.shell(line)
+        assert await result.stdout_str() == "/top:own\n" + "".join(
+            f"/top/{root}/c:needle\n" for root in found
+        )
+        assert (await result.stderr_str(), result.exit_code) == ("", 0)
+        assert [paths for _, _, _, paths in said.calls] == [["/top"]]
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -295,8 +358,9 @@ async def test_exclusion_file_globs_never_become_paths(own):
         "grep -e needle -x /ram/a /other/a",
         "grep -e needle -x /other/a /ram/a",
         "ls -t /own /ram",
+        "stat -c secret /ram/a /other/a",
     ],
-    ids=["value-last", "value-first", "ordered-together"],
+    ids=["value-last", "value-first", "ordered-together", "text-or-path"],
 )
 async def test_a_line_the_mounts_read_apart_runs_nothing(own, line):
     ws, said = own
@@ -343,6 +407,29 @@ async def test_a_hidden_mount_is_a_missing_path(own):
         "ls: cannot access '/own': No such file or directory\n"
     )
     assert said.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,printed,called",
+    [
+        ("cat /own/a /ram/a", "x\ny\n", ["/own/a"]),
+        ("cat /ram/a /own/a", "x\ny\n", ["/own/a"]),
+        ("grep needle /own/a /ram/a", "/own/a:own\n", ["/own/a"]),
+    ],
+    ids=["last", "first", "search"],
+)
+async def test_a_hidden_path_beside_an_own_command_is_a_missing_one(
+    own, line, printed, called
+):
+    ws, said = own
+    ws.create_session("s", profile={"paths": {"hide": ["/ram"]}})
+    result = await ws.shell(line, session_id="s")
+    assert await result.stdout_str() == printed
+    assert await result.stderr_str() == (
+        f"{line.split()[0]}: /ram/a: No such file or directory\n"
+    )
+    assert [paths for _, _, _, paths in said.calls] == [called]
 
 
 @pytest.mark.asyncio

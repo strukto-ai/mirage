@@ -3367,6 +3367,10 @@ class SourceTrees:
     )
     _named: set[int] = field(default_factory=set, init=False, repr=False)
     _room: int = field(default=1, init=False, repr=False)
+    _at: dict[int, int] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._at = {id(src): at for at, src in enumerate(self.ahead)}
 
     async def kind(
         self, src: PathSpec
@@ -3382,7 +3386,7 @@ class SourceTrees:
     async def admit(self, src: PathSpec, kind: FileType | None) -> None:
         """Let a source's mount refuse its tree before the copy touches the
         destination. One no copy on the line can change is walked at once,
-        beside the next of them.
+        beside the next of them, which a refusal stops.
 
         Args:
             src (PathSpec): the source.
@@ -3399,13 +3403,16 @@ class SourceTrees:
             if self.concurrent_reads is None
             else self.concurrent_reads(src.virtual)
         )
-        own = asyncio.ensure_future(self._walk_admitted(src, kind, limiter))
-        await asyncio.gather(
-            own,
-            *(self._early(each, limiter) for each in batch),
-            return_exceptions=True,
-        )
-        own.result()
+        early = [
+            asyncio.ensure_future(self._early(each, limiter)) for each in batch
+        ]
+        try:
+            await self._walk_admitted(src, kind, limiter)
+            await asyncio.gather(*early)
+        finally:
+            for each in early:
+                each.cancel()
+            await asyncio.gather(*early, return_exceptions=True)
         large = any(
             len(self._walked[id(each)][0]) >= WALK_ROWS
             for each in (src, *batch)
@@ -3433,16 +3440,12 @@ class SourceTrees:
             errors.extend(held[1])
         if id(src) in self._named:
             return tree, None
-        after = [
-            each
-            for each in self.ahead
-            if id(each) in self._walked and id(each) not in self._named
-        ]
-        self._named.update(map(id, after))
+        after = sorted(
+            self._walked.keys() - self._named, key=self._at.__getitem__
+        )
+        self._named.update(after)
         return tree, [
-            path
-            for each in after
-            for path in files_of(self._walked[id(each)][0])
+            path for each in after for path in files_of(self._walked[each][0])
         ]
 
     def _after(self, src: PathSpec) -> list[PathSpec]:
@@ -3451,9 +3454,7 @@ class SourceTrees:
         Args:
             src (PathSpec): the source.
         """
-        at = next(
-            (at for at, each in enumerate(self.ahead) if each is src), None
-        )
+        at = self._at.get(id(src))
         if at is None or self.concurrent_reads is None:
             return []
         most = min(self._room, self.concurrent_reads(src.virtual) - 1)
@@ -3839,6 +3840,7 @@ async def cp_generic(
     concurrent_reads: Callable[[str], int] | None = None,
     root_of: MountRoot | None = None,
     walker: Callable[[], tuple[ReaddirFn, StatFn]] | None = None,
+    answers: Callable[[str, str], bool] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Copy sources to a destination, fanning out into a directory.
 
@@ -3892,6 +3894,9 @@ async def cp_generic(
         walker (Callable[[], tuple[ReaddirFn, StatFn]] | None): the listing
             and the stat one walk of a source's tree takes (``subtree_walk``);
             None walks with the strategy's own.
+        answers (Callable[[str, str], bool] | None): whether a mount has
+            its own walk guard. Without that information a dispatched
+            walk waits for its turn.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -4111,14 +4116,28 @@ async def cp_generic(
         assert isinstance(strategy, PrimitiveCopy)
         return strategy.readdir, stat
 
+    # A mount's own guard can refuse a tree. Ask it in operand order
+    # before starting any later walk. On other mounts the dispatcher's
+    # walk-limit checks themselves list the trees, and can run together.
+    ahead = (
+        [
+            src
+            for src in whole
+            if dispatch is None
+            or (
+                answers is not None
+                and not answers(src.virtual, "before_full_walk")
+            )
+        ]
+        if flags.recursive and isinstance(strategy, PrimitiveCopy)
+        else []
+    )
     trees = SourceTrees(
         walker or own_walk,
         look,
         lambda src: before_full_walk(dispatch, src, "cp"),
         links,
-        whole
-        if flags.recursive and isinstance(strategy, PrimitiveCopy)
-        else [],
+        ahead,
         concurrent_reads,
         root_of,
     )

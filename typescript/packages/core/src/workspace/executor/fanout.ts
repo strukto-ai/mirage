@@ -205,8 +205,14 @@ export async function fanOutTraversal(
       cmdName === 'ls' &&
       paths.some((path) => readsApart(registry, vfs, cmdName, path.virtual))
     ) {
-      ;[stdout, io] = await runListings(paths, flagKwargs, dispatch, native, (path) =>
-        mountStarts(path, vfs),
+      ;[stdout, io] = await runListings(
+        paths,
+        flagKwargs,
+        dispatch,
+        native,
+        vfs,
+        sessionView.snapshot(),
+        (path) => mountStarts(path, vfs),
       )
     } else if (cmdName === 'du') {
       ;[stdout, io] = await runDu(

@@ -1488,6 +1488,26 @@ export async function lsGeneric(
   })
 }
 
+// How a listing prints a name, null as it is. Mirrors Python's quote_of.
+function quoteOf({ quoting, hideControl }: LsFlags): Quote | null {
+  if (quoting === 'literal' && !hideControl) return null
+  return (name) => quoteName(name, quoting, hideControl)
+}
+
+/**
+ * The line above what a directory holds, where a listing has more than one:
+ * `name` as the line spells it, `virtual` its path. Mirrors Python's heading.
+ */
+export function heading(
+  name: string,
+  virtual: string,
+  flags: LsFlags,
+  links: LinkView | null,
+): string {
+  const shown = quoteOf(flags)?.(name) ?? name
+  return `${flags.hyperlink ? hyperlinked(shown, canonical(links, virtual)) : shown}:`
+}
+
 /** Probe, order and render the targets using only the bound namespace views. */
 async function ls(
   targets: PathSpec[],
@@ -1523,9 +1543,8 @@ async function ls(
   const listDirItself = flags.listDir
   const long = layout === 'verbose'
   const targetLinks = long && (indicator === 'file-type' || indicator === 'classify') ? links : null
-  const { quoting, hideControl, notices } = flags
-  const quote: Quote | null =
-    quoting === 'literal' && !hideControl ? null : (name) => quoteName(name, quoting, hideControl)
+  const { quoting, notices } = flags
+  const quote = quoteOf(flags)
   const render: RenderOpts = {
     quote,
     align: ALIGNED_STYLES.has(quoting) && ALIGNED_LAYOUTS.has(layout),
@@ -1790,10 +1809,7 @@ async function ls(
           if (printed) lines.push('')
           const header = respellOne(dirSpec.virtual, operand.path.virtual, operand.path.rawPath)
           render.lines.headers.add(lines.length)
-          const shown = quote === null ? header : quote(header)
-          lines.push(
-            `${flags.hyperlink ? hyperlinked(shown, canonical(links, dirSpec.virtual)) : shown}:`,
-          )
+          lines.push(heading(header, dirSpec.virtual, flags, links))
         }
         if (long || flags.columns.blocks) lines.push(lsTotal(entries, flags.columns, human))
         let entryPaths: string[] = []

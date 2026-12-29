@@ -1807,6 +1807,38 @@ def _finish(
     return at_offsets(out, notes, io), io
 
 
+def quote_of(flags: LsFlags) -> Quote | None:
+    """How a listing prints a name, None as it is.
+
+    Args:
+        flags (LsFlags): the parsed flags.
+    """
+    if flags.quoting == "literal" and not flags.hide_control:
+        return None
+    return functools.partial(
+        quote_name, style=flags.quoting, hide=flags.hide_control
+    )
+
+
+def heading(
+    name: str, virtual: str, flags: LsFlags, links: LinkView | None
+) -> str:
+    """The line above what a directory holds, where a listing has more than
+    one.
+
+    Args:
+        name (str): the directory, as the line spells it.
+        virtual (str): its virtual path.
+        flags (LsFlags): the parsed flags.
+        links (LinkView | None): the namespace's links.
+    """
+    quote = quote_of(flags)
+    shown = name if quote is None else quote(name)
+    if flags.hyperlink:
+        shown = _hyperlinked(shown, _canonical(links, virtual))
+    return f"{shown}:"
+
+
 async def ls(
     paths: list[PathSpec],
     *,
@@ -1831,13 +1863,7 @@ async def ls(
         and flags.indicator in (LsIndicator.FILE_TYPE, LsIndicator.CLASSIFY)
         else None
     )
-    quote = (
-        None
-        if flags.quoting == "literal" and not flags.hide_control
-        else functools.partial(
-            quote_name, style=flags.quoting, hide=flags.hide_control
-        )
-    )
+    quote = quote_of(flags)
     lines = _Lines(
         flags.zero, flags.dired and long and not flags.hyperlink, flags.quoting
     )
@@ -2135,12 +2161,9 @@ async def ls(
                         operand.path.raw_path,
                     )
                     lines.headers.add(len(results))
-                    shown = header if quote is None else quote(header)
-                    if flags.hyperlink:
-                        shown = _hyperlinked(
-                            shown, _canonical(links, dir_spec.virtual)
-                        )
-                    results.append(f"{shown}:")
+                    results.append(
+                        heading(header, dir_spec.virtual, flags, links)
+                    )
                 if long or flags.columns.blocks:
                     results.append(
                         formatting.ls_total(

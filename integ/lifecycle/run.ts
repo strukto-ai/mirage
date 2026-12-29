@@ -30,7 +30,7 @@ import {
   Limit,
   MountMode,
   type OnExceed,
-  type PathSpec,
+  PathSpec,
   type PolicyDecision,
 } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
@@ -69,7 +69,8 @@ import { VFS_CALL_BY_NAME } from '@struktoai/mirage-server/vfs_calls'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { CLI, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
 import { command, type Context } from '@struktoai/mirage-core/commands/config'
-import { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
+import { flagOccurrences } from '@struktoai/mirage-core/commands/spec/flag_view'
+import { Argument, CommandSpec, type FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
 import { type ByteSource, IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { sleep } from '@struktoai/mirage-core/utils/abort'
@@ -535,6 +536,13 @@ function commandsOf(node: ShellNode | CommandExplanation): CommandExplanation[] 
 interface Held {
   state?: WorkspaceStateDict
   streamClis?: Map<string, TrackedStreamCLI>
+  commandCalls: Record<string, unknown>[]
+}
+
+/** Keep a path distinguishable from text with the same spelling. */
+function flagValue(value: FlagValue): unknown {
+  if (value instanceof PathSpec) return { path: value.virtual }
+  return Array.isArray(value) ? value.map(flagValue) : value
 }
 
 async function action(
@@ -662,6 +670,13 @@ async function action(
       }
       // A line for each path, with the options and texts beside it.
       const handed: CommandFn = (_client, paths, texts, ctx) => {
+        held.commandCalls.push({
+          name: step.name,
+          flags: Object.fromEntries(Object.entries(ctx.flags).map(([k, v]) => [k, flagValue(v)])),
+          order: flagOccurrences(ctx.flags).map(([name]) => name),
+          paths: paths.map((path) => path.virtual),
+          texts,
+        })
         const flags = Object.keys(ctx.flags).filter((name) => Boolean(ctx.flags[name]))
         const words = [step.name, ...flags.sort(), ...texts]
         const lines = paths.map((path) => `${[...words, path.virtual].join(' ')}\n`)
@@ -942,9 +957,10 @@ async function run(host: Host, testCase: Case): Promise<number> {
     ws.registerCli(name, cliSpecFor(block.source.cli), config)
   }
   const policies = new Map<string, Policy>()
-  const held: Held = {}
+  const held: Held = { commandCalls: [] }
   try {
     for (const [index, step] of testCase.steps.entries()) {
+      held.commandCalls = []
       let actual: Record<string, unknown>
       try {
         if (step.op === 'load') {
@@ -960,6 +976,7 @@ async function run(host: Host, testCase: Case): Promise<number> {
         if (err instanceof PolicyDenied && err.decision !== null)
           actual.reason = err.decision.reason
       }
+      actual.command_calls = held.commandCalls
       const expected = step.expect ?? { value: null }
       if (!matches(actual, expected)) {
         throw new Error(

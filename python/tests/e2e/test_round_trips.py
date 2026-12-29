@@ -16,6 +16,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 import pytest
 
@@ -259,9 +260,9 @@ class Searched(Trees):
             + "".join(f"{CONFIG_MD5}  {name}\\n" for name in CONFIGS)
             + "' | md5sum -c",
             "/",
-            (4, 12),
-            (4, 12),
-            (4, 12),
+            (3, 12),
+            (3, 12),
+            (3, 12),
         ),
         *(
             (
@@ -344,6 +345,31 @@ async def test_a_copy_reads_its_files_together(line, listed, trees):
         )
     assert made[0] and made[0] == made[1] == made[2]
     assert waited == [listed, trees]
+
+
+class Refused(Listed):
+    """The same mount, which lets no whole walk of a00 run and never lists
+    a01."""
+
+    async def before_full_walk(self, path: PathSpec, **options: Any) -> None:
+        if path.virtual == "/m/a00":
+            raise ValueError("not that one")
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        if path.virtual.startswith("/m/a01"):
+            self.calls.append("readdir /m/a01")
+            await asyncio.Event().wait()
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_copy_does_not_wait_for_the_folders_ahead():
+    vfs = Refused()
+    code, _, said = await asyncio.wait_for(
+        ran(vfs, "cp -r /m/a00 /m/a01 /"), 10
+    )
+    assert (code, said) == (1, "cp: not that one\n")
+    assert "readdir /m/a01" not in vfs.calls
 
 
 # A folder the line copies into before it comes to it is copied with what the

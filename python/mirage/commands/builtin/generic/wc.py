@@ -47,6 +47,7 @@ from mirage.shell.bytes import (
     utf8_locale,
 )
 from mirage.shell.console.pipe import mark_pipe_reader_draining
+from mirage.shell.constants import DESCRIPTOR_ROOTS
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
 from mirage.view.types import MountView
@@ -519,12 +520,21 @@ async def format_multi(
     )
     if sized is not None and len(paths) > 1 and together > 1:
         size_of_path = sized
+        # Read descriptors and repeated names in order. A second read of
+        # a stream takes only what the first left.
+        seen: set[str] = set()
 
         async def size_or_error(
             path: PathSpec,
         ) -> tuple[int | None, BaseException | None] | None:
-            if is_stdin(path) or path.raw_path == "":
+            if (
+                is_stdin(path)
+                or path.raw_path == ""
+                or path.virtual.startswith(DESCRIPTOR_ROOTS)
+                or path.virtual in seen
+            ):
                 return None
+            seen.add(path.virtual)
             try:
                 size = await size_of_path(path)
                 if size is None:

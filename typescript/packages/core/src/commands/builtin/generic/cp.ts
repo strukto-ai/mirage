@@ -2251,6 +2251,7 @@ class SourceTrees {
   private readonly kinds = new Map<PathSpec, Awaited<ReturnType<typeof sourceKind>>>()
   private readonly walked = new Map<PathSpec, [{ path: string; kind: FileType }[], string[]]>()
   private readonly named = new Set<PathSpec>()
+  private readonly at: ReadonlyMap<PathSpec, number>
   private room = 1
 
   constructor(
@@ -2261,7 +2262,9 @@ class SourceTrees {
     private readonly ahead: readonly PathSpec[],
     private readonly concurrentReads: ((path: string) => number) | undefined,
     private readonly rootOf: MountRoot | undefined,
-  ) {}
+  ) {
+    this.at = new Map(ahead.map((src, at) => [src, at]))
+  }
 
   /** What a source is (`sourceKind`), or why it is nothing. */
   async kind(src: PathSpec): ReturnType<typeof sourceKind> {
@@ -2273,18 +2276,22 @@ class SourceTrees {
   /**
    * Let a source's mount refuse its tree before the copy touches the
    * destination. One no copy on the line can change is walked at once, beside
-   * the next of them.
+   * the next of them, which a refusal stops.
    */
   async admit(src: PathSpec, kind: FileType | null): Promise<void> {
     if (this.walked.has(src)) return
     const batch = this.after(src)
     if (batch.length === 0) return this.guard(src)
     const limiter = new ConcurrencyLimiter(Math.floor(this.concurrentReads?.(src.virtual) ?? 1))
-    const [own] = await Promise.allSettled([
-      this.walkAdmitted(src, kind, limiter),
-      ...batch.map((each) => this.early(each, limiter)),
-    ])
-    if (own.status === 'rejected') throw own.reason
+    const stop = new AbortController()
+    const early = batch.map((each) => this.early(each, limiter, stop.signal))
+    try {
+      await this.walkAdmitted(src, kind, limiter)
+    } catch (err) {
+      stop.abort()
+      throw err
+    }
+    await Promise.all(early)
     const large = [src, ...batch].some(
       (each) => (this.walked.get(each)?.[0].length ?? 0) >= WALK_ROWS,
     )
@@ -2304,22 +2311,24 @@ class SourceTrees {
     const held = this.walked.get(src)
     this.walked.delete(src)
     const tree = held?.[0] ?? (await this.walk(src, kind, errors))
-    errors.push(...(held?.[1] ?? []))
+    for (const error of held?.[1] ?? []) errors.push(error)
     if (this.named.has(src)) return [tree, null]
+    const place = (each: PathSpec): number => this.at.get(each) ?? 0
+    const after = [...this.walked]
+      .filter(([each]) => !this.named.has(each))
+      .sort(([a], [b]) => place(a) - place(b))
     const files: PathSpec[] = []
-    for (const each of this.ahead) {
-      const found = this.walked.get(each)
-      if (found === undefined || this.named.has(each)) continue
+    for (const [each, [entries]] of after) {
       this.named.add(each)
-      for (const file of filesOf(each, found[0])) files.push(file)
+      for (const file of filesOf(each, entries)) files.push(file)
     }
     return [tree, files]
   }
 
   /** The sources walked ahead with this one, all on its mount. */
   private after(src: PathSpec): readonly PathSpec[] {
-    const at = this.ahead.indexOf(src)
-    if (at < 0 || this.concurrentReads === undefined) return []
+    const at = this.at.get(src)
+    if (at === undefined || this.concurrentReads === undefined) return []
     const most = Math.min(this.room, Math.floor(this.concurrentReads(src.virtual)) - 1)
     const batch = this.ahead.slice(at + 1, at + 1 + Math.max(0, most))
     const { rootOf } = this
@@ -2329,17 +2338,20 @@ class SourceTrees {
     return other < 0 ? batch : batch.slice(0, other)
   }
 
-  /** One source's tree, listed under `limiter` beside the walks it runs with. */
+  /** One source's tree, listed under `limiter` beside the walks it runs with,
+   * no further once `stop` has fired. */
   private walk(
     src: PathSpec,
     kind: FileType | null,
     errors: string[],
     limiter?: ConcurrencyLimiter,
+    stop?: AbortSignal,
   ): Promise<{ path: string; kind: FileType }[]> {
     const [readdir, stat] = this.walker()
     const listed: ReaddirFn = async (path) => {
       const release = await limiter?.acquire()
       try {
+        stop?.throwIfAborted()
         return await readdir(path)
       } finally {
         release?.()
@@ -2362,19 +2374,26 @@ class SourceTrees {
     src: PathSpec,
     kind: FileType | null,
     limiter: ConcurrencyLimiter,
+    stop?: AbortSignal,
   ): Promise<void> {
     await this.guard(src)
+    stop?.throwIfAborted()
     const errors: string[] = []
-    const tree = await this.walk(src, kind, errors, limiter)
+    const tree = await this.walk(src, kind, errors, limiter, stop)
     this.walked.set(src, [tree, errors])
   }
 
   /** Walk a source ahead of its turn, where it is a tree. */
-  private async early(src: PathSpec, limiter: ConcurrencyLimiter): Promise<void> {
+  private async early(
+    src: PathSpec,
+    limiter: ConcurrencyLimiter,
+    stop: AbortSignal,
+  ): Promise<void> {
     try {
       const found = await this.kind(src)
       this.kinds.set(src, found)
-      if (found.kind === FileType.DIRECTORY) await this.walkAdmitted(src, found.kind, limiter)
+      stop.throwIfAborted()
+      if (found.kind === FileType.DIRECTORY) await this.walkAdmitted(src, found.kind, limiter, stop)
     } catch (err) {
       logger.debug?.(`${src.virtual} is not walked ahead: ${String(err)}`)
     }
@@ -2940,6 +2959,7 @@ export async function cpGeneric(
   // The listing and the stat one walk of a source's tree takes
   // (`subtreeWalk`); undefined walks with the strategy's own.
   walker?: () => readonly [ReaddirFn, StatFn],
+  answers?: (path: string, name: string) => boolean,
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
   let sources: PathSpec[]
@@ -3146,12 +3166,21 @@ export async function cpGeneric(
     if (!isPrimitiveCopy(strategy)) throw new TypeError('cp: only a copy file by file walks')
     return [strategy.readdir, stat]
   }
+  // Ask a mount's own walk guard in operand order before starting any
+  // later walk. On other mounts the dispatcher's walk-limit checks
+  // themselves list the trees, and can run together.
+  const ahead =
+    flags.recursive && isPrimitiveCopy(strategy)
+      ? whole.filter(
+          (src) => dispatch === undefined || answers?.(src.virtual, 'before_full_walk') === false,
+        )
+      : []
   const trees = new SourceTrees(
     walker ?? ownWalk,
     look,
     (src) => beforeFullWalk(dispatch, src, 'cp'),
     copies?.links,
-    flags.recursive && isPrimitiveCopy(strategy) ? whole : [],
+    ahead,
     concurrentReads,
     rootOf,
   )

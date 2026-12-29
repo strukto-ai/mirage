@@ -7088,7 +7088,22 @@
               "exit_code": 0,
               "stdout": "grep i n hit /own/a\n/ram/a:2:HIT two\n",
               "stderr": ""
-            }
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "i": true,
+                  "n": true
+                },
+                "texts": [
+                  "hit"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
           }
         },
         {
@@ -7121,7 +7136,21 @@
               "exit_code": 0,
               "stdout": "/ram/a\nstat c /own/a\n",
               "stderr": ""
-            }
+            },
+            "command_calls": [
+              {
+                "name": "stat",
+                "flags": {
+                  "c": "%n"
+                },
+                "order": [
+                  "c"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
           }
         },
         {
@@ -7165,7 +7194,8 @@
               "exit_code": 1,
               "stdout": "",
               "stderr": "grep: invalid option -- 'c'\nTry 'grep --help' for more information.\n"
-            }
+            },
+            "command_calls": []
           }
         },
         {
@@ -7177,6 +7207,209 @@
               "stdout": "",
               "stderr": "ls: incompatible command grammar for /own\n"
             }
+          }
+        },
+        {
+          "op": "session",
+          "id": "restricted",
+          "profile": {"paths": {"hide": ["/ram"]}}
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "grep -i hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "grep i hit /own/a\n",
+              "stderr": "grep: /ram/a: No such file or directory\n"
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {"i": true},
+                "texts": ["hit"],
+                "paths": ["/own/a"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-search-goes-on-only-through-folders-it-enters",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/skip/in": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/.dot/in": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo hit | tee /own/skip/in/c /own/.dot/in/c > /ram/a; echo hit > '/ram/a b'",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "arguments": [
+            {
+              "name": "-r",
+              "action": "store_true"
+            },
+            {
+              "name": "--exclude-dir"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rg",
+          "arguments": [
+            {
+              "name": "--hidden",
+              "action": "store_true"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "arguments": [
+            {
+              "name": "-Q",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "arguments": [
+            {
+              "name": "-c",
+              "type": "path"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "grep -r --exclude-dir=skip hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep exclude_dir r hit /own\n/own/.dot/in/c:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hit /own\n/own/skip/in/c:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg --hidden hit /own /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hidden hit /own\n/own/.dot/in/c:hit\n/own/skip/in/c:hit\n/ram/a:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -Q /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "\"/own\":\nls Q /own\n\n\"/ram\":\n\"a\"\n\"a b\"\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c secret /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "stat: incompatible command grammar for /own/a\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c secret /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "stat: incompatible command grammar for /own/a\n"
+            },
+            "command_calls": []
           }
         }
       ]
@@ -7267,7 +7500,7 @@
       "steps": [
         {
           "op": "exec",
-          "command": "echo HIT > /own/rules; printf 'one\\nHIT two\\n' | tee /own/a > /ram/a",
+          "command": "echo HIT > /own/rules; printf 'a\\n*.bak\\n' > /own/drop; printf 'one\\nHIT two\\n' | tee /own/a > /ram/a",
           "expect": {
             "value": {
               "exit_code": 0,
@@ -7287,6 +7520,15 @@
             },
             {
               "name": "-f",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "--include",
+              "action": "append"
+            },
+            {
+              "name": "--exclude-from",
               "type": "path",
               "action": "append"
             },
@@ -7334,7 +7576,27 @@
               "exit_code": 0,
               "stdout": "rg e i n /own/a\n/ram/a:2:HIT two\n",
               "stderr": ""
-            }
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "i": true,
+                  "n": true,
+                  "e": [
+                    "hit"
+                  ]
+                },
+                "order": [
+                  "i",
+                  "n",
+                  "e"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
           }
         },
         {
@@ -7345,7 +7607,25 @@
               "exit_code": 0,
               "stdout": "/ram/a:HIT two\nrg f /own/a\n",
               "stderr": ""
-            }
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
           }
         },
         {
@@ -7356,7 +7636,72 @@
               "exit_code": 0,
               "stdout": "grep f /own/a\n/ram/a:HIT two\n",
               "stderr": ""
-            }
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep --include=unused --exclude-from /own/drop --include=a -e absent -f /own/rules -e missing /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\ngrep e exclude_from f include /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "include": [
+                    "unused",
+                    "a"
+                  ],
+                  "exclude_from": [
+                    {
+                      "path": "/own/drop"
+                    }
+                  ],
+                  "e": [
+                    "absent",
+                    "missing"
+                  ],
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "include",
+                  "exclude_from",
+                  "include",
+                  "e",
+                  "f",
+                  "e"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
           }
         }
       ]

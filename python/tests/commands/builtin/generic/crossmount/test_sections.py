@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from mirage.commands.builtin.generic.crossmount.sections import (
@@ -25,12 +27,18 @@ async def _dispatch(op: str, path: PathSpec, **options: bool):
 
 
 async def _run(name, paths, texts, flags, **options):
-    (path,) = paths
-    if path.virtual == "/gone":
+    if paths[0].virtual == "/gone":
         return None, IOResult(exit_code=2, stderr=b"ls: gone\n")
-    if path.virtual == "/empty":
+    if paths[0].virtual == "/empty":
         return None, IOResult()
-    return f"<{path.raw_path}>\n".encode(), IOResult()
+    return "".join(
+        f"<{path.raw_path}>\n" for path in paths
+    ).encode(), IOResult()
+
+
+def _starts(path: PathSpec) -> list[PathSpec]:
+    below = ["/b/in"] if path.virtual == "/b" else []
+    return [path, *map(PathSpec.from_str_path, below)]
 
 
 def _bag(**flags: FlagValue) -> FlagBag:
@@ -41,7 +49,9 @@ def _bag(**flags: FlagValue) -> FlagBag:
 
 async def _listed(names: list[str], starts=None, **flags: FlagValue):
     paths = [PathSpec.from_str_path(name) for name in names]
-    out, io = await run_listings(paths, _bag(**flags), _dispatch, _run, starts)
+    out, io = await run_listings(
+        paths, _bag(**flags), _dispatch, _run, None, {}, starts
+    )
     printed = (await materialize(out)).decode()
     return printed, (await materialize(io.stderr)).decode(), io.exit_code
 
@@ -56,6 +66,8 @@ async def _listed(names: list[str], starts=None, **flags: FlagValue):
         (["/a", "/empty"], {}, "/a:\n</a>\n\n/empty:\n"),
         (["/link", "/f"], {}, "</f>\n\n/link:\n</link>\n"),
         (["/link", "/f"], {"args_l": True}, "</f>\n</link>\n"),
+        (["/link", "/a"], {"g": True}, "</link>\n\n/a:\n</a>\n"),
+        (["/a", "/empty"], {"quote_name": True}, '"/a":\n</a>\n\n"/empty":\n'),
         (["/a"], {}, "</a>\n"),
         (["/b", "/a"], {"recursive": True}, "</a>\n\n</b>\n"),
     ],
@@ -66,6 +78,8 @@ async def _listed(names: list[str], starts=None, **flags: FlagValue):
         "empty",
         "a-link-to-a-folder",
         "a-link-itself",
+        "a-link-itself-without-its-owner",
+        "quoted-headings",
         "one",
         "recursive",
     ],
@@ -77,19 +91,25 @@ async def test_the_listings_are_joined_as_one_ls_prints_them(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_operand_leaves_the_others_listed():
-    assert await _listed(["/gone", "/a"]) == ("/a:\n</a>\n", "ls: gone\n", 2)
+async def test_a_failed_operand_leaves_the_others_listed(caplog):
+    with caplog.at_level(logging.DEBUG):
+        found = await _listed(["/gone", "/a"])
+    assert found == ("/a:\n</a>\n", "ls: gone\n", 2)
+    assert [
+        (record.levelno, record.getMessage()) for record in caplog.records
+    ] == [
+        (
+            logging.DEBUG,
+            "ls: /gone is listed as a name, not looked into: /gone",
+        )
+    ]
 
 
 @pytest.mark.asyncio
 async def test_a_recursive_listing_goes_on_into_the_starts_below():
-    def starts(path: PathSpec) -> list[PathSpec]:
-        below = ["/b/in"] if path.virtual == "/b" else []
-        return [path, *map(PathSpec.from_str_path, below)]
-
-    found = await _listed(["/b", "/a"], starts, recursive=True)
+    found = await _listed(["/b", "/a"], _starts, recursive=True)
     assert found == ("</a>\n\n</b>\n\n</b/in>\n", "", 0)
-    assert await _listed(["/b"], starts) == ("</b>\n", "", 0)
+    assert await _listed(["/b"], _starts) == ("</b>\n", "", 0)
 
 
 @pytest.mark.parametrize(

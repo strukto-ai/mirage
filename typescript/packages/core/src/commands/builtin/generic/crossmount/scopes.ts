@@ -14,7 +14,7 @@
 
 import type { OwnedScope } from './types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
+import { FileStat, FileType, PathSpec } from '../../../../types.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { sortedPrefix } from '../../../../utils/key_prefix.ts'
 import { CycleError, parent, respellOne } from '../../../../utils/path.ts'
@@ -100,6 +100,20 @@ export function crossesOwners(
       .some((root) => budget?.stoppedAt(root) !== true) === true ||
     (followLinks && linksCrossMount(virtual, vfs, budget, linkNames))
   )
+}
+
+/** Whether a walk enters every directory between one it searches (`top`) and a
+ * mount root below it. Mirrors Python's `_way_admitted`. */
+function wayAdmitted(
+  admit: (path: PathSpec, stat: FileStat) => boolean,
+  top: string,
+  start: PathSpec,
+): boolean {
+  for (let name = parent(start.virtual); name !== top; name = parent(name)) {
+    const folder = new FileStat({ name, type: FileType.DIRECTORY })
+    if (!admit(PathSpec.fromStrPath(name), folder)) return false
+  }
+  return true
 }
 
 /** Lazily partition an operand into maximal scopes with one owner.
@@ -198,6 +212,7 @@ export async function* ownedScopes(
       for (const start of mountStarts(held, vfs).slice(1)) {
         // One inside another of them is that one's to lead to.
         if (mounts?.rootOf(parent(start.virtual)) !== mounts?.rootOf(target)) continue
+        if (!wayAdmitted(admit, target, start)) continue
         yield* ownedScopes(
           start,
           dispatch,

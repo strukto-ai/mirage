@@ -114,7 +114,11 @@ export function respelled(
     const builtin = declared.get(name)
     const option = builtin?.names.find((each) => {
       const argument = own.get(each)
-      return argument !== undefined && takes(argument) === takes(builtin)
+      return (
+        argument !== undefined &&
+        takes(argument) === takes(builtin) &&
+        (argument.type === 'path') === (builtin.type === 'path')
+      )
     })
     const argument = option === undefined ? undefined : own.get(option)
     if (option === undefined || argument === undefined) {
@@ -170,15 +174,18 @@ export function readAlike(
   cwd: string,
 ): [Uint8Array, number] | boolean {
   const admitted = new Set(parts.slice(1).filter((part) => part instanceof PathSpec))
-  const named = namedPaths(shared)
-  if (named.size !== admitted.size || [...named].some((path) => !admitted.has(path))) return false
+  const opensAdmitted = (parsed: ParsedCommand): boolean => {
+    const named = namedPaths(parsed)
+    return named.size === admitted.size && [...named].every((path) => admitted.has(path))
+  }
+  if (!opensAdmitted(shared)) return false
   for (const mount of mounts) {
     const spec = mount.ownGrammar(cmdName)
     if (spec === null) continue
     const own = parseFlags(parts.slice(1), spec, cmdName, cwd)
     const refusal = optionError(cmdName, own)
     if (refusal !== null) return refusal
-    if (!sameOperands(own, shared.texts, shared.paths)) return false
+    if (!opensAdmitted(own) || !sameOperands(own, shared.texts, shared.paths)) return false
   }
   return true
 }

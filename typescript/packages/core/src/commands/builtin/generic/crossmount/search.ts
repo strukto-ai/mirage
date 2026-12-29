@@ -299,7 +299,10 @@ export async function runSearch(
     } else if (Array.isArray(view.raw('file'))) return [null, new IOResult({ exitCode: 1 })]
   }
   const admit = (path: PathSpec, stat: FileStat): boolean => {
-    // rg's own walker filters what lies below its operands.
+    // rg's own walker filters the rest of what lies below its operands: only a
+    // mount below one that searches for itself, and the folders on the way to
+    // it, come here.
+    if (walk !== null) return walk.admits(path.virtual, path.virtual.split('/').at(-1) ?? '', true)
     if (grep === null) throw new Error(`No traversal filter for ${name}`)
     return admitGrep(grep, path, stat, excluded)
   }

@@ -127,6 +127,7 @@ const cp: CommandFn = async (_client, paths, _texts, ctx) => {
     files.answers('read_tree')
       ? () => subtreeWalk(files.readTree, files.readdir, files.stat, mounts, files.signal)
       : undefined,
+    mounts?.answers.bind(mounts),
   )
 }
 

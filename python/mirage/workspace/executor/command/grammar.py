@@ -137,7 +137,9 @@ def respelled(
                 (
                     each
                     for each in argument.names
-                    if each in own and _takes(own[each]) == _takes(argument)
+                    if each in own
+                    and _takes(own[each]) == _takes(argument)
+                    and (own[each].type == "path") == (argument.type == "path")
                 ),
                 None,
             )
@@ -222,7 +224,9 @@ def read_alike(
         refusal = option_error(cmd_name, own)
         if refusal is not None:
             return refusal
-        if not _same_operands(own, shared.texts, shared.paths):
+        if _named_paths(own) != admitted or not _same_operands(
+            own, shared.texts, shared.paths
+        ):
             return False
     return True
 

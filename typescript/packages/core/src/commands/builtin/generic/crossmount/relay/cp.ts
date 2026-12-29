@@ -26,7 +26,11 @@ import { rstripSlash } from '../../../../../utils/slash.ts'
 import { readerOf, type Files } from '../../../../../workspace/files.ts'
 import type { NamespaceReader } from '../../../../../workspace/dispatcher/reader.ts'
 import { linkLocation, linkView, mountView, typedLink } from '../../../utils/links.ts'
-import { dispatchedReadTree, subtreeWalk } from '../../../../../workspace/planner/walk.ts'
+import {
+  dispatchedReadTree,
+  subtreeWalk,
+  type ReadTree,
+} from '../../../../../workspace/planner/walk.ts'
 import { callerSignal } from '../../../../../context/session_context.ts'
 
 // List a directory for cp -x: a mount root below the operands is empty, so
@@ -77,6 +81,18 @@ function duplicates(
   return mounts.rootOf(here) === mounts.rootOf(there) && mounts.answers(here, 'copy')
 }
 
+/**
+ * A subtree read as `cp -x` uses it: none of a mount root that is no operand
+ * (`starts`), which `ownFilesystem` lists as empty. Mirrors Python's
+ * `_own_tree`.
+ */
+function ownTree(readTree: ReadTree, mounts: MountView, starts: ReadonlySet<string>): ReadTree {
+  return (path, limit, level, remainingDepth) =>
+    !starts.has(path.virtual) && mounts.isRoot(path.virtual)
+      ? Promise.resolve(null)
+      : readTree(path, limit, level, remainingDepth)
+}
+
 // Copy operands that span mounts via the shared generic cp. Pure wiring: the
 // generic runs in its primitive (no native copy) mode, reading from the
 // source mount and writing to the destination mount through dispatch-relayed
@@ -114,12 +130,13 @@ export async function runCp(
     mounts === undefined || nsLinks === undefined
       ? nsLinks
       : { ...nsLinks, subtree: (d) => ownLinks(nsLinks, mounts, starts, d) }
-  const readTree = dispatchedReadTree(
+  const wholeTree = dispatchedReadTree(
     dispatch,
     view,
     links === undefined ? null : (virtual) => linkLocation(links, virtual),
     true,
   )
+  const readTree = mounts === undefined ? wholeTree : ownTree(wholeTree, mounts, starts)
   const signal = callerSignal()
   return cpGeneric(
     flat,
@@ -152,5 +169,6 @@ export async function runCp(
     view?.concurrentReads,
     view?.rootOf,
     () => subtreeWalk(readTree, strategy.readdir, stat, view, signal),
+    view?.answers.bind(view),
   )
 }

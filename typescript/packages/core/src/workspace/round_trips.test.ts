@@ -230,9 +230,9 @@ const CASES: Case[] = [
   [
     `printf '${CONFIGS.map((name) => `${CONFIG_MD5}  ${name}\\n`).join('')}' | md5sum -c`,
     '/',
-    [4, 12],
-    [4, 12],
-    [4, 12],
+    [3, 12],
+    [3, 12],
+    [3, 12],
   ],
   ...(
     [
@@ -656,4 +656,24 @@ it.each([
   expect(new Set(vfs.calls.filter((call) => call.endsWith('/prompt.md')))).toEqual(
     new Set(found.map((path) => `read ${path}`)),
   )
+})
+
+/** The same mount, which lets no whole walk of a00 run and never lists a01. */
+class Refused extends Listed {
+  override beforeFullWalk(path: PathSpec): Promise<void> {
+    return path.virtual === '/m/a00' ? Promise.reject(new Error('not that one')) : Promise.resolve()
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    if (!path.virtual.startsWith('/m/a01')) return super.readdir(path)
+    this.calls.push('readdir /m/a01')
+    return new Promise(() => undefined)
+  }
+}
+
+it('does not wait for the folders ahead of a refused copy', async () => {
+  const vfs = new Refused()
+  const [code, , said] = await ran(vfs, 'cp -r /m/a00 /m/a01 /')
+  expect([code, said]).toEqual([1, 'cp: not that one\n'])
+  expect(vfs.calls).not.toContain('readdir /m/a01')
 })

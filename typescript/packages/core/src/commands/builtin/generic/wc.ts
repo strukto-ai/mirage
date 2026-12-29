@@ -25,6 +25,7 @@ import {
 import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
+import { DESCRIPTOR_ROOTS } from '../../../shell/constants.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
@@ -353,12 +354,22 @@ async function formatMulti(
           (least, p) => Math.min(least, atOnce(p.virtual)),
           Infinity,
         )
+  // Read descriptors and repeated names in order. A second read of a
+  // stream takes only what the first left.
+  const seen = new Set<string>()
   const presized =
     sized !== null && paths.length > 1 && together > 1
       ? await eachOperand(
           paths,
           async (p, stop): Promise<{ size: number | null } | { error: unknown } | null> => {
-            if (isStdin(p) || p.rawPath === '') return null
+            if (
+              isStdin(p) ||
+              p.rawPath === '' ||
+              DESCRIPTOR_ROOTS.some((root) => p.virtual.startsWith(root)) ||
+              seen.has(p.virtual)
+            )
+              return null
+            seen.add(p.virtual)
             try {
               // Once another operand has failed, a read not yet sent is never
               // sent, its own stat out or not, and one under way stops at its

@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { enoent } from '../../../../errors/fs.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
+import { captureLogs } from '../../../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../../../types.ts'
 import { flagBag, flagOccurrences } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
@@ -35,12 +36,16 @@ const dispatch: DispatchFn = (op, path, _args, options) => {
   return Promise.resolve([new FileStat({ name: path.virtual, type }), new IOResult()])
 }
 
-const run: RunSingle = (_name, [path]) => {
-  if (path?.virtual === '/gone')
+const run: RunSingle = (_name, paths) => {
+  if (paths[0]?.virtual === '/gone')
     return Promise.resolve([null, new IOResult({ exitCode: 2, stderr: ENC.encode('ls: gone\n') })])
-  if (path?.virtual === '/empty') return Promise.resolve([null, new IOResult()])
-  return Promise.resolve([ENC.encode(`<${path?.rawPath ?? ''}>\n`), new IOResult()])
+  if (paths[0]?.virtual === '/empty') return Promise.resolve([null, new IOResult()])
+  const printed = paths.map((path) => `<${path.rawPath}>\n`).join('')
+  return Promise.resolve([ENC.encode(printed), new IOResult()])
 }
+
+const startsBelow = (path: PathSpec): PathSpec[] =>
+  path.virtual === '/b' ? [path, PathSpec.fromStrPath('/b/in')] : [path]
 
 function bag(...names: string[]): Record<string, FlagValue> {
   const flags = flagBag(Object.fromEntries(names.map((name) => [name, true])))
@@ -54,7 +59,15 @@ async function listed(
   starts?: (path: PathSpec) => PathSpec[],
 ): Promise<[string, string, number]> {
   const paths = names.map((name) => PathSpec.fromStrPath(name))
-  const [out, io] = await runListings(paths, bag(...flags), dispatch, run, starts)
+  const [out, io] = await runListings(
+    paths,
+    bag(...flags),
+    dispatch,
+    run,
+    undefined,
+    undefined,
+    starts,
+  )
   const printed = DEC.decode(await materialize(out))
   return [printed, DEC.decode(await materialize(io.stderr)), io.exitCode]
 }
@@ -67,6 +80,8 @@ describe('runListings', () => {
     ['empty', ['/a', '/empty'], [], '/a:\n</a>\n\n/empty:\n'],
     ['a link to a folder', ['/link', '/f'], [], '</f>\n\n/link:\n</link>\n'],
     ['a link itself', ['/link', '/f'], ['args_l'], '</f>\n</link>\n'],
+    ['a link itself without its owner', ['/link', '/a'], ['g'], '</link>\n\n/a:\n</a>\n'],
+    ['quoted headings', ['/a', '/empty'], ['quote_name'], '"/a":\n</a>\n\n"/empty":\n'],
     ['one', ['/a'], [], '</a>\n'],
     ['recursive', ['/b', '/a'], ['recursive'], '</a>\n\n</b>\n'],
   ])('joins them as one ls prints them: %s', async (_name, names, flags, printed) => {
@@ -74,18 +89,24 @@ describe('runListings', () => {
   })
 
   it('lists the others where one operand fails', async () => {
-    expect(await listed(['/gone', '/a'])).toEqual(['/a:\n</a>\n', 'ls: gone\n', 2])
+    const logs = captureLogs()
+    try {
+      expect(await listed(['/gone', '/a'])).toEqual(['/a:\n</a>\n', 'ls: gone\n', 2])
+    } finally {
+      logs.restore()
+    }
+    expect(logs.records.map(({ level, message }) => [level, message])).toEqual([
+      ['debug', expect.stringContaining('ls: /gone is listed as a name, not looked into')],
+    ])
   })
 
   it('goes on into the starts below under -R', async () => {
-    const starts = (path: PathSpec): PathSpec[] =>
-      path.virtual === '/b' ? [path, PathSpec.fromStrPath('/b/in')] : [path]
-    expect(await listed(['/b', '/a'], ['recursive'], starts)).toEqual([
+    expect(await listed(['/b', '/a'], ['recursive'], startsBelow)).toEqual([
       '</a>\n\n</b>\n\n</b/in>\n',
       '',
       0,
     ])
-    expect(await listed(['/b'], [], starts)).toEqual(['</b>\n', '', 0])
+    expect(await listed(['/b'], [], startsBelow)).toEqual(['</b>\n', '', 0])
   })
 })
 

@@ -159,6 +159,7 @@ async def cp(
         reads=files.reads_files,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
         root_of=mounts.root_of if mounts else None,
+        answers=mounts.answers if mounts else None,
         walker=(
             (
                 lambda: subtree_walk(

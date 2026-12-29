@@ -412,7 +412,13 @@ async def run_search(
             return None, IOResult(exit_code=1)
 
     def admit(path: PathSpec, info: FileStat) -> bool:
-        # rg's own walker filters what lies below its operands.
+        if walk is not None:
+            # rg's own walker filters the rest of what lies below its
+            # operands: only a mount below one that searches for itself, and
+            # the folders on the way to it, come here.
+            return walk.admits(
+                path.virtual, path.virtual.rpartition("/")[2], True
+            )
         assert grep is not None
         return _admit_grep(grep, path, info, excluded)
 

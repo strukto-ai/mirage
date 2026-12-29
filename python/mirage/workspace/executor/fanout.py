@@ -248,6 +248,8 @@ async def _fan_out_traversal(
                 flag_kwargs,
                 dispatch,
                 native,
+                vfs,
+                session_view.snapshot(),
                 functools.partial(mount_starts, vfs=vfs),
             )
         elif cmd_name == "du":
