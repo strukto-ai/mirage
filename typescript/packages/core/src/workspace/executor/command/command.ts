@@ -23,6 +23,7 @@ import {
 import type { OperandMount } from '../../../commands/builtin/generic/crossmount/types.ts'
 import { execdirRefusal } from '../../../commands/builtin/generic/find.ts'
 import { parseFlags as rgFlags, rgTypeListing } from '../../../commands/builtin/generic/rg.ts'
+import { STDIN_OPERAND } from '../../../commands/builtin/utils/constants.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import {
   prepareProgram,
@@ -898,7 +899,10 @@ function spanning(
       ...own.paths,
       ...Object.values(own.flagKwargs)
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
-        .filter((item): item is PathSpec => item instanceof PathSpec && !isStdin(item)),
+        .filter(
+          (item): item is PathSpec =>
+            item instanceof PathSpec && item.virtual !== STDIN_OPERAND.virtual,
+        ),
     ]
     if (reader === null || reader.isMount(privateGrammarMount.prefix)) {
       mountPrefixes.add(privateGrammarMount.prefix)

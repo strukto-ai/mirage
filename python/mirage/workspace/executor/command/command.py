@@ -37,6 +37,7 @@ from mirage.commands.builtin.generic.program import (
     program_files,
     value_refusal,
 )
+from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.identity import find_ids, identity_from
 from mirage.commands.builtin.utils.paths import dispatch_stat, vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin
@@ -1131,7 +1132,10 @@ def _spanning(
         for value in own.flag_kwargs.values():
             items = value if isinstance(value, list) else [value]
             span_scopes += [
-                i for i in items if isinstance(i, PathSpec) and not is_stdin(i)
+                i
+                for i in items
+                if isinstance(i, PathSpec)
+                and i.virtual != STDIN_OPERAND.virtual
             ]
         if reader is None or reader.is_mount(private_grammar_mount.prefix):
             mount_prefixes.add(private_grammar_mount.prefix)

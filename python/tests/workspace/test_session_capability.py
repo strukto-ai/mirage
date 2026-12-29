@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
-from mirage.commands.spec import Argument, CommandSpec
+from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.context import reset_caller
 from mirage.errors.types import ReadOnlyError
 from mirage.io.types import IOResult
@@ -322,25 +322,93 @@ async def test_a_root_command_is_not_handed_a_path_of_a_hidden_mount():
 
 
 @pytest.mark.asyncio
-async def test_a_dash_an_option_reads_is_on_no_mount():
-    spec = CommandSpec(
-        arguments=(
-            Argument("-f", type="path", action="append"),
-            Argument("paths", type="path", nargs="*"),
-        )
-    )
+async def test_a_hidden_file_answers_as_the_builtin_says_under_its_options():
+    called = []
 
-    @command("sort", vfs="ram", spec=spec)
+    async def handler(client, paths, texts, ctx):
+        called.append([path.virtual for path in paths])
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace({"/own": own}, mode=MountMode.WRITE)
+    ws.mount("/own").register_commands(
+        [
+            command(name, vfs="ram", spec=SPECS[name])(handler)
+            for name in ("rm", "ls")
+        ]
+    )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/h"]}})
+    try:
+        for line, answer in (
+            ("rm -f /own/h", (0, "")),
+            (
+                "rm /own/h",
+                (1, "rm: cannot remove '/own/h': No such file or directory\n"),
+            ),
+            (
+                "ls /own/h",
+                (2, "ls: cannot access '/own/h': No such file or directory\n"),
+            ),
+            # The command's own rm would have to take the file it does see.
+            (
+                "rm -f /own/h /own/a",
+                (1, "rm: cannot remove '/own/h': No such file or directory\n"),
+            ),
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, await io.stderr_str()) == answer
+            assert io.stdout in (None, b"")
+        assert called == []
+        assert own._store.files["/h"] == b"hidden\n"
+        await ws.shell("rm -f /own/a", session_id="agent")
+        assert called == [["/own/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_dash_is_standard_input_only_where_the_command_reads_it():
     async def handler(client, paths, texts, ctx):
         return b"own\n", IOResult()
 
+    own = _seed("a", b"x\n")
+    own._store.files["/-"] = b"hidden\n"
     ws = Workspace(
-        {"/": RAMVFS(), "/own": _seed("a", b"x\n")}, mode=MountMode.WRITE
+        {"/": RAMVFS(), "/own": own, "/ram": RAMVFS()}, mode=MountMode.WRITE
     )
-    ws.mount("/own").register_commands([handler])
+    files = Argument("paths", type="path", nargs="*")
+    for name, argument in (
+        ("grep", Argument("-f", type="path", action="append")),
+        ("cp", Argument("-t", type="path")),
+        ("cat", Argument("-n", action="store_true")),
+    ):
+        ws.mount("/own").register_commands(
+            [
+                command(
+                    name,
+                    vfs="ram",
+                    spec=CommandSpec(arguments=(argument, files)),
+                )(handler)
+            ]
+        )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/-"]}})
+    span = (
+        "cp: paths span multiple mounts (/own/, /ram/), "
+        "cross-mount not supported\n"
+    )
     try:
-        io = await ws.shell("echo x | sort -f - /own/a")
-        assert (io.exit_code, io.stdout) == (0, b"own\n")
+        for line, answer in (
+            ("echo x | grep -f - /own/a", (0, "")),
+            ("cd /own; echo x | cat - a", (0, "")),
+            ("cd /ram; cp -t - /own/a", (1, span)),
+            ("cd /own; cp - a", (1, "cp: -: No such file or directory\n")),
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, await io.stderr_str()) == answer
+            assert (io.stdout or b"") == (b"" if answer[0] else b"own\n")
+        io = await ws.shell("cd /own; cp -t - a", session_id="agent")
+        assert (io.exit_code, io.stdout or b"") == (1, b"")
     finally:
         await ws.close()
 

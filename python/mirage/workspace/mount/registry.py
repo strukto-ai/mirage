@@ -1106,7 +1106,7 @@ class MountRegistry:
         runs mirage's own command, which asks the dispatcher for the path and
         reports it missing. For a name mirage has no command by, the mount
         that would hold the path, else ``owner``, which refuses to run it. No
-        mount's own command is handed the path (``MountEntry._missing``).
+        mount's own command is handed the path (``MountEntry._unseen``).
 
         Args:
             cmd_name (str): command name.

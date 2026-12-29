@@ -65,6 +65,7 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.grep_select import file_admitted
+from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -73,7 +74,6 @@ from mirage.commands.builtin.utils.paths import (
     virtual_flags,
     virtual_key,
 )
-from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import (
     Command,
@@ -514,6 +514,46 @@ def _answers_itself(cmd: Command, flags: Mapping[str, FlagValue]) -> bool:
     return (flags.get("help") is True and has_injected_help(cmd.spec)) or (
         flags.get("version") is True and has_injected_version(cmd.spec)
     )
+
+
+def _stdin_slots(cmd_name: str, count: int) -> int:
+    """How many leading operands of a line name standard input by ``-``.
+
+    Args:
+        cmd_name (str): the command.
+        count (int): how many operands the line has.
+    """
+    if cmd_name not in STDIN_DASH_COMMANDS:
+        return 0
+    return STDIN_DASH_LEADING.get(cmd_name, count)
+
+
+def _named_by(flags: Mapping[str, FlagValue]) -> list[PathSpec]:
+    """The files a line's options name, without one the parser read as
+    standard input.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return [
+        item
+        for value in flags.values()
+        for item in (value if isinstance(value, list) else [value])
+        if isinstance(item, PathSpec) and item.virtual != STDIN_OPERAND.virtual
+    ]
+
+
+def _missing(
+    voice: HandlerVoice, path: PathSpec
+) -> tuple[ByteSource | None, IOResult]:
+    """What a command says that met a file that is not there.
+
+    Args:
+        voice (HandlerVoice): how the command words a failure.
+        path (PathSpec): the file, as the line named it.
+    """
+    printed, stderr, code = voice.fail(enoent(path))
+    return printed, IOResult(exit_code=code, stderr=stderr)
 
 
 def _named_spec(cmd: Command, cmd_name: str) -> CommandSpec:
@@ -1504,6 +1544,30 @@ class MountEntry:
             with self._command_scope(ctx):
                 for cmd in handlers:
                     user = self._is_user_command(cmd)
+                    refusal = self._command_refusal(cmd_name, cmd, flag_kwargs)
+                    if refusal is not None:
+                        return None, refusal
+                    if user and not _answers_itself(cmd, flag_kwargs):
+                        slots = _stdin_slots(cmd_name, len(paths))
+                        named = [
+                            path
+                            for index, path in enumerate(paths)
+                            if path.raw_path != "-" or index >= slots
+                        ] + _named_by(flag_kwargs)
+                        unseen = self._unseen(named, ctx)
+                        general = self.general_command(cmd_name)
+                        if unseen and (
+                            len(unseen) < len(named)
+                            or general is None
+                            or not is_builtin_grammar(cmd_name, cmd.spec)
+                        ):
+                            return _missing(
+                                mount_voice(cmd_name, paths), unseen[0]
+                            )
+                        if unseen and general is not None:
+                            # Mirage's own reads the same options, and says
+                            # what each makes of a file that is not there.
+                            cmd, user = general, False
                     operands = (
                         self._keyed_paths(cmd_name, paths, resolve_hint)
                         if user
@@ -1514,15 +1578,6 @@ class MountEntry:
                         if user
                         else virtual_flags(flag_kwargs)
                     )
-                    refusal = self._command_refusal(cmd_name, cmd, flags)
-                    if refusal is not None:
-                        return None, refusal
-                    if user and not _answers_itself(cmd, flags):
-                        missing = self._missing(
-                            mount_voice(cmd_name, paths), paths, flags, ctx
-                        )
-                        if missing is not None:
-                            return missing
                     if charge_walk_file is not None and not charge_walk_file(
                         cmd.limit
                     ):
@@ -1746,11 +1801,7 @@ class MountEntry:
                 first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
-        stdin_slots = (
-            STDIN_DASH_LEADING.get(cmd_name, len(paths))
-            if cmd_name in STDIN_DASH_COMMANDS
-            else 0
-        )
+        stdin_slots = _stdin_slots(cmd_name, len(paths))
         return [
             dataclasses.replace(p, virtual=f"{mount_prefix}/-", vfs_path="-")
             if isinstance(p, PathSpec)
@@ -1926,15 +1977,8 @@ class MountEntry:
             )
         return None
 
-    def _missing(
-        self,
-        voice: HandlerVoice,
-        paths: list[PathSpec],
-        flags: Mapping[str, FlagValue],
-        ctx: Context,
-    ) -> tuple[ByteSource | None, IOResult] | None:
-        """The answer to a line that names a path of this mount the session
-        does not see, None where it sees every one.
+    def _unseen(self, paths: list[PathSpec], ctx: Context) -> list[PathSpec]:
+        """The paths of this mount among these that the session does not see.
 
         A user command can reach this mount's backend through its own
         handle, where no gate stands between it and the path, so it is never
@@ -1942,34 +1986,20 @@ class MountEntry:
         is not there. A path of another mount is its files' to answer.
 
         Args:
-            voice (HandlerVoice): how the command words a failure.
-            paths (list[PathSpec]): the path operands.
-            flags (Mapping[str, FlagValue]): the options, whose values can
-                be paths too.
+            paths (list[PathSpec]): the files a line names.
             ctx (Context): the command's context.
         """
-        values = [
-            item
-            for value in flags.values()
-            for item in (value if isinstance(value, list) else [value])
-        ]
         visibility = session_visibility()
-        for path in (*paths, *values):
-            if (
-                not isinstance(path, PathSpec)
-                or is_stdin(path)
-                or owner_prefix((self.prefix,), path.virtual) is None
-            ):
-                continue
-            seen = (
+        return [
+            path
+            for path in paths
+            if owner_prefix((self.prefix,), path.virtual) is not None
+            and not (
                 reader_of(ctx.vfs).visible(path)
                 if ctx.vfs is not None
                 else path_visible(visibility, path.virtual)
             )
-            if not seen:
-                printed, stderr, code = voice.fail(enoent(path))
-                return printed, IOResult(exit_code=code, stderr=stderr)
-        return None
+        ]
 
     async def _run_one(
         self,
@@ -2084,9 +2114,10 @@ class MountEntry:
                 if refusal is not None:
                     return None, refusal
                 if self._is_user_command(root):
-                    missing = self._missing(cli_voice(prog), paths, flags, ctx)
-                    if missing is not None:
-                        return missing
+                    named = [p for p in paths if p.raw_path != "-"]
+                    unseen = self._unseen([*named, *_named_by(flags)], ctx)
+                    if unseen:
+                        return _missing(cli_voice(prog), unseen[0])
                 token = bind_caller(
                     current_caller().changed({"declared": handler.limit})
                 )
