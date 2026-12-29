@@ -29,6 +29,11 @@ from services import (
 )
 
 
+@pytest.fixture(autouse=True)
+def no_code_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MIRAGE_QUICKJS_HOME", raising=False)
+
+
 class FlakyDaemon:
     """A daemon whose first delete of a workspace is lost on the way back."""
 

@@ -28,7 +28,13 @@ from contextlib import contextmanager
 
 import anyio
 import httpx
-from constants import DAEMON_PORT, DOCUMENTS, SNAPSHOT, STARTUP_SECONDS
+from constants import (
+    DAEMON_PORT,
+    DOCUMENTS,
+    SNAPSHOT,
+    STARTUP_SECONDS,
+    STOP_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -269,20 +275,34 @@ class Daemon:
         said = []
         while cell := done.get("cell_id"):
             said.append(CELL.sub("", done["text"]))
-            waited = {"cell_id": cell}
             try:
-                done = await self.call(workspace_id, "code_wait", waited)
-            except asyncio.CancelledError:
-                with anyio.CancelScope(shield=True):
-                    await self.call(
-                        workspace_id,
-                        "code_wait",
-                        {**waited, "terminate": True},
-                    )
+                done = await self.call(
+                    workspace_id, "code_wait", {"cell_id": cell}
+                )
+            except (asyncio.CancelledError, httpx.HTTPError):
+                await self.stop(workspace_id, cell)
                 raise
         if said:
             done["text"] = "".join(said) + CELL.sub("", done["text"])
         return done
+
+    async def stop(self, workspace_id: str, cell: str) -> None:
+        """End a Code Mode program no one waits for any more. One the
+        daemon does not end in time is left to it.
+
+        Args:
+            workspace_id (str): the workspace.
+            cell (str): the program's ID.
+        """
+        with anyio.move_on_after(STOP_SECONDS, shield=True):
+            try:
+                await self.call(
+                    workspace_id,
+                    "code_wait",
+                    {"cell_id": cell, "terminate": True},
+                )
+            except httpx.HTTPError as exc:
+                logger.debug("program %s was not stopped (%s)", cell, exc)
 
     async def call(
         self, workspace_id: str, name: str, arguments: dict

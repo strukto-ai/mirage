@@ -34,6 +34,8 @@ DRIFT_SECONDS = 1.0
 READ_TTL = 1
 # How often the env looks for a command an agent ran over SSH.
 LOG_SECONDS = 1.0
+# How long a program no one waits for is given to end.
+STOP_SECONDS = 5.0
 LOGIN = "/mirage/login"
 SKILL_LEAD = "Run these commands through this env's `shell` tool.\n\n"
 # The commands that could call the gateway or a mock as someone else.

@@ -255,6 +255,10 @@ async def test_data_get_keeps_a_newline_in_a_file_name(env: str) -> None:
     assert base64.b64decode(part.file.bytes) == b"two\n"
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("MIRAGE_QUICKJS_HOME")),
+    reason="Code Mode takes no snapshot",
+)
 async def test_data_get_and_add_carry_the_acting_users_workspace_as_a_snapshot(
     env: str,
 ) -> None:
@@ -506,6 +510,27 @@ async def test_a_program_its_caller_gave_up_on_is_stopped() -> None:
         {"cell_id": "c1"},
         {"cell_id": "c1", "terminate": True},
     ]
+
+
+async def test_a_program_whose_wait_fails_is_stopped() -> None:
+    asked = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content)["arguments"])
+        if len(asked) == 2:
+            raise httpx.ReadError("the wait was lost")
+        if len(asked) == 3:
+            raise httpx.ConnectError("and so was the stop")
+        said = {"text": "", "is_error": False, "cell_id": "c1"}
+        return httpx.Response(200, json=said)
+
+    daemon = Daemon("http://daemon")
+    daemon.http = httpx.AsyncClient(
+        base_url="http://daemon", transport=httpx.MockTransport(answer)
+    )
+    with pytest.raises(httpx.ReadError):
+        await daemon.code_execute("w1", "work()")
+    assert asked[2:] == [{"cell_id": "c1", "terminate": True}]
 
 
 async def code(env: str, program: str) -> str:

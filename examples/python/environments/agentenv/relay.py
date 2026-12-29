@@ -48,6 +48,7 @@ def loopback(url: str) -> Iterator[str]:
     """An address of this machine for a server on another, for as long as
     the context lasts. Mirage sends an MCP server who is calling over https,
     or over http to its own machine alone, and the gateway has only http.
+    What goes on to it is not encrypted, so it must be on a private network.
 
     Args:
         url (str): the server; one over https keeps its address.
