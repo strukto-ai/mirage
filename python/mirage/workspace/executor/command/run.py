@@ -269,6 +269,7 @@ async def run_on_mount(
     builtin_search: bool = False,
     env: dict[str, str] | None = None,
     builtin_flags: bool = False,
+    before_program: dict[str, FlagValue] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
 
@@ -316,6 +317,8 @@ async def run_on_mount(
             of a line over several mounts do; a mount whose own command
             declares them otherwise is handed them by its names
             (``respelled``).
+        before_program (dict[str, FlagValue] | None): search options before
+            the builtin read its pattern files.
     """
     session = context.session
     stdin_search = builtin_search and bool(paths) and is_stdin(paths[0])
@@ -433,7 +436,13 @@ async def run_on_mount(
             # is how a command of the mount's own is told it has none.
             paths = [path for path in paths if path.raw_path]
             said = respelled(
-                cmd_name, own, flag_kwargs, texts, paths, session.cwd
+                cmd_name,
+                own,
+                flag_kwargs,
+                texts,
+                paths,
+                session.cwd,
+                before_program,
             )
             if said is None:
                 operand = paths[0].raw_path if paths else mount.prefix

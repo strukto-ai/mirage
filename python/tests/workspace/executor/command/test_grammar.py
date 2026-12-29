@@ -235,6 +235,60 @@ async def test_an_option_a_mount_lacks_is_refused_in_its_own_words(own):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_pattern_file_contents_stay_with_the_builtin(own, name):
+    ws, said = own
+    spec = CommandSpec(
+        arguments=(
+            Argument("-e", action="append"),
+            Argument("-f", type="path", action="append"),
+            FILES,
+        )
+    )
+    ws.mount("/own/in/").register_commands(
+        [said.command(name, spec, lambda path, _: f"{path}:own\n")]
+    )
+    await ws.shell("echo NEEDLE > /own/in/rules")
+    line = f"{name} -e absent -f /own/in/rules -e missing"
+    result = await ws.shell(f"{line} /ram/a /own/in/c")
+    assert (await result.stdout_str(), result.exit_code) == (
+        "/ram/a:NEEDLE own\n/own/in/c:own\n",
+        0,
+    )
+    [(verb, flags, texts, paths)] = said.calls
+    assert (verb, texts, paths) == (name, [], ["/own/in/c"])
+    assert flags["e"] == ["absent", "missing"]
+    assert flags["f"] == [PathSpec.from_str_path("/own/in/rules", "rules")]
+
+
+@pytest.mark.asyncio
+async def test_exclusion_file_globs_never_become_paths(own):
+    ws, said = own
+    spec = CommandSpec(
+        arguments=(
+            Argument("--exclude-from", type="path", action="append"),
+            PATTERN,
+            FILES,
+        )
+    )
+    ws.mount("/own/in/").register_commands(
+        [said.command("grep", spec, lambda path, _: f"{path}:own\n")]
+    )
+    await ws.shell("printf 'b\\n*.bak\\n' > /own/in/rules")
+    result = await ws.shell(
+        "grep --exclude-from /own/in/rules NEEDLE /own/in/c /ram/a"
+    )
+    assert (await result.stdout_str(), result.exit_code) == (
+        "/own/in/c:own\n/ram/a:NEEDLE own\n",
+        0,
+    )
+    [(_, flags, _, _)] = said.calls
+    assert flags["exclude_from"] == [
+        PathSpec.from_str_path("/own/in/rules", "rules")
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line",
     [
@@ -361,3 +415,25 @@ def test_respelled_reads_as_the_line_does_on_the_mount_alone():
     )
     assert said is not None
     assert said.flag_kwargs == own.flag_kwargs
+
+
+def test_respelled_keeps_interleaved_occurrences_and_path_spelling():
+    spec = CommandSpec(
+        arguments=(
+            Argument("-e", action="append"),
+            Argument("-f", type="path", action="append"),
+            FILES,
+        )
+    )
+    rules = PathSpec.from_str_path("/own/rules")
+    extra = PathSpec.from_str_path("/own/extra")
+    parts = ["-e", "one", "-f", rules, "-e", "two", "-f", extra]
+    shared = parse_flags(parts, SPECS["grep"], "grep", "/")
+    own = parse_flags(parts, spec, "grep", "/")
+    said = respelled("grep", spec, shared.flag_kwargs, [], [], "/")
+    assert said is not None
+    assert isinstance(said.flag_kwargs, FlagBag)
+    assert isinstance(own.flag_kwargs, FlagBag)
+    assert said.flag_kwargs.occurrences == own.flag_kwargs.occurrences
+    first, second = said.flag_kwargs["f"]
+    assert first is rules and second is extra

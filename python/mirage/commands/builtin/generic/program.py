@@ -155,11 +155,10 @@ async def lower_exclude_from(
     """grep's --exclude-from files read into the globs they hold.
 
     GNU grep takes one glob per line, trailing blanks dropped and blank
-    lines skipped, and ``-`` is stdin. The globs stay under
-    ``exclude_from``, where the option stood among --include and
-    --exclude. A file grep cannot read stops it before it searches
-    anything, exit 2. The occurrence tape is kept, so every -d and -D
-    is still checked.
+    lines skipped, and ``-`` is stdin. Each file's globs replace just
+    its own occurrence on the tape, leaving the surrounding --include,
+    --exclude and other options in place. A file grep cannot read stops
+    it before it searches anything, exit 2.
 
     Args:
         fl (FlagView): grep's flag view.
@@ -171,7 +170,7 @@ async def lower_exclude_from(
         tuple[dict[str, FlagValue], bool, IOResult | None]: the flags,
             whether stdin was read, and the refusal if a file failed.
     """
-    globs: list[str] = []
+    groups: list[list[str]] = []
     consumed = False
     reader = stdin_reader(fl)
     for path in fl.as_paths("exclude_from"):
@@ -188,12 +187,22 @@ async def lower_exclude_from(
                 consumed,
                 IOResult(exit_code=2, stderr=encode_text(line)),
             )
+        globs: list[str] = []
         for line in decode_text(data).split("\n"):
             glob = line.rstrip(" \t\n\v\f\r")
             if glob:
                 globs.append(glob)
+        groups.append(globs)
     lowered = FlagBag(flags)
-    lowered["exclude_from"] = globs
+    lowered["exclude_from"] = [glob for group in groups for glob in group]
+    lists = iter(groups)
+    tape = lowered.occurrences
+    lowered.occurrences = []
+    for name, value in tape:
+        if name == "exclude_from":
+            lowered.occurrences.extend((name, glob) for glob in next(lists))
+        else:
+            lowered.occurrences.append((name, value))
     return lowered, consumed, None
 
 

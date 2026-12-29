@@ -6,7 +6,7 @@ import { osErrorText } from '../rg_scan.ts'
 import { dispatchStat } from '../utils/paths.ts'
 import { isStdin, resolveSource } from '../utils/stream.ts'
 import { isSearchCommand, specOf } from '../../spec/builtins.ts'
-import { FlagView, flagBag } from '../../spec/flag_view.ts'
+import { FlagView, flagBag, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { loadFailure } from '../../../core/jq/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
@@ -116,9 +116,10 @@ function stdinReader(fl: FlagView): string | null {
 /**
  * grep's --exclude-from files read into the globs they hold. GNU grep takes
  * one glob per line, trailing blanks dropped and blank lines skipped, and `-`
- * is stdin (`source`, shared with -f). The globs stay under `exclude_from`,
- * where the option stood among --include and --exclude. A file grep cannot
- * read stops it before it searches anything, exit 2. Returns the flags,
+ * is stdin (`source`, shared with -f). Each file's globs replace just its own
+ * occurrence on the tape, leaving the surrounding --include, --exclude and
+ * other options in place. A file grep cannot read stops it before it
+ * searches anything, exit 2. Returns the flags,
  * whether stdin was read, and the refusal. Mirrors Python's
  * lower_exclude_from.
  */
@@ -128,7 +129,7 @@ async function lowerExcludeFrom(
   source: ByteSource,
   dispatch: DispatchFn,
 ): Promise<[Record<string, FlagValue>, boolean, IOResult | null]> {
-  const globs: string[] = []
+  const groups: string[][] = []
   let consumed = false
   const reader = stdinReader(fl)
   for (const path of fl.asPaths('exclude_from')) {
@@ -145,14 +146,24 @@ async function lowerExcludeFrom(
       const line = fsErrorLine('grep', path, err)
       return [bag, consumed, new IOResult({ exitCode: 2, stderr: encodeText(line) })]
     }
+    const globs: string[] = []
     for (const line of decodeText(data).split('\n')) {
       let end = line.length
       while (end > 0 && ' \t\n\v\f\r'.includes(line.charAt(end - 1))) end--
       if (end > 0) globs.push(line.slice(0, end))
     }
+    groups.push(globs)
   }
-  const lowered = flagBag(bag)
-  lowered.exclude_from = globs
+  const lowered = { ...bag, exclude_from: groups.flat() }
+  const tape = flagOccurrences(lowered)
+  const lists = groups.values()
+  for (const entry of flagOccurrences(bag)) {
+    if (entry[0] === 'exclude_from') {
+      for (const glob of lists.next().value ?? []) tape.push(['exclude_from', glob])
+    } else {
+      tape.push(entry)
+    }
+  }
   return [lowered, consumed, null]
 }
 

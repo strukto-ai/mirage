@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { command } from '../../../commands/config.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
-import { flagBag, flagOccurrences } from '../../../commands/spec/flag_view.ts'
+import { FlagView, flagBag, flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../../commands/spec/types.ts'
 import { IOResult } from '../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
@@ -199,6 +199,42 @@ describe('a mount with its own command', () => {
     expect(calls).toEqual([])
   })
 
+  it.each(['grep', 'rg'])('keeps pattern file contents with the builtin %s', async (name) => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('-e', { action: 'append' }),
+        new Argument('-f', { type: 'path', action: 'append' }),
+        FILES,
+      ],
+    })
+    ws.mount('/own/in/').registerCommands(own(name, spec, (path) => `${path}:own\n`))
+    await ws.shell('echo NEEDLE > /own/in/rules')
+    const line = `${name} -e absent -f /own/in/rules -e missing`
+    const result = await ws.shell(`${line} /ram/a /own/in/c`)
+    expect([result.stdoutText, result.exitCode]).toEqual(['/ram/a:NEEDLE own\n/own/in/c:own\n', 0])
+    expect(calls).toHaveLength(1)
+    const flags = new FlagView(calls[0]?.[1], spec)
+    expect(flags.asList('e')).toEqual(['absent', 'missing'])
+    expect(flags.asPaths('f')).toEqual([PathSpec.fromStrPath('/own/in/rules', 'rules')])
+  })
+
+  it('never turns the globs of an exclusion file into paths', async () => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('--exclude-from', { type: 'path', action: 'append' }),
+        PATTERN,
+        FILES,
+      ],
+    })
+    ws.mount('/own/in/').registerCommands(own('grep', spec, (path) => `${path}:own\n`))
+    await ws.shell("printf 'b\\n*.bak\\n' > /own/in/rules")
+    const result = await ws.shell('grep --exclude-from /own/in/rules NEEDLE /own/in/c /ram/a')
+    expect([result.stdoutText, result.exitCode]).toEqual(['/own/in/c:own\n/ram/a:NEEDLE own\n', 0])
+    expect(calls).toHaveLength(1)
+    const flags = new FlagView(calls[0]?.[1], spec)
+    expect(flags.asPaths('exclude_from')).toEqual([PathSpec.fromStrPath('/own/in/rules', 'rules')])
+  })
+
   it('runs a command that is not joined as it did', async () => {
     ws.mount('/own/').registerCommands([
       ...own('find', CAT, (path) => `${path}:own\n`),
@@ -269,5 +305,26 @@ describe('respelled', () => {
     const own = parseFlags(parts, GREP, 'grep', '/')
     const said = respelled('grep', GREP, shared.flagKwargs, shared.texts, shared.paths, '/')
     expect(said?.flagKwargs).toEqual(own.flagKwargs)
+  })
+
+  it('keeps interleaved occurrences and path spellings', () => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('-e', { action: 'append' }),
+        new Argument('-f', { type: 'path', action: 'append' }),
+        FILES,
+      ],
+    })
+    const rules = PathSpec.fromStrPath('/own/rules')
+    const extra = PathSpec.fromStrPath('/own/extra')
+    const parts = ['-e', 'one', '-f', rules, '-e', 'two', '-f', extra]
+    const shared = parseFlags(parts, SPECS.grep ?? null, 'grep', '/')
+    const alone = parseFlags(parts, spec, 'grep', '/')
+    const said = respelled('grep', spec, shared.flagKwargs, [], [], '/')
+    expect(flagOccurrences(said?.flagKwargs ?? {})).toEqual(flagOccurrences(alone.flagKwargs))
+    const paths = new FlagView(said?.flagKwargs, spec).asPaths('f')
+    expect(paths).toHaveLength(2)
+    expect(paths[0]).toBe(rules)
+    expect(paths[1]).toBe(extra)
   })
 })

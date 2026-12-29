@@ -4,6 +4,7 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
+import { flagOccurrences } from '../../spec/flag_view.ts'
 import { prepareProgram, programFileRefusal, readProgramFile } from './program.ts'
 
 describe('program file routing', () => {
@@ -83,6 +84,35 @@ describe('grep exclude-from lists', () => {
     )
     expect(error).toBeNull()
     expect(flags.exclude_from).toEqual(['*.log', '\tkeep\u00a0'])
+  })
+
+  it('spreads each list where it was typed', async () => {
+    const bag = { exclude_from: [typed('-'), typed('-')], include: ['a'], devices: 'read' }
+    flagOccurrences(bag).push(
+      ['devices', 'skip'],
+      ['exclude_from', '-'],
+      ['include', 'a'],
+      ['exclude_from', '-'],
+      ['devices', 'read'],
+    )
+    const [, flags, rest, error] = await prepareProgram(
+      'grep',
+      ['foo'],
+      bag,
+      ENC.encode('a\n\nb\n'),
+      noDispatch,
+    )
+    expect(error).toBeNull()
+    expect(await materialize(rest)).toEqual(new Uint8Array())
+    expect(flags.exclude_from).toEqual(['a', 'b'])
+    expect(flagOccurrences(flags)).toEqual([
+      ['devices', 'skip'],
+      ['exclude_from', 'a'],
+      ['exclude_from', 'b'],
+      ['include', 'a'],
+      ['devices', 'read'],
+    ])
+    expect(flagOccurrences(bag)[1]).toEqual(['exclude_from', '-'])
   })
 
   it('reads a long run of tabs in linear time', async () => {

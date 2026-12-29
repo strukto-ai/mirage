@@ -15,7 +15,7 @@
 import { SPECS } from '../../../commands/spec/index.ts'
 import { registeredSpec, specOf } from '../../../commands/spec/builtins.ts'
 import { flagKwargName } from '../../../commands/spec/constants.ts'
-import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
+import { FlagView, flagBag, flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { Argument, CommandSpec, FlagValue, Nargs } from '../../../commands/spec/types.ts'
 import { PathSpec } from '../../../types.ts'
@@ -82,15 +82,35 @@ export function respelled(
   texts: readonly string[],
   paths: readonly PathSpec[],
   cwd: string,
+  beforeProgram?: Record<string, FlagValue>,
 ): ParsedCommand | null {
+  if (beforeProgram !== undefined) {
+    // Only the per-run switches come from the prepared search. Its
+    // patterns, globs and diagnostic locations are not command words.
+    const original = flagBag(beforeProgram)
+    for (const key of ['with_filename', 'no_mmap']) {
+      if (flags[key] === true) original[key] = true
+    }
+    flags = original
+  }
   const declared = new Map(
     [...options(specOf(cmdName))].map(([name, argument]) => [flagKwargName(name), argument]),
   )
   const own = options(spec)
   const typed = new Set(flagOccurrences(flags).map(([name]) => name))
   const words: (string | PathSpec)[] = []
-  for (const [name, value] of Object.entries(flags)) {
-    if (value === false) continue
+  const view = new FlagView(flags, specOf(cmdName))
+  // Occurrences preserve interleaved options. For path options the tape
+  // carries text, so take each classified path from the bag in turn.
+  const pathValues = new Map<string, Iterator<PathSpec, undefined>>()
+  for (const name of Object.keys(flags)) {
+    if (declared.get(name)?.type === 'path') pathValues.set(name, view.asPaths(name).values())
+  }
+  for (const [name, typedValue] of view.occurrences(...Object.keys(flags))) {
+    if (typedValue === false) continue
+    const pathsForFlag = pathValues.get(name)
+    const value = pathsForFlag === undefined ? typedValue : pathsForFlag.next().value
+    if (value === undefined) return null
     const builtin = declared.get(name)
     const option = builtin?.names.find((each) => {
       const argument = own.get(each)

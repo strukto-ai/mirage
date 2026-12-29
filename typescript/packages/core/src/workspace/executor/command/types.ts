@@ -30,6 +30,9 @@ export interface ParsedCommand {
   readonly paths: PathSpec[]
   readonly texts: string[]
   readonly flagKwargs: Record<string, FlagValue>
+  // A custom search takes the options before the builtin turns pattern
+  // files into pattern text and diagnostic locations.
+  readonly beforeProgram?: Record<string, FlagValue>
   readonly invalidOptions: string[]
   readonly ambiguousOptions: [string, readonly string[]][]
   readonly optionErrorKinds: string[]

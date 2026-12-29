@@ -7250,6 +7250,118 @@
       ]
     },
     {
+      "id": "mixed-searches-distinguish-pattern-files-from-expressions",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo HIT > /own/rules; printf 'one\\nHIT two\\n' | tee /own/a > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "arguments": [
+            {
+              "name": "-e",
+              "action": "append"
+            },
+            {
+              "name": "-f",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rg",
+          "arguments": [
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "-e",
+              "action": "append"
+            },
+            {
+              "name": "-f",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "rg -in -e hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg e i n /own/a\n/ram/a:2:HIT two\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg -f /own/rules /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\nrg f /own/a\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -f /own/rules /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep f /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "commands-registered-later-are-held-like-handed-ones",
       "settings": {
         "mode": "write",

@@ -6,7 +6,7 @@ from mirage.commands.builtin.grep_select import (
     parse_file_globs,
 )
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.view.types import MountView
 
 
@@ -53,6 +53,20 @@ def test_parse_file_globs_reads_dests_in_typed_order():
     assert parse_file_globs(inc_first) == (
         FileGlob(glob="*.tex", admit=True),
         FileGlob(glob="notes.*", admit=False),
+    )
+
+
+def test_parse_file_globs_keeps_interleaved_rules_in_line_order():
+    flags = FlagBag({"include": ["*.txt", "a.txt"], "exclude": ["a.*"]})
+    flags.occurrences = [
+        ("include", "*.txt"),
+        ("exclude", "a.*"),
+        ("include", "a.txt"),
+    ]
+    assert parse_file_globs(FlagView(flags, spec=SPECS["grep"])) == (
+        FileGlob(glob="*.txt", admit=True),
+        FileGlob(glob="a.*", admit=False),
+        FileGlob(glob="a.txt", admit=True),
     )
 
 

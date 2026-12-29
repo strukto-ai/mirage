@@ -84,6 +84,9 @@ class ParsedCommand:
     paths: list[PathSpec]
     texts: list[str]
     flag_kwargs: dict[str, FlagValue]
+    # A custom search takes the options before the builtin turns pattern
+    # files into pattern text and diagnostic locations.
+    before_program: dict[str, FlagValue] | None = None
     invalid_options: list[str] = field(default_factory=list)
     ambiguous_options: list[tuple[str, tuple[str, ...]]] = field(
         default_factory=list

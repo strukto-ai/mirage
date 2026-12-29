@@ -762,6 +762,7 @@ async def _run_cross_mount(
         find=find_expr,
         env=env,
         builtin_flags=cmd_name in _COMPOSES_OWN,
+        before_program=cross_parsed.before_program,
     )
     # A per-operand native run is single-mount by construction, so a
     # traversal operand holding nested mounts has to fan out inside
@@ -980,6 +981,7 @@ async def _run_single_mount(
                 builtin_search=builtin_search,
                 builtin_flags=single_parsed.builtin
                 and cmd_name in _COMPOSES_OWN,
+                before_program=single_parsed.before_program,
             ),
             follow=follow,
             find=find_expr,
@@ -1784,7 +1786,10 @@ async def handle_command(
                     await exec_node(cmd_str, program_error, prepared.paths),
                 )
             prepared = replace(
-                prepared, texts=program_texts, flag_kwargs=program_flags
+                prepared,
+                texts=program_texts,
+                flag_kwargs=program_flags,
+                before_program=prepared.flag_kwargs,
             )
 
     routing_scopes, flag_scopes = (

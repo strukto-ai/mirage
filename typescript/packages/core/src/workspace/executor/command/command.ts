@@ -682,6 +682,7 @@ async function runCrossMount(
       ...opts,
       builtinSearch,
       builtinFlags: COMPOSES_OWN.has(cmdName),
+      beforeProgram: csParsed.beforeProgram,
       env,
     })
   // A per-operand native run is single-mount by construction, so a
@@ -840,6 +841,7 @@ async function runSingleMount(
           argv,
           builtinSearch,
           builtinFlags: parsedLine.builtin && COMPOSES_OWN.has(cmdName),
+          beforeProgram: parsedLine.beforeProgram,
         }),
       follow,
       findExpr ?? undefined,
@@ -1397,7 +1399,7 @@ export async function handleCommand(
           ]
         }
         stdin = remaining
-        prepared = { ...prepared, texts, flagKwargs: flags }
+        prepared = { ...prepared, texts, flagKwargs: flags, beforeProgram: prepared.flagKwargs }
         pathScopes.splice(0, pathScopes.length, ...prepared.paths)
       }
     }

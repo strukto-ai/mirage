@@ -4,7 +4,7 @@ from typing import Literal
 
 from mirage.commands.spec import SPECS, flag_kwarg_name
 from mirage.commands.spec.builtins import registered_spec
-from mirage.commands.spec.flag_view import flag_occurrences
+from mirage.commands.spec.flag_view import FlagBag, FlagView, flag_occurrences
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import (
     Argument,
@@ -77,6 +77,7 @@ def respelled(
     texts: Sequence[str],
     paths: Sequence[PathSpec],
     cwd: str,
+    before_program: Mapping[str, FlagValue] | None = None,
 ) -> ParsedCommand | None:
     """One run of a builtin's name, its options read by the builtin's
     grammar, as the mount's own command takes it: each option under the name
@@ -94,7 +95,17 @@ def respelled(
         texts (Sequence[str]): the text operands.
         paths (Sequence[PathSpec]): the path operands.
         cwd (str): the working directory.
+        before_program (Mapping[str, FlagValue] | None): options with the
+            original pattern and exclusion file paths.
     """
+    if before_program is not None:
+        # Only the per-run switches come from the prepared search. Its
+        # patterns, globs and diagnostic locations are not command words.
+        original = FlagBag(before_program)
+        for key in ("with_filename", "no_mmap"):
+            if flags.get(key) is True:
+                original[key] = True
+        flags = original
     declared = {
         flag_kwarg_name(name): argument
         for name, argument in _options(SPECS[cmd_name]).items()
@@ -102,9 +113,22 @@ def respelled(
     own = _options(spec)
     typed = {name for name, _ in flag_occurrences(flags)}
     words: list[str | PathSpec] = []
-    for name, value in flags.items():
+    view = FlagView(flags, spec=SPECS[cmd_name])
+    # Occurrences preserve interleaved options. For path options the tape
+    # carries text, so take each classified path from the bag in turn.
+    path_values = {
+        name: iter(view.as_paths(name))
+        for name in flags
+        if name in declared and declared[name].type == "path"
+    }
+    for name, value in view.occurrences(*flags):
         if value is None or value is False:
             continue
+        if name in path_values:
+            path = next(path_values[name], None)
+            if path is None:
+                return None
+            value = path
         argument = declared.get(name)
         option = (
             None

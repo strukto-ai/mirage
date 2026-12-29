@@ -228,6 +228,47 @@
         "d",
         "D"
       ]
+    },
+    {
+      "id": "grep_interleaved_filters_expand_each_exclusion_list_in_place",
+      "seq": 14490271,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( mkdir -p /data/gfl/order; cd /data/gfl/order; printf 'foo\\n' > a; printf 'foo\\n' > b; printf 'foo\\n' > c; printf '\\n  \\n' > empty; printf 'a\\nb\\n' > pair; printf 'a\\n' > one; grep -l --include=a --exclude=a --include=a foo a b c; grep -l --exclude=a --include=a --exclude=a foo a b c; grep -l --exclude-from=empty --include=a --exclude-from=pair --include=a --include=b --exclude-from=one foo a b c; printf 'a\\nb\\n' | grep -rl --include=a --include=b --exclude-from=- --include=a --exclude-from=- foo . )",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nc\nb\n./a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "exclude-from",
+        "include",
+        "exclude",
+        "r",
+        "l"
+      ]
     }
   ]
 }

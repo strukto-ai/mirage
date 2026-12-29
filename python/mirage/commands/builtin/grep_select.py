@@ -53,24 +53,13 @@ def parse_file_globs(fl: FlagView) -> tuple[FileGlob, ...]:
     """The --include/--exclude rules a line typed, in line order, an
     --exclude-from's globs (read by the executor) where it stood.
 
-    The bag lists each dest's values in occurrence order and the dests
-    themselves in first-typed order, so the rebuilt list is exact
-    unless a line alternates the two kinds three or more times
-    (``--include a --exclude b --include c``), where each kind's rules
-    stay grouped at its first position. Deliberate approximation: the
-    bag is the only channel a generic reads, and it carries no
-    per-occurrence positions across two dests.
-
     Args:
         fl (FlagView): spec-bound view of the parsed flag bag.
     """
-    rules: list[FileGlob] = []
-    for name in fl.typed_order("include", "exclude", "exclude_from"):
-        admit = name == "include"
-        rules.extend(
-            FileGlob(glob=glob, admit=admit) for glob in fl.as_list(name)
-        )
-    return tuple(rules)
+    return tuple(
+        FileGlob(glob=glob, admit=name == "include")
+        for name, glob in fl.texts("include", "exclude", "exclude_from")
+    )
 
 
 def file_admitted(path: str, filters: WalkFilters) -> bool:

@@ -259,6 +259,7 @@ export async function runOnMount(
     // mounts do; a mount whose own command declares them otherwise is handed
     // them by its names (`respelled`).
     builtinFlags?: boolean
+    beforeProgram?: Record<string, FlagValue> | undefined
     env?: Record<string, string>
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
@@ -377,7 +378,15 @@ export async function runOnMount(
       // A search with no operand names its files from the cwd, which is how a
       // command of the mount's own is told it has none.
       paths = paths.filter((path) => path.rawPath !== '')
-      const said = respelled(cmdName, own, flagKwargs, texts, paths, session.cwd)
+      const said = respelled(
+        cmdName,
+        own,
+        flagKwargs,
+        texts,
+        paths,
+        session.cwd,
+        opts.beforeProgram,
+      )
       if (said === null) {
         const refused = new IncompatibleSearchGrammar(cmdName, paths[0]?.rawPath ?? mount.prefix)
         if (opts.builtinSearch === true) throw refused
