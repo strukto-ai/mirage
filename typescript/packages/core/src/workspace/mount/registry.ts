@@ -1104,7 +1104,7 @@ export class MountRegistry {
    * prefix any mount the session sees recognises, or 1 (bare first token) when
    * none does.
    */
-  matchCommandPrefix(words: string[]): number {
+  matchCommandPrefix(words: string[], access?: SessionAccess): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command
     // under the same first word (`himalaya message send`): dispatch is
@@ -1112,11 +1112,12 @@ export class MountRegistry {
     // head alone is the command name.
     if (words[0] !== undefined && this.tools.get(words[0]) !== null) return 1
     let best = 1
+    const visibility = sessionVisibility(access)
     const candidates = [...this.mountList]
     if (this.rootRef !== null) candidates.push(this.rootRef)
     for (const mount of candidates) {
       const found = mount.longestCommandMatch(words)
-      if (found > best && pathVisible(sessionVisibility(), mount.prefix)) best = found
+      if (found > best && pathVisible(visibility, mount.prefix)) best = found
     }
     return best
   }
@@ -1138,7 +1139,12 @@ export class MountRegistry {
     const visible = this.visibleMounts(access?.sessionId)
     const at = first?.virtual ?? cwd
     let mount = owningMount(visible, at)
-    if (mount?.overrides(cmdName) && !pathVisible(sessionVisibility(access), mount.prefix)) {
+    if (
+      mount !== null &&
+      (mount.overrides(cmdName) ||
+        (first !== undefined && mount.resolveCommand(cmdName) === null)) &&
+      !pathVisible(sessionVisibility(access), mount.prefix)
+    ) {
       mount = this.standIn(cmdName, mount, first, visible, access)
     }
     if (mount !== null && mount.resolveCommand(cmdName) !== null) {
@@ -1149,12 +1155,11 @@ export class MountRegistry {
   }
 
   /**
-   * The mount a line binds to where `owner`, whose own command answers to the
-   * name, is not shown: one that runs mirage's own, which asks the dispatcher for
-   * the path and reports it missing. For a name mirage has no command by, the
-   * mount that would hold the path where that one lacks it too, and otherwise
-   * `owner`, which refuses to run it. No mount's own command is handed the path.
-   * Mirrors Python's `_stand_in`.
+   * The mount a line binds to where `owner` is not shown: one that runs mirage's
+   * own command, which asks the dispatcher for the path and reports it missing.
+   * For a name mirage has no command by, the mount that would hold the path, else
+   * `owner`, which refuses to run it. No mount's own command is handed the path
+   * (`MountEntry.missing`). Mirrors Python's `_stand_in`.
    */
   private standIn(
     cmdName: string,
@@ -1167,8 +1172,7 @@ export class MountRegistry {
     const runs = [...(shown === null ? [] : [shown]), ...visible].find(
       (mount) => !mount.overrides(cmdName) && mount.resolveCommand(cmdName) !== null,
     )
-    if (runs !== undefined) return runs
-    return shown !== null && shown.resolveCommand(cmdName) === null ? shown : owner
+    return runs ?? shown ?? owner
   }
 
   /** The first discovery candidate; selecting execution may refuse ambiguity. */

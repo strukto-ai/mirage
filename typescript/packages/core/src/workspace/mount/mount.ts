@@ -40,6 +40,7 @@ import {
   virtualFlags,
   virtualKey,
 } from '../../commands/builtin/utils/paths.ts'
+import { isStdin } from '../../commands/builtin/utils/stream.ts'
 import { CLI, type CLIHandler, configClient } from '../../commands/cli/types.ts'
 import { Command, type CommandFnResult, type Context } from '../../commands/config.ts'
 import { ROOT_CWD } from '../../commands/constants.ts'
@@ -129,7 +130,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { norm, parent as folderOf } from '../../utils/path.ts'
+import { norm, ownerPrefix, parent as folderOf } from '../../utils/path.ts'
 import {
   type ByteWindow,
   isUnsatisfiableRange,
@@ -161,6 +162,7 @@ import {
   mountVoice,
   runHandler,
 } from '../executor/command/handler.ts'
+import { readerOf } from '../files.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
 import { BatchCollector, indexFailure } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
@@ -485,6 +487,17 @@ function treeCommand(cli: CLI): Command {
       (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
     ),
   })
+}
+
+/**
+ * Whether a line asks for the help or version mirage gives a command that
+ * declares none, so its handler never runs. Mirrors Python's `_answers_itself`.
+ */
+function answersItself(cmd: Command, flags: Record<string, FlagValue>): boolean {
+  return (
+    (flags.help === true && hasInjectedHelp(cmd.spec)) ||
+    (flags.version === true && hasInjectedVersion(cmd.spec))
+  )
 }
 
 // The grammar a handler sees at `ctx.spec`, named for the command it runs as
@@ -2352,6 +2365,10 @@ export class MountEntry {
             : this.commandCtx(virtualFlags(flags), ctx, '')
           const refusal = this.commandRefusal(cmdName, cmd, flags, access)
           if (refusal !== null) return [null, refusal]
+          if (user && !answersItself(cmd, flags)) {
+            const missing = this.missing(mountVoice(cmdName, paths), paths, flags, ctx)
+            if (missing !== null) return missing
+          }
           if (chargeWalkFile?.(cmd.limit) === false) return [null, new IOResult({ exitCode: 2 })]
           const result = await this.runOne(
             cmdName,
@@ -2624,19 +2641,48 @@ export class MountEntry {
         stderr: encodeText(`${shellVoice()}${cmdName}: command not found\n`),
       })
     }
-    const infoOnly =
-      (flags.help === true && hasInjectedHelp(cmd.spec)) ||
-      (flags.version === true && hasInjectedVersion(cmd.spec))
     if (
       cmd.write &&
       this.isUserCommand(served ?? cmd) &&
-      !infoOnly &&
+      !answersItself(cmd, flags) &&
       strongestModeUnder(this.prefix, this.mode, access) === MountMode.READ
     ) {
       return new IOResult({
         exitCode: failureExitCode(cmdName),
         stderr: encodeText(`${cmdName}: read-only mount at ${this.prefix}\n`),
       })
+    }
+    return null
+  }
+
+  /**
+   * The answer to a line that names a path of this mount the session does not
+   * see, null where it sees every one.
+   *
+   * A user command can reach this mount's backend through its own handle, where
+   * no gate stands between it and the path, so it is never handed one. The line
+   * answers as if the command had met a file that is not there. A path of
+   * another mount is its files' to answer. An option's value can be a path too.
+   * Mirrors Python's `MountEntry._missing`.
+   */
+  private missing(
+    voice: HandlerVoice,
+    paths: readonly PathSpec[],
+    flags: Record<string, FlagValue>,
+    ctx: Partial<Context>,
+  ): [ByteSource | null, IOResult] | null {
+    const visibility = sessionVisibility(ctx.session?.access())
+    for (const path of [...paths, ...(Object.values(flags).flat() as FlagValue[])]) {
+      if (!(path instanceof PathSpec) || isStdin(path)) continue
+      if (ownerPrefix([this.prefix], path.virtual) === null) continue
+      const seen =
+        ctx.vfs !== undefined
+          ? readerOf(ctx.vfs).visible(path)
+          : pathVisible(visibility, path.virtual)
+      if (!seen) {
+        const [printed, stderr, exitCode] = voice.fail(enoent(path))
+        return [printed, new IOResult({ exitCode, stderr })]
+      }
     }
     return null
   }
@@ -2736,6 +2782,10 @@ export class MountEntry {
         // tree's own help, and the leaf is handed the rest.
         const refusal = this.commandRefusal(prog, leaf, {}, access, root)
         if (refusal !== null) return [null, refusal]
+        if (this.isUserCommand(root)) {
+          const missing = this.missing(cliVoice(prog), paths, flags, ctx)
+          if (missing !== null) return missing
+        }
         const client = this.viewFor(access).client
         return this.runIn(
           prog,

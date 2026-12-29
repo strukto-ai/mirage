@@ -31,13 +31,14 @@ import {
 import { parseShellOptions, SHELL_SPECS, type ShellParse } from '../../../../commands/spec/shell.ts'
 import { SHELL_SYNOPSES, SYNOPSES } from '../../../../commands/spec/synopsis.ts'
 import { type CommandSpec, UsageStyle } from '../../../../commands/spec/types.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import { type RedirectResult, sessionAccess } from '../../../../context/session_context.ts'
 import { RegexError } from '../../../../rs/errors.ts'
 import { type PosixRegex, posixRegex } from '../../../../rs/regex.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { ShellBuiltin } from '../../../../shell/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { VERSION } from '../../../../version.ts'
+import type { SessionAccess } from '../../../../view/types.ts'
 import { BASH_BUILTINS, EXEC_WRAPPERS } from '../../../lookup/constants.ts'
 import { DEV_PREFIX, type MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -192,15 +193,19 @@ function shellPage(name: string): ManPage | null {
  * page. A wrapper no mount registers (`egrep`) has the page of the program it
  * runs, as Debian links one to the other.
  */
-function commandPage(name: string, registry: MountRegistry): ManPage | null {
-  for (const mount of registry.shownMounts()) {
+function commandPage(
+  name: string,
+  registry: MountRegistry,
+  access?: SessionAccess,
+): ManPage | null {
+  for (const mount of registry.shownMounts(access)) {
     if (mount.prefix === DEV_PREFIX) continue
     const cmd = mount.resolveCommand(name)
     if (cmd !== null) return specPage(name, cmd.spec)
   }
   const runs = EXEC_WRAPPERS.get(name)
   if (runs !== undefined) {
-    const page = commandPage(runs[0], registry)
+    const page = commandPage(runs[0], registry, access)
     if (page !== null) return { name, summary: page.summary, sections: page.sections }
   }
   return null
@@ -243,15 +248,19 @@ function cliLookup(name: string, registry: MountRegistry): ManPage | null {
  * Every page a name has, in the order `man` prefers them: an installed CLI's,
  * then a builtin's, then a mounted command's.
  */
-export function pagesOf(name: string, registry: MountRegistry): ManPage[] {
-  return [cliLookup(name, registry), shellPage(name), commandPage(name, registry)].filter(
+export function pagesOf(name: string, registry: MountRegistry, access?: SessionAccess): ManPage[] {
+  return [cliLookup(name, registry), shellPage(name), commandPage(name, registry, access)].filter(
     (page): page is ManPage => page !== null,
   )
 }
 
 /** The page a name opens, the first of `pagesOf`. */
-export function findPage(name: string, registry: MountRegistry): ManPage | null {
-  return pagesOf(name, registry)[0] ?? null
+export function findPage(
+  name: string,
+  registry: MountRegistry,
+  access?: SessionAccess,
+): ManPage | null {
+  return pagesOf(name, registry, access)[0] ?? null
 }
 
 /** Every page of an installed CLI's tree, the node's first. */
@@ -266,7 +275,7 @@ function* cliPages(
 }
 
 /** Every page of the manual, one per name, sorted by name. */
-function allPages(registry: MountRegistry): ManPage[] {
+function allPages(registry: MountRegistry, access?: SessionAccess): ManPage[] {
   const pages = new Map<string, ManPage>()
   for (const [head, install] of registry.tools.items()) {
     const spec = install.cli.spec
@@ -278,13 +287,13 @@ function allPages(registry: MountRegistry): ManPage[] {
     ...Object.keys(SHELL_SYNOPSES).filter((name) => BASH_BUILTINS.has(name)),
     ...SHELL_WORDS,
   ])
-  for (const mount of registry.shownMounts()) {
+  for (const mount of registry.shownMounts(access)) {
     if (mount.prefix !== DEV_PREFIX) for (const cmd of mount.allCommands()) words.add(cmd.name)
   }
   for (const [word, [runs]] of EXEC_WRAPPERS) if (words.has(runs)) words.add(word)
   for (const word of words) {
     if (pages.has(word)) continue
-    const found = findPage(word, registry)
+    const found = findPage(word, registry, access)
     if (found !== null) pages.set(word, found)
   }
   return [...pages].sort(([a], [b]) => compareCodePoints(a, b)).map(([, page]) => page)
@@ -372,6 +381,7 @@ function refusal(parse: ShellParse): string | null {
 function* lookup(
   pages: readonly string[],
   registry: MountRegistry,
+  access: SessionAccess,
 ): Generator<[string, ManPage[]]> {
   let i = 0
   while (i < pages.length) {
@@ -379,7 +389,7 @@ function* lookup(
     i += 1
     const install = registry.tools.get(name)
     if (install === null) {
-      yield [name, pagesOf(name, registry)]
+      yield [name, pagesOf(name, registry, access)]
       continue
     }
     const spec = install.cli.spec
@@ -394,7 +404,9 @@ function* lookup(
     }
     yield [
       name,
-      path.length > 0 ? [cliPage(name, path, node, spec.usageStyle)] : pagesOf(name, registry),
+      path.length > 0
+        ? [cliPage(name, path, node, spec.usageStyle)]
+        : pagesOf(name, registry, access),
     ]
   }
 }
@@ -414,6 +426,7 @@ export async function handleMan(
   const wrong = refusal(parse)
   if (wrong !== null) return usageError(wrong)
   const chosen = parse.flags
+  const access = sessionAccess(session)
   const pages = [...parse.operands]
   if (chosen['?'] !== undefined) {
     return result('man', { out: encodeText(renderHelp('man', spec, [], undefined, SYNOPSES.man)) })
@@ -426,7 +439,8 @@ export async function handleMan(
     return usageError('-f -k : incompatible options')
   }
   if (chosen.f !== undefined || chosen.k !== undefined) {
-    return summaries(pages, registry, chosen.f !== undefined, utf8Locale(envSnapshot(session)))
+    const utf8 = utf8Locale(envSnapshot(session))
+    return summaries(pages, registry, chosen.f !== undefined, utf8, access)
   }
   if (pages.length === 0) return result('man', { exitCode: 1, stderr: NO_PAGE })
   let section = ''
@@ -437,7 +451,7 @@ export async function handleMan(
   )
   const out: string[] = []
   const errors: string[] = []
-  for (const [name, found] of lookup(pages, registry)) {
+  for (const [name, found] of lookup(pages, registry, access)) {
     if (found.length === 0 || (section !== '' && section !== SECTION)) {
       const where = section !== '' ? ` in section ${section}` : ''
       errors.push(`No manual entry for ${name}${where}\n`)
@@ -462,6 +476,7 @@ async function summaries(
   registry: MountRegistry,
   isWhatis: boolean,
   utf8: boolean,
+  access: SessionAccess,
 ): Promise<RedirectResult> {
   if (words.length === 0) {
     return result('man', { exitCode: 1, stderr: `${isWhatis ? 'whatis' : 'apropos'} what?\n` })
@@ -478,11 +493,11 @@ async function summaries(
   }
   const found: ManPage[] = []
   const errors: string[] = []
-  const every = isWhatis ? [] : allPages(registry)
+  const every = isWhatis ? [] : allPages(registry, access)
   for (const [index, word] of words.entries()) {
     let hits: ManPage[] = []
     if (isWhatis) {
-      const page = findPage(word, registry)
+      const page = findPage(word, registry, access)
       hits = page !== null ? [page] : []
     } else {
       const pattern = patterns[index]

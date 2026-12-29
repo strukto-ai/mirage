@@ -8160,6 +8160,17 @@
         },
         {
           "op": "exec",
+          "command": "head /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "x\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
           "command": "meter /own/a",
           "session": "limited",
           "expect": {
@@ -8201,6 +8212,148 @@
             "value": {
               "exit_code": 0,
               "stdout": "own cat\nown meter read\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-hidden-file-is-missing-beside-one-on-another-mount",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo x | tee /own/a /own/h > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "stdout": "own cat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "stdout": "own ls\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "stdout": "own stat\n"
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own/h"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/h: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/h: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram/a\n",
+              "stderr": "ls: cannot access '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram/a\n",
+              "stderr": "ls: cannot access '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "/ram/a\n",
+              "stderr": "stat: cannot statx '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "/ram/a\n",
+              "stderr": "stat: cannot statx '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a; ls /own; stat /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "own cat\nown ls\nown stat\n",
               "stderr": ""
             }
           }

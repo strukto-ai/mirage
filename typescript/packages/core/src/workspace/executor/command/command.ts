@@ -898,7 +898,7 @@ function spanning(
       ...own.paths,
       ...Object.values(own.flagKwargs)
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
-        .filter((item): item is PathSpec => item instanceof PathSpec),
+        .filter((item): item is PathSpec => item instanceof PathSpec && !isStdin(item)),
     ]
     if (reader === null || reader.isMount(privateGrammarMount.prefix)) {
       mountPrefixes.add(privateGrammarMount.prefix)
@@ -1150,12 +1150,17 @@ export async function handleCommand(
       searchReader !== null &&
       isBuiltinGrammar(cmdName, searchGrammar.spec) &&
       operandsSpanMounts(routableScopes(cmdName, operands), searchReader))
+  // These ask every owner for its grammar, so a path the session does not see
+  // picks no mount for the others.
+  const seen = ['cat', 'ls', 'stat'].includes(cmdName)
+    ? operands.filter((path) => reader.visible(path))
+    : operands
   const ownMount =
     searchGrammar?.kind === 'local-search'
       ? searchGrammar.mount
       : registry.invocationMount(
           cmdName,
-          operands,
+          seen.length > 0 ? seen : operands,
           session.cwd,
           spelledWords(parts).slice(1),
           sessionAccess(session),

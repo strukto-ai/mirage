@@ -28,6 +28,7 @@ import type { MountEntry } from './mount.ts'
 import { MountCommandUnsupported, MountRegistry } from './registry.ts'
 import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
 import { SessionState } from '../session/session.ts'
+import { sessionAccess } from '../../context/session_context.ts'
 import { classifyPaths } from '../../utils/hidden.ts'
 import { BackendClient } from '../../core/api/base.ts'
 import { ResponseCache } from '../../core/api/responses.ts'
@@ -412,6 +413,24 @@ describe('MountRegistry.executionMount: ambiguous fallback', () => {
     expect(registry.mountForCommand('remote', access)?.prefix).toBe('/short/')
     registry.mountForPrefix('/short').visible = (sessionId) => sessionId === 'owner'
     expect(registry.executionMount('remote', [], '/', [], access)).toBeNull()
+  })
+
+  it('goes by the mounts its session sees for a name of several words', () => {
+    const registry = new MountRegistry({ '/own': new RAMStubVFS() }, MountMode.WRITE)
+    registry
+      .mountForPrefix('/own')
+      .registerCommands(
+        command({ name: 'meter read', vfs: null, spec: new CommandSpec(), fn: () => null }),
+      )
+    const limited = new SessionState({
+      sessionId: 'limited',
+      visibility: { paths: classifyPaths(['/own']) },
+    })
+    const whole = new SessionState({ sessionId: 'whole' })
+    expect(registry.matchCommandPrefix(['meter', 'read', 'x'], sessionAccess(limited))).toBe(1)
+    expect(registry.matchCommandPrefix(['meter', 'read', 'x'], sessionAccess(whole))).toBe(2)
+    expect(registry.shownMounts(sessionAccess(limited)).map((m) => m.prefix)).toEqual(['/dev/'])
+    expect(registry.shownMounts(sessionAccess(whole)).map((m) => m.prefix)).toContain('/own/')
   })
 
   it('keeps a hidden bound owner while excluding it from unbound fallback', async () => {

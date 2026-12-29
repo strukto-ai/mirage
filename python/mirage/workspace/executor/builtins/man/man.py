@@ -37,11 +37,13 @@ from mirage.commands.spec.shell import (
 )
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import CommandSpec, UsageStyle
+from mirage.context.session_context import session_access
 from mirage.rs.errors import RegexError
 from mirage.rs.regex import PosixRegex, posix_regex
 from mirage.shell.bytes import byte_view, encode_text, utf8_locale
 from mirage.shell.types import ShellBuiltin
 from mirage.version import __version__
+from mirage.view.types import SessionAccess
 from mirage.workspace.executor.builtins.help import (
     env_width,
     fill,
@@ -229,7 +231,9 @@ def _shell_page(name: str) -> ManPage | None:
     return None
 
 
-def _command_page(name: str, registry: MountRegistry) -> ManPage | None:
+def _command_page(
+    name: str, registry: MountRegistry, access: SessionAccess | None = None
+) -> ManPage | None:
     """The page of a mounted command, None when no mount registers it.
 
     A name has one spec however many mounts register it, so the first
@@ -240,8 +244,9 @@ def _command_page(name: str, registry: MountRegistry) -> ManPage | None:
     Args:
         name (str): the word.
         registry (MountRegistry): registry holding the mounts.
+        access (SessionAccess | None): owner, else the current session.
     """
-    for mount in registry.shown_mounts():
+    for mount in registry.shown_mounts(access):
         if mount.prefix == DEV_PREFIX:
             continue
         cmd = mount.resolve_command(name)
@@ -249,7 +254,7 @@ def _command_page(name: str, registry: MountRegistry) -> ManPage | None:
             return spec_page(name, cmd.spec)
     runs = EXEC_WRAPPERS.get(name)
     if runs is not None:
-        page = _command_page(runs[0], registry)
+        page = _command_page(runs[0], registry, access)
         if page is not None:
             return ManPage(name, page.summary, page.sections)
     return None
@@ -297,30 +302,36 @@ def _cli_lookup(name: str, registry: MountRegistry) -> ManPage | None:
     return None
 
 
-def pages_of(name: str, registry: MountRegistry) -> list[ManPage]:
+def pages_of(
+    name: str, registry: MountRegistry, access: SessionAccess | None = None
+) -> list[ManPage]:
     """Every page a name has, in the order ``man`` prefers them: an
     installed CLI's, then a builtin's, then a mounted command's.
 
     Args:
         name (str): the page name.
         registry (MountRegistry): registry holding mounts and installs.
+        access (SessionAccess | None): owner, else the current session.
     """
     found = (
         _cli_lookup(name, registry),
         _shell_page(name),
-        _command_page(name, registry),
+        _command_page(name, registry, access),
     )
     return [page for page in found if page is not None]
 
 
-def find_page(name: str, registry: MountRegistry) -> ManPage | None:
+def find_page(
+    name: str, registry: MountRegistry, access: SessionAccess | None = None
+) -> ManPage | None:
     """The page a name opens, the first of ``pages_of``.
 
     Args:
         name (str): the page name.
         registry (MountRegistry): registry holding mounts and installs.
+        access (SessionAccess | None): owner, else the current session.
     """
-    pages = pages_of(name, registry)
+    pages = pages_of(name, registry, access)
     return pages[0] if pages else None
 
 
@@ -343,11 +354,14 @@ def _cli_pages(
         yield from _cli_pages(head, (*path, child.name), child, style)
 
 
-def _all_pages(registry: MountRegistry) -> list[ManPage]:
+def _all_pages(
+    registry: MountRegistry, access: SessionAccess | None = None
+) -> list[ManPage]:
     """Every page of the manual, one per name, sorted by name.
 
     Args:
         registry (MountRegistry): registry holding mounts and installs.
+        access (SessionAccess | None): owner, else the current session.
     """
     pages: dict[str, ManPage] = {}
     for head, install in registry.tools.items().items():
@@ -361,13 +375,13 @@ def _all_pages(registry: MountRegistry) -> list[ManPage]:
         *(name for name in SHELL_SYNOPSES if name in BASH_BUILTINS),
         *_SHELL_WORDS,
     }
-    for mount in registry.shown_mounts():
+    for mount in registry.shown_mounts(access):
         if mount.prefix != DEV_PREFIX:
             words.update(cmd.name for cmd in mount.all_commands())
     words.update(w for w, (runs, _) in EXEC_WRAPPERS.items() if runs in words)
     for word in words:
         if word not in pages:
-            found = find_page(word, registry)
+            found = find_page(word, registry, access)
             if found is not None:
                 pages[word] = found
     return [pages[name] for name in sorted(pages)]
@@ -473,7 +487,7 @@ def _refusal(parse: ShellParse) -> str | None:
 
 
 def _lookup(
-    pages: list[str], registry: MountRegistry
+    pages: list[str], registry: MountRegistry, access: SessionAccess | None
 ) -> Iterator[tuple[str, list[ManPage]]]:
     """Each page asked for and every page it opens. Words after an
     installed CLI's head that name its subcommands make one page with
@@ -482,6 +496,7 @@ def _lookup(
     Args:
         pages (list[str]): the page names, in order.
         registry (MountRegistry): registry holding mounts and installs.
+        access (SessionAccess | None): owner, else the current session.
     """
     i = 0
     while i < len(pages):
@@ -489,7 +504,7 @@ def _lookup(
         i += 1
         install = registry.tools.get(name)
         if install is None:
-            yield name, pages_of(name, registry)
+            yield name, pages_of(name, registry, access)
             continue
         spec = install.cli.spec
         node: CommandSpec = spec
@@ -503,7 +518,7 @@ def _lookup(
         if path:
             yield name, [cli_page(name, path, node, spec.usage_style)]
         else:
-            yield name, pages_of(name, registry)
+            yield name, pages_of(name, registry, access)
 
 
 async def handle_man(
@@ -520,7 +535,7 @@ async def handle_man(
         args (Sequence[str]): the words after ``man``.
         registry (MountRegistry): registry holding mounts and installs.
         session (SessionState): the shell session, whose $MANWIDTH or
-            $COLUMNS sets the width.
+            $COLUMNS sets the width, and whose mounts have pages.
     """
     spec = SHELL_SPECS["man"]
     parse = parse_shell_options(spec, list(args))
@@ -528,6 +543,7 @@ async def handle_man(
     if wrong is not None:
         return _usage_error(wrong)
     chosen, pages = parse.flags, parse.operands
+    access = session_access(session)
     if "?" in chosen:
         page = render_help("man", spec, synopsis=SYNOPSES["man"])
         return result("man", out=encode_text(page))
@@ -538,7 +554,7 @@ async def handle_man(
         return _usage_error("-f -k : incompatible options")
     if "f" in chosen or "k" in chosen:
         utf8 = utf8_locale(env_snapshot(session))
-        return await _summaries(pages, registry, "f" in chosen, utf8)
+        return await _summaries(pages, registry, "f" in chosen, utf8, access)
     if not pages:
         return result("man", exit_code=1, stderr=NO_PAGE)
     section = ""
@@ -550,7 +566,7 @@ async def handle_man(
     )
     out: list[str] = []
     errors: list[str] = []
-    for name, found in _lookup(pages, registry):
+    for name, found in _lookup(pages, registry, access):
         if not found or section not in ("", SECTION):
             where = f" in section {section}" if section else ""
             errors.append(f"No manual entry for {name}{where}\n")
@@ -566,7 +582,11 @@ async def handle_man(
 
 
 async def _summaries(
-    words: list[str], registry: MountRegistry, whatis: bool, utf8: bool
+    words: list[str],
+    registry: MountRegistry,
+    whatis: bool,
+    utf8: bool,
+    access: SessionAccess | None,
 ) -> Result:
     """``man -f`` (each page's summary line) or ``man -k`` (every page
     whose name or summary the word matches, as an extended regular
@@ -578,6 +598,7 @@ async def _summaries(
         registry (MountRegistry): registry holding mounts and installs.
         whatis (bool): ``-f`` when True, ``-k`` when False.
         utf8 (bool): the session runs under a UTF-8 locale.
+        access (SessionAccess | None): owner, else the current session.
     """
     if not words:
         verb = "whatis" if whatis else "apropos"
@@ -598,10 +619,10 @@ async def _summaries(
             return result("man", exit_code=2, stderr=message)
     found: list[ManPage] = []
     errors: list[str] = []
-    every = [] if whatis else _all_pages(registry)
+    every = [] if whatis else _all_pages(registry, access)
     for index, word in enumerate(words):
         if whatis:
-            page = find_page(word, registry)
+            page = find_page(word, registry, access)
             hits = [page] if page is not None else []
         else:
             hits = [

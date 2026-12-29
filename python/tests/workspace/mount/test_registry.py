@@ -437,6 +437,28 @@ def test_fallback_builtin_read_forms_do_not_count_as_writes(name, argv):
     assert reg.execution_mount(name, [], "/", argv) is first
 
 
+def test_a_name_of_several_words_goes_by_the_mounts_its_session_sees():
+    reg = MountRegistry()
+    _register_cmd(reg.mount("/own", RAMVFS(), MountMode.WRITE), "meter read")
+    limited, whole = (
+        SessionAccess(
+            session_id=name,
+            visibility=visibility,
+            umask=0o22,
+            shopts={},
+            mount_modes=None,
+        )
+        for name, visibility in (
+            ("limited", Visibility(paths=HiddenPaths(paths=("/own",)))),
+            ("whole", None),
+        )
+    )
+    assert reg.match_command_prefix(["meter", "read", "x"], limited) == 1
+    assert reg.match_command_prefix(["meter", "read", "x"], whole) == 2
+    assert [m.prefix for m in reg.shown_mounts(limited)] == ["/dev/"]
+    assert "/own/" in [m.prefix for m in reg.shown_mounts(whole)]
+
+
 def test_fallback_uses_session_modes_and_visibility():
     reg = MountRegistry()
     first = reg.mount("/longer", RAMVFS(), MountMode.WRITE)

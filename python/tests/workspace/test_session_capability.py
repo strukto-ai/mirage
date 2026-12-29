@@ -184,6 +184,167 @@ async def test_a_hidden_mount_reads_the_same_whatever_it_registers(line):
     assert called == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("wc /own/h", (1, "", "wc: /own/h: No such file or directory\n")),
+        (
+            "wc /own/a /own/h",
+            (1, "", "wc: /own/h: No such file or directory\n"),
+        ),
+        ("wc /own/k/x", (1, "", "wc: /own/k/x: No such file or directory\n")),
+        ("wc /own/l", (1, "", "wc: /own/l: No such file or directory\n")),
+        ("cd /own; meter h", (1, "", "meter: h: No such file or directory\n")),
+        (
+            "meter --from /own/h /own/a",
+            (1, "", "meter: /own/h: No such file or directory\n"),
+        ),
+        (
+            "meter -f /own/a -f /own/h",
+            (1, "", "meter: /own/h: No such file or directory\n"),
+        ),
+        (
+            "tool get /own/h",
+            (1, "", "tool get: /own/h: No such file or directory\n"),
+        ),
+        (
+            "tool get --from /own/h",
+            (1, "", "tool get: /own/h: No such file or directory\n"),
+        ),
+        (
+            "xargs wc <<< /own/h",
+            (123, "", "wc: /own/h: No such file or directory\n"),
+        ),
+        (
+            "cat /own/h /ram/a",
+            (1, "x\n", "cat: /own/h: No such file or directory\n"),
+        ),
+    ],
+)
+async def test_a_hidden_file_is_not_handed_to_its_mounts_own_command(
+    line, answer
+):
+    called = []
+    options = (
+        Argument("--from", type="path"),
+        Argument("-f", type="path", action="append"),
+        Argument("paths", type="path", nargs="*"),
+    )
+
+    async def handler(client, paths, texts, ctx):
+        called.append(paths)
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace(
+        {"/own": own, "/ram": _seed("a", b"x\n")}, mode=MountMode.WRITE
+    )
+    tree = CLI(
+        spec=CommandSpec(
+            name="tool",
+            subcommands=(CommandSpec(name="get", arguments=options),),
+        ),
+        handlers={"get": CLIHandler(handler)},
+    )
+    ws.mount("/own").register_commands(
+        [
+            *(
+                command(name, vfs="ram", spec=CommandSpec(arguments=options))(
+                    handler
+                )
+                for name in ("wc", "cat", "meter")
+            ),
+            tree,
+        ]
+    )
+    ws.create_session(
+        "agent", profile={"paths": {"hide": ["/own/h", "/own/k"]}}
+    )
+    try:
+        await ws.shell("ln -s /own/h /own/l")
+        io = await ws.shell(line, session_id="agent")
+        assert (
+            io.exit_code,
+            await io.stdout_str(),
+            await io.stderr_str(),
+        ) == answer
+        assert called == []
+        for shown in ("wc /own/a", "tool get --from /own/a", "meter"):
+            io = await ws.shell(shown, session_id="agent")
+            assert (io.exit_code, io.stdout) == (0, b"own\n")
+        assert len(called) == 3
+        info = await ws.shell("meter --help /own/h", session_id="agent")
+        assert info.exit_code == 0
+        assert info.stdout == (await ws.shell("meter --help")).stdout
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_root_command_is_not_handed_a_path_of_a_hidden_mount():
+    handed = []
+
+    @command(
+        "stamp",
+        vfs="ram",
+        spec=CommandSpec(
+            arguments=(Argument("paths", type="path", nargs="*"),)
+        ),
+    )
+    async def stamp(client, paths, texts, ctx):
+        handed.append([path.virtual for path in paths])
+        return b"stamp\n", IOResult()
+
+    ws = Workspace(
+        {"/": _seed("a", b"x\n"), "/secret": _seed("b", b"x\n")},
+        mode=MountMode.WRITE,
+    )
+    ws.mount("/").register_commands([stamp])
+    ws.create_session("agent", profile={"paths": {"hide": ["/secret"]}})
+    try:
+        for line in (
+            "stamp /a /secret/b",
+            "stamp /secret/b /a",
+            "stamp /secret/b",
+        ):
+            io = await ws.shell(line, session_id="agent")
+            assert (io.exit_code, io.stderr) == (
+                1,
+                b"stamp: /secret/b: No such file or directory\n",
+            )
+        assert handed == []
+        assert (await ws.shell("stamp /a", session_id="agent")).exit_code == 0
+        assert handed == [["/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_dash_an_option_reads_is_on_no_mount():
+    spec = CommandSpec(
+        arguments=(
+            Argument("-f", type="path", action="append"),
+            Argument("paths", type="path", nargs="*"),
+        )
+    )
+
+    @command("sort", vfs="ram", spec=spec)
+    async def handler(client, paths, texts, ctx):
+        return b"own\n", IOResult()
+
+    ws = Workspace(
+        {"/": RAMVFS(), "/own": _seed("a", b"x\n")}, mode=MountMode.WRITE
+    )
+    ws.mount("/own").register_commands([handler])
+    try:
+        io = await ws.shell("echo x | sort -f - /own/a")
+        assert (io.exit_code, io.stdout) == (0, b"own\n")
+    finally:
+        await ws.close()
+
+
 def test_a_mount_the_role_does_not_name_stays_reachable():
     # The other half of the same rule, and the behavior change worth
     # pinning: naming one mount is not an allowlist over the rest.

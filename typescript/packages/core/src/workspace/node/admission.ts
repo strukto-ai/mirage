@@ -1025,7 +1025,7 @@ function wordHints(
   namespace: Namespace | null,
   asProgram?: boolean,
 ): [(ValueType | null)[] | null, (string | null)[] | null] {
-  const consumed = registry.matchCommandPrefix([...line])
+  const consumed = registry.matchCommandPrefix([...line], sessionAccess(session))
   const joined = line.slice(0, consumed).join(' ')
   if (TEST_NAMES.has(joined)) return [fileOperands(joined, line.slice(1)), null]
   const consumer = lookup(joined, session, registry, undefined, asProgram)

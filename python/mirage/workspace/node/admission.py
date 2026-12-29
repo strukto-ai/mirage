@@ -1402,7 +1402,7 @@ async def _word_hints(
         namespace (Namespace | None): the session's visible mounts and links.
         as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
-    consumed = registry.match_command_prefix(line)
+    consumed = registry.match_command_prefix(line, session_access(session))
     joined = " ".join(line[:consumed])
     if joined in TEST_NAMES:
         return file_operands(joined, line[1:]), None

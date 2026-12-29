@@ -1130,7 +1130,9 @@ def _spanning(
         span_scopes = list(own.paths)
         for value in own.flag_kwargs.values():
             items = value if isinstance(value, list) else [value]
-            span_scopes += [i for i in items if isinstance(i, PathSpec)]
+            span_scopes += [
+                i for i in items if isinstance(i, PathSpec) and not is_stdin(i)
+            ]
         if reader is None or reader.is_mount(private_grammar_mount.prefix):
             mount_prefixes.add(private_grammar_mount.prefix)
     for s in span_scopes:
@@ -1469,13 +1471,18 @@ async def handle_command(
             )
         )
     )
+    # These ask every owner for its grammar, so a path the session does not
+    # see picks no mount for the others.
+    binding = operands
+    if cmd_name in {"cat", "ls", "stat"}:
+        binding = [s for s in operands if reader.visible(s)] or operands
     own_mount = (
         search_grammar.search_mount
         if search_grammar is not None
         and search_grammar.search_mount is not None
         else registry.invocation_mount(
             cmd_name,
-            operands,
+            binding,
             session.cwd,
             spelled_words(parts[1:]),
             session_access(session),

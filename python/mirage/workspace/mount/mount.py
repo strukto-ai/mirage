@@ -73,6 +73,7 @@ from mirage.commands.builtin.utils.paths import (
     virtual_flags,
     virtual_key,
 )
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import (
     Command,
@@ -173,7 +174,7 @@ from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import norm
+from mirage.utils.path import norm, owner_prefix
 from mirage.utils.path import parent as folder_of
 from mirage.utils.ranges import (
     ByteWindow,
@@ -199,6 +200,7 @@ from mirage.workspace.dispatcher.search_batch import (
     index_failure,
 )
 from mirage.workspace.executor.command.handler import (
+    HandlerVoice,
     answered,
     call_leaf,
     cli_voice,
@@ -206,6 +208,7 @@ from mirage.workspace.executor.command.handler import (
     mount_voice,
     run_handler,
 )
+from mirage.workspace.files import reader_of
 from mirage.workspace.lookup.constants import INTERPRETER_NAMES
 from mirage.workspace.mount.constants import (
     HANDED,
@@ -497,6 +500,19 @@ def _tree_command(cli: CLI) -> Command:
             handler.write or handler.write_when or handler.write_if is not None
             for handler in cli.handlers.values()
         ),
+    )
+
+
+def _answers_itself(cmd: Command, flags: Mapping[str, FlagValue]) -> bool:
+    """Whether a line asks for the help or version mirage gives a command
+    that declares none, so its handler never runs.
+
+    Args:
+        cmd (Command): the command.
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return (flags.get("help") is True and has_injected_help(cmd.spec)) or (
+        flags.get("version") is True and has_injected_version(cmd.spec)
     )
 
 
@@ -1501,6 +1517,12 @@ class MountEntry:
                     refusal = self._command_refusal(cmd_name, cmd, flags)
                     if refusal is not None:
                         return None, refusal
+                    if user and not _answers_itself(cmd, flags):
+                        missing = self._missing(
+                            mount_voice(cmd_name, paths), paths, flags, ctx
+                        )
+                        if missing is not None:
+                            return missing
                     if charge_walk_file is not None and not charge_walk_file(
                         cmd.limit
                     ):
@@ -1890,13 +1912,10 @@ class MountEntry:
                     f"{shell_voice()}{cmd_name}: command not found\n"
                 ),
             )
-        info_only = (
-            flags.get("help") is True and has_injected_help(cmd.spec)
-        ) or (flags.get("version") is True and has_injected_version(cmd.spec))
         if (
             cmd.write
             and user
-            and not info_only
+            and not _answers_itself(cmd, flags)
             and strongest_mode_under(self.prefix, self.mode) == MountMode.READ
         ):
             return IOResult(
@@ -1905,6 +1924,51 @@ class MountEntry:
                     f"{cmd_name}: read-only mount at {self.prefix}\n"
                 ),
             )
+        return None
+
+    def _missing(
+        self,
+        voice: HandlerVoice,
+        paths: list[PathSpec],
+        flags: Mapping[str, FlagValue],
+        ctx: Context,
+    ) -> tuple[ByteSource | None, IOResult] | None:
+        """The answer to a line that names a path of this mount the session
+        does not see, None where it sees every one.
+
+        A user command can reach this mount's backend through its own
+        handle, where no gate stands between it and the path, so it is never
+        handed one. The line answers as if the command had met a file that
+        is not there. A path of another mount is its files' to answer.
+
+        Args:
+            voice (HandlerVoice): how the command words a failure.
+            paths (list[PathSpec]): the path operands.
+            flags (Mapping[str, FlagValue]): the options, whose values can
+                be paths too.
+            ctx (Context): the command's context.
+        """
+        values = [
+            item
+            for value in flags.values()
+            for item in (value if isinstance(value, list) else [value])
+        ]
+        visibility = session_visibility()
+        for path in (*paths, *values):
+            if (
+                not isinstance(path, PathSpec)
+                or is_stdin(path)
+                or owner_prefix((self.prefix,), path.virtual) is None
+            ):
+                continue
+            seen = (
+                reader_of(ctx.vfs).visible(path)
+                if ctx.vfs is not None
+                else path_visible(visibility, path.virtual)
+            )
+            if not seen:
+                printed, stderr, code = voice.fail(enoent(path))
+                return printed, IOResult(exit_code=code, stderr=stderr)
         return None
 
     async def _run_one(
@@ -2019,6 +2083,10 @@ class MountEntry:
                 refusal = self._command_refusal(prog, leaf, {}, root)
                 if refusal is not None:
                     return None, refusal
+                if self._is_user_command(root):
+                    missing = self._missing(cli_voice(prog), paths, flags, ctx)
+                    if missing is not None:
+                        return missing
                 token = bind_caller(
                     current_caller().changed({"declared": handler.limit})
                 )
