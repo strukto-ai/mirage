@@ -59,7 +59,8 @@
         "tidb-filesystem",
         "gdrive",
         "gdrive-folder",
-        "box"
+        "box",
+        "console-redis"
       ],
       "command": "(sh -c 'exit 4' & wait $!; echo rc=$?) 2>/dev/null",
       "expect": {

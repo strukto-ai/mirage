@@ -1117,16 +1117,6 @@ function writeOnBatchHit(
 }
 
 /**
- * A RAM mount whose named records fail their stat and read.
- *
- * The shape of one broken record behind a REST collection: the listing
- * names it, and every question about it errors with whatever the
- * upstream said, which is no filesystem code at all. Its commands ask the
- * same functions, so ls and find meet the record where a remote mount's
- * commands do, and with no readTree of its own, as such a mount has none,
- * find stats each entry.
- */
-/**
  * A RAM mount that names no file's size, as an API mount whose service sizes
  * a file only by sending it: its stat, listing and tree rows carry none.
  * Mirrors Python's `SizelessRAMVFS`.
@@ -1152,6 +1142,10 @@ function sizeless(row: FileStat): FileStat {
   return row.type === FileType.FILE ? row.with({ size: null }) : row
 }
 
+/**
+ * Model a REST collection that lists names but needs a separate stat
+ * for each record. Neither a listing row nor a tree can answer it.
+ */
 class FailingRAMVFS extends RAMVFS {
   static {
     Object.defineProperty(
@@ -1168,6 +1162,10 @@ class FailingRAMVFS extends RAMVFS {
     super()
     this.failing = new Set(spec.failing)
     this.readErrors = new Map(Object.entries(spec.read_errors ?? {}))
+  }
+
+  override listedStat(_row: FileStat): null {
+    return null
   }
 
   override stat(path: PathSpec): Promise<FileStat> {

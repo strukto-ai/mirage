@@ -16,25 +16,16 @@ import asyncio
 import json
 import os
 import shutil
-import sys
 import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
 
-_INTEG_DIR = str(Path(__file__).resolve().parent)
-_INTEG_ALIASES = {_INTEG_DIR, str(Path(__file__).parent), ""}
-_ON_PATH = any(p in _INTEG_ALIASES for p in sys.path)
-sys.path[:] = [p for p in sys.path if p not in _INTEG_ALIASES]
+from pydantic import SecretStr
+from pymongo import AsyncMongoClient
 
-from pydantic import SecretStr  # noqa: E402
-from pymongo import AsyncMongoClient  # noqa: E402
-
-from mirage import MountMode, Workspace  # noqa: E402
-from mirage.vfs.gridfs import GridFSConfig, GridFSVFS  # noqa: E402
-
-if _ON_PATH:
-    sys.path.insert(0, _INTEG_DIR)
+from mirage import MountMode, Workspace
+from mirage.vfs.gridfs import GridFSConfig, GridFSVFS
 
 URI = os.environ.get("MONGODB_URI", "mongodb://localhost:27017")
 

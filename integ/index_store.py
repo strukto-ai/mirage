@@ -23,16 +23,9 @@ an unversioned one as none), and its own ``invalidate`` as an expiry the
 writer's listing honours while the entries stay.
 """
 
-# ruff: noqa: E402
-
-import sys
-from pathlib import Path
-
-_INTEG_DIR = str(Path(__file__).parent)
-sys.path[:] = [p for p in sys.path if p not in (_INTEG_DIR, "")]
-
 import asyncio
 import os
+import sys
 
 from mirage import ContentType, FileStat, FileType, Workspace
 from mirage.cache.index import (

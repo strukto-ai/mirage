@@ -1,13 +1,13 @@
 {
+  "targets": [
+    "ram",
+    "opfs",
+    "console-redis"
+  ],
   "cases": [
     {
       "id": "console_bg_wait_adopts_output",
       "seq": 509000,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "(echo out; echo err 1>&2) & wait",
       "expect": {
         "exit": 0,
@@ -16,43 +16,8 @@
       }
     },
     {
-      "id": "console_bg_wait_exit_code",
-      "seq": 509002,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
-      "command": "(sh -c 'exit 4' & wait $!; echo rc=$?) 2>/dev/null",
-      "expect": {
-        "exit": 0,
-        "stdout": "rc=4\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "console_kill_by_bg_id",
-      "seq": 509004,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
-      "command": "(sleep 5 & kill $! && echo killed) 2>/dev/null",
-      "expect": {
-        "exit": 0,
-        "stdout": "killed\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "console_bg_write_lands",
       "seq": 509006,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "(echo payload > /data/console-bg.txt & wait) 2>/dev/null; cat /data/console-bg.txt; rm /data/console-bg.txt",
       "expect": {
         "exit": 0,
@@ -63,11 +28,6 @@
     {
       "id": "console_managed_pid_matches_jobs_p",
       "seq": 509008,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 5 & p=$!; j=$(jobs -p); test \"$p\" = \"$j\" && echo pid-ok || echo \"p=$p j=$j\"; kill \"$p\"; wait \"$p\" 2>/dev/null || :",
       "expect": {
         "exit": 0,
@@ -78,11 +38,6 @@
     {
       "id": "console_disowned_process_remains_visible",
       "seq": 509010,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 5 & p=$!; disown \"$p\"; ps | grep \"^$p\" >/dev/null && echo visible; kill \"$p\"",
       "expect": {
         "exit": 0,
@@ -93,11 +48,6 @@
     {
       "id": "console_shell_identity_is_virtual",
       "seq": 509012,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "s=$$; test \"$s\" = \"$(echo $$)\" && echo shell-ok",
       "expect": {
         "exit": 0,
@@ -108,11 +58,6 @@
     {
       "id": "console_redirected_pipeline_stages_are_processes",
       "seq": 509014,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "ps -o args= | grep -x 'ps -o args=' 2>/dev/null",
       "expect": {
         "exit": 0,
@@ -123,11 +68,6 @@
     {
       "id": "console_reassociated_pipeline_stages_are_processes",
       "seq": 509016,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "true && ps -o args= | grep -x 'ps -o args=' 2>/dev/null",
       "expect": {
         "exit": 0,
@@ -138,11 +78,6 @@
     {
       "id": "console_ps_names_each_process_machine",
       "seq": 509018,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "ps | head -1; ps -o machine -p $$",
       "expect": {
         "exit": 0,
@@ -153,11 +88,6 @@
     {
       "id": "console_ps_forest_draws_a_job_under_its_shell",
       "seq": 509020,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 8 & ps --forest -o args= | grep -c '^ \\\\_ sleep 8$'; ps f -o args= | grep -c '^ \\\\_ sleep 8$'; kill $!; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -168,11 +98,6 @@
     {
       "id": "console_mirage_pids_start_past_machine_pids",
       "seq": 509022,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "[ $$ -gt 4194304 ] && echo mirage; kill 412; echo kill=$?; kill -0 412; echo probe=$?; wait 412; echo wait=$?; ps -p 412 -o pid=; echo ps=$?",
       "expect": {
         "exit": 0,
@@ -183,11 +108,6 @@
     {
       "id": "console_jobs_marks_the_newest_two",
       "seq": 509024,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 8 & sleep 9 & jobs; kill %1 %2; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -198,11 +118,6 @@
     {
       "id": "console_a_background_pipeline_is_its_stages",
       "seq": 509026,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 8 | cat & p=$!; [ \"$(ps -o cmd= -p $p)\" = cat ] && echo last; jobs -l | sed -E 's/[0-9]{7}/N/'; ps -o ppid= -p $p | grep -c \"^ *$$\\$\"; kill %1; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -213,11 +128,6 @@
     {
       "id": "console_kill_stop_holds_a_job_until_cont",
       "seq": 509028,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 8 & kill -STOP %1; ps -o stat= -p $!; kill %1; jobs; kill -CONT %1; wait %1; echo $?",
       "expect": {
         "exit": 0,
@@ -228,11 +138,6 @@
     {
       "id": "console_ppid_names_the_parent_shell",
       "seq": 509030,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "echo $PPID; bash -c \"[ \\$PPID = $$ ] && echo parent\"; PPID=1",
       "expect": {
         "exit": 1,
@@ -243,11 +148,6 @@
     {
       "id": "console_ps_last_on_a_line_is_the_shell",
       "seq": 509032,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "echo a; ps -o cmd=",
       "expect": {
         "exit": 0,
@@ -258,11 +158,6 @@
     {
       "id": "console_ps_before_more_of_a_line_is_a_child",
       "seq": 509034,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "ps -o cmd=; echo b",
       "expect": {
         "exit": 0,
@@ -273,11 +168,6 @@
     {
       "id": "console_job_specs_name_the_newest_jobs",
       "seq": 509036,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 30 & sleep 31 & jobs %%; jobs %-; kill %+ %-; wait; echo $?; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -288,11 +178,6 @@
     {
       "id": "console_job_specs_name_a_command",
       "seq": 509038,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 30 & jobs %sleep; jobs %?30; kill %?30; wait; echo $?; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -303,11 +188,6 @@
     {
       "id": "console_a_second_wait_answers_the_status",
       "seq": 509040,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sh -c 'exit 3' & p=$!; wait $p; echo $?; wait $p; echo $?",
       "expect": {
         "exit": 0,
@@ -318,11 +198,6 @@
     {
       "id": "console_jobs_marks_finished_jobs",
       "seq": 509042,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 30 & true & sleep 0.2; jobs; kill %1; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -333,11 +208,6 @@
     {
       "id": "console_jobs_stopped_timeout_holds_its_deadline",
       "seq": 509043,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "timeout 0.3 sleep 30 & p=$!; sleep 0.1; kill -STOP $p; sleep 0.6; ps -o stat= -p $p | cut -c1; kill -CONT $p; wait $p; echo $?",
       "expect": {
         "exit": 0,
@@ -348,11 +218,6 @@
     {
       "id": "console_jobs_timeout_stop_ends_at_kill",
       "seq": 509044,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "timeout --foreground -s STOP -k 0.2 0.2 sleep 5; echo $?",
       "expect": {
         "exit": 0,
@@ -363,11 +228,6 @@
     {
       "id": "console_jobs_held_term_answers_as_term",
       "seq": 509045,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 30 & p=$!; sleep 0.1; kill -STOP $p; sleep 0.1; kill $p; ps -o stat= -p $p | cut -c1; kill -CONT $p; wait $p; echo $?",
       "expect": {
         "exit": 0,
@@ -378,11 +238,6 @@
     {
       "id": "console_bare_wait_leaves_the_last_ended_job",
       "seq": 509046,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "false & sleep 0.1; wait; jobs; echo --; jobs",
       "expect": {
         "exit": 0,
@@ -393,11 +248,6 @@
     {
       "id": "console_bare_wait_forgets_the_job_it_ended_on",
       "seq": 509052,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 1 & sleep 0.05 & wait; jobs; echo --; sleep 0.05 & sleep 1 & wait; jobs; echo --",
       "expect": {
         "exit": 0,
@@ -408,11 +258,6 @@
     {
       "id": "console_jobs_marks_leave_with_a_marked_job",
       "seq": 509047,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "true & p=$!; false & sleep 0.1; wait $p; jobs; echo --",
       "expect": {
         "exit": 0,
@@ -423,11 +268,6 @@
     {
       "id": "console_jobs_marks_go_to_a_running_job",
       "seq": 509048,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "true & p=$!; sleep 0.3 & wait $p; jobs; echo --; wait",
       "expect": {
         "exit": 0,
@@ -438,11 +278,6 @@
     {
       "id": "console_disowned_running_job_waits_as_zero",
       "seq": 509049,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 1 & p=$!; disown %1; wait $p; echo $?; kill $p",
       "expect": {
         "exit": 0,
@@ -453,11 +288,6 @@
     {
       "id": "console_disowned_ended_job_keeps_its_status",
       "seq": 509050,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "false & p=$!; sleep 0.1; disown; wait $p; echo $?",
       "expect": {
         "exit": 0,
@@ -468,11 +298,6 @@
     {
       "id": "console_timeout_killed_is_reported",
       "seq": 509051,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "{ timeout -s KILL 0.1 sleep 1; echo $?; } 2>&1 | sed -E 's/: +[0-9]+ Killed +/: /'",
       "expect": {
         "exit": 0,
@@ -483,11 +308,6 @@
     {
       "id": "console_wait_on_the_last_stage_waits_the_pipeline",
       "seq": 509053,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( set -o pipefail; (sleep 0.2; exit 4) | true & p=$!; wait $p; echo $? )",
       "expect": {
         "exit": 0,
@@ -498,11 +318,6 @@
     {
       "id": "console_wait_n_takes_a_stage_pid",
       "seq": 509054,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( (sleep 0.2; exit 4) | (exit 5) & p=$!; wait -n $p; echo $? )",
       "expect": {
         "exit": 0,
@@ -513,11 +328,6 @@
     {
       "id": "console_wait_p_names_the_stage_it_answers",
       "seq": 509055,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( true | (exit 5) & p=$!; wait -p v $p; echo $? $([ \"$v\" = \"$p\" ] && echo same) )",
       "expect": {
         "exit": 0,
@@ -528,11 +338,6 @@
     {
       "id": "console_wait_p_names_a_saved_status",
       "seq": 509056,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( (exit 3) & p=$!; wait $p; echo $?; wait -p v $p; echo $? $([ \"$v\" = \"$p\" ] && echo same) )",
       "expect": {
         "exit": 0,
@@ -543,11 +348,6 @@
     {
       "id": "console_disown_takes_a_stage_pid",
       "seq": 509057,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 5 | sleep 5 & p=$!; f=$(jobs -p); disown $p; echo $?; jobs; echo end; kill $f $p; unset f p",
       "expect": {
         "exit": 0,
@@ -558,11 +358,6 @@
     {
       "id": "console_job_specs_follow_the_marks",
       "seq": 509058,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( sleep 8 & false & sleep 8 & q=$!; sleep 0.1; disown %3; kill $q; jobs %+; jobs %-; echo --; jobs; kill %+; wait; jobs >/dev/null )",
       "expect": {
         "exit": 0,
@@ -573,11 +368,6 @@
     {
       "id": "console_ps_before_a_final_separator_is_the_shell",
       "seq": 509059,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "echo a; ps -o cmd=;",
       "expect": {
         "exit": 0,
@@ -588,11 +378,6 @@
     {
       "id": "console_timeout_deadline_reaches_a_stopped_child",
       "seq": 509060,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( timeout 1 sleep 30 & p=$!; sleep 0.1; c=$(ps -o pid=,cmd= | awk '$2==\"sleep\"&&$3==\"30\"{print $1}'); kill -STOP $c; wait $p; echo $? )",
       "expect": {
         "exit": 0,
@@ -603,11 +388,6 @@
     {
       "id": "console_timeout_stopped_itself_goes_on_to_kill",
       "seq": 509061,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( timeout -s STOP -k 0.1 0.1 sleep 3 & p=$!; until [ \"$(ps -o stat= -p $p | cut -c1)\" = T ]; do sleep 0.05; done; ps -o stat= -p $p | cut -c1; kill -CONT $p; wait $p; echo $? ) 2>/dev/null",
       "expect": {
         "exit": 0,
@@ -618,11 +398,6 @@
     {
       "id": "console_bare_wait_discards_what_it_reaped",
       "seq": 509062,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( sleep 0.1 & p=$!; wait; wait \"$p\" 2>/dev/null; echo $? )",
       "expect": {
         "exit": 0,
@@ -633,11 +408,6 @@
     {
       "id": "console_timeout_under_a_redirect_is_its_own_job",
       "seq": 509063,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "( timeout -s STOP -k 0.1 0.1 sleep 3 > /data/c-to & p=$!; until [ \"$(ps -o stat= -p $p | cut -c1)\" = T ]; do sleep 0.05; done; ps -o stat= -p $p | cut -c1; kill -CONT $p; wait $p; echo $?; rm /data/c-to ) 2>/dev/null",
       "expect": {
         "exit": 0,
@@ -648,11 +418,6 @@
     {
       "id": "console_a_substitution_forgets_ended_jobs",
       "seq": 509064,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "false & sleep 0.1; sleep 5 & j=$(jobs; jobs -p | wc -l); echo \"$j\"; kill $!; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -663,11 +428,6 @@
     {
       "id": "console_a_substitution_lists_a_killed_job",
       "seq": 509065,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "sleep 5 & sleep 6 & kill %1; sleep 0.1; j=$(jobs); echo \"$j\"; kill %2; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,
@@ -678,11 +438,6 @@
     {
       "id": "console_a_nested_substitution_lists_its_callers_job",
       "seq": 509066,
-      "targets": [
-        "ram",
-        "opfs",
-        "console-redis"
-      ],
       "command": "true & sleep 0.1; x=$(sleep 4 & y=$(jobs -p); echo \"$y\" | wc -w; kill $!); echo \"$x\"; wait; jobs >/dev/null",
       "expect": {
         "exit": 0,

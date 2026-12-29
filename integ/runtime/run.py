@@ -12,40 +12,35 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+import builtins
+import contextlib
+import copy
+import dataclasses
+import errno
+import faulthandler
+import functools
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import signal
 import sys
+import tempfile
+import traceback
+import uuid
+import weakref
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
+from typing import Any, TextIO
+from urllib.parse import quote
 
-_RUNTIME_DIR = str(Path(__file__).parent)
-_INTEG_DIR = str(Path(__file__).parent.parent)
-sys.path[:] = [p for p in sys.path if p not in (_RUNTIME_DIR, _INTEG_DIR, "")]
-
-import asyncio  # noqa: E402
-import builtins  # noqa: E402
-import contextlib  # noqa: E402
-import copy  # noqa: E402
-import dataclasses  # noqa: E402
-import errno  # noqa: E402
-import faulthandler  # noqa: E402
-import functools  # noqa: E402
-import hashlib  # noqa: E402
-import io  # noqa: E402
-import json  # noqa: E402
-import logging  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-import shlex  # noqa: E402
-import shutil  # noqa: E402
-import signal  # noqa: E402
-import tempfile  # noqa: E402
-import traceback  # noqa: E402
-import uuid  # noqa: E402
-import weakref  # noqa: E402
-from collections import Counter  # noqa: E402
-from collections.abc import AsyncIterator, Callable, Sequence  # noqa: E402
-from typing import Any, TextIO  # noqa: E402
-from urllib.parse import quote  # noqa: E402
-
-from mirage import (  # noqa: E402
+from mirage import (
     EXTERNAL_COMMANDS,
     FileEntry,
     FileRead,
@@ -55,23 +50,23 @@ from mirage import (  # noqa: E402
     ProcessExecutorMixin,
     Workspace,
 )
-from mirage.cache.file.config import CacheConfig  # noqa: E402
-from mirage.commands.cli.functions import functions_cli  # noqa: E402
-from mirage.commands.cli.specs import cli_spec_for  # noqa: E402
-from mirage.commands.cli.types import CLI  # noqa: E402
-from mirage.commands.config import Context  # noqa: E402
-from mirage.commands.spec.types import CommandSpec  # noqa: E402
-from mirage.errors import FsCondition, classify  # noqa: E402
-from mirage.errors.fs import fs_error  # noqa: E402
-from mirage.execution.process.types import ProcessState  # noqa: E402
-from mirage.fuse.fs import MirageFS  # noqa: E402
-from mirage.mount.core import MountCore  # noqa: E402
-from mirage.observe.context import revision_for  # noqa: E402
-from mirage.observe.record import OpRecord  # noqa: E402
-from mirage.policy import Policy  # noqa: E402
-from mirage.policy.constants import METADATA_OPS  # noqa: E402
-from mirage.policy.errors import PolicyDenied, PolicyError  # noqa: E402
-from mirage.policy.types import (  # noqa: E402
+from mirage.cache.file.config import CacheConfig
+from mirage.commands.cli.functions import functions_cli
+from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.types import CLI
+from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
+from mirage.errors import FsCondition, classify
+from mirage.errors.fs import fs_error
+from mirage.execution.process.types import ProcessState
+from mirage.fuse.fs import MirageFS
+from mirage.mount.core import MountCore
+from mirage.observe.context import revision_for
+from mirage.observe.record import OpRecord
+from mirage.policy import Policy
+from mirage.policy.constants import METADATA_OPS
+from mirage.policy.errors import PolicyDenied, PolicyError
+from mirage.policy.types import (
     CommandContext,
     Deny,
     ExecuteResultContext,
@@ -80,30 +75,30 @@ from mirage.policy.types import (  # noqa: E402
     VfsContext,
     VfsResultContext,
 )
-from mirage.runtime.base import Runtime  # noqa: E402
-from mirage.runtime.constants import IN_PROCESS  # noqa: E402
-from mirage.runtime.mixin import LineExecutorMixin  # noqa: E402
-from mirage.runtime.python.host.fs import HostFs  # noqa: E402
-from mirage.runtime.table import register_runtime  # noqa: E402
-from mirage.runtime.types import (  # noqa: E402
+from mirage.runtime.base import Runtime
+from mirage.runtime.constants import IN_PROCESS
+from mirage.runtime.mixin import LineExecutorMixin
+from mirage.runtime.python.host.fs import HostFs
+from mirage.runtime.table import register_runtime
+from mirage.runtime.types import (
     OutputFn,
     RunResult,
     ScriptSource,
 )
-from mirage.types import (  # noqa: E402
+from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
     FileType,
     Limit,
     PathSpec,
 )
-from mirage.utils.key_prefix import mounted_path  # noqa: E402
-from mirage.utils.path import norm  # noqa: E402
-from mirage.vfs.base import VFS  # noqa: E402
-from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS  # noqa: E402
-from mirage.vfs.ram import RAMVFS  # noqa: E402
-from mirage.vfs.registry import build_vfs  # noqa: E402
-from mirage.workspace.workspace.lifecycle import (  # noqa: E402
+from mirage.utils.key_prefix import mounted_path
+from mirage.utils.path import norm
+from mirage.vfs.base import VFS
+from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.registry import build_vfs
+from mirage.workspace.workspace.lifecycle import (
     patch_process,
     unpatch_process,
 )
@@ -1137,12 +1132,8 @@ def _sizeless(row: FileStat) -> FileStat:
 class FailingRAMVFS(RAMVFS):
     """A RAM mount whose named records fail on stat or read.
 
-    The shape of one broken record behind a REST collection: the
-    listing names it, and every question about it errors with whatever
-    the upstream said, which is no filesystem error at all. Its commands
-    ask the same functions, so ``ls`` and ``find`` meet the record where
-    a remote mount's commands do, and with no ``read_tree`` of its own,
-    as such a mount has none, ``find`` stats each entry.
+    Model a REST collection that lists names but needs a separate stat
+    for each record. Neither a listing row nor a tree can answer it.
 
     Args:
         failing (list[str]): names, spelled as a mount's ``files``
@@ -1159,6 +1150,9 @@ class FailingRAMVFS(RAMVFS):
         super().__init__()
         self._failing = frozenset(failing)
         self._read_errors = read_errors
+
+    def listed_stat(self, row: FileStat) -> None:
+        return None
 
     async def stat(self, path: PathSpec) -> FileStat:
         self._checked_name(path)

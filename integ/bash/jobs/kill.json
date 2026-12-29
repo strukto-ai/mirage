@@ -25,7 +25,8 @@
         "tidb-filesystem",
         "gdrive",
         "gdrive-folder",
-        "box"
+        "box",
+        "console-redis"
       ],
       "command": "(sleep 5 & kill $! && echo killed) 2>/dev/null",
       "expect": {
