@@ -735,6 +735,54 @@ async def test_several_operands_share_one_stat_batch(
     assert not vfs.stats and not vfs.listings and not vfs.reads
 
 
+@pytest.mark.parametrize(
+    ("command", "error", "code"),
+    [("cat", "cat:", 1), ("jq .", "jq: error: Could not open file", 2)],
+)
+async def test_glob_proves_misses_without_a_batch(
+    command: str, error: str, code: int
+) -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, f"{command} /db/gone* /db/missing")
+    first = "'/db/gone*'" if command == "cat" else "/db/gone*"
+    assert result == (
+        "",
+        f"{error} {first}: No such file or directory\n"
+        f"{error} /db/missing: No such file or directory\n",
+        code,
+    )
+    assert vfs.listings == [""]
+    assert not vfs.groups and not vfs.stats and not vfs.reads
+
+
+async def test_glob_leaves_only_files_in_the_batch() -> None:
+    vfs = GroupedVFS()
+    assert await _run(vfs, "cat /db/missing /db/a*") == (
+        "one\ntwo\n",
+        "cat: /db/missing: No such file or directory\n",
+        1,
+    )
+    assert vfs.groups == [(["a"], None, None)]
+    assert not vfs.stats and not vfs.reads
+
+
+@pytest.mark.parametrize("handed", [False, True])
+async def test_an_old_listing_cannot_hide_a_new_file_from_a_batch(
+    handed: bool,
+) -> None:
+    vfs = ProvenListingVFS() if handed else GroupedVFS()
+    ws = Workspace({"/db": vfs})
+    try:
+        await ws.shell("ls /db >/dev/null")
+        vfs.files["added"] = b"new\n"
+        result = await ws.shell("cat /db/added")
+        assert await result.stdout_str() == "new\n"
+        assert result.exit_code == 0
+        assert vfs.groups == [(["added"], None, None)]
+    finally:
+        await ws.close()
+
+
 async def test_stat_batch_leaves_out_listed_paths() -> None:
     vfs = GroupedVFS()
     result = await _run(vfs, "ls /db >/dev/null; stat -c %s /db/a /db/empty")

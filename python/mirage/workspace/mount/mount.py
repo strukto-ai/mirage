@@ -3683,8 +3683,11 @@ class MountEntry:
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
         not sent when they answer every one. A whole read skips listed
-        folders and files sized past the remaining budget. The VFS gets
-        that budget as ``inline_bytes`` if its ``read_many`` accepts it.
+        folders and files sized past the remaining budget. Explicit reads
+        also skip names proved absent by a listing this command fetched.
+        An older listing cannot rule out a file another client created.
+        The VFS gets that budget as ``inline_bytes`` if its ``read_many``
+        accepts it.
         An explicit request for bytes names a command's own operands,
         which it opens one by one: each one the VFS was asked for and left
         out is stat'ed (``_with_misses``). A request for stats alone
@@ -3702,6 +3705,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
+        absent: dict[str, PathSpec] = {}
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
 
@@ -3713,22 +3717,32 @@ class MountEntry:
                 last_lines,
                 inline_bytes,
                 explicit=explicit and not rows_only,
+                absent=absent,
                 metadata_fields=metadata_fields,
             )
 
         async with self.use():
-            if rows_only:
-                for path, scope in list(scopes.items()):
-                    if await self._indexed(scope):
-                        del scopes[path]
-            elif whole:
+            if self._lists and (rows_only or whole):
                 left = inline_bytes
                 for path, scope in list(scopes.items()):
-                    row = await self._listed_entry(scope)
+                    try:
+                        row = await self._stored("stat", scope, self.index)
+                    except FileNotFoundError:
+                        if rows_only:
+                            del scopes[path]
+                        elif explicit and self.index.listed_this_command(
+                            folder_of(index_key(self.prefix, scope))
+                        ):
+                            absent[path] = scope
+                        continue
                     if row is None:
                         continue
                     size = row.size or 0
-                    if row.type == FileType.DIRECTORY or size > left:
+                    if (
+                        rows_only
+                        or row.type == FileType.DIRECTORY
+                        or size > left
+                    ):
                         del scopes[path]
                     else:
                         left -= size
@@ -3744,6 +3758,8 @@ class MountEntry:
         last_lines: int | None,
         inline_bytes: int,
         each: int | None = None,
+        *,
+        absent: Mapping[str, PathSpec],
         explicit: bool = False,
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
@@ -3762,11 +3778,16 @@ class MountEntry:
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
             metadata_fields (MetadataFields): fields for metadata-only reads.
+            absent (Mapping[str, PathSpec]): names proven absent by the index.
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
-        asked = [scope for path, scope in scopes.items() if self.spells(path)]
-        if not asked:
+        asked = [
+            scope
+            for path, scope in scopes.items()
+            if path not in absent and self.spells(path)
+        ]
+        if not asked and not absent:
             return None
         hook = self.vfs.read_many
         names, variadic = _parameters(getattr(hook, "__func__", hook))
@@ -3778,17 +3799,23 @@ class MountEntry:
             and "metadata_fields" in names
         ):
             hints["metadata_fields"] = metadata_fields
-        answer = hook(
-            asked,
-            first_lines=first_lines,
-            last_lines=last_lines,
-            **hints,
+        answer = (
+            hook(
+                asked,
+                first_lines=first_lines,
+                last_lines=last_lines,
+                **hints,
+            )
+            if asked
+            else None
         )
         stream = await answer if inspect.isawaitable(answer) else answer
+        if explicit and (stream is not None or absent):
+            stream = self._with_misses(stream, scopes, absent)
         if stream is None:
             return None
         return await BatchCollector().reads(
-            self._with_misses(stream, scopes) if explicit else stream,
+            stream,
             scopes,
             limit,
             first_lines is None and last_lines is None,
@@ -3799,8 +3826,9 @@ class MountEntry:
 
     async def _with_misses(
         self,
-        stream: AsyncIterator[FileRead | MissingPathError],
+        stream: AsyncIterator[FileRead | MissingPathError] | None,
         scopes: Mapping[str, PathSpec],
+        absent: Mapping[str, PathSpec],
     ) -> AsyncIterator[FileRead | MissingPathError]:
         """``stream``'s rows, then a miss for each of ``scopes`` they left
         out that a stat finds nothing at. The stats are asked as many at
@@ -3812,18 +3840,24 @@ class MountEntry:
         fails.
 
         Args:
-            stream (AsyncIterator[FileRead | MissingPathError]): the VFS's
-                rows.
+            stream (AsyncIterator[FileRead | MissingPathError] | None):
+                the VFS's rows, or None for only the index's misses.
+            absent (Mapping[str, PathSpec]): names proven absent by the index.
             scopes (Mapping[str, PathSpec]): the requested files by
                 virtual path, keyed below the mount.
         """
-        seen: set[str] = set()
-        try:
-            async for row in stream:
-                seen.add(row.path.virtual)
-                yield row
-        finally:
-            await close_quietly(stream)
+        seen = set(absent)
+        if stream is not None:
+            try:
+                async for row in stream:
+                    seen.add(row.path.virtual)
+                    yield row
+            finally:
+                await close_quietly(stream)
+        for scope in absent.values():
+            yield MissingPathError(scope)
+        if stream is None:
+            return
         left = [
             scope for virtual, scope in scopes.items() if virtual not in seen
         ]
@@ -3843,33 +3877,6 @@ class MountEntry:
         for scope, gone in zip(left, found, strict=True):
             if gone:
                 yield MissingPathError(scope)
-
-    async def _listed_entry(self, scope: PathSpec) -> FileStat | None:
-        """The entry from the stored listings, or None.
-
-        Args:
-            scope (PathSpec): the path, keyed below the mount.
-        """
-        if not self._lists:
-            return None
-        try:
-            return await self._stored("stat", scope, self.index)
-        except FileNotFoundError:
-            return None
-
-    async def _indexed(self, scope: PathSpec) -> bool:
-        """Whether the stored listings answer a stat of ``scope``: with a
-        row, or with a miss they prove.
-
-        Args:
-            scope (PathSpec): the path, keyed below the mount.
-        """
-        if not self._lists:
-            return False
-        try:
-            return await self._stored("stat", scope, self.index) is not None
-        except FileNotFoundError:
-            return True
 
     async def batch_read(
         self,
@@ -4058,7 +4065,13 @@ class MountEntry:
             return {}
         timer = start_op()
         rows = await self._read_many(
-            {s.virtual: s for s in scopes}, budget, None, None, budget, limit
+            {s.virtual: s for s in scopes},
+            budget,
+            None,
+            None,
+            budget,
+            limit,
+            absent={},
         )
         if rows is None:
             return None
