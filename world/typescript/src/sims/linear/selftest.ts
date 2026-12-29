@@ -1733,6 +1733,40 @@ async function filters(at: string): Promise<void> {
     check(`${name} has rows and filters to try`, rows > 0 && all.length > 0)
   }
 
+  // A label list may hold what is no id, and the filter reads the labels the issue shows.
+  const made = await rawGraphql(at, {
+    query: `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id } } }`,
+    variables: { input: { teamId: 'team_fil', title: 'Mixed', labelIds: ['flb_bug', 5] } },
+  })
+  const { id: mixed } = obj(obj(data(made.body).issueCreate).issue)
+  const shown = await rawGraphql(at, {
+    query: `query($filter: IssueFilter) {
+      issues(filter: $filter) { nodes { id labels { nodes { id } } } }
+    }`,
+    variables: { filter: { createdAt: { gte: '2026-04-01' }, labels: { id: { eq: 'flb_bug' } } } },
+  })
+  const seen = nodesOf(data(shown.body).issues, shown).map(obj)
+  eq(
+    'a filter finds an issue by each label it shows',
+    seen.find((one) => one.id === mixed),
+    { id: mixed ?? null, labels: { nodes: [{ id: 'flb_bug' }] } },
+  )
+  const relabel = async (labelIds: JsonValue): Promise<void> => {
+    const { status } = await rawGraphql(at, {
+      query: `mutation($id: String!, $input: IssueUpdateInput!) {
+        issueUpdate(id: $id, input: $input) { success }
+      }`,
+      variables: { id: mixed ?? null, input: { labelIds } },
+    })
+    eq('the labels are replaced', status, 200)
+  }
+  await relabel([[5]])
+  const others = await rawGraphql(at, {
+    query: '{ issues(filter: { team: { key: { eq: "PLAT" } } }) { nodes { id } } }',
+  })
+  eq('a list no label can be read from stops only a filter by label', others.status, 200)
+  await relabel([])
+
   // Live Linear reads an issue's key in any case.
   const cased = await rawGraphql(at, {
     query: `{ a: issue(id: "fil-2") { identifier } b: issue(id: "FIL-2") { identifier }

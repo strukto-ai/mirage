@@ -101,12 +101,12 @@ function userRef(refs: Refs, userId: string | null): JsonValue {
 // duplicates: it is the stored order of the issue's label list, whatever is
 // in it. An id that is not a string misses rather than matching, and a list
 // or an object raises (pyKey).
-function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
-  const out: JsonValue[] = []
+function labelRefs(refs: Refs, labelIds: JsonValue[]): Label[] {
+  const out: Label[] = []
   for (const labelId of labelIds) {
     const key = pyKey(labelId)
     const label = typeof key === 'string' ? refs.labels.get(key) : undefined
-    if (label !== undefined) out.push(labelNode(label))
+    if (label !== undefined) out.push(label)
   }
   return out
 }
@@ -115,6 +115,11 @@ function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
 // and the render is the one that iterates it.
 function labelList(map: Record<string, JsonValue>, stored: string[]): JsonValue[] {
   return 'labelIds' in map ? pyList(map.labelIds) : stored
+}
+
+/** The labels an issue shows, which are the ones a filter reads. */
+export function issueLabels(refs: Refs, issue: Issue, stored: string[]): Label[] {
+  return labelRefs(refs, labelList(readRaw(issue.raw), stored))
 }
 
 export function teamNode(team: Team, states: WorkflowState[]): JsonValue {
@@ -155,7 +160,7 @@ export function issueNode(
   labelIds: string[],
 ): JsonValue {
   const map = readRaw(issue.raw)
-  const labels = labelRefs(refs, labelList(map, labelIds))
+  const labels = issueLabels(refs, issue, labelIds).map(labelNode)
   return {
     id: issue.id,
     identifier: issue.identifier,
