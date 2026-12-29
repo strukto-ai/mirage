@@ -82,13 +82,15 @@ class Api:
         self.signed: set[str] = set()
         self.stored = b"abcdef"
         self.rows: list[tuple[str, str, dict]] = []
+        self.posted: dict[str | None, list[dict]] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.startswith("/_world/rows"):
             sent = json.loads(request.content or b"{}")
             path = request.url.raw_path.decode()
             self.rows.append((request.method, path, sent))
-            return httpx.Response(200, json={})
+            kept = self.posted.get(request.url.params.get("scheduledId"), [])
+            return httpx.Response(200, json={"rows": kept})
         self.signed.add(request.headers["authorization"])
         method = request.url.path.removeprefix("/api/")
         if method.startswith("/files/download/"):
@@ -661,6 +663,7 @@ async def test_a_delivered_message_is_told_of_as_the_one_posted():
     end = {"ok": True, "response_metadata": {"next_cursor": ""}}
     api = Api([{**end, "messages": [message("1783346400.000001", "later")]}])
     api.answers = {"conversations.info": lambda args: {"channel": ROOMS[1]}}
+    api.posted = {"Q1": [{"ts": "1783346400.000001"}]}
     env = slack(api)
     held = {"post_at": 1783346400, "channel": "D_1", "text": "later"}
     env.scheduled["Q1"] = {**held, "user": PAT, "thread_ts": None}
@@ -669,18 +672,20 @@ async def test_a_delivered_message_is_told_of_as_the_one_posted():
     assert sent["message"] == {"text": "later", "user": PAT}
 
 
-async def test_two_messages_scheduled_alike_are_each_told_of_as_their_own():
+async def test_messages_scheduled_and_sent_alike_are_each_their_own():
     end = {"ok": True, "response_metadata": {"next_cursor": ""}}
-    ts = ["1783346400.000001", "1783346400.000002"]
+    # The first was sent by hand in the second the others were due.
+    ts = [f"1783346400.00000{n}" for n in range(3)]
     page = {**end, "messages": [message(t, "later") for t in reversed(ts)]}
     api = Api([page, page])
     api.answers = {"conversations.info": lambda args: {"channel": ROOMS[1]}}
+    api.posted = {"Q1": [{"ts": ts[1]}], "Q2": [{"ts": ts[2]}]}
     env = slack(api)
     held = {"post_at": 1783346400, "channel": "D_1", "text": "later"}
     for named in ("Q1", "Q2"):
         env.scheduled[named] = {**held, "user": PAT, "thread_ts": None}
     sent = [await env.slack_deliver_scheduled_message(n) for n in ("Q1", "Q2")]
-    assert [s["message_context"]["message_ts"] for s in sent] == ts
+    assert [s["message_context"]["message_ts"] for s in sent] == ts[1:]
 
 
 async def test_a_private_channel_and_a_group_dm_keep_their_members():

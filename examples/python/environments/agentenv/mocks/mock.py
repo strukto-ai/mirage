@@ -160,6 +160,17 @@ class Mock:
         response = await self.http.post("/_world/rows", json=rows)
         response.raise_for_status()
 
+    async def rows(self, table: str, **where: str) -> list[dict]:
+        """Rows of one of the mock's tables.
+
+        Args:
+            table (str): the table.
+            **where (str): what the rows say, by column.
+        """
+        response = await self.http.get(f"/_world/rows/{table}", params=where)
+        response.raise_for_status()
+        return response.json()["rows"]
+
     async def remove(self, table: str, **where: str) -> None:
         """Delete rows of one of the mock's tables.
 

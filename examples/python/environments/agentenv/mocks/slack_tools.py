@@ -1827,27 +1827,13 @@ class SlackTools(Proxied, Service):
             inclusive="true",
             **at,
         )
-        # Those scheduled alike are posted in the order they were scheduled.
-        said = ("channel", "user", "post_at", "thread_ts", "text")
-        alike = [
-            named
-            for named, other in self.scheduled.items()
-            if all(other[k] == held[k] for k in said)
-        ]
-        turn = alike.index(scheduled_message_id)
-        posted = sorted(
-            (
-                m
-                for m in page["messages"]
-                if m["user"] == sender
-                and m["text"] == held["text"]
-                and m["ts"].startswith(str(held["post_at"]))
-            ),
-            key=lambda m: float(m["ts"]),
+        rows = await self.mock.rows(
+            "messages", scheduledId=scheduled_message_id
         )
-        if turn >= len(posted):
+        at_ts = {r["ts"] for r in rows}
+        sent = next((m for m in page["messages"] if m["ts"] in at_ts), None)
+        if sent is None:
             raise SlackError("invalid_scheduled_message_id", "not posted yet")
-        sent = posted[turn]
         users = {
             u["id"]: u
             for u in (await self.api("users.list", sender))["members"]
