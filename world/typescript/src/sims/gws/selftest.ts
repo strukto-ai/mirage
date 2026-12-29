@@ -6075,6 +6075,58 @@ async function keyedSim(): Promise<{
   return { home, as }
 }
 
+// A change is told as later than the one before it, whatever the clock says, so the etag it
+// had is spent; and people/me is a profile, whatever a row by that name holds.
+async function testContactChanges(): Promise<void> {
+  const { home, as } = await keyedSim()
+  const ana = 'ana.ruiz@acme.test'
+  const at = (ms: number): string => `2099-01-01T00:00:00.00${ms}Z`
+  try {
+    const row = (id: string, name: string): JsonValue => ({
+      id,
+      source: 'CONTACT',
+      fields: { names: [{ givenName: name }] },
+      updated: at(0),
+      owner: ana,
+    })
+    const rows = {
+      persons: [row('people/a1', 'Plumber'), row('people/me', 'Stray')],
+      contactGroups: [{ id: 'vend', name: 'Vendors', updated: at(0), owner: ana }],
+    }
+    const body = JSON.stringify(rows)
+    const loaded = await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
+    assert.equal(loaded.status, 200, await loaded.text())
+    const key = new URLSearchParams({ refresh_token: `default:${ana}` })
+    const signed = await fetch(`${home.endpoint}/token`, { method: 'POST', body: key })
+    assert.equal(signed.status, 200)
+
+    const vend = '/v1/contactGroups/vend'
+    const etag = (await as(ana, 'GET', vend)).body.etag ?? null
+    const renamed = await as(ana, 'PUT', vend, { contactGroup: { etag, name: 'Trades' } })
+    assert.equal(obj(renamed.body.metadata).updateTime, at(1))
+
+    const plumber = async (): Promise<[JsonValue, JsonValue]> => {
+      const { body: held } = await as(ana, 'GET', '/v1/people/a1?personFields=metadata')
+      const [source] = arr(obj(held.metadata).sources)
+      return [obj(source).updateTime ?? null, held.etag ?? null]
+    }
+    const [, read] = await plumber()
+    const patch = '/v1/people/a1:updateContact?updatePersonFields=nicknames'
+    const nicknames = [{ value: 'Pip' }]
+    assert.equal((await as(ana, 'PATCH', patch, { etag: read, nicknames })).status, 200)
+    assert.equal((await plumber())[0], at(1))
+    await as(ana, 'POST', `${vend}/members:modify`, { resourceNamesToAdd: ['people/a1'] })
+    assert.equal((await plumber())[0], at(2))
+    await as(ana, 'DELETE', vend)
+    assert.equal((await plumber())[0], at(3))
+
+    const me = (await as(ana, 'GET', '/v1/people/me?personFields=names')).body
+    assert.match(String(me.resourceName), /^people\/\d{21}$/)
+  } finally {
+    await home.close()
+  }
+}
+
 // Each person has contacts and groups of their own, which nobody else can reach;
 // the company's directory is everybody's.
 async function testAddressBooks(): Promise<void> {
@@ -6181,6 +6233,7 @@ async function testAddressBooks(): Promise<void> {
     const blank = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: '  ' } })
     assert.equal(blank.status, 400)
     const nobody = refusal(await as(ben, 'POST', `${bens}/members:modify`, {}))
+    assert.equal(nobody[0], 400)
     assert.match(String(nobody[1]), /^No contact resource names specified/)
     const adds = (id: string): Promise<{ status: number; body: Obj }> =>
       as(ben, 'POST', '/v1/contactGroups/vend/members:modify', { resourceNamesToAdd: [id] })
@@ -8340,6 +8393,7 @@ await main()
 await testCredentialRuns()
 await testSharedWorld()
 await testMailboxes()
+await testContactChanges()
 await testAddressBooks()
 await testAuthentication()
 await testDocsRevisions()

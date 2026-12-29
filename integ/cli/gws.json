@@ -2084,6 +2084,17 @@
       }
     },
     {
+      "id": "gw_people_refused_changes",
+      "seq": 110000304,
+      "targets": ["cli-gws"],
+      "command": "p() { printf '{\"resourceName\":\"%s\"}' \"$1\"; }; g=$(gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"Movers\"}}'); n=$(echo \"$g\" | jq -r .resourceName); e=$(echo \"$g\" | jq .etag); up() { gws people contactGroups update --params \"$(p $n)\" --json \"$1\" | jq -r '.name // .error.message'; }; up '{\"contactGroup\":{\"name\":\"Haulers\"}}'; up \"{\\\"contactGroup\\\":{\\\"etag\\\":$e,\\\"name\\\":\\\"Haulers\\\"}}\"; up \"{\\\"contactGroup\\\":{\\\"etag\\\":$e,\\\"name\\\":\\\"Porters\\\"}}\"; gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"  \"}}' | jq -r .error.message; gws people contactGroups members modify --params \"$(p $n)\" --json '{}' | jq -r .error.message; gws people contactGroups delete --params \"$(p $n)\"; gws people people createContact --json '{}' | jq -r .error.message",
+      "expect": {
+        "exit": 0,
+        "stdout": "Fingerprint is missing.\nHaulers\nContact group etag is outdated. Clear the cache and get the latest contact group to set the etag.\nContact group name is empty, expected to be non empty.\nNo contact resource names specified. Please add a contact resource name to either the contact_resource_names_to_add or contact_resource_names_to_remove lists.\nRequest must contain a person.\n",
+        "stderr": "error[api]: Fingerprint is missing.\nerror[api]: Contact group etag is outdated. Clear the cache and get the latest contact group to set the etag.\nerror[api]: Contact group name is empty, expected to be non empty.\nerror[api]: No contact resource names specified. Please add a contact resource name to either the contact_resource_names_to_add or contact_resource_names_to_remove lists.\nerror[api]: Request must contain a person.\n"
+      }
+    },
+    {
       "id": "gw_sheets_values_read_and_write",
       "seq": 110000500,
       "targets": ["cli-gws"],

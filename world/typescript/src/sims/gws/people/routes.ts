@@ -22,6 +22,7 @@ import { route } from '../wire/route.ts'
 import {
   SINGLETONS,
   addPerson,
+  changedAt,
   etagOf,
   fmtPerson,
   groupsOf,
@@ -213,7 +214,7 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
       else person.fields[field] = fields[field]
     }
     setGroups(person, groupsOf(person))
-    person.updated = ctx.db.now()
+    person.updated = changedAt(ctx.db, person.updated)
     return person
   })
 }
@@ -284,7 +285,8 @@ function writeGroup(ctx: GwsCtx, id: string): Reply {
     return googleError(409, 'Contact group name already exists.', 'ALREADY_EXISTS')
   }
   const owner = ctx.db.viewer ?? null
-  ctx.db.contactGroups.set(id, { name, owner, updated: ctx.db.now() })
+  const updated = changedAt(ctx.db, ctx.db.contactGroups.get(id)?.updated)
+  ctx.db.contactGroups.set(id, { name, owner, updated })
   return ok(groupRow(ctx.db, id) ?? {})
 }
 
@@ -324,7 +326,7 @@ function deleteGroup(ctx: GwsCtx, id: string): Reply {
         person,
         groupsOf(person).filter((g) => g !== resourceName),
       )
-      person.updated = ctx.db.now()
+      person.updated = changedAt(ctx.db, person.updated)
     }
   }
   ctx.db.contactGroups.delete(id)
@@ -359,7 +361,7 @@ function modifyMembers(ctx: GwsCtx): Reply {
       else if (groups.length === 0) last.push(name)
       else {
         setGroups(person, groups)
-        person.updated = ctx.db.now()
+        person.updated = changedAt(ctx.db, person.updated)
       }
     }
   }

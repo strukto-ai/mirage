@@ -125,6 +125,12 @@ export function etagOf(id: string, updated: string): string {
   return `%${Buffer.from(`${id} ${updated}`).toString('base64')}`
 }
 
+// The time of a change, always past the one before it, whose etag it spends.
+export function changedAt(st: GwsState, before = ''): string {
+  const [now, last] = [st.nowMs(), Date.parse(before)]
+  return new Date(last >= now ? last + 1 : now).toISOString()
+}
+
 // The directory is everybody's, and any other person their owner's alone.
 function isReached(st: GwsState, person: Person): boolean {
   return person.source === 'DOMAIN_PROFILE' || st.isOwn(person.owner)
@@ -153,9 +159,12 @@ function profileOf(st: GwsState): Person {
 // `people/me` is the asker's own profile.
 export function personAt(st: GwsState, resourceName: string): Person | undefined {
   const person = st.people.get(resourceName)
-  if (person !== undefined && isReached(st, person)) return person
-  const me = peopleOf(st, 'PROFILE')[0] ?? profileOf(st)
-  return resourceName === 'people/me' || resourceName === me.id ? me : undefined
+  const asMe = resourceName === 'people/me'
+  if (!asMe && person !== undefined && isReached(st, person)) return person
+  const made = profileOf(st)
+  if (!asMe && resourceName !== made.id) return undefined
+  const me = peopleOf(st, 'PROFILE')[0] ?? made
+  return asMe || resourceName === me.id ? me : undefined
 }
 
 // The read-only halves of a name, which Google derives from the parts.
