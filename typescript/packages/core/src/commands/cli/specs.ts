@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CLI } from './types.ts'
+import { CLI_ALIASES } from './constants.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { NAME as GRAPHQL_CLI } from './graphql/constants.ts'
 import { NAME as MCP_CLI } from './mcp/constants.ts'
@@ -58,6 +59,11 @@ export function knownCliNames(): string[] {
   return [...CLI_SPECS.keys()].sort(compareCodePoints)
 }
 
+/** The name the docs give the CLI that a `cli:` value resolves to. */
+export function cliName(name: string): string {
+  return CLI_SPECS.has(name) ? name : (CLI_ALIASES.get(name) ?? name)
+}
+
 /** Resolve a YAML `cli:` key to its registered tree, fail loud. */
 export function cliSpecFor(name: string): CLI {
   if (name === GRAPHQL_CLI) throw new Error("cli 'graphql' needs a document in source.graphql")
@@ -67,7 +73,7 @@ export function cliSpecFor(name: string): CLI {
   if (name === OPENAPI_CLI) {
     throw new Error(`cli '${OPENAPI_CLI}' is built from its spec: await openapiCli(config)`)
   }
-  const spec = CLI_SPECS.get(name) ?? (name === 'office' ? CLI_SPECS.get('officecli') : undefined)
+  const spec = CLI_SPECS.get(cliName(name))
   if (spec === undefined) {
     const known = [...CLI_SPECS.keys()].sort(compareCodePoints).join(', ') || 'none registered'
     // A host installs every built-in CLI by importing its `clis/` entry,

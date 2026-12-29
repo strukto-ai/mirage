@@ -1358,7 +1358,8 @@
     "SCALARS": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "members": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "nested_model": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
-    "vfs_model": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys."
+    "vfs_model": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
+    "_written_scalar": "Pydantic reads a true/false or number from text; TypeScript's schemas refuse one."
    },
    "typescript_only": {
     "Schema": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
@@ -1366,7 +1367,8 @@
     "def": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "meta": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "unwrap": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
-    "writtenConfig": "A TypeScript snapshot holds a config under its schema's camelCase keys, which this writes as a config file does; Python's state already holds the config file's keys."
+    "rewritten": "writtenConfig's walk, shared with the blocks no schema reads: it refuses a setting under two of its names, which Python's models refuse as they read the config.",
+    "snakeName": "Folds a camelCase name into the config file's; Python's fields are named as the file names them."
    }
   },
   "server/resources/values": {
@@ -1893,10 +1895,15 @@
   "server/restored": {
    "typescript_only": {
     "stated": "Python drops what a block leaves empty on each value's truth, inline; an empty object is truthy in JavaScript, so the test is one helper.",
-    "snakeKeys": "A TypeScript snapshot holds a config under its options' camelCase keys, which this writes as a config file does where no schema names them; Python's state already holds the config file's keys.",
-    "toolSchema": "The schema writtenConfig reads a saved tool's keys with; Python's state already holds the config file's keys.",
-    "writtenBackend": "Writes a saved mount's config under the keys a config file uses; Python's state already holds them.",
     "givenRules": "A profile's rules as text, compared with each of its sessions' without writing them out again; Python compares the mappings themselves."
+   }
+  },
+  "server/documented": {
+   "typescript_only": {
+    "each": "Maps a block's entries, which Python writes as a dict comprehension.",
+    "machineOf": "Only TypeScript's loaders take a second name for a machine's settings, the camelCase one.",
+    "secretOf": "Only TypeScript's loaders take a second name for a secret source's settings, the camelCase one.",
+    "snakeKeys": "Only TypeScript's loaders take a second name for the settings no schema reads, the camelCase one."
    }
   }
  }

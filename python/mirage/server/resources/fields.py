@@ -20,7 +20,7 @@ import types
 import typing
 from typing import Any, Literal, Union, get_args, get_origin
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
 
 from mirage.auth.constants import CONNECTION_PROVIDERS
@@ -169,6 +169,56 @@ def model_fields(model: type[BaseModel]) -> list[Field]:
             )
         )
     return out
+
+
+def written_config(
+    model: type[BaseModel], config: dict[str, Any]
+) -> dict[str, Any]:
+    """A config as a config file writes it: each key, and those of its
+    blocks, under the name ``types_of`` lists, a field's alias where it has
+    one, and each true/false or number as one, which the model reads from
+    text too. A key the model lacks stays.
+
+    Args:
+        model (type[BaseModel]): the config model.
+        config (dict[str, Any]): the config, in any way a loader takes it.
+    """
+    fields = {}
+    for attr, info in model.model_fields.items():
+        name = info.alias or attr
+        fields[attr] = fields[name] = (name, info.annotation)
+    out: dict[str, Any] = {}
+    for key, value in config.items():
+        name, annotation = fields.get(key, (key, None))
+        block = nested_model(annotation)
+        if block is not None and isinstance(value, dict):
+            out[name] = written_config(block, value)
+        else:
+            out[name] = _written_scalar(name, annotation, value)
+    return out
+
+
+def _written_scalar(name: str, annotation: Any, value: Any) -> Any:
+    """A true/false or number setting as one, any other as it is.
+
+    Args:
+        name (str): the setting, for the log.
+        annotation (Any): the field's annotation, None for no field.
+        value (Any): the value as written.
+    """
+    kind = kind_of(annotation)
+    if (
+        kind is None
+        or kind[0] not in ("boolean", "number")
+        or not isinstance(value, (str, int, float))
+    ):
+        return value
+    try:
+        return TypeAdapter(annotation).validate_python(value)
+    except ValidationError:
+        # The loader refuses it, with the setting named.
+        logger.debug("setting %s is not a %s", name, kind[0])
+        return value
 
 
 def config_fields(config: type) -> list[Field]:

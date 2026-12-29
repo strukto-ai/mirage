@@ -968,7 +968,7 @@ export function prepareWorkspaceConfig(
 }
 
 /** Expand a machine mount shorthand for validation and runtime construction. */
-function expandMounts(mounts: Record<string, unknown>): Record<string, unknown> {
+export function expandMounts(mounts: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(mounts).map(([prefix, block]) => [
       prefix,

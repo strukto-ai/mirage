@@ -1020,8 +1020,9 @@ export interface ExecuteResultContext extends RouteContext {
  * it: before any of it is built or any secret it names is read. `config`
  * is the validated workspace config, live tool registration, clone
  * override, or the config a load rebuilds from its snapshot and override.
- * Named connections expose their backend and public destinations. Secret
- * pointers remain unresolved.
+ * Each setting goes by its documented name, whichever the caller used. Named
+ * connections expose their backend and public destinations. Secret pointers
+ * remain unresolved.
  * `caller.account` is the account the request
  * signed in as. Mirrors the Python WorkspaceContext.
  */

@@ -58,6 +58,7 @@ from mirage.server.clone import (
     override_tools,
 )
 from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
+from mirage.server.documented import documented_config
 from mirage.server.e2b import constants as e2b
 from mirage.server.errors import (
     INTERNAL_MESSAGE,
@@ -135,6 +136,7 @@ from mirage.workspace.store.base import WorkspaceStateStore
 from mirage.workspace.store.disk import DOT_IDS
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
 from mirage.workspace.tools.errors import ToolNotFoundError
+from mirage.workspace.tools.types import ToolInstall
 
 logger = logging.getLogger(__name__)
 
@@ -626,7 +628,30 @@ async def _connection_view(
     return view, targets
 
 
-async def _admit(request: Request, config: dict[str, Any]) -> None:
+async def _judged(
+    config: dict[str, Any], installed: Iterable[ToolInstall] = ()
+) -> dict[str, Any]:
+    """The config as the server's policies are shown it, read off the loop:
+    the first use of a VFS or a CLI imports it.
+
+    Args:
+        config (dict[str, Any]): what ``_admit`` takes.
+        installed (Iterable[ToolInstall]): what ``_admit`` takes.
+
+    Raises:
+        HttpError: 400 for a value no loader takes.
+    """
+    try:
+        return await run_blocking(documented_config, config, installed)
+    except ValueError as exc:
+        raise loader_error(exc) from exc
+
+
+async def _admit(
+    request: Request,
+    config: dict[str, Any],
+    installed: Iterable[ToolInstall] = (),
+) -> None:
     """Refuse a workspace the server's policies refuse, before any of it
     is built or any secret it names is read.
 
@@ -634,6 +659,8 @@ async def _admit(request: Request, config: dict[str, Any]) -> None:
         request (Request): the request, for the registry and its account.
         config (dict[str, Any]): the public connection view, a clone's
             override, or what a load rebuilds.
+        installed (Iterable[ToolInstall]): the tools a clone's override
+            gives new settings.
 
     Raises:
         HttpError: 403 with the refusal's reason.
@@ -656,7 +683,7 @@ async def _admit(request: Request, config: dict[str, Any]) -> None:
                     "SDK mount auth is unavailable here; use a connection",
                 )
     refused = await request.app.state.registry.refusal(
-        config, request.state.account
+        await _judged(config, installed), request.state.account
     )
     if refused is not None:
         raise HttpError(ErrorCode.POLICY_REFUSED, refused.reason)
@@ -762,7 +789,7 @@ async def _with_saved(
     """The config a create builds, with the saved entries its pointers
     name filled in and each policy script that names a saved policy given
     its source; after the digest and the policies, which judge the config
-    as written and never see a sealed value.
+    by its pointers and never see a sealed value.
 
     Args:
         request (Request): the HTTP request, for the app's store.
@@ -810,7 +837,7 @@ async def open_workspace(
     or its mounts build, and before a second Workspace opens the live
     one's state; one being deleted or stopped is refused, since its state
     is about to go or is still being written. The server's policies judge
-    the config as written before any of it is built.
+    the config before any of it is built.
 
     Args:
         request (Request): the HTTP request, for the app's registry.
@@ -959,8 +986,8 @@ async def create_workspace(
     workspace created from an identical config answers that workspace
     with 200, so a client that names its workspace can run again and
     reach it; an id held by anything else is refused with 409. The
-    server's policies judge the config as written (``pre_workspace``)
-    before any of it is built: a refusal is 403 with its reason, and
+    server's policies judge the config (``pre_workspace``) before any
+    of it is built: a refusal is 403 with its reason, and
     ``explain`` answers what they say without creating anything.
 
     Args:
@@ -978,7 +1005,9 @@ async def create_workspace(
     config, written = await _config_of(req, request)
     if explain:
         view, _ = await _connection_view(request, written)
-        said = await registry.explanation(view, request.state.account)
+        said = await registry.explanation(
+            await _judged(view), request.state.account
+        )
         return JSONResponse(content=explanation_to_dict(said))
     # The registry id and the state-store scope must be the same identity,
     # so resolve it before construction: explicit REST id, then the
@@ -1396,7 +1425,8 @@ async def clone_workspace(
             ErrorCode.ALREADY_EXISTS, "workspace id already exists"
         )
     wid = req.id or new_workspace_id()
-    await _admit(request, req.override or {})
+    installed = src_entry.runner.ws.registry.tools.registrations()
+    await _admit(request, req.override or {}, installed.values())
     mounts = src_entry.mount_connections.copy()
     reserved = set(mounts.values()) | set(src_entry.tool_connections.values())
     captured: dict[str, str] = {}

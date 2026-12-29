@@ -30,7 +30,7 @@ import type { Connection } from '@struktoai/mirage-core/auth/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
-import type { JsonValue } from '@struktoai/mirage-core/types'
+import type { JsonObject, JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { checkName, newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
@@ -45,6 +45,7 @@ import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapsh
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
+import type { ToolInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { checkTools, machineTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -67,6 +68,7 @@ import {
   overrideSystemTime,
 } from '../clone.ts'
 import { MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX } from '../constants.ts'
+import { documentedConfig } from '../documented.ts'
 import { explanationToDict, decisionToDict } from '../io_serde.ts'
 import { refused } from '../metrics.ts'
 import { MAX_REQUEST_PART, MAX_SNAPSHOT_PART, partEvents } from '../multipart.ts'
@@ -462,15 +464,33 @@ async function connectionView(
 }
 
 /**
+ * The config as the server's policies are shown it, or invalid_request for a
+ * value no loader takes. Mirrors Python's `_judged`.
+ */
+async function judged(
+  deps: WorkspaceRoutesDeps,
+  config: unknown,
+  installed?: Iterable<ToolInstall>,
+): Promise<Record<string, JsonValue>> {
+  try {
+    const shown = await documentedConfig((config ?? {}) as JsonObject, deps.host, installed)
+    return shown as Record<string, JsonValue>
+  } catch (e) {
+    throw refusedBuild(e, 'config could not be built')
+  }
+}
+
+/**
  * Refuse a workspace about to be built with policy_refused and the reason
  * when the server's policies refuse it, before any of it is built or any
- * secret it names is read: a create's config, a clone's override, or what a
- * load rebuilds. Mirrors Python's `_admit`.
+ * secret it names is read: a create's config, a load's, or a clone's override
+ * of the tools it has `installed`. Mirrors Python's `_admit`.
  */
 async function admit(
   deps: WorkspaceRoutesDeps,
   account: string | null,
   config: unknown,
+  installed?: Iterable<ToolInstall>,
 ): Promise<void> {
   // The SDK's shorthand must not introduce credentials after admission
   // has checked the public backend fields.
@@ -488,7 +508,7 @@ async function admit(
         )
     }
   }
-  const deny = await deps.registry.refusal((config ?? {}) as Record<string, JsonValue>, account)
+  const deny = await deps.registry.refusal(await judged(deps, config, installed), account)
   if (deny !== null) throw new HttpError('policy_refused', deny.reason)
 }
 
@@ -639,8 +659,8 @@ function configDigest(config: unknown): string {
 /**
  * The config a create builds, with the saved entries its pointers name
  * filled in and each policy script that names a saved policy given its
- * source: after the digest and the policies, which judge the config as
- * written and never see a sealed value. Answers 501 for pointers on a server
+ * source: after the digest and the policies, which judge the config by its
+ * pointers and never see a sealed value. Answers 501 for pointers on a server
  * of many accounts, and 400 for a name that is not saved or a saved value its
  * field cannot take.
  */
@@ -781,9 +801,9 @@ async function construct(
  * answered or refused before its secrets resolve or its mounts build, and
  * before a second Workspace opens the live one's state; one being deleted or
  * stopped is refused, since its state is about to go or is still being
- * written. The server's policies judge the config as written before any of
- * it is built. A workspace that keeps state builds under `claim`; one
- * without a claim is ephemeral. Mirrors Python's `_open_workspace`.
+ * written. The server's policies judge the config before any of it is
+ * built. A workspace that keeps state builds under `claim`; one without a
+ * claim is ephemeral. Mirrors Python's `_open_workspace`.
  */
 function openWorkspace<T>(
   deps: WorkspaceRoutesDeps,
@@ -926,11 +946,11 @@ async function createWorkspace(
   const { explain } = queryFlag(req.query, 'explain')
   // The policies judge, and the build uses, the same document.
   const { body, cfg, written: config } = await configOf(req.body, deps.resources, deps.registry)
-  // The server's policies judge the config as written before any of it
-  // is built; explain answers what they say without creating anything.
+  // The server's policies judge the config before any of it is built;
+  // explain answers what they say without creating anything.
   if (explain) {
     const { view } = await connectionView(deps, config)
-    return explanationToDict(await deps.registry.explanation(view, req.account))
+    return explanationToDict(await deps.registry.explanation(await judged(deps, view), req.account))
   }
   // The registry id and the state-store scope must be the same identity,
   // so resolve it before construction: explicit REST id, then the
@@ -1014,7 +1034,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
         async (state) => {
           // A snapshot is the caller's file, so what it brings back is
           // judged as a config of theirs before any of it builds.
-          const view = await restoredConfig(state, override, deps.registry.ceilings, deps.host)
+          const view = restoredConfig(state, override, deps.registry.ceilings)
           await admit(deps, req.account, view)
           return restore(deps, state, override)
         },
@@ -1398,7 +1418,8 @@ async function cloneWorkspace(
     throw new HttpError('already_exists', 'workspace id already exists')
   }
   const wid = id ?? newWorkspaceId()
-  await admit(deps, req.account, override)
+  const installed = source.runner.ws.registry.tools.registrations()
+  await admit(deps, req.account, override, installed.values())
   const mounts = new Map(source.mountConnections)
   const reserved = new Set([...mounts.values(), ...source.toolConnections.values()])
   const captured = new Map<string, string>()

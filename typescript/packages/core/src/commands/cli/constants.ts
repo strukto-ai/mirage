@@ -32,6 +32,9 @@ export const CLAP_VERSION_OPTION = new Argument(['-V', '--version'], {
 /** These names require a source document or a server to build their CLI. */
 export const SOURCE_CLIS: ReadonlySet<string> = new Set([GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI])
 
+/** A CLI's earlier name, which a config may still give. */
+export const CLI_ALIASES: ReadonlyMap<string, string> = new Map([['office', 'officecli']])
+
 // git prints usage errors at tree levels with exit 129; leaf spec errors
 // keep the GNU exit-2 machinery they already ride.
 export const USAGE_EXIT = 129
