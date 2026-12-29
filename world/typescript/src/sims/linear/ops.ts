@@ -29,6 +29,7 @@ import {
   documentNode,
   historyNode,
   issueDescription,
+  issueLabels,
   issueNode,
   issueTitle,
   labelNode,
@@ -196,11 +197,6 @@ async function filtered(
   const viewerId = ((await holderOf(ctx)) ?? (await everyone(ctx))[0])?.id
   return rows.filter((row) => {
     const { assigneeId } = row
-    // An id no label has is left out, as when an issue is rendered.
-    const labels = labelsOf(links, row.id).flatMap((id): Subject[] => {
-      const label = refs.labels.get(id)
-      return label === undefined ? [] : [{ id, name: label.name }]
-    })
     return matches(filter, {
       number: row.number,
       createdAt: row.createdAt,
@@ -214,8 +210,14 @@ async function filtered(
         null: assigneeId === null,
         isMe: assigneeId === null ? null : assigneeId === viewerId,
       },
-      // An issue with no label is read as one with a label of no name.
-      labels: labels.length > 0 ? labels : [{ id: null, name: null }],
+      // Read only when asked for, since a stored list may be one that raises.
+      get labels(): Subject[] {
+        const labels = issueLabels(refs, row, labelsOf(links, row.id))
+        // An issue with no label is read as one with a label of no name.
+        return labels.length > 0
+          ? labels.map(({ id, name }) => ({ id, name }))
+          : [{ id: null, name: null }]
+      },
     })
   })
 }
