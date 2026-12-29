@@ -654,6 +654,39 @@ async def test_a_conversation_is_joined_by_its_mailboxs_id_of_it(draft):
     assert sent.get("message", sent)["threadId"] == "t1"
 
 
+@pytest.mark.parametrize(
+    ("label", "before"), [(INBOX, {"TRASH", UNREAD}), ("TRASH", {UNREAD})]
+)
+async def test_a_batch_that_half_fails_keeps_what_it_did(label, before):
+    api = Api()
+    env = gmail(api)
+    await env.gmail_trash_message("m1")
+    named = env.named
+
+    async def half(owner: str, what: str, given: str, *more: Any) -> dict:
+        if given == "m9":
+            raise GmailError(500, "down")
+        return await named(owner, what, given, *more)
+
+    env.named = half
+    refused = await env.gmail_batch_modify_message_labels(
+        ["m1", "m9"], remove_label_ids=[label]
+    )
+    assert refused.isError
+    assert api.labels == before
+    await env.gmail_untrash_message("m1")
+    assert api.labels == {UNREAD}
+
+
+async def test_a_mail_out_of_the_trash_is_not_put_in_the_inbox():
+    api = Api()
+    env = gmail(api)
+    env.binned = {(PAT, "m1")}
+    api.labels = {UNREAD}
+    await env.gmail_untrash_message("m1")
+    assert api.labels == {UNREAD}
+
+
 async def test_message_ids_that_differ_by_case_are_two():
     api = Api()
     await gmail(api).gmail_batch_modify_message_labels(

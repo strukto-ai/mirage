@@ -1013,7 +1013,11 @@ class GmailTools(Proxied, Service, Jobs):
         """
         owner = await self.owner(user_email)
         held = await self.named(owner, what, given)
-        back = {(owner, m["id"]) for m in held.get("messages", [held])}
+        back = {
+            (owner, m["id"])
+            for m in held.get("messages", [held])
+            if "TRASH" in m.get("labelIds", ())
+        }
         for _, one in back & self.binned:
             await self.named(
                 owner, "Message", one, "/modify", {"addLabelIds": [INBOX]}
@@ -1067,12 +1071,14 @@ class GmailTools(Proxied, Service, Jobs):
             return {"modified_count": 0}
         body = edit(add_label_ids, remove_label_ids)
         await self.known(owner, *body.values(), changing=True)
-        found = await self.each(
-            list(dict.fromkeys(message_ids)),
-            lambda i: self.named(owner, "Message", i, "/modify", body),
-        )
-        if LEFT & {*body.get("removeLabelIds", ())}:
-            self.binned -= {(owner, m["id"]) for m in found if m}
+
+        async def change(one: str) -> Row:
+            mail = await self.named(owner, "Message", one, "/modify", body)
+            if LEFT & {*body.get("removeLabelIds", ())}:
+                self.binned.discard((owner, mail["id"]))
+            return mail
+
+        found = await self.each(list(dict.fromkeys(message_ids)), change)
         return {"modified_count": sum(m is not None for m in found)}
 
     @tool()
