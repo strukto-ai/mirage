@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+from collections import Counter
 from dataclasses import replace
 
 from mirage.commands.builtin.aggregators import header_aggregate
@@ -53,17 +55,11 @@ async def head(
         and files.answers("read")
         and files.answers("read_range")
     )
-    mounts = mounts_of(ctx) if ranged else None
+    versioned = ranged and files.answers("read_versioned_range")
+    mounts = mounts_of(ctx) if versioned else None
 
-    async def stat(path: PathSpec) -> FileStat:
-        info = await opening(path)
-        if (
-            not ranged
-            or info.type is not FileType.FILE
-            or ctx.vfs is None
-            or not files.answers("read_versioned_range")
-            or revision_for(path.virtual) is not None
-        ):
+    async def snapshot(path: PathSpec, info: FileStat) -> FileStat:
+        if ctx.vfs is None:
             return info
         # A bounded cache may hold a different version than the listing.
         # Let one read serve that copy without pinning it to the listed ETag.
@@ -82,6 +78,29 @@ async def head(
         if live.fingerprint:
             files.versions[path.virtual] = live.fingerprint
         return live
+
+    # Each spelling must open successfully. Concurrent opens of the same
+    # file then share the size and ETag used for all its range reads.
+    counts = (
+        Counter(p.virtual for p in resolved)
+        if versioned and len(resolved) > 1
+        else Counter()
+    )
+    snapshots: dict[str, asyncio.Task[FileStat]] = {}
+
+    async def stat(path: PathSpec) -> FileStat:
+        info = await opening(path)
+        if (
+            not versioned
+            or info.type is not FileType.FILE
+            or revision_for(path.virtual) is not None
+        ):
+            return info
+        if counts[path.virtual] < 2:
+            return await snapshot(path, info)
+        if path.virtual not in snapshots:
+            snapshots[path.virtual] = asyncio.create_task(snapshot(path, info))
+        return await snapshots[path.virtual]
 
     return await head_generic(
         parsed,

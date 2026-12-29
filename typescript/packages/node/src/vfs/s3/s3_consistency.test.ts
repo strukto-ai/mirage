@@ -682,6 +682,31 @@ describe('S3 cache consistency (mocked)', () => {
     },
   )
 
+  it.each(['/s3/log', '/s3/./log'])(
+    'head reuses one probe for repeated operands with %s',
+    async (second) => {
+      mock.store.set(BUCKET, 'log', ENC.encode('a'.repeat(100)))
+      const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) })
+      try {
+        expect((await ws.shell('ls -l /s3')).exitCode).toBe(0)
+        mock.resetCalls()
+        mock.before('HeadObject', () => undefined)
+        mock.before('HeadObject', () => {
+          mock.store.set(BUCKET, 'log', ENC.encode('b'.repeat(25)))
+        })
+        const result = await ws.shell('head -q -c 50 /s3/log ' + second)
+        expect(DEC.decode(result.stdout)).toBe('a'.repeat(100))
+        expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+        expect(mock.commandCalls(GetObjectCommand)).toBe(2)
+        expect(mock.commandCalls(GetObjectCommand, { Range: 'bytes=0-49' })).toBe(2)
+      } finally {
+        mock.clearHooks()
+        await ws.close()
+      }
+    },
+  )
+
   it.each([false, true])(
     'head never combines different versions (stale listing=%s)',
     async (staleListing) => {

@@ -34,17 +34,10 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
   const opening = dirAwareStat(files, ctx)
   // A renderer-only mount has no stored byte stream to seek in.
   const ranged = count !== null && count > 0 && files.answers('read') && files.answers('read_range')
-  const mounts = ranged ? mountsOf(ctx) : undefined
-  const stat = async (path: PathSpec): Promise<FileStat> => {
-    const info = await opening(path)
-    if (
-      !ranged ||
-      info.type !== FileType.FILE ||
-      ctx.vfs === undefined ||
-      !files.answers('read_versioned_range') ||
-      revisionFor(path.virtual) !== null
-    )
-      return info
+  const versioned = ranged && files.answers('read_versioned_range')
+  const mounts = versioned ? mountsOf(ctx) : undefined
+  const snapshot = async (path: PathSpec, info: FileStat): Promise<FileStat> => {
+    if (ctx.vfs === undefined) return info
     // A bounded cache may hold a different version than the listing.
     // Let one read serve that copy without pinning it to the listed ETag.
     if (mounts?.keepsBodies?.(path.virtual) && (await files.isWarm(path))) {
@@ -58,6 +51,24 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
     if (!(live instanceof FileStat)) return info.with({ size: null, fingerprint: null })
     if (live.fingerprint) files.versions.set(path.virtual, live.fingerprint)
     return live
+  }
+  // Each spelling must open successfully. Concurrent opens of the same
+  // file then share the size and ETag used for all its range reads.
+  const counts = new Map<string, number>()
+  if (versioned && resolved.length > 1) {
+    for (const { virtual } of resolved) counts.set(virtual, (counts.get(virtual) ?? 0) + 1)
+  }
+  const snapshots = new Map<string, Promise<FileStat>>()
+  const stat = async (path: PathSpec): Promise<FileStat> => {
+    const info = await opening(path)
+    if (!versioned || info.type !== FileType.FILE || revisionFor(path.virtual) !== null) return info
+    if ((counts.get(path.virtual) ?? 0) < 2) return snapshot(path, info)
+    let pending = snapshots.get(path.virtual)
+    if (pending === undefined) {
+      pending = snapshot(path, info)
+      snapshots.set(path.virtual, pending)
+    }
+    return pending
   }
   return headGeneric(
     parsed,

@@ -549,6 +549,32 @@ async def test_s3_head_does_not_pin_a_warm_read_to_an_older_listing(policy):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["/s3/log", "/s3/./log"])
+async def test_s3_head_reuses_one_probe_for_repeated_operands(second):
+    objects = {"log": b"a" * 100}
+    session = MultiBucketSession({"bucket": objects})
+    client = session._client
+
+    def replace():
+        objects["log"] = b"b" * 25
+
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()})
+        try:
+            assert (await ws.shell("ls -l /s3")).exit_code == 0
+            client.calls.clear()
+            client.before("head_object", lambda: None)
+            client.before("head_object", replace)
+            result = await ws.shell(f"head -q -c 50 /s3/log {second}")
+            assert await result.materialize_stdout() == b"a" * 100
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert client.calls["head_object"] == 1
+            assert client.calls["get_object"] == 2
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stale_listing", [False, True])
 async def test_s3_head_never_combines_windows_from_different_versions(
     stale_listing,
