@@ -34,9 +34,9 @@ one word:
 | a mount at `data/` or `//data` | a mount at `/data` |
 | `mode: rw` or `mode: WRITE` | `mode: write` |
 | a mount as `"@gpu"` at `/tmp` | `vfs: machine` with `config: {root: /tmp, machines: [gpu]}` |
-| a setting by another name, such as `endpoint` for an S3 mount's `endpoint_url` | `endpoint_url` |
+| a setting by another name, such as `endpoint` for an S3 mount's `endpoint_url` (a Python server refuses it) | `endpoint_url` |
 | a tool's `cli: office` | `cli: officecli` |
-| a mount's or a tool's true/false or number as text, such as `verify_ssl: "off"` | `verify_ssl: false` |
+| a mount's or a tool's true/false or number as text, such as `verify_ssl: "off"` (a TypeScript server refuses it) | `verify_ssl: false` |
 | `/data: read` under a profile's `mounts` | `/data: {mode: read}` |
 | `processes: workspace` | `processes: {list: workspace, kill: workspace}` |
 
