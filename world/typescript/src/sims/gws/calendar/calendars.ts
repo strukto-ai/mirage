@@ -142,7 +142,13 @@ export function insertCalendar(ctx: GwsCtx): Reply {
   if (st.viewer !== undefined) cal.owner = st.viewer
   // A fixture can contain calendars without the counter that minted their ids.
   do {
-    const digest = createHash('sha256').update(`calendar ${String(st.next('calendar'))}`)
+    let n = st.next('calendar')
+    // Beyond the safe integer range, adding one can keep returning the same id.
+    if (!Number.isSafeInteger(n)) {
+      st.counters.delete('calendar')
+      n = st.next('calendar')
+    }
+    const digest = createHash('sha256').update(`calendar ${String(n)}`)
     cal.id = `${digest.digest('hex')}@group.calendar.google.com`
   } while (calendarRow(st, cal.id) !== undefined)
   st.calendars.set(cal.id, cal)

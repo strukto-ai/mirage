@@ -2882,6 +2882,11 @@ async function calendarSyncHttp(at: string): Promise<void> {
   )
 }
 
+const calendarPage = (url: string): Promise<Obj> => good(api(url, 't1'))
+
+const patchCalendar = (url: string, body: Obj): Promise<Obj> =>
+  good(api(url, 't1', { method: 'PATCH', body: JSON.stringify(body) }))
+
 // Live Calendar resumes an ordered listing past the last event shown, even when
 // it moved or disappeared between pages.
 async function calendarPagesHttp(at: string): Promise<void> {
@@ -2890,21 +2895,16 @@ async function calendarPagesHttp(at: string): Promise<void> {
   const v3 = `${base}/calendar/v3`
   const cal = `${v3}/calendars/primary`
   const events = `${cal}/events`
-  const get = async (url: string): Promise<Obj> => obj((await api(url, 't1')).body)
-  const patch = async (url: string, body: Obj): Promise<void> => {
-    const edited = await api(url, 't1', { method: 'PATCH', body: JSON.stringify(body) })
-    assert.equal(edited.status, 200)
-  }
   const slot = { start: { date: '2027-04-01' }, end: { date: '2027-04-02' } }
   for (const id of ['aaaa1', 'bbbb2', 'cccc3']) {
     assert.equal((await post(events, 't1', { ...slot, id, summary: id })).status, 200)
   }
   const ordered = `${events}?orderBy=updated&maxResults=1`
-  let page = await get(ordered)
+  let page = await calendarPage(ordered)
   const seen = field(page.items, 'summary')
-  await patch(`${events}/aaaa1`, { summary: 'Edited' })
+  await patchCalendar(`${events}/aaaa1`, { summary: 'Edited' })
   while (page.nextPageToken !== undefined) {
-    page = await get(`${ordered}&pageToken=${String(page.nextPageToken)}`)
+    page = await calendarPage(`${ordered}&pageToken=${String(page.nextPageToken)}`)
     seen.push(...field(page.items, 'summary'))
     assert.ok(seen.length <= 4)
   }
@@ -2914,32 +2914,35 @@ async function calendarPagesHttp(at: string): Promise<void> {
     'cccc3',
     'Edited',
   ])
-  const synced = await get(`${events}?syncToken=${String(page.nextSyncToken)}`)
+  const synced = await calendarPage(`${events}?syncToken=${String(page.nextSyncToken)}`)
   assert.deepEqual(synced.items, [])
 
   const byStart = `${events}?orderBy=startTime&singleEvents=true&maxResults=1`
-  const first = await get(byStart)
+  const first = await calendarPage(byStart)
   const [removed] = field(first.items, 'id')
   assert.equal((await api(`${events}/${removed}`, 't1', { method: 'DELETE' })).status, 204)
-  const second = await get(`${byStart}&pageToken=${String(first.nextPageToken)}`)
-  const third = await get(`${byStart}&pageToken=${String(second.nextPageToken)}`)
+  const second = await calendarPage(`${byStart}&pageToken=${String(first.nextPageToken)}`)
+  const third = await calendarPage(`${byStart}&pageToken=${String(second.nextPageToken)}`)
   eq(
     'pages: deleting one of three events at the same time leaves both others',
     [removed ?? null, ...field(second.items, 'id'), ...field(third.items, 'id')],
     ['aaaa1', 'bbbb2', 'cccc3'],
   )
   assert.equal(third.nextPageToken, undefined)
-  const delta = await get(`${events}?syncToken=${String(third.nextSyncToken)}`)
+  const delta = await calendarPage(`${events}?syncToken=${String(third.nextSyncToken)}`)
   assert.deepEqual(field(delta.items, 'id'), [removed])
   assert.equal((await api(`${byStart}&pageToken=invalid`, 't1')).status, 400)
 
   const description = 'Team calendar'
   const defaultReminders = [{ method: 'popup', minutes: 9 }]
-  await patch(cal, { description })
-  await patch(`${v3}/users/me/calendarList/primary`, { defaultReminders })
-  await post(events, 't1', { ...slot, id: 'daily1', recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
-  for (const url of [events, `${events}/daily1/instances`]) {
-    const list = await get(url)
+  await patchCalendar(cal, { description })
+  await patchCalendar(`${v3}/users/me/calendarList/primary`, { defaultReminders })
+  const series = await good(
+    post(events, 't1', { ...slot, recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }),
+  )
+  const instances = await calendarPage(`${events}/${String(series.id)}/instances`)
+  assert.deepEqual(field(instances.items, 'recurringEventId'), [series.id, series.id, series.id])
+  for (const list of [await calendarPage(events), instances]) {
     assert.equal(list.description, description)
     assert.deepEqual(list.defaultReminders, defaultReminders)
   }
@@ -7689,6 +7692,17 @@ async function testCalendarClashes(): Promise<void> {
     const fresh = await as(BEN, 'POST', CALENDARS, { summary: 'Fresh' })
     assert.equal(fresh.status, 200)
     assert.notEqual(fresh.body.id, team)
+    // An exhausted counter must restart past both occupied ids.
+    const exhausted = await fetch(counter, {
+      method: 'PATCH',
+      body: JSON.stringify({ n: Number.MAX_SAFE_INTEGER }),
+    })
+    assert.deepEqual(await exhausted.json(), { changed: 1 })
+    const wrapped = await as(BEN, 'POST', CALENDARS, { summary: 'Wrapped' })
+    assert.equal(wrapped.status, 200)
+    assert.notEqual(wrapped.body.id, team)
+    assert.notEqual(wrapped.body.id, fresh.body.id)
+    assert.deepEqual(await (await fetch(counter)).json(), { rows: [{ kind: 'calendar', n: 3 }] })
     assert.equal((await get(ANA, original, crew)).summary, 'Original')
     assert.equal((await as(BEN, 'GET', crew)).status, 404)
 
