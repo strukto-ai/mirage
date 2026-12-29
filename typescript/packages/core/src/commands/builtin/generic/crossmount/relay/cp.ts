@@ -25,7 +25,9 @@ import { specOf } from '../../../../spec/builtins.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
 import { readerOf, type Files } from '../../../../../workspace/files.ts'
 import type { NamespaceReader } from '../../../../../workspace/dispatcher/reader.ts'
-import { linkView, mountView, typedLink } from '../../../utils/links.ts'
+import { linkLocation, linkView, mountView, typedLink } from '../../../utils/links.ts'
+import { dispatchedReadTree, subtreeWalk } from '../../../../../workspace/planner/walk.ts'
+import { callerSignal } from '../../../../../context/session_context.ts'
 
 // List a directory for cp -x: a mount root below the operands is empty, so
 // the copy makes the mount point and reads nothing on the other filesystem,
@@ -112,6 +114,13 @@ export async function runCp(
     mounts === undefined || nsLinks === undefined
       ? nsLinks
       : { ...nsLinks, subtree: (d) => ownLinks(nsLinks, mounts, starts, d) }
+  const readTree = dispatchedReadTree(
+    dispatch,
+    view,
+    links === undefined ? null : (virtual) => linkLocation(links, virtual),
+    true,
+  )
+  const signal = callerSignal()
   return cpGeneric(
     flat,
     stat,
@@ -142,5 +151,6 @@ export async function runCp(
     reads,
     view?.concurrentReads,
     view?.rootOf,
+    () => subtreeWalk(readTree, strategy.readdir, stat, view, signal),
   )
 }

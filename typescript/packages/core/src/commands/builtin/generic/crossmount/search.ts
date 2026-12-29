@@ -84,7 +84,30 @@ export interface SearchContext {
   readonly utf8: boolean
   readonly signal: AbortSignal | undefined
   readonly requiresFileScopes?: ((virtual: string) => boolean) | undefined
+  readonly searchesWhole?: ((virtual: string) => boolean) | undefined
   readonly operandOrigin?: OperandOrigin | undefined
+}
+
+/**
+ * Whether a search each mount makes of its own part finds what one search of
+ * them all does: not where rg orders the files of the whole walk, counts its
+ * depth from the operand or judges a path from there, nor where it searches
+ * nothing. Mirrors Python's
+ * `searches_apart`.
+ */
+export function searchesApart(name: string, bag: Record<string, FlagValue>): boolean {
+  if (name !== 'rg') return true
+  const view = new FlagView(bag, specOf('rg'))
+  const rg = parseRgFlags(view)
+  return !(
+    rg.typeList ||
+    rg.sort !== null ||
+    rg.maxDepth !== null ||
+    rg.follow ||
+    rg.oneFileSystem ||
+    filtersFiles(rg) ||
+    view.raw('ignore_file') !== undefined
+  )
 }
 
 const RECORD_SWITCHES: ReadonlySet<string> = new Set(['ignore_case', 'line_number'])
@@ -512,6 +535,7 @@ export async function runSearch(
           original === undefined ? undefined : path.virtual,
           known,
           rg === null ? undefined : (operand) => splitScopes(operand, budget),
+          context.searchesWhole,
         )) {
           const target = scope.resolveHint ?? scope.path
           // Siblings on the same mount share the operand's limit.

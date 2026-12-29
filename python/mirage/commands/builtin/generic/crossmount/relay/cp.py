@@ -27,6 +27,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     transfer_primitives,
 )
 from mirage.commands.builtin.utils.links import (
+    link_location,
     link_view,
     mount_view,
     typed_link,
@@ -40,6 +41,7 @@ from mirage.types import FileStat, PathSpec
 from mirage.view.types import LinkSubtree, MountView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.files import Files, reader_of
+from mirage.workspace.planner.walk import dispatched_read_tree, subtree_walk
 
 
 def _device_of(
@@ -171,6 +173,12 @@ async def run_cp(
                 links,
                 subtree=partial(_own_links, links.subtree, mounts, starts),
             )
+    read_tree = dispatched_read_tree(
+        dispatch,
+        mounts,
+        None if links is None else partial(link_location, links),
+        crossing=True,
+    )
     return await generic_cp(
         flat_scopes(scopes),
         stat=stat,
@@ -207,4 +215,5 @@ async def run_cp(
         reads=reads,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
         root_of=mounts.root_of if mounts else None,
+        walker=lambda: subtree_walk(read_tree, strategy.readdir, stat, mounts),
     )

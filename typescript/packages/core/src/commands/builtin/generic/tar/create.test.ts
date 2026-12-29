@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { fsError } from '../../../../errors/fs.ts'
 import { FileStat, FileType, PathSpec } from '../../../../types.ts'
 import type { Walked } from '../archive/types.ts'
+import { SiblingReads } from '../../../../workspace/planner/walk.ts'
 import { planCreate, stripPrefix } from './create.ts'
 import type { CreateResult, Notice } from './types.ts'
 
@@ -82,7 +83,7 @@ function plan(
       exclude: [],
       dereference: options.dereference ?? false,
       stat: tree.stat,
-      walk: tree.walk,
+      walk: { subtree: tree.walk, reads: new SiblingReads(undefined) },
       isDir: tree.isDir,
       ...(options.compressed !== undefined ? { compressed: options.compressed } : {}),
       ...(options.makeArchive !== undefined ? { makeArchive: options.makeArchive } : {}),

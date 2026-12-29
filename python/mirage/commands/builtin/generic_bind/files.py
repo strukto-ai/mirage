@@ -154,12 +154,16 @@ class CommandFiles:
         read_many (Callable): offer resolved files together before their
             individual opens, optionally for a line window alone, or for
             each file's stat alone (``first_lines=0``). Set ``once`` when
-            the command reads each operand at most once.
+            the command reads each operand at most once. A file a list
+            names (``--files0-from``) joins the operands here.
         read_operands (Callable): say the command reads each of these
             files whole, in order, so they are fetched together once it
             looks at one: a line refused before that reads nothing. Set
             ``stops`` for one that writes as it reads, whose pipe's reader
             can close before the later files open.
+        reads_window (Callable): say the command reads each of these files
+            whole next, in order, and none a window before them named, so a
+            list of any length is read ahead a window at a time.
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
@@ -237,6 +241,7 @@ class CommandFiles:
     ]
     read_many: Callable[..., Awaitable[None]]
     read_operands: Callable[..., None]
+    reads_window: Callable[[Sequence[PathSpec]], None]
     reads_every: Callable[..., None]
     reads_files: Callable[[Iterable[PathSpec]], None]
     reads_next: Callable[[PathSpec, FileStat | None], None]
@@ -1866,10 +1871,10 @@ def command_files(
         once: bool = False,
     ) -> None:
         nonlocal offered, prefix, suffix, take_once
-        if not answers("read_many"):
-            return
         operands = [path for path in resolved if not is_stdin(path)]
-        if not operands:
+        ahead.noted(operands)
+        # A list names files anywhere, so it is their mount that is asked.
+        if not operands or not answers("read_many", operands[0].virtual):
             return
         batch = await call(
             "read_many",
@@ -1892,8 +1897,18 @@ def command_files(
         if len(resolved) < 2 or (stops and feeds_pipe()):
             return
         ahead.every_operand = True
+        ahead.noted([path for path in resolved if not is_stdin(path)])
         if not crossing:
             operands_due = resolved
+
+    def reads_window(files: Sequence[PathSpec]) -> None:
+        nonlocal operands_due
+        ahead.next = _Run([])
+        named = [path for path in files if not is_stdin(path)]
+        for path in named:
+            ahead.reads_next(path, None)
+        if named and not crossing:
+            operands_due = named
 
     async def fetch_operands() -> None:
         """Ask for the operands ``read_operands`` named, at the first look
@@ -2032,7 +2047,7 @@ def command_files(
         ahead.searched |= kept
         return batch
 
-    def answers(name: str) -> bool:
+    def answers(name: str, at: str = anchor) -> bool:
         if (
             name in {"read_range", "search_files", "read_many"}
             and reading is not None
@@ -2044,7 +2059,7 @@ def command_files(
         return (
             mounts is not None
             and mounts.answers is not None
-            and mounts.answers(anchor, name)
+            and mounts.answers(at, name)
         )
 
     limit = (
@@ -2102,6 +2117,7 @@ def command_files(
         set_attrs=set_attrs,
         read_many=read_many,
         read_operands=read_operands,
+        reads_window=reads_window,
         reads_every=ahead.reads_every,
         reads_files=ahead.reads_files,
         reads_next=ahead.reads_next,

@@ -329,13 +329,10 @@ async function formatMulti(
   const sizes: (number | null)[] = []
   const total: WcCounts = { lines: 0, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
   const notes: [number, string][] = []
-  // A listed name may sit on another mount than the one that counts lines,
-  // so a list reads every file it names.
   const counted =
     parsed.lines &&
     !(parsed.words || parsed.bytes || parsed.chars || parsed.maxLineLength) &&
-    lineCount !== undefined &&
-    listedFrom === null
+    lineCount !== undefined
       ? lineCount
       : null
   const bytesOnly =
@@ -345,15 +342,23 @@ async function formatMulti(
   const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
   // Sizes taken from stats are asked together, as many as the mount takes at
   // once, so operands no batch read answered (missing ones) cost one round; a
-  // file whose stat gives no size is read and counted in it.
+  // file whose stat gives no size is read and counted in it. A list can name
+  // files of several mounts, and asks for as many as the one that takes the
+  // fewest.
+  const atOnce = mountsOf(ctx)?.concurrentReads
   const together =
-    paths[0] === undefined ? 1 : (mountsOf(ctx)?.concurrentReads?.(paths[0].virtual) ?? 1)
+    sized === null || atOnce == null
+      ? 1
+      : (listedFrom === null ? paths.slice(0, 1) : paths).reduce(
+          (least, p) => Math.min(least, atOnce(p.virtual)),
+          Infinity,
+        )
   const presized =
-    sized !== null && listedFrom === null && paths.length > 1 && together > 1
+    sized !== null && paths.length > 1 && together > 1
       ? await eachOperand(
           paths,
           async (p, stop): Promise<{ size: number | null } | { error: unknown } | null> => {
-            if (isStdin(p)) return null
+            if (isStdin(p) || p.rawPath === '') return null
             try {
               // Once another operand has failed, a read not yet sent is never
               // sent, its own stat out or not, and one under way stops at its
@@ -471,13 +476,6 @@ export async function wcGeneric(
   if (typeof parsed === 'string') {
     return [null, new IOResult({ exitCode: 1, stderr: encodeText(parsed) })]
   }
-  const shortcut =
-    shownCounts(parsed) === 1 &&
-    ((parsed.lines && lineCount !== undefined) || (parsed.bytes && sizeOf !== undefined))
-  if (paths.length > 0 && parsed.files0From === null) {
-    if (!shortcut) await readMany?.(paths)
-    else if (parsed.bytes && paths.length > 1) await readMany?.(paths, { firstLines: 0 })
-  }
   stream = stdinStream(stream, ctx.stdin)
   let listedFrom: string | null = null
   if (parsed.files0From !== null) {
@@ -493,7 +491,16 @@ export async function wcGeneric(
     if (found instanceof IOResult) return [null, found]
     listedFrom = parsed.files0From.rawPath
     paths = found
+    // A listed name may sit on another mount than the one that counts lines,
+    // so a list reads every file it names.
+    lineCount = undefined
   }
+  const named = paths.filter((p) => p.rawPath !== '')
+  const shortcut =
+    shownCounts(parsed) === 1 &&
+    ((parsed.lines && lineCount !== undefined) || (parsed.bytes && sizeOf !== undefined))
+  if (named.length > 0 && !shortcut) await readMany?.(named)
+  else if (parsed.bytes && named.length > 1) await readMany?.(named, { firstLines: 0 })
   if (paths.length > 0 || listedFrom !== null) {
     return formatMulti(paths, parsed, ctx, stream, listedFrom, lineCount, sizeOf, statSize)
   }

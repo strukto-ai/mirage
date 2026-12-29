@@ -15,6 +15,7 @@
 import logging
 from collections.abc import AsyncGenerator, Callable, Iterable
 from contextlib import aclosing
+from dataclasses import replace
 from typing import cast
 
 from mirage.commands.builtin.generic.crossmount.types import OwnedScope
@@ -28,7 +29,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import sorted_prefix
-from mirage.utils.path import CycleError, respell_one
+from mirage.utils.path import CycleError, parent, respell_one
 from mirage.view.types import LinkView
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import WalkBudget
@@ -154,6 +155,7 @@ async def owned_scopes(
     stat: FileStat | OSError | None = None,
     descend: Callable[[PathSpec], AsyncGenerator[OwnedScope, None]]
     | None = None,
+    searches_whole: Callable[[str], bool] | None = None,
 ) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
@@ -179,6 +181,10 @@ async def owned_scopes(
             again; None to ask.
         descend (Callable | None): the command's own walk of an operand
             that has to be split, in place of listing it here.
+        searches_whole (Callable | None): whether the mount serving a
+            directory searches it with a command of its own. That one takes
+            the directory whole, as it does on a line of its own, and the
+            mounts below follow it.
     """
     if path.walk_error is not None or is_stdin(path):
         yield OwnedScope(path, walked)
@@ -247,6 +253,37 @@ async def owned_scopes(
                 charge_walk_file=charge_file,
             )
             return
+        if searches_whole is not None and searches_whole(target):
+            yield OwnedScope(path, walked, info, resolve_hint=hint)
+            mounts = mount_view(vfs)
+            held = PathSpec.from_str_path(target)
+            for start in mount_starts(
+                replace(held, raw_path=path.raw_path), vfs
+            )[1:]:
+                if mounts is None or mounts.root_of(
+                    parent(start.virtual)
+                ) != mounts.root_of(target):
+                    # Inside another of them, which leads to it.
+                    continue
+                async with aclosing(
+                    owned_scopes(
+                        start,
+                        dispatch,
+                        vfs,
+                        admit,
+                        True,
+                        follow_links,
+                        ancestors,
+                        split_directory=split_directory,
+                        budget=budget,
+                        link_names=link_names,
+                        descend=descend,
+                        searches_whole=searches_whole,
+                    )
+                ) as mounted:
+                    async for scope in mounted:
+                        yield scope
+            return
         if descend is not None:
             async with aclosing(descend(path)) as below:
                 async for scope in below:
@@ -285,6 +322,7 @@ async def owned_scopes(
                 followed_root=target.rstrip("/") + "/" + name
                 if followed_root is not None
                 else None,
+                searches_whole=searches_whole,
             )
         ) as subtree:
             async for scope in subtree:

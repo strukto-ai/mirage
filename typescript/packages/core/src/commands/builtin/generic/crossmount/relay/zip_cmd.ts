@@ -62,28 +62,33 @@ export async function runZip(
           links === undefined ? null : (virtual) => linkLocation(links, virtual),
           true,
         )
-  const result = await zipGeneric(
-    flatScopes(scopes),
-    {
-      ...crossOpts(flagKwargs),
-      cwd: PathSpec.fromStrPath(cwd),
-      stdin,
-      vfs: vfs ?? new Files(dispatch, null, null, { logOps: false }).servedBy(null),
-      ...(env !== undefined ? { env } : {}),
-      ...(ids !== undefined ? { ids } : {}),
-    },
-    {
-      stream: fileStreamOp(dispatch),
-      stat: statOp(dispatch),
-      walk: relayWalkOf(
-        dispatch,
-        (dir: string) => owedNames(vfs, dir),
-        'zip',
-        tree,
-        mountView(vfs),
-      ),
-      ...(reads !== undefined ? { reads } : {}),
-    },
+  const walk = relayWalkOf(
+    dispatch,
+    (dir: string) => owedNames(vfs, dir),
+    'zip',
+    tree,
+    mountView(vfs),
   )
-  return result ?? [null, new IOResult()]
+  try {
+    const result = await zipGeneric(
+      flatScopes(scopes),
+      {
+        ...crossOpts(flagKwargs),
+        cwd: PathSpec.fromStrPath(cwd),
+        stdin,
+        vfs: vfs ?? new Files(dispatch, null, null, { logOps: false }).servedBy(null),
+        ...(env !== undefined ? { env } : {}),
+        ...(ids !== undefined ? { ids } : {}),
+      },
+      {
+        stream: fileStreamOp(dispatch),
+        stat: statOp(dispatch),
+        walk,
+        ...(reads !== undefined ? { reads } : {}),
+      },
+    )
+    return result ?? [null, new IOResult()]
+  } finally {
+    await walk.reads.close()
+  }
 }

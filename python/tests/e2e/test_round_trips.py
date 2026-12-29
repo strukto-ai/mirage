@@ -35,6 +35,9 @@ from mirage.vfs.types import FileSearchControls
 AGENTS = [f"a{i:02}" for i in range(12)]
 AUTOMATIONS = ("x0", "x1")
 FOLDERS = 1 + len(AGENTS) * (2 + len(AUTOMATIONS))
+# Six files of the same bytes, and those bytes' checksum.
+CONFIGS = [f"/m/{agent}/automations/x0/config.json" for agent in AGENTS[:6]]
+CONFIG_MD5 = "ba602d74887c36a622c822d5021e50e2"
 
 
 class Rounds(RAMVFS):
@@ -251,6 +254,29 @@ class Searched(Trees):
         ("rg -l needle", "/m", (41, 111), (11, 63), (3, 3)),
         ("rg -l absent", "/m", (41, 111), (11, 63), (4, 4)),
         ("rg needle", "/m/a03/automations", (7, 11), (5, 9), (4, 5)),
+        (
+            "printf '"
+            + "".join(f"{CONFIG_MD5}  {name}\\n" for name in CONFIGS)
+            + "' | md5sum -c",
+            "/",
+            (4, 12),
+            (4, 12),
+            (4, 12),
+        ),
+        *(
+            (
+                f"printf '{'\\0'.join(CONFIGS)}' | {command} --files0-from=-",
+                "/",
+                waited,
+                waited,
+                waited,
+            )
+            for command, waited in (
+                ("wc", (8, 12)),
+                ("wc -c", (2, 12)),
+                ("sort", (1, 6)),
+            )
+        ),
     ],
 )
 async def test_a_line_waits_for_its_mount_no_more_than_it_must(
@@ -273,7 +299,7 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
     ("line", "listed", "trees"),
     [
         ("cp -r /m/a00 /out", (7, 11), (4, 8)),
-        ("cp -rn /m/a00 /out", (11, 11), (8, 8)),
+        ("cp -rn /m/a00 /out", (11, 11), (7, 8)),
         (
             "cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md"
             " /m/a01/automations/x1/config.json /tmp",
@@ -284,6 +310,9 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
         ("tar -cf /out.tar /m/a00", (6, 11), (4, 8)),
         ("tar -cf /out.tar --exclude=prompt.md /m/a00", (6, 9), (4, 6)),
         ("zip -qr /out.zip /m/a00", (6, 11), (4, 8)),
+        ("cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp", (15, 44), (9, 32)),
+        ("tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03", (11, 44), (9, 32)),
+        ("zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03", (11, 44), (9, 32)),
     ],
 )
 async def test_a_copy_reads_its_files_together(line, listed, trees):
@@ -315,6 +344,39 @@ async def test_a_copy_reads_its_files_together(line, listed, trees):
         )
     assert made[0] and made[0] == made[1] == made[2]
     assert waited == [listed, trees]
+
+
+# A folder the line copies into before it comes to it is copied with what the
+# copy left there, so it is not walked ahead of that.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "exit_code", "holds"),
+    [
+        (
+            "cp -r /m/a00 /m/a01 /m/a01",
+            1,
+            "/m/a01/a01/a00/automations/x0/prompt.md",
+        ),
+        (
+            "mkdir -p /out/a00 && ln -s /m/a01 /out/a00/automations"
+            " && cp -r /m/a00 /m/a01 /out",
+            0,
+            "/out/a01/x0/prompt.md",
+        ),
+    ],
+    ids=["inside-it", "through-a-link"],
+)
+@pytest.mark.parametrize("kind", [Listed, Trees])
+async def test_a_copy_takes_what_the_line_put_into_a_later_source(
+    line, exit_code, holds, kind
+):
+    with Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE), "/m": (kind(), MountMode.WRITE)}
+    ) as ws:
+        out = await ws.shell(line)
+        assert out.exit_code == exit_code, await out.stderr_str()
+        copied = await ws.shell(f"cat {holds}")
+        assert await copied.stdout_str() == "needle a00 x0\n"
 
 
 # A source that is the destination itself, or one its own mount renames, is

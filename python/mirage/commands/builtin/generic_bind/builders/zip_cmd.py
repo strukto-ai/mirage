@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from contextlib import aclosing
+
 from mirage.commands.builtin.generic.zip_cmd import (
     facts,
     parse_flags,
@@ -44,21 +46,23 @@ async def zip_cmd(
     files = command_files(ctx, paths)
     if not paths:
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
-    return await zip_generic(
-        await files.resolve_glob(paths),
-        stream=normalized_read(files.read),
-        dispatch=dispatch_of(ctx),
-        cwd=ctx.cwd,
-        stat=files.stat,
-        walk=walk_of(files, dispatch_of(ctx), "zip", mounts_of(ctx)),
-        flags=parse_flags(ctx.flags),
-        links=links_of(ctx),
-        mounts=mount_view(ctx.vfs),
-        stdin=ctx.stdin,
-        zone=zone_from_env(ctx.env),
-        ids=ctx.ids,
-        reads=files.reads_files,
-    )
+    walk = walk_of(files, dispatch_of(ctx), "zip", mounts_of(ctx))
+    async with aclosing(walk.reads):
+        return await zip_generic(
+            await files.resolve_glob(paths),
+            stream=normalized_read(files.read),
+            dispatch=dispatch_of(ctx),
+            cwd=ctx.cwd,
+            stat=files.stat,
+            walk=walk,
+            flags=parse_flags(ctx.flags),
+            links=links_of(ctx),
+            mounts=mount_view(ctx.vfs),
+            stdin=ctx.stdin,
+            zone=zone_from_env(ctx.env),
+            ids=ctx.ids,
+            reads=files.reads_files,
+        )
 
 
 BUILDER = GenericCommand("zip", zip_cmd, write=True, facts=facts)

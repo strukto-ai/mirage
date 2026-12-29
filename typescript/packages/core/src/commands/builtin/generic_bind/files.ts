@@ -158,7 +158,8 @@ export interface CommandFiles {
   /**
    * Offer resolved operands together before their individual opens, optionally
    * for a line window alone, or for each file's stat alone (`firstLines: 0`).
-   * Set once when the command reads each operand at most once.
+   * Set once when the command reads each operand at most once. A file a list
+   * names (`--files0-from`) joins the operands here.
    */
   readonly readMany: (
     paths: readonly PathSpec[],
@@ -171,6 +172,12 @@ export interface CommandFiles {
    * can close before the later files open.
    */
   readonly readOperands: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void
+  /**
+   * Say the command reads each of these files whole next, in order, and none
+   * a window before them named, so a list of any length is read ahead a
+   * window at a time.
+   */
+  readonly readsWindow: (files: readonly PathSpec[]) => void
   /**
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
@@ -414,7 +421,7 @@ interface Tree {
 export class ReadAhead {
   private readonly operands = new Run([])
   // The files the command's walk named ahead of its reads, in its order.
-  private readonly next = new Run([])
+  private next = new Run([])
   private everyNext = true
   /** Whether a search has answered. */
   searched = false
@@ -485,6 +492,11 @@ export class ReadAhead {
     order?.set(path.virtual, names.length)
     names.push(path.virtual)
     if (stat !== null) this.stats.set(path.virtual, stat)
+  }
+
+  /** Let go of the files `readsNext` named: the command is past them all. */
+  startsWindow(): void {
+    this.next = new Run([])
   }
 
   /**
@@ -1551,13 +1563,13 @@ export function commandFiles(
     await fetchOperands()
     return offered === null ? null : offered.stat(path)
   }
-  const answers = (name: string): boolean =>
+  const answers = (name: string, at = anchor): boolean =>
     (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
     reading?.stream != null
       ? false
       : crossing
         ? CROSSING_CALLS.has(name) || name === 'read_tree'
-        : (mounts?.answers(anchor, name) ?? false)
+        : (mounts?.answers(at, name) ?? false)
   const statMany = async (paths: PathSpec[]): Promise<Map<string, FileStat>> => {
     const rows = new Map<string, FileStat>()
     const [path, ...rest] = paths
@@ -1606,9 +1618,11 @@ export function commandFiles(
       resolved: readonly PathSpec[],
       options?: { firstLines?: number; lastLines?: number; once?: boolean },
     ) => {
-      if (!answers('read_many')) return
-      const [path, ...paths] = resolved.filter((p) => !isStdin(p))
-      if (path === undefined) return
+      const operands = resolved.filter((p) => !isStdin(p))
+      ahead.noted(operands)
+      const [path, ...paths] = operands
+      // A list names files anywhere, so it is their mount that is asked.
+      if (path === undefined || !answers('read_many', path.virtual)) return
       const batch = (await call('read_many', path, [], {
         paths,
         first_lines: options?.firstLines,
@@ -1675,7 +1689,14 @@ export function commandFiles(
     readOperands: (resolved, options) => {
       if (resolved.length < 2 || (options?.stops === true && feedsPipe())) return
       ahead.everyOperand = true
+      ahead.noted(resolved.filter((p) => !isStdin(p)))
       if (!crossing) operandsDue = resolved
+    },
+    readsWindow: (files) => {
+      const named = files.filter((p) => !isStdin(p))
+      ahead.startsWindow()
+      for (const path of named) ahead.readsNext(path, null)
+      if (named.length > 0 && !crossing) operandsDue = named
     },
     readsEvery: (reads, left) => {
       ahead.readsEvery(reads ?? null, left ?? null)

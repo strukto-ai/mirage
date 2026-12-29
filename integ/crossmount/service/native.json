@@ -768,9 +768,9 @@
       "seq": 961187,
       "command": "rg -in --no-messages hit /b/b.txt /private/absent.txt",
       "expect": {
-        "exit": 2,
+        "exit": 1,
         "stdout": "",
-        "stderr": "rg: incompatible command grammar for /private/absent.txt\n"
+        "stderr": "rg: unrecognized option '--no-messages'\nTry 'rg --help' for more information.\n"
       }
     },
     {

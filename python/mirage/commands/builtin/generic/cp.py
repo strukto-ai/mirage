@@ -25,6 +25,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import takewhile
 from typing import Any, overload
 
 from mirage.commands.builtin.utils.backup import backup_control, backup_target
@@ -68,6 +69,7 @@ from mirage.commands.spec.usage import (
     word_refusal_error,
 )
 from mirage.commands.spec.word_choice import WordMatch, match_word
+from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context import DEFAULT_UMASK, session_umask
 from mirage.context.session_context import copying, reset_caller
 from mirage.errors.classify import classify
@@ -116,6 +118,7 @@ from mirage.utils.path import CycleError, parent, resolve_path
 from mirage.utils.quote import shell_quote_always
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import LinkView, MountRoot
+from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.walk import SiblingReads
 
 _logger = logging.getLogger(__name__)
@@ -2251,10 +2254,12 @@ def _apart_sources(
     pairs: Sequence[tuple[PathSpec, PathSpec]],
     links: LinkView | None,
     key_of: Callable[[PathSpec], str],
-) -> list[PathSpec]:
+) -> tuple[list[PathSpec], list[PathSpec]]:
     """The sources no copy on the line can change: none is, or is inside, a
     path a copy makes, by its name, by what links lead to or by the store
-    that holds it, nor spelled through one (``dotted``).
+    that holds it, nor spelled through one (``dotted``). Then those among
+    them whose tree no copy can change either: none holds such a path, and
+    no link below one leads a copy elsewhere. One named twice counts once.
 
     Args:
         pairs (Sequence[tuple[PathSpec, PathSpec]]): each source and its
@@ -2272,6 +2277,14 @@ def _apart_sources(
         return {name.rstrip("/") for name in (virtual, real, key_of(path))}
 
     made = {name for _, target in pairs for name in named(target)}
+    holding = set(made)
+    for name in made:
+        while name:
+            name = name.rpartition("/")[0]
+            holding.add(name)
+    elsewhere = links is not None and any(
+        links.subtree(target.virtual) for _, target in pairs
+    )
 
     def apart(path: PathSpec) -> bool:
         for name in named(path):
@@ -2284,11 +2297,17 @@ def _apart_sources(
                 return False
         return True
 
-    return [
+    kept = [
         src
         for src, _ in pairs
         if src.walk_error is None and src.dotted is None and apart(src)
     ]
+    whole = {
+        src.virtual: src
+        for src in reversed(kept)
+        if not elsewhere and not named(src) & holding
+    }
+    return kept, [src for src in kept if whole.get(src.virtual) is src]
 
 
 async def _copy_entry(
@@ -3307,6 +3326,214 @@ async def walk(
     return entries
 
 
+@dataclass(slots=True)
+class SourceTrees:
+    """The trees a copy goes through file by file, each walked as the copy
+    comes to it, beside the next of those no copy on the line can change. One
+    is walked ahead, then twice as many each time, up to how many listings
+    their mount reads at once, and one again past a tree of ``WALK_ROWS``
+    entries, so few are held at a time.
+
+    A source that fails ahead of its turn is asked again on it, where the
+    failure is the copy's to report.
+
+    Args:
+        walker (Callable[[], tuple[ReaddirFn, StatFn]]): the listing and the
+            stat of one walk, a pair for each.
+        look (StatFn): stats a source, following it.
+        guard (Callable[[PathSpec], Awaitable[None]]): lets a source's mount
+            refuse its tree.
+        links (LinkView | None): the namespace's links, which a walk skips.
+        ahead (list[PathSpec]): the sources that may be walked ahead, in
+            line order.
+        concurrent_reads (Callable[[str], int] | None): how many listings
+            the mount serving a path reads at once; None walks none ahead.
+        root_of (MountRoot | None): the mount serving a path; None where
+            one serves every source.
+    """
+
+    walker: Callable[[], tuple[ReaddirFn, StatFn]]
+    look: StatFn
+    guard: Callable[[PathSpec], Awaitable[None]]
+    links: LinkView | None
+    ahead: list[PathSpec]
+    concurrent_reads: Callable[[str], int] | None
+    root_of: MountRoot | None
+    _kinds: dict[int, tuple[FileType | None, FsCondition | None]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _walked: dict[int, tuple[list[tuple[PathSpec, FileType]], list[str]]] = (
+        field(default_factory=dict, init=False, repr=False)
+    )
+    _named: set[int] = field(default_factory=set, init=False, repr=False)
+    _room: int = field(default=1, init=False, repr=False)
+
+    async def kind(
+        self, src: PathSpec
+    ) -> tuple[FileType | None, FsCondition | None]:
+        """What a source is (``source_kind``), or why it is nothing.
+
+        Args:
+            src (PathSpec): the source.
+        """
+        known = self._kinds.pop(id(src), None)
+        return known or await source_kind(self.look, src)
+
+    async def admit(self, src: PathSpec, kind: FileType | None) -> None:
+        """Let a source's mount refuse its tree before the copy touches the
+        destination. One no copy on the line can change is walked at once,
+        beside the next of them.
+
+        Args:
+            src (PathSpec): the source.
+            kind (FileType | None): what it was found to be.
+        """
+        if id(src) in self._walked:
+            return
+        batch = self._after(src)
+        if not batch:
+            await self.guard(src)
+            return
+        limiter = ConcurrencyLimiter(
+            1
+            if self.concurrent_reads is None
+            else self.concurrent_reads(src.virtual)
+        )
+        own = asyncio.ensure_future(self._walk_admitted(src, kind, limiter))
+        await asyncio.gather(
+            own,
+            *(self._early(each, limiter) for each in batch),
+            return_exceptions=True,
+        )
+        own.result()
+        large = any(
+            len(self._walked[id(each)][0]) >= WALK_ROWS
+            for each in (src, *batch)
+            if id(each) in self._walked
+        )
+        self._room = 1 if large else 2 * self._room
+
+    async def entries(
+        self, src: PathSpec, kind: FileType | None, errors: list[str]
+    ) -> tuple[list[tuple[PathSpec, FileType]], list[PathSpec] | None]:
+        """An admitted source's tree (``walk``), and the files of the trees
+        walked ahead with it, in the order the copy reads them; None for one
+        whose own files an earlier source's answer named.
+
+        Args:
+            src (PathSpec): the source.
+            kind (FileType | None): what it was found to be.
+            errors (list[str]): where a refused entry is reported.
+        """
+        held = self._walked.pop(id(src), None)
+        if held is None:
+            tree = await self._walk(src, kind, errors)
+        else:
+            tree = held[0]
+            errors.extend(held[1])
+        if id(src) in self._named:
+            return tree, None
+        after = [
+            each
+            for each in self.ahead
+            if id(each) in self._walked and id(each) not in self._named
+        ]
+        self._named.update(map(id, after))
+        return tree, [
+            path
+            for each in after
+            for path in files_of(self._walked[id(each)][0])
+        ]
+
+    def _after(self, src: PathSpec) -> list[PathSpec]:
+        """The sources walked ahead with this one, all on its mount.
+
+        Args:
+            src (PathSpec): the source.
+        """
+        at = next(
+            (at for at, each in enumerate(self.ahead) if each is src), None
+        )
+        if at is None or self.concurrent_reads is None:
+            return []
+        most = min(self._room, self.concurrent_reads(src.virtual) - 1)
+        batch = self.ahead[at + 1 : at + 1 + most]
+        if self.root_of is None:
+            return batch
+        root_of, root = self.root_of, self.root_of(src.virtual)
+        return list(
+            takewhile(lambda each: root_of(each.virtual) == root, batch)
+        )
+
+    async def _walk(
+        self,
+        src: PathSpec,
+        kind: FileType | None,
+        errors: list[str],
+        limiter: ConcurrencyLimiter | None = None,
+    ) -> list[tuple[PathSpec, FileType]]:
+        """One source's tree.
+
+        Args:
+            src (PathSpec): the source.
+            kind (FileType | None): what it was found to be.
+            errors (list[str]): where a refused entry is reported.
+            limiter (ConcurrencyLimiter | None): what the walks running
+                together list under.
+        """
+        readdir, stat = self.walker()
+
+        async def listed(path: PathSpec, **kwargs: Any) -> list[str]:
+            if limiter is None:
+                return await readdir(path, **kwargs)
+            async with limiter.acquire():
+                return await readdir(path, **kwargs)
+
+        return await walk(
+            listed,
+            stat,
+            src,
+            "cp",
+            errors,
+            self.links,
+            self.concurrent_reads,
+            kind,
+        )
+
+    async def _walk_admitted(
+        self,
+        src: PathSpec,
+        kind: FileType | None,
+        limiter: ConcurrencyLimiter,
+    ) -> None:
+        """Hold a source's tree, once its mount has let it be walked.
+
+        Args:
+            src (PathSpec): the source.
+            kind (FileType | None): what it was found to be.
+            limiter (ConcurrencyLimiter): what the walks list under.
+        """
+        await self.guard(src)
+        errors: list[str] = []
+        tree = await self._walk(src, kind, errors, limiter)
+        self._walked[id(src)] = tree, errors
+
+    async def _early(self, src: PathSpec, limiter: ConcurrencyLimiter) -> None:
+        """Walk a source ahead of its turn, where it is a tree.
+
+        Args:
+            src (PathSpec): the source.
+            limiter (ConcurrencyLimiter): what the walks list under.
+        """
+        try:
+            found = await self.kind(src)
+            self._kinds[id(src)] = found
+            if found[0] is FileType.DIRECTORY:
+                await self._walk_admitted(src, found[0], limiter)
+        except Exception as exc:
+            _logger.debug("%s is not walked ahead: %s", src.virtual, exc)
+
+
 def files_of(entries: list[tuple[PathSpec, FileType]]) -> list[PathSpec]:
     """The files among a walked tree's entries, in the order they are copied.
 
@@ -3611,6 +3838,7 @@ async def cp_generic(
     reads: Callable[[Iterable[PathSpec]], None] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
     root_of: MountRoot | None = None,
+    walker: Callable[[], tuple[ReaddirFn, StatFn]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Copy sources to a destination, fanning out into a directory.
 
@@ -3661,6 +3889,9 @@ async def cp_generic(
             it is asked for together.
         root_of (MountRoot | None): the mount serving a path; None where
             one serves every source.
+        walker (Callable[[], tuple[ReaddirFn, StatFn]] | None): the listing
+            and the stat one walk of a source's tree takes (``subtree_walk``);
+            None walks with the strategy's own.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -3864,17 +4095,32 @@ async def cp_generic(
     # A copy made earlier on the line may land on a later source, so that
     # one is asked for in its turn. A backup and --parents make names besides
     # the targets, so under them every source is.
-    together = (
-        []
+    links = copies.links if copies is not None else None
+    together, whole = (
+        ([], [])
         if flags.parents or backup_displaces(flags.backup)
-        else _apart_sources(
-            pairs, copies.links if copies is not None else None, key_of
-        )
+        else _apart_sources(pairs, links, key_of)
     )
     look = partial(
         dest_stat,
         SiblingReads(concurrent_reads).stats(stat, together, root_of=root_of),
         copies,
+    )
+
+    def own_walk() -> tuple[ReaddirFn, StatFn]:
+        assert isinstance(strategy, PrimitiveCopy)
+        return strategy.readdir, stat
+
+    trees = SourceTrees(
+        walker or own_walk,
+        look,
+        lambda src: before_full_walk(dispatch, src, "cp"),
+        links,
+        whole
+        if flags.recursive and isinstance(strategy, PrimitiveCopy)
+        else [],
+        concurrent_reads,
+        root_of,
     )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
@@ -3928,7 +4174,7 @@ async def cp_generic(
             ):
                 created.add(key_of(target))
             continue
-        src_kind, src_err = await source_kind(look, src)
+        src_kind, src_err = await trees.kind(src)
         if src_err is not None:
             errors.append(
                 f"cp: cannot stat '{src.raw_path}': {posix_phrase(src_err)}"
@@ -4195,7 +4441,7 @@ async def cp_generic(
                 and not target_exists
             )
             if not whole_tree:
-                await before_full_walk(dispatch, src, "cp")
+                await trees.admit(src, src_kind)
             if target_exists and not target_is_dir:
                 freed = await _clear_for_directory(
                     policy,
@@ -4212,15 +4458,8 @@ async def cp_generic(
             src_base = src.virtual.rstrip("/")
             dst_base = target.virtual.rstrip("/")
             if isinstance(strategy, PrimitiveCopy):
-                entries = await walk(
-                    strategy.readdir,
-                    stat,
-                    src,
-                    "cp",
-                    errors,
-                    copies.links if copies is not None else None,
-                    concurrent_reads,
-                    src_kind,
+                entries, next_files = await trees.entries(
+                    src, src_kind, errors
                 )
                 if into_itself:
                     entries = [
@@ -4228,8 +4467,8 @@ async def cp_generic(
                         for path, kind in entries
                         if not within(path.virtual, target.virtual)
                     ]
-                if reads is not None:
-                    reads(files_of(entries))
+                if reads is not None and next_files is not None:
+                    reads([*files_of(entries), *next_files])
                 left_out: list[str] = []
                 await copy_entries(
                     "cp",

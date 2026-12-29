@@ -503,27 +503,27 @@ async def format_multi(
     # Sizes taken from stats are asked together, as many as the mount
     # takes at once, so operands no batch read answered (missing ones)
     # cost one round; a file whose stat gives no size is read and counted
-    # in it.
+    # in it. A list can name files of several mounts, and asks for as many
+    # as the one that takes the fewest.
+    at_once = None if mounts is None else mounts.concurrent_reads
     together = (
-        mounts.concurrent_reads(paths[0].virtual)
-        if paths and mounts is not None and mounts.concurrent_reads is not None
+        min(
+            at_once(path.virtual)
+            for path in (paths[:1] if listed_from is None else paths)
+        )
+        if sized is not None and paths and at_once is not None
         else 1
     )
     presized: list[tuple[int | None, BaseException | None] | None] | None = (
         None
     )
-    if (
-        sized is not None
-        and listed_from is None
-        and len(paths) > 1
-        and together > 1
-    ):
+    if sized is not None and len(paths) > 1 and together > 1:
         size_of_path = sized
 
         async def size_or_error(
             path: PathSpec,
         ) -> tuple[int | None, BaseException | None] | None:
-            if is_stdin(path):
+            if is_stdin(path) or path.raw_path == "":
                 return None
             try:
                 size = await size_of_path(path)
@@ -734,15 +734,6 @@ async def wc_generic(
         return None, IOResult(exit_code=1, stderr=encode_text(str(exc) + "\n"))
     utf8 = utf8_locale(ctx.env, unset=True)
     posix = "POSIXLY_CORRECT" in (ctx.env or {})
-    shortcut = shown_counts(parsed) == 1 and (
-        (parsed.lines and line_count is not None)
-        or (parsed.bytes_ and size_of is not None)
-    )
-    if paths and parsed.files0_from is None and read_many:
-        if not shortcut:
-            await read_many(paths)
-        elif parsed.bytes_ and len(paths) > 1:
-            await read_many(paths, first_lines=0)
     stream = stdin_stream(stream, ctx.stdin)
     listed_from = None
     if parsed.files0_from is not None:
@@ -762,10 +753,20 @@ async def wc_generic(
             named.raw_path if named.raw_path is not None else named.virtual
         )
         paths = listed
+    # A listed name may sit on another mount than the one that counts
+    # lines, so a list reads every file it names.
+    counted = line_count if listed_from is None else None
+    named_files = [path for path in paths if path.raw_path != ""]
+    if named_files and read_many:
+        shortcut = shown_counts(parsed) == 1 and (
+            (parsed.lines and counted is not None)
+            or (parsed.bytes_ and size_of is not None)
+        )
+        if not shortcut:
+            await read_many(named_files)
+        elif parsed.bytes_ and len(named_files) > 1:
+            await read_many(named_files, first_lines=0)
     if paths or listed_from is not None:
-        # A listed name may sit on another mount than the one that counts
-        # lines, so a list reads every file it names.
-        counted = line_count if listed_from is None else None
         body, notes, records = await format_multi(
             paths,
             read=stream,

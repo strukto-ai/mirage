@@ -143,7 +143,33 @@ class SearchContext:
     cwd: str
     utf8: bool
     requires_file_scopes: Callable[[str], bool] | None = None
+    searches_whole: Callable[[str], bool] | None = None
     operand_origin: OperandOrigin | None = None
+
+
+def searches_apart(name: str, flags: Mapping[str, FlagValue]) -> bool:
+    """Whether a search each mount makes of its own part finds what one
+    search of them all does: not where rg orders the files of the whole walk,
+    counts its depth from the operand or judges a path from there, nor where
+    it searches nothing.
+
+    Args:
+        name (str): grep or rg.
+        flags (Mapping[str, FlagValue]): the options, by the builtin's names.
+    """
+    if name != "rg":
+        return True
+    view = FlagView(flags, spec=SPECS["rg"])
+    rg = parse_rg_flags(view)
+    return not (
+        rg.type_list
+        or rg.sort is not None
+        or rg.max_depth is not None
+        or rg.follow
+        or rg.one_file_system
+        or filters_files(rg)
+        or view.raw("ignore_file")
+    )
 
 
 _RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
@@ -665,6 +691,7 @@ async def run_search(
                         descend=partial(split_scopes, budget)
                         if rg is not None
                         else None,
+                        searches_whole=context.searches_whole,
                     )
                 ) as owned:
                     async for scope in owned:

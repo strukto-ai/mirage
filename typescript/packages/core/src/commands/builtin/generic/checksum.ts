@@ -39,12 +39,9 @@ import {
 import { fsErrorLine } from '../../../errors/render.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import { STDIN_HEADER_NAME, STDIN_OPERAND } from '../utils/constants.ts'
-import { inOrder } from '../utils/operands.ts'
+import { eachOperand, inOrder } from '../utils/operands.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
-import { callerStream } from '../generic_bind/dispatch.ts'
-import { currentCaller } from '../../../context/session_context.ts'
 import { concat } from '../../../utils/bytes.ts'
-import type { DispatchFn } from '../../../runtime/types.ts'
 import { mountRoot } from '../utils/links.ts'
 
 const ENC = new TextEncoder()
@@ -81,6 +78,9 @@ const BLAKE2B = 'blake2b'
 const FULL_BITS = 512
 // The checksums that print a number and a size rather than a digest.
 const SUMS: ReadonlySet<string> = new Set(['crc', 'crc32b', 'bsd', 'sysv'])
+// How many lines of a --check list are taken at a time, so the files they name
+// are looked up and read together.
+const LISTED_AHEAD = 64
 // cksum's -a words, in the order its refusal lists them.
 const CKSUM_ALGORITHMS = [
   'bsd',
@@ -450,20 +450,41 @@ function countNoun(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : `${String(count)} ${plural}`
 }
 
-// A listed file's bytes; an empty name names no file, as opening the empty
-// path finds none. Mirrors Python's `_listed_file`.
-function listedFile(read: ReadStreamFn, target: PathSpec): AsyncIterable<Uint8Array> {
-  if (target.rawPath === '') throw enoent(target)
-  return read(target)
-}
+// How the files a --check list names are looked up and read, on whatever mount
+// holds each: a list names files anywhere, not on its own mount. `stream` is
+// the command's stdin-aware reader, which reads a stdin name (`-`, /dev/stdin)
+// on the cursor the list itself reads from. `read` takes a file its stat has
+// shown to be no directory. `window` is told the files read next. Mirrors
+// Python's `_ListedFiles`.
+class ListedFiles {
+  constructor(
+    private readonly stat: StatFn,
+    private readonly read: ReadStreamFn,
+    readonly stream: ReadStreamFn,
+    private readonly window: ((paths: readonly PathSpec[]) => void) | undefined,
+  ) {}
 
-// Read a path through the workspace's dispatcher, on whatever mount holds it: a
-// checksum list names files anywhere, not on the list's mount. A stdin name
-// (`-`, /dev/stdin) reads the command's input through `stream`, on the
-// cursor the list itself reads from. Mirrors Python's dispatched_reader.
-export function dispatchedReader(dispatch: DispatchFn, stream: ReadStreamFn): ReadStreamFn {
-  const caller = currentCaller()
-  return (path) => (isStdin(path) ? stream(path) : callerStream(dispatch, caller, path))
+  /** What keeps each file from being read, null for one that opens. An empty
+   * name names no file, as opening the empty path finds none. */
+  async failures(targets: readonly PathSpec[]): Promise<(Error | null)[]> {
+    this.window?.(targets.filter((p) => p.rawPath !== ''))
+    return eachOperand(targets, async (p) => {
+      if (p.rawPath === '') return enoent(p)
+      if (isStdin(p)) return null
+      try {
+        await this.stat(p)
+        return null
+      } catch (error) {
+        if (!isWalkError(error)) throw error
+        return error as Error
+      }
+    })
+  }
+
+  /** The bytes of a file `failures` let through. */
+  bytesOf(path: PathSpec): AsyncIterable<Uint8Array> {
+    return isStdin(path) ? this.stream(path) : this.read(path)
+  }
 }
 
 // The stderr line for a checksum list that cannot be read: a directory
@@ -485,15 +506,46 @@ interface ListState {
   tag: string
 }
 
+// A list's lines in order, each with the file it names and what keeps that
+// file from being read. They are taken LISTED_AHEAD at a time, so the files
+// are looked up and read together and a list of any length is held no further
+// than that. A line that names standard input ends its window: reading it
+// takes the rest of the input, which may be the list itself. Mirrors Python's
+// `_look_ahead`.
+async function* lookAhead(
+  records: AsyncIterable<CheckLine>,
+  files: ListedFiles,
+  cwd: string,
+  mountPrefix: string,
+): AsyncGenerator<[CheckLine, PathSpec | null, Error | null]> {
+  let window: [CheckLine, PathSpec | null][] = []
+  async function* checked(): AsyncGenerator<[CheckLine, PathSpec | null, Error | null]> {
+    const targets = window.flatMap(([, target]) => (target === null ? [] : [target]))
+    const failures = targets.length > 0 ? await files.failures(targets) : []
+    let at = 0
+    for (const [record, target] of window)
+      yield [record, target, target === null ? null : (failures[at++] ?? null)]
+  }
+  for await (const record of records) {
+    const target =
+      record.parsed === null ? null : checkTarget(textView(record.parsed[1]), cwd, mountPrefix)
+    window.push([record, target])
+    if (window.length === LISTED_AHEAD || (target !== null && isStdin(target))) {
+      yield* checked()
+      window = []
+    }
+  }
+  yield* checked()
+}
+
 async function hashCheck(
-  stream: ReadStreamFn,
+  files: ListedFiles,
   p: PathSpec,
   parsed: ChecksumFlags,
   state: ListState,
   ctx: Context,
 ): Promise<[ByteSource, ByteSource, number]> {
   const name = parsed.prog
-  const listed = ctx.vfs !== undefined ? dispatchedReader(ctx.vfs.dispatch, stream) : stream
   // A list read from stdin names files on the mount the command runs on.
   const mountPrefix = isStdin(p) ? mountRoot(ctx) : mountPrefixOf(p.virtual, p.vfsPath)
   // GNU quotes its stdin name, which holds a space.
@@ -507,14 +559,16 @@ async function hashCheck(
   let malformed = 0
   let parsedAny = false
   try {
-    for await (const record of checkLines(stream(p), parsed, state)) {
+    const records = checkLines(files.stream(p), parsed, state)
+    const ahead = lookAhead(records, files, ctx.cwd.virtual, mountPrefix)
+    for await (const [record, target, failure] of ahead) {
       if (record.error !== undefined) {
         await checkNote(errors, `${name}: ${checkLabel}: ${record.error}`)
         return [await output.output(), await errors.output(), 1]
       }
       state.reversed = record.reversed
       state.tag = record.tag
-      if (record.parsed === null) {
+      if (record.parsed === null || target === null) {
         malformed += 1
         if (parsed.warn) {
           await checkNote(
@@ -526,12 +580,12 @@ async function hashCheck(
         continue
       }
       parsedAny = true
-      const [expected, filename, named, verdict] = record.parsed
+      const [expected, , named, verdict] = record.parsed
       const shown = textView(verdict)
-      const target = checkTarget(textView(filename), ctx.cwd.virtual, mountPrefix)
       let digest: string
       try {
-        digest = DEC.decode(await hashSource(listedFile(listed, target), named))
+        if (failure !== null) throw failure
+        digest = DEC.decode(await hashSource(files.bytesOf(target), named))
       } catch (error) {
         if (!isWalkError(error)) throw error
         // GNU --ignore-missing skips only absence; a permission or
@@ -603,11 +657,13 @@ const CheckLine = z
   })
   .strict()
 
+type CheckLine = z.infer<typeof CheckLine> & { error?: string }
+
 async function* checkLines(
   source: ByteSource,
   parsed: ChecksumFlags,
   state: ListState,
-): AsyncGenerator<z.infer<typeof CheckLine> & { error?: string }> {
+): AsyncGenerator<CheckLine> {
   const config: Record<string, string | boolean | null> = {
     check_lines: true,
     cksum: parsed.cksum,
@@ -641,7 +697,7 @@ async function verify(
   parsed: ChecksumFlags,
   paths: PathSpec[],
   ctx: Context,
-  stream: ReadStreamFn,
+  files: ListedFiles,
 ): Promise<CommandOutput> {
   const output = new ByteSpool()
   const errors = new ByteSpool()
@@ -651,7 +707,7 @@ async function verify(
     for (const p of paths.length > 0 ? paths : [STDIN_OPERAND]) {
       let checked: [ByteSource, ByteSource, number]
       try {
-        checked = await hashCheck(stream, p, parsed, state, ctx)
+        checked = await hashCheck(files, p, parsed, state, ctx)
       } catch (error) {
         if (!isWalkError(error)) throw error
         await checkNote(errors, checkListError(parsed.prog, p, error))
@@ -684,9 +740,14 @@ export async function checksumGeneric(
   stat: StatFn,
   read: ReadStreamFn,
   stored?: StoredDigest,
+  readFound?: ReadStreamFn,
+  readsWindow?: (paths: readonly PathSpec[]) => void,
 ): Promise<CommandOutput> {
   const stream = stdinStream(read, ctx.stdin)
-  if (parsed.check) return verify(parsed, paths, ctx, stream)
+  if (parsed.check) {
+    const files = new ListedFiles(stat, readFound ?? read, stream, readsWindow)
+    return verify(parsed, paths, ctx, files)
+  }
   if (parsed.encoding === 'raw' && paths.length > 1) {
     return [null, failure(`${parsed.prog}: the --raw option is not supported with multiple files`)]
   }

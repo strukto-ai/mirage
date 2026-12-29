@@ -15,6 +15,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { readFileSync } from 'node:fs'
 import type { ShellExecution } from '@struktoai/mirage-core'
+import type { CommandFn } from '@struktoai/mirage-core/commands/config'
 import {
   Workspace as NodeWorkspace,
   buildVfs as buildNodeVfs,
@@ -144,6 +145,8 @@ type Step = (
       name: string
       write?: boolean
       stdout?: string
+      // What the command declares; its answer then names what it was handed.
+      arguments?: ({ name: string } & ConstructorParameters<typeof Argument>[1])[]
       verbs?: { name: string; aliases?: string[] }[]
     }
   | { op: 'unregister_cli' | 'remove_machine' | 'stream_cli_stats'; name: string }
@@ -657,13 +660,22 @@ async function action(
         ])
         break
       }
+      // A line for each path, with the options and texts beside it.
+      const handed: CommandFn = (_client, paths, texts, ctx) => {
+        const flags = Object.keys(ctx.flags).filter((name) => Boolean(ctx.flags[name]))
+        const words = [step.name, ...flags.sort(), ...texts]
+        const lines = paths.map((path) => `${[...words, path.virtual].join(' ')}\n`)
+        return [new TextEncoder().encode(lines.join('')), new IOResult()]
+      }
       ws.mount(step.path).registerCommands(
         command({
           name: step.name,
           vfs: null,
-          spec: new CommandSpec(),
+          spec: new CommandSpec({
+            arguments: (step.arguments ?? []).map(({ name, ...init }) => new Argument(name, init)),
+          }),
           write: step.write ?? false,
-          fn: () => [out, new IOResult()],
+          fn: step.arguments === undefined ? () => [out, new IOResult()] : handed,
         }),
       )
       break

@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 
 from mirage.commands.builtin.generic.archive.types import (
     Entry,
@@ -30,6 +31,18 @@ logger = logging.getLogger(__name__)
 
 WalkFn = Callable[[PathSpec, str], Awaitable[Walked]]
 DirProbe = Callable[[PathSpec], Awaitable[bool]]
+
+
+@dataclass(frozen=True, slots=True)
+class OperandWalk:
+    """How an archiver lists the operands of one line: ``subtree`` lists one,
+    and ``reads`` holds the listings read ahead of it, which run on past its
+    end into the operands after it. Whoever makes one closes ``reads`` once
+    the last operand is scanned.
+    """
+
+    subtree: WalkFn
+    reads: SiblingReads
 
 
 def _link_target(stat: FileStat) -> str:
@@ -269,20 +282,27 @@ def stat_operands(
     paths: Sequence[PathSpec],
     links: LinkView | None,
     mounts: MountView | None,
+    reads: SiblingReads,
+    descends: Callable[[PathSpec], bool],
 ) -> StatFn:
     """``stat`` for a line's operands, asked together as the first is, as
     many at a time as their mount takes. A link's own row is the
-    namespace's, so no mount is asked for one.
+    namespace's, so no mount is asked for one. The directories among them
+    are the ones ``reads`` lists ahead.
 
     Args:
         stat (StatFn): backend stat, raising when nothing is there.
         paths (Sequence[PathSpec]): the operands, in the order scanned.
         links (LinkView | None): the namespace's symlink facts.
         mounts (MountView | None): where the mount boundaries are.
+        reads (SiblingReads): the listings the walk reads ahead.
+        descends (Callable[[PathSpec], bool]): whether a directory operand
+            contributes its contents as well as itself.
     """
     if mounts is None:
         return stat
-    return SiblingReads(mounts.concurrent_reads).stats(
+    alone = {path.virtual for path in paths if not descends(path)}
+    return reads.stats(
         stat,
         [
             path
@@ -290,6 +310,7 @@ def stat_operands(
             if path.walk_error is None
             and (links is None or links.stat_at(path.virtual) is None)
         ],
+        opens=lambda virtual, _: virtual not in alone,
         root_of=mounts.root_of,
     )
 
@@ -363,11 +384,19 @@ async def scan_operand(
         if root_stat.type != FileType.DIRECTORY:
             entries.append(
                 Entry(
-                    name_path=base, kind="file", read=path, size=root_stat.size
+                    name_path=base,
+                    kind="file",
+                    read=path,
+                    size=root_stat.size,
+                    found=root_stat,
                 )
             )
         else:
-            entries.append(Entry(name_path=base, kind="dir", stamped=path))
+            entries.append(
+                Entry(
+                    name_path=base, kind="dir", stamped=path, found=root_stat
+                )
+            )
             if recurse:
                 try:
                     below, crossings, closed = await _subtree(
@@ -429,7 +458,7 @@ def link_time(links: LinkView | None, name: str) -> int | None:
 
 
 async def recorded_stamp(
-    stat: StatFn, path: PathSpec | None
+    stat: StatFn, path: PathSpec | None, row: FileStat | None = None
 ) -> tuple[int | None, int | None, int | None]:
     """What an archive records of a file or a directory from its stat:
     its modification time, permission bits and size, none where the
@@ -438,12 +467,14 @@ async def recorded_stamp(
     Args:
         stat (StatFn): backend stat.
         path (PathSpec | None): the file or directory; None for a link.
+        row (FileStat | None): its stat, where the scan kept one.
     """
     if path is None:
         return None, None, None
-    try:
-        row = await stat(path)
-    except FS_ERRORS as exc:
-        logger.debug("no stamp for %s: %s", path.virtual, exc)
-        return None, None, None
+    if row is None:
+        try:
+            row = await stat(path)
+        except FS_ERRORS as exc:
+            logger.debug("no stamp for %s: %s", path.virtual, exc)
+            return None, None, None
     return stat_epoch(row.modified), posix_mode(row) & 0o7777, row.size

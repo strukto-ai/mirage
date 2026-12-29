@@ -66,6 +66,7 @@ import { ownRecord, type SessionState } from '../../session/session.ts'
 import { envSnapshot, sessionView } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { parseFlags } from './flags.ts'
+import { respelled } from './grammar.ts'
 
 export interface RunOnMountCtx {
   admission: EntryGate | null
@@ -254,6 +255,10 @@ export async function runOnMount(
     chargeWalkRead?: WalkScopeCharge
     chargeWalkFile?: WalkFileCharge
     builtinSearch?: boolean
+    // The flags go by the builtin's names, as those of a line over several
+    // mounts do; a mount whose own command declares them otherwise is handed
+    // them by its names (`respelled`).
+    builtinFlags?: boolean
     env?: Record<string, string>
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
@@ -328,7 +333,14 @@ export async function runOnMount(
   try {
     // A composed stdin operand has no mount and no backend handler. Keep
     // its builtin flags with the builtin handler even from a private cwd.
-    if (stdinSearch) {
+    const own =
+      opts.builtinSearch === true || opts.builtinFlags === true
+        ? (mount?.ownGrammar(cmdName) ?? null)
+        : null
+    // The files of several mounts read as one input are no mount's to number or
+    // squeeze.
+    const merged = own !== null && opts.stdin != null && (first === undefined || isStdin(first))
+    if (stdinSearch || merged) {
       const builder = DISPATCH_BUILDERS.get(cmdName)
       if (builder === undefined) throw new Error(`No dispatch builder for ${cmdName}`)
       return await runDispatch(
@@ -350,6 +362,31 @@ export async function runOnMount(
       )
     }
     if (mount === null) throw new Error(`Missing mount for ${cmdName}`)
+    if (own !== null) {
+      if (opts.builtinSearch === true && hint !== null && first !== undefined && paths.length === 1)
+        // It opens the file a link leads to by its own key, and names it as the
+        // link.
+        paths = [
+          new PathSpec({
+            virtual: hint.virtual,
+            directory: hint.directory,
+            vfsPath: hint.vfsPath,
+            rawPath: first.rawPath,
+          }),
+        ]
+      // A search with no operand names its files from the cwd, which is how a
+      // command of the mount's own is told it has none.
+      paths = paths.filter((path) => path.rawPath !== '')
+      const said = respelled(cmdName, own, flagKwargs, texts, paths, session.cwd)
+      if (said === null) {
+        const refused = new IncompatibleSearchGrammar(cmdName, paths[0]?.rawPath ?? mount.prefix)
+        if (opts.builtinSearch === true) throw refused
+        const stderr = encodeText(`${refused.message}\n`)
+        return [null, new IOResult({ exitCode: failureExitCode(cmdName), stderr })]
+      }
+      texts = said.texts
+      flagKwargs = said.flagKwargs
+    }
     const target = mount
     const charge = opts.chargeWalkFile
     const chargeRead = opts.chargeWalkRead
@@ -419,7 +456,7 @@ export async function runOnMount(
               },
             }),
       },
-      opts.builtinSearch,
+      opts.builtinSearch === true && own === null,
       opts.builtinSearch === true ? hint : null,
       charge === undefined
         ? undefined

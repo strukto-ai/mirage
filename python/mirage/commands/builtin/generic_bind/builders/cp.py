@@ -39,7 +39,7 @@ from mirage.errors.fs import enotsup
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import NativeCopy, PathSpec, PrimitiveCopy
 from mirage.view.namespace_view import paths_scoped
-from mirage.workspace.planner.walk import tree_walk
+from mirage.workspace.planner.walk import subtree_walk, tree_walk
 
 
 async def cp(
@@ -159,6 +159,15 @@ async def cp(
         reads=files.reads_files,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
         root_of=mounts.root_of if mounts else None,
+        walker=(
+            (
+                lambda: subtree_walk(
+                    files.read_tree, files.readdir, files.stat, mounts
+                )
+            )
+            if files.answers("read_tree")
+            else None
+        ),
     )
 
 

@@ -14,7 +14,7 @@ from functools import partial
 from itertools import accumulate
 
 from mirage.commands.builtin.generic.archive.extract import extract_dest
-from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
+from mirage.commands.builtin.generic.archive.walk import DirProbe, OperandWalk
 from mirage.commands.builtin.generic.tar import constants
 from mirage.commands.builtin.generic.tar.create import (
     Exclusion,
@@ -625,7 +625,7 @@ async def tar(
     *,
     stream: ReadStreamFn,
     stat: StatFn,
-    walk: WalkFn,
+    walk: OperandWalk,
     is_dir: DirProbe,
     dispatch: DispatchFn | None,
     cwd: PathSpec,
@@ -655,7 +655,7 @@ async def tar(
         flags (TarFlags): the parsed flags.
         stream (ReadStreamFn): reads the archive and each member.
         stat (StatFn): backend stat, raising when nothing is there.
-        walk (WalkFn): subtree listing, by find type.
+        walk (OperandWalk): lists the operands' subtrees, by find type.
         is_dir (DirProbe): whether a ``-C`` can be entered.
         dispatch (DispatchFn | None): stats, makes and writes what the
             run reaches.
@@ -949,7 +949,7 @@ async def tar_generic(
     ctx: Context,
     stream: ReadStreamFn,
     stat: StatFn,
-    walk: WalkFn,
+    walk: OperandWalk,
     is_dir: DirProbe,
     relay: bool = False,
     set_attrs: Callable[[PathSpec, SetAttrFields], Awaitable[None]]

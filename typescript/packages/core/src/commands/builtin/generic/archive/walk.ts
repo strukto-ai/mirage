@@ -32,7 +32,7 @@ import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { getLogger } from '../../../../utils/log.ts'
-import { SiblingReads } from '../../../../workspace/planner/walk.ts'
+import type { SiblingReads } from '../../../../workspace/planner/walk.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
 
@@ -44,6 +44,15 @@ export const OTHER_FILESYSTEM = 'file is on a different filesystem; not dumped'
 
 export type WalkFn = (path: PathSpec, findType: string) => Promise<Walked>
 export type DirProbe = (path: PathSpec) => Promise<boolean>
+
+// How an archiver lists the operands of one line: `subtree` lists one, and
+// `reads` holds the listings read ahead of it, which run on past its end into
+// the operands after it. Whoever makes one closes `reads` once the last operand
+// is scanned. Mirrors Python's `OperandWalk`.
+export interface OperandWalk {
+  subtree: WalkFn
+  reads: SiblingReads
+}
 
 // What the shared scan needs from the mount it runs on, plus the two
 // knobs the formats disagree about.
@@ -219,21 +228,26 @@ function unreadableProblems(closed: readonly string[]): Problem[] {
 /**
  * `stat` for a line's operands, asked together as the first is, as many at a
  * time as their mount takes. A link's own row is the namespace's, so no mount
- * is asked for one. Mirrors Python's stat_operands.
+ * is asked for one. The directories among them that contribute their contents
+ * (`descends`) are the ones `reads` lists ahead. Mirrors Python's
+ * stat_operands.
  */
 export function statOperands(
   stat: StatFn,
   paths: readonly PathSpec[],
   links: LinkView | null,
   mounts: MountView | null,
+  reads: SiblingReads,
+  descends: (path: PathSpec) => boolean,
 ): StatFn {
   if (mounts === null) return stat
-  return new SiblingReads(mounts.concurrentReads).stats(
+  const alone = new Set(paths.filter((path) => !descends(path)).map((path) => path.virtual))
+  return reads.stats(
     stat,
     paths.filter(
       (path) => path.walkError === null && (links?.statAt(path.virtual) ?? null) === null,
     ),
-    null,
+    (virtual) => !alone.has(virtual),
     mounts.rootOf,
   )
 }
@@ -282,9 +296,15 @@ export async function scanOperand(path: PathSpec, deps: ScanOperandDeps): Promis
       }
     }
     if (rootStat.type !== FileType.DIRECTORY) {
-      entries.push({ namePath: base, kind: 'file', read: path, size: rootStat.size })
+      entries.push({
+        namePath: base,
+        kind: 'file',
+        read: path,
+        size: rootStat.size,
+        found: rootStat,
+      })
     } else {
-      entries.push({ namePath: base, kind: 'dir', stamped: path })
+      entries.push({ namePath: base, kind: 'dir', stamped: path, found: rootStat })
       if (deps.recurse) {
         try {
           const [below, found, closed] = await subtree(path, base, base, deps)
@@ -335,16 +355,17 @@ export function linkTime(links: LinkView | null, name: string): number | null {
 /**
  * What an archive records of a file or a directory from its stat: its
  * modification time, permission bits and size, none where the backend keeps
- * them not; `path` is null for a link. Mirrors Python's `recorded_stamp`.
+ * them not; `path` is null for a link, and `row` its stat where the scan kept
+ * one. Mirrors Python's `recorded_stamp`.
  */
 export async function recordedStamp(
   stat: StatFn,
   path: PathSpec | null,
+  row: FileStat | null = null,
 ): Promise<[number | null, number | null, number | null]> {
   if (path === null) return [null, null, null]
-  let row: FileStat
   try {
-    row = await stat(path)
+    row ??= await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
     logger.debug?.(`no stamp for ${path.virtual}: ${String(err)}`)

@@ -518,14 +518,33 @@ async def action(
                 ]
             )
             return None
+        arguments = step.get("arguments")
+
+        async def handed(
+            client: Any, paths: Any, texts: Any, ctx: Context
+        ) -> tuple[bytes, IOResult]:
+            """A line for each path, with the options and texts beside it."""
+            words = [
+                step["name"],
+                *sorted(name for name, value in ctx.flags.items() if value),
+                *texts,
+            ]
+            lines = [f"{' '.join([*words, path.virtual])}\n" for path in paths]
+            return "".join(lines).encode(), IOResult()
+
         ws.mount(step["path"]).register_commands(
             [
                 command(
                     step["name"],
                     vfs=None,
-                    spec=CommandSpec(),
+                    spec=CommandSpec(
+                        arguments=tuple(
+                            Argument(each.pop("name"), **each)
+                            for each in map(dict, arguments or ())
+                        )
+                    ),
                     write=step.get("write", False),
-                )(answer)
+                )(answer if arguments is None else handed)
             ]
         )
     elif op == "unregister_cli":

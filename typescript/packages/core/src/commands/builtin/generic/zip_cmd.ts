@@ -37,7 +37,7 @@ import {
   recordedStamp,
   scanOperand,
   statOperands,
-  type WalkFn,
+  type OperandWalk,
 } from './archive/walk.ts'
 import type { Entry } from './archive/types.ts'
 
@@ -135,7 +135,7 @@ export async function zipGeneric(
   deps: {
     stream: (p: PathSpec) => AsyncIterable<Uint8Array>
     stat: StatFn
-    walk: WalkFn
+    walk: OperandWalk
     // Told the files the archive takes, in order, before the first is read.
     reads?: (files: readonly PathSpec[]) => void
   },
@@ -187,7 +187,14 @@ export async function zipGeneric(
   const links = linksOf(ctx) ?? null
   // Every mount nested under an operand bounds the scan, a relayed run's too.
   const mounts = mountView(ctx.vfs) ?? null
-  const stat = statOperands(deps.stat, operands, links, mounts)
+  const stat = statOperands(
+    deps.stat,
+    operands,
+    links,
+    mounts,
+    deps.walk.reads,
+    () => flags.recursive,
+  )
   for (const path of flags.delete ? [] : operands) {
     const raw = path.rawPath
     if (path.walkError !== null) {
@@ -199,7 +206,7 @@ export async function zipGeneric(
     const base = rstripSlash(path.virtual) || '/'
     const scan = await scanOperand(path, {
       stat,
-      walk: deps.walk,
+      walk: deps.walk.subtree,
       links,
       mounts,
       dereference: !flags.storeLinks,
@@ -226,7 +233,7 @@ export async function zipGeneric(
       const [mtime, mode, size] =
         entry.kind === 'link'
           ? [linkTime(links, entry.namePath), null, null]
-          : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
+          : await recordedStamp(deps.stat, read ?? entry.stamped ?? null, entry.found)
       const local = mtime === null ? null : localSeconds(mtime, zone)
       stamped.push([entry, [local, mtime, mode, size]])
     }

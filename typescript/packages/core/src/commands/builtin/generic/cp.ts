@@ -83,6 +83,8 @@ import {
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { LinkView, MountRoot } from '../../../view/types.ts'
+import { ConcurrencyLimiter } from '../../../concurrency/limiter.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { SiblingReads } from '../../../workspace/planner/walk.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { CycleError, parent, resolvePath } from '../../../utils/path.ts'
@@ -2036,12 +2038,14 @@ export function within(path: string, root: string): boolean {
 
 // The sources no copy on the line can change: none is, or is inside, a path a
 // copy makes, by its name, by what links lead to or by the store that holds
-// it, nor spelled through one (`dotted`). Mirrors Python's _apart_sources.
+// it, nor spelled through one (`dotted`). Then those among them whose tree no
+// copy can change either: none holds such a path, and no link below one leads a
+// copy elsewhere. One named twice counts once. Mirrors Python's _apart_sources.
 function apartSources(
   pairs: readonly (readonly [PathSpec, PathSpec])[],
   links: LinkView | undefined,
   keyOf: (path: PathSpec) => string,
-): PathSpec[] {
+): [PathSpec[], PathSpec[]] {
   const named = (path: PathSpec): string[] => {
     let real = path.virtual
     try {
@@ -2052,19 +2056,33 @@ function apartSources(
     return [path.virtual, real, keyOf(path)].map((name) => rstripSlash(name))
   }
   const made = new Set(pairs.flatMap(([, target]) => named(target)))
+  const above = (name: string): string => name.slice(0, Math.max(0, name.lastIndexOf('/')))
+  const holding = new Set(made)
+  for (let name of made)
+    while (name !== '') {
+      name = above(name)
+      holding.add(name)
+    }
+  const elsewhere =
+    links !== undefined && pairs.some(([, target]) => links.subtree(target.virtual).length > 0)
   const apart = (path: PathSpec): boolean =>
     named(path).every((name) => {
       let at = name
       while (!made.has(at)) {
         // The root, which every path is inside, is the empty name.
         if (at === '') return true
-        at = at.slice(0, Math.max(0, at.lastIndexOf('/')))
+        at = above(at)
       }
       return false
     })
-  return pairs
+  const kept = pairs
     .map(([src]) => src)
     .filter((src) => src.walkError === null && src.dotted === null && apart(src))
+  const whole = new Map<string, PathSpec>()
+  for (const src of kept)
+    if (!elsewhere && !whole.has(src.virtual) && !named(src).some((name) => holding.has(name)))
+      whole.set(src.virtual, src)
+  return [kept, [...whole.values()]]
 }
 
 // Recreate a source tree's directories under the destination root, for the
@@ -2210,6 +2228,157 @@ export async function walk(
     }
   }
   return entries
+}
+
+/**
+ * The trees a copy goes through file by file, each walked as the copy comes to
+ * it, beside the next of those no copy on the line can change (`ahead`, in line
+ * order). One is walked ahead, then twice as many each time, up to how many
+ * listings their mount reads at once (`concurrentReads`; undefined walks none
+ * ahead), and one again past a tree of `WALK_ROWS` entries, so few are held at
+ * a time.
+ *
+ * A source that fails ahead of its turn is asked again on it, where the
+ * failure is the copy's to report.
+ *
+ * `walker` gives the listing and the stat of one walk, a pair for each; `look`
+ * stats a source, following it; `guard` lets a source's mount refuse its tree;
+ * a walk skips the namespace's `links`; and `rootOf` is the mount serving a
+ * path, undefined where one serves every source. Mirrors Python's
+ * `SourceTrees`.
+ */
+class SourceTrees {
+  private readonly kinds = new Map<PathSpec, Awaited<ReturnType<typeof sourceKind>>>()
+  private readonly walked = new Map<PathSpec, [{ path: string; kind: FileType }[], string[]]>()
+  private readonly named = new Set<PathSpec>()
+  private room = 1
+
+  constructor(
+    private readonly walker: () => readonly [ReaddirFn, StatFn],
+    private readonly look: StatFn,
+    private readonly guard: (src: PathSpec) => Promise<void>,
+    private readonly links: LinkView | undefined,
+    private readonly ahead: readonly PathSpec[],
+    private readonly concurrentReads: ((path: string) => number) | undefined,
+    private readonly rootOf: MountRoot | undefined,
+  ) {}
+
+  /** What a source is (`sourceKind`), or why it is nothing. */
+  async kind(src: PathSpec): ReturnType<typeof sourceKind> {
+    const known = this.kinds.get(src)
+    this.kinds.delete(src)
+    return known ?? sourceKind(this.look, src)
+  }
+
+  /**
+   * Let a source's mount refuse its tree before the copy touches the
+   * destination. One no copy on the line can change is walked at once, beside
+   * the next of them.
+   */
+  async admit(src: PathSpec, kind: FileType | null): Promise<void> {
+    if (this.walked.has(src)) return
+    const batch = this.after(src)
+    if (batch.length === 0) return this.guard(src)
+    const limiter = new ConcurrencyLimiter(Math.floor(this.concurrentReads?.(src.virtual) ?? 1))
+    const [own] = await Promise.allSettled([
+      this.walkAdmitted(src, kind, limiter),
+      ...batch.map((each) => this.early(each, limiter)),
+    ])
+    if (own.status === 'rejected') throw own.reason
+    const large = [src, ...batch].some(
+      (each) => (this.walked.get(each)?.[0].length ?? 0) >= WALK_ROWS,
+    )
+    this.room = large ? 1 : 2 * this.room
+  }
+
+  /**
+   * An admitted source's tree (`walk`), and the files of the trees walked ahead
+   * with it, in the order the copy reads them; null for one whose own files an
+   * earlier source's answer named.
+   */
+  async entries(
+    src: PathSpec,
+    kind: FileType | null,
+    errors: string[],
+  ): Promise<[{ path: string; kind: FileType }[], PathSpec[] | null]> {
+    const held = this.walked.get(src)
+    this.walked.delete(src)
+    const tree = held?.[0] ?? (await this.walk(src, kind, errors))
+    errors.push(...(held?.[1] ?? []))
+    if (this.named.has(src)) return [tree, null]
+    const files: PathSpec[] = []
+    for (const each of this.ahead) {
+      const found = this.walked.get(each)
+      if (found === undefined || this.named.has(each)) continue
+      this.named.add(each)
+      for (const file of filesOf(each, found[0])) files.push(file)
+    }
+    return [tree, files]
+  }
+
+  /** The sources walked ahead with this one, all on its mount. */
+  private after(src: PathSpec): readonly PathSpec[] {
+    const at = this.ahead.indexOf(src)
+    if (at < 0 || this.concurrentReads === undefined) return []
+    const most = Math.min(this.room, Math.floor(this.concurrentReads(src.virtual)) - 1)
+    const batch = this.ahead.slice(at + 1, at + 1 + Math.max(0, most))
+    const { rootOf } = this
+    if (rootOf === undefined) return batch
+    const root = rootOf(src.virtual)
+    const other = batch.findIndex((each) => rootOf(each.virtual) !== root)
+    return other < 0 ? batch : batch.slice(0, other)
+  }
+
+  /** One source's tree, listed under `limiter` beside the walks it runs with. */
+  private walk(
+    src: PathSpec,
+    kind: FileType | null,
+    errors: string[],
+    limiter?: ConcurrencyLimiter,
+  ): Promise<{ path: string; kind: FileType }[]> {
+    const [readdir, stat] = this.walker()
+    const listed: ReaddirFn = async (path) => {
+      const release = await limiter?.acquire()
+      try {
+        return await readdir(path)
+      } finally {
+        release?.()
+      }
+    }
+    return walk(
+      listed,
+      stat,
+      src,
+      'cp',
+      errors,
+      this.links,
+      this.concurrentReads,
+      kind ?? undefined,
+    )
+  }
+
+  /** Hold a source's tree, once its mount has let it be walked. */
+  private async walkAdmitted(
+    src: PathSpec,
+    kind: FileType | null,
+    limiter: ConcurrencyLimiter,
+  ): Promise<void> {
+    await this.guard(src)
+    const errors: string[] = []
+    const tree = await this.walk(src, kind, errors, limiter)
+    this.walked.set(src, [tree, errors])
+  }
+
+  /** Walk a source ahead of its turn, where it is a tree. */
+  private async early(src: PathSpec, limiter: ConcurrencyLimiter): Promise<void> {
+    try {
+      const found = await this.kind(src)
+      this.kinds.set(src, found)
+      if (found.kind === FileType.DIRECTORY) await this.walkAdmitted(src, found.kind, limiter)
+    } catch (err) {
+      logger.debug?.(`${src.virtual} is not walked ahead: ${String(err)}`)
+    }
+  }
 }
 
 /** The files among a walked tree's entries, in the order they are copied.
@@ -2768,6 +2937,9 @@ export async function cpGeneric(
   concurrentReads?: (path: string) => number,
   // The mount serving a path; undefined where one serves every source.
   rootOf?: MountRoot,
+  // The listing and the stat one walk of a source's tree takes
+  // (`subtreeWalk`); undefined walks with the strategy's own.
+  walker?: () => readonly [ReaddirFn, StatFn],
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
   let sources: PathSpec[]
@@ -2962,11 +3134,26 @@ export async function cpGeneric(
   // A copy made earlier on the line may land on a later source, so that one is
   // asked for in its turn. A backup and --parents make names besides the
   // targets, so under them every source is.
-  const together =
-    flags.parents || backupDisplaces(flags.backup) ? [] : apartSources(pairs, copies?.links, keyOf)
+  const [together, whole] =
+    flags.parents || backupDisplaces(flags.backup)
+      ? [[], []]
+      : apartSources(pairs, copies?.links, keyOf)
   const look = destStat(
     new SiblingReads(concurrentReads).stats(stat, together, null, rootOf),
     copies,
+  )
+  const ownWalk = (): readonly [ReaddirFn, StatFn] => {
+    if (!isPrimitiveCopy(strategy)) throw new TypeError('cp: only a copy file by file walks')
+    return [strategy.readdir, stat]
+  }
+  const trees = new SourceTrees(
+    walker ?? ownWalk,
+    look,
+    (src) => beforeFullWalk(dispatch, src, 'cp'),
+    copies?.links,
+    flags.recursive && isPrimitiveCopy(strategy) ? whole : [],
+    concurrentReads,
+    rootOf,
   )
   for (const [src, dest] of pairs) {
     let target = dest
@@ -3015,7 +3202,7 @@ export async function cpGeneric(
       if (made) created.add(keyOf(target))
       continue
     }
-    const { kind: srcKind, condition: srcErr } = await sourceKind(look, src)
+    const { kind: srcKind, condition: srcErr } = await trees.kind(src)
     if (srcErr !== null) {
       errors.push(`cp: cannot stat '${src.rawPath}': ${posixPhrase(srcErr)}`)
       continue
@@ -3258,7 +3445,7 @@ export async function cpGeneric(
         !perEntryNative &&
         !intoItself &&
         !targetExists
-      if (!wholeTree) await beforeFullWalk(dispatch, src, 'cp')
+      if (!wholeTree) await trees.admit(src, srcKind)
       if (targetExists && !targetIsDir) {
         const freed = await clearForDirectory(
           policy,
@@ -3275,20 +3462,11 @@ export async function cpGeneric(
       const srcBase = rstripSlash(src.virtual)
       const dstBase = rstripSlash(target.virtual)
       if (isPrimitiveCopy(strategy)) {
-        const walked = await walk(
-          strategy.readdir,
-          stat,
-          src,
-          'cp',
-          errors,
-          copies?.links,
-          concurrentReads,
-          srcKind,
-        )
+        const [walked, nextFiles] = await trees.entries(src, srcKind, errors)
         const entries = intoItself
           ? walked.filter((entry) => !within(entry.path, target.virtual))
           : walked
-        reads?.(filesOf(src, entries))
+        if (nextFiles !== null) reads?.([...filesOf(src, entries), ...nextFiles])
         const leftOut: string[] = []
         await copyEntries('cp', strategy, stat, src, target, entries, errors, {
           policy,

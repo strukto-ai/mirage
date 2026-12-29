@@ -20,8 +20,13 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const sort: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  files.readOperands(resolved)
-  return sortGeneric(resolved, ctx, files.read, files.answers('write') ? files.write : undefined)
+  return sortGeneric(
+    resolved,
+    ctx,
+    files.read,
+    files.answers('write') ? files.write : undefined,
+    files.readOperands,
+  )
 }
 
 export const BUILDER: GenericCommand = {

@@ -17,7 +17,7 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { sortedPrefix } from '../../../../utils/key_prefix.ts'
-import { CycleError, respellOne } from '../../../../utils/path.ts'
+import { CycleError, parent, respellOne } from '../../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { isStdin } from '../../utils/stream.ts'
@@ -108,7 +108,9 @@ export function crossesOwners(
  * `known` is what a stat of `path` itself, not following a link, already
  * answered (the row, or the error it met), so it is not asked again.
  * `descend` is the command's own walk of an operand that has to be split, in
- * place of listing it here. */
+ * place of listing it here. A directory whose mount searches it with a command
+ * of its own (`searchesWhole`) goes to that one whole, as on a line of its own,
+ * and the mounts below follow it. */
 export async function* ownedScopes(
   path: PathSpec,
   dispatch: DispatchFn,
@@ -123,6 +125,7 @@ export async function* ownedScopes(
   followedRoot?: string,
   known?: FileStat | Error,
   descend?: (path: PathSpec) => AsyncIterable<OwnedScope>,
+  searchesWhole?: (virtual: string) => boolean,
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -178,6 +181,42 @@ export async function* ownedScopes(
       }
       return
     }
+    if (searchesWhole?.(target) === true) {
+      yield {
+        path,
+        walked,
+        stat,
+        ...(target === path.virtual ? {} : { resolveHint: PathSpec.fromStrPath(target) }),
+      }
+      const mounts = mountView(vfs)
+      const held = new PathSpec({
+        virtual: target,
+        directory: target,
+        vfsPath: stripSlash(target),
+        rawPath: path.rawPath,
+      })
+      for (const start of mountStarts(held, vfs).slice(1)) {
+        // One inside another of them is that one's to lead to.
+        if (mounts?.rootOf(parent(start.virtual)) !== mounts?.rootOf(target)) continue
+        yield* ownedScopes(
+          start,
+          dispatch,
+          vfs,
+          admit,
+          true,
+          followLinks,
+          ancestors,
+          splitDirectory,
+          budget,
+          linkNames,
+          undefined,
+          undefined,
+          descend,
+          searchesWhole,
+        )
+      }
+      return
+    }
     if (descend !== undefined) {
       yield* descend(path)
       return
@@ -214,6 +253,9 @@ export async function* ownedScopes(
       budget,
       linkNames,
       followedRoot === undefined ? undefined : rstripSlash(target) + '/' + name,
+      undefined,
+      undefined,
+      searchesWhole,
     )
   }
 }

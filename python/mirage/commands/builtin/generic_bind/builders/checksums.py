@@ -81,6 +81,8 @@ def _checksum(command: str) -> CommandFn:
             dir_aware_stat(files, ctx),
             dir_aware_stream(files, ctx),
             stored=(files.checksum if files.answers("checksum") else None),
+            read=files.read,
+            reads_window=files.reads_window,
         )
 
     return checksum

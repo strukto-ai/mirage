@@ -6972,6 +6972,216 @@
       ]
     },
     {
+      "id": "a-line-over-mounts-runs-the-command-each-registers",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/in": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "printf 'one\\nHIT two\\n' | tee /own/a > /ram/a; echo 'hit in' > /own/in/c",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "arguments": [
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "-r",
+              "action": "store_true"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "arguments": [
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "arguments": [
+            {
+              "name": "-c"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "arguments": [
+            {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
+              "name": "-t",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "grep -in hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep i n hit /own/a\n/ram/a:2:HIT two\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -in hit /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:2:HIT two\ngrep i n hit /own/a\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat -n /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "     1\tcat /own/a\n     2\tone\n     3\tHIT two\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a\nstat c /own/a\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/own:\nls /own\n\n/ram:\na\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -r hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep r hit /own\n/own/in/c:hit in\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R /own\n\n/own/in:\nc\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -c hit /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "grep: invalid option -- 'c'\nTry 'grep --help' for more information.\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -t /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: incompatible command grammar for /own\n"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "mixed-file-grammars-refused-in-both-orders",
       "settings": {
         "mode": "write",

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { MissingPathError } from '../errors/fs.ts'
 import type { ByteSource } from '../io/types.ts'
 import {
@@ -183,7 +183,13 @@ function plain(line: string, cwd: string): Promise<Ran> {
   return ran(ram, line, cwd)
 }
 
-const CASES: [line: string, cwd: string, listed: Waited, trees: Waited, searched: Waited][] = [
+type Case = [line: string, cwd: string, listed: Waited, trees: Waited, searched: Waited]
+
+// Six files of the same bytes, and those bytes' checksum.
+const CONFIGS = AGENTS.slice(0, 6).map((agent) => `/m/${agent}/automations/x0/config.json`)
+const CONFIG_MD5 = 'ba602d74887c36a622c822d5021e50e2'
+
+const CASES: Case[] = [
   ['find /m', '/', [9, 50], [2, 2], [2, 2]],
   ['find /m -maxdepth 2', '/', [4, 14], [4, 14], [4, 14]],
   ['tree /m', '/', [9, 50], [2, 2], [2, 2]],
@@ -221,6 +227,26 @@ const CASES: [line: string, cwd: string, listed: Waited, trees: Waited, searched
   ['rg -l needle', '/m', [41, 111], [11, 63], [3, 3]],
   ['rg -l absent', '/m', [41, 111], [11, 63], [4, 4]],
   ['rg needle', '/m/a03/automations', [7, 11], [5, 9], [4, 5]],
+  [
+    `printf '${CONFIGS.map((name) => `${CONFIG_MD5}  ${name}\\n`).join('')}' | md5sum -c`,
+    '/',
+    [4, 12],
+    [4, 12],
+    [4, 12],
+  ],
+  ...(
+    [
+      ['wc', [8, 12]],
+      ['wc -c', [2, 12]],
+      ['sort', [1, 6]],
+    ] satisfies [string, Waited][]
+  ).map(([command, waited]): Case => [
+    `printf '${CONFIGS.join('\\0')}' | ${command} --files0-from=-`,
+    '/',
+    waited,
+    waited,
+    waited,
+  ]),
 ]
 
 // How many times each line waits for the mount, and how many calls that takes:
@@ -243,7 +269,7 @@ it.each(CASES)('%s in %s waits for its mount no more than it must', async (...ro
 // source, so it reads each as it comes to it.
 it.each<[line: string, listed: Waited, trees: Waited]>([
   ['cp -r /m/a00 /out', [7, 11], [4, 8]],
-  ['cp -rn /m/a00 /out', [11, 11], [8, 8]],
+  ['cp -rn /m/a00 /out', [11, 11], [7, 8]],
   [
     'cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md /m/a01/automations/x1/config.json /tmp',
     [2, 6],
@@ -253,6 +279,9 @@ it.each<[line: string, listed: Waited, trees: Waited]>([
   ['tar -cf /out.tar /m/a00', [6, 11], [4, 8]],
   ['tar -cf /out.tar --exclude=prompt.md /m/a00', [6, 9], [4, 6]],
   ['zip -qr /out.zip /m/a00', [6, 11], [4, 8]],
+  ['cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp', [15, 44], [9, 32]],
+  ['tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03', [11, 44], [9, 32]],
+  ['zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03', [11, 44], [9, 32]],
 ])('%s reads its files together', async (line, listed, trees) => {
   const made: Map<string, string>[] = []
   const waited: Waited[] = []
@@ -285,6 +314,30 @@ it.each<[line: string, listed: Waited, trees: Waited]>([
   expect(made[1]).toEqual(made[0])
   expect(made[2]).toEqual(made[0])
   expect(waited).toEqual([listed, trees])
+})
+
+// A folder the line copies into before it comes to it is copied with what the
+// copy left there, so it is not walked ahead of that.
+describe.each([Listed, Trees])('a copy off %o', (Kind) => {
+  it.each([
+    ['cp -r /m/a00 /m/a01 /m/a01', 1, '/m/a01/a01/a00/automations/x0/prompt.md'],
+    [
+      'mkdir -p /out/a00 && ln -s /m/a01 /out/a00/automations && cp -r /m/a00 /m/a01 /out',
+      0,
+      '/out/a01/x0/prompt.md',
+    ],
+  ])('takes what %s put into a later source', async (line, exitCode, holds) => {
+    const ws = new Workspace({
+      '/': [new RAMVFS(), MountMode.WRITE],
+      '/m': [new Kind(), MountMode.WRITE],
+    })
+    try {
+      expect((await ws.shell(line)).exitCode).toBe(exitCode)
+      expect((await ws.shell(`cat ${holds}`)).stdoutText).toBe('needle a00 x0\n')
+    } finally {
+      await ws.close()
+    }
+  })
 })
 
 // A source that is the destination itself, or one its own mount renames, is not

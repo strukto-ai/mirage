@@ -1264,3 +1264,48 @@ describe('a name that is not UTF-8', () => {
     }
   })
 })
+
+/** A mount that shows a `.tally` file as other text than it stores. */
+class Tally extends RAMVFS {
+  override readonly renderers: Readonly<Record<string, string>> = { '.tally': 'readTally' }
+
+  readTally(): Promise<Uint8Array> {
+    return Promise.resolve(ENC.encode('shown\n'))
+  }
+}
+
+describe('a list', () => {
+  it('checks the bytes the sum was taken of', async () => {
+    const ws = new Workspace({ '/data': new Tally() }, { mode: MountMode.EXEC })
+    try {
+      const io = await ws.shell('cd /data; echo stored > a.tally; md5sum a.tally | md5sum -c')
+      expect([io.exitCode, io.stdoutText]).toEqual([0, 'a.tally: OK\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('that is long is checked in its order', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      const io = await ws.shell(
+        'cd /data; for i in $(seq 150); do echo $i > f$i; done;' +
+          ' for i in $(seq 150); do md5sum f$i; done > s;' +
+          ' rm f70; echo changed > f140; md5sum -c s',
+      )
+      const said: Record<number, string> = { 70: 'FAILED open or read', 140: 'FAILED' }
+      const lines = Array.from(
+        { length: 150 },
+        (_, i) => `f${String(i + 1)}: ${said[i + 1] ?? 'OK'}\n`,
+      )
+      expect([io.exitCode, io.stdoutText]).toEqual([1, lines.join('')])
+      expect(io.stderrText).toBe(
+        'md5sum: f70: No such file or directory\n' +
+          'md5sum: WARNING: 1 listed file could not be read\n' +
+          'md5sum: WARNING: 1 computed checksum did NOT match\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+})

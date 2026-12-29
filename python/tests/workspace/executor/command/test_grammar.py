@@ -1,0 +1,363 @@
+import re
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+
+import pytest
+import pytest_asyncio
+
+from mirage import MountMode, Workspace
+from mirage.commands.config import Context, command
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.io.types import IOResult
+from mirage.types import PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace.executor.command.flags import parse_flags
+from mirage.workspace.executor.command.grammar import respelled
+
+
+def _switches(*names: str) -> tuple[Argument, ...]:
+    return tuple(Argument(name, action="store_true") for name in names)
+
+
+FILES = Argument("paths", type="path", nargs="*")
+PATTERN = Argument("pattern", nargs="?")
+GREP = CommandSpec(arguments=(*_switches("-i", "-n", "-r"), PATTERN, FILES))
+# -x is a switch to the builtin and takes a value here.
+OTHER_GREP = CommandSpec(
+    arguments=(Argument("-e"), Argument("-x"), PATTERN, FILES)
+)
+CAT = CommandSpec(arguments=(*_switches("-n"), FILES))
+STAT = CommandSpec(arguments=(Argument("-c"), FILES))
+LS = CommandSpec(arguments=(*_switches("-a", "-l", "-R", "-t"), FILES))
+
+
+@dataclass
+class _Own:
+    """A mount's own commands, which note what each run was handed."""
+
+    calls: list[tuple[str, dict[str, object], list[str], list[str]]] = field(
+        default_factory=list
+    )
+
+    def command(
+        self,
+        name: str,
+        spec: CommandSpec,
+        prints: Callable[..., str],
+        filetype: str | None = None,
+    ) -> object:
+        async def handler(
+            client: object,
+            paths: list[PathSpec],
+            texts: list[str],
+            ctx: Context,
+        ) -> tuple[bytes, IOResult]:
+            flags = {k: v for k, v in ctx.flags.items() if v}
+            self.calls.append((name, flags, texts, [p.virtual for p in paths]))
+            out = [prints(path.virtual, flags) for path in paths]
+            return "".join(out).encode(), IOResult()
+
+        return command(name, vfs="ram", spec=spec, filetype=filetype)(handler)
+
+
+def _listing(path: str, flags: dict[str, object]) -> str:
+    if re.search(r"/[ab]$", path):
+        return f"{path}\n"
+    return f"{path}:\na\nb\n" if flags.get("R") else "a\nb\n"
+
+
+@pytest_asyncio.fixture
+async def own() -> AsyncIterator[tuple[Workspace, _Own]]:
+    ws = Workspace(
+        {
+            "/ram": (RAMVFS(), MountMode.WRITE),
+            "/own": (RAMVFS(), MountMode.WRITE),
+            "/own/in": (RAMVFS(), MountMode.WRITE),
+            "/other": (RAMVFS(), MountMode.WRITE),
+        }
+    )
+    seeded = await ws.shell(
+        "printf 'one\\nNEEDLE own\\n' | tee /own/a /own/b /other/a > /ram/a;"
+        " printf 'needle in\\n' > /own/in/c"
+    )
+    assert seeded.exit_code == 0
+    said = _Own()
+    ws.mount("/own/").register_commands(
+        [
+            said.command("grep", GREP, lambda path, _: f"{path}:own\n"),
+            said.command("cat", CAT, lambda path, _: "x\ny\n"),
+            said.command("stat", STAT, lambda path, _: f"own {path}\n"),
+            said.command("ls", LS, _listing),
+        ]
+    )
+    ws.mount("/other/").register_commands(
+        [said.command("grep", OTHER_GREP, lambda path, _: f"{path}:other\n")]
+    )
+    yield ws, said
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,printed,calls",
+    [
+        (
+            "grep -in needle /own/a /ram/a",
+            "/own/a:own\n/ram/a:2:NEEDLE own\n",
+            [("grep", {"i": True, "n": True}, ["needle"], ["/own/a"])],
+        ),
+        (
+            "grep -i needle /ram/a /own/a /own/b",
+            "/ram/a:NEEDLE own\n/own/a:own\n/own/b:own\n",
+            [
+                ("grep", {"i": True}, ["needle"], ["/own/a"]),
+                ("grep", {"i": True}, ["needle"], ["/own/b"]),
+            ],
+        ),
+        (
+            "cat -n /own/a /ram/a",
+            "     1\tx\n     2\ty\n     3\tone\n     4\tNEEDLE own\n",
+            [("cat", {}, [], ["/own/a"])],
+        ),
+        (
+            "cat /ram/a /own/a",
+            "one\nNEEDLE own\nx\ny\n",
+            [("cat", {}, [], ["/own/a"])],
+        ),
+        (
+            "stat -c %n /own/a /ram/a",
+            "own /own/a\n/ram/a\n",
+            [("stat", {"c": "%n"}, [], ["/own/a"])],
+        ),
+        (
+            "ls /ram /own/a",
+            "/own/a\n\n/ram:\na\n",
+            [("ls", {}, [], ["/own/a"])],
+        ),
+        (
+            "ls /ram /own",
+            "/own:\na\nb\n\n/ram:\na\n",
+            [("ls", {}, [], ["/own"])],
+        ),
+    ],
+    ids=[
+        "own-first",
+        "own-last",
+        "numbered-once",
+        "joined",
+        "own-value",
+        "names-first",
+        "headed",
+    ],
+)
+async def test_a_line_over_mounts_runs_each_mounts_own_command(
+    own, line, printed, calls
+):
+    ws, said = own
+    result = await ws.shell(line)
+    assert (await result.stdout_str(), result.exit_code) == (printed, 0)
+    assert said.calls == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,printed,calls",
+    [
+        (
+            "grep -r needle /own",
+            "/own:own\n/own/in/c:needle in\n",
+            [("grep", {"r": True}, ["needle"], ["/own"])],
+        ),
+        (
+            "cd /; grep -r needle own",
+            "/own:own\nown/in/c:needle in\n",
+            [("grep", {"r": True}, ["needle"], ["/own"])],
+        ),
+        (
+            "ls -R /own",
+            "/own:\na\nb\n\n/own/in:\nc\n",
+            [("ls", {"R": True}, [], ["/own"])],
+        ),
+        (
+            "ls -tR /own",
+            "/own:\na\nb\n\n/own/in:\nc\n",
+            [("ls", {"R": True, "t": True}, [], ["/own"])],
+        ),
+        (
+            "cd /own; ls -R",
+            "/own:\na\nb\n\n./in:\nc\n",
+            [("ls", {"R": True}, [], ["/own"])],
+        ),
+        (
+            "cd /own; grep -r needle",
+            "in/c:needle in\n",
+            [("grep", {"r": True}, ["needle"], [])],
+        ),
+        (
+            "ln -s /own /ram/l; grep -r needle /ram/l",
+            "/own:own\n/ram/l/in/c:needle in\n",
+            [("grep", {"r": True}, ["needle"], ["/own"])],
+        ),
+    ],
+    ids=[
+        "search",
+        "typed-spelling",
+        "listing",
+        "ordered-listing",
+        "bare-listing",
+        "bare-search",
+        "through-a-link",
+    ],
+)
+async def test_a_walk_goes_on_into_the_mounts_below(own, line, printed, calls):
+    ws, said = own
+    result = await ws.shell(line)
+    assert (await result.stdout_str(), result.exit_code) == (printed, 0)
+    assert said.calls == calls
+
+
+@pytest.mark.asyncio
+async def test_an_option_a_mount_lacks_is_refused_in_its_own_words(own):
+    ws, said = own
+    alone = await ws.shell("grep -c needle /own/a")
+    assert alone.exit_code != 0
+    for line in (
+        "grep -c needle /own/a /ram/a",
+        "grep -c needle /ram/a /own/a",
+    ):
+        result = await ws.shell(line)
+        assert await result.stdout_str() == ""
+        assert await result.stderr_str() == await alone.stderr_str()
+        assert result.exit_code == alone.exit_code
+    assert said.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "grep -e needle -x /ram/a /other/a",
+        "grep -e needle -x /other/a /ram/a",
+        "ls -t /own /ram",
+    ],
+    ids=["value-last", "value-first", "ordered-together"],
+)
+async def test_a_line_the_mounts_read_apart_runs_nothing(own, line):
+    ws, said = own
+    result = await ws.shell(line)
+    assert await result.stdout_str() == ""
+    assert result.exit_code == 2
+    assert said.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_is_not_joined_runs_as_it_did(own):
+    ws, said = own
+    ws.mount("/own/").register_commands(
+        [
+            said.command("find", CAT, lambda path, _: f"{path}:own\n"),
+            said.command("mkdir", CAT, lambda path, _: f"{path}:own\n"),
+        ]
+    )
+    result = await ws.shell("find /ram /own -name a; mkdir -p /ram/q /own/q")
+    assert await result.stderr_str() == ""
+    assert result.exit_code == 0
+    assert [(name, paths) for name, _, _, paths in said.calls] == [
+        ("find", ["/own"]),
+        ("mkdir", ["/own/q"]),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_mount_below_is_not_searched(own):
+    ws, said = own
+    ws.create_session("s", profile={"paths": {"hide": ["/own/in"]}})
+    result = await ws.shell("grep -r needle /own; ls -R /own", session_id="s")
+    assert await result.stdout_str() == "/own:own\n/own:\na\nb\n"
+    assert await result.stderr_str() == ""
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_mount_is_a_missing_path(own):
+    ws, said = own
+    ws.create_session("s", profile={"paths": {"hide": ["/own"]}})
+    result = await ws.shell("ls -R /ram /own", session_id="s")
+    assert await result.stdout_str() == "/ram:\na\n"
+    assert await result.stderr_str() == (
+        "ls: cannot access '/own': No such file or directory\n"
+    )
+    assert said.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_handler_for_one_file_type_does_not_speak_for_the_mount(own):
+    ws, said = own
+    ws.mount("/own/").register_commands(
+        [
+            said.command("grep", GREP, lambda path, _: f"{path}:own\n"),
+            said.command("cat", CAT, lambda path, _: "log\n", ".log"),
+        ]
+    )
+    mount = ws.mount("/own/")
+    assert mount.own_grammar("grep") is not None
+    assert mount.own_grammar("cat") is not None
+    ws.mount("/ram/").register_commands(
+        [said.command("cat", CAT, lambda path, _: "log\n", ".log")]
+    )
+    assert ws.mount("/ram/").own_grammar("cat") is None
+    assert ws.mount("/ram/").own_grammar("no-such-builtin") is None
+
+
+@pytest.mark.parametrize(
+    "spec,flags,typed,expected",
+    [
+        (GREP, {"ignore_case": True}, ["ignore_case"], {"i": True}),
+        (GREP, {"ignore_case": False}, [], {}),
+        (GREP, {"with_filename": True}, [], {}),
+        (GREP, {"with_filename": True}, ["with_filename"], None),
+        (OTHER_GREP, {"line_regexp": True}, ["line_regexp"], None),
+        (
+            CommandSpec(
+                arguments=(Argument("-m", type="int"), PATTERN, FILES)
+            ),
+            {"max_count": "3"},
+            ["max_count"],
+            {"m": "3"},
+        ),
+    ],
+    ids=[
+        "renamed",
+        "off",
+        "untyped-and-undeclared",
+        "typed-and-undeclared",
+        "takes-a-value",
+        "value",
+    ],
+)
+def test_respelled(spec, flags, typed, expected):
+    bag = FlagBag(flags)
+    bag.occurrences = [(name, flags[name]) for name in typed]
+    path = PathSpec.from_str_path("/own/a")
+    said = respelled("grep", spec, bag, ["needle"], [path], "/")
+    found = (
+        None
+        if said is None
+        else {k: v for k, v in said.flag_kwargs.items() if v}
+    )
+    assert found == expected
+    if said is not None:
+        assert (said.texts, said.paths) == (["needle"], [path])
+
+
+def test_respelled_reads_as_the_line_does_on_the_mount_alone():
+    path = PathSpec.from_str_path("/own/a")
+    parts = ["-in", "needle", path]
+    shared = parse_flags(parts, SPECS["grep"], "grep", "/")
+    own = parse_flags(parts, GREP, "grep", "/")
+    said = respelled(
+        "grep", GREP, shared.flag_kwargs, shared.texts, shared.paths, "/"
+    )
+    assert said is not None
+    assert said.flag_kwargs == own.flag_kwargs

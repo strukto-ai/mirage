@@ -1,9 +1,11 @@
 import logging
-from contextlib import aclosing
 from functools import partial
 
 from mirage.commands.builtin.generic.archive.types import Walked
-from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
+from mirage.commands.builtin.generic.archive.walk import (
+    DirProbe,
+    OperandWalk,
+)
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
@@ -27,7 +29,6 @@ logger = logging.getLogger(__name__)
 async def _walk_with(
     readdir: ReaddirFn,
     stat: StatFn,
-    reads: SiblingReads,
     dispatch: DispatchFn | None,
     command: str,
     path: PathSpec,
@@ -47,7 +48,6 @@ async def _walk_with(
     Args:
         readdir (ReaddirFn): the walk's readdir.
         stat (StatFn): the walk's stat.
-        reads (SiblingReads): the listings the walk reads ahead.
         dispatch (DispatchFn | None): the command's dispatcher, which
             asks the mount's ``before_full_walk``.
         command (str): tar or zip.
@@ -64,8 +64,7 @@ async def _walk_with(
         args=FindArgs(tree=Type(find_type)),
         unreadable=unreadable,
     )
-    async with aclosing(reads):
-        paths = sorted([row async for run in rows for row in run])
+    paths = sorted([row async for run in rows for row in run])
     return Walked(paths=tuple(paths), unreadable=tuple(unreadable))
 
 
@@ -99,22 +98,28 @@ async def _is_dir_with(
         return False
 
 
-def _listings(mounts: MountView | None) -> SiblingReads:
+def _listings(mounts: MountView | None, whole: bool) -> SiblingReads:
     """The listings an archiver's walk reads ahead: one after another on a
     mount that lists from its own store.
 
     Args:
         mounts (MountView | None): the mount boundaries.
+        whole (bool): the walk asks for each operand as one subtree, and
+            lists a level at a time below one whose mount declines.
     """
-    if mounts is None:
-        return SiblingReads(None)
-    width = mounts.concurrent_reads
-    local = mounts.local
-    if width is None or local is None:
-        return SiblingReads(width)
-    return SiblingReads(
-        lambda virtual: 1 if local(virtual) else width(virtual)
-    )
+    width = None if mounts is None else mounts.concurrent_reads
+    local = None if mounts is None else mounts.local
+
+    def paced(virtual: str) -> int:
+        if width is None or (local is not None and local(virtual)):
+            return 1
+        return width(virtual)
+
+    at_once = None if width is None else paced
+    levels = SiblingReads(at_once)
+    if not whole:
+        return levels
+    return SiblingReads(at_once, whole=True, levels=levels)
 
 
 def walk_of(
@@ -122,7 +127,7 @@ def walk_of(
     dispatch: DispatchFn | None,
     command: str,
     mounts: MountView | None = None,
-) -> WalkFn:
+) -> OperandWalk:
     """The subtree listing tar and zip both walk with.
 
     Args:
@@ -132,18 +137,21 @@ def walk_of(
         command (str): tar or zip.
         mounts (MountView | None): the mount boundaries.
     """
-    reads = _listings(mounts)
+    whole = files.answers("read_tree")
+    reads = _listings(mounts, whole)
     # tar and zip read their files once the walk has planned the archive,
     # so the walk keeps every subtree whole for the read-ahead to follow.
     readdir, stat = tree_walk(
         files.read_tree,
         files.readdir,
         files.stat,
-        files.answers("read_tree"),
+        whole,
         subtree_limit=-1,
         reads=reads,
     )
-    return partial(_walk_with, readdir, stat, reads, dispatch, command)
+    return OperandWalk(
+        partial(_walk_with, readdir, stat, dispatch, command), reads
+    )
 
 
 def is_dir_of(files: CommandFiles) -> DirProbe:
@@ -189,7 +197,7 @@ def relay_walk_of(
     command: str,
     read_tree: ReadTree | None = None,
     mounts: MountView | None = None,
-) -> WalkFn:
+) -> OperandWalk:
     """The subtree listing tar and zip walk with when a line spans mounts.
 
     Every directory is listed on the mount that owns it, so operands
@@ -205,7 +213,7 @@ def relay_walk_of(
             (``dispatched_read_tree``); None lists every directory.
         mounts (MountView | None): the mount boundaries.
     """
-    reads = _listings(mounts)
+    reads = _listings(mounts, read_tree is not None)
     readdir, stat = tree_walk(
         read_tree,
         partial(dispatched_call, dispatch, "readdir"),
@@ -213,13 +221,15 @@ def relay_walk_of(
         subtree_limit=-1,
         reads=reads,
     )
-    return partial(
-        _walk_with,
-        partial(_own_listing, readdir, owed),
-        stat,
+    return OperandWalk(
+        partial(
+            _walk_with,
+            partial(_own_listing, readdir, owed),
+            stat,
+            dispatch,
+            command,
+        ),
         reads,
-        dispatch,
-        command,
     )
 
 

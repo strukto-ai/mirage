@@ -63,31 +63,36 @@ export async function runTar(
   if (parsed instanceof IOResult) return [null, parsed]
   const created =
     parsed.archive !== null && (parsed.create || parsed.append || parsed.update) ? scopes : []
-  const result = await tarGeneric(
-    parsed,
-    flatScopes(created),
-    textArgs,
-    {
-      ...crossOpts(flagKwargs),
-      cwd: PathSpec.fromStrPath(cwd),
-      stdin,
-      vfs: vfs ?? new Files(dispatch, null, null, { logOps: false }).servedBy(null),
-      ...(env !== undefined ? { env } : {}),
-    },
-    {
-      stream: fileStreamOp(dispatch),
-      stat: statOp(dispatch),
-      walk: relayWalkOf(
-        dispatch,
-        (dir: string) => owedNames(vfs, dir),
-        'tar',
-        tree,
-        mountView(vfs),
-      ),
-      isDir: relayIsDirOf(dispatch),
-      ...(reads !== undefined ? { reads } : {}),
-    },
-    true,
+  const walk = relayWalkOf(
+    dispatch,
+    (dir: string) => owedNames(vfs, dir),
+    'tar',
+    tree,
+    mountView(vfs),
   )
-  return result ?? [null, new IOResult()]
+  try {
+    const result = await tarGeneric(
+      parsed,
+      flatScopes(created),
+      textArgs,
+      {
+        ...crossOpts(flagKwargs),
+        cwd: PathSpec.fromStrPath(cwd),
+        stdin,
+        vfs: vfs ?? new Files(dispatch, null, null, { logOps: false }).servedBy(null),
+        ...(env !== undefined ? { env } : {}),
+      },
+      {
+        stream: fileStreamOp(dispatch),
+        stat: statOp(dispatch),
+        walk,
+        isDir: relayIsDirOf(dispatch),
+        ...(reads !== undefined ? { reads } : {}),
+      },
+      true,
+    )
+    return result ?? [null, new IOResult()]
+  } finally {
+    await walk.reads.close()
+  }
 }

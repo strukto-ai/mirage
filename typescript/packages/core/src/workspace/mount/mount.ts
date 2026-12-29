@@ -45,6 +45,7 @@ import { Command, type CommandFnResult, type Context } from '../../commands/conf
 import { ROOT_CWD } from '../../commands/constants.ts'
 import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
 import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
+import { SPECS } from '../../commands/spec/index.ts'
 import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
 import { FlagView, flagBag } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
@@ -868,6 +869,25 @@ export class MountEntry {
 
   specFor(cmdName: string): CommandSpec | null {
     return this.cmdSpecs.get(cmdName) ?? null
+  }
+
+  /**
+   * The grammar this mount reads a builtin's name by in place of the builtin's,
+   * null where it has none and for a name no builtin has.
+   *
+   * Null as well where its commands by that name differ, as one it registers for
+   * a file type alone can: no one of them then reads a line for the others.
+   * Mirrors Python's `own_grammar`.
+   */
+  ownGrammar(cmdName: string): CommandSpec | null {
+    const spec = this.specFor(cmdName)
+    if (spec === null || SPECS[cmdName] === undefined || isBuiltinGrammar(cmdName, spec))
+      return null
+    const said = (each: CommandSpec): string => JSON.stringify([each, [...each.ignoreTokens]])
+    const plain = this.resolveCommand(cmdName)
+    const commands = [...this.cmds.values()].filter((cmd) => cmd.name === cmdName)
+    if (plain !== null) commands.push(plain)
+    return commands.every((cmd) => said(cmd.spec) === said(spec)) ? spec : null
   }
 
   /** Whether a builtin directory search can select handlers by suffix. */

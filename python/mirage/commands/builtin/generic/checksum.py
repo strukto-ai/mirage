@@ -12,12 +12,12 @@ from functools import partial
 
 from pydantic import BaseModel, ConfigDict
 
-from mirage.commands.builtin.generic_bind.dispatch import caller_stream
 from mirage.commands.builtin.utils.constants import (
     STDIN_HEADER_NAME,
     STDIN_OPERAND,
 )
 from mirage.commands.builtin.utils.operands import (
+    each_operand,
     in_order,
     normalized_read,
     split_in_order,
@@ -37,7 +37,6 @@ from mirage.commands.spec.usage import (
     usage_hint,
     word_refusal_error,
 )
-from mirage.context.session_context import current_caller
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
@@ -47,7 +46,6 @@ from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs import StreamRefusal, open_stream, run_stream
 from mirage.rs.scan import refused
 from mirage.rs.stream import reduce_stream
-from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
 from mirage.utils.key_prefix import mount_key, mount_prefix_of
@@ -94,6 +92,9 @@ BLAKE2B = "blake2b"
 _FULL_BITS = 512
 # The checksums that print a number and a size rather than a digest.
 SUMS = frozenset({"crc", "crc32b", "bsd", "sysv"})
+# How many lines of a --check list are taken at a time, so the files they
+# name are looked up and read together.
+LISTED_AHEAD = 64
 # cksum's -a words, in the order its refusal lists them.
 CKSUM_ALGORITHMS = (
     "bsd",
@@ -586,47 +587,106 @@ def _check_target(filename: str, cwd: str, mount_prefix: str) -> PathSpec:
     )
 
 
-def _listed_file(
-    read: Callable[[PathSpec], AsyncIterator[bytes]], target: PathSpec
-) -> AsyncIterator[bytes]:
-    """A listed file's bytes; an empty name names no file, as opening
-    the empty path finds none.
+@dataclass(frozen=True, slots=True)
+class _ListedFiles:
+    """How the files a ``--check`` list names are looked up and read, on
+    whatever mount holds each: a list names files anywhere, not on its own
+    mount.
 
-    Args:
-        read (Callable[[PathSpec], AsyncIterator[bytes]]): the reader.
-        target (PathSpec): the listed name, resolved.
-
-    Raises:
-        FileNotFoundError: for an empty name.
+    ``stream`` is the command's stdin-aware reader, which reads a stdin name
+    (``-``, ``/dev/stdin``) on the cursor the list itself reads from. ``read``
+    takes a file its stat has shown to be no directory. ``window`` is told
+    the files read next.
     """
-    if not target.raw_path:
-        raise enoent(target)
-    return read(target)
 
+    stat: StatFn
+    read: PolymorphicReadFn
+    stream: Callable[[PathSpec], AsyncIterator[bytes]]
+    window: Callable[[list[PathSpec]], None] | None
 
-def dispatched_reader(
-    dispatch: DispatchFn,
-    stream: Callable[[PathSpec], AsyncIterator[bytes]],
-) -> Callable[[PathSpec], AsyncIterator[bytes]]:
-    """Read a path through the workspace's dispatcher, on whatever mount holds
-    it: a checksum list names files anywhere, not on the list's mount.
+    async def failures(
+        self, targets: list[PathSpec]
+    ) -> list[Exception | None]:
+        """What keeps each file from being read, None for one that opens.
+        An empty name names no file, as opening the empty path finds none.
 
-    A stdin name (``-``, ``/dev/stdin``) reads the command's input
-    through ``stream``, on the cursor the list itself reads from.
+        Args:
+            targets (list[PathSpec]): the listed names, resolved.
+        """
+        if self.window is not None:
+            self.window([path for path in targets if path.raw_path])
 
-    Args:
-        dispatch (DispatchFn): the workspace's op dispatcher.
-        stream (Callable[[PathSpec], AsyncIterator[bytes]]): the
-            command's stdin-aware reader.
-    """
-    caller = current_caller()
+        async def failure(path: PathSpec) -> Exception | None:
+            if not path.raw_path:
+                return enoent(path)
+            if is_stdin(path):
+                return None
+            try:
+                await self.stat(path)
+            except WALK_ERRORS as exc:
+                return exc.with_traceback(None)
+            return None
 
-    def read(path: PathSpec) -> AsyncIterator[bytes]:
+        return await each_operand(targets, failure)
+
+    def bytes_of(self, path: PathSpec) -> AsyncIterator[bytes]:
+        """The bytes of a file ``failures`` let through.
+
+        Args:
+            path (PathSpec): the listed name, resolved.
+        """
         if is_stdin(path):
-            return stream(path)
-        return caller_stream(dispatch, caller, path)
+            return self.stream(path)
+        return normalized_read(self.read)(path)
 
-    return read
+
+async def _look_ahead(
+    records: AsyncIterator[CheckLine],
+    listed: _ListedFiles,
+    cwd: str,
+    mount_prefix: str,
+) -> AsyncGenerator[tuple[CheckLine, PathSpec | None, Exception | None], None]:
+    """A list's lines in order, each with the file it names and what keeps
+    that file from being read. They are taken ``LISTED_AHEAD`` at a time, so
+    the files are looked up and read together and a list of any length is
+    held no further than that.
+
+    A line that names standard input ends its window: reading it takes the
+    rest of the input, which may be the list itself.
+
+    Args:
+        records (AsyncIterator[CheckLine]): the list's lines.
+        listed (_ListedFiles): looks the files up.
+        cwd (str): the invoking command's working directory.
+        mount_prefix (str): the checksum file's mount prefix.
+    """
+    window: list[tuple[CheckLine, PathSpec | None]] = []
+
+    async def checked() -> list[
+        tuple[CheckLine, PathSpec | None, Exception | None]
+    ]:
+        targets = [target for _, target in window if target is not None]
+        failures = iter(await listed.failures(targets) if targets else [])
+        return [
+            (record, target, None if target is None else next(failures))
+            for record, target in window
+        ]
+
+    async for record in records:
+        target = (
+            None
+            if record.parsed is None
+            else _check_target(text_view(record.parsed[1]), cwd, mount_prefix)
+        )
+        window.append((record, target))
+        if len(window) == LISTED_AHEAD or (
+            target is not None and is_stdin(target)
+        ):
+            for line in await checked():
+                yield line
+            window = []
+    for line in await checked():
+        yield line
 
 
 def _count_noun(count: int, singular: str, plural: str) -> str:
@@ -657,8 +717,7 @@ def _check_list_error(prog: str, path: PathSpec, exc: BaseException) -> bytes:
 
 async def _hash_check(
     path: PathSpec,
-    read_list: PolymorphicReadFn,
-    read_stream: Callable[..., AsyncIterator[bytes]],
+    listed: _ListedFiles,
     parsed: ChecksumFlags,
     state: _ListState,
     cwd: str,
@@ -684,16 +743,17 @@ async def _hash_check(
     mismatched = 0
     read_failures = 0
     malformed = 0
-    records = _check_lines(normalized_read(read_list)(path), parsed, state)
+    records = _check_lines(listed.stream(path), parsed, state)
+    lines_ahead = _look_ahead(records, listed, cwd, mount_prefix)
     try:
-        async for record in records:
+        async for record, target, failure in lines_ahead:
             if record.error is not None:
                 await _check_note(
                     stderr_lines, f"{prog}: {check_label}: {record.error}"
                 )
                 return await lines.output(), await stderr_lines.output(), 1
             state.reversed, state.tag = record.reversed, record.tag
-            if record.parsed is None:
+            if record.parsed is None or target is None:
                 malformed += 1
                 if parsed.warn:
                     await _check_note(
@@ -703,13 +763,12 @@ async def _hash_check(
                     )
                 continue
             parsed_lines += 1
-            expected_hash, filename, named, shown = record.parsed
-            filename, shown = text_view(filename), text_view(shown)
-            target = _check_target(filename, cwd, mount_prefix)
+            expected_hash, _, named, shown = record.parsed
+            shown = text_view(shown)
             try:
-                digest = await hash_source(
-                    _listed_file(read_stream, target), named
-                )
+                if failure is not None:
+                    raise failure
+                digest = await hash_source(listed.bytes_of(target), named)
             except WALK_ERRORS as exc:
                 # GNU --ignore-missing skips only absence; a permission or
                 # transport-shaped failure still reports and fails the check.
@@ -788,6 +847,7 @@ async def _hash_check(
         await stderr_lines.close()
         raise
     finally:
+        await lines_ahead.aclose()
         await records.aclose()
 
 
@@ -795,14 +855,8 @@ async def _verify(
     parsed: ChecksumFlags,
     paths: list[PathSpec],
     ctx: Context,
-    stream: PolymorphicReadFn,
+    listed: _ListedFiles,
 ) -> CommandOutput:
-    read_list = normalized_read(stream)
-    read_stream = (
-        dispatched_reader(ctx.vfs.dispatch, read_list)
-        if ctx.vfs is not None
-        else read_list
-    )
     cwd_prefix = mount_prefix_of(ctx.cwd.virtual, ctx.cwd.vfs_path)
     state = _ListState(reversed=None, tag="CRC")
     outs = ByteSpool()
@@ -817,8 +871,7 @@ async def _verify(
             try:
                 out, stderr, code = await _hash_check(
                     p,
-                    read_list,
-                    read_stream,
+                    listed,
                     parsed,
                     state,
                     ctx.cwd.virtual,
@@ -850,6 +903,8 @@ async def checksum_generic(
     stream: PolymorphicReadFn,
     *,
     stored: StoredDigest | None = None,
+    read: PolymorphicReadFn | None = None,
+    reads_window: Callable[[list[PathSpec]], None] | None = None,
 ) -> CommandOutput:
     """Run a GNU ``*sum``, ``cksum`` or ``sum`` over resolved operands;
     mirrors checksumGeneric.
@@ -868,11 +923,17 @@ async def checksum_generic(
             ``stream(path)``.
         stored (StoredDigest | None): the mount's ``checksum``, the
             digest it keeps in hex, asked before an operand is read.
+        read (PolymorphicReadFn | None): reads a file ``--check`` has
+            already stat'ed; None reads it with ``stream``.
+        reads_window (Callable[[list[PathSpec]], None] | None): told the
+            files ``--check`` reads next, a window of its list at a time.
     """
     stat = stdin_stat(stat)
-    stream = stdin_stream(stream, ctx.stdin)
     if parsed.check:
-        return await _verify(parsed, paths, ctx, stream)
+        reader = stdin_stream(stream, ctx.stdin)
+        listed = _ListedFiles(stat, read or stream, reader, reads_window)
+        return await _verify(parsed, paths, ctx, listed)
+    stream = stdin_stream(stream, ctx.stdin)
     if parsed.encoding == "raw" and len(paths) > 1:
         return None, _failure(
             f"{parsed.prog}: the --raw option is not supported with "
