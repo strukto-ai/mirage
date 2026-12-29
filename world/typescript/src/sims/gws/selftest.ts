@@ -6667,6 +6667,8 @@ async function testDocsReplace(): Promise<void> {
       ['“q” “', '"q" ”', false, '“q” “', 0],
       ['ǆ ǅ ς ſ K', 'dz dz σ s k', false, '#', 1],
       ['😀', '\ud83d', false, '😀', 0],
+      ['"“”', '“”', false, '"#', 1],
+      ['և x', 'x', false, 'և #', 1],
       [`${'"it\'s" '.repeat(8_000)}.`, `${'"it\'s" '.repeat(8_000)}.`, false, '#', 1],
       ['a\u00a0b a b', 'a b', false, 'a\u00a0b #', 1],
       ['a–b a-b', 'a-b', false, 'a–b #', 1],

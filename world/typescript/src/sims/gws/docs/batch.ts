@@ -153,7 +153,7 @@ export function noDocument(st: GwsState, id: string): Reply {
 export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply {
   const live = st.docs.get(id)
   const item = st.files.get(id)
-  if (item !== undefined && !may(st, item, live === undefined ? 'reader' : 'commenter'))
+  if (item !== undefined && !may(st, item, 'commenter'))
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
   if (live === undefined) return noDocument(st, id)
   const requests = asObjArr(body.requests)
