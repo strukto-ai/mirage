@@ -109,16 +109,34 @@ def test_codex_defers_declarations_to_the_live_catalog() -> None:
     )
     table = {quote.name: quote}
     js = shared.code_execute_description(table, ("quickjs",), "codex")
+    python = shared.code_execute_description(table, ("monty",), "codex")
+    for prompt in (js, python):
+        assert prompt.index("### Global helpers") < prompt.index(
+            "### `tool_search`"
+        )
+        for part in (
+            "top-level await",
+            "yield_control()",
+            "notify(value)",
+            "store(key, value)",
+            "load(key)",
+            "ALL_TOOLS",
+            "cell_id",
+            "code_wait",
+        ):
+            assert part in prompt
     for part in (
-        "ALL_TOOLS",
+        "QuickJS async module",
+        "// @exec:",
         "text(value)",
-        "isError",
-        "Promise.all",
-        "tools.tool_search",
+        "result.isError",
+        "await Promise.all(calls)",
+        "await tools.tool_search",
+        "matches.tools",
+        "match.description",
+        "await tools[match.name](args)",
         "tool_search(args:",
         "query: string;",
-        "store(key, value)",
-        "load(key)",
         "undefined",
     ):
         assert part in js
@@ -138,19 +156,24 @@ def test_codex_defers_declarations_to_the_live_catalog() -> None:
         + "\n\n"
         + hints
     )
-    python = shared.code_execute_description(table, ("monty",), "codex")
+    assert "// @exec:" not in python
     assert "result['content']" in python
     assert "result.content" not in python
     for part in (
+        "Pydantic Monty",
         "fresh interpreter",
-        "import asyncio and json",
-        "load(key)",
-        "ALL_TOOLS lists",
+        "print(value)",
+        "`None`",
+        "import asyncio",
+        "import json",
         "{name, description, inputSchema}",
         'await tool_search(query="...", limit=8)',
+        'matches["tools"]',
+        'match["inputSchema"]',
+        'await tools[match["name"]](args)',
         "await NAME(key=value)",
-        "asyncio.gather",
-        "isError",
+        "await asyncio.gather(*calls)",
+        "result['isError']",
         "structuredContent",
     ):
         assert part in python
@@ -178,14 +201,13 @@ def test_codex_defers_declarations_to_the_live_catalog() -> None:
     assert "isError" not in claude
 
     many = {f"q{i}": replace(quote, name=f"q{i}") for i in range(100)}
-    for targets, expected in (
-        (("quickjs",), js),
-        (("monty",), python),
-        (("monty", "quickjs"), both),
-    ):
-        assert (
-            shared.code_execute_description(many, targets, "codex") == expected
-        )
+    assert shared.code_execute_description(many, ("quickjs",), "codex") == js
+    assert shared.code_execute_description(many, ("monty",), "codex") == python
+    assert (
+        shared.code_execute_description(many, ("monty", "quickjs"), "codex")
+        == both
+    )
+    for expected in (js, python, both):
         for part in ("quote", "weight", "Functions (", "A long description"):
             assert part not in expected
     mixed = shared.code_execute_description(
