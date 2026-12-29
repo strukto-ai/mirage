@@ -297,12 +297,6 @@ it.each([
     0,
   ],
   [
-    'mkdir -p d/s; echo x > d/f; ln -s .. d/s/up; tar -chf t.tar d; echo rc=$?; tar -tf t.tar',
-    'rc=2\nd/\nd/f\nd/s/\n',
-    'tar: d/s/up: Cannot stat: Too many levels of symbolic links\ntar: Exiting with failure status due to previous errors\n',
-    0,
-  ],
-  [
     'printf a > f; printf b > g; tar -cf t.tar f g; tar --delete -f t.tar f; tar -tf t.tar',
     'g\n',
     '',
@@ -1694,6 +1688,24 @@ it.each([
       stdout,
       stderr,
       status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// On purpose not GNU's answer: it follows the link until its disk or its stack
+// is full. Mirrors python's test_dereference_stops_at_a_loop_gnu_tar_never_ends.
+it('stops -h at a loop GNU tar never ends', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      'cd /data; mkdir -p d/s; echo x > d/f; ln -s .. d/s/up; tar -chf t.tar d; echo rc=$?; tar -tf t.tar',
+    )
+    expect([io.exitCode, io.stdoutText, new TextDecoder().decode(io.stderr)]).toEqual([
+      0,
+      'rc=2\nd/\nd/f\nd/s/\n',
+      'tar: d/s/up: Cannot stat: Too many levels of symbolic links\ntar: Exiting with failure status due to previous errors\n',
     ])
   } finally {
     await ws.close()

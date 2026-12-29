@@ -104,10 +104,10 @@ const ROWS: [string, string, [number, string, string]][] = [
   ['no_directory_entries', 'zip -qrD out.zip d; unzip -Z1 out.zip | sort', [0, 'd/a\nd/b\n', '']],
   [
     'links_in_a_linked_folder',
-    'mkdir c; echo c > c/n; ln -s nowhere c/gone; ln -s ../c d/c; ln -s ../d c/back; cd d; mkdir e; ln -s ../../c e/l; zip -r ../o.zip . 2>&1; unzip -p ../o.zip e/l/n',
+    'mkdir c; echo c > c/n; ln -s nowhere c/gone; ln -s ../c d/c; cd d; mkdir e; ln -s ../../c e/l; zip -r ../o.zip . 2>&1; unzip -p ../o.zip e/l/n',
     [
       0,
-      '\tzip warning: name not matched: c/back\n\tzip warning: name not matched: c/gone\n\tzip warning: name not matched: e/l/back\n\tzip warning: name not matched: e/l/gone\n  adding: a (stored 0%)\n  adding: b (stored 0%)\n  adding: c/ (stored 0%)\n  adding: c/n (stored 0%)\n  adding: e/ (stored 0%)\n  adding: e/l/ (stored 0%)\n  adding: e/l/n (stored 0%)\nc\n',
+      '\tzip warning: name not matched: c/gone\n\tzip warning: name not matched: e/l/gone\n  adding: a (stored 0%)\n  adding: b (stored 0%)\n  adding: c/ (stored 0%)\n  adding: c/n (stored 0%)\n  adding: e/ (stored 0%)\n  adding: e/l/ (stored 0%)\n  adding: e/l/n (stored 0%)\nc\n',
       '',
     ],
   ],

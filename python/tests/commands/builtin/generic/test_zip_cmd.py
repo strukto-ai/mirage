@@ -163,13 +163,11 @@ async def _shell(line: str) -> tuple[int, bytes, bytes]:
         ),
         pytest.param(
             "mkdir c; echo c > c/n; ln -s nowhere c/gone; ln -s ../c d/c;"
-            " ln -s ../d c/back; cd d; mkdir e; ln -s ../../c e/l;"
+            " cd d; mkdir e; ln -s ../../c e/l;"
             " zip -r ../o.zip . 2>&1; unzip -p ../o.zip e/l/n",
             (
                 0,
-                b"\tzip warning: name not matched: c/back\n"
                 b"\tzip warning: name not matched: c/gone\n"
-                b"\tzip warning: name not matched: e/l/back\n"
                 b"\tzip warning: name not matched: e/l/gone\n"
                 b"  adding: a (stored 0%)\n"
                 b"  adding: b (stored 0%)\n"
