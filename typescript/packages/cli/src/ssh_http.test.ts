@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { Duplex, PassThrough } from 'node:stream'
 import type * as Server from '@struktoai/mirage-server'
 import type { MirageApp } from '@struktoai/mirage-server'
+import { mintKeyPair } from '@struktoai/mirage-server/ssh/keys'
 import { MAX_BUFFERED } from '@struktoai/mirage-server/ssh/stream'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -27,7 +28,7 @@ import { DaemonClient, DaemonUnreachable } from './client.ts'
 import { carriesNoSsh, serveSshOverHttp, servesOverHttp } from './ssh_http.ts'
 
 const RAM = { config: { mounts: { '/': { vfs: 'ram', mode: 'WRITE' } } } }
-const HOST_KEY = ssh2.utils.generateKeyPairSync('ed25519').private
+const HOST_KEY = mintKeyPair(ssh2.utils).private
 const dirs: string[] = []
 const apps: MirageApp[] = []
 const clients: ssh2.Client[] = []
