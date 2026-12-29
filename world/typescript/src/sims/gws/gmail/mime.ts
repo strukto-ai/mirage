@@ -184,15 +184,15 @@ export function parseMultipartRelated(
 // The delimiter lines contribute one line break on each side of the part.
 function relatedPart(part: Buffer): { body: Buffer; type: string | null } {
   const newline = part[0] === 13 ? '\r\n' : '\n'
-  const separator = newline + newline
-  const sep = part.indexOf(separator)
-  if (sep === -1 || part.subarray(-newline.length).toString() !== newline) {
+  // The headers end at the first blank line, whichever break they use; latin1 keeps one unit a byte.
+  const blank = /\r?\n\r?\n/.exec(part.toString('latin1'))
+  if (blank === null || part.subarray(-newline.length).toString() !== newline) {
     throw new Error('invalid multipart framing')
   }
-  const head = part.subarray(0, sep).toString('utf-8')
+  const head = part.subarray(0, blank.index).toString('utf-8')
   const found = /^content-type:\s*([^;\r\n]+)/im.exec(head)
   return {
-    body: part.subarray(sep + separator.length, -newline.length),
+    body: part.subarray(blank.index + blank[0].length, -newline.length),
     type: found === null ? null : (found[1] as string).trim(),
   }
 }

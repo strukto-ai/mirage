@@ -6674,6 +6674,31 @@ async function testDocsConversions(): Promise<void> {
     assert.equal((await now(target)).text, inner)
     assert.equal((await patchLf('--b--')).status, 200)
     assert.equal((await now(target)).text, 'alpha--bomega\n\nbeta')
+    // The part's own headers say where its bytes start, whatever breaks the boundary lines use.
+    const bytes = Buffer.concat([
+      Buffer.from([0xff, 0, 0x80]),
+      Buffer.from('A\n\nB\r\n\r\nC'),
+      Buffer.from([0xfe]),
+    ])
+    for (const line of ['\r\n', '\n'])
+      for (const head of ['\r\n', '\n']) {
+        const saved = await send(
+          `${upload}?uploadType=multipart`,
+          'multipart/related; boundary=b',
+          Buffer.concat([
+            Buffer.from(`--b${line}Content-Type: application/json${head}${head}{}${line}--b${line}`),
+            Buffer.from(`Content-Type: application/zip${head}${head}`),
+            bytes,
+            Buffer.from(`${line}--b--${line}`),
+          ]),
+          'POST',
+        )
+        const media = await fetch(`${drive}/${String(obj(saved.body).id)}?alt=media`, {
+          headers: { Authorization: 'Bearer gws-integ-token', 'x-simworld-tenant': 'default' },
+        })
+        const breaks = JSON.stringify([line, head])
+        assert.equal(Buffer.from(await media.arrayBuffer()).compare(bytes), 0, breaks)
+      }
     const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
     assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
     const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
@@ -7418,6 +7443,7 @@ async function testDocsPositions(): Promise<void> {
       const undo = { deleteContentRange: { range: { startIndex: index, endIndex: index + 1 } } }
       const { status } = await post(batch, 'default', { requests: [into(index), undo] })
       if (status === 400) refused.push(index)
+      else assert.equal(status, 200, `text put in at ${String(index)}`)
     }
     assert.deepEqual(refused, [2, 6, 7, 8, 9, 13, 14, 15, 18, 19, 20])
     for (const [from, to, status] of [
