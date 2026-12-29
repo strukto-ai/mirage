@@ -368,6 +368,22 @@ def snake_to_camel(snake: str) -> str:
     )
 
 
+def shown_name(field: str, rename: dict[str, str]) -> str:
+    """Reimplement ``configName`` from ``server/src/resources/fields.ts``:
+    the name the TypeScript server shows a config field under.
+
+    Args:
+        field (str): the TypeScript field.
+        rename (dict[str, str]): the rename map its schema registers.
+    """
+    for wire, target in rename.items():
+        if target == field:
+            return wire
+    snake = re.sub("[A-Z]", lambda m: f"_{m[0].lower()}", field)
+    reached = rename.get(snake, snake_to_camel(snake))
+    return snake if reached == field else field
+
+
 def _fold(name: str) -> str:
     return name.replace("_", "").lower()
 
@@ -386,7 +402,8 @@ def check_configs(
     point applies, and whether the entry point validates at all. A python wire
     name has to land on a TypeScript field through the rename map or
     ``snakeToCamel`` with the same requiredness, every TypeScript field has
-    to be reachable from some python name, and every entry point has to parse.
+    to be reachable from some python name and to show under one, and every
+    entry point has to parse.
     Node against browser is deliberately not compared here: the browser
     S3 family authenticates with a presigned-URL provider where node holds
     credentials, so the two runtimes' configs differ by design and the
@@ -465,6 +482,15 @@ def check_configs(
             failures.append(
                 f"configs[{name}].{field}: typescript declares it, "
                 "no python wire name reaches it"
+            )
+        for field in sorted(set(ts_fields) & reached):
+            shown = shown_name(field, rename)
+            if shown in a["fields"] or exempt(name, field):
+                continue
+            failures.append(
+                f"configs[{name}].{field}: typescript shows it as {shown!r}, "
+                "a name python does not declare; a second name a config may "
+                "use goes under the schema's aliases"
             )
     return failures
 

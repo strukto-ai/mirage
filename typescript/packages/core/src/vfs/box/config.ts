@@ -102,4 +102,4 @@ export const BoxConfig = z
         'Function (sync or async) given the new refresh token whenever a refresh rotates it, to persist it; the token it replaces stops working after its first use.',
       ),
   })
-  .register(FIELD_NORMALIZERS, { rename: { developer_token: 'accessToken' } })
+  .register(FIELD_NORMALIZERS, { aliases: { developer_token: 'accessToken' } })

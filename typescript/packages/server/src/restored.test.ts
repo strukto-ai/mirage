@@ -230,7 +230,7 @@ it('an override hides nothing a mount keeps', async () => {
 it.each<[string, JsonObject]>([
   ['s3', { bucket: 'b', endpoint_url: 'http://h:1', path_style: true, aws_profile: 'p' }],
   ['minio', { bucket: 'b', endpoint_url: 'http://h:1', path_style: false, region: 'r' }],
-  ['box', { developer_token: '<REDACTED>', root_folder_id: '7' }],
+  ['box', { access_token: '<REDACTED>', root_folder_id: '7' }],
   ['mcp', { url: 'https://h/mcp', oauth: { client_id: 'c', client_secret: '<REDACTED>' } }],
 ])("a mount's settings show under the names a config writes: %s", async (name, config) => {
   const state = await saved({}, await buildVfs(name, config))

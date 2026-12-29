@@ -88,7 +88,7 @@ export function snakeName(key: string): string {
   return snakeToCamel(key).replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 }
 
-/** `baseUrl` as a config writes it: `base_url`, or the schema's own rename. */
+/** `baseUrl` as a config writes it: `base_url`, or the schema's own rename, never an alias. */
 function configName(camel: string, schema: Schema): string {
   const rename: Record<string, string> = FIELD_NORMALIZERS.get(schema)?.rename ?? {}
   const given = Object.entries(rename).find(([, to]) => to === camel)?.[0]

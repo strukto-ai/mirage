@@ -26,7 +26,8 @@ export const REDACTED_SECRET = '<REDACTED>' as const
  * The python spellings a config schema takes, registered beside the schema
  * (`z.object({...}).register(FIELD_NORMALIZERS, { rename: {...} })`) the way
  * a pydantic field carries its alias, so every caller of
- * {@link parseConfigWithSchema} renames the same keys.
+ * {@link parseConfigWithSchema} renames the same keys. A name the docs give
+ * only as also accepted goes under `aliases`, so a server never shows it.
  */
 export const FIELD_NORMALIZERS = z.registry<FieldNormalizer>()
 

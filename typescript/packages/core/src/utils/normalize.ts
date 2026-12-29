@@ -15,6 +15,8 @@
 export interface FieldNormalizer {
   /** Explicit `python_snake_case` → `tsCamelCase` overrides. */
   rename?: Record<string, string>
+  /** Second names a config may use, each with the field it stands for. */
+  aliases?: Record<string, string>
   /** Source keys to drop silently (e.g. unsupported fields). */
   drop?: readonly string[]
 }
@@ -25,7 +27,7 @@ export function snakeToCamel(snake: string): string {
 
 /** The key `normalizeFields` writes an input key's value under. */
 export function normalizedKey(key: string, spec: FieldNormalizer = {}): string {
-  return spec.rename?.[key] ?? snakeToCamel(key)
+  return spec.rename?.[key] ?? spec.aliases?.[key] ?? snakeToCamel(key)
 }
 
 /**
@@ -33,7 +35,7 @@ export function normalizedKey(key: string, spec: FieldNormalizer = {}): string {
  *
  * Lookup order for each input key:
  *   1. `drop` — silently skipped.
- *   2. `rename` — used as the output key.
+ *   2. `rename`, then `aliases`: the field either names is the output key.
  *   3. Default — `snakeToCamel(key)`. Already-camelCase keys round-trip unchanged.
  */
 export function normalizeFields(

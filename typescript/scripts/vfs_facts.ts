@@ -1244,8 +1244,9 @@ function renameOf(
       `${label}: unsupported normalizer expression ${expr.getText(source).slice(0, 60)}`,
     )
   }
-  // Either the normalizer literal (`{ rename: {...}, transform: ... }`) or,
-  // one level down, the rename map itself.
+  // Either the normalizer literal (`{ rename: {...}, aliases: {...} }`) or,
+  // one level down, the rename map itself. A literal with aliases alone
+  // renames nothing: its values are maps, not field names.
   const renameProp = expr.properties.find(
     (p) => ts.isPropertyAssignment(p) && propertyKey(p, source) === 'rename',
   )

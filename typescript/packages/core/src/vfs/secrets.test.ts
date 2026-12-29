@@ -52,14 +52,17 @@ describe('parseConfigWithSchema', () => {
     )
   })
 
-  it('looks a key up under the name the normalizer writes it to', () => {
-    const parsed = parseConfigWithSchema(
-      Schema.clone().register(FIELD_NORMALIZERS, { rename: { developer_token: 'apiKey' } }),
-      { developer_token: 'k', team_ids: ['t'] },
-    )
-    expect(parsed).toEqual({ apiKey: 'k', teamIds: ['t'] })
-    expect(parseConfigWithSchema(Schema, { apiKey: 'k' })).toEqual({ apiKey: 'k' })
-  })
+  it.each([{ rename: { developer_token: 'apiKey' } }, { aliases: { developer_token: 'apiKey' } }])(
+    'looks a key up under the name the normalizer writes it to: %j',
+    (normalizer) => {
+      const parsed = parseConfigWithSchema(Schema.clone().register(FIELD_NORMALIZERS, normalizer), {
+        developer_token: 'k',
+        team_ids: ['t'],
+      })
+      expect(parsed).toEqual({ apiKey: 'k', teamIds: ['t'] })
+      expect(parseConfigWithSchema(Schema, { apiKey: 'k' })).toEqual({ apiKey: 'k' })
+    },
+  )
 
   it('names a strict schema’s unknown key as written, not as renamed', () => {
     const Strict = Schema.strict()
