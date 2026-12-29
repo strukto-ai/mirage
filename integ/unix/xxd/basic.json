@@ -70,7 +70,7 @@
     },
     {
       "id": "xxd_no_input",
-      "seq": 548,
+      "seq": 140,
       "targets": [
         "ram",
         "disk",

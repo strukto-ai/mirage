@@ -36,7 +36,7 @@
     },
     {
       "id": "strings_no_input",
-      "seq": 550,
+      "seq": 303,
       "targets": [
         "ram",
         "disk",
