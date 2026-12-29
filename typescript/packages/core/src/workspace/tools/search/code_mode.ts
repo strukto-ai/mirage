@@ -21,8 +21,11 @@ import { checked, rank } from './query.ts'
 import type { Operation } from './types.ts'
 
 export const SEARCH_DESCRIPTION = [
-  'Use `await tools.tool_search({query: "..."})` to rank tools.',
-  'Inspect the TypeScript declaration before calling `tools[match.name](args)`.',
+  'Search by source, operation or parameter with',
+  '`const matches = await tools.tool_search({ query: "...", limit: 8 })`.',
+  'Choose a match from `matches.tools`. Read its TypeScript declaration',
+  'in `match.description`. Use the exact name in `await tools[match.name](args)`',
+  'with one plain JSON object.',
   '',
   'exec tool declaration:',
   '```ts',

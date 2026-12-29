@@ -57,29 +57,39 @@ under `tools.deepwiki`.
 
 ## Find tools inside a program
 
-In the default Codex mode, both Python and JavaScript start with a short
-overview of the sources available to the session. Search by source title,
-operation or parameter to inspect matching tools inside a program, or call
-a known function directly. Searches in a program leave the tools offered
-to the model unchanged.
+In the default Codex mode, `code_execute` describes the available sources.
+If you already know the function name, call it directly. Otherwise, use
+`tool_search` inside the program to search by source, operation or parameter.
+Use the exact name it returns for the current language.
 
 <CodeGroup>
 ```python Python · Monty
-matches = await tool_search(query="wiki")
-for tool in matches["tools"]:
-    print(tool["name"], tool["inputSchema"])
+matches = await tool_search(query="wiki", limit=8)
+for match in matches["tools"]:
+    print(match["name"], match["inputSchema"])
 ```
-```typescript TypeScript · QuickJS
-const matches = await tools.tool_search({query: "wiki"})
-text(matches.tools)
+```javascript JavaScript · QuickJS
+const matches = await tools.tool_search({ query: "wiki", limit: 8 })
+for (const match of matches.tools) {
+  text(match.name)
+  text(match.description)
+}
 ```
 </CodeGroup>
 
-`ALL_TOOLS` lists every tool a program can call, with its JSON schema in
-Python and its TypeScript declaration in JavaScript. Once you have a
-match, call `await tools[match["name"]](**args)` in Monty or
-`await tools[match.name](args)` in QuickJS. Under `code_mode: claude_code`,
-programs have `tool_search` and no `ALL_TOOLS`.
+After choosing a match, pass the arguments its definition describes.
+
+- **Monty** gives you a JSON schema in `match["inputSchema"]`. Call
+  `await tools[match["name"]](args)` with a dictionary. For independent
+  calls, import `asyncio` and use `await asyncio.gather(*calls)`.
+  [Pydantic Monty supports a subset of Python](https://pydantic.dev/docs/monty/limitations/asyncio/).
+- **QuickJS** gives you a TypeScript declaration in `match.description`.
+  Write JavaScript and call `await tools[match.name](args)` with a plain
+  JSON object. Use `await Promise.all(calls)` for independent calls.
+
+`ALL_TOOLS` lists the full catalog in the same format. Searching leaves the
+tools offered to the model unchanged. Under `code_mode: claude_code`, both
+languages get JSON schemas from `tool_search` and omit `ALL_TOOLS`.
 
 ## Run JavaScript
 
@@ -250,7 +260,7 @@ read it in a later program with `load`. The second program prints `25`.
 ```python Python · Monty
 store("prices", [10, 15])
 ```
-```typescript TypeScript · QuickJS
+```javascript JavaScript · QuickJS
 store("prices", [10, 15])
 ```
 </CodeGroup>
@@ -259,7 +269,7 @@ store("prices", [10, 15])
 ```python Python · Monty
 print(sum(load("prices")))
 ```
-```typescript TypeScript · QuickJS
+```javascript JavaScript · QuickJS
 text(load("prices").reduce((a, b) => a + b, 0))
 ```
 </CodeGroup>

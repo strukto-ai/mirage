@@ -298,7 +298,7 @@ export const GLOB_INPUT = {
 } as const
 
 const LIFECYCLE =
-  'After 10 seconds or yield_time_ms, use code_wait with the returned cell_id ' +
+  'If a call returns a cell_id, use code_wait with that ID ' +
   'to collect new output or stop the program. Each call returns about 10000 ' +
   'tokens by default. Truncated output cannot be recovered by waiting.'
 
@@ -376,39 +376,48 @@ export function codeExecuteInput(runtimes: readonly CodeRuntime[]) {
 export const FUNCTION_LIST_LIMIT = 1500
 export const SOURCE_HINTS_LIMIT = 512
 
-const CODEX_JS = `Run JavaScript code to orchestrate/compose tool calls
-- Each call evaluates an async module in a fresh QuickJS context.
+const CODEX_JS = `Run JavaScript in a fresh QuickJS async module to combine tool calls.
+- Pass raw JavaScript in \`code\`. Use top-level await, e.g. \`await tools.NAME(args)\`.
+- Run independent calls in parallel with \`await Promise.all(calls)\`.
+- Check \`result.isError\`. Read \`result.structuredContent\` when present
+  or inspect \`result.content\`. Filter large results before returning them.
 - Optionally start with \`// @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000}\`.
-- Use \`yield_control()\` for an early batch and \`notify(value)\` for progress.
-- Call nested tools with \`await tools.mcp__server__tool(args)\`.
-- Use \`Promise.all\` for independent calls.
-- MCP results include \`content\`, optional \`structuredContent\`, and \`isError\`.
 
-Global helpers
-- \`text(value)\` appends output. \`exit()\` ends the script.
-- \`store(key, value)\` saves a serializable value for later calls in this session.
-- \`load(key)\` returns the saved value or \`undefined\` for a missing key.
-- \`ALL_TOOLS\` lists the enabled tools as \`{ name, description }\` entries.
-
-Filter \`ALL_TOOLS\` by name or description to find deferred tools.
+### Global helpers
+- \`text(value)\` appends output. \`exit()\` ends the program.
+- \`yield_control()\` requests an early batch. \`notify(value)\` reports progress.
+- \`store(key, value)\` saves JSON for later calls in this session.
+- \`load(key)\` returns the value or \`undefined\` for a missing key.
+- \`ALL_TOOLS\` lists enabled tools as \`{name, description}\` entries.
 
 ### \`tool_search\`
 ${SEARCH_DESCRIPTION}
+
 ${LIFECYCLE}`
 
-const CODEX_PYTHON = `Run Python code in Monty to combine tool calls.
-- Each call runs in a fresh interpreter, so import asyncio and json as needed.
-- Use print(value) for output and notify(value) for progress.
-- Call yield_control() without await to send output while the script continues.
-- Use store(key, value) and load(key) to share JSON across calls.
-- Find tools by source name or keyword with await tool_search(query="...", limit=8).
-- Inspect the returned ["tools"] entries for Python names and input schemas.
-- ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries.
-- Call await NAME(key=value) or await tools[name](**args).
-- Use asyncio.gather for independent calls.
-- Use exit() to finish early.
-- Check result['isError'] before reading result.get('structuredContent').
-- Parse JSON text with json.loads(result['content'][0]['text']).
+const CODEX_PYTHON = `Run Python in a fresh interpreter with Pydantic Monty to combine tool calls.
+- Pass raw Python in \`code\`. Monty supports a subset of Python.
+- Use top-level await, e.g. \`await NAME(key=value)\`.
+- Run independent calls in parallel with \`import asyncio\` and
+  \`await asyncio.gather(*calls)\`.
+- Check \`result['isError']\`. Read \`result.get('structuredContent')\` when present
+  or inspect \`result['content']\`. Filter large results before returning them.
+- For JSON text, \`import json\` and use \`json.loads\` to parse it.
+
+### Global helpers
+- \`print(value)\` appends output. \`exit()\` ends the program.
+- \`yield_control()\` requests an early batch. \`notify(value)\` reports progress.
+- \`store(key, value)\` saves JSON for later calls in this session.
+- \`load(key)\` returns the value or \`None\` for a missing key.
+- \`ALL_TOOLS\` lists enabled tools as \`{name, description, inputSchema}\` entries.
+
+### \`tool_search\`
+Search by source, operation or parameter with
+\`matches = await tool_search(query="...", limit=8)\`.
+Choose a match from \`matches["tools"]\`. Read its JSON schema
+in \`match["inputSchema"]\`. Use the exact name in \`await tools[match["name"]](args)\`
+with one dictionary.
+
 ${LIFECYCLE}`
 
 /** Tell agents the effective tool budget when they discover code_execute. */

@@ -96,17 +96,34 @@ describe('codeExecuteDescription', () => {
       )
     const table = new Map([[quote.name, makeTool(quote.name)]])
     const js = codeExecuteDescription(table, ['quickjs'], 'codex')
+    const python = codeExecuteDescription(table, ['monty'], 'codex')
+    for (const prompt of [js, python]) {
+      expect(prompt).toMatch(/### Global helpers[\s\S]*### `tool_search`/)
+      for (const part of [
+        'top-level await',
+        'yield_control()',
+        'notify(value)',
+        'store(key, value)',
+        'load(key)',
+        'ALL_TOOLS',
+        'cell_id',
+        'code_wait',
+      ])
+        expect(prompt).toContain(part)
+    }
     for (const part of [
-      'ALL_TOOLS',
+      'QuickJS async module',
+      '// @exec:',
       'text(value)',
-      'isError',
-      'Promise.all',
-      'tools.tool_search',
+      'result.isError',
+      'await Promise.all(calls)',
+      'await tools.tool_search',
+      'matches.tools',
+      'match.description',
+      'await tools[match.name](args)',
       'tool_search(args:',
       'query: string;',
       'undefined',
-      'store(key, value)',
-      'load(key)',
     ])
       expect(js).toContain(part)
     for (const part of [
@@ -118,19 +135,24 @@ describe('codeExecuteDescription', () => {
       'Functions (',
     ])
       expect(js).not.toContain(part)
-    const python = codeExecuteDescription(table, ['monty'], 'codex')
+    expect(python).not.toContain('// @exec:')
     expect(python).toContain("result['content']")
     expect(python).not.toContain('result.content')
     for (const part of [
+      'Pydantic Monty',
       'fresh interpreter',
-      'import asyncio and json',
-      'load(key)',
-      'ALL_TOOLS lists',
+      'print(value)',
+      '`None`',
+      'import asyncio',
+      'import json',
       '{name, description, inputSchema}',
       'await tool_search(query="...", limit=8)',
+      'matches["tools"]',
+      'match["inputSchema"]',
+      'await tools[match["name"]](args)',
       'await NAME(key=value)',
-      'asyncio.gather',
-      'isError',
+      'await asyncio.gather(*calls)',
+      "result['isError']",
       'structuredContent',
     ])
       expect(python).toContain(part)
