@@ -83,8 +83,11 @@ export function idOn(
   if (is(bucket.get(ev.id))) return ev.id
   const uid = uidOf(ev)
   // One taken off before the event moved has their copy still, made when it was.
-  const wasTheirs = (one?: CalendarEvent): boolean =>
-    one?.status === 'cancelled' && one.created === ev.created && uidOf(one) === uid
+  const wasTheirs = (one: CalendarEvent): boolean =>
+    one.status === 'cancelled' &&
+    one.created === ev.created &&
+    uidOf(one) === uid &&
+    isCopy(to, one)
   // A loaded instance need not say which one it is. Where others share its iCalUID, its time does.
   if (instanceOf(ev) !== undefined && seriesIdIn(id) === undefined) {
     const named = (cal: CalendarEntry): CalendarEvent[] =>

@@ -143,8 +143,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - an event reaches the calendar and mailbox of a guest the world holds, and
 //     nobody else's. A world may seed an organizer's event without its guests'
 //     copies, and a write to it then makes one only for a guest it adds. An
-//     import reaches nobody, a move mails nobody, and a deleted calendar's events
-//     stay with their guests
+//     import reaches nobody, and a move mails nobody
 //   - Calendar's mail has no HTML and no text/calendar part: the invitation is
 //     the attached `invite.ics`, which names a zone and does not define it. A
 //     guest of one instance alone is not mailed about a write to its series, and
@@ -153,9 +152,10 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     for a domain or for everybody gives (here access, and no entry in a list),
 //     and the refusal to delete a person's own calendar
 //   - guesses about events, not tried either: guests' copies of an event on a
-//     calendar that is cleared, an answer to a series where another guest
-//     answered one instance, one who declined named again without an answer
-//     (here asked again), and a mail about a series given another zone (here sent)
+//     calendar that is cleared or deleted (here they stay), an answer to a series
+//     where another guest answered one instance, one who declined named again
+//     without an answer (here asked again), and a mail about a series given
+//     another zone (here sent)
 //   - guesses about Calendar's mail: whose name an answer has that somebody else
 //     gave for the guest, "Tentatively Accepted" and its text, and the zone where
 //     neither the reader's calendar nor the writer's is in UTC (the reader's)

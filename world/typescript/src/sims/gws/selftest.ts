@@ -7141,6 +7141,49 @@ async function testCalendarClashes(): Promise<void> {
     const dentist = await get(BEN, 'clash1')
     assert.deepEqual([dentist.summary, dentist.attendees], ['Dentist', undefined])
 
+    // Nor does a copy under another id hide what a move writes over, or an import's id whose it is.
+    const theirs = JSON.stringify({ iCalUID: 'moves@ext', organizer: { email: ANA } })
+    const [mineToo, hidden] = [
+      { iCalUID: 'moves@ext' },
+      { iCalUID: 'x@ext', visibility: 'private' },
+    ]
+    await add({
+      events: [
+        { ...row, id: 'moves1', calendarId: ANA, details: JSON.stringify(mineToo) },
+        { ...row, id: 'copy1', calendarId: BEN, details: theirs },
+        { ...row, id: 'moves1', calendarId: BEN, summary: 'Own', details: JSON.stringify(hidden) },
+      ],
+    })
+    const moved = await as(ANA, 'POST', `${mine}/moves1/move?destination=${BEN}`)
+    assert.deepEqual(why(moved), needs('writer'))
+    assert.deepEqual(
+      [(await get(BEN, 'moves1')).summary, (await get(BEN, 'copy1')).status],
+      ['Own', 'confirmed'],
+    )
+    // Where it may, the copy and the event with its id both go.
+    await as(BEN, 'PATCH', `${mine}/moves1`, { visibility: 'default' })
+    assert.equal((await as(ANA, 'POST', `${mine}/moves1/move?destination=${BEN}`)).status, 200)
+    const ofIt = arr((await as(BEN, 'GET', `${mine}?iCalUID=moves@ext`)).body.items).map(obj)
+    assert.deepEqual(field(ofIt, 'id'), ['moves1'])
+    // Lone surrogates are written as one character.
+    const half = (iCalUID: string, summary: string): Obj => ({ iCalUID, summary, ...at(15) })
+    const load = async (body: Obj): Promise<number> =>
+      (await as(BEN, 'POST', `${mine}/import`, body)).status
+    const loads = [await load(half('\ud800', 'One')), await load(half('\ud801', 'Two'))]
+    assert.deepEqual(loads, [200, 409])
+
+    // Their own event of one iCalUID, deleted, is not a copy taken off.
+    const both = { ...row, id: 'gone1', details: JSON.stringify({ iCalUID: 'both@ext' }) }
+    await add({
+      events: [
+        { ...both, calendarId: ANA, summary: 'Asked' },
+        { ...both, id: 'gone2', calendarId: BEN, summary: 'Gone', status: 'cancelled' },
+      ],
+    })
+    await patch(ANA, 'gone1', guests(BEN))
+    const gone = await get(BEN, 'gone2')
+    assert.deepEqual([gone.summary, gone.status], ['Gone', 'cancelled'])
+
     const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
     const series = await make({ summary: 'Daily', ...at(10), ...daily })
     const token = String((await as(ANA, 'GET', mine)).body.nextSyncToken)

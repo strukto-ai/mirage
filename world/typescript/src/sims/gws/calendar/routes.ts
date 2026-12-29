@@ -393,8 +393,13 @@ function moveEvent(ctx: GwsCtx): Reply {
   const creator = creatorOf(cal, ev, cal.holder)
   const { self: _, ...organizer } = organizerOf(to, { ...ev, details: {} })
   const family = [...familyOf(st, cal, ev).values()]
-  // What is there gives way: a copy of it, or an event with its id (live).
-  const left = familyOf(st, to, { ...ev, id: idOn(st, cal, to, ev) ?? ev.id })
+  // What is there gives way: a copy of it, or an event with its id (live), and so one with a day's.
+  const there = eventsOf(st, to.id)
+  const left = new Map([
+    ...familyOf(st, to, { ...ev, id: idOn(st, cal, to, ev) ?? ev.id }),
+    ...familyOf(st, to, ev),
+    ...[...there].filter(([id]) => family.some((one) => one.id === id)),
+  ])
   for (const one of left.values()) checkWriter(to, one)
   const moved = (one: CalendarEvent): CalendarEvent => ({
     ...one,
@@ -403,7 +408,7 @@ function moveEvent(ctx: GwsCtx): Reply {
   const move = (): void => {
     // The series last: `syncedEvents` reads that order.
     for (const one of [...left.values()].reverse()) noteEventChange(st, to, undefined, one)
-    for (const id of left.keys()) eventsOf(st, to.id).delete(id)
+    for (const id of left.keys()) there.delete(id)
     for (const one of family) keep(st, to, undefined, moved(one))
   }
   sharing(st, to, ev, move, cal)
@@ -424,11 +429,13 @@ function importEvent(ctx: GwsCtx): Reply {
   const events = eventsOf(ctx.db, cal.id)
   const held = [...events.values()].find((ev) => uidOf(ev) === uid && instanceOf(ev) === undefined)
   checkWriter(cal, held)
+  const id = held?.id ?? `_${base32hex(uid)}`
+  if (held === undefined && events.has(id)) throw taken()
   const next = written(ctx, cal, held, true)
   const now = ctx.db.now()
   const ev: CalendarEvent = {
     ...next,
-    id: held?.id ?? `_${base32hex(uid)}`,
+    id,
     created: held?.created ?? now,
     updated: now,
   }
