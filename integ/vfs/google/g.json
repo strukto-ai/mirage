@@ -122,7 +122,7 @@
       "command": "D=$(getfattr --absolute-names --only-values -n user.gdrive.id /data/Plan.gdoc.json) && cd /data && gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/plain\\\"}\" --output Plan.txt && cat Plan.txt && rm Plan.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 3,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/data/Plan.txt\",\n  \"status\": \"success\"\n}\n",
+        "stdout": "{\n  \"bytes\": 3,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/data/Plan.txt\",\n  \"status\": \"success\"\n}\n\ufeff",
         "stderr": ""
       }
     },
