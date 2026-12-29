@@ -29,7 +29,7 @@ import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
 import { DOC_MIME, FOLDER_MIME, SHEET_MIME, SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
-import { calendarOr404, newCalendar } from './calendar/access.ts'
+import { calendarOr404, isPersonal, newCalendar } from './calendar/access.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
 import type { CalendarEvent } from './store/types.ts'
@@ -7471,6 +7471,12 @@ async function testCalendarUpkeep(): Promise<void> {
 
 // What a world loads for a calendar reaches it however its address is written, or is refused.
 async function testCalendarRows(): Promise<void> {
+  const made = ['x@group.calendar.google.com', 'x@import.calendar.google.com', 'x']
+  const own = ['x@acme.test', 'x@notcalendar.google.com']
+  assert.deepEqual(
+    [...made, ...own].filter((id) => isPersonal({ id })),
+    own,
+  )
   const { home, as, add } = await sharedCalendars()
   try {
     const row = {

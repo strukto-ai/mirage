@@ -26,7 +26,7 @@ export const ROLES = ['freeBusyReader', 'reader', 'writerWithoutPrivateAccess', 
 export const SCOPES = ['default', 'domain', 'group', 'user']
 
 // How the id of a calendar that is nobody's own ends.
-const GOOGLES = 'calendar.google.com'
+const GOOGLES = '.calendar.google.com'
 
 /** A calendar as one person sees it. */
 export interface SeenCalendar extends CalendarEntry {
