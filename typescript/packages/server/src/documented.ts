@@ -30,7 +30,6 @@ import { norm, normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { coerceReadPolicy } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { coerceWritePolicy } from '@struktoai/mirage-core/workspace/mount/write_policy'
-import { toolName } from '@struktoai/mirage-core/workspace/tools/registry'
 import type { ToolInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import * as z from '@struktoai/mirage-core/zod'
 import { rewritten, snakeName, writtenConfig } from './resources/fields.ts'
@@ -48,21 +47,20 @@ const WORDS: Readonly<Record<string, (value: string) => string>> = {
  * each mount at its `/prefix`, each setting under one name and each mode in
  * one word, whichever the caller used of those a loader takes. `config` is a
  * create's config, a clone's override, or what a load rebuilds; `installed`
- * the tools a clone's override gives new settings. Throws when two mounts
- * share a prefix, a block names a setting twice, or a loader takes no such
- * value. Mirrors Python's `documented_config`.
+ * the tools a clone's override gives new settings, by name. Throws when two
+ * mounts share a prefix, a block names a setting twice, or a loader takes no
+ * such value. Mirrors Python's `documented_config`.
  */
 export async function documentedConfig(
   config: Readonly<JsonObject>,
   { vfsSchemas }: Pick<ServerHost, 'vfsSchemas'>,
-  installed: Iterable<ToolInstall> = [],
+  installed?: ReadonlyMap<string, ToolInstall>,
 ): Promise<JsonObject> {
   const view = worded(config)
   const { mounts, tools, machines, secrets, profiles, route_policy: route, processes } = config
   if (isPlainObject(mounts)) view.mounts = await mountsOf(mounts, vfsSchemas)
   if (isPlainObject(tools)) {
-    const held = new Map([...installed].map((install) => [toolName(install), install]))
-    view.tools = each(tools, (block, name) => toolOf(block, held.get(name)))
+    view.tools = each(tools, (block, name) => toolOf(block, installed?.get(name)))
   }
   if (isPlainObject(machines)) view.machines = each(machines, machineOf)
   if (isPlainObject(secrets)) view.secrets = each(secrets, secretOf)

@@ -45,6 +45,7 @@ import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapsh
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
+import { toolName } from '@struktoai/mirage-core/workspace/tools/registry'
 import type { ToolInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { checkTools, machineTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
@@ -470,7 +471,7 @@ async function connectionView(
 async function judged(
   deps: WorkspaceRoutesDeps,
   config: unknown,
-  installed?: Iterable<ToolInstall>,
+  installed?: ReadonlyMap<string, ToolInstall>,
 ): Promise<Record<string, JsonValue>> {
   try {
     const shown = await documentedConfig((config ?? {}) as JsonObject, deps.host, installed)
@@ -490,7 +491,7 @@ async function admit(
   deps: WorkspaceRoutesDeps,
   account: string | null,
   config: unknown,
-  installed?: Iterable<ToolInstall>,
+  installed?: ReadonlyMap<string, ToolInstall>,
 ): Promise<void> {
   // The SDK's shorthand must not introduce credentials after admission
   // has checked the public backend fields.
@@ -1418,12 +1419,17 @@ async function cloneWorkspace(
     throw new HttpError('already_exists', 'workspace id already exists')
   }
   const wid = id ?? newWorkspaceId()
-  const installed = source.runner.ws.registry.tools.registrations()
-  await admit(deps, req.account, override, installed.values())
+  const { tools } = source.runner.ws.registry
+  const installs = [...tools.registrations().values()]
+  const judgedTools = new Map(installs.map((tool) => [toolName(tool), tool]))
+  await admit(deps, req.account, override, judgedTools)
+  const named = isPlainObject(override?.tools) ? Object.keys(override.tools) : []
   const mounts = new Map(source.mountConnections)
   const reserved = new Set([...mounts.values(), ...source.toolConnections.values()])
   const captured = new Map<string, string>()
   const captureTools = (names: readonly string[]): void => {
+    if (named.some((name) => tools.bySource(name) !== judgedTools.get(name)))
+      throw new HttpError('conflict', 'tools changed during clone')
     for (const name of names) {
       const ref = source.toolConnections.get(name)
       if (ref === undefined) continue
