@@ -94,11 +94,7 @@ fn main() {
             "rg",
             json!({"patterns":["[0-9]+,theta,.* in row"]}),
         ),
-        (
-            "uniq",
-            "uniq",
-            json!({"count":false,"repeated":false,"unique":false,"typed":[],"ignore_case":false,"all_repeated":null,"group":null,"zero_terminated":false}),
-        ),
+        ("uniq", "uniq", json!({})),
         (
             "seq",
             "seq",

@@ -1,7 +1,7 @@
 use bzip2::{Action, Compress, Compression, Status};
 
 use super::crc::{Randomiser, update_crc};
-use super::{Decoder, ENDS, Encoder, INTEGRITY, Notes, Pack, RawStream, TRAILING, Unpack};
+use super::{Codec, Decoder, ENDS, Encoder, INTEGRITY, Notes, RawStream, TRAILING};
 
 #[derive(Default)]
 struct Account {
@@ -44,7 +44,7 @@ fn encode_noted(data: &[u8], level: i32, verbosity: i32, width: usize) -> (Vec<u
     for chunk in data.chunks(5000) {
         let mut at = 0;
         loop {
-            let step = encoder.pack(&chunk[at..], &mut window, false).unwrap();
+            let step = encoder.step(&chunk[at..], &mut window, false).unwrap();
             account.take(encoder.take_notes());
             out.extend_from_slice(&window[..step.produced]);
             at += step.consumed;
@@ -54,7 +54,7 @@ fn encode_noted(data: &[u8], level: i32, verbosity: i32, width: usize) -> (Vec<u
         }
     }
     loop {
-        let step = encoder.pack(&[], &mut window, true).unwrap();
+        let step = encoder.step(&[], &mut window, true).unwrap();
         account.take(encoder.take_notes());
         out.extend_from_slice(&window[..step.produced]);
         if step.ended {
@@ -105,7 +105,7 @@ fn decode(data: &[u8], verbosity: i32, chunk: usize, width: usize) -> Decoded {
         let eof = index > last;
         let mut piece = piece;
         loop {
-            let step = decoder.unpack(piece, &mut window, eof);
+            let step = decoder.step(piece, &mut window, eof).unwrap();
             account.take(decoder.take_notes());
             out.extend_from_slice(&window[..step.produced]);
             piece = &piece[step.consumed..];

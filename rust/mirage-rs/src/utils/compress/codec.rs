@@ -12,11 +12,12 @@ pub(super) struct Step {
     pub(super) failure: Option<Failure>,
 }
 
-/// A decoder whose failures are its program's own lines. With `eof` no
-/// input follows `input`, and a call that can make no progress then ends
-/// or fails.
-pub(super) trait Unpack: Send + Sync {
-    fn unpack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Step;
+/// With `eof` no input follows `input`. The codec flushes until it ends or
+/// fails. A program's own refusal travels in the step alongside its output.
+pub(super) trait Codec: Send + Sync {
+    const ENCODING: bool;
+
+    fn step(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError>;
 
     /// The input the decoder has taken as its data's, which xz -v reports
     /// in place of what was read; None from a codec that does not count.
@@ -24,18 +25,7 @@ pub(super) trait Unpack: Send + Sync {
         None
     }
 
-    /// What the decoder's program has written since it was last asked;
-    /// nothing from a codec whose host needs no account.
-    fn take_notes(&mut self) -> Notes {
-        Notes::default()
-    }
-}
-
-/// An encoder; with `eof` it flushes and ends its data.
-pub(super) trait Pack: Send + Sync {
-    fn pack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError>;
-
-    /// What the encoder's program has written since it was last asked;
+    /// What the codec's program has written since it was last asked;
     /// nothing from a codec whose host needs no account.
     fn take_notes(&mut self) -> Notes {
         Notes::default()

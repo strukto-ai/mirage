@@ -4,16 +4,13 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.builtin.generic.uniq import (
-    UniqFlags,
-    parse_flags,
     uniq_flags,
     uniq_generic,
 )
-from mirage.commands.errors import UsageError
 from mirage.commands.spec.types import FlagValue
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.fault_ram import FaultRAM
 
@@ -22,10 +19,19 @@ def _unused_read_stream(_client, _path):
     raise AssertionError("read_stream should not be called for stdin input")
 
 
-def _flags(flags: dict[str, FlagValue]) -> UniqFlags:
+def _flags(flags: dict[str, FlagValue]) -> dict[str, JsonValue]:
     parsed = uniq_flags(flags)
-    assert isinstance(parsed, UniqFlags)
+    assert isinstance(parsed, dict)
     return parsed
+
+
+def _refusal(flags: dict[str, FlagValue]) -> str:
+    result = uniq_flags(flags)
+    assert isinstance(result, IOResult)
+    assert result.exit_code == 1
+    assert isinstance(result.stderr, bytes)
+    assert result.stderr.endswith(b"\n")
+    return result.stderr[:-1].decode()
 
 
 async def _collect(
@@ -78,9 +84,8 @@ ARGUMENT_OPTIONS = [
 )
 @pytest.mark.parametrize("dest,option", ARGUMENT_OPTIONS)
 def test_an_argument_refusal_quotes_the_word(dest, option, value, escaped):
-    with pytest.raises(UsageError) as exc:
-        parse_flags({dest: value})
-    assert str(exc.value).startswith(
+    message = _refusal({dest: value})
+    assert message.startswith(
         f"uniq: invalid argument '{escaped}' for '{option}'\n"
     )
 
@@ -99,25 +104,19 @@ def test_an_argument_refusal_quotes_the_word(dest, option, value, escaped):
 def test_an_argument_refusal_carries_gnus_candidate_block(
     dest, option, candidates
 ):
-    with pytest.raises(UsageError) as exc:
-        parse_flags({dest: "x"})
+    message = _refusal({dest: "x"})
     listed = "".join(f"  - '{word}'\n" for word in candidates)
-    assert str(exc.value) == (
+    assert message == (
         f"uniq: invalid argument 'x' for '{option}'\n"
         f"Valid arguments are:\n{listed}"
         "Try 'uniq --help' for more information."
     )
-    assert exc.value.exit_code == 1
 
 
 def test_an_empty_argument_is_ambiguous():
     """`uniq --group=` is `ambiguous argument ''`."""
-    with pytest.raises(UsageError) as exc:
-        parse_flags({"group": ""})
-    assert str(exc.value).startswith(
-        "uniq: ambiguous argument '' for '--group'\n"
-    )
-    assert exc.value.exit_code == 1
+    message = _refusal({"group": ""})
+    assert message.startswith("uniq: ambiguous argument '' for '--group'\n")
 
 
 @pytest.mark.parametrize("value", ["-1", "1é"])
@@ -138,16 +137,13 @@ def test_a_count_refusal_names_the_value_raw(value):
 # `uniq --group=p` and `--all-repeated=n` both exit 0 (measured,
 # coreutils 9.4).
 def test_group_and_all_repeated_accept_an_unambiguous_prefix():
-    assert parse_flags({"group": "p"}).group == "prepend"
-    assert parse_flags({"all_repeated": "n"}).all_repeated == "none"
+    assert _flags({"group": "p"})["group"] == "prepend"
+    assert _flags({"all_repeated": "n"})["all_repeated"] == "none"
 
 
 def test_group_still_refuses_an_unmatched_word():
-    with pytest.raises(UsageError) as exc:
-        parse_flags({"group": "pp"})
-    assert str(exc.value).startswith(
-        "uniq: invalid argument 'pp' for '--group'\n"
-    )
+    message = _refusal({"group": "pp"})
+    assert message.startswith("uniq: invalid argument 'pp' for '--group'\n")
 
 
 @pytest.mark.asyncio
@@ -197,6 +193,10 @@ async def _one_byte_chunks(data: bytes) -> AsyncIterator[bytes]:
     "flags,expected",
     [
         ({"ignore_case": True}, b"A\nb\nC\n"),
+        (
+            {"ignore_case": True, "group": True, "count": 0},
+            b"A\na\nA\n\nb\n\nC\nc\n",
+        ),
         (
             {"ignore_case": True, "count": True},
             b"      3 A\n      1 b\n      2 C\n",
@@ -522,5 +522,5 @@ async def test_an_integer_count_reaches_the_engine_as_its_digits():
     """A caller's flags may hold a count as an integer, which uniq's
     engine reads as the digits a line would have typed: one field skipped
     leaves `a k` and `b k` the same line."""
-    assert _flags({"skip_fields": 1}).typed == (("skip_fields", "1"),)
+    assert _flags({"skip_fields": 1})["skip_fields"] == 1
     assert await _collect(b"a k\nb k\n", {"skip_fields": 1}) == b"a k\n"

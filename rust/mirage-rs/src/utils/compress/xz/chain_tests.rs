@@ -105,25 +105,9 @@ fn chain(options: &str) -> (Container, Settled) {
 /// refuses the file with.
 fn coded(options: &str, input: &[u8], width: usize) -> (Vec<u8>, Option<String>) {
     let (container, settled) = chain(options);
-    let mut encoder = Encoder::new(&settled, container).unwrap();
-    let mut out = Vec::new();
-    let mut window = [0; 4096];
-    let refusal = |step: Step| step.failure.map(|failure| failure.reasons.join("\n"));
-    for chunk in input.chunks(width) {
-        let step = encoder.pack(chunk, &mut window, false).unwrap();
-        assert_eq!(step.consumed, chunk.len());
-        out.extend_from_slice(&window[..step.produced]);
-        if step.ended {
-            return (out, refusal(step));
-        }
-    }
-    loop {
-        let step = encoder.pack(&[], &mut window, true).unwrap();
-        out.extend_from_slice(&window[..step.produced]);
-        if step.ended {
-            return (out, refusal(step));
-        }
-    }
+    let encoder = Encoder::new(&settled, container).unwrap();
+    let (out, failure) = tests::encode(encoder, input, width);
+    (out, failure.map(|failure| failure.reasons.join("\n")))
 }
 
 /// What xz -d makes of `packed` under the same options.
@@ -134,23 +118,9 @@ fn decoded(options: &str, packed: &[u8]) -> (Vec<u8>, Option<String>) {
         Container::Lzma => Accept::Lzma,
         Container::Xz { .. } => Accept::Xz,
     };
-    let flags = Flags {
-        concatenated: true,
-        ignore_check: false,
-    };
-    let mut decoder = Decoder::new(accept, false, flags);
-    let mut out = Vec::new();
-    let mut window = vec![0; 1 << 16];
-    let mut at = 0;
-    loop {
-        let end = (at + (1 << 16)).min(packed.len());
-        let step = decoder.unpack(&packed[at..end], &mut window, end == packed.len());
-        at += step.consumed;
-        out.extend_from_slice(&window[..step.produced]);
-        if step.failure.is_some() || step.ended {
-            return (out, step.failure.map(|failure| failure.reasons.join("\n")));
-        }
-    }
+    let mut decoder = Decoder::new(accept, false, tests::CONCATENATED);
+    let (out, failure, _) = tests::run(&mut decoder, packed, 1 << 16);
+    (out, failure.map(|failure| failure.reasons.join("\n")))
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -864,21 +834,10 @@ fn a_stored_block_holds_what_its_filters_were_fed() {
 /// the line it says, and whether the run ends there.
 fn stopped(options: &str, input: &[u8]) -> (usize, String, bool) {
     let (container, settled) = chain(options);
-    let mut encoder = Encoder::new(&settled, container).unwrap();
-    let mut window = [0; 4096];
-    let mut written = 0;
-    let mut chunks = input.chunks(16384);
-    loop {
-        let chunk = chunks.next();
-        let step = encoder
-            .pack(chunk.unwrap_or(&[]), &mut window, chunk.is_none())
-            .unwrap();
-        written += step.produced;
-        if let Some(failure) = step.failure {
-            return (written, failure.reasons.join("\n"), failure.fatal);
-        }
-        assert!(!step.ended, "{options} ended with no failure");
-    }
+    let encoder = Encoder::new(&settled, container).unwrap();
+    let (out, failure) = tests::encode(encoder, input, 16384);
+    let failure = failure.unwrap_or_else(|| panic!("{options} ended with no failure"));
+    (out.len(), failure.reasons.join("\n"), failure.fatal)
 }
 
 #[test]
@@ -932,7 +891,7 @@ fn a_chain_a_later_block_cannot_start_ends_the_file_or_the_run() {
         let mut written = 0;
         let mut said = None;
         for chunk in long.chunks(width) {
-            let step = encoder.pack(chunk, &mut window, false).unwrap();
+            let step = encoder.step(chunk, &mut window, false).unwrap();
             written += step.produced;
             if let Some(failure) = step.failure {
                 said = Some(failure.reasons.join("\n"));
@@ -955,14 +914,14 @@ fn output_goes_out_eight_kibibytes_at_a_time_until_the_file_ends() {
     let mut window = [0; 16384];
     let mut written = 0;
     for chunk in input.chunks(5000) {
-        let step = encoder.pack(chunk, &mut window, false).unwrap();
+        let step = encoder.step(chunk, &mut window, false).unwrap();
         written += step.produced;
         assert_eq!(written % 8192, 0);
         assert!(!step.ended);
     }
     assert!(written > 0);
     loop {
-        let step = encoder.pack(&[], &mut window, true).unwrap();
+        let step = encoder.step(&[], &mut window, true).unwrap();
         written += step.produced;
         if step.ended {
             break;

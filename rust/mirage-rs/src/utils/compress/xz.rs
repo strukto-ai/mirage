@@ -23,7 +23,7 @@ pub(super) use self::stream::Flags;
 use self::stream::{AloneDecoder, Coder, LzipDecoder, StreamDecoder, Strm};
 use self::vli::{vli, vli_size};
 use super::lzma::{self, AloneEncoder, CHUNK_MAX, Lzma2Encoder, MEMUSAGE_BASE, Ret};
-use super::{Failure, Pack, Step, Unpack};
+use super::{Codec, Failure, Step};
 use crate::StreamError;
 
 const LZMA_HEADER: usize = 13;
@@ -532,8 +532,10 @@ impl Encoder {
     }
 }
 
-impl Pack for Encoder {
-    fn pack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
+impl Codec for Encoder {
+    const ENCODING: bool = true;
+
+    fn step(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
         let mut step = Step::default();
         if let (false, Some(writer)) = (self.ended, self.writer.as_mut()) {
             let coded = match writer {
@@ -959,8 +961,10 @@ impl Decoder {
     }
 }
 
-impl Unpack for Decoder {
-    fn unpack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Step {
+impl Codec for Decoder {
+    const ENCODING: bool = false;
+
+    fn step(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
         let mut step = Step::default();
         loop {
             let count = (self.pending.len() - self.pending_at).min(output.len() - step.produced);
@@ -969,7 +973,7 @@ impl Unpack for Decoder {
             step.produced += count;
             self.pending_at += count;
             if self.pending_at < self.pending.len() {
-                return step;
+                return Ok(step);
             }
             self.pending.clear();
             self.pending_at = 0;
@@ -977,10 +981,10 @@ impl Unpack for Decoder {
                 step.consumed = input.len();
                 step.ended = true;
                 step.failure = self.failure.take();
-                return step;
+                return Ok(step);
             }
             if !self.advance(input, &mut step.consumed, eof) {
-                return step;
+                return Ok(step);
             }
         }
     }

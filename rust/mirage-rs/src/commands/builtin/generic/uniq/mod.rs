@@ -1,4 +1,4 @@
-mod options;
+pub(crate) mod options;
 
 use std::collections::VecDeque;
 
@@ -7,7 +7,6 @@ use serde::Deserialize;
 use crate::commands::builtin::utils::integer::decimal_bytes;
 use crate::commands::builtin::utils::records::{Records, Take};
 use crate::{Stream, StreamError, constants::WORK, parse_config};
-use options::Keys;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -19,17 +18,15 @@ enum Method {
     Both,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct Config {
     count: bool,
     repeated: bool,
     unique: bool,
-    /// `-f`, `-s` and `-w` and the operands as typed, `[name, value]` in
-    /// the order typed, an operand named `""`, each value one character
-    /// per byte.
-    #[serde(default)]
-    typed: Vec<(String, String)>,
+    skip_fields: usize,
+    skip_chars: usize,
+    check_chars: Option<usize>,
     ignore_case: bool,
     all_repeated: Option<Method>,
     group: Option<Method>,
@@ -40,7 +37,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let config: Config = parse_config(config)?;
     Ok(Box::new(Uniq {
         terminator: if config.zero_terminated { 0 } else { b'\n' },
-        keys: options::keys(&config.typed)?,
         config,
         records: Records::default(),
         first: None,
@@ -59,7 +55,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
 /// non-blanks after each, -s and -w count bytes, and -i folds ASCII only.
 struct Uniq {
     config: Config,
-    keys: Keys,
     terminator: u8,
     records: Records,
     first: Option<Vec<u8>>,
@@ -212,10 +207,10 @@ impl Uniq {
                         }
                         self.phase = Phase::Done;
                     }
-                    Take::Record((line, _)) if self.keys.skip_fields == 0 => {
-                        let start = self.keys.skip_chars.min(line.len());
+                    Take::Record((line, _)) if self.config.skip_fields == 0 => {
+                        let start = self.config.skip_chars.min(line.len());
                         let end = start
-                            .saturating_add(self.keys.check_chars.unwrap_or(usize::MAX))
+                            .saturating_add(self.config.check_chars.unwrap_or(usize::MAX))
                             .min(line.len());
                         self.current_key = (start, end);
                         let key = &line[start..end];
@@ -258,7 +253,7 @@ impl Uniq {
                     let Take::Record((line, _)) = self.records.peek_span(self.terminator) else {
                         unreachable!()
                     };
-                    while at < line.len() && field < self.keys.skip_fields && work > 0 {
+                    while at < line.len() && field < self.config.skip_fields && work > 0 {
                         let blank = matches!(line[at], b' ' | b'\t');
                         if !blanks && blank {
                             field += 1;
@@ -271,10 +266,10 @@ impl Uniq {
                         at += 1;
                         work -= 1;
                     }
-                    if at == line.len() || field == self.keys.skip_fields {
-                        let start = at.saturating_add(self.keys.skip_chars).min(line.len());
+                    if at == line.len() || field == self.config.skip_fields {
+                        let start = at.saturating_add(self.config.skip_chars).min(line.len());
                         let end = start
-                            .saturating_add(self.keys.check_chars.unwrap_or(usize::MAX))
+                            .saturating_add(self.config.check_chars.unwrap_or(usize::MAX))
                             .min(line.len());
                         self.current_key = (start, end);
                         self.phase = if self.first.is_some()
@@ -384,13 +379,13 @@ impl Stream for Uniq {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config, run};
+    use crate::run;
 
     #[test]
     fn giant_keys_copies_and_group_output_resume_in_bounded_steps() {
         let cases = [
             (
-                r#"{"count":true,"typed":[["skip_fields","1"]]}"#,
+                r#"{"count":true,"skip_fields":1}"#,
                 [
                     vec![b' '; WORK * 4],
                     b"x KEY\n".to_vec(),
@@ -423,11 +418,7 @@ mod tests {
             ),
         ];
         for (options, input, expected) in cases {
-            let config = config(
-                r#"{"count":false,"repeated":false,"unique":false,"typed":[],"ignore_case":false,"all_repeated":null,"group":null,"zero_terminated":false}"#,
-                options,
-            );
-            let mut stream = open(config.as_bytes()).unwrap();
+            let mut stream = open(options.as_bytes()).unwrap();
             let mut piece = Vec::new();
             stream.feed(&input, &mut piece).unwrap();
             assert!(piece.len() <= WORK);
@@ -451,14 +442,10 @@ mod tests {
     }
 
     fn uniq(options: &str, input: &[u8]) -> Vec<u8> {
-        let config = config(
-            r#"{"count":false,"repeated":false,"unique":false,"typed":[],"ignore_case":false,"all_repeated":null,"group":null,"zero_terminated":false}"#,
-            options,
-        );
-        let whole = run("uniq", &config, &[input]);
+        let whole = run("uniq", options, &[input]);
         for width in [1, 3] {
             let chunks: Vec<&[u8]> = input.chunks(width).collect();
-            assert_eq!(run("uniq", &config, &chunks), whole, "width {width}");
+            assert_eq!(run("uniq", options, &chunks), whole, "width {width}");
         }
         assert!(whole.1.is_none());
         whole.0
@@ -468,17 +455,14 @@ mod tests {
     fn keys_count_bytes_and_fold_ascii_only() {
         let folded = uniq(r#"{"ignore_case":true}"#, "é\nÉ\nA\na".as_bytes());
         assert_eq!(folded, "é\nÉ\nA\n".as_bytes());
-        let skipped = uniq(r#"{"typed":[["skip_chars","1"]]}"#, "éa\nèa\n".as_bytes());
+        let skipped = uniq(r#"{"skip_chars":1}"#, "éa\nèa\n".as_bytes());
         assert_eq!(skipped, "éa\nèa\n".as_bytes());
         let fields = uniq(
-            r#"{"typed":[["skip_fields","1"],["skip_chars","2"],["check_chars","2"]]}"#,
+            r#"{"skip_fields":1,"skip_chars":2,"check_chars":2}"#,
             b"x  abc\ny  abd\n",
         );
         assert_eq!(fields, b"x  abc\n");
-        let blanks = uniq(
-            r#"{"typed":[["skip_fields","1"],["check_chars"," +2"]]}"#,
-            b"x  abc\ny\tabd\n",
-        );
+        let blanks = uniq(r#"{"skip_fields":1,"check_chars":2}"#, b"x  abc\ny\tabd\n");
         assert_eq!(blanks, b"x  abc\ny\tabd\n");
     }
 
