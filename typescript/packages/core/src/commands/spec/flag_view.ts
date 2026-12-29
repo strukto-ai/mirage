@@ -160,12 +160,11 @@ export class FlagView {
    *
    * The parser fills the bag in scan order and every hop between
    * (object spreads, copies) preserves string-key insertion order, so
-   * a key's position is its last occurrence for scalars, first for accumulating options; a flag
-   * supplied by a default or the environment lands after every typed
-   * one. Names the line never carried are dropped. This is what an
-   * order-sensitive option family (grep's --include/--exclude, where
-   * the later kind overrides the earlier) reads, since the bag has no
-   * per-occurrence positions.
+   * a key's position is its last occurrence for scalars, first for
+   * accumulating options. A flag supplied by a default or the environment
+   * lands after every typed one. Names the line never carried are dropped.
+   * Use `occurrences` when repeated options can interleave, as with grep's
+   * --include and --exclude.
    */
   typedOrder(...names: string[]): string[] {
     const wanted = new Set(names.map((n) => this.key(n)))

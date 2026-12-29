@@ -144,13 +144,43 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     BYHOUR, BYMINUTE and BYSECOND change nothing
 //   - an instance its series no longer has is there again, as the series has it,
 //     once the series' rule reaches it again
-//   - Calendar sends no mail, puts no copy of an event on a guest's calendar and
-//     makes a Meet conference at once; a calendar list or settings sync token is
-//     dead once anything in the list changed
-//   - a rule sent to one instance of a series is left out, a calendar keeps no
-//     description, location, color or label, and an event's reminders stay in
-//     the order they were sent, where Calendar has an order of its own
-//   - Calendar does not read If-Match, If-None-Match, an event's label or
+//   - Calendar makes a Meet conference at once; a calendar list or settings sync
+//     token is dead once anything in the list changed
+//   - an event reaches the calendar and mailbox of a guest the world holds, and
+//     nobody else's. A world may seed an organizer's event without its guests'
+//     copies, and a write to it then makes one only for a guest it adds. An
+//     import reaches nobody, and a move mails nobody
+//   - Calendar's mail has no HTML and no text/calendar part: the invitation is
+//     the attached `invite.ics`, which names a zone and does not define it. A
+//     guest of one instance alone is not mailed about a write to its series, and
+//     nobody is reminded of anything
+//   - guesses about calendars, not tried on live Calendar: what a sharing rule
+//     for a domain or for everybody gives (here access, and no entry in a list),
+//     and the refusal to delete a person's own calendar
+//   - guesses about events, not tried either: guests' copies of an event on a
+//     calendar that is cleared (here cancelled, as when it is deleted), an answer
+//     to a series where another guest answered one instance, and one who declined
+//     named again without an answer (here asked again)
+//   - guesses about Calendar's mail: whose name an answer has that somebody else
+//     gave for the guest, "Tentatively Accepted" and its text, and the zone where
+//     neither the reader's calendar nor the writer's is in UTC (the reader's)
+//   - the mail about a series names its first day, where Calendar's names the rule
+//     ("Weekly from 11pm to 12am on Tuesday, Thursday 4 times")
+//   - live, a guest gets their copy some seconds after the invitation, here at once
+//   - of one person's two events of one id, on two of their calendars, a guest has
+//     the first, where live Calendar gives them the last
+//   - a guest who adds others to their copy adds nobody, whatever
+//     `guestsCanInviteOthers` says, and an event's `source` is on no guest's copy
+//     but on every other reading of it
+//   - a sync does not say that a day a guest had changed is gone, where its
+//     series moved onto their calendar
+//   - a deleted calendar is gone at once, where live Calendar could still read
+//     one just deleted and refused a second deletion as a 400
+//   - a rule sent to one instance of a series is left out, a calendar has no
+//     event labels, and an event's reminders stay in the order they were sent,
+//     where Calendar has an order of its own
+//   - Calendar does not read `originalStart` of instances, the colors of
+//     `colorRgbFormat`, If-Match, If-None-Match, an event's label or
 //     `privateCopy`, `showOwnOrganizationOnly`, or free/busy's
 //     `groupExpansionMax` and `calendarExpansionMax`
 //
@@ -174,7 +204,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType
-//   - Calendar events.instances; events.list with singleEvents names the same
+//   - Calendar events.quickAdd, the watch calls, and sharing with a group's members
 //   - People sync tokens, photos, batch writes and domain contacts; a search
 //     needs no warmup request
 //

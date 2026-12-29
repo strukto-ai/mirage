@@ -15,13 +15,16 @@
 import { currentCaller } from '../../context/session_context.ts'
 import { excludeBound, walkBound } from '../../policy/builtin/output_cap.ts'
 import { type FileStat, Limit, PathSpec, type Visibility } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
 import { hiddenUnder, leadsHidden, pathVisible } from '../../utils/hidden.ts'
-import { norm, normDir, ownerPrefix } from '../../utils/path.ts'
+import { CycleError, norm, normDir, ownerPrefix, posixNormpath } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { namespaceNames } from '../../view/namespace_view.ts'
 import type { MountView, NamespaceLinks } from '../../view/types.ts'
 import type { MountRow } from '../types.ts'
+
+const logger = getLogger('mirage.workspace.dispatcher.reader')
 
 /**
  * Whether a session sees a path: it is not hidden, and no link on it leads
@@ -185,12 +188,19 @@ export class NamespaceReader implements NamespaceLinks {
   }
 
   /**
-   * The link standing at a path, its own row; null where none stands or the
-   * session cannot see it.
+   * The link standing at a path, its own row, the links above its name
+   * followed as lstat follows them; null where none stands or the session
+   * cannot see it.
    */
   linkStatAt(path: string): FileStat | null {
     if (this.links === null || !this.visible(path)) return null
-    return this.links.linkStatAt(path)
+    try {
+      return this.links.linkStatAt(this.links.followParent(path))
+    } catch (err) {
+      if (!(err instanceof CycleError)) throw err
+      logger.debug?.(`no link stands at ${path}: ${err.message}`)
+      return null
+    }
   }
 
   /**
@@ -327,6 +337,15 @@ export class NamespaceReader implements NamespaceLinks {
       },
       isRoot: (path: string) => !crossing && this.served().some((m) => m.prefix === normDir(path)),
       rootOf: (path: string) => owner(path)?.prefix ?? '/',
+      landing: (path: string) => {
+        try {
+          return posixNormpath(this.follow(path))
+        } catch (err) {
+          if (!(err instanceof CycleError)) throw err
+          logger.debug?.(`${path} lands nowhere: ${err.message}`)
+          return path
+        }
+      },
       answers: (path: string, name: string) =>
         !crossing && (owner(path)?.calls?.has(name) ?? false),
       searchable: (path: string) => (crossing ? null : (owner(path)?.searchable ?? null)),

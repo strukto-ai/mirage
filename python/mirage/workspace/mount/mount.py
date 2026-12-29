@@ -65,6 +65,7 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.grep_select import file_admitted
+from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -173,7 +174,7 @@ from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import norm
+from mirage.utils.path import norm, owner_prefix
 from mirage.utils.path import parent as folder_of
 from mirage.utils.ranges import (
     ByteWindow,
@@ -199,6 +200,7 @@ from mirage.workspace.dispatcher.search_batch import (
     index_failure,
 )
 from mirage.workspace.executor.command.handler import (
+    HandlerVoice,
     answered,
     call_leaf,
     cli_voice,
@@ -206,6 +208,7 @@ from mirage.workspace.executor.command.handler import (
     mount_voice,
     run_handler,
 )
+from mirage.workspace.files import reader_of
 from mirage.workspace.lookup.constants import INTERPRETER_NAMES
 from mirage.workspace.mount.constants import (
     HANDED,
@@ -498,6 +501,59 @@ def _tree_command(cli: CLI) -> Command:
             for handler in cli.handlers.values()
         ),
     )
+
+
+def _answers_itself(cmd: Command, flags: Mapping[str, FlagValue]) -> bool:
+    """Whether a line asks for the help or version mirage gives a command
+    that declares none, so its handler never runs.
+
+    Args:
+        cmd (Command): the command.
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return (flags.get("help") is True and has_injected_help(cmd.spec)) or (
+        flags.get("version") is True and has_injected_version(cmd.spec)
+    )
+
+
+def _stdin_slots(cmd_name: str, count: int) -> int:
+    """How many leading operands of a line name standard input by ``-``.
+
+    Args:
+        cmd_name (str): the command.
+        count (int): how many operands the line has.
+    """
+    if cmd_name not in STDIN_DASH_COMMANDS:
+        return 0
+    return STDIN_DASH_LEADING.get(cmd_name, count)
+
+
+def _named_by(flags: Mapping[str, FlagValue]) -> list[PathSpec]:
+    """The files a line's options name, without one the parser read as
+    standard input.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the line's options.
+    """
+    return [
+        item
+        for value in flags.values()
+        for item in (value if isinstance(value, list) else [value])
+        if isinstance(item, PathSpec) and item.virtual != STDIN_OPERAND.virtual
+    ]
+
+
+def _missing(
+    voice: HandlerVoice, path: PathSpec
+) -> tuple[ByteSource | None, IOResult]:
+    """What a command says that met a file that is not there.
+
+    Args:
+        voice (HandlerVoice): how the command words a failure.
+        path (PathSpec): the file, as the line named it.
+    """
+    printed, stderr, code = voice.fail(enoent(path))
+    return printed, IOResult(exit_code=code, stderr=stderr)
 
 
 def _named_spec(cmd: Command, cmd_name: str) -> CommandSpec:
@@ -973,6 +1029,15 @@ class MountEntry:
         for rc in commands:
             self._user_keys.discard(self._put(rc))
 
+    def overrides(self, cmd_name: str) -> bool:
+        """Whether a user command (``_is_user_command``) answers to this name
+        here, for one file type alone or for every file.
+
+        Args:
+            cmd_name (str): the command's name.
+        """
+        return any(name == cmd_name for name, _ in self._user_keys)
+
     def _is_user_command(self, cmd: Command) -> bool:
         """Whether ``cmd`` is a user command: one a VFS was handed
         (``vfs.commands()``) or one registered later
@@ -1118,6 +1183,32 @@ class MountEntry:
     ) -> CommandSpec | None:
         """Get the spec for a command name."""
         return self._cmd_specs.get(cmd_name)
+
+    def own_grammar(self, cmd_name: str) -> CommandSpec | None:
+        """The grammar this mount reads a builtin's name by in place of the
+        builtin's, None where it has none and for a name no builtin has.
+
+        None as well where its commands by that name differ, as one it
+        registers for a file type alone can: no one of them then reads a line
+        for the others.
+
+        Args:
+            cmd_name (str): the builtin's name.
+        """
+        spec = self.spec_for(cmd_name)
+        if (
+            spec is None
+            or cmd_name not in SPECS
+            or is_builtin_grammar(cmd_name, spec)
+        ):
+            return None
+        commands = [
+            cmd for (name, _), cmd in self._cmds.items() if name == cmd_name
+        ]
+        plain = self.resolve_command(cmd_name)
+        if plain is not None:
+            commands.append(plain)
+        return spec if all(cmd.spec == spec for cmd in commands) else None
 
     def all_commands(self) -> list[Command]:
         """All registered commands (per-mount + general), deduped by name."""
@@ -1479,6 +1570,30 @@ class MountEntry:
             with self._command_scope(ctx):
                 for cmd in handlers:
                     user = self._is_user_command(cmd)
+                    refusal = self._command_refusal(cmd_name, cmd, flag_kwargs)
+                    if refusal is not None:
+                        return None, refusal
+                    if user and not _answers_itself(cmd, flag_kwargs):
+                        slots = _stdin_slots(cmd_name, len(paths))
+                        named = [
+                            path
+                            for index, path in enumerate(paths)
+                            if path.raw_path != "-" or index >= slots
+                        ] + _named_by(flag_kwargs)
+                        unseen = self._unseen(named, ctx)
+                        general = self.general_command(cmd_name)
+                        if unseen and (
+                            len(unseen) < len(named)
+                            or general is None
+                            or not is_builtin_grammar(cmd_name, cmd.spec)
+                        ):
+                            return _missing(
+                                mount_voice(cmd_name, paths), unseen[0]
+                            )
+                        if unseen and general is not None:
+                            # Mirage's own reads the same options, and says
+                            # what each makes of a file that is not there.
+                            cmd, user = general, False
                     operands = (
                         self._keyed_paths(cmd_name, paths, resolve_hint)
                         if user
@@ -1489,9 +1604,6 @@ class MountEntry:
                         if user
                         else virtual_flags(flag_kwargs)
                     )
-                    refusal = self._command_refusal(cmd_name, cmd, flags)
-                    if refusal is not None:
-                        return None, refusal
                     if charge_walk_file is not None and not charge_walk_file(
                         cmd.limit
                     ):
@@ -1715,11 +1827,7 @@ class MountEntry:
                 first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
-        stdin_slots = (
-            STDIN_DASH_LEADING.get(cmd_name, len(paths))
-            if cmd_name in STDIN_DASH_COMMANDS
-            else 0
-        )
+        stdin_slots = _stdin_slots(cmd_name, len(paths))
         return [
             dataclasses.replace(p, virtual=f"{mount_prefix}/-", vfs_path="-")
             if isinstance(p, PathSpec)
@@ -1881,13 +1989,10 @@ class MountEntry:
                     f"{shell_voice()}{cmd_name}: command not found\n"
                 ),
             )
-        info_only = (
-            flags.get("help") is True and has_injected_help(cmd.spec)
-        ) or (flags.get("version") is True and has_injected_version(cmd.spec))
         if (
             cmd.write
             and user
-            and not info_only
+            and not _answers_itself(cmd, flags)
             and strongest_mode_under(self.prefix, self.mode) == MountMode.READ
         ):
             return IOResult(
@@ -1897,6 +2002,30 @@ class MountEntry:
                 ),
             )
         return None
+
+    def _unseen(self, paths: list[PathSpec], ctx: Context) -> list[PathSpec]:
+        """The paths of this mount among these that the session does not see.
+
+        A user command can reach this mount's backend through its own
+        handle, where no gate stands between it and the path, so it is never
+        handed one. The line answers as if the command had met a file that
+        is not there. A path of another mount is its files' to answer.
+
+        Args:
+            paths (list[PathSpec]): the files a line names.
+            ctx (Context): the command's context.
+        """
+        visibility = session_visibility()
+        return [
+            path
+            for path in paths
+            if owner_prefix((self.prefix,), path.virtual) is not None
+            and not (
+                reader_of(ctx.vfs).visible(path)
+                if ctx.vfs is not None
+                else path_visible(visibility, path.virtual)
+            )
+        ]
 
     async def _run_one(
         self,
@@ -2010,6 +2139,10 @@ class MountEntry:
                 refusal = self._command_refusal(prog, leaf, {}, root)
                 if refusal is not None:
                     return None, refusal
+                if self._is_user_command(root):
+                    unseen = self._unseen([*paths, *_named_by(flags)], ctx)
+                    if unseen:
+                        return _missing(cli_voice(prog), unseen[0])
                 token = bind_caller(
                     current_caller().changed({"declared": handler.limit})
                 )
@@ -3550,8 +3683,11 @@ class MountEntry:
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
         not sent when they answer every one. A whole read skips listed
-        folders and files sized past the remaining budget. The VFS gets
-        that budget as ``inline_bytes`` if its ``read_many`` accepts it.
+        folders and files sized past the remaining budget. Explicit reads
+        also skip names proved absent by a listing this command fetched.
+        An older listing cannot rule out a file another client created.
+        The VFS gets that budget as ``inline_bytes`` if its ``read_many``
+        accepts it.
         An explicit request for bytes names a command's own operands,
         which it opens one by one: each one the VFS was asked for and left
         out is stat'ed (``_with_misses``). A request for stats alone
@@ -3569,6 +3705,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
+        absent: dict[str, PathSpec] = {}
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
 
@@ -3580,22 +3717,32 @@ class MountEntry:
                 last_lines,
                 inline_bytes,
                 explicit=explicit and not rows_only,
+                absent=absent,
                 metadata_fields=metadata_fields,
             )
 
         async with self.use():
-            if rows_only:
-                for path, scope in list(scopes.items()):
-                    if await self._indexed(scope):
-                        del scopes[path]
-            elif whole:
+            if self._lists and (rows_only or whole):
                 left = inline_bytes
                 for path, scope in list(scopes.items()):
-                    row = await self._listed_entry(scope)
+                    try:
+                        row = await self._stored("stat", scope, self.index)
+                    except FileNotFoundError:
+                        if rows_only:
+                            del scopes[path]
+                        elif explicit and self.index.listed_this_command(
+                            folder_of(index_key(self.prefix, scope))
+                        ):
+                            absent[path] = scope
+                        continue
                     if row is None:
                         continue
                     size = row.size or 0
-                    if row.type == FileType.DIRECTORY or size > left:
+                    if (
+                        rows_only
+                        or row.type == FileType.DIRECTORY
+                        or size > left
+                    ):
                         del scopes[path]
                     else:
                         left -= size
@@ -3611,6 +3758,8 @@ class MountEntry:
         last_lines: int | None,
         inline_bytes: int,
         each: int | None = None,
+        *,
+        absent: Mapping[str, PathSpec],
         explicit: bool = False,
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
@@ -3629,11 +3778,16 @@ class MountEntry:
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
             metadata_fields (MetadataFields): fields for metadata-only reads.
+            absent (Mapping[str, PathSpec]): names proven absent by the index.
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
-        asked = [scope for path, scope in scopes.items() if self.spells(path)]
-        if not asked:
+        asked = [
+            scope
+            for path, scope in scopes.items()
+            if path not in absent and self.spells(path)
+        ]
+        if not asked and not absent:
             return None
         hook = self.vfs.read_many
         names, variadic = _parameters(getattr(hook, "__func__", hook))
@@ -3645,17 +3799,23 @@ class MountEntry:
             and "metadata_fields" in names
         ):
             hints["metadata_fields"] = metadata_fields
-        answer = hook(
-            asked,
-            first_lines=first_lines,
-            last_lines=last_lines,
-            **hints,
+        answer = (
+            hook(
+                asked,
+                first_lines=first_lines,
+                last_lines=last_lines,
+                **hints,
+            )
+            if asked
+            else None
         )
         stream = await answer if inspect.isawaitable(answer) else answer
+        if explicit and (stream is not None or absent):
+            stream = self._with_misses(stream, scopes, absent)
         if stream is None:
             return None
         return await BatchCollector().reads(
-            self._with_misses(stream, scopes) if explicit else stream,
+            stream,
             scopes,
             limit,
             first_lines is None and last_lines is None,
@@ -3666,8 +3826,9 @@ class MountEntry:
 
     async def _with_misses(
         self,
-        stream: AsyncIterator[FileRead | MissingPathError],
+        stream: AsyncIterator[FileRead | MissingPathError] | None,
         scopes: Mapping[str, PathSpec],
+        absent: Mapping[str, PathSpec],
     ) -> AsyncIterator[FileRead | MissingPathError]:
         """``stream``'s rows, then a miss for each of ``scopes`` they left
         out that a stat finds nothing at. The stats are asked as many at
@@ -3679,18 +3840,24 @@ class MountEntry:
         fails.
 
         Args:
-            stream (AsyncIterator[FileRead | MissingPathError]): the VFS's
-                rows.
+            stream (AsyncIterator[FileRead | MissingPathError] | None):
+                the VFS's rows, or None for only the index's misses.
+            absent (Mapping[str, PathSpec]): names proven absent by the index.
             scopes (Mapping[str, PathSpec]): the requested files by
                 virtual path, keyed below the mount.
         """
-        seen: set[str] = set()
-        try:
-            async for row in stream:
-                seen.add(row.path.virtual)
-                yield row
-        finally:
-            await close_quietly(stream)
+        seen = set(absent)
+        if stream is not None:
+            try:
+                async for row in stream:
+                    seen.add(row.path.virtual)
+                    yield row
+            finally:
+                await close_quietly(stream)
+        for scope in absent.values():
+            yield MissingPathError(scope)
+        if stream is None:
+            return
         left = [
             scope for virtual, scope in scopes.items() if virtual not in seen
         ]
@@ -3710,33 +3877,6 @@ class MountEntry:
         for scope, gone in zip(left, found, strict=True):
             if gone:
                 yield MissingPathError(scope)
-
-    async def _listed_entry(self, scope: PathSpec) -> FileStat | None:
-        """The entry from the stored listings, or None.
-
-        Args:
-            scope (PathSpec): the path, keyed below the mount.
-        """
-        if not self._lists:
-            return None
-        try:
-            return await self._stored("stat", scope, self.index)
-        except FileNotFoundError:
-            return None
-
-    async def _indexed(self, scope: PathSpec) -> bool:
-        """Whether the stored listings answer a stat of ``scope``: with a
-        row, or with a miss they prove.
-
-        Args:
-            scope (PathSpec): the path, keyed below the mount.
-        """
-        if not self._lists:
-            return False
-        try:
-            return await self._stored("stat", scope, self.index) is not None
-        except FileNotFoundError:
-            return True
 
     async def batch_read(
         self,
@@ -3925,7 +4065,13 @@ class MountEntry:
             return {}
         timer = start_op()
         rows = await self._read_many(
-            {s.virtual: s for s in scopes}, budget, None, None, budget, limit
+            {s.virtual: s for s in scopes},
+            budget,
+            None,
+            None,
+            budget,
+            limit,
+            absent={},
         )
         if rows is None:
             return None

@@ -1,6 +1,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.archive.types import Walked
+from mirage.commands.builtin.generic.archive.walk import OperandWalk
 from mirage.commands.builtin.generic.tar import (
     excluded,
     member_name,
@@ -17,6 +18,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.key_prefix import mount_key
+from mirage.workspace.planner.walk import SiblingReads
 from tests.fixtures.vfs_io import link_view as _links
 from tests.fixtures.vfs_io import mount_view as _mounts
 
@@ -97,10 +99,10 @@ async def _plan(
     return await plan_create(
         paths,
         archive=_spec(archive),
-        exclude=None,
+        exclude=(),
         dereference=dereference,
         stat=tree.stat,
-        walk=tree.walk,
+        walk=OperandWalk(tree.walk, SiblingReads(None)),
         is_dir=tree.is_dir,
         **options,
     )
@@ -190,12 +192,16 @@ async def test_create_plans_a_symlink_as_a_symlink():
 
 
 @pytest.mark.asyncio
-async def test_dereference_reports_a_dangling_link_and_exits_two():
+async def test_dereference_passes_over_a_dangling_link_and_exits_one():
+    # GNU tar 1.35 fails the run only for an operand that leads nowhere.
     tree = _Tree({"/d/a.txt": b"alpha"}, dirs=("/d",))
     links = _links({"/d/bad": "/d/nope"})
     plan = await _plan(tree, [_raw("/d", "d")], dereference=True, links=links)
-    assert plan.exit_code == 2
-    assert any("tar: d/bad: Cannot stat" in n.line for n in plan.notices)
+    assert plan.exit_code == 1
+    assert plan.notices == (
+        Notice("tar: d/bad: File removed before we read it", 2),
+    )
+    assert _names(plan) == ["d/", "d/a.txt"]
 
 
 @pytest.mark.asyncio

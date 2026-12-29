@@ -15,8 +15,8 @@
 import { ResetBodyError } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { createDriveItem } from './drive/item.ts'
+import { ROLES, newCalendar } from './calendar/access.ts'
 import { eventIdTaken, eventsOf, isEventId, makeEvent, readEventTimes } from './calendar/event.ts'
-import { ROLES } from './calendar/resource.ts'
 import { DEFAULT_CALENDAR_TZ } from './store/state.ts'
 import { isIanaZone } from './calendar/zone.ts'
 import type { GwsState } from './store/state.ts'
@@ -54,13 +54,9 @@ function seedCalendars(st: GwsState, entries: JsonObj[]): void {
     if (!ROLES.includes(accessRole)) {
       throw new ResetBodyError(`seed calendar ${id} accessRole is no role: ${accessRole}`)
     }
-    st.calendars.set(id, {
-      id,
-      summary: asStr(entry.summary) ?? '',
-      timeZone,
-      accessRole,
-      ...(asBool(entry.hidden) === true ? { hidden: true } : {}),
-    })
+    const hidden = asBool(entry.hidden) === true ? { hidden: true } : {}
+    const summary = asStr(entry.summary) ?? ''
+    st.calendars.set(id, newCalendar({ id, summary, timeZone, accessRole, ...hidden }))
     const bucket = eventsOf(st, id)
     for (const raw of asObjArr(entry.events)) {
       // A seeded event may name its id, as a caller of events.insert may.

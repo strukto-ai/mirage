@@ -105,28 +105,36 @@ class Catalog extends VFS {
     paths: readonly PathSpec[],
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): AsyncIterable<FileRead | MissingPathError> {
-    // Leave line windows and large batches to the ordinary read path.
+    const sizes = options.firstLines === 0;
     if (
-      options.firstLines !== undefined ||
-      options.lastLines !== undefined ||
       !paths.length ||
-      paths.length > 100
+      (options.firstLines !== undefined && !sizes) ||
+      options.lastLines !== undefined
     )
       return;
-    const slots = paths.map(() => "?").join(",");
+    // Keep a row for each request, including misses. For wc -c return
+    // the UTF-8 byte length without copying file bodies into JavaScript.
     const rows = db
-      .prepare(`SELECT path, body FROM nodes WHERE path IN (${slots})`)
-      .all(...paths.map((p) => p.vfsPath)) as { path: string; body: string | null }[];
-    const byPath = new Map(rows.map((row) => [row.path, row]));
+      .prepare(`
+        SELECT wanted.key, nodes.path,
+               CASE WHEN ? THEN length(CAST(body AS BLOB))
+                    ELSE CAST(body AS BLOB) END AS value
+        FROM json_each(?) AS wanted
+        LEFT JOIN nodes ON nodes.path = wanted.value
+      `)
+      .iterate(Number(sizes), JSON.stringify(paths.map((p) => p.vfsPath)));
     let left = options.inlineBytes ?? Infinity;
-    for (const path of paths) {
-      const row = byPath.get(path.vfsPath);
-      if (!row) yield new MissingPathError(path);
-      else if (row.body !== null) {
-        const data = encode.encode(row.body);
-        if (data.length > left) continue;
-        left -= data.length;
-        yield { path, data };
+    for (const row of rows) {
+      const path = paths[Number(row.key)];
+      if (row.path === null) yield new MissingPathError(path);
+      else if (row.value === null) continue; // A directory, left to stat.
+      else if (typeof row.value === "number") {
+        const name = path.vfsPath.split("/").at(-1)!;
+        const stat = new FileStat({ name, type: FileType.FILE, size: row.value });
+        yield { path, data: new Uint8Array(), stat };
+      } else if (row.value instanceof Uint8Array && row.value.length <= left) {
+        left -= row.value.length;
+        yield { path, data: row.value };
       }
     }
   }

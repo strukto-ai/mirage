@@ -30,7 +30,7 @@ export const EVENT_TYPES = [
   'outOfOffice',
   'workingLocation',
 ]
-type Kind = 'flag' | 'list' | 'object' | 'text' | 'whole'
+export type Kind = 'flag' | 'list' | 'object' | 'text' | 'whole'
 // The fields kept in an event's details, by the kind of value each takes.
 const DETAILS: Record<string, Kind> = {
   anyoneCanAddSelf: 'flag',
@@ -129,15 +129,16 @@ function textOf(value: JsonValue): JsonValue | undefined {
   return one === undefined || isObj(one) || Array.isArray(one) ? undefined : String(one)
 }
 
+const EVENT_KINDS: Record<string, Kind> = {
+  ...DETAILS,
+  description: 'text',
+  id: 'text',
+  location: 'text',
+  summary: 'text',
+}
+
 /** A body as Calendar reads it: a value of the wrong kind is made to fit, or left out. */
-export function asSent(body: JsonObj): JsonObj {
-  const kinds: Record<string, Kind> = {
-    ...DETAILS,
-    description: 'text',
-    id: 'text',
-    location: 'text',
-    summary: 'text',
-  }
+export function asSent(body: JsonObj, kinds = EVENT_KINDS): JsonObj {
   const out: JsonObj = {}
   for (const [name, value] of Object.entries(body)) {
     const kind = Object.hasOwn(kinds, name) ? kinds[name] : undefined
@@ -180,11 +181,10 @@ function checkChoices(body: JsonObj, choices: Record<string, string[]>): void {
   }
 }
 
-/** Reminders as Calendar keeps them. An event that says nothing of the defaults uses them. */
-function readReminders({ useDefault, overrides }: JsonObj): JsonObj {
-  if ((overrides ?? null) !== null && !Array.isArray(overrides)) throw badRequest()
+/** Reminders one by one as Calendar keeps them, each once. */
+export function readBells(sent: JsonValue | undefined): JsonObj[] {
   const bells = new Map<string, JsonObj>()
-  for (const { method = null, minutes = null } of asObjArr(overrides)) {
+  for (const { method = null, minutes = null } of asObjArr(sent)) {
     if (method === null) throw required('Missing override reminder method.')
     if (minutes === null) throw required('Missing override reminder minutes.')
     const whole = wholeOf(minutes, 'reminders.overrides.minutes')
@@ -194,8 +194,15 @@ function readReminders({ useDefault, overrides }: JsonObj): JsonObj {
     const kept = Math.min(Math.max(whole, 0), MOST_MINUTES)
     bells.set(`${String(method)} ${String(kept)}`, { method, minutes: kept })
   }
+  return [...bells.values()]
+}
+
+/** Reminders of an event. One that says nothing of the defaults uses them. */
+function readReminders({ useDefault, overrides }: JsonObj): JsonObj {
+  if ((overrides ?? null) !== null && !Array.isArray(overrides)) throw badRequest()
+  const bells = readBells(overrides)
   const defaults = useDefault !== false
-  if (defaults && bells.size > 0) {
+  if (defaults && bells.length > 0) {
     throw new Refused(
       400,
       'cannotUseDefaultRemindersAndSpecifyOverride',
@@ -203,7 +210,7 @@ function readReminders({ useDefault, overrides }: JsonObj): JsonObj {
       { domain: 'calendar' },
     )
   }
-  if (bells.size > MOST_REMINDERS) {
+  if (bells.length > MOST_REMINDERS) {
     throw new Refused(
       400,
       'eventRemindersCountExceedsLimit',
@@ -211,7 +218,7 @@ function readReminders({ useDefault, overrides }: JsonObj): JsonObj {
       { domain: 'calendar' },
     )
   }
-  return { useDefault: defaults, ...(bells.size > 0 ? { overrides: [...bells.values()] } : {}) }
+  return { useDefault: defaults, ...(bells.length > 0 ? { overrides: bells } : {}) }
 }
 
 function checkGuests(attendees: JsonValue): void {
@@ -302,7 +309,7 @@ export function writtenDetails(
   const fixed =
     held === undefined
       ? []
-      : ['creator', 'eventType', 'iCalUID', 'originalStartTime', 'recurringEventId']
+      : ['creator', 'eventType', 'iCalUID', 'organizer', 'originalStartTime', 'recurringEventId']
   // A caller that does not say it knows of these neither sets nor clears them.
   if (wholeIn(query, 'conferenceDataVersion', 0, 1) !== 1) fixed.push('conferenceData')
   if (!flagIn(query, 'supportsAttachments')) fixed.push('attachments')

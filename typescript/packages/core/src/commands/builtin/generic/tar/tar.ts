@@ -36,7 +36,7 @@ import { dispatchOf, linksOf, mountRoot, mountView } from '../../utils/links.ts'
 import { formatOptionalRecords, formatRecords } from '../../utils/output.ts'
 import { hostedStream, StreamHost } from '../../utils/stream_host.ts'
 import { extractDest } from '../archive/extract.ts'
-import type { DirProbe, WalkFn } from '../archive/walk.ts'
+import type { DirProbe, OperandWalk } from '../archive/walk.ts'
 import {
   CREATE_ERROR_EXIT,
   POSITIONAL_UNUSED,
@@ -539,7 +539,7 @@ async function storedTime(
 interface TarDeps {
   stream: (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array>
   stat: StatFn
-  walk: WalkFn
+  walk: OperandWalk
   isDir: DirProbe
   // The archive's length where `stream` reads it a range at a time, so
   // -t, -x and -d open it past a member's data they pass over, as GNU's

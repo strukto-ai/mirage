@@ -171,12 +171,10 @@ class FlagView:
         The parser fills the bag in scan order and every hop between
         (kwargs, dict copies) preserves insertion order, so a key's
         position is its last occurrence for a scalar, or its first for an
-        accumulating option; a flag supplied
-        by a default or the environment lands after every typed one.
-        Names the line never carried are dropped. This is what an
-        order-sensitive option family (grep's --include/--exclude,
-        where the later kind overrides the earlier) reads, since the
-        bag has no per-occurrence positions.
+        accumulating option. A flag supplied by a default or the
+        environment lands after every typed one. Names the line never
+        carried are dropped. Use ``occurrences`` when repeated options
+        can interleave, as with grep's --include and --exclude.
 
         Args:
             names (str): flag names to order.

@@ -53,8 +53,9 @@ export function toPathspec(path: string | PathSpec): PathSpec {
  *
  * A directory a mount below this one serves lists as empty too, whatever
  * the backend holds there: the mount shadows those keys, as a kernel mount
- * does, and the fan-out walks it in a run of its own. `home` is the prefix
- * of the mount the readdir is bound to.
+ * does, and the fan-out walks it in a run of its own. One reached through a
+ * link there that leads back out is listed. `home` is the prefix of the mount
+ * the readdir is bound to.
  */
 export function mountParentReaddir(
   readdir: (p: string, limit?: number) => Promise<string[]>,
@@ -62,9 +63,12 @@ export function mountParentReaddir(
   home: string,
 ): (p: string, limit?: number) => Promise<string[]> {
   if (mounts === undefined || mounts === null) return readdir
+  const shadowed = (p: string): boolean =>
+    mounts
+      .descendants(home === '' ? '/' : home)
+      .some((root) => p === root || p.startsWith(rstripSlash(root) + '/'))
   return async (p: string, limit?: number) => {
-    const below = mounts.descendants(home === '' ? '/' : home)
-    if (below.some((root) => p === root || p.startsWith(rstripSlash(root) + '/'))) return []
+    if (shadowed(p) && shadowed(mounts.landing?.(p) ?? p)) return []
     try {
       return await (limit === undefined ? readdir(p) : readdir(p, limit))
     } catch (e) {

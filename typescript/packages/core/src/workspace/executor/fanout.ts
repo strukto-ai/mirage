@@ -14,7 +14,8 @@
 
 import { DISPATCH_BUILDERS } from '../../commands/builtin/generic/crossmount/constants.ts'
 import { runDu } from '../../commands/builtin/generic/crossmount/du.ts'
-import { linksCrossMount } from '../../commands/builtin/generic/crossmount/scopes.ts'
+import { linksCrossMount, mountStarts } from '../../commands/builtin/generic/crossmount/scopes.ts'
+import { runListings } from '../../commands/builtin/generic/crossmount/sections.ts'
 import { runFind } from '../../commands/builtin/generic/crossmount/find.ts'
 import { handleCrossMount } from '../../commands/builtin/generic/crossmount/route.ts'
 import type {
@@ -67,6 +68,23 @@ export function requiresFileScopes(
   const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
   if (owner === null) return false
   return registry.tryMountForPrefix(owner, true)?.requiresFileScopes(name) ?? false
+}
+
+/**
+ * Whether the mount that holds a path, where the session sees it, reads a
+ * builtin's name by a grammar of its own (`Mount.ownGrammar`). Mirrors Python's
+ * `reads_apart`.
+ */
+export function readsApart(
+  registry: MountRegistry,
+  files: Files,
+  name: string,
+  virtual: string,
+): boolean {
+  const reader = readerOf(files)
+  const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
+  if (owner === null) return false
+  return (registry.tryMountForPrefix(owner, true)?.ownGrammar(name) ?? null) !== null
 }
 
 /**
@@ -183,6 +201,19 @@ export async function fanOutTraversal(
         signal,
         follow,
       )
+    } else if (
+      cmdName === 'ls' &&
+      paths.some((path) => readsApart(registry, vfs, cmdName, path.virtual))
+    ) {
+      ;[stdout, io] = await runListings(
+        paths,
+        flagKwargs,
+        dispatch,
+        native,
+        vfs,
+        sessionView.snapshot(),
+        (path) => mountStarts(path, vfs),
+      )
     } else if (cmdName === 'du') {
       ;[stdout, io] = await runDu(
         paths,
@@ -220,6 +251,7 @@ export async function fanOutTraversal(
         undefined,
         (virtual) => requiresFileScopes(registry, vfs, cmdName, virtual),
         operandOrigin,
+        (virtual) => readsApart(registry, vfs, cmdName, virtual),
       )
     }
   } catch (err) {

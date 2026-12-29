@@ -254,10 +254,31 @@ export interface Calendar {
   tenant: string
   id: string
   summary: string
+  description: string | null
+  location: string | null
   timeZone: string
+  owner: string | null
   accessRole: string
   primary: boolean
   hidden: boolean
+  seq: number
+}
+
+export interface CalendarRule {
+  tenant: string
+  calendarId: string
+  scope: string
+  value: string
+  role: string
+  seq: number
+}
+
+export interface CalendarListing {
+  tenant: string
+  calendarId: string
+  person: string
+  listed: boolean
+  settings: string
   seq: number
 }
 

@@ -623,6 +623,120 @@ describe('S3 cache consistency (mocked)', () => {
     }
   })
 
+  for (const cached of [false, true]) {
+    it.each([
+      ['head -c 0', 0, 0, []],
+      ['head -c 4096', 0, 4096, ['bytes=0-4095']],
+      ['head -c 1048577', 0, 1048577, ['bytes=0-1048575', 'bytes=1048576-1048576']],
+      ['tail -c 4096', -4096, undefined, ['bytes=1048577-1052672']],
+    ] as const)(
+      `%s reads only the requested bytes (cache=${String(cached)})`,
+      async (command, start, end, windows) => {
+        const data = 'x'.repeat(1 << 20) + '!' + 'z'.repeat(4096)
+        mock.store.set(BUCKET, 'log', ENC.encode(data))
+        const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, cached ? { cache: {} } : {})
+        try {
+          mock.resetCalls()
+          const result = await ws.shell(`${command} /s3/log`)
+          expect(DEC.decode(result.stdout)).toBe(data.slice(start, end))
+          expect(result.exitCode).toBe(0)
+          expect(DEC.decode(result.stderr)).toBe('')
+          expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+          expect(mock.commandCalls(ListObjectsV2Command)).toBe(0)
+          expect(mock.commandCalls(GetObjectCommand)).toBe(windows.length)
+          for (const range of windows) {
+            expect(mock.commandCalls(GetObjectCommand, { Range: range })).toBe(1)
+          }
+          expect(await ws.cache.exists('/s3/log')).toBe(false)
+          expect(DEC.decode((await ws.shell('cat /s3/log')).stdout)).toBe(data)
+          expect(await ws.cache.exists('/s3/log')).toBe(cached)
+        } finally {
+          await ws.close()
+        }
+      },
+    )
+  }
+
+  it.each([BOUNDED, FRESH])(
+    'head does not pin a warm read to an older listing ($policy)',
+    async (read) => {
+      mock.store.set(BUCKET, 'log', ENC.encode('listed'))
+      const mount = new Mount(new S3VFS(makeConfig()), { mode: MountMode.READ, read })
+      const ws = new Workspace({ '/s3/': mount }, { cache: {} })
+      try {
+        expect((await ws.shell('ls -l /s3')).exitCode).toBe(0)
+        mock.store.set(BUCKET, 'log', ENC.encode('cached'))
+        expect(DEC.decode((await ws.shell('cat /s3/log')).stdout)).toBe('cached')
+        expect(await ws.cache.exists('/s3/log')).toBe(true)
+        mock.store.set(BUCKET, 'log', ENC.encode('latest'))
+        mock.resetCalls()
+        const result = await ws.shell('head -c 3 /s3/log')
+        const fresh = read.policy === ReadPolicy.FRESH
+        expect(DEC.decode(result.stdout)).toBe(fresh ? 'lat' : 'cac')
+        expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(Number(fresh))
+        expect(mock.commandCalls(GetObjectCommand)).toBe(Number(fresh))
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it.each(['/s3/log', '/s3/./log'])(
+    'head reuses one probe for repeated operands with %s',
+    async (second) => {
+      mock.store.set(BUCKET, 'log', ENC.encode('a'.repeat(100)))
+      const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) })
+      try {
+        expect((await ws.shell('ls -l /s3')).exitCode).toBe(0)
+        mock.resetCalls()
+        mock.before('HeadObject', () => undefined)
+        mock.before('HeadObject', () => {
+          mock.store.set(BUCKET, 'log', ENC.encode('b'.repeat(25)))
+        })
+        const result = await ws.shell('head -q -c 50 /s3/log ' + second)
+        expect(DEC.decode(result.stdout)).toBe('a'.repeat(100))
+        expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+        expect(mock.commandCalls(GetObjectCommand)).toBe(2)
+        expect(mock.commandCalls(GetObjectCommand, { Range: 'bytes=0-49' })).toBe(2)
+      } finally {
+        mock.clearHooks()
+        await ws.close()
+      }
+    },
+  )
+
+  it.each([false, true])(
+    'head never combines different versions (stale listing=%s)',
+    async (staleListing) => {
+      const first = 'a'.repeat(1 << 20)
+      const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { cache: {} })
+      try {
+        if (staleListing) {
+          mock.store.set(BUCKET, 'log', ENC.encode('old'))
+          expect((await ws.shell('ls -l /s3')).exitCode).toBe(0)
+        }
+        mock.store.set(BUCKET, 'log', ENC.encode(first + 'bb'))
+        mock.resetCalls()
+        mock.before('GetObject', () => undefined)
+        mock.before('GetObject', () => {
+          mock.store.set(BUCKET, 'log', ENC.encode('z'.repeat(first.length + 2)))
+        })
+        const result = await ws.shell('head -c 1048577 /s3/log')
+        expect(DEC.decode(result.stdout)).toBe(first)
+        expect(result.exitCode).toBe(1)
+        expect(DEC.decode(result.stderr)).toContain('/s3/log')
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+        expect(mock.commandCalls(GetObjectCommand)).toBe(2)
+        expect(await ws.cache.exists('/s3/log')).toBe(false)
+      } finally {
+        mock.clearHooks()
+        await ws.close()
+      }
+    },
+  )
+
   it.each([
     ['tail -n +1', 'hello'],
     ['tail -c +2', 'ello'],

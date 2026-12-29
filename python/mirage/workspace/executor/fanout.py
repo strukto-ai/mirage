@@ -23,7 +23,11 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.crossmount.du import run_du
 from mirage.commands.builtin.generic.crossmount.find import run_find
 from mirage.commands.builtin.generic.crossmount.route import handle_cross_mount
-from mirage.commands.builtin.generic.crossmount.scopes import links_cross_mount
+from mirage.commands.builtin.generic.crossmount.scopes import (
+    links_cross_mount,
+    mount_starts,
+)
+from mirage.commands.builtin.generic.crossmount.sections import run_listings
 from mirage.commands.builtin.generic.crossmount.types import (
     CrossResult,
     OperandOrigin,
@@ -73,6 +77,28 @@ def requires_file_scopes(
         return False
     entry = registry.try_mount_for_prefix(owner, include_hidden=True)
     return entry is not None and entry.requires_file_scopes(name)
+
+
+def reads_apart(
+    registry: MountRegistry, files: Files, name: str, virtual: str
+) -> bool:
+    """Whether the mount that holds a path, where the session sees it, reads
+    a builtin's name by a grammar of its own (``Mount.own_grammar``).
+
+    Args:
+        registry (MountRegistry): the mounts.
+        files (Files): the session's files.
+        name (str): the builtin's name.
+        virtual (str): the path.
+    """
+    reader = reader_of(files)
+    owner = reader.mount_of(virtual) if reader.visible(virtual) else None
+    mount = (
+        None
+        if owner is None
+        else registry.try_mount_for_prefix(owner, include_hidden=True)
+    )
+    return mount is not None and mount.own_grammar(name) is not None
 
 
 async def _own_part(
@@ -213,6 +239,19 @@ async def _fan_out_traversal(
                 stdin,
                 follow=follow,
             )
+        elif cmd_name == "ls" and any(
+            reads_apart(registry, vfs, cmd_name, path.virtual)
+            for path in paths
+        ):
+            stdout, io = await run_listings(
+                paths,
+                flag_kwargs,
+                dispatch,
+                native,
+                vfs,
+                session_view.snapshot(),
+                functools.partial(mount_starts, vfs=vfs),
+            )
         elif cmd_name == "du":
             stdout, io = await run_du(
                 paths,
@@ -243,6 +282,9 @@ async def _fan_out_traversal(
                 follow=follow,
                 requires_file_scopes=functools.partial(
                     requires_file_scopes, registry, vfs, cmd_name
+                ),
+                searches_whole=functools.partial(
+                    reads_apart, registry, vfs, cmd_name
                 ),
                 operand_origin=operand_origin,
             )

@@ -122,6 +122,9 @@ class _Table:
     def follow(self, path: str) -> str:
         return self._targets.get(path, path)
 
+    def follow_parent(self, path: str) -> str:
+        return path
+
     def link_stat_at(self, path: str) -> FileStat | None:
         if path not in self._targets:
             return None

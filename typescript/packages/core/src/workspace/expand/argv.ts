@@ -161,7 +161,7 @@ export async function expandArgv(
   if (session.shellOptions.noglob === true) expanded = expanded.map((w) => markGlobs(w))
   // A command name may span several leading words (git-style, e.g.
   // `gws docs documents get`); the registry says how many.
-  const consumed = registry.matchCommandPrefix(expanded)
+  const consumed = registry.matchCommandPrefix(expanded, sessionAccess(session))
   const name = unmarkGlobs(expanded.slice(0, consumed).join(' '))
   // Before anything reads the line: an option carrying a program hands
   // the words after it to that program, and POSIX's own `--` is how that

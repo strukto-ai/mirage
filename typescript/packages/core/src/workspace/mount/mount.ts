@@ -27,6 +27,7 @@ import { KeyLock } from '../../cache/lock.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import type { ReplaceRequest } from '../../cache/types.ts'
 import { type Measured, type WriteContext } from '../../cache/types.ts'
+import { STDIN_OPERAND } from '../../commands/builtin/utils/constants.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   parseFlags as grepFlags,
@@ -45,6 +46,7 @@ import { Command, type CommandFnResult, type Context } from '../../commands/conf
 import { ROOT_CWD } from '../../commands/constants.ts'
 import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
 import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
+import { SPECS } from '../../commands/spec/index.ts'
 import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
 import { FlagView, flagBag } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
@@ -129,7 +131,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { norm, parent as folderOf } from '../../utils/path.ts'
+import { norm, ownerPrefix, parent as folderOf } from '../../utils/path.ts'
 import {
   type ByteWindow,
   isUnsatisfiableRange,
@@ -161,6 +163,7 @@ import {
   mountVoice,
   runHandler,
 } from '../executor/command/handler.ts'
+import { readerOf } from '../files.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
 import { BatchCollector, indexFailure } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
@@ -485,6 +488,37 @@ function treeCommand(cli: CLI): Command {
       (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
     ),
   })
+}
+
+/**
+ * Whether a line asks for the help or version mirage gives a command that
+ * declares none, so its handler never runs. Mirrors Python's `_answers_itself`.
+ */
+function answersItself(cmd: Command, flags: Record<string, FlagValue>): boolean {
+  return (
+    (flags.help === true && hasInjectedHelp(cmd.spec)) ||
+    (flags.version === true && hasInjectedVersion(cmd.spec))
+  )
+}
+
+/** How many leading operands of a line name standard input by `-`. */
+function stdinSlots(cmdName: string, count: number): number {
+  if (!STDIN_DASH_COMMANDS.has(cmdName)) return 0
+  return STDIN_DASH_LEADING.get(cmdName) ?? count
+}
+
+/** The files a line's options name, without one the parser read as standard
+ * input. Mirrors Python's `_named_by`. */
+function namedBy(flags: Record<string, FlagValue>): PathSpec[] {
+  return (Object.values(flags).flat() as FlagValue[]).filter(
+    (item): item is PathSpec => item instanceof PathSpec && item.virtual !== STDIN_OPERAND.virtual,
+  )
+}
+
+/** What a command says that met a file that is not there. */
+function missing(voice: HandlerVoice, path: PathSpec): [ByteSource | null, IOResult] {
+  const [printed, stderr, exitCode] = voice.fail(enoent(path))
+  return [printed, new IOResult({ exitCode, stderr })]
 }
 
 // The grammar a handler sees at `ctx.spec`, named for the command it runs as
@@ -868,6 +902,25 @@ export class MountEntry {
 
   specFor(cmdName: string): CommandSpec | null {
     return this.cmdSpecs.get(cmdName) ?? null
+  }
+
+  /**
+   * The grammar this mount reads a builtin's name by in place of the builtin's,
+   * null where it has none and for a name no builtin has.
+   *
+   * Null as well where its commands by that name differ, as one it registers for
+   * a file type alone can: no one of them then reads a line for the others.
+   * Mirrors Python's `own_grammar`.
+   */
+  ownGrammar(cmdName: string): CommandSpec | null {
+    const spec = this.specFor(cmdName)
+    if (spec === null || SPECS[cmdName] === undefined || isBuiltinGrammar(cmdName, spec))
+      return null
+    const said = (each: CommandSpec): string => JSON.stringify([each, [...each.ignoreTokens]])
+    const plain = this.resolveCommand(cmdName)
+    const commands = [...this.cmds.values()].filter((cmd) => cmd.name === cmdName)
+    if (plain !== null) commands.push(plain)
+    return commands.every((cmd) => said(cmd.spec) === said(spec)) ? spec : null
   }
 
   /** Whether a builtin directory search can select handlers by suffix. */
@@ -2343,22 +2396,44 @@ export class MountEntry {
       const access = ctx.session?.access()
       return this.inCommandScope(ctx, async (): Promise<[ByteSource | null, IOResult]> => {
         for (const cmd of handlers) {
-          const user = this.isUserCommand(cmd)
+          const refusal = this.commandRefusal(cmdName, cmd, flags, access)
+          if (refusal !== null) return [null, refusal]
+          let run = cmd
+          if (this.isUserCommand(cmd) && !answersItself(cmd, flags)) {
+            const slots = stdinSlots(cmdName, paths.length)
+            const named = [
+              ...paths.filter((path, index) => path.rawPath !== '-' || index >= slots),
+              ...namedBy(flags),
+            ]
+            const unseen = this.unseen(named, ctx)
+            const first = unseen[0]
+            if (first !== undefined) {
+              const general = this.generalCommand(cmdName)
+              if (
+                unseen.length < named.length ||
+                general === null ||
+                !isBuiltinGrammar(cmdName, cmd.spec)
+              )
+                return missing(mountVoice(cmdName, paths), first)
+              // Mirage's own reads the same options, and says what each makes
+              // of a file that is not there.
+              run = general
+            }
+          }
+          const user = this.isUserCommand(run)
           const operands = user
             ? this.keyedPaths(cmdName, paths, resolveHint)
             : paths.map(virtualKey)
           const runCtx = user
             ? this.commandCtx(this.keyedFlags(flags), ctx, this.prefix)
             : this.commandCtx(virtualFlags(flags), ctx, '')
-          const refusal = this.commandRefusal(cmdName, cmd, flags, access)
-          if (refusal !== null) return [null, refusal]
-          if (chargeWalkFile?.(cmd.limit) === false) return [null, new IOResult({ exitCode: 2 })]
+          if (chargeWalkFile?.(run.limit) === false) return [null, new IOResult({ exitCode: 2 })]
           const result = await this.runOne(
             cmdName,
-            cmd,
+            run,
             operands,
             texts,
-            { ...runCtx, spec: namedSpec(cmd, cmdName) },
+            { ...runCtx, spec: namedSpec(run, cmdName) },
             access,
             paths,
           )
@@ -2490,11 +2565,9 @@ export class MountEntry {
     resolveHint: PathSpec | null = null,
   ): PathSpec[] {
     const mountPrefix = rstripSlash(this.prefix)
-    const stdinSlots = STDIN_DASH_COMMANDS.has(cmdName)
-      ? (STDIN_DASH_LEADING.get(cmdName) ?? paths.length)
-      : 0
+    const slots = stdinSlots(cmdName, paths.length)
     return paths.map((p, index) =>
-      index < stdinSlots && p.rawPath === '-'
+      index < slots && p.rawPath === '-'
         ? new PathSpec({
             virtual: `${mountPrefix}/-`,
             directory: p.directory,
@@ -2624,13 +2697,10 @@ export class MountEntry {
         stderr: encodeText(`${shellVoice()}${cmdName}: command not found\n`),
       })
     }
-    const infoOnly =
-      (flags.help === true && hasInjectedHelp(cmd.spec)) ||
-      (flags.version === true && hasInjectedVersion(cmd.spec))
     if (
       cmd.write &&
       this.isUserCommand(served ?? cmd) &&
-      !infoOnly &&
+      !answersItself(cmd, flags) &&
       strongestModeUnder(this.prefix, this.mode, access) === MountMode.READ
     ) {
       return new IOResult({
@@ -2639,6 +2709,33 @@ export class MountEntry {
       })
     }
     return null
+  }
+
+  /**
+   * The paths of this mount among these that the session does not see.
+   *
+   * A user command can reach this mount's backend through its own handle, where
+   * no gate stands between it and the path, so it is never handed one. The line
+   * answers as if the command had met a file that is not there. A path of
+   * another mount is its files' to answer. Mirrors Python's `MountEntry._unseen`.
+   */
+  private unseen(paths: readonly PathSpec[], ctx: Partial<Context>): PathSpec[] {
+    const visibility = sessionVisibility(ctx.session?.access())
+    return paths.filter(
+      (path) =>
+        ownerPrefix([this.prefix], path.virtual) !== null &&
+        !(ctx.vfs !== undefined
+          ? readerOf(ctx.vfs).visible(path)
+          : pathVisible(visibility, path.virtual)),
+    )
+  }
+
+  /**
+   * Whether a user command (`isUserCommand`) answers to this name here, for one
+   * file type alone or for every file. Mirrors Python's MountEntry.overrides.
+   */
+  overrides(cmdName: string): boolean {
+    return [...this.userKeys].some((key) => this.cmds.get(key)?.name === cmdName)
   }
 
   /**
@@ -2728,6 +2825,10 @@ export class MountEntry {
         // tree's own help, and the leaf is handed the rest.
         const refusal = this.commandRefusal(prog, leaf, {}, access, root)
         if (refusal !== null) return [null, refusal]
+        if (this.isUserCommand(root)) {
+          const first = this.unseen([...paths, ...namedBy(flags)], ctx)[0]
+          if (first !== undefined) return missing(cliVoice(prog), first)
+        }
         const client = this.viewFor(access).client
         return this.runIn(
           prog,
@@ -2940,6 +3041,8 @@ export class MountEntry {
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
    * whole read skips listed folders and files sized past the remaining budget.
+   * Explicit reads also skip names proved absent by a listing this command
+   * fetched. An older listing cannot rule out a file another client created.
    * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
    * names a command's own operands, which it opens one by one: each one the
    * VFS was asked for and left out is stat'ed (`withMisses`). A request for
@@ -2955,31 +3058,48 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
+    const absent = new Map<string, PathSpec>()
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
-      if (rowsOnly) {
-        for (const [path, scope] of [...scopes]) {
-          if (await this.indexed(scope)) scopes.delete(path)
-        }
-      } else if (whole) {
+      if (this.lists && (rowsOnly || whole)) {
         let left = inlineBytes
         for (const [path, scope] of [...scopes]) {
-          const row = await this.listedEntry(scope)
+          let row: FileStat | null
+          try {
+            row = (await this.stored('stat', scope, this.index)) as FileStat | null
+          } catch (err) {
+            if (!isEnoent(err)) throw err
+            if (rowsOnly) scopes.delete(path)
+            else if (
+              explicit &&
+              this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
+            ) {
+              absent.set(path, scope)
+            }
+            continue
+          }
           if (row === null) continue
           const size = row.size ?? 0
-          if (row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
+          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
           else left -= size
         }
       }
       if (scopes.size === 0) return null
-      const asked = [...scopes].flatMap(([path, scope]) => (this.spells(path) ? [scope] : []))
-      if (asked.length === 0) return null
+      const asked = [...scopes].flatMap(([path, scope]) =>
+        !absent.has(path) && this.spells(path) ? [scope] : [],
+      )
+      if (asked.length === 0 && !absent.size) return null
       return this.framed(async () => {
-        const stream = await this.vfs.readMany(asked, { ...options, inlineBytes })
+        let stream = asked.length
+          ? await this.vfs.readMany(asked, { ...options, inlineBytes })
+          : null
+        if (explicit && !rowsOnly && (stream !== null || absent.size)) {
+          stream = this.withMisses(stream, scopes, absent)
+        }
         if (stream === null) return null
         return new BatchCollector().reads(
-          explicit && !rowsOnly ? this.withMisses(stream, scopes) : stream,
+          stream,
           scopes,
           limit,
           whole,
@@ -3001,18 +3121,23 @@ export class MountEntry {
    * whose stat fails. Mirrors Python's `_with_misses`.
    */
   private async *withMisses(
-    stream: AsyncIterable<FileRead | MissingPathError>,
+    stream: AsyncIterable<FileRead | MissingPathError> | null,
     scopes: ReadonlyMap<string, PathSpec>,
+    absent: ReadonlyMap<string, PathSpec>,
   ): AsyncIterable<FileRead | MissingPathError> {
-    const seen = new Set<string>()
-    try {
-      for await (const row of stream) {
-        seen.add(row.path.virtual)
-        yield row
+    const seen = new Set(absent.keys())
+    if (stream !== null) {
+      try {
+        for await (const row of stream) {
+          seen.add(row.path.virtual)
+          yield row
+        }
+      } finally {
+        await closeQuietly(stream)
       }
-    } finally {
-      await closeQuietly(stream)
     }
+    for (const scope of absent.values()) yield new MissingPathError(scope)
+    if (stream === null) return
     const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
     const missing = async (scope: PathSpec): Promise<boolean> => {
       try {
@@ -3026,31 +3151,6 @@ export class MountEntry {
     const found = await boundedMap(left, missing, Math.max(1, this.vfs.concurrentReads))
     for (const [at, scope] of left.entries()) {
       if (found[at] === true) yield new MissingPathError(scope)
-    }
-  }
-
-  /** The entry from the stored listings, or null. Mirrors Python's `_listed_entry`. */
-  private async listedEntry(scope: PathSpec): Promise<FileStat | null> {
-    if (!this.lists) return null
-    try {
-      return (await this.stored('stat', scope, this.index)) as FileStat | null
-    } catch (err) {
-      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
-      return null
-    }
-  }
-
-  /**
-   * Whether the stored listings answer a stat of `scope`: with a row, or with
-   * a miss they prove. Mirrors Python's `_indexed`.
-   */
-  private async indexed(scope: PathSpec): Promise<boolean> {
-    if (!this.lists) return false
-    try {
-      return (await this.stored('stat', scope, this.index)) !== null
-    } catch (err) {
-      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
-      return true
     }
   }
 

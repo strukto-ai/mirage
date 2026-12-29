@@ -636,6 +636,23 @@ GNU_TAR = [
         0,
     ),
     (
+        "mkdir a b c b/k; "
+        "echo hit > b/k/m; "
+        "echo c > c/n; "
+        "ln -s ../b a/l; "
+        "ln -s k/m b/lm; "
+        "ln -s ../c b/c; "
+        "ln -s nowhere c/gone; "
+        "tar -chf t.tar a; "
+        "echo rc=$?; "
+        "tar -tf t.tar; "
+        "tar -chf t.tar --exclude c a; "
+        "echo rc=$?",
+        "rc=1\na/\na/l/\na/l/c/\na/l/c/n\na/l/k/\na/l/k/m\na/l/lm\nrc=0\n",
+        "tar: a/l/c/gone: File removed before we read it\n",
+        0,
+    ),
+    (
         "printf a > f; "
         "printf b > g; "
         "tar -cf t.tar f g; "
@@ -2724,6 +2741,23 @@ async def test_tar_answers_as_gnu_tar_does(line, stdout, stderr, status):
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_dereference_stops_at_a_loop_gnu_tar_never_ends():
+    # On purpose not GNU's answer: it follows the link until its disk or
+    # its stack is full.
+    r = await _shell(
+        "cd /data; mkdir -p d/s; echo x > d/f; ln -s .. d/s/up; "
+        "tar -chf t.tar d; echo rc=$?; tar -tf t.tar",
+        {},
+    )
+    assert r == (
+        0,
+        b"rc=2\nd/\nd/f\nd/s/\n",
+        b"tar: d/s/up: Cannot stat: Too many levels of symbolic links\n"
+        b"tar: Exiting with failure status due to previous errors\n",
+    )
 
 
 GNU_TAR_REFUSALS = [

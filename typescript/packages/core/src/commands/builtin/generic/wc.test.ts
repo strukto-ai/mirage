@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
 
-import { materialize } from '../../../io/types.ts'
+import { type ByteSource, materialize } from '../../../io/types.ts'
 import * as rs from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
@@ -483,6 +483,74 @@ it('reads the files a stat gives no size together', async () => {
     expect(result.exitCode).toBe(0)
     expect(new TextDecoder().decode(result.stdout)).toBe('1 /m/a\n2 /m/b\n3 /m/c\n6 total\n')
     expect(vfs.most).toBe(3)
+  } finally {
+    await ws.close()
+  }
+})
+
+class FailedBatch extends RAMVFS {
+  override readonly boundedReadAhead = true
+  readonly batches: string[][] = []
+
+  override readMany(paths: readonly PathSpec[]): Promise<AsyncIterable<FileRead> | null> {
+    this.batches.push(paths.map((path) => path.virtual))
+    return Promise.reject(enoent(paths[0] ?? '/data'))
+  }
+}
+
+it('retries files individually for listed line counts after a batch failure', async () => {
+  const vfs = new FailedBatch()
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      "cd /data; echo a > f; printf 'b\\nc\\n' > g; printf 'f\\0g\\0' > list;" +
+        ' wc -l --files0-from=list',
+    )
+    expect(vfs.batches).toContainEqual(['/data/f', '/data/g'])
+    expect(io.exitCode).toBe(0)
+    expect(io.stdoutText).toBe('1 f\n2 g\n3 total\n')
+    expect(io.stderrText).toBe('')
+  } finally {
+    await ws.close()
+  }
+})
+
+/** A mount that gives no sizes, and notes how many reads of one file it served
+ * at once. */
+class Unsized extends RAMVFS {
+  override readonly concurrentReads: number = 8
+  most = 0
+  private readonly reading: string[] = []
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const { name, type } = await super.stat(path)
+    return new FileStat({ name, type })
+  }
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<ByteSource> {
+    this.reading.push(path.virtual)
+    this.most = Math.max(this.most, this.reading.filter((name) => name === path.virtual).length)
+    await new Promise((resolve) => setImmediate(resolve))
+    this.reading.splice(this.reading.indexOf(path.virtual), 1)
+    return super.read(path, handed, offset, size)
+  }
+}
+
+it('does not read a name listed twice twice at once', async () => {
+  const vfs = new Unsized()
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      "cd /data; printf abc > f; printf de > g; printf 'f\\0g\\0f\\0' > list;" +
+        ' wc -c --files0-from=list',
+    )
+    expect(io.stdoutText).toBe('3 f\n2 g\n3 f\n8 total\n')
+    expect(vfs.most).toBe(1)
   } finally {
     await ws.close()
   }

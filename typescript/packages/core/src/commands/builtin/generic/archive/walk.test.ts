@@ -15,9 +15,11 @@
 import { describe, expect, it } from 'vitest'
 import { fsError } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
-import { FileStat, FileType, PathSpec } from '../../../../types.ts'
-import type { LinkView } from '../../../../view/types.ts'
-import { recordedStamp, scanOperand } from './walk.ts'
+import { FileStat, FileType, LINK_TARGET_KEY, PathSpec } from '../../../../types.ts'
+import { resolveSymlinks } from '../../../../utils/path.ts'
+import type { LinkView, MountView } from '../../../../view/types.ts'
+import type { Scan } from './types.ts'
+import { OTHER_FILESYSTEM, recordedStamp, scanOperand } from './walk.ts'
 
 const REFUSALS = ['EACCES', 'EPERM', 'EROFS'] as const
 
@@ -32,7 +34,112 @@ function linkTo(link: string, target: string): LinkView {
   }
 }
 
+// A dereferencing scan of `operand` over a tree of `dirs` and `files`, whose
+// links resolve as the namespace resolves them.
+function scanTree(
+  operand: string,
+  dirs: readonly string[],
+  files: readonly string[],
+  targets: Record<string, string>,
+  mounts: MountView | null = null,
+): Promise<Scan> {
+  const table = new Map(Object.entries(targets))
+  const row = (link: string): FileStat =>
+    new FileStat({
+      name: link,
+      type: FileType.SYMLINK,
+      extra: { [LINK_TARGET_KEY]: table.get(link) },
+    })
+  const below = (names: Iterable<string>, base: string): string[] =>
+    [...names].filter((name) => name.startsWith(`${base}/`)).sort()
+  return scanOperand(PathSpec.fromStrPath(operand, operand.slice(1)), {
+    stat: (path) => {
+      if (dirs.includes(path.virtual))
+        return Promise.resolve(new FileStat({ name: path.virtual, type: FileType.DIRECTORY }))
+      if (files.includes(path.virtual))
+        return Promise.resolve(new FileStat({ name: path.virtual, type: FileType.FILE, size: 1 }))
+      return Promise.reject(fsError(path, 'ENOENT'))
+    },
+    walk: (path, kind) =>
+      Promise.resolve({ paths: below(kind === 'd' ? dirs : files, path.virtual) }),
+    links: {
+      statAt: (p) => (table.has(p) ? row(p) : null),
+      subtree: (p) => below(table.keys(), p).map((link) => [link, row(link)]),
+      resolve: (p) => resolveSymlinks(p, table),
+      exists: () => Promise.resolve(true),
+      targetStat: () => Promise.resolve(null),
+    },
+    mounts,
+    dereference: true,
+    recurse: true,
+  })
+}
+
 describe('scanOperand', () => {
+  // Mirrors python's test_the_links_a_followed_folder_holds_are_followed_in_place.
+  // GNU tar -h and Info-ZIP both store what every one of them leads to.
+  it('follows in place the links a followed folder holds', async () => {
+    const scan = await scanTree('/a', ['/a', '/b', '/c', '/c/k'], ['/b/p', '/c/k/m'], {
+      '/a/l': '/b',
+      '/b/x': '../c',
+      '/c/f': 'k/m',
+      '/c/gone': 'no',
+    })
+    expect(scan.entries.map((e) => [e.namePath, e.kind, e.read?.virtual ?? null])).toEqual([
+      ['/a', 'dir', null],
+      ['/a/l', 'dir', null],
+      ['/a/l/p', 'file', '/b/p'],
+      ['/a/l/x', 'dir', null],
+      ['/a/l/x/f', 'file', '/c/k/m'],
+      ['/a/l/x/k', 'dir', null],
+      ['/a/l/x/k/m', 'file', '/c/k/m'],
+    ])
+    expect(scan.problems).toEqual([
+      { path: '/a/l/x/gone', reason: posixPhrase('ENOENT'), fatal: true },
+    ])
+  })
+
+  // Mirrors python's test_a_link_back_to_a_folder_above_it_is_a_loop.
+  it.each<[string, string[], string[]]>([
+    ['/d', ['/d', '/d/f', '/d/s', '/d/z'], ['/d/s/up', '/d/z/back']],
+    [
+      '/d/s',
+      ['/d/s', '/d/s/up', '/d/s/up/f', '/d/s/up/s', '/d/s/up/z'],
+      ['/d/s/up/s/up', '/d/s/up/z/back'],
+    ],
+    [
+      '/d/z',
+      ['/d/z', '/d/z/back', '/d/z/back/f', '/d/z/back/s'],
+      ['/d/z/back/s/up', '/d/z/back/z'],
+    ],
+  ])('calls a link back to a folder above it a loop: %s', async (operand, names, looped) => {
+    const scan = await scanTree(operand, ['/d', '/d/s', '/z'], ['/d/f'], {
+      '/d/s/up': '..',
+      '/d/z': '../z',
+      '/z/back': '/d',
+    })
+    expect(scan.entries.map((e) => e.namePath)).toEqual(names)
+    expect(scan.problems).toEqual(
+      looped.map((path) => ({ path, reason: posixPhrase('ELOOP'), fatal: true })),
+    )
+  })
+
+  // Mirrors python's test_a_link_across_a_mount_inside_a_followed_folder_is_refused.
+  it('refuses a link across a mount inside a followed folder', async () => {
+    const mounts: MountView = {
+      descendants: () => [],
+      visibleDescendants: () => [],
+      isRoot: (p) => p === '/' || p === '/m',
+      rootOf: (p) => (p === '/m' || p.startsWith('/m/') ? '/m' : '/'),
+      answers: () => false,
+      searchable: () => null,
+    }
+    const targets = { '/a/l': '/b', '/b/away': '/m' }
+    const scan = await scanTree('/a', ['/a', '/b'], ['/b/p'], targets, mounts)
+    expect(scan.entries.map((e) => e.namePath)).toEqual(['/a', '/a/l', '/a/l/p'])
+    expect(scan.problems).toEqual([{ path: '/a/l/away', reason: OTHER_FILESYSTEM }])
+  })
+
   // Mirrors python's test_a_refused_operand_is_one_fatal_problem_said_as_refused.
   // GNU tar: `Cannot stat: Permission denied`, the other operands go on; a
   // refusal keeps its own errno.

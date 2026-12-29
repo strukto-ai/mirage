@@ -80,7 +80,7 @@ def _mk_mount(prefix, kind, cmds=None, general=None):
 def _mk_registry(mounts):
     reg = MagicMock()
     reg.tools = ToolRegistry()
-    reg.mounts = MagicMock(return_value=mounts)
+    reg.shown_mounts = MagicMock(return_value=mounts)
     return reg
 
 

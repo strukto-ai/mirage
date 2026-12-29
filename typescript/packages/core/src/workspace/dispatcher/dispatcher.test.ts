@@ -3069,6 +3069,29 @@ describe('a link at the final name', () => {
     }
   })
 
+  it.each([
+    // Below a link, and at a second one the first leads to.
+    ['/data/one/d', null, ['/data/one/d/f']],
+    ['/data/one/two', null, ['/data/one/two/g']],
+    ['/data/one/two', '/data/one/./two/', ['/data/one/two/g']],
+    // `..` after a link leaves the folder the link leads to.
+    ['/data/one', '/data/one/two/..', ['/far/two', '/far/up']],
+  ])('a listing of %s (%s) keeps every link on its path', async (path, dotted, names) => {
+    const ws = linked({ '/data/': new RAMVFS(), '/far/': new RAMVFS() })
+    try {
+      await ws.shell('mkdir -p /data/real/d /far/up /far/two; echo hi > /far/two/g')
+      await ws.shell('echo hi > /data/real/d/f; ln -s /data/real /data/one')
+      await ws.shell('ln -s /far/two /data/real/two')
+      const spec = new PathSpec({ virtual: path, directory: path, vfsPath: path.slice(1), dotted })
+      const dispatcher = (ws as unknown as { dispatcher: { dispatch: CallerDispatchFn } })
+        .dispatcher
+      const [listed] = await dispatcher.dispatch('readdir', spec)
+      expect((listed as string[]).map((entry) => entry.replace(/\/$/, '')).sort()).toEqual(names)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a stat after the command’s probe is the probe’s answer', async () => {
     // Under read: fresh the probe already asked the backend about the
     // command's operand. The stat after it is that answer, stamped as any

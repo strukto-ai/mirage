@@ -5,7 +5,7 @@ from mirage.commands.builtin.generic.archive.types import Entry, MemberKind
 from mirage.commands.builtin.generic.archive.walk import (
     OTHER_FILESYSTEM,
     DirProbe,
-    WalkFn,
+    OperandWalk,
     link_time,
     recorded_stamp,
     scan_operand,
@@ -110,6 +110,22 @@ def pruned(names: list[str], rules: Sequence[Exclusion]) -> list[str]:
             continue
         kept.append(name)
     return kept
+
+
+def out_of_reach(name: str, rules: Sequence[Exclusion]) -> bool:
+    """Whether a name or a directory above it is excluded, so that GNU
+    never gets to it and says nothing of what is wrong with it.
+
+    Args:
+        name (str): the member name.
+        rules (Sequence[Exclusion]): the patterns, any of which excludes.
+    """
+    parts = name.split("/")
+    return any(
+        excluded("/".join(parts[:end]), rule)
+        for end in range(1, len(parts) + 1)
+        for rule in rules
+    )
 
 
 def strip_prefix(spelled: str) -> tuple[str, str]:
@@ -238,7 +254,7 @@ async def plan_create(
     exclude: Sequence[Exclusion],
     dereference: bool,
     stat: StatFn,
-    walk: WalkFn,
+    walk: OperandWalk,
     is_dir: DirProbe,
     directories: list[PathSpec] | None = None,
     links: LinkView | None = None,
@@ -271,7 +287,7 @@ async def plan_create(
             out.
         dereference (bool): ``-h``, archive what a symlink points at.
         stat (StatFn): backend stat, raising when nothing is there.
-        walk (WalkFn): subtree listing, by find type.
+        walk (OperandWalk): lists the operands' subtrees, by find type.
         is_dir (DirProbe): whether a ``-C`` can be entered.
         directories (list[PathSpec] | None): every ``-C`` the operands
             were based on, in order, checked here because GNU chdirs at
@@ -322,7 +338,15 @@ async def plan_create(
             dropped.append(prefix)
             say(removing_leading(prefix))
 
-    stat_operand = stat_operands(stat, paths, links, mounts)
+    alone = {id(path) for path, below in zip(paths, recursion) if not below}
+    stat_operand = stat_operands(
+        stat,
+        paths,
+        links,
+        mounts,
+        walk.reads,
+        lambda path: id(path) not in alone,
+    )
     for index, path in enumerate(paths):
         if path.walk_error is not None:
             # The walk refused the operand before tar ran (the empty
@@ -344,7 +368,7 @@ async def plan_create(
         scan = await scan_operand(
             path,
             stat=stat_operand,
-            walk=walk,
+            walk=walk.subtree,
             links=links,
             mounts=mounts,
             dereference=dereference,
@@ -378,6 +402,8 @@ async def plan_create(
             # --one-file-system leaves unreported, as in GNU.
             if one_file_system and problem.reason == OTHER_FILESYSTEM:
                 continue
+            if out_of_reach(member_name(shown, "file", absolute), exclude):
+                continue
             if problem.unreadable:
                 # A directory the walk could not open: GNU names it,
                 # leaves it out of the archive, and fails the run.
@@ -385,6 +411,11 @@ async def plan_create(
                 exit_code = constants.CREATE_ERROR_EXIT
             elif not problem.fatal:
                 line = f"tar: {shown}: {problem.reason}"
+            elif not scan.missing and problem.reason == posix_phrase(
+                FsCondition.ENOENT
+            ):
+                line = f"tar: {shown}: {constants.VANISHED}"
+                exit_code = max(exit_code, constants.VANISHED_EXIT)
             else:
                 line = cannot(shown, "stat", problem.reason)
                 exit_code = constants.CREATE_ERROR_EXIT
@@ -420,7 +451,9 @@ async def plan_create(
             ):
                 say(f"tar: {spelled}: {constants.SELF_DUMP}")
                 continue
-            mtime, mode, _ = await recorded_stamp(stat, read or entry.stamped)
+            mtime, mode, _ = await recorded_stamp(
+                stat, read or entry.stamped, entry.found
+            )
             if entry.kind == "link":
                 mtime = link_time(links, entry.name_path)
             members.append(

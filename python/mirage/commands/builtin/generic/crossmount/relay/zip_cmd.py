@@ -14,6 +14,7 @@
 
 import functools
 from collections.abc import Callable, Iterable
+from contextlib import aclosing
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
@@ -84,24 +85,26 @@ async def run_zip(
             crossing=True,
         )
     )
-    return await zip_generic(
-        flat_scopes(scopes),
-        stream=file_stream_op(dispatch),
-        dispatch=dispatch,
-        cwd=PathSpec.from_str_path(cwd),
-        stat=stat_op(dispatch),
-        walk=relay_walk_of(
-            dispatch,
-            functools.partial(owed_names, vfs),
-            "zip",
-            tree,
-            mount_view(vfs),
-        ),
-        flags=parse_flags(flag_kwargs),
-        links=links,
-        mounts=mount_view(vfs),
-        stdin=stdin,
-        zone=zone_from_env(env),
-        ids=ids,
-        reads=reads,
+    walk = relay_walk_of(
+        dispatch,
+        functools.partial(owed_names, vfs),
+        "zip",
+        tree,
+        mount_view(vfs),
     )
+    async with aclosing(walk.reads):
+        return await zip_generic(
+            flat_scopes(scopes),
+            stream=file_stream_op(dispatch),
+            dispatch=dispatch,
+            cwd=PathSpec.from_str_path(cwd),
+            stat=stat_op(dispatch),
+            walk=walk,
+            flags=parse_flags(flag_kwargs),
+            links=links,
+            mounts=mount_view(vfs),
+            stdin=stdin,
+            zone=zone_from_env(env),
+            ids=ids,
+            reads=reads,
+        )

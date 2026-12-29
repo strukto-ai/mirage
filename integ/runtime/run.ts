@@ -928,6 +928,7 @@ function searchFaults(spec: MountSpecJson): Map<string, SearchFault> {
  * files_containing only where its mount says that hook fails.
  */
 class IndexedRAMVFS extends RAMVFS {
+  override readonly indexTtl: number
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
   override readonly searchInWalkOrder: boolean
@@ -941,6 +942,8 @@ class IndexedRAMVFS extends RAMVFS {
 
   constructor(spec: MountSpecJson) {
     super()
+    // Read-only catalogs keep listings like a remote VFS. Writable ones keep RAM's zero TTL.
+    this.indexTtl = spec.mode === 'read' ? 600 : 0
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
     this.searchInWalkOrder = spec.search_in_walk_order ?? false

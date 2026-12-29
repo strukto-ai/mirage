@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -114,30 +115,37 @@ class Catalog(VFS):
     async def read_many(
         self, paths, *, first_lines=None, last_lines=None, inline_bytes=None
     ):
-        # Leave line windows and large batches to the ordinary read path.
-        if (
-            first_lines is not None
-            or last_lines is not None
-            or not 0 < len(paths) <= 100
-        ):
+        if not paths or first_lines not in (None, 0) or last_lines is not None:
             return
-        slots = ",".join("?" for _ in paths)
+        # Keep a row for each request, including misses. For wc -c return
+        # the UTF-8 byte length without copying file bodies into Python.
         rows = self.db.execute(
-            f"SELECT path, body FROM nodes WHERE path IN ({slots})",
-            [p.vfs_path for p in paths],
+            """
+            SELECT wanted.key, nodes.path,
+                   CASE WHEN ? THEN length(CAST(body AS BLOB))
+                        ELSE CAST(body AS BLOB) END AS value
+            FROM json_each(?) AS wanted
+            LEFT JOIN nodes ON nodes.path = wanted.value
+            """,
+            (first_lines == 0, json.dumps([p.vfs_path for p in paths])),
         )
-        by_path = {row["path"]: row for row in rows}
-        for path in paths:
-            row = by_path.get(path.vfs_path)
-            if row is None:
+        for index, key, value in rows:
+            path = paths[index]
+            if key is None:
                 yield MissingPathError(path)
-            elif row["body"] is not None:
-                data = row["body"].encode()
+            elif value is None:
+                continue  # A directory, left to stat.
+            elif first_lines == 0:
+                stat = FileStat(
+                    name=key.rsplit("/", 1)[-1], type=FileType.FILE, size=value
+                )
+                yield FileRead(path, b"", stat)
+            else:
                 if inline_bytes is not None:
-                    if len(data) > inline_bytes:
+                    if len(value) > inline_bytes:
                         continue
-                    inline_bytes -= len(data)
-                yield FileRead(path, data)
+                    inline_bytes -= len(value)
+                yield FileRead(path, value)
 
     def search_files(self, scope, query, *, controls):
         if (

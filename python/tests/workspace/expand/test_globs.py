@@ -510,6 +510,75 @@ def test_glob_follows_a_link_into_a_nested_mount():
     assert _out(ws, "echo /base/m*/g1").split() == ["/base/mlink/g1"]
 
 
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        (
+            "d/**",
+            "d/ d/dang d/e d/e/g d/f d/far d/l d/lf d/self",
+        ),
+        (
+            "**",
+            "d d/dang d/e d/e/g d/f d/far d/l d/lf d/self own own/m top",
+        ),
+        (
+            "d/**/",
+            "d/ d/e/ d/far/ d/l/ d/self/",
+        ),
+        (
+            "**/",
+            "d/ d/e/ d/far/ d/l/ d/self/ own/ top/",
+        ),
+        (
+            "d/far/**",
+            "d/far/ d/far/h",
+        ),
+        (
+            "top/**/",
+            "top/ top/e/ top/far/ top/l/ top/self/",
+        ),
+        (
+            "d/**/h",
+            "d/far/h",
+        ),
+        (
+            "**/h",
+            "**/h",
+        ),
+        (
+            "d/**/**",
+            "d d/dang d/e d/e/g d/f d/far d/l d/lf d/self",
+        ),
+        (
+            "d/*/**",
+            "d/e d/e/g d/far d/far/h d/l d/l/m d/self d/self/dang "
+            "d/self/e d/self/e/g d/self/f d/self/far d/self/l d/self/lf "
+            "d/self/self",
+        ),
+        (
+            "d/f/** d/lf/** d/dang/** nope/**",
+            "d/f/** d/lf/** d/dang/** nope/**",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_globstar_lists_a_link_and_does_not_enter_it(word, expected):
+    """Only the folder a word starts from is followed, so links that loop
+    end where they start. GNU bash 5.2 (debian:stable-slim)."""
+    ws = Workspace({"/": RAMVFS(), "/far": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        result = await ws.shell(
+            "mkdir -p /g/d/e /g/own; cd /g; "
+            "echo x | tee d/f d/e/g /far/h > own/m; "
+            "ln -s /far d/far; ln -s ../own d/l; ln -s . d/self; "
+            "ln -s nowhere d/dang; ln -s f d/lf; ln -s d top; "
+            f"shopt -s globstar; echo {word}"
+        )
+        assert await result.stdout_str() == f"{expected}\n"
+    finally:
+        await ws.close()
+
+
 def test_midpath_glob_does_not_descend_into_a_file():
     """A descent step yields children, so a file parent matches nothing.
 

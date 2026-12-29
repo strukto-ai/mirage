@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 
 from mirage.commands.builtin.generic.archive.types import (
     Entry,
@@ -13,6 +14,7 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
+from mirage.io.yield_budget import YieldBudget
 from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec, StatFn
 from mirage.utils.dates import stat_epoch
 from mirage.utils.key_prefix import mount_key
@@ -30,6 +32,18 @@ logger = logging.getLogger(__name__)
 
 WalkFn = Callable[[PathSpec, str], Awaitable[Walked]]
 DirProbe = Callable[[PathSpec], Awaitable[bool]]
+
+
+@dataclass(frozen=True, slots=True)
+class OperandWalk:
+    """How an archiver lists the operands of one line: ``subtree`` lists one,
+    and ``reads`` holds the listings read ahead of it, which run on past its
+    end into the operands after it. Whoever makes one closes ``reads`` once
+    the last operand is scanned.
+    """
+
+    subtree: WalkFn
+    reads: SiblingReads
 
 
 def _link_target(stat: FileStat) -> str:
@@ -167,6 +181,26 @@ def _stat_problem(exc: OSError | ValueError) -> str:
     return posix_phrase(classify(exc) or FsCondition.ENOENT)
 
 
+def _leads_back(
+    links: LinkView, root: PathSpec, virtual: str, target: str
+) -> bool:
+    """Whether a link leads to a directory its own name runs through.
+
+    Args:
+        links (LinkView): the namespace's symlink facts.
+        root (PathSpec): the operand the name was walked from.
+        virtual (str): the link's name, below or at the operand.
+        target (str): the directory it resolves to.
+    """
+    base = root.virtual.rstrip("/") or "/"
+    above = virtual
+    while above != base:
+        above = above.rpartition("/")[0] or "/"
+        if links.resolve(above) == target:
+            return True
+    return False
+
+
 async def _follow(
     virtual: str,
     root: PathSpec,
@@ -179,13 +213,18 @@ async def _follow(
     """What dereferencing puts in the archive in place of one symlink.
 
     The member keeps the link's own name and takes the target's content,
-    which is what dereferencing means. Two links resolving to the same
-    file are not a loop and both are archived; a real loop is whatever
-    ``resolve`` refuses to resolve, since the namespace already walks
-    the chain under a hop limit and raises ELOOP at the end of it.
+    which is what dereferencing means. The entries can be links in turn,
+    for the caller to follow. Two links resolving to the same file are not
+    a loop and both are archived. A chain ``resolve`` refuses is ELOOP,
+    and so is a link back to a directory its own name runs through, which
+    is where the real tools diverge: GNU tar follows one until its disk or
+    its stack is full, and Info-ZIP until the kernel stops it 40 links
+    down. Both archivers stop at the first turn here, as ``find -L`` does,
+    with everything the loop holds already archived once.
 
     Args:
-        virtual (str): the link's absolute virtual path.
+        virtual (str): the link's absolute virtual path, under the names
+            of the links followed to it.
         root (PathSpec): the operand, for backend keys.
         stat (StatFn): backend stat.
         walk (WalkFn): subtree listing, by find type.
@@ -233,6 +272,8 @@ async def _follow(
         )
     if not recurse:
         return [Entry(name_path=virtual, kind="dir", stamped=spec)], [], "", []
+    if _leads_back(links, root, virtual, target):
+        return [], [], posix_phrase(FsCondition.ELOOP), []
     entries, crossings, unreadable = await _subtree(
         root, target, virtual, walk, links, mounts
     )
@@ -269,20 +310,27 @@ def stat_operands(
     paths: Sequence[PathSpec],
     links: LinkView | None,
     mounts: MountView | None,
+    reads: SiblingReads,
+    descends: Callable[[PathSpec], bool],
 ) -> StatFn:
     """``stat`` for a line's operands, asked together as the first is, as
     many at a time as their mount takes. A link's own row is the
-    namespace's, so no mount is asked for one.
+    namespace's, so no mount is asked for one. The directories among them
+    are the ones ``reads`` lists ahead.
 
     Args:
         stat (StatFn): backend stat, raising when nothing is there.
         paths (Sequence[PathSpec]): the operands, in the order scanned.
         links (LinkView | None): the namespace's symlink facts.
         mounts (MountView | None): where the mount boundaries are.
+        reads (SiblingReads): the listings the walk reads ahead.
+        descends (Callable[[PathSpec], bool]): whether a directory operand
+            contributes its contents as well as itself.
     """
     if mounts is None:
         return stat
-    return SiblingReads(mounts.concurrent_reads).stats(
+    alone = {path.virtual for path in paths if not descends(path)}
+    return reads.stats(
         stat,
         [
             path
@@ -290,6 +338,7 @@ def stat_operands(
             if path.walk_error is None
             and (links is None or links.stat_at(path.virtual) is None)
         ],
+        opens=lambda virtual, _: virtual not in alone,
         root_of=mounts.root_of,
     )
 
@@ -363,11 +412,19 @@ async def scan_operand(
         if root_stat.type != FileType.DIRECTORY:
             entries.append(
                 Entry(
-                    name_path=base, kind="file", read=path, size=root_stat.size
+                    name_path=base,
+                    kind="file",
+                    read=path,
+                    size=root_stat.size,
+                    found=root_stat,
                 )
             )
         else:
-            entries.append(Entry(name_path=base, kind="dir", stamped=path))
+            entries.append(
+                Entry(
+                    name_path=base, kind="dir", stamped=path, found=root_stat
+                )
+            )
             if recurse:
                 try:
                     below, crossings, closed = await _subtree(
@@ -390,7 +447,12 @@ async def scan_operand(
                 problems.extend(_unreadable_problems(closed))
     if dereference and links is not None:
         expanded: list[Entry] = []
-        for entry in entries:
+        budget = YieldBudget()
+        # What a link leads to takes its place, links of its own included.
+        left = entries[::-1]
+        while left:
+            await budget.run()
+            entry = left.pop()
             if entry.kind != "link":
                 expanded.append(entry)
                 continue
@@ -404,7 +466,7 @@ async def scan_operand(
                     )
                 )
                 continue
-            expanded.extend(followed)
+            left.extend(reversed(followed))
             problems.extend(
                 Problem(path=entry.name_path, reason=reason) for reason in why
             )
@@ -429,7 +491,7 @@ def link_time(links: LinkView | None, name: str) -> int | None:
 
 
 async def recorded_stamp(
-    stat: StatFn, path: PathSpec | None
+    stat: StatFn, path: PathSpec | None, row: FileStat | None = None
 ) -> tuple[int | None, int | None, int | None]:
     """What an archive records of a file or a directory from its stat:
     its modification time, permission bits and size, none where the
@@ -438,12 +500,14 @@ async def recorded_stamp(
     Args:
         stat (StatFn): backend stat.
         path (PathSpec | None): the file or directory; None for a link.
+        row (FileStat | None): its stat, where the scan kept one.
     """
     if path is None:
         return None, None, None
-    try:
-        row = await stat(path)
-    except FS_ERRORS as exc:
-        logger.debug("no stamp for %s: %s", path.virtual, exc)
-        return None, None, None
+    if row is None:
+        try:
+            row = await stat(path)
+        except FS_ERRORS as exc:
+            logger.debug("no stamp for %s: %s", path.virtual, exc)
+            return None, None, None
     return stat_epoch(row.modified), posix_mode(row) & 0o7777, row.size

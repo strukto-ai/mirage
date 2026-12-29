@@ -177,7 +177,7 @@ async def expand_argv(
         expanded = [mark_globs(w) for w in expanded]
     # A command name may span several leading words (git-style, e.g.
     # `gws docs documents get`); the registry says how many.
-    consumed = registry.match_command_prefix(expanded)
+    consumed = registry.match_command_prefix(expanded, session_access(session))
     name = unmark_globs(" ".join(expanded[:consumed]))
 
     # Before anything reads the line: an option carrying a program hands

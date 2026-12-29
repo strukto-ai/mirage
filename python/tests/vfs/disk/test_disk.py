@@ -25,6 +25,7 @@ from mirage.cache.index import IndexConfig
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.core.disk.fs import stat as disk_stat
 from mirage.errors.types import QuotaExceededError
+from mirage.io.stream import ensure_stream, prime_stream
 from mirage.policy import Policy
 from mirage.types import (
     LINK_TARGET_KEY,
@@ -507,6 +508,36 @@ async def _searched(vfs: VFS) -> tuple[Workspace, list[tuple]]:
                 )
                 answers.append((line, ran.stdout, ran.stderr, ran.exit_code))
     return ws, answers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["replace", "truncate"])
+async def test_head_reads_one_open_file_when_disk_changes(tmp_path, change):
+    count = 1048577 if change == "replace" else 5
+    original = b"abc" + b"x" * (count - 2)
+    host = tmp_path / "file"
+    host.write_bytes(original)
+
+    class ChangingDisk(DiskVFS):
+        async def read(self, path, offset=0, size=None):
+            if change == "truncate" and offset == 0:
+                os.truncate(host, 3)
+            data = await super().read(path, offset, size)
+            if change == "replace" and offset == 0:
+                data = await prime_stream(ensure_stream(data))
+                other = tmp_path / "other"
+                other.write_bytes(b"z" * len(original))
+                other.replace(host)
+            return data
+
+    ws = Workspace({"/d": ChangingDisk(str(tmp_path))})
+    try:
+        result = await ws.shell(f"head -c {count} /d/file")
+        expected = original[:count] if change == "replace" else b"abc"
+        assert await result.materialize_stdout() == expected
+        assert result.exit_code == 0, await result.stderr_str()
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

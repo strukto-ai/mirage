@@ -694,12 +694,15 @@ async function externalRecords(
 // this reports the input and writes nothing. An output is named by the
 // word typed, as GNU echoes it. `--debug` warns once the operands are read,
 // ahead of whatever an input then fails with, and marks each record written.
+// `readOperands` is told every input, typed or listed, before the first is
+// read.
 // Mirrors sort in sort.py.
 export async function sortGeneric(
   paths: PathSpec[],
   ctx: Context,
   stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
   write?: (path: PathSpec, data: ByteSource) => Promise<void>,
+  readOperands?: (paths: readonly PathSpec[]) => void,
 ): Promise<CommandFnResult> {
   stream = stdinStream(stream, ctx.stdin)
   const fl = new FlagView(ctx.flags, specOf('sort'))
@@ -713,6 +716,7 @@ export async function sortGeneric(
     parsed = parseFlags(ctx.flags, paths, ctx.env)
     if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   }
+  readOperands?.(paths)
   const [ordered, io] = await sorted(paths, parsed, fl, ctx, stream, write)
   const debug = parsed.debug
   if (debug === null) return [ordered, io]

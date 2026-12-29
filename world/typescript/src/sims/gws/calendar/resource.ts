@@ -15,14 +15,19 @@
 import { createHash } from 'node:crypto'
 
 import type { JsonValue } from '../../../engine/index.ts'
-import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
+import { isPersonal, same } from './access.ts'
+import type { SeenCalendar } from './access.ts'
 import { instanceOf } from './recurrence.ts'
 import { formatEventTime } from './zone.ts'
 
 const GROUP = '@group.calendar.google.com'
+const NO_TIME = [
+  { dateTime: '2000-01-01T00:00:00Z', timeZone: 'UTC' },
+  { dateTime: '2000-01-02T00:00:00Z', timeZone: 'UTC' },
+] as const
 
 /** What a request says of the events it answers with. */
 export interface View {
@@ -34,9 +39,6 @@ export interface View {
 function defaultsOf(ev: CalendarEvent): JsonObj {
   return { reminders: { useDefault: ev.start.date === undefined } }
 }
-
-/** Calendar's access roles, the least first. */
-export const ROLES = ['freeBusyReader', 'reader', 'writerWithoutPrivateAccess', 'writer', 'owner']
 
 /** Whether the account sees more of an event than when it is. */
 export function isVisible(cal: CalendarEntry, ev: CalendarEvent): boolean {
@@ -84,34 +86,51 @@ export function uidOf(ev: CalendarEvent): string {
   return asStr(ev.details.iCalUID) ?? `${instanceOf(ev) ?? ev.id}@google.com`
 }
 
-export function organizerOf(cal: CalendarEntry): JsonObj {
-  return {
-    email: cal.id,
-    ...(cal.primary === true ? {} : { displayName: cal.summary }),
-    self: true,
-  }
+// What a calendar somebody made is called where it stands for a person.
+function nameOf(cal: CalendarEntry): string | undefined {
+  return isPersonal(cal) ? undefined : cal.summary
 }
 
-// A row need not say who made it: on a calendar the account writes to that is
-// the account, on any other the calendar.
-function creatorOf(st: GwsState, cal: CalendarEntry, ev: CalendarEvent): JsonObj {
-  const shared = cal.accessRole === 'freeBusyReader' || cal.accessRole === 'reader'
-  const email =
-    asStr(asObj(ev.details.creator).email) ?? (shared ? cal.id : st.account().emailAddress)
-  return { email, ...(email === cal.id ? { self: true } : {}) }
+/** Whose event it is: the calendar's it is on, unless that has a copy. */
+export function organizerOf(cal: CalendarEntry, ev: CalendarEvent): JsonObj {
+  const { email, displayName } = asObj(ev.details.organizer)
+  const named = asStr(email) ?? cal.id
+  if (!same(named, cal.id)) {
+    return { email: named, ...(displayName === undefined ? {} : { displayName }) }
+  }
+  const name = displayName ?? nameOf(cal)
+  return { email: named, ...(name === undefined ? {} : { displayName: name }), self: true }
+}
+
+/** Who made an event. A row need not say: then it is whose calendar it is on. */
+export function creatorOf(cal: CalendarEntry, ev: CalendarEvent, holder: string): JsonObj {
+  const email = asStr(asObj(ev.details.creator).email) ?? holder
+  return { email, ...(same(email, cal.id) ? { self: true } : {}) }
 }
 
 function guestsOf(cal: CalendarEntry, ev: CalendarEvent, most?: number): JsonObj {
-  if (ev.attendees === undefined) return {}
-  const own = cal.id.toLowerCase()
+  if (asObjArr(ev.attendees).length === 0) return {}
+  const organizer = asStr(organizerOf(cal, ev).email) ?? cal.id
+  const is = (guest: JsonObj, address: string): boolean => same(asStr(guest.email) ?? '', address)
+  const name = nameOf(cal)
   const guests = asObjArr(ev.attendees).map((guest): JsonObj => ({
+    ...(name !== undefined && is(guest, cal.id) ? { displayName: name } : {}),
     ...guest,
-    ...(asStr(guest.email)?.toLowerCase() === own ? { organizer: true, self: true } : {}),
+    ...(is(guest, organizer) ? { organizer: true } : {}),
+    ...(is(guest, cal.id) ? { self: true } : {}),
     responseStatus: guest.responseStatus ?? 'needsAction',
   }))
   return most === undefined || guests.length <= most
     ? { attendees: guests }
     : { attendees: guests.filter((guest) => guest.self === true), attendeesOmitted: true }
+}
+
+/** An event with the guests `address` may see: itself alone, where its organizer hides the rest. */
+export function seenBy(address: string, cal: CalendarEntry, ev: CalendarEvent): CalendarEvent {
+  const organizer = asStr(organizerOf(cal, ev).email) ?? cal.id
+  if (ev.details.guestsCanSeeOtherGuests !== false || same(address, organizer)) return ev
+  const own = asObjArr(ev.attendees).filter(({ email }) => same(asStr(email) ?? '', address))
+  return { ...ev, attendees: own }
 }
 
 function meetLinkOf(ev: CalendarEvent): JsonObj {
@@ -145,31 +164,38 @@ export function cancelledStub(ev: CalendarEvent, tz: string): JsonObj {
 }
 
 export function fmtEvent(
-  st: GwsState,
-  cal: CalendarEntry,
+  cal: SeenCalendar,
   ev: CalendarEvent,
   { tz, maxAttendees }: View,
 ): JsonObj {
   const link = `${ev.id} ${cal.id.replace(GROUP, '@g')}`
   const { recurrence } = ev.details
+  // One a guest was taken off, or that moved to another calendar, says only that it is gone.
+  const gone =
+    ev.status === 'cancelled' &&
+    organizerOf(cal, ev).self !== true &&
+    !asObjArr(guestsOf(cal, ev).attendees).some(({ self }) => self === true)
+  const [start, end] = gone ? NO_TIME : [ev.start, ev.end]
   const out: JsonObj = {
     kind: 'calendar#event',
     etag: etagOf(ev),
     id: ev.id,
     status: ev.status,
-    start: { ...formatEventTime(ev.start, tz) },
-    end: { ...formatEventTime(ev.end, tz) },
-    created: ev.created,
+    start: { ...formatEventTime(start, tz) },
+    end: { ...formatEventTime(end, tz) },
     updated: ev.updated,
     iCalUID: uidOf(ev),
     htmlLink: `https://www.google.com/calendar/event?eid=${Buffer.from(link).toString('base64url')}`,
-    eventType: 'default',
-    ...(recurrence === undefined || cal.accessRole === 'freeBusyReader' ? {} : { recurrence }),
+    ...(recurrence === undefined || gone || cal.accessRole === 'freeBusyReader'
+      ? {}
+      : { recurrence }),
     ...seriesFields(ev, tz),
   }
+  if (gone) return { ...out, transparency: 'transparent' }
   // The rest never reaches a caller who may only see when the event is, which
   // is what makes a day directory on such a calendar render opaque busy blocks.
-  if (!isVisible(cal, ev)) return out
+  if (!isVisible(cal, ev)) return { ...out, visibility: 'private' }
+  const seen = seenBy(cal.id, cal, ev)
   const text: Record<string, JsonValue | undefined> = {
     summary: ev.summary,
     description: ev.description,
@@ -178,13 +204,15 @@ export function fmtEvent(
   for (const [name, value] of Object.entries(text)) if (value !== undefined) out[name] = value
   return {
     ...out,
-    organizer: organizerOf(cal),
+    created: ev.created,
+    eventType: 'default',
     sequence: 0,
     ...defaultsOf(ev),
     ...meetLinkOf(ev),
     ...ev.details,
-    creator: creatorOf(st, cal, ev),
-    ...guestsOf(cal, ev, maxAttendees),
+    organizer: organizerOf(cal, ev),
+    creator: creatorOf(cal, ev, cal.holder),
+    ...guestsOf(cal, seen, maxAttendees),
     ...seriesFields(ev, tz),
   }
 }

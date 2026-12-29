@@ -989,6 +989,20 @@ export class MountRegistry {
     return this.mountList.filter((m) => m.visible === null || m.visible(sessionId))
   }
 
+  /** The mounts whose roots a session sees. Mirrors Python's shown_mounts. */
+  shownMounts(access?: SessionAccess): MountEntry[] {
+    const visibility = sessionVisibility(access)
+    return this.visibleMounts(access?.sessionId).filter((m) => pathVisible(visibility, m.prefix))
+  }
+
+  /**
+   * The mount a session finds a path on, which for a path that is not there is
+   * the one that would hold it. Mirrors Python's shown_mount_for.
+   */
+  shownMountFor(path: string, access?: SessionAccess): MountEntry | null {
+    return owningMount(this.shownMounts(access), path)
+  }
+
   allMounts(): readonly MountEntry[] {
     return this.mountList
   }
@@ -1087,9 +1101,10 @@ export class MountRegistry {
    * may span several words ("gws docs documents get"), git-style. A nested
    * name resolves from anywhere its owning mount is reachable, so this
    * scans every mount (mirroring mountForCommand) and returns the longest
-   * prefix any mount recognises, or 1 (bare first token) when none does.
+   * prefix any mount the session sees recognises, or 1 (bare first token) when
+   * none does.
    */
-  matchCommandPrefix(words: string[]): number {
+  matchCommandPrefix(words: string[], access?: SessionAccess): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command
     // under the same first word (`himalaya message send`): dispatch is
@@ -1097,10 +1112,12 @@ export class MountRegistry {
     // head alone is the command name.
     if (words[0] !== undefined && this.tools.get(words[0]) !== null) return 1
     let best = 1
+    const visibility = sessionVisibility(access)
     const candidates = [...this.mountList]
     if (this.rootRef !== null) candidates.push(this.rootRef)
     for (const mount of candidates) {
-      best = Math.max(best, mount.longestCommandMatch(words))
+      const found = mount.longestCommandMatch(words)
+      if (found > best && pathVisible(visibility, mount.prefix)) best = found
     }
     return best
   }
@@ -1109,7 +1126,8 @@ export class MountRegistry {
    * Candidates for discovery and admission, without readying a backend.
    * A path or working directory that owns the command selects it; fallback
    * retains root-first, then longest-prefix registration order. A bound
-   * mount stays authoritative so the dispatcher owns visibility refusals.
+   * mount stays authoritative so the dispatcher owns visibility refusals, but
+   * for one whose own command the session cannot run (`standIn`).
    */
   commandCandidates(
     cmdName: string,
@@ -1119,12 +1137,42 @@ export class MountRegistry {
   ): MountEntry[] {
     const first = pathScopes[0]
     const visible = this.visibleMounts(access?.sessionId)
-    const mount = owningMount(visible, first?.virtual ?? cwd)
+    const at = first?.virtual ?? cwd
+    let mount = owningMount(visible, at)
+    if (
+      mount !== null &&
+      (mount.overrides(cmdName) ||
+        (first !== undefined && mount.resolveCommand(cmdName) === null)) &&
+      !pathVisible(sessionVisibility(access), mount.prefix)
+    ) {
+      mount = this.standIn(cmdName, mount, first, visible, access)
+    }
     if (mount !== null && mount.resolveCommand(cmdName) !== null) {
       return [mount]
     }
     if (mount !== null && first !== undefined) return []
     return this.fallbackCandidates(cmdName, access, visible)
+  }
+
+  /**
+   * The mount a line binds to where `owner` is not shown: one that runs mirage's
+   * own command, which asks the dispatcher for the path and reports it missing.
+   * For a name mirage has no command by, the mount that would hold the path, else
+   * `owner`, which refuses to run it. No mount's own command is handed the path
+   * (`MountEntry.unseen`). Mirrors Python's `_stand_in`.
+   */
+  private standIn(
+    cmdName: string,
+    owner: MountEntry,
+    path: PathSpec | undefined,
+    visible: readonly MountEntry[],
+    access?: SessionAccess,
+  ): MountEntry {
+    const shown = path === undefined ? null : this.shownMountFor(path.virtual, access)
+    const runs = [...(shown === null ? [] : [shown]), ...visible].find(
+      (mount) => !mount.overrides(cmdName) && mount.resolveCommand(cmdName) !== null,
+    )
+    return runs ?? shown ?? owner
   }
 
   /** The first discovery candidate; selecting execution may refuse ambiguity. */
@@ -1249,7 +1297,7 @@ export class MountRegistry {
     const mount = this.executionMount(cmdName, pathScopes, cwd, argv, access)
     const first = pathScopes[0]
     if (mount === null && first !== undefined) {
-      const owner = this.tryMountFor(first.virtual)
+      const owner = this.shownMountFor(first.virtual, access)
       if (owner !== null) throw new MountCommandUnsupported(cmdName, owner.vfs.name, first.rawPath)
     }
     if (mount === null) return null

@@ -1924,3 +1924,132 @@ async def test_an_index_that_named_no_file_counts_as_a_search():
         )
     finally:
         await ws.close()
+
+
+async def _own_search(_client, paths, _texts, _ctx):
+    return "".join(f"{p.virtual}:own\n" for p in paths).encode(), IOResult()
+
+
+def _register_own_search(ws: Workspace, name: str, *switches: str) -> None:
+    spec = CommandSpec(
+        arguments=(
+            *(Argument(field, action="store_true") for field in switches),
+            Argument("pattern", nargs="?"),
+            Argument("paths", type="path", nargs="*"),
+        )
+    )
+    ws.mount("/own").register(
+        Command(name, spec=spec, vfs=None, filetype=None, fn=_own_search)
+    )
+
+
+@pytest.mark.asyncio
+async def test_whole_grep_follows_foreign_links_under_their_own_names():
+    ws = Workspace(
+        {"/own": RAMVFS(), "/other": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        _register_own_search(ws, "grep", "-R", "-r")
+        setup = await ws.shell(
+            "echo hit > /other/f; ln -s /other /own/l; "
+            "echo hit > /own/local; ln -s local /own/same"
+        )
+        assert setup.exit_code == 0
+        result = await ws.shell("grep -R hit /own")
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"/own:own\n/own/l/f:hit\n",
+            b"",
+        )
+        relative = await ws.shell("cd /own && grep -R hit .")
+        assert relative.stdout == b"/own:own\n./l/f:hit\n"
+        plain = await ws.shell("grep -r hit /own /other/f")
+        assert plain.stdout == b"/own:own\n/other/f:hit\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operand,hidden,output",
+    [
+        (
+            "/own/sub",
+            [],
+            "/own/sub:own\n/own/outside:own\n/own/sub/alias/in/f:hit\n",
+        ),
+        (
+            "/own/chain",
+            [],
+            "/own/chain:own\n/own/next:own\n/own/outside:own\n"
+            "/own/chain/link/hop/in/f:hit\n",
+        ),
+        ("/own", [], "/own:own\n/own/outside/in/f:hit\n"),
+        ("/own/sub", ["/own/outside/in"], "/own/sub:own\n"),
+        ("/own/chain", ["/own/outside/in"], "/own/chain:own\n"),
+    ],
+)
+async def test_whole_grep_reaches_nested_mount_once_through_local_alias(
+    operand, hidden, output
+):
+    store = BatchedRAM()
+    ws = Workspace(
+        {"/own": RAMVFS(), "/own/outside/in": store}, mode=MountMode.WRITE
+    )
+    try:
+        _register_own_search(ws, "grep", "-R")
+        setup = await ws.shell(
+            "mkdir /own/sub /own/chain /own/next; "
+            "ln -s /own/outside /own/sub/alias; "
+            "ln -s /own/next /own/chain/link; "
+            "ln -s /own/outside /own/next/hop; "
+            "echo hit > /own/outside/in/f"
+        )
+        assert setup.exit_code == 0
+        ws.create_session("s", profile={"paths": {"hide": hidden}})
+        result = await ws.shell(f"grep -R hit {operand}", session_id="s")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (0, output, "")
+        assert bool(store.reads or store.batches) == (not hidden)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_whole_rg_applies_ancestor_ignores_before_entering_mounts():
+    calls = _Calls(None)
+    ws = Workspace(
+        {
+            "/own": RAMVFS(),
+            "/own/skip/in": RAMVFS(),
+            "/own/keep/in": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+        policies=[calls],
+    )
+    try:
+        _register_own_search(ws, "rg", "--no-ignore")
+        setup = await ws.shell(
+            "echo skip/ > /own/.ignore; echo hit > /own/skip/in/f; "
+            "echo hit > /own/keep/in/f"
+        )
+        assert setup.exit_code == 0
+        calls.seen.clear()
+        result = await ws.shell("rg hit /own")
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"/own:own\n/own/keep/in/f:hit\n",
+            b"",
+        )
+        assert not [call for call in calls.seen if "/own/skip" in call]
+        all_files = await ws.shell("rg --no-ignore hit /own")
+        assert sorted((await all_files.stdout_str()).splitlines()) == [
+            "/own/keep/in/f:hit",
+            "/own/skip/in/f:hit",
+            "/own:own",
+        ]
+    finally:
+        await ws.close()

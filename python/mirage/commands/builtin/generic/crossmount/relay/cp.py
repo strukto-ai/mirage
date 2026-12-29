@@ -27,6 +27,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     transfer_primitives,
 )
 from mirage.commands.builtin.utils.links import (
+    link_location,
     link_view,
     mount_view,
     typed_link,
@@ -40,6 +41,11 @@ from mirage.types import FileStat, PathSpec
 from mirage.view.types import LinkSubtree, MountView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.files import Files, reader_of
+from mirage.workspace.planner.walk import (
+    ReadTree,
+    dispatched_read_tree,
+    subtree_walk,
+)
 
 
 def _device_of(
@@ -101,6 +107,28 @@ async def _own_filesystem(
     return await readdir(path, **kwargs)
 
 
+async def _own_tree(
+    read_tree: ReadTree,
+    mounts: MountView,
+    starts: set[str],
+    path: PathSpec,
+    **kwargs: Any,
+) -> dict[str, FileStat] | None:
+    """A subtree read as ``cp -x`` uses it: none of a mount root that is no
+    operand, which ``_own_filesystem`` lists as empty.
+
+    Args:
+        read_tree (ReadTree): the subtree read.
+        mounts (MountView): the mount boundaries.
+        starts (set[str]): the operands, whose own mounts are copied.
+        path (PathSpec): the directory being read.
+        **kwargs (Any): the read's options.
+    """
+    if path.virtual not in starts and mounts.is_root(path.virtual):
+        return None
+    return await read_tree(path, **kwargs)
+
+
 def _own_links(
     subtree: LinkSubtree,
     mounts: MountView,
@@ -160,8 +188,15 @@ async def run_cp(
     stat = stat_op(dispatch)
     strategy = transfer_primitives(dispatch)
     links = link_view(vfs)
+    read_tree: ReadTree = dispatched_read_tree(
+        dispatch,
+        mounts,
+        None if links is None else partial(link_location, links),
+        crossing=True,
+    )
     if fl.as_bool("one_file_system") and vfs is not None and mounts:
         starts = {s.virtual for s in scopes}
+        read_tree = partial(_own_tree, read_tree, mounts, starts)
         strategy = replace(
             strategy,
             readdir=partial(_own_filesystem, strategy.readdir, mounts, starts),
@@ -207,4 +242,6 @@ async def run_cp(
         reads=reads,
         concurrent_reads=mounts.concurrent_reads if mounts else None,
         root_of=mounts.root_of if mounts else None,
+        answers=mounts.answers if mounts else None,
+        walker=lambda: subtree_walk(read_tree, strategy.readdir, stat, mounts),
     )

@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -10,6 +11,7 @@ from mirage.commands.builtin.generic.head import (
     parse_flags,
 )
 from mirage.commands.config import Context
+from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.fs import eacces, efbig
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
@@ -18,7 +20,10 @@ from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.files import Files
+from mirage.workspace.types import MountRow
 from tests.commands.builtin.conftest import TrackedSource as _Tracked
+from tests.fixtures.readers import readers
 
 
 async def _head_generic(paths, ctx, *args, **kwargs):
@@ -182,8 +187,9 @@ def _counted_reads(body: bytes, reads: list[str]):
         ({"bytes": "12"}, None, b"a\nb\nc\n", 12),
         ({"bytes": "6"}, 6, b"a\nb\nc\n", None),
         ({"bytes": "-2"}, 6, b"a\nb\n", None),
-        ({"bytes": "2M"}, 3 << 20, b"a\nb\nc\n", None),
+        ({"bytes": "10"}, 16, b"a\nb\nc\n", 10),
         ({"bytes": "2M"}, None, b"a\nb\nc\n", None),
+        ({"bytes": "2M"}, 3 << 20, b"a\nb\nc\n", None),
     ],
 )
 async def test_head_uses_a_range_for_a_bounded_prefix(
@@ -214,6 +220,61 @@ async def test_head_uses_a_range_for_a_bounded_prefix(
     assert stats == ["/t"]
     assert windows == ([] if window is None else [("/t", 0, window)])
     assert reads == (["/t"] if window is None else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "room,expected",
+    [(2, [(0, 2), (2, 2), (4, 1)]), (8, [(0, 5), (2, 3), (4, 1)])],
+)
+async def test_head_resumes_capped_ranges_within_the_memory_budget(
+    room, expected
+):
+    data = b"abcdef"
+    windows = []
+    mount = MountRow(
+        prefix="/",
+        resource_type="s3",
+        mode=MountMode.READ,
+        calls=frozenset({"read", "read_range", "read_versioned_range"}),
+    )
+    vfs = Files(AsyncMock(), readers([mount]))
+
+    async def stat(p: PathSpec) -> FileStat:
+        return FileStat(
+            name=p.virtual,
+            type=FileType.FILE,
+            size=len(data),
+            fingerprint="v1",
+        )
+
+    async def read_range(p: PathSpec, offset: int, size: int):
+        windows.append((offset, size))
+        for byte in data[offset : offset + min(size, 2)]:
+            yield bytes([byte])
+
+    async def preview():
+        out, _ = await _head_generic(
+            [PathSpec.from_str_path("/t")],
+            Context(flags={"bytes": "5"}, vfs=vfs),
+            stat,
+            _counted_reads(data, []),
+            read_range=read_range,
+        )
+        return await _drain(out)
+
+    token = set_mount_gate(mount.prefix, mount.mode)
+    try:
+        with pytest.raises(MemoryExhausted):
+            await run_with_memory(MemoryBudget(4, lambda: 4), preview())
+        assert not windows
+        assert (
+            await run_with_memory(MemoryBudget(room, lambda: 0), preview())
+            == b"abcde"
+        )
+        assert windows == expected
+    finally:
+        reset_caller(token)
 
 
 async def _first_lines_or_fail(p: PathSpec, n: int) -> bytes:

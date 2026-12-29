@@ -78,13 +78,17 @@ const tar: CommandFn = async (_client, paths, texts, ctx) => {
       true,
     )
   }
-  return tarGeneric(parsed, resolved, texts, ctx, {
-    stream: files.read,
-    stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
-    walk,
-    isDir: isDirOf(files),
-    reads: files.readsFiles,
-  })
+  try {
+    return await tarGeneric(parsed, resolved, texts, ctx, {
+      stream: files.read,
+      stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
+      walk,
+      isDir: isDirOf(files),
+      reads: files.readsFiles,
+    })
+  } finally {
+    await walk.reads.close()
+  }
 }
 
 export const BUILDER: GenericCommand = {

@@ -6972,6 +6972,671 @@
       ]
     },
     {
+      "id": "a-line-over-mounts-runs-the-command-each-registers",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/in": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "printf 'one\\nHIT two\\n' | tee /own/a > /ram/a; echo 'hit in' > /own/in/c",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "arguments": [
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "-r",
+              "action": "store_true"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "arguments": [
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "arguments": [
+            {
+              "name": "-c"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "arguments": [
+            {
+              "name": "-l",
+              "action": "store_true"
+            },
+            {
+              "name": "-s",
+              "action": "store_true"
+            },
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
+              "name": "-t",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "grep -in hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep i n hit /own/a\n/ram/a:2:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "i": true,
+                  "n": true
+                },
+                "texts": [
+                  "hit"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -in hit /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:2:HIT two\ngrep i n hit /own/a\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat -n /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "     1\tcat /own/a\n     2\tone\n     3\tHIT two\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a\nstat c /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "stat",
+                "flags": {
+                  "c": "%n"
+                },
+                "order": [
+                  "c"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/own:\nls /own\n\n/ram:\na\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -r hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep r hit /own\n/own/in/c:hit in\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R /own\n\n/own/in:\nc\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -c hit /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "grep: invalid option -- 'c'\nTry 'grep --help' for more information.\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -t /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: incompatible command grammar for /own\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "mkdir /ram/empty; echo x > /own/b; ls -lsi /own/b /ram/empty /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls args_l i s /own/a\nls args_l i s /own/b\n\n/ram/empty:\ntotal 0\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "ls",
+                "flags": {"args_l": true, "s": true, "i": true},
+                "order": ["args_l", "s", "i"],
+                "paths": ["/own/a", "/own/b"]
+              }
+            ]
+          }
+        },
+        {
+          "op": "session",
+          "id": "restricted",
+          "profile": {"paths": {"hide": ["/ram", "/own/b"]}}
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "grep -i hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "grep i hit /own/a\n",
+              "stderr": "grep: /ram/a: No such file or directory\n"
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {"i": true},
+                "texts": ["hit"],
+                "paths": ["/own/a"]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "ls /own/b /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "ls /own/a\n",
+              "stderr": "ls: cannot access '/own/b': No such file or directory\n"
+            },
+            "command_calls": [{"name": "ls", "paths": ["/own/a"]}]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "ls -t /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: cannot access '/own/b': No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "cat /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "cat /own/a\n",
+              "stderr": "cat: /own/b: No such file or directory\n"
+            },
+            "command_calls": [{"name": "cat", "paths": ["/own/a"]}]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "stat -c %n /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "stat: cannot statx '/own/b': No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "stat -c %n /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "stat c /own/a\n",
+              "stderr": "stat: cannot statx '/own/b': No such file or directory\n"
+            },
+            "command_calls": [
+              {
+                "name": "stat",
+                "flags": {
+                  "c": "%n"
+                },
+                "order": [
+                  "c"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-search-goes-on-only-through-folders-it-enters",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/skip/in": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own/.dot/in": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo hit | tee /own/skip/in/c /own/.dot/in/c > /ram/a; echo hit > '/ram/a b'",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "arguments": [
+            {
+              "name": "-r",
+              "action": "store_true"
+            },
+            {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
+              "name": "--exclude-dir"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rg",
+          "arguments": [
+            {
+              "name": "--hidden",
+              "action": "store_true"
+            },
+            {
+              "name": "pattern"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "arguments": [
+            {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
+              "name": "--hide",
+              "action": "append"
+            },
+            {
+              "name": "-Q",
+              "action": "store_true"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "arguments": [
+            {
+              "name": "-c",
+              "type": "path"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "grep -r --exclude-dir=skip hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep exclude_dir r hit /own\n/own/.dot/in/c:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hit /own\n/own/skip/in/c:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg --hidden hit /own /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hidden hit /own\n/own/.dot/in/c:hit\n/own/skip/in/c:hit\n/ram/a:hit\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -Q /ram /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "\"/own\":\nls Q /own\n\n\"/ram\":\n\"a\"\n\"a b\"\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c secret /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "stat: incompatible command grammar for /own/a\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c secret /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "stat: incompatible command grammar for /own/a\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R --hide=skip /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R hide /own\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "ls",
+                "paths": [
+                  "/own"
+                ],
+                "flags": {
+                  "R": true,
+                  "hide": [
+                    "skip"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R --hide=skip /own /own/.dot/in",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R hide /own\n\n/own/.dot/in:\nc\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "echo 'skip/' > /own/.ignore && rg hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hit /own\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "paths": [
+                  "/own"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ln -s /ram /own/l && grep -R --exclude-dir=skip hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R exclude_dir hit /own\n/own/.dot/in/c:hit\n/own/l/a:hit\n/own/l/a b:hit\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "paths": [
+                  "/own"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "mkdir /own/sub && ln -s /own/skip /own/sub/alias && grep -R hit /own/sub",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R hit /own/sub\ngrep R hit /own/skip\n/own/sub/alias/in/c:hit\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {"name": "grep", "paths": ["/own/sub"], "texts": ["hit"]},
+              {"name": "grep", "paths": ["/own/skip"], "texts": ["hit"]}
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -R --exclude-dir=alias hit /own/sub",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R exclude_dir hit /own/sub\n",
+              "stderr": ""
+            },
+            "command_calls": [{"name": "grep", "paths": ["/own/sub"]}]
+          }
+        }
+      ]
+    },
+    {
       "id": "mixed-file-grammars-refused-in-both-orders",
       "settings": {
         "mode": "write",
@@ -7035,6 +7700,354 @@
               "stdout": "",
               "stderr": "cat: incompatible command grammar for /b/file\n"
             }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/b",
+          "name": "grep",
+          "arguments": [{"name": "-i"}]
+        },
+        {
+          "op": "exec",
+          "command": "printf 'first\\n' | grep -f - /a/file /b/file",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "grep: incompatible command grammar for /b/file\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/a",
+          "name": "grep",
+          "arguments": [{"name": "input", "type": "path"}, {"name": "label"}]
+        },
+        {
+          "op": "session",
+          "id": "filtered",
+          "profile": {"paths": {"hide": ["/b"]}}
+        },
+        {
+          "op": "exec",
+          "session": "filtered",
+          "command": "cd /a && grep /b/file /a/label",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep /a/label /b/file\n",
+              "stderr": ""
+            },
+            "command_calls": [{"name": "grep", "paths": ["/b/file"], "texts": ["/a/label"]}]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mixed-searches-distinguish-pattern-files-from-expressions",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo HIT > /own/rules; printf 'a\\n*.bak\\n' > /own/drop; printf 'one\\nHIT two\\n' | tee /own/a > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "grep",
+          "read_stdin": true,
+          "arguments": [
+            {
+              "name": "-e",
+              "action": "append"
+            },
+            {
+              "name": "-f",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "--include",
+              "action": "append"
+            },
+            {
+              "name": "--exclude-from",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rg",
+          "read_stdin": true,
+          "arguments": [
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
+              "name": "-n",
+              "action": "store_true"
+            },
+            {
+              "name": "-e",
+              "action": "append"
+            },
+            {
+              "name": "-f",
+              "type": "path",
+              "action": "append"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "exec",
+          "command": "rg -in -e hit /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg e i n /own/a\n/ram/a:2:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "i": true,
+                  "n": true,
+                  "e": [
+                    "hit"
+                  ]
+                },
+                "order": [
+                  "i",
+                  "n",
+                  "e"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg -f /own/rules /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\nrg f /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -f /own/rules /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep f /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep --include=unused --exclude-from /own/drop --include=a -e absent -f /own/rules -e missing /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\ngrep e exclude_from f include /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "include": [
+                    "unused",
+                    "a"
+                  ],
+                  "exclude_from": [
+                    {
+                      "path": "/own/drop"
+                    }
+                  ],
+                  "e": [
+                    "absent",
+                    "missing"
+                  ],
+                  "f": [
+                    {
+                      "path": "/own/rules"
+                    }
+                  ]
+                },
+                "order": [
+                  "include",
+                  "exclude_from",
+                  "include",
+                  "e",
+                  "f",
+                  "e"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf 'HIT\\nmissing\\n' | grep -f - /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\ngrep f /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "-"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ],
+                "stdin": "HIT\nmissing\n"
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf '*.bak\\n' | grep --exclude-from - -e HIT /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep e exclude_from /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {"exclude_from": [{"raw": "-"}], "e": ["HIT"]},
+                "order": ["exclude_from", "e"],
+                "paths": ["/own/a"],
+                "stdin": "*.bak\n"
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf HIT | rg -f - /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg f /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "-"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ],
+                "stdin": "HIT"
+              }
+            ]
           }
         }
       ]
@@ -7996,6 +9009,561 @@
               "stdout": "old\n",
               "stderr": ""
             }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-path-out-of-view-is-missing-whatever-its-mount-registers",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo x | tee /own/a > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "stdout": "own cat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "stdout": "own ls\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "stdout": "own stat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rm",
+          "stdout": "own rm\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter",
+          "stdout": "own meter\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter read",
+          "stdout": "own meter read\n"
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /ram/a /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: cannot access '/own': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own /ram",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram:\na\n",
+              "stderr": "ls: cannot access '/own': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "stat: cannot statx '/own/a': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rm -f /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "head /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "x\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 127,
+              "stdout": "",
+              "stderr": "bash: line 1: meter: command not found\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter read /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 127,
+              "stdout": "",
+              "stderr": "bash: line 1: meter: command not found\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "man meter",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 16,
+              "stdout": "",
+              "stderr": "No manual entry for meter\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a; meter read",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "own cat\nown meter read\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-hidden-file-is-missing-beside-one-on-another-mount",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo x | tee /own/a /own/h > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "stdout": "own cat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "stdout": "own ls\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "stdout": "own stat\n"
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own/h"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/h: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/h: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram/a\n",
+              "stderr": "ls: cannot access '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram/a\n",
+              "stderr": "ls: cannot access '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /own/h /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "/ram/a\n",
+              "stderr": "stat: cannot statx '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /ram/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "/ram/a\n",
+              "stderr": "stat: cannot statx '/own/h': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a; ls /own; stat /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "own cat\nown ls\nown stat\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-hidden-file-is-not-handed-to-its-mounts-own-command",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "mkdir /own/k && echo x | tee /own/a /own/h > /own/k/x && ln -s /own/h /own/l",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "wc",
+          "arguments": [
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter",
+          "arguments": [
+            {
+              "name": "--from",
+              "type": "path"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own/h",
+                "/own/k"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/k/x",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/k/x: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/l",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/l: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter --from /own/h /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "meter: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cd /own && meter h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "meter: h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "xargs meter <<< /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 123,
+              "stdout": "",
+              "stderr": "meter: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "wc /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "wc",
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/h",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "wc /own/h\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "wc",
+                "paths": [
+                  "/own/h"
+                ]
+              }
+            ]
           }
         }
       ]

@@ -656,6 +656,17 @@ describe('recursive metadata flags (-R)', () => {
     await ws.close()
   })
 
+  it('chown -RL ends at a loop below a link', async () => {
+    const [ws] = makeWs()
+    await run(ws, 'mkdir -p /data/tree /data/far; echo x > /data/far/f')
+    await run(ws, 'ln -s /data/far /data/tree/l; ln -s ../tree /data/far/up')
+    const [code, , err] = await run(ws, 'chown -RL nobody /data/tree')
+    expect([code, err]).toEqual([0, ''])
+    const [, out] = await run(ws, 'stat -c %U /data/tree /data/far /data/far/f')
+    expect(out).toBe('nobody\n'.repeat(3))
+    await ws.close()
+  })
+
   it('chgrp -R reaches links and files alike', async () => {
     const [ws] = makeWs()
     await run(ws, 'mkdir -p /data/tree')

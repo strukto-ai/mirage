@@ -951,6 +951,28 @@ describe('treeWalk', () => {
     expect(mount.calls).toEqual(['stat /m', 'stat /m/zz'])
   })
 
+  it('asks for a folder below a link on its own', async () => {
+    // The answer holds the link as a leaf, so nothing in it covers what a
+    // walk that follows the link meets below.
+    const above = new Mount(new Map([['l', new FileStat({ name: 'l', type: FileType.SYMLINK })]]))
+    const below = new Mount(
+      new Map([
+        ['e', new FileStat({ name: 'e', type: DIR })],
+        ['e/f', new FileStat({ name: 'f', type: FileType.FILE, size: 3 })],
+      ]),
+    )
+    const [readdir, stat] = treeWalk(
+      (path, limit, level) => (path.virtual === '/m' ? above : below).readTree(path, limit, level),
+      above.readdir,
+      above.stat,
+    )
+    await readdir(at('/m'))
+    expect(await readdir(at('/m/l/d'))).toEqual(['/m/l/d/e'])
+    expect(await readdir(at('/m/l/d/e'))).toEqual(['/m/l/d/e/f'])
+    expect((await stat(at('/m/l/d/e/f'))).size).toBe(3)
+    expect([above.asked, below.asked, above.calls]).toEqual([['/m'], ['/m/l/d'], []])
+  })
+
   it.each([
     ['none', new Mount(null)],
     ['declined', new Mount(null, walkDeclined)],
@@ -1125,6 +1147,20 @@ describe('WalkBudget', () => {
     expect(budget.stoppedAt('/m')).toBe(true)
     expect(budget.spent).toEqual(new Map([['/m', 2]]))
     expect(budget.stopped).toEqual([`/m: ${stop(1)}`, `/m: ${stop(2)}`])
+  })
+
+  it('charges the mount a link leads to', () => {
+    const mounts = {
+      ...limits({ '/m/': -1, '/far/': 2 }),
+      landing: (path: string) => path.replace('/m/link', '/far'),
+    }
+    const budget = new WalkBudget(at('/m'), mounts)
+    expect(budget.listingLimit('/m')).toBeNull()
+    expect(budget.listingLimit('/m/link/d')).toBe(3)
+    expect([0, 1, 2].map(() => budget.spend('/m/link/d'))).toEqual([true, true, false])
+    expect(budget.opens('/m/link')).toBe(false)
+    expect(budget.spent).toEqual(new Map([['/far', 2]]))
+    expect(budget.stopped).toEqual([`/m: ${stop(2)}`])
   })
 
   it('stops once spent and opens nothing more', () => {

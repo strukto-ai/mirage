@@ -15,7 +15,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { command, type CommandFn } from '../commands/config.ts'
+import { type Command, command, type CommandFn } from '../commands/config.ts'
+import { specOf } from '../commands/spec/builtins.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { setCurrentSession } from '../context/session_context.ts'
 import { IOResult } from '../io/types.ts'
@@ -207,9 +208,267 @@ describe('per-session mount grants', () => {
     for (const operand of ['/b/secret.txt', '']) {
       session.cwd = shape === 'tree' || operand === '' ? '/b' : '/'
       const refused = await ws.shell(`${prog} ${operand}`, { sessionId: 'agent' })
+      if (shape === 'flat' && operand !== '') {
+        const gone = await ws.shell(`${prog} /nowhere/secret.txt`, { sessionId: 'agent' })
+        expect([refused.exitCode, stderrStr(refused)]).toEqual([
+          gone.exitCode,
+          stderrStr(gone).replace('/nowhere/', '/b/'),
+        ])
+        continue
+      }
       expect(refused.exitCode).toBe(127)
       expect(stderrStr(refused)).toBe(`bash: line 1: ${prog}: command not found\n`)
       expect(calls).toEqual([])
+    }
+  })
+
+  it.each([
+    'cat /b/f',
+    'cat /b/f /a/f',
+    'cat /a/f /b/f',
+    'cat /b/f.log',
+    'cat --help /b/f',
+    'ls /b',
+    'ls --bogus /b',
+    'ls /b /a',
+    'stat -c %n /b/f',
+    'wc -l /b/f /a/f',
+    'rm -f /b/f',
+    'find /b /a',
+    'cp /b/f /a/g',
+    'meter /b/f',
+    'meter read /b/f',
+    'man meter',
+    'xargs cat <<< /b/f',
+  ])('a hidden mount reads the same whatever it registers: %s', async (line) => {
+    const called: string[] = []
+    const own = (name: string, filetype: string | null = null): Command[] =>
+      command({
+        name,
+        vfs: 'ram',
+        filetype,
+        spec: new CommandSpec({
+          arguments: [new Argument('-n'), new Argument('paths', { type: 'path', nargs: '*' })],
+        }),
+        fn: () => {
+          called.push(name)
+          return [ENC.encode('own\n'), new IOResult()]
+        },
+      })
+    const answer = async (...commands: Command[]): Promise<unknown> => {
+      const { ws, a, b } = makeGrantsWorkspace()
+      for (const vfs of [a, b]) vfs.store.files.set('/f', ENC.encode('x\n'))
+      ws.mount('/b').registerCommands(commands)
+      ws.createSession('agent', { profile: { paths: { hide: ['/b'] } } })
+      const io = await ws.shell(line, { sessionId: 'agent' })
+      return [io.exitCode, stdoutStr(io), stderrStr(io)]
+    }
+    const names = ['ls', 'stat', 'wc', 'rm', 'find', 'cp', 'meter', 'meter read']
+    const owned = names.flatMap((name) => own(name))
+    // The second answers for a file type alone.
+    for (const cat of [own('cat'), own('cat', '.log')])
+      expect(await answer(...owned, ...cat)).toEqual(await answer())
+    expect(called).toEqual([])
+  })
+
+  it.each([
+    ['wc /b/h', [1, '', 'wc: /b/h: No such file or directory\n']],
+    ['wc /b/f /b/h', [1, '', 'wc: /b/h: No such file or directory\n']],
+    ['wc /b/k/x', [1, '', 'wc: /b/k/x: No such file or directory\n']],
+    ['wc /b/l', [1, '', 'wc: /b/l: No such file or directory\n']],
+    ['cd /b; meter h', [1, '', 'meter: h: No such file or directory\n']],
+    ['meter --from /b/h /b/f', [1, '', 'meter: /b/h: No such file or directory\n']],
+    ['meter -f /b/f -f /b/h', [1, '', 'meter: /b/h: No such file or directory\n']],
+    ['tool get /b/h', [1, '', 'tool get: /b/h: No such file or directory\n']],
+    ['tool get --from /b/h', [1, '', 'tool get: /b/h: No such file or directory\n']],
+    ['xargs wc <<< /b/h', [123, '', 'wc: /b/h: No such file or directory\n']],
+    ['cat /b/h /a/x.txt', [1, 'hi\n', 'cat: /b/h: No such file or directory\n']],
+  ])("a hidden file is not handed to its mount's own command: %s", async (line, answer) => {
+    let called = 0
+    const args = [
+      new Argument('--from', { type: 'path' }),
+      new Argument('-f', { type: 'path', action: 'append' }),
+      new Argument('paths', { type: 'path', nargs: '*' }),
+    ]
+    const fn: CommandFn = () => {
+      called += 1
+      return [ENC.encode('own\n'), new IOResult()]
+    }
+    const { ws, b } = makeGrantsWorkspace()
+    b.store.files.set('/h', ENC.encode('hidden\n'))
+    b.store.files.set('/f', ENC.encode('x\n'))
+    ws.mount('/b').registerCommands([
+      ...['wc', 'cat', 'meter'].flatMap((name) =>
+        command({ name, vfs: 'ram', spec: new CommandSpec({ arguments: args }), fn }),
+      ),
+      new CLI({
+        spec: new CommandSpec({
+          name: 'tool',
+          subcommands: [new CommandSpec({ name: 'get', arguments: args })],
+        }),
+        handlers: { get: new CLIHandler({ fn }) },
+      }),
+    ])
+    ws.createSession('agent', { profile: { paths: { hide: ['/b/h', '/b/k'] } } })
+    await ws.shell('ln -s /b/h /b/l')
+    const io = await ws.shell(line, { sessionId: 'agent' })
+    expect([io.exitCode, stdoutStr(io), stderrStr(io)]).toEqual(answer)
+    expect(called).toBe(0)
+    for (const shown of ['wc /b/f', 'tool get --from /b/f', 'meter'])
+      expect(stdoutStr(await ws.shell(shown, { sessionId: 'agent' }))).toBe('own\n')
+    expect(called).toBe(3)
+    const info = await ws.shell('meter --help /b/h', { sessionId: 'agent' })
+    expect(info.exitCode).toBe(0)
+    expect(stdoutStr(info)).toBe(stdoutStr(await ws.shell('meter --help')))
+  })
+
+  it('a root command is not handed a path of a hidden mount', async () => {
+    const { ws } = makeGrantsWorkspace({ rootMount: true })
+    const handed: string[][] = []
+    ws.mount('/').registerCommands(
+      command({
+        name: 'stamp',
+        vfs: 'ram',
+        spec: new CommandSpec({
+          arguments: [new Argument('paths', { type: 'path', nargs: '*' })],
+        }),
+        fn: (_client, paths) => {
+          handed.push(paths.map((path) => path.virtual))
+          return [ENC.encode('stamp\n'), new IOResult()]
+        },
+      }),
+    )
+    ws.createSession('agent', { profile: { paths: { hide: ['/b'] } } })
+    for (const line of [
+      'stamp /root.txt /b/secret.txt',
+      'stamp /b/secret.txt /root.txt',
+      'stamp /b/secret.txt',
+    ]) {
+      const io = await ws.shell(line, { sessionId: 'agent' })
+      expect([io.exitCode, stderrStr(io)]).toEqual([
+        1,
+        'stamp: /b/secret.txt: No such file or directory\n',
+      ])
+    }
+    expect(handed).toEqual([])
+    await ws.shell('stamp /root.txt', { sessionId: 'agent' })
+    expect(handed).toEqual([['/root.txt']])
+  })
+
+  it('a hidden file answers as the builtin says under its options', async () => {
+    const { ws, b } = makeGrantsWorkspace()
+    b.store.files.set('/h', ENC.encode('hidden\n'))
+    b.store.files.set('/f', ENC.encode('x\n'))
+    const called: string[][] = []
+    ws.mount('/b').registerCommands(
+      ['rm', 'ls'].flatMap((name) =>
+        command({
+          name,
+          vfs: 'ram',
+          spec: specOf(name),
+          fn: (_client, paths) => {
+            called.push(paths.map((path) => path.virtual))
+            return [ENC.encode('own\n'), new IOResult()]
+          },
+        }),
+      ),
+    )
+    ws.createSession('agent', { profile: { paths: { hide: ['/b/h'] } } })
+    const gone = "rm: cannot remove '/b/h': No such file or directory\n"
+    for (const [line, code, err] of [
+      ['rm -f /b/h', 0, ''],
+      ['rm /b/h', 1, gone],
+      ['ls /b/h', 2, "ls: cannot access '/b/h': No such file or directory\n"],
+    ] as const) {
+      const io = await ws.shell(line, { sessionId: 'agent' })
+      expect([io.exitCode, stdoutStr(io), stderrStr(io)]).toEqual([code, '', err])
+    }
+    expect(called).toEqual([])
+    expect(b.store.files.has('/h')).toBe(true)
+    await ws.shell('rm -f /b/f', { sessionId: 'agent' })
+    expect(called).toEqual([['/b/f']])
+  })
+
+  it.each([
+    ['rm -f /b/h /b/f', 0, ''],
+    ['rm /b/f /b/h', 1, "rm: cannot remove '/b/h': No such file or directory\n"],
+    ['md5sum /b/h /b/f', 1, 'md5sum: /b/h: No such file or directory\n'],
+    ['cat /b/f /b/h', 1, 'cat: /b/h: No such file or directory\n'],
+    ['grep x /b/f /b/h', 2, 'grep: /b/h: No such file or directory\n'],
+  ])("a mount's own command takes the files beside a hidden one: %s", async (line, code, err) => {
+    const { ws, b } = makeGrantsWorkspace()
+    b.store.files.set('/h', ENC.encode('hidden\n'))
+    b.store.files.set('/f', ENC.encode('x\n'))
+    const called: string[][] = []
+    const name = line.split(' ')[0] ?? ''
+    ws.mount('/b').registerCommands(
+      command({
+        name,
+        vfs: 'ram',
+        spec: specOf(name),
+        fn: (_client, paths) => {
+          called.push(paths.map((path) => path.virtual))
+          return [ENC.encode('own\n'), new IOResult()]
+        },
+      }),
+    )
+    ws.createSession('agent', { profile: { paths: { hide: ['/b/h'] } } })
+    const io = await ws.shell(line, { sessionId: 'agent' })
+    expect([io.exitCode, stdoutStr(io), stderrStr(io)]).toEqual([code, 'own\n', err])
+    expect(called).toEqual([['/b/f']])
+  })
+
+  it('a dash is standard input only where the command reads it', async () => {
+    const { ws, b } = makeGrantsWorkspace({ rootMount: true })
+    b.store.files.set('/f', ENC.encode('x\n'))
+    b.store.files.set('/-', ENC.encode('hidden\n'))
+    const files = new Argument('paths', { type: 'path', nargs: '*' })
+    for (const [name, argument] of [
+      ['grep', new Argument('-f', { type: 'path', action: 'append' })],
+      ['cp', new Argument('-t', { type: 'path' })],
+      ['cat', new Argument('-n', { action: 'store_true' })],
+    ] as const)
+      ws.mount('/b').registerCommands(
+        command({
+          name,
+          vfs: 'ram',
+          spec: new CommandSpec({ arguments: [argument, files] }),
+          fn: () => [ENC.encode('own\n'), new IOResult()],
+        }),
+      )
+    ws.createSession('agent', { profile: { paths: { hide: ['/b/-'] } } })
+    const gone = 'cp: -: No such file or directory\n'
+    for (const [line, code, err] of [
+      ['echo x | grep -f - /b/f', 0, ''],
+      ['cd /b; echo x | cat - f', 0, ''],
+      [
+        'cd /a; cp -t - /b/f',
+        1,
+        'cp: paths span multiple mounts (/a/, /b/), cross-mount not supported\n',
+      ],
+      ['cd /b; cp - f', 1, gone],
+    ] as const) {
+      const io = await ws.shell(line, { sessionId: 'agent' })
+      expect([io.exitCode, stdoutStr(io), stderrStr(io)]).toEqual([
+        code,
+        code === 0 ? 'own\n' : '',
+        err,
+      ])
+    }
+    ws.mount('/b').registerCommands([
+      new CLI({
+        spec: new CommandSpec({
+          name: 'tool',
+          subcommands: [new CommandSpec({ name: 'get', arguments: [files] })],
+        }),
+        handlers: {
+          get: new CLIHandler({ fn: () => [ENC.encode('own\n'), new IOResult()] }),
+        },
+      }),
+    ])
+    for (const line of ['cp -t - f', 'tool get -']) {
+      const io = await ws.shell(`cd /b; ${line}`, { sessionId: 'agent' })
+      expect([io.exitCode, stdoutStr(io)]).toEqual([1, ''])
     }
   })
 

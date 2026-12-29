@@ -39,22 +39,12 @@ export interface WalkFilters {
 /**
  * The --include/--exclude rules a line typed, in line order, an
  * --exclude-from's globs (read by the executor) where it stood.
- *
- * The bag lists each dest's values in occurrence order and the dests
- * themselves in first-typed order, so the rebuilt list is exact unless
- * a line alternates the two kinds three or more times (`--include a
- * --exclude b --include c`), where each kind's rules stay grouped at
- * its first position. Deliberate approximation: the bag is the only
- * channel a generic reads, and it carries no per-occurrence positions
- * across two dests.
  */
 export function parseFileGlobs(fl: FlagView): readonly FileGlob[] {
-  const rules: FileGlob[] = []
-  for (const name of fl.typedOrder('include', 'exclude', 'exclude_from')) {
-    const admit = name === 'include'
-    for (const glob of fl.asList(name)) rules.push({ glob, admit })
-  }
-  return rules
+  return fl.texts('include', 'exclude', 'exclude_from').map(([name, glob]) => ({
+    glob,
+    admit: name === 'include',
+  }))
 }
 
 /**
