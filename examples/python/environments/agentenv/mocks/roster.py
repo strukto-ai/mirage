@@ -82,7 +82,7 @@ async def record(component: str, addresses: Iterable[str]) -> int:
     no roster to keep.
 
     Args:
-        component (str): ``gdrive``, ``gdocs`` or ``gsheets``.
+        component (str): the service, such as ``gdrive``.
         addresses (Iterable[str]): the addresses its data names.
     """
     url = os.environ.get("DATABASE_URL")

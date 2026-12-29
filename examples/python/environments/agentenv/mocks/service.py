@@ -33,8 +33,10 @@ from agentenv_protocol import (
 )
 from clock import GatewayClock
 from constants import ACTING_USER, CLOCK
+from mcp.server.fastmcp import FastMCP
 from mocks.errors import Refused
 from mocks.mock import Mock
+from mocks.tools import TextArguments
 from parts import content
 from services import key
 
@@ -91,6 +93,18 @@ class Service(AgentEnvEnvironment):
         self.clock_lock = asyncio.Lock()
         self.following: asyncio.Task[None] | None = None
         self.acting_user = ""
+
+    def create_app(self) -> FastMCP:
+        """The MCP server of the service's tools."""
+        app = super().create_app()
+        for served in app._tool_manager.list_tools():
+            served.fn_metadata = TextArguments(**dict(served.fn_metadata))
+        return app
+
+    async def now(self) -> datetime:
+        """The gateway's time, the host's before there is one."""
+        now = await self.clock.now()
+        return datetime.fromisoformat(now) if now else datetime.now(UTC)
 
     @classmethod
     def running(cls) -> AbstractContextManager[Mock]:

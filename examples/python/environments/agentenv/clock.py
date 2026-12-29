@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 
 import httpx
-from constants import DRIFT_SECONDS
+from constants import DRIFT_SECONDS, REQUEST_SECONDS
 
 
 class GatewayClock:
@@ -26,7 +26,7 @@ class GatewayClock:
     def __init__(self) -> None:
         self.url: str | None = None
         self.timezone: str | None = None
-        self.http = httpx.AsyncClient()
+        self.http = httpx.AsyncClient(timeout=REQUEST_SECONDS)
 
     def sync(self, url: str, timezone: str | None) -> None:
         """Follow the clock at ``url``, in ``timezone``.

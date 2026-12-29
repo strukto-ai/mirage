@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 
 class Refused(ValueError):
     """A mock refused a request; the message is its answer.
@@ -24,3 +26,25 @@ class Refused(ValueError):
     def __init__(self, status: int, text: str) -> None:
         super().__init__(text)
         self.status = status
+
+
+class ToolRefusal(ValueError):
+    """What a tool refuses a call with; the message is the refusal as the
+    benchmark's server answers it."""
+
+
+class UnknownIdentity(ToolRefusal):
+    """A call made as someone with no account at a Google service, in the
+    words of the benchmark's servers.
+
+    Args:
+        address (str): who the call is made as.
+        service (str): the service.
+    """
+
+    def __init__(self, address: str, service: str) -> None:
+        said = f"{address!r} is not a user of {service}"
+        error = {"code": 403, "message": said}
+        super().__init__(
+            json.dumps({"reason": "unknown_identity", "error": error})
+        )

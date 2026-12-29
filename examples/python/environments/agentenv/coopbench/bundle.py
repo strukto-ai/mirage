@@ -31,8 +31,9 @@ OURS = {
     "coopbench-star-pm-v2-gdrive-server": "gdrive",
     "coopbench-star-pm-v2-gdocs-server": "gdocs",
     "coopbench-star-pm-v2-gsheets-server": "gsheets",
+    "coopbench-star-pm-v1-slack-server": "slack",
 }
-SERVICES = '["linear", "airtable", "hubspot", "gdrive"]'
+SERVICES = '["linear", "airtable", "hubspot", "gdrive", "slack"]'
 SSH_PORT = 2222
 # The name the agent knows the vfs env's SSH host key by, whatever address
 # it reaches it at (mirage-ssh's HostKeyAlias).
@@ -159,16 +160,16 @@ def host_key(vfs: Path, agent_dir: Path) -> None:
     (agent_dir / "known_hosts").write_text(f"{HOST_ALIAS} {kind} {body}\n")
 
 
-def mail(bundle: Path, drive: Path) -> None:
+def mail(bundle: Path, mock: Path) -> None:
     """Copy the benchmark's delivery of a share into Gmail from its Drive
-    server into the Drive env, as ``mocks.benchmark``.
+    server into a mock's env, as ``mocks.benchmark``.
 
     Args:
         bundle (Path): the bundle.
-        drive (Path): the Drive env's folder.
+        mock (Path): the env's folder.
     """
     source = bundle / "envs" / DRIVE_SERVER
-    package = drive / "mocks" / "benchmark"
+    package = mock / "mocks" / "benchmark"
     for module in MAIL_MODULES:
         if not (source / module).is_file():
             raise ValueError(f"{source} no longer has {module}")
@@ -179,8 +180,8 @@ def mail(bundle: Path, drive: Path) -> None:
 
 
 def multi(bundle: Path) -> None:
-    """Name the mocks' envs and the vfs env in the multi env, in place
-    of the benchmark's six servers they answer as.
+    """Name the mocks' envs in the multi env in place of the benchmark's
+    servers they answer as, and the vfs env after its own.
 
     Args:
         bundle (Path): the bundle.
@@ -199,7 +200,7 @@ def multi(bundle: Path) -> None:
     path.write_text(text)
 
 
-def lay(bundle: Path, ref: str) -> list[str]:
+def lay(bundle: Path, ref: str, mocks_ref: str | None = None) -> list[str]:
     """Lay this example into a copy of Cooperation Bench's bundle: the
     vfs env with its daemon's SSH server, one env per service on
     Mirage's mocks, the multi env naming them, the ``codex-mirage``
@@ -209,6 +210,7 @@ def lay(bundle: Path, ref: str) -> list[str]:
     Args:
         bundle (Path): the bundle, changed in place.
         ref (str): a Mirage branch or commit on GitHub.
+        mocks_ref (str | None): the one the mocks are of, ``ref`` when None.
     """
     key = agent(bundle)
     vfs = env(bundle, VFS, "vfs", "Dockerfile")
@@ -228,7 +230,7 @@ def lay(bundle: Path, ref: str) -> list[str]:
     )
     for service in OURS.values():
         mock = env(bundle, f"mirage-{service}", service, "mocks/Dockerfile")
-        pinned(mock / "mocks" / "Dockerfile", ref)
+        pinned(mock / "mocks" / "Dockerfile", mocks_ref or ref)
         if service == "gdrive":
             mail(bundle, mock)
     multi(bundle)
@@ -257,8 +259,13 @@ def main() -> None:
         help="the Mirage branch or commit the images build, on GitHub "
         "(default: this checkout's commit)",
     )
+    parser.add_argument(
+        "--mocks-ref",
+        help="the one the mocks are of (default: the images' own)",
+    )
     args = parser.parse_args()
-    tasks = lay(args.bundle, args.ref or head())
+    ref = args.ref or head()
+    tasks = lay(args.bundle, ref, args.mocks_ref)
     print(
         f"{len(tasks)} task variants, each run as <task>{SUFFIX}, "
         f"and each eval's as <eval>{SUFFIX}"

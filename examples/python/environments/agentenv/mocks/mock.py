@@ -151,6 +151,18 @@ class Mock:
         )
         response.raise_for_status()
 
+    async def remove(self, table: str, **where: str) -> None:
+        """Delete rows of one of the mock's tables.
+
+        Args:
+            table (str): the table.
+            **where (str): what the rows say, by column.
+        """
+        response = await self.http.delete(
+            f"/_world/rows/{table}", params=where
+        )
+        response.raise_for_status()
+
     async def run_clock(self, now: str) -> None:
         """Set the mock's clock running from ``now``.
 

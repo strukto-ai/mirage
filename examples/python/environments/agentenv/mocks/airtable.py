@@ -18,11 +18,12 @@ import re
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
 from agentenv_protocol import environment_card, tool
 from mocks.service import Service
+from pydantic import with_config
 
 # The most records one write takes.
 MAX_BATCH = 10
@@ -656,6 +657,14 @@ def tables(data: dict, base_id: str) -> Iterator[dict]:
         }
 
 
+@with_config(extra="forbid")
+class Sort(TypedDict):
+    """One key a table's records sort by, a field by its ID or name."""
+
+    fieldId: str
+    direction: NotRequired[Literal["asc", "desc"]]
+
+
 @environment_card(name="airtable")
 class Airtable(Service):
     """The company's Airtable."""
@@ -807,7 +816,7 @@ class Airtable(Service):
         fieldIds: list[str] | None = None,
         recordIds: list[str] | None = None,
         filters: dict | None = None,
-        sort: list[dict] | None = None,
+        sort: list[Sort] | None = None,
         pageSize: int = LIST_PAGE,
         cursor: str | None = None,
     ) -> dict:

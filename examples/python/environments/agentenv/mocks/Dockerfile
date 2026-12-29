@@ -13,7 +13,7 @@ RUN git init -q /tmp/mirage \
   && cp -r /tmp/mirage/world/typescript/src /tmp/mirage/integ/fixtures . \
   && rm -rf /tmp/mirage \
   && npm init -y && npm pkg set type=module \
-  && npm install tsx@4.20 moment@2.31.0
+  && npm install tsx@4.20 graphql@16.11.0 moment@2.31.0 moment-timezone@0.6.6 re2js@2.9.0
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

@@ -14,19 +14,23 @@
 
 
 from daemon import Daemon
+from relay import loopback
 from settings import Settings
 from vfs_environment import VFSEnvironment
 
 
 def main() -> None:
     settings = Settings()
-    with Daemon.spawn(
-        settings.mirage_python,
-        ssh_port=settings.ssh_port,
-        authorized_keys=settings.ssh_authorized_keys,
-        host_key=settings.ssh_host_key,
-    ) as daemon:
-        env = VFSEnvironment(daemon, settings.gateway_url, settings.services)
+    with (
+        loopback(settings.gateway_url) as gateway_url,
+        Daemon.spawn(
+            settings.mirage_python,
+            ssh_port=settings.ssh_port,
+            authorized_keys=settings.ssh_authorized_keys,
+            host_key=settings.ssh_host_key,
+        ) as daemon,
+    ):
+        env = VFSEnvironment(daemon, gateway_url, settings.services)
         if settings.ssh_port is not None:
             env.serve_login(settings.ssh_port)
         env.serve()

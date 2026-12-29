@@ -47,7 +47,15 @@ class Settings(BaseSettings):
 
     mirage_python: str
     gateway_url: str = "http://gateway:18765/mcp"
-    services: list[Literal["linear", "airtable", "hubspot", "gdrive"]] = []
+    services: list[
+        Literal[
+            "linear",
+            "airtable",
+            "hubspot",
+            "gdrive",
+            "slack",
+        ]
+    ] = []
     ssh_port: int | None = None
     ssh_authorized_keys: str | None = None
     ssh_host_key: str | None = None

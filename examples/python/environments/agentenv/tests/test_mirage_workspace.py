@@ -18,7 +18,15 @@ import httpx
 import pytest
 from clock import GatewayClock
 from constants import READ_TTL
-from mirage_workspace import MirageWorkspace
+from mirage_workspace import MirageWorkspace, command_word
+from services import (
+    AIRTABLE_FILES,
+    GATEWAY_KEPT,
+    GDRIVE_FILES,
+    SLACK_FILES,
+    SLACK_UNSERVED,
+    SLACK_UPLOADS,
+)
 
 
 class FlakyDaemon:
@@ -58,8 +66,108 @@ async def test_service_mounts_use_a_bounded_workspace_cache() -> None:
         assert config["cache"] == {"type": "ram"}
         assert config["mounts"]["/gdrive"]["read"] == "bounded"
         assert config["mounts"]["/gdrive"]["ttl"] == READ_TTL
+        assert config["mounts"]["/gdrive"]["mode"] == "read"
         cli_only = MirageWorkspace(*args, services=("hubspot",))
         assert "cache" not in cli_only.config(user, None)
+    finally:
+        await clock.http.aclose()
+
+
+async def test_a_mounted_service_keeps_only_the_reads_its_mount_lacks() -> (
+    None
+):
+    clock = GatewayClock()
+    try:
+        args = ("http://gateway:18765/mcp", FlakyDaemon(), clock)
+        services = ("linear", "airtable", "hubspot", "gdrive")
+        config = MirageWorkspace(*args, services).config("pat@x.com", None)
+        commands = config["profiles"]["default"]["commands"]
+        # Linear has no mount, so its CLI reads everything.
+        assert "/linear" not in config["mounts"]
+        assert "linear" not in commands
+        assert commands["airtable"]["table"] == {"get": AIRTABLE_FILES}
+        assert commands["gws"]["docs"] == {"documents": {"get": GDRIVE_FILES}}
+        assert commands["gws"]["gmail"] == "deny"
+        # What no CLI or mount does stays at the gateway.
+        refused = commands["gateway"]["gdrive-share-file"]
+        assert refused["reason"] == "use the gws command"
+        linear = {n for n in commands["gateway"] if n.startswith("linear-")}
+        assert {
+            "linear-list-issues",
+            "linear-list-comments",
+            "linear-update-issue",
+        } < linear
+        assert not {"linear-get-issue", "linear-create-comment"} & linear
+        kept = {command_word(name) for name in GATEWAY_KEPT}
+        assert not kept & set(commands["gateway"])
+        # What filters at the service, or no mounted file holds.
+        assert not {"record", "comment"} & set(commands["airtable"])
+        assert not {"drive", "sheets"} & set(commands["gws"])
+    finally:
+        await clock.http.aclose()
+
+
+async def test_messages_are_read_and_written_with_the_clis() -> None:
+    clock = GatewayClock()
+    try:
+        args = ("http://gateway:18765/mcp", FlakyDaemon(), clock)
+        services = ("gdrive", "slack")
+        config = MirageWorkspace(*args, services).config("pat@x.com", None)
+        mount = config["mounts"]["/slack"]
+        assert (mount["vfs"], mount["mode"]) == ("slack", "read")
+        assert "slack" in config["network"]["allowed_domains"]
+        assert config["mounts"]["/tmp"] == {"vfs": "ram", "mode": "write"}
+        assert config["mounts"]["/slack"]["command_limits"] == {
+            "@all": {"walk_limit": 10_000}
+        }
+        slack = config["mounts"]["/slack"]["config"]
+        assert slack == config["tools"]["slack"]["config"]
+        assert slack == {
+            "token": "xoxp-pat@x.com",
+            "base_url": "http://slack:8090/api",
+            "timeout": 120.0,
+        }
+
+        commands = config["profiles"]["default"]["commands"]
+        methods = commands["slack"]["api"]
+        assert methods["conversations.history"] == SLACK_FILES
+        assert methods["chat.update"] == SLACK_UNSERVED
+        assert methods["files.getUploadURLExternal"] == SLACK_UPLOADS
+        # What filters at the service, no mounted file holds, or changes it.
+        kept = {
+            "search.messages",
+            "conversations.list",
+            "conversations.open",
+            "chat.postMessage",
+            "chat.scheduleMessage",
+            "reactions.add",
+            "reactions.remove",
+        }
+        assert not kept & set(methods)
+        assert commands["gws"] == {
+            "docs": {"documents": {"get": GDRIVE_FILES}},
+            "gmail": "deny",
+            "calendar": "deny",
+            "people": "deny",
+        }
+        gateway = commands["gateway"]
+        assert gateway["slack-conversations-history"] == SLACK_FILES
+        for name in ("slack-send-message", "slack-remove-reaction"):
+            assert gateway[name] == {
+                "decision": "deny",
+                "reason": "use the slack command",
+            }
+        # What no CLI here does.
+        assert not {
+            "slack-create-conversation",
+            "slack-upload-file",
+        } & set(gateway)
+        assert "hubspot" not in commands
+        bare = MirageWorkspace(*args, ()).config("pat@x.com", None)
+        assert set(bare["profiles"]["default"]["commands"]) == {
+            "curl",
+            "wget",
+        }
     finally:
         await clock.http.aclose()
 

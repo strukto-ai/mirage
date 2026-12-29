@@ -224,6 +224,18 @@ class Daemon:
         response.raise_for_status()
         return response.text
 
+    async def ran(self, workspace_id: str) -> int:
+        """How many lines a workspace has run.
+
+        Args:
+            workspace_id (str): the workspace.
+        """
+        response = await self.http.get(
+            f"/v1/workspaces/{workspace_id}", params={"verbose": True}
+        )
+        response.raise_for_status()
+        return response.json()["internals"]["history_length"]
+
     async def shell(self, workspace_id: str, command: str) -> dict:
         """One shell line in a workspace, as the daemon answers it.
 
@@ -233,6 +245,20 @@ class Daemon:
         """
         response = await self.http.post(
             f"/v1/workspaces/{workspace_id}/shell", json={"command": command}
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def code_execute(self, workspace_id: str, code: str) -> dict:
+        """One Code Mode program in a workspace, as the daemon answers it.
+
+        Args:
+            workspace_id (str): the workspace.
+            code (str): the JavaScript program.
+        """
+        response = await self.http.post(
+            f"/v1/workspaces/{workspace_id}/tools/call",
+            json={"name": "code_execute", "arguments": {"code": code}},
         )
         response.raise_for_status()
         return response.json()
