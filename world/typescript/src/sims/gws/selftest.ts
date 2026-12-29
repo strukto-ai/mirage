@@ -6376,8 +6376,28 @@ async function testCalendarSharing(): Promise<void> {
   }
 }
 
-// What an invitation does to the calendars and mail of the people on it. The
-// answers are live Calendar's between two accounts (2026-12-28).
+const answers = (ev: Obj): JsonValue[] =>
+  arr(ev.attendees ?? [])
+    .map(obj)
+    .map((guest) => guest.responseStatus ?? null)
+
+const at = (hour: number, day = 2): Obj => ({
+  start: {
+    dateTime: `2027-03-0${String(day)}T${String(hour)}:00:00Z`,
+    timeZone: 'America/Chicago',
+  },
+  end: {
+    dateTime: `2027-03-0${String(day)}T${String(hour + 1)}:00:00Z`,
+    timeZone: 'America/Chicago',
+  },
+})
+
+const guests = (...who: string[]): Obj => ({ attendees: who.map((email) => ({ email })) })
+
+const answer = (responseStatus: string, comment?: string): Obj => ({
+  attendees: [{ email: BEN, responseStatus, ...(comment === undefined ? {} : { comment }) }],
+})
+
 // Calls on events, as one of the people of `sharedCalendars`.
 function eventCalls(as: Awaited<ReturnType<typeof keyedSim>>['as']) {
   const mine = `${CALENDARS}/primary/events`
@@ -6396,30 +6416,29 @@ function eventCalls(as: Awaited<ReturnType<typeof keyedSim>>['as']) {
   const drop = async (who: string, id: string, query = '', at = mine): Promise<void> => {
     assert.equal((await as(who, 'DELETE', `${at}/${id}${query}`)).status, 204)
   }
-  const answers = (ev: Obj): JsonValue[] =>
-    arr(ev.attendees ?? [])
+  const box = '/gmail/v1/users/me/messages'
+  // The newest mail of somebody: its subject, its text and its `invite.ics` in lines.
+  const last = async (who: string): Promise<{ subject: string; text: string; ics: string[] }> => {
+    const [newest] = arr((await as(who, 'GET', box)).body.messages ?? []).map(obj)
+    const { payload } = (await as(who, 'GET', `${box}/${String(newest?.id)}`)).body
+    const { headers, parts } = obj(payload)
+    const [words, file] = arr(parts).map((part) => obj(obj(part).body))
+    const from = `${box}/${String(newest?.id)}/attachments/${String(file?.attachmentId)}`
+    const read = (data?: JsonValue): string => Buffer.from(String(data), 'base64url').toString()
+    const ics = read((await as(who, 'GET', from)).body.data).split('\r\n')
+    const subject = arr(headers)
       .map(obj)
-      .map((guest) => guest.responseStatus ?? null)
-  const at = (hour: number, day = 2): Obj => ({
-    start: {
-      dateTime: `2027-03-0${String(day)}T${String(hour)}:00:00Z`,
-      timeZone: 'America/Chicago',
-    },
-    end: {
-      dateTime: `2027-03-0${String(day)}T${String(hour + 1)}:00:00Z`,
-      timeZone: 'America/Chicago',
-    },
-  })
-  const guests = (...who: string[]): Obj => ({ attendees: who.map((email) => ({ email })) })
-  const answer = (responseStatus: string, comment?: string): Obj => ({
-    attendees: [{ email: BEN, responseStatus, ...(comment === undefined ? {} : { comment }) }],
-  })
-  return { mine, get, make, patch, drop, answers, at, guests, answer }
+      .find(({ name }) => name === 'Subject')?.value
+    return { subject: String(subject), text: read(words?.data), ics }
+  }
+  return { mine, get, make, patch, drop, last }
 }
 
+// What an invitation does to the calendars and mail of the people on it. The
+// answers are live Calendar's between two accounts (2026-12-28).
 async function testInvitations(): Promise<void> {
   const { home, as, add } = await sharedCalendars()
-  const { mine, get, make, patch, drop, answers, at, guests, answer } = eventCalls(as)
+  const { mine, get, make, patch, drop } = eventCalls(as)
   // The mails that came since the last look, the newest first.
   const seen = new Set<JsonValue | undefined>()
   const mail = async (who: string): Promise<Obj[]> => {
@@ -6431,12 +6450,8 @@ async function testInvitations(): Promise<void> {
       fresh.map(async ({ id }) => (await as(who, 'GET', `${box}/${String(id)}`)).body),
     )
   }
-  const head = (message: Obj | undefined, name: string): JsonValue | undefined =>
-    arr(obj(message?.payload).headers)
-      .map(obj)
-      .find((header) => header.name === name)?.value
   const subjects = async (who: string): Promise<JsonValue[]> =>
-    (await mail(who)).map((message) => head(message, 'Subject') ?? null)
+    (await mail(who)).map((message) => head(message ?? {}, 'subject') ?? null)
   const ALL = '?sendUpdates=all'
   try {
     for (const [who, timeZone] of [
@@ -6602,7 +6617,9 @@ async function testInvitations(): Promise<void> {
     assert.deepEqual(more, [])
     const long = 'Plan @ Tue Mar 2 11pm - Wed Mar 3, 2027 12am (GMT+7)'
     assert.deepEqual(
-      ['From', 'Reply-To', 'Sender', 'To', 'Subject'].map((name) => head(invitation, name)),
+      ['From', 'Reply-To', 'Sender', 'To', 'Subject'].map((name) =>
+        head(invitation ?? {}, name.toLowerCase()),
+      ),
       [
         `Ana Ruiz <${ANA}>`,
         `Ana Ruiz <${ANA}>`,
@@ -6637,7 +6654,7 @@ async function testInvitations(): Promise<void> {
     // It is in the zone of who answers.
     const [accepted, ...rest] = await mail(ANA)
     assert.deepEqual(rest, [])
-    assert.equal(head(accepted, 'Subject'), `Accepted: ${long} (${ANA})`)
+    assert.equal(head(accepted ?? {}, 'subject'), `Accepted: ${long} (${ANA})`)
     const noted = Buffer.from(
       String(obj(obj(arr(obj(accepted?.payload).parts)[0]).body).data),
       'base64url',
@@ -6661,7 +6678,7 @@ async function testInvitations(): Promise<void> {
     const third = 'Plan @ Wed Mar 3, 2027 6pm - 7pm (UTC)'
     const [optional] = await mail(CLEO)
     assert.deepEqual(
-      ['Subject', 'Cc', 'To'].map((name) => head(optional, name)),
+      ['Subject', 'Cc', 'To'].map((name) => head(optional ?? {}, name.toLowerCase())),
       [`Invitation: ${third} (${CLEO})`, CLEO, undefined],
     )
     await patch(ANA, sent, guests(ANA, BEN), ALL)
@@ -6678,7 +6695,7 @@ async function testInvitations(): Promise<void> {
     const trip = `Trip @ Tue Mar 2 - Wed Mar 3, 2027 (${BEN})`
     const [canceled, invited, ...surplus] = await mail(BEN)
     assert.deepEqual(
-      [head(canceled, 'Subject'), head(invited, 'Subject'), surplus],
+      [head(canceled ?? {}, 'subject'), head(invited ?? {}, 'subject'), surplus],
       [`Canceled event: ${trip}`, `Invitation: ${trip}`, []],
     )
     await said(BEN, canceled, [
@@ -6895,7 +6912,7 @@ async function testManyGuests(): Promise<void> {
 // Two people's events may have one id, and so one default iCalUID: each stays its own.
 async function testSharedIds(): Promise<void> {
   const { home, as, add } = await sharedCalendars()
-  const { mine, get, make, patch, drop, answers, at, guests, answer } = eventCalls(as)
+  const { mine, get, make, patch, drop, last } = eventCalls(as)
   const held = async (who: string): Promise<Obj[]> =>
     arr((await as(who, 'GET', mine)).body.items).map(obj)
   const titles = async (who: string): Promise<JsonValue[]> =>
@@ -7065,13 +7082,8 @@ async function testSharedIds(): Promise<void> {
     assert.equal((await as(BEN, 'PUT', `${mine}/${hush}`, whole)).status, 200)
     const still = arr((await get(BEN, hush)).attendees).map((guest) => obj(guest).email)
     assert.deepEqual([still, await found(BEN)], [[BEN], 0])
-    const box = '/gmail/v1/users/me/messages'
-    const [note] = arr((await as(BEN, 'GET', `${box}?q=subject:closed`)).body.messages).map(obj)
-    const mail = JSON.stringify((await as(BEN, 'GET', `${box}/${String(note?.id)}`)).body)
-    const text = mail.replace(/"data":"([^"]+)"/g, (_, data: string) =>
-      Buffer.from(data, 'base64url').toString(),
-    )
-    assert.ok(text.includes(BEN) && !text.includes(CLEO), text)
+    const { text, ics } = await last(BEN)
+    for (const part of [text, ics.join('\n')]) assert.ok(part.includes(BEN) && !part.includes(CLEO))
     await patch(BEN, hush, answer('accepted'))
     assert.deepEqual(answers(await get(ANA, hush)), ['accepted', 'needsAction'])
     // Nor do they once taken off.
@@ -7083,26 +7095,70 @@ async function testSharedIds(): Promise<void> {
   }
 }
 
+// A move or an import writes over a private event no more than an edit does, a guest's own event
+// outlives one of its id, and the instances of a series are its own.
+async function testCalendarClashes(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { mine, get, make, patch } = eventCalls(as)
+  try {
+    const rule = { role: 'writerWithoutPrivateAccess', scope: { type: 'user', value: ANA } }
+    await as(BEN, 'POST', `${CALENDARS}/primary/acl`, rule)
+    const bens = `${CALENDARS}/${BEN}/events`
+    const secret = { summary: 'Secret', visibility: 'private', ...at(10) }
+    for (const who of [ANA, BEN])
+      await make({ id: 'same1', ...secret, summary: who }, '', mine, who)
+    const uid = { iCalUID: 'secret@ext' }
+    const own = await make({ ...uid, ...secret }, '', mine, BEN)
+    for (const [path, body] of [
+      [`${mine}/same1/move?destination=${BEN}`],
+      [`${bens}/import`, { ...uid, ...at(12), summary: 'Taken' }],
+    ] as [string, JsonValue?][]) {
+      assert.deepEqual(why(await as(ANA, 'POST', path, body)), needs('writer'), path)
+    }
+    assert.deepEqual(
+      [(await get(BEN, 'same1')).summary, (await get(BEN, own)).summary],
+      [BEN, 'Secret'],
+    )
+    assert.equal((await get(ANA, 'same1')).status, 'confirmed')
+
+    // A loaded instance that does not say which one it is.
+    const row = {
+      id: 'clash1',
+      status: 'confirmed',
+      startDateTime: '2027-03-02T10:00:00Z',
+      endDateTime: '2027-03-02T11:00:00Z',
+      created: '2026-01-01T00:00:00Z',
+      updated: '2026-01-01T00:00:00Z',
+    }
+    const details = JSON.stringify({ recurringEventId: 'weekly1' })
+    await add({
+      events: [
+        { ...row, calendarId: ANA, summary: 'Weekly', details },
+        { ...row, calendarId: BEN, summary: 'Dentist', created: '2026-01-02T00:00:00Z' },
+      ],
+    })
+    await patch(ANA, 'clash1', guests(BEN))
+    const dentist = await get(BEN, 'clash1')
+    assert.deepEqual([dentist.summary, dentist.attendees], ['Dentist', undefined])
+
+    const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+    const series = await make({ summary: 'Daily', ...at(10), ...daily })
+    const token = String((await as(ANA, 'GET', mine)).body.nextSyncToken)
+    await make({ summary: 'Other', ...at(14) })
+    const { body } = await as(ANA, 'GET', `${mine}/${series}/instances?syncToken=${token}`)
+    assert.deepEqual(field(body.items, 'summary'), ['Daily', 'Daily'])
+    process.stdout.write('gws calendar clashes passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
 // What Calendar's mail says of a repeating event, an odd title and an answer given for somebody.
 async function testInvitationMail(): Promise<void> {
   const { home, as, add } = await sharedCalendars()
-  const { get, make, patch, drop, answers, at, guests, answer } = eventCalls(as)
+  const { get, make, patch, drop, last } = eventCalls(as)
   const ALL = '?sendUpdates=all'
   const box = '/gmail/v1/users/me/messages'
-  // The newest mail of somebody: its subject, its text and its `invite.ics` in lines.
-  const last = async (who: string): Promise<{ subject: string; text: string; ics: string[] }> => {
-    const [newest] = arr((await as(who, 'GET', box)).body.messages ?? []).map(obj)
-    const { payload } = (await as(who, 'GET', `${box}/${String(newest?.id)}`)).body
-    const { headers, parts } = obj(payload)
-    const [words, file] = arr(parts).map((part) => obj(obj(part).body))
-    const from = `${box}/${String(newest?.id)}/attachments/${String(file?.attachmentId)}`
-    const read = (data?: JsonValue): string => Buffer.from(String(data), 'base64url').toString()
-    const ics = read((await as(who, 'GET', from)).body.data).split('\r\n')
-    const subject = arr(headers)
-      .map(obj)
-      .find(({ name }) => name === 'Subject')?.value
-    return { subject: String(subject), text: read(words?.data), ics }
-  }
   const mails = async (who: string): Promise<number> =>
     arr((await as(who, 'GET', box)).body.messages ?? []).length
   try {
@@ -7140,6 +7196,26 @@ async function testInvitationMail(): Promise<void> {
     await make({ summary: 'Named', ...at(19), ...guests(BEN) }, ALL, `${CALENDARS}/team-cal/events`)
     const named = (await last(BEN)).ics.find((line) => line.startsWith('ORGANIZER'))
     assert.equal(named, `ORGANIZER;CN="Team 'A', Oslo":mailto:team-cal`)
+
+    // An id of its own is text there, whatever it holds, and a rule has no line break.
+    const broken = { summary: 'Id', iCalUID: 'a;b\r\nX-A:1\rX-B:1', ...at(11) }
+    await make({ ...broken, ...guests(BEN) }, ALL)
+    const uids = (await last(BEN)).ics.filter((line) => /UID|X-/.test(line))
+    assert.deepEqual(uids, ['UID:a\\;b\\nX-A:1\\nX-B:1'])
+    const split = { ...at(11), recurrence: ['RRULE;X=a\r\nY:FREQ=DAILY'] }
+    assert.equal((await as(ANA, 'POST', `${CALENDARS}/primary/events`, split)).status, 400)
+
+    // A whole day that ends where it starts is in the year it starts in.
+    const eve = { start: { date: '2027-01-01' }, end: { date: '2027-01-01' } }
+    await make({ summary: 'Eve', ...eve, ...guests(BEN) }, ALL)
+    assert.match((await last(BEN)).subject, /Eve @ Fri Jan 1, 2027 \(/)
+
+    // Another zone moves the later days of a series, if not its first.
+    const phoenix = (time: Obj): Obj => ({ ...time, timeZone: 'America/Phoenix' })
+    const weekly = await make({ summary: 'Weekly', ...late, ...guests(BEN) })
+    const { start: opens, end: closes } = await get(ANA, weekly)
+    await patch(ANA, weekly, { start: phoenix(obj(opens)), end: phoenix(obj(closes)) }, ALL)
+    assert.match((await last(BEN)).text, /Changed: time/)
 
     // Who answers is whose copy it is, whoever wrote it there.
     const rule = { role: 'writer', scope: { type: 'user', value: CLEO } }
@@ -7366,7 +7442,7 @@ async function testCalendarKinds(): Promise<void> {
 // What a write leaves as it was, and what sharing a calendar does not let somebody do.
 async function testCalendarUpkeep(): Promise<void> {
   const { home, as, add } = await sharedCalendars()
-  const { get, make, patch, at, guests, answer } = eventCalls(as)
+  const { get, make, patch } = eventCalls(as)
   const acl = `${CALENDARS}/primary/acl`
   const share = (role: string, value: string, id = 'primary'): Promise<Answer> =>
     as(ANA, 'POST', `${CALENDARS}/${id}/acl`, { role, scope: { type: 'user', value } })
@@ -7569,7 +7645,7 @@ async function testCalendarRows(): Promise<void> {
 // What reaches a guest's copy where the simple case would hide a mistake.
 async function testGuestCopies(): Promise<void> {
   const { home, as, add } = await sharedCalendars()
-  const { mine, get, make, patch, drop, answers, at, guests, answer } = eventCalls(as)
+  const { mine, get, make, patch, drop } = eventCalls(as)
   const instant = (time?: JsonValue): string =>
     new Date(String(obj(time).dateTime)).toISOString().slice(0, 16)
   const days = async (who: string, series: string, query = ''): Promise<JsonValue[][]> =>
@@ -9943,6 +10019,7 @@ await testInvitations()
 await testGuestCopies()
 await testManyGuests()
 await testSharedIds()
+await testCalendarClashes()
 await testInvitationMail()
 await testCalendarKinds()
 await testCalendarUpkeep()

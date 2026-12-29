@@ -33,7 +33,7 @@ const MAX_INSTANCES = 730
 const LAST = Date.UTC(2100, 0, 1) - 1
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
 const FREQS = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const
-const LINE = /^(RRULE|EXRULE|RDATE|EXDATE)((?:;[A-Z]+=[^;:]+)*):(.+)$/
+const LINE = /^(RRULE|EXRULE|RDATE|EXDATE)((?:;[A-Z]+=[^;:\r\n]+)*):(.+)$/
 const VALUE = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/
 // Live, a rule is held with its end before its interval, and a count or an
 // interval of none left out. The parts that name an hour, a minute or a second

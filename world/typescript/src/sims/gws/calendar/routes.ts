@@ -395,6 +395,7 @@ function moveEvent(ctx: GwsCtx): Reply {
   const family = [...familyOf(st, cal, ev).values()]
   // What is there gives way: a copy of it, or an event with its id (live).
   const left = familyOf(st, to, { ...ev, id: idOn(st, cal, to, ev) ?? ev.id })
+  for (const one of left.values()) checkWriter(to, one)
   const moved = (one: CalendarEvent): CalendarEvent => ({
     ...one,
     details: { ...one.details, creator, organizer },
@@ -422,6 +423,7 @@ function importEvent(ctx: GwsCtx): Reply {
   const address = asStr(email)
   const events = eventsOf(ctx.db, cal.id)
   const held = [...events.values()].find((ev) => uidOf(ev) === uid && instanceOf(ev) === undefined)
+  checkWriter(cal, held)
   const next = written(ctx, cal, held, true)
   const now = ctx.db.now()
   const ev: CalendarEvent = {

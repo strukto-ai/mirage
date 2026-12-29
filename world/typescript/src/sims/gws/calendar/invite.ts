@@ -56,11 +56,11 @@ function whenOf({ start, end }: CalendarEvent, zone: string): string {
   const allDay = start.date !== undefined
   const tz = allDay ? 'UTC' : zone
   const from = slotMs(start, tz) ?? 0
-  const to = (slotMs(end, tz) ?? from) - (allDay ? DAY_MS : 0)
+  // A whole day may be sent as one that ends where it starts.
+  const to = Math.max(from, (slotMs(end, tz) ?? from) - (allDay ? DAY_MS : 0))
   const year = new Date(to).toLocaleDateString('en-US', { timeZone: tz, year: 'numeric' })
   const [first, last] = [dayIn(from, tz), dayIn(to, tz)]
-  if (allDay)
-    return first === last || to < from ? `${first}, ${year}` : `${first} - ${last}, ${year}`
+  if (allDay) return first === last ? `${first}, ${year}` : `${first} - ${last}, ${year}`
   const named = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' })
   const name = named.formatToParts(from).find(({ type }) => type === 'timeZoneName')?.value ?? tz
   const [opens, closes] = [clockIn(from, tz), clockIn(to, tz)]
@@ -79,7 +79,7 @@ function icsTime(slot: EventTime, name: string, zone = 'UTC'): string {
 }
 
 function icsText(text: string): string {
-  return text.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n')
+  return text.replace(/[\\;,]/g, '\\$&').replace(/\r\n?|\n/g, '\\n')
 }
 
 // A name as a parameter, which has no way to write a quote.
@@ -115,7 +115,7 @@ function icsOf(
     ...(isSeries(ev) ? (ev.details.recurrence as string[]) : []),
     ...(originalStart === undefined ? [] : [icsTime(asObj(originalStart), 'RECURRENCE-ID')]),
     `ORGANIZER;CN=${icsName(organizer[0])}:mailto:${organizer[1]}`,
-    `UID:${uidOf(ev)}`,
+    `UID:${icsText(uidOf(ev))}`,
     ...guests,
     ...Object.entries(text).map(([name, value]) => `${name}:${icsText(value ?? '')}`),
     `SEQUENCE:${String(sequenceOf(ev))}`,
@@ -128,12 +128,13 @@ function icsOf(
 
 // What a mail about a change names, as Calendar calls it and in its order.
 function changesIn(was: CalendarEvent, is: CalendarEvent): string[] {
-  // Live, the same time said in another zone is no change.
+  // Live, the same time said in another zone is no change; of a series it moves later days.
   const time = (ev: CalendarEvent): unknown[] => [
     eventStartMs(ev, 'UTC'),
     eventEndMs(ev, 'UTC'),
     ev.start.date === undefined,
     ev.details.recurrence,
+    isSeries(ev) ? ev.start.timeZone : undefined,
   ]
   return [
     ...(was.summary === is.summary ? [] : ['title']),

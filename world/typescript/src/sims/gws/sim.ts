@@ -154,8 +154,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     and the refusal to delete a person's own calendar
 //   - guesses about events, not tried either: guests' copies of an event on a
 //     calendar that is cleared, an answer to a series where another guest
-//     answered one instance, and one who declined named again without an answer
-//     (here asked again)
+//     answered one instance, one who declined named again without an answer
+//     (here asked again), and a mail about a series given another zone (here sent)
 //   - guesses about Calendar's mail: whose name an answer has that somebody else
 //     gave for the guest, "Tentatively Accepted" and its text, and the zone where
 //     neither the reader's calendar nor the writer's is in UTC (the reader's)

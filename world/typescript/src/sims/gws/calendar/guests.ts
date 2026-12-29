@@ -82,6 +82,9 @@ export function idOn(
   const is = (one?: CalendarEvent): boolean => one !== undefined && whoseIs(to, one) === whose
   if (is(bucket.get(ev.id))) return ev.id
   const uid = uidOf(ev)
+  // One taken off before the event moved has their copy still, made when it was.
+  const wasTheirs = (one?: CalendarEvent): boolean =>
+    one?.status === 'cancelled' && one.created === ev.created && uidOf(one) === uid
   // A loaded instance need not say which one it is. Where others share its iCalUID, its time does.
   if (instanceOf(ev) !== undefined && seriesIdIn(id) === undefined) {
     const named = (cal: CalendarEntry): CalendarEvent[] =>
@@ -92,13 +95,13 @@ export function idOn(
     const alone = theirs.length === 1 && named(from).length === 1
     const start = eventStartMs(ev, from.timeZone)
     const held = theirs.find((one) => alone || eventStartMs(one, to.timeZone) === start)
-    return held?.id ?? ev.id
+    if (held !== undefined) return held.id
+    const there = bucket.get(ev.id)
+    return there === undefined || wasTheirs(there) ? ev.id : undefined
   }
   if (is(bucket.get(base))) return id
-  // One taken off before the event moved has their copy still, made when it was.
   const rows = [...bucket.values()].filter((one) => uidOf(one) === uid)
-  const held =
-    rows.find(is) ?? rows.find((one) => one.status === 'cancelled' && one.created === ev.created)
+  const held = rows.find(is) ?? rows.find(wasTheirs)
   if (held !== undefined) return baseOf(held) + id.slice(base.length)
   return familyOf(st, to, ev).size === 0 ? id : undefined
 }

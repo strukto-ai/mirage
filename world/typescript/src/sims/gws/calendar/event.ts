@@ -414,7 +414,8 @@ export function listCalendarEvents(
       'invalid',
     )
   }
-  const syncToken = query.get('syncToken')
+  // The instances of one series take no token.
+  const syncToken = series === undefined ? query.get('syncToken') : null
   if (syncToken !== null && syncToken !== '')
     return syncedEvents(st, cal, query, syncToken, view, max, single)
   // The bounds are read to the second, whatever part of one they name.
