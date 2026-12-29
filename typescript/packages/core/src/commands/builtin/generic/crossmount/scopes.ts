@@ -48,12 +48,15 @@ export function indexedLinkNames(links: LinkView): LinkNames {
   }
 }
 
-/** Whether the namespace links below an operand can take its walk to another mount. */
+/** Whether the namespace links below an operand can take its walk to another
+ * mount. `visible` leaves out hidden mounts, for a caller whose output would
+ * tell of one; they still split a walk otherwise. */
 export function linksCrossMount(
   virtual: string,
   vfs: Files | undefined,
   budget?: WalkBudget,
   linkNames?: LinkNames,
+  visible = false,
 ): boolean {
   const links = linkView(vfs)
   const mounts = mountView(vfs)
@@ -77,7 +80,9 @@ export function linksCrossMount(
       }
       if (
         (mounts.rootOf(target) !== owner && budget?.stoppedAt(target) !== true) ||
-        mounts.descendants(target).some((root) => budget?.stoppedAt(root) !== true)
+        (visible ? mounts.visibleDescendants(target) : mounts.descendants(target)).some(
+          (root) => budget?.stoppedAt(root) !== true,
+        )
       )
         return true
       if (!target.startsWith(below)) directories.add(target)
@@ -129,6 +134,7 @@ function* wholeStarts(
   }
   const links = linkView(vfs)
   if (links === undefined || linkNames === undefined) return
+  const below = rstripSlash(held.virtual) + '/'
   for (const link of linkNames(held.virtual)) {
     if (mounts.rootOf(parent(link)) !== owner) continue
     let target: string
@@ -139,13 +145,21 @@ function* wholeStarts(
       logger.debug?.(`cannot determine search owner for ${link}: ${error.message}`)
       continue
     }
-    if (mounts.rootOf(target) !== owner)
-      yield new PathSpec({
-        virtual: link,
-        directory: link,
-        vfsPath: stripSlash(link),
-        rawPath: respellOne(link, held.virtual, held.rawPath),
-      })
+    if (mounts.rootOf(target) === owner) {
+      // Starts inside the operand are already covered above.
+      if (target === held.virtual || target.startsWith(below)) continue
+      if (
+        mounts.visibleDescendants(target).length === 0 &&
+        !linksCrossMount(target, vfs, undefined, linkNames, true)
+      )
+        continue
+    }
+    yield new PathSpec({
+      virtual: link,
+      directory: link,
+      vfsPath: stripSlash(link),
+      rawPath: respellOne(link, held.virtual, held.rawPath),
+    })
   }
 }
 

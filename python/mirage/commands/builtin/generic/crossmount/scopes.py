@@ -66,6 +66,7 @@ def links_cross_mount(
     vfs: Files | None,
     budget: WalkBudget | None = None,
     link_names: LinkNames | None = None,
+    visible: bool = False,
 ) -> bool:
     """Whether following namespace links below the operand can enter another mount.
 
@@ -74,11 +75,14 @@ def links_cross_mount(
         vfs (Files | None): Filtered namespace for the current invocation.
         budget (WalkBudget | None): Ignore destinations the walk already stopped on.
         link_names (LinkNames | None): The invocation's link prefix lookup.
+        visible (bool): Leave out hidden mounts, for a caller whose output
+            would tell of one. They still split a walk otherwise.
     """
     links = link_view(vfs)
     mounts = mount_view(vfs)
     if links is None or mounts is None:
         return False
+    inside = mounts.visible_descendants if visible else mounts.descendants
     if link_names is None:
         link_names = indexed_link_names(links)
     owner = mounts.root_of(virtual)
@@ -104,7 +108,7 @@ def links_cross_mount(
                 and (budget is None or not budget.stopped_at(target))
             ) or any(
                 budget is None or not budget.stopped_at(root)
-                for root in mounts.descendants(target)
+                for root in inside(target)
             ):
                 return True
             if target not in seen and not target.startswith(below):
@@ -183,6 +187,7 @@ def _whole_starts(
     links = link_view(vfs)
     if links is None or link_names is None:
         return
+    below = held.virtual.rstrip("/") + "/"
     for link in link_names(held.virtual):
         if mounts.root_of(parent(link)) != owner:
             continue
@@ -191,11 +196,20 @@ def _whole_starts(
         except CycleError as exc:
             logger.debug("cannot determine search owner for %s: %s", link, exc)
             continue
-        if mounts.root_of(target) != owner:
-            yield replace(
-                PathSpec.from_str_path(link),
-                raw_path=respell_one(link, held.virtual, held.raw_path),
-            )
+        if mounts.root_of(target) == owner:
+            # Starts inside the operand are already covered above.
+            if target == held.virtual or target.startswith(below):
+                continue
+            if not mounts.visible_descendants(
+                target
+            ) and not links_cross_mount(
+                target, vfs, link_names=link_names, visible=True
+            ):
+                continue
+        yield replace(
+            PathSpec.from_str_path(link),
+            raw_path=respell_one(link, held.virtual, held.raw_path),
+        )
 
 
 async def owned_scopes(

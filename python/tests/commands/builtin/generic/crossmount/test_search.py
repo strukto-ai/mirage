@@ -1970,6 +1970,55 @@ async def test_whole_grep_follows_foreign_links_under_their_own_names():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operand,hidden,output",
+    [
+        (
+            "/own/sub",
+            [],
+            "/own/sub:own\n/own/outside:own\n/own/sub/alias/in/f:hit\n",
+        ),
+        (
+            "/own/chain",
+            [],
+            "/own/chain:own\n/own/next:own\n/own/outside:own\n"
+            "/own/chain/link/hop/in/f:hit\n",
+        ),
+        ("/own", [], "/own:own\n/own/outside/in/f:hit\n"),
+        ("/own/sub", ["/own/outside/in"], "/own/sub:own\n"),
+        ("/own/chain", ["/own/outside/in"], "/own/chain:own\n"),
+    ],
+)
+async def test_whole_grep_reaches_nested_mount_once_through_local_alias(
+    operand, hidden, output
+):
+    store = BatchedRAM()
+    ws = Workspace(
+        {"/own": RAMVFS(), "/own/outside/in": store}, mode=MountMode.WRITE
+    )
+    try:
+        _register_own_search(ws, "grep", "-R")
+        setup = await ws.shell(
+            "mkdir /own/sub /own/chain /own/next; "
+            "ln -s /own/outside /own/sub/alias; "
+            "ln -s /own/next /own/chain/link; "
+            "ln -s /own/outside /own/next/hop; "
+            "echo hit > /own/outside/in/f"
+        )
+        assert setup.exit_code == 0
+        ws.create_session("s", profile={"paths": {"hide": hidden}})
+        result = await ws.shell(f"grep -R hit {operand}", session_id="s")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (0, output, "")
+        assert bool(store.reads or store.batches) == (not hidden)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_whole_rg_applies_ancestor_ignores_before_entering_mounts():
     calls = _Calls(None)
     ws = Workspace(

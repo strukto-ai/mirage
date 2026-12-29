@@ -1848,6 +1848,42 @@ it('follows foreign links under their own names after a whole grep search', asyn
   }
 })
 
+it.each<[string, string[], string]>([
+  ['/own/sub', [], '/own/sub:own\n/own/outside:own\n/own/sub/alias/in/f:hit\n'],
+  [
+    '/own/chain',
+    [],
+    '/own/chain:own\n/own/next:own\n/own/outside:own\n/own/chain/link/hop/in/f:hit\n',
+  ],
+  ['/own', [], '/own:own\n/own/outside/in/f:hit\n'],
+  ['/own/sub', ['/own/outside/in'], '/own/sub:own\n'],
+  ['/own/chain', ['/own/outside/in'], '/own/chain:own\n'],
+])(
+  'reaches nested mounts once through a local alias under %s with hide %j',
+  async (operand, hide, output) => {
+    const store = new BatchedRAM()
+    const ws = new Workspace(
+      { '/own': new RAMVFS(), '/own/outside/in': store },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      registerOwnSearch(ws, 'grep', '-R')
+      const setup = await ws.shell(
+        'mkdir /own/sub /own/chain /own/next; ln -s /own/outside /own/sub/alias; ' +
+          'ln -s /own/next /own/chain/link; ln -s /own/outside /own/next/hop; ' +
+          'echo hit > /own/outside/in/f',
+      )
+      expect(setup.exitCode).toBe(0)
+      ws.createSession('s', { profile: { paths: { hide } } })
+      const result = await ws.shell('grep -R hit ' + operand, { sessionId: 's' })
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([0, output, ''])
+      expect(store.reads.length + store.batches.length > 0).toBe(hide.length === 0)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('applies ancestor ignores before entering mounts after a whole rg search', async () => {
   const calls: string[] = []
   const ws = new Workspace(

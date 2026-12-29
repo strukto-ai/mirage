@@ -7606,6 +7606,33 @@
               }
             ]
           }
+        },
+        {
+          "op": "exec",
+          "command": "mkdir /own/sub && ln -s /own/skip /own/sub/alias && grep -R hit /own/sub",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R hit /own/sub\ngrep R hit /own/skip\n/own/sub/alias/in/c:hit\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {"name": "grep", "paths": ["/own/sub"], "texts": ["hit"]},
+              {"name": "grep", "paths": ["/own/skip"], "texts": ["hit"]}
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "grep -R --exclude-dir=alias hit /own/sub",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R exclude_dir hit /own/sub\n",
+              "stderr": ""
+            },
+            "command_calls": [{"name": "grep", "paths": ["/own/sub"]}]
+          }
         }
       ]
     },
