@@ -20,16 +20,21 @@ MOCK_PORT = 8090
 PROXIED_PORT = 8091
 # The one key Mirage's HubSpot mock takes.
 HUBSPOT_TOKEN = "pat-integ"
-# The envs that share one mock of Google Workspace, which ``gdrive`` runs.
-GOOGLE = ("gdrive", "gdocs", "gsheets")
+# Google Workspace's services.
+GOOGLE = (
+    "gdrive",
+    "gdocs",
+    "gsheets",
+    "gmail",
+)
 # A person's key there, as its ``SIMWORLD_RUN_TOKEN_PATTERN``.
 GOOGLE_KEY = r"^(?<run>default):\S+@\S+$"
 # The CLI of a service that has another name than its env.
-CLIS = {"gdrive": "gws"}
-# What the benchmark's own servers still hold of Google Workspace.
-NOT_OURS = ("gmail", "calendar", "people")
+CLIS = {"gdrive": "gws", "gmail": "gws"}
+# The parts of ``gws`` a workspace has only with the service named.
+NOT_OURS = {"gmail": "gmail", "calendar": "calendar", "people": "people"}
 # The services a workspace can also mount.
-MOUNTED = ("airtable", "gdrive", "slack")
+MOUNTED = ("airtable", "gdrive", "slack", "gmail")
 # The most files and folders one command walks on a mount, where Mirage's own
 # 1,000 would cut a search short: Slack keeps a folder per channel and day.
 WALK_LIMITS = {"slack": 10_000}
@@ -206,11 +211,50 @@ GATEWAY_TOOLS = {
         "slack_submit_search",
         "slack_upload_file",
     ),
+    "gmail": (
+        "gmail_archive_message",
+        "gmail_archive_thread",
+        "gmail_batch_modify_message_labels",
+        "gmail_create_draft",
+        "gmail_create_label",
+        "gmail_delete_draft",
+        "gmail_delete_label",
+        "gmail_forward_message",
+        "gmail_get_attachment",
+        "gmail_get_draft",
+        "gmail_get_job_result",
+        "gmail_get_job_status",
+        "gmail_get_label",
+        "gmail_get_message",
+        "gmail_get_messages_batch",
+        "gmail_get_profile",
+        "gmail_get_thread",
+        "gmail_list_drafts",
+        "gmail_list_labels",
+        "gmail_list_messages",
+        "gmail_list_threads",
+        "gmail_list_users",
+        "gmail_modify_message_labels",
+        "gmail_modify_thread_labels",
+        "gmail_read_message",
+        "gmail_reply_to_message",
+        "gmail_search_messages",
+        "gmail_send_draft",
+        "gmail_send_message",
+        "gmail_submit_list_messages",
+        "gmail_submit_search_messages",
+        "gmail_trash_message",
+        "gmail_trash_thread",
+        "gmail_untrash_message",
+        "gmail_untrash_thread",
+        "gmail_update_draft",
+        "gmail_update_label",
+    ),
 }
 # Those that do something no CLI or mount does: upload a file, search HubSpot
 # for a word, give its account's ID, give a Linear issue's estimate, dates and
-# state history, thread a comment, or open a Slack channel or share a file
-# there.
+# state history, thread a comment, open a Slack channel, share a file there,
+# or list who has a mailbox.
 GATEWAY_KEPT = (
     "gdrive_create_file",
     "gdrive_update_file_content",
@@ -222,6 +266,7 @@ GATEWAY_KEPT = (
     "slack_get_message_metadata",
     "slack_list_drafts",
     "slack_upload_file",
+    "gmail_list_users",
 )
 
 
@@ -248,15 +293,18 @@ def account(service: str, user: str) -> dict:
     """
     url = f"http://{service}:{MOCK_PORT}"
     token = key(service, user)
+    google = {
+        "client_id": "mirage",
+        "refresh_token": token,
+        "api_base": url,
+        "timeout": CLI_SECONDS,
+    }
     configs = {
         "linear": {"api_key": token, "base_url": f"{url}/graphql"},
         "airtable": {"token": token, "base_url": f"{url}/v0"},
         "hubspot": {"token": token, "base_url": url},
-        "gdrive": {
-            "client_id": "mirage",
-            "refresh_token": token,
-            "api_base": url,
-        },
+        "gdrive": google,
+        "gmail": google,
         "slack": {
             "token": f"xoxp-{token}",
             "base_url": f"{url}/api",

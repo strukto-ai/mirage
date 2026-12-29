@@ -52,6 +52,7 @@ from mocks.airtable import (
 from mocks.errors import Refused
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
+from mocks.gmail_tools import GmailTools
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
 from mocks.linear import Linear, View, patched, words_held
@@ -591,6 +592,26 @@ async def test_a_linear_reply_joins_the_thread_of_the_comment_it_answers(
         await linear.linear_create_comment(body="x")
 
 
+@pytest.mark.parametrize(
+    "services",
+    [
+        ("gdrive", "gmail"),
+        ("gmail", "gdrive"),
+    ],
+)
+def test_the_agents_gws_is_at_googles_address(services):
+    config = MirageWorkspace(
+        "http://gateway:18765/mcp",
+        None,
+        GatewayClock(),
+        services,
+    ).config("pat@example.com", None)
+    google = "http://gdrive:8090"
+    assert config["tools"]["gws"]["config"]["api_base"] == google
+    mounted = config["mounts"]["/gmail"]["config"]["api_base"]
+    assert mounted == "http://gmail:8090"
+
+
 def test_the_agents_gws_is_kept_to_what_the_mock_holds():
     workspace = MirageWorkspace(
         "http://gateway:18765/mcp", None, GatewayClock(), ("gdrive",)
@@ -612,6 +633,7 @@ def test_the_agents_gws_is_kept_to_what_the_mock_holds():
         ("hubspot", (HubSpot,)),
         ("gdrive", (GDrive, GDocs, GSheets)),
         ("slack", (SlackTools,)),
+        ("gmail", (GmailTools,)),
     ],
 )
 def test_the_gateway_tools_named_are_the_ones_the_mock_serves(service, mocks):
@@ -1635,6 +1657,14 @@ async def test_a_share_that_names_no_one_is_refused_before_it_is_made():
 
     with pytest.raises(ValueError, match="needs emailAddress"):
         await drive.gdrive_share_file("f1")
+
+
+def test_drive_passes_mail_on_to_the_env_that_has_it():
+    served = GDrive(mock=None).proxy(httpx.AsyncClient(base_url="http://up"))
+
+    assert {at: str(c.base_url) for at, c in served.elsewhere.items()} == {
+        "/gmail/": "http://gmail:8090",
+    }
 
 
 async def test_a_doc_exports_as_text_and_not_as_a_pdf():

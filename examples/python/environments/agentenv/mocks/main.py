@@ -17,6 +17,7 @@ import os
 from mocks.airtable import Airtable
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive
+from mocks.gmail_tools import GmailTools
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot
 from mocks.linear import Linear
@@ -28,6 +29,7 @@ SERVICES = {
         Airtable,
         GDocs,
         GDrive,
+        GmailTools,
         GSheets,
         HubSpot,
         Linear,

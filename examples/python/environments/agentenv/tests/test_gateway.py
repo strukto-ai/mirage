@@ -24,6 +24,7 @@ from mcp.types import CallToolResult, TextContent
 from mocks import gateway
 from mocks.errors import ToolRefusal
 from mocks.gateway import ToolGateway
+from mocks.gmail_tools import GmailTools
 from mocks.mock import Mock
 from mocks.slack_tools import SlackTools
 from standins import client
@@ -99,6 +100,14 @@ async def test_a_gateway_not_heard_of_yet_takes_no_call(clock):
             "/api/reactions.add",
             {"channel": "C1", "timestamp": "1.5", "name": "eyes"},
             "slack_add_reaction",
+        ),
+        (
+            GmailTools,
+            f"Bearer default:{ANA}",
+            "POST",
+            "/gmail/v1/users/me/messages/m1/trash",
+            None,
+            "gmail_trash_message",
         ),
     ],
 )

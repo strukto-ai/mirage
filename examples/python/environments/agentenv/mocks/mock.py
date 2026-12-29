@@ -183,6 +183,17 @@ class Mock:
         )
         response.raise_for_status()
 
+    async def sign_in(self, token: str) -> None:
+        """Trade a refresh token for a sign-in at the Google mock.
+
+        Args:
+            token (str): the refresh token.
+        """
+        response = await self.http.post(
+            "/token", data={"refresh_token": token}
+        )
+        response.raise_for_status()
+
     async def run_clock(self, now: str) -> None:
         """Set the mock's clock running from ``now``.
 

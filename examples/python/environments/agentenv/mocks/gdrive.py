@@ -25,6 +25,7 @@ from urllib.parse import parse_qs
 
 import httpx
 from agentenv_protocol import environment_card, tool
+from constants import LOAD_SECONDS
 from mocks import roster
 from mocks.errors import Refused
 from mocks.google import DOC, FILE, SHEET, Google, cells, quoted
@@ -378,12 +379,16 @@ class GDrive(Proxied, Google):
         )
 
     def proxy(self, upstream: httpx.AsyncClient) -> Proxy:
-        """The mock's address for every caller.
+        """The mock's address for every caller, and Google's for ``gws``:
+        Gmail requests go on to the env that has those.
 
         Args:
             upstream (httpx.AsyncClient): the mock, at its own address.
         """
-        return Proxy(upstream, self.shared, no_pdf)
+        gmail = httpx.AsyncClient(
+            base_url=f"http://gmail:{MOCK_PORT}", timeout=LOAD_SECONDS
+        )
+        return Proxy(upstream, self.shared, no_pdf, {"/gmail/": gmail})
 
     async def shared(
         self,
