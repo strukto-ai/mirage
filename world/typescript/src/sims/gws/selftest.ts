@@ -7205,9 +7205,15 @@ async function testCalendarClashes(): Promise<void> {
     )
 
     // Nor does a move take a private day of a series to where its mover may read it.
-    const open = await make({ summary: 'Open', ...at(10), ...rule2 }, '', mine, BEN)
-    const closed = `${open}_20270303T100000Z`
-    await patch(BEN, closed, { summary: 'Closed', visibility: 'private' })
+    const open = 'open1'
+    const shut = { recurringEventId: open, originalStartTime: slot2, visibility: 'private' }
+    await add({
+      events: [
+        { ...row, id: open, calendarId: BEN, details: ofSeries('open', rule2) },
+        { ...row, id: 'shut1', calendarId: BEN, details: ofSeries('open', shut) },
+      ],
+    })
+    assert.equal((await as(ANA, 'GET', `${bens}/${open}`)).body.visibility, undefined)
     const taken = await as(ANA, 'POST', `${bens}/${open}/move?destination=${ANA}`)
     assert.deepEqual(why(taken), needs('writer'))
     assert.equal((await as(ANA, 'GET', `${mine}/${open}`)).status, 404)
