@@ -395,13 +395,17 @@ async def _descend(
     parent: str,
     spelled: str,
     depth: int,
-) -> list[tuple[str, str]]:
-    """Every entry under a directory, at any depth, with its spelling.
+) -> list[tuple[str, str, bool]]:
+    """Every entry under a directory, at any depth, with its spelling and
+    whether it is a link.
 
     One listing per directory; a child that cannot be listed (a file)
     answers nothing and ends the branch, so no stat is spent telling
-    the two apart. The leading-dot rule applies at each level exactly as
-    for `*`, so a hidden directory is entered only under `dotglob`.
+    the two apart. A link is listed and never entered, wherever it leads,
+    so a loop ends where it starts; the directory descended from may be one
+    itself, as the head of a word is followed. The leading-dot rule applies
+    at each level exactly as for `*`, so a hidden directory is entered only
+    under `dotglob`.
 
     Args:
         registry (MountRegistry): registry holding the mount table.
@@ -413,12 +417,18 @@ async def _descend(
     """
     if depth >= GLOBSTAR_MAX_DEPTH:
         return []
-    out: list[tuple[str, str]] = []
+    # The table keys a link by its real parent.
+    real = _listing_dir(links, parent + "/").rstrip("/")
+    out: list[tuple[str, str, bool]] = []
     for child in sorted(
         set(await _level_matches(registry, mount, links, parent + "/", "*"))
     ):
-        child_spelled = _join_spelling(spelled, child.rsplit("/", 1)[-1])
-        out.append((child, child_spelled))
+        name = child.rsplit("/", 1)[-1]
+        child_spelled = _join_spelling(spelled, name)
+        linked = links is not None and links.is_link(f"{real}/{name}")
+        out.append((child, child_spelled, linked))
+        if linked:
+            continue
         out.extend(
             await _descend(
                 registry, mount, links, child, child_spelled, depth + 1
@@ -446,10 +456,14 @@ async def _walk(
     kernel's walk of ``name/..`` that bash's opendir makes, so a missing
     or plain-file name in front of one matches nothing. Under
     ``globstar`` a ``**`` segment matches zero or
-    more directory levels: the parent itself (spelled with a trailing
-    slash when the word has a fixed head, ``d/**`` -> ``d/``, and left
-    out for a bare ``**``) plus every descendant. The spelling is carried
-    level by level, the typed head plus each segment as matched.
+    more directory levels: the parent itself where it is a directory
+    (spelled with a trailing slash when no glob stands before the ``**``,
+    ``d/**`` -> ``d/`` but ``d*/**`` -> ``d``, and left out for a bare
+    ``**``) plus every descendant. A run of them reads as one. The rest of
+    a word is looked for in the links it listed too, except where the word
+    starts with it: ``d/**/f`` finds ``d/link/f`` and ``**/f`` does not.
+    The spelling is carried level by level, the typed head plus each
+    segment as matched.
 
     Args:
         item (PathSpec): the classify-shaped glob word.
@@ -472,7 +486,9 @@ async def _walk(
     # so a glob character quoted inside it is part of the name to list.
     head = unmark_globs("/" + "/".join(typed[:first]))
     level = [(head, spelled_head, False)]
-    for seg in typed[first:]:
+    for i, seg in enumerate(typed[first:], first):
+        if globstar and seg == "**" and i > first and typed[i - 1] == "**":
+            continue
         gathered: list[tuple[str, str, bool]] = []
 
         async def step(
@@ -493,12 +509,20 @@ async def _walk(
                         )
                     )
             elif globstar and seg == "**":
-                matches.append((parent, spelled, True))
+                below = await _descend(
+                    registry, mount, links, parent, spelled, 0
+                )
+                if below or await _is_directory(
+                    registry, mount, links, parent
+                ):
+                    matches.append((parent, spelled, True))
+                real_only = not spelled and any(
+                    rest != "**" for rest in typed[i + 1 :]
+                )
                 matches.extend(
                     (v, sp, False)
-                    for v, sp in await _descend(
-                        registry, mount, links, parent, spelled, 0
-                    )
+                    for v, sp, linked in below
+                    if not (linked and real_only)
                 )
             else:
                 matches.extend(
@@ -531,16 +555,17 @@ async def _walk(
         level = sorted(seen.values(), key=lambda e: e[1])
         if not level:
             return []
+    fixed = not any(has_glob(seg) for seg in typed[first:-1])
     return [
         dataclasses.replace(
             PathSpec.from_str_path(
                 v,
                 mount_key(v, _mount_of(registry, v, mount).prefix.rstrip("/")),
             ),
-            raw_path=f"{sp.rstrip('/')}/" if is_self else sp,
+            raw_path=f"{sp.rstrip('/')}/" if is_self and fixed else sp,
         )
         for v, sp, is_self in level
-        if sp or not is_self
+        if sp
     ]
 
 
@@ -853,7 +878,8 @@ async def resolve_globs(
                     spelled = _match_raw(item, p)
                     if dirs_only:
                         spelled = dataclasses.replace(
-                            spelled, raw_path=spelled.raw_path + "/"
+                            spelled,
+                            raw_path=spelled.raw_path.rstrip("/") + "/",
                         )
                     result.append(spelled)
             except (ValueError, AttributeError, TypeError):

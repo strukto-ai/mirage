@@ -355,3 +355,41 @@ it.each([
     await ws.close()
   }
 })
+
+// Only the folder a word starts from is followed, so links that loop end
+// where they start. GNU bash 5.2 (debian:stable-slim). Pinned the same way in
+// python's test_globs.py.
+describe('a globstar over links', () => {
+  it.each([
+    ['d/**', 'd/ d/dang d/e d/e/g d/f d/far d/l d/lf d/self'],
+    ['**', 'd d/dang d/e d/e/g d/f d/far d/l d/lf d/self own own/m top'],
+    ['d/**/', 'd/ d/e/ d/far/ d/l/ d/self/'],
+    ['**/', 'd/ d/e/ d/far/ d/l/ d/self/ own/ top/'],
+    ['d/far/**', 'd/far/ d/far/h'],
+    ['top/**/', 'top/ top/e/ top/far/ top/l/ top/self/'],
+    ['d/**/h', 'd/far/h'],
+    ['**/h', '**/h'],
+    ['d/**/**', 'd d/dang d/e d/e/g d/f d/far d/l d/lf d/self'],
+    [
+      'd/*/**',
+      'd/e d/e/g d/far d/far/h d/l d/l/m d/self d/self/dang d/self/e d/self/e/g d/self/f d/self/far d/self/l d/self/lf d/self/self',
+    ],
+    ['d/f/** d/lf/** d/dang/** nope/**', 'd/f/** d/lf/** d/dang/** nope/**'],
+  ])('lists a link and does not enter it: %s', async (word, expected) => {
+    const ws = new Workspace({ '/': new RAMVFS(), '/far': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const result = await ws.shell(
+        [
+          'mkdir -p /g/d/e /g/own; cd /g',
+          'echo x | tee d/f d/e/g /far/h > own/m',
+          'ln -s /far d/far; ln -s ../own d/l; ln -s . d/self',
+          'ln -s nowhere d/dang; ln -s f d/lf; ln -s d top',
+          `shopt -s globstar; echo ${word}`,
+        ].join('; '),
+      )
+      expect(result.stdoutText).toBe(`${expected}\n`)
+    } finally {
+      await ws.close()
+    }
+  })
+})

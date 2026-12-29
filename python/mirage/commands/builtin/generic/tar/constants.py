@@ -8,6 +8,10 @@ EMPTY_ARCHIVE = "tar: Cowardly refusing to create an empty archive"
 EMPTY_MEMBER = "tar: Substituting `.' for empty member name"
 FATAL_TRAILER = "tar: Error is not recoverable: exiting now"
 SELF_DUMP = "archive cannot contain itself; not dumped"
+# What GNU says of a name its walk listed and then could not stat, which
+# under -h is a link that leads nowhere, and the exit it comes to.
+VANISHED = "File removed before we read it"
+VANISHED_EXIT = 1
 # The exit GNU gives an operand it could not read, and a -C it could not
 # enter. Both are fatal for the whole run, not per-operand.
 CREATE_ERROR_EXIT = 2

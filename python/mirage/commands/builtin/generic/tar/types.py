@@ -60,7 +60,8 @@ class CreateResult:
     Args:
         members (tuple[Member, ...]): the entries to write, in order.
         notices (tuple[Notice, ...]): stderr lines, in the order said.
-        exit_code (int): 0, or 2 when an operand could not be read.
+        exit_code (int): 0, 1 when a name was gone by the time it was
+            read, or 2 when one could not be read.
         write (bool): whether to write an archive at all. False for the
             two refusals GNU makes before reading anything (no operands,
             and a ``-C`` it cannot enter), which leave no file behind;

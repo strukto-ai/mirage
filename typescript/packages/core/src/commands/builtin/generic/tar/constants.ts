@@ -22,6 +22,10 @@ export const EMPTY_ARCHIVE = 'tar: Cowardly refusing to create an empty archive'
 export const EMPTY_MEMBER = "tar: Substituting `.' for empty member name"
 export const FATAL_TRAILER = 'tar: Error is not recoverable: exiting now'
 export const SELF_DUMP = 'archive cannot contain itself; not dumped'
+// What GNU says of a name its walk listed and then could not stat, which
+// under -h is a link that leads nowhere, and the exit it comes to.
+export const VANISHED = 'File removed before we read it'
+export const VANISHED_EXIT = 1
 // The exit GNU gives an operand it could not read, and a -C it could not
 // enter. Both are fatal for the whole run, not per-operand.
 export const CREATE_ERROR_EXIT = 2

@@ -353,6 +353,10 @@ function joinSpelling(head: string, name: string): string {
   return `${rstripSlash(head)}/${name}`
 }
 
+// Every entry under a directory, at any depth, with its spelling and whether
+// it is a link. A link is listed and never entered, wherever it leads, so a
+// loop ends where it starts; the directory descended from may be one itself,
+// as the head of a word is followed. Mirrors Python's _descend.
 async function descend(
   registry: MountRegistry,
   mount: MountEntry,
@@ -361,15 +365,20 @@ async function descend(
   spelled: string,
   depth: number,
   access?: SessionAccess,
-): Promise<[string, string][]> {
+): Promise<[string, string, boolean][]> {
   if (depth >= GLOBSTAR_MAX_DEPTH) return []
-  const out: [string, string][] = []
+  // The table keys a link by its real parent.
+  const real = rstripSlash(listingDir(links, `${parent}/`))
+  const out: [string, string, boolean][] = []
   const children = [
     ...new Set(await levelMatches(registry, mount, links, `${parent}/`, '*', access)),
   ].sort(compareCodePoints)
   for (const child of children) {
-    const childSpelled = joinSpelling(spelled, child.split('/').pop() ?? '')
-    out.push([child, childSpelled])
+    const name = child.split('/').pop() ?? ''
+    const childSpelled = joinSpelling(spelled, name)
+    const linked = links?.isLink(`${real}/${name}`) === true
+    out.push([child, childSpelled, linked])
+    if (linked) continue
     for (const item of await descend(
       registry,
       mount,
@@ -393,11 +402,13 @@ async function descend(
 // that is a directory, `..` climbing from where a link leads, which is the
 // kernel's walk of `name/..` that bash's opendir makes, so a missing or
 // plain-file name in front of one matches nothing. Under `globstar` a `**` segment matches
-// zero or more directory levels: the parent itself (spelled with a
-// trailing slash when the word has a fixed head, `d/**` -> `d/`, and left
-// out for a bare `**`) plus every descendant. The spelling is carried level
-// by level, the typed head plus each segment as matched. Mirrors Python's
-// _walk.
+// zero or more directory levels: the parent itself where it is a directory
+// (spelled with a trailing slash when no glob stands before the `**`,
+// `d/**` -> `d/` but `d*/**` -> `d`, and left out for a bare `**`) plus every
+// descendant. A run of them reads as one. The rest of a word is looked for in
+// the links it listed too, except where the word starts with it: `d/**/f`
+// finds `d/link/f` and `**/f` does not. The spelling is carried level by level,
+// the typed head plus each segment as matched. Mirrors Python's _walk.
 async function walk(
   item: PathSpec,
   mount: MountEntry,
@@ -417,7 +428,8 @@ async function walk(
   type Match = [string, string, boolean]
   let level: Match[] = [[head, spelledHead, false]]
   const signal = callerSignal()
-  for (const seg of typed.slice(first)) {
+  for (const [i, seg] of typed.entries()) {
+    if (i < first || (globstar && seg === '**' && i > first && typed[i - 1] === '**')) continue
     const gathered: Match[] = []
     const step = async ([dir, spelled]: Match): Promise<Match[]> => {
       signal?.throwIfAborted()
@@ -429,8 +441,17 @@ async function walk(
         return []
       }
       if (globstar && seg === '**') {
-        const descendants = await descend(registry, mount, links, dir, spelled, 0, access)
-        return [[dir, spelled, true], ...descendants.map(([v, sp]): Match => [v, sp, false])]
+        const below = await descend(registry, mount, links, dir, spelled, 0, access)
+        const own: Match[] =
+          below.length > 0 || (await isDirectory(registry, mount, links, dir, access))
+            ? [[dir, spelled, true]]
+            : []
+        const realOnly = spelled === '' && typed.slice(i + 1).some((rest) => rest !== '**')
+        return own.concat(
+          below
+            .filter(([, , linked]) => !(linked && realOnly))
+            .map(([v, sp]): Match => [v, sp, false]),
+        )
       }
       const children = await levelMatches(
         registry,
@@ -461,8 +482,9 @@ async function walk(
     level = [...seen.values()].sort((a, b) => compareCodePoints(a[1], b[1]))
     if (level.length === 0) return []
   }
+  const fixed = !typed.slice(first, -1).some((seg) => hasGlobChars(seg, access))
   return level
-    .filter(([, sp, isSelf]) => sp !== '' || !isSelf)
+    .filter(([, sp]) => sp !== '')
     .map(([v, sp, isSelf]) => {
       const base = PathSpec.fromStrPath(
         v,
@@ -472,7 +494,7 @@ async function walk(
         virtual: base.virtual,
         directory: base.directory,
         vfsPath: base.vfsPath,
-        rawPath: isSelf ? `${rstripSlash(sp)}/` : sp,
+        rawPath: isSelf && fixed ? `${rstripSlash(sp)}/` : sp,
       })
     })
 }
@@ -690,7 +712,7 @@ export async function resolveGlobs(
                 pattern: spelled.pattern,
                 resolved: spelled.resolved,
                 vfsPath: spelled.vfsPath,
-                rawPath: `${spelled.rawPath}/`,
+                rawPath: `${rstripSlash(spelled.rawPath)}/`,
               })
             }
             result.push(spelled)

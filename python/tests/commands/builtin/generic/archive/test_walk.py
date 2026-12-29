@@ -14,7 +14,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError
+from mirage.utils.path import CycleError, resolve_symlinks
 from mirage.view.types import LinkView, MountView
 from tests.fixtures.vfs_io import link_view as _links
 
@@ -73,6 +73,14 @@ def _cycle(entries: dict[str, str]) -> LinkView:
         raise CycleError(path)
 
     return replace(view, resolve=resolve)
+
+
+def _walked(entries: dict[str, str]) -> LinkView:
+    """A LinkView whose resolve follows every link on the way, as the
+    namespace does."""
+    return replace(
+        _links(entries), resolve=lambda p: resolve_symlinks(p, entries)
+    )
 
 
 def _mounts(
@@ -246,6 +254,61 @@ async def test_a_real_cycle_is_one_fatal_problem_per_member():
 
 
 @pytest.mark.asyncio
+async def test_the_links_a_followed_folder_holds_are_followed_in_place():
+    # GNU tar -h and Info-ZIP both store what every one of them leads to.
+    tree = _Tree(
+        {"/b/p": b"p", "/c/k/m": b"m"}, dirs=("/a", "/b", "/c", "/c/k")
+    )
+    links = _walked(
+        {"/a/l": "/b", "/b/x": "../c", "/c/f": "k/m", "/c/gone": "no"}
+    )
+    scan = await _scan(tree, _spec("/a"), links=links, dereference=True)
+    assert [
+        (e.name_path, e.kind, e.read and e.read.virtual) for e in scan.entries
+    ] == [
+        ("/a", "dir", None),
+        ("/a/l", "dir", None),
+        ("/a/l/p", "file", "/b/p"),
+        ("/a/l/x", "dir", None),
+        ("/a/l/x/f", "file", "/c/k/m"),
+        ("/a/l/x/k", "dir", None),
+        ("/a/l/x/k/m", "file", "/c/k/m"),
+    ]
+    assert [(p.path, p.reason, p.fatal) for p in scan.problems] == [
+        ("/a/l/x/gone", posix_phrase(FsCondition.ENOENT), True)
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operand", "names", "looped"),
+    [
+        ("/d", ["/d", "/d/f", "/d/s", "/d/z"], ["/d/s/up", "/d/z/back"]),
+        (
+            "/d/s",
+            ["/d/s", "/d/s/up", "/d/s/up/f", "/d/s/up/s", "/d/s/up/z"],
+            ["/d/s/up/s/up", "/d/s/up/z/back"],
+        ),
+        (
+            "/d/z",
+            ["/d/z", "/d/z/back", "/d/z/back/f", "/d/z/back/s"],
+            ["/d/z/back/s/up", "/d/z/back/z"],
+        ),
+    ],
+)
+async def test_a_link_back_to_a_folder_above_it_is_a_loop(
+    operand, names, looped
+):
+    tree = _Tree({"/d/f": b"f"}, dirs=("/d", "/d/s", "/z"))
+    links = _walked({"/d/s/up": "..", "/d/z": "../z", "/z/back": "/d"})
+    scan = await _scan(tree, _spec(operand), links=links, dereference=True)
+    assert [e.name_path for e in scan.entries] == names
+    assert [(p.path, p.reason, p.fatal) for p in scan.problems] == [
+        (path, posix_phrase(FsCondition.ELOOP), True) for path in looped
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_dangling_link_is_fatal_with_the_enoent_wording():
     tree = _Tree({}, dirs=("/d",))
     links = _links({"/d/bad": "/d/nowhere"})
@@ -309,6 +372,20 @@ async def test_a_link_across_a_mount_is_refused_not_followed():
     )
     assert [(p.path, p.reason) for p in scan.problems] == [
         ("/d/away", aw.OTHER_FILESYSTEM)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_link_across_a_mount_inside_a_followed_folder_is_refused():
+    tree = _Tree({"/b/p": b"p"}, dirs=("/a", "/b"))
+    links = _walked({"/a/l": "/b", "/b/away": "/m"})
+    mounts = _mounts(roots=("/", "/m"))
+    scan = await _scan(
+        tree, _spec("/a"), links=links, mounts=mounts, dereference=True
+    )
+    assert [e.name_path for e in scan.entries] == ["/a", "/a/l", "/a/l/p"]
+    assert [(p.path, p.reason, p.fatal) for p in scan.problems] == [
+        ("/a/l/away", aw.OTHER_FILESYSTEM, False)
     ]
 
 

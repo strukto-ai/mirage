@@ -636,6 +636,31 @@ GNU_TAR = [
         0,
     ),
     (
+        "mkdir a b c b/k; "
+        "echo hit > b/k/m; "
+        "echo c > c/n; "
+        "ln -s ../b a/l; "
+        "ln -s k/m b/lm; "
+        "ln -s ../c b/c; "
+        "ln -s nowhere c/gone; "
+        "tar -chf t.tar a; "
+        "echo rc=$?; "
+        "tar -tf t.tar; "
+        "tar -chf t.tar --exclude c a; "
+        "echo rc=$?",
+        "rc=1\na/\na/l/\na/l/c/\na/l/c/n\na/l/k/\na/l/k/m\na/l/lm\nrc=0\n",
+        "tar: a/l/c/gone: File removed before we read it\n",
+        0,
+    ),
+    (
+        "mkdir -p d/s; echo x > d/f; ln -s .. d/s/up; tar -chf t.tar d; "
+        "echo rc=$?; tar -tf t.tar",
+        "rc=2\nd/\nd/f\nd/s/\n",
+        "tar: d/s/up: Cannot stat: Too many levels of symbolic links\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
         "printf a > f; "
         "printf b > g; "
         "tar -cf t.tar f g; "

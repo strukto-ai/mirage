@@ -14,6 +14,7 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
+from mirage.io.yield_budget import YieldBudget
 from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec, StatFn
 from mirage.utils.dates import stat_epoch
 from mirage.utils.key_prefix import mount_key
@@ -180,6 +181,26 @@ def _stat_problem(exc: OSError | ValueError) -> str:
     return posix_phrase(classify(exc) or FsCondition.ENOENT)
 
 
+def _leads_back(
+    links: LinkView, root: PathSpec, virtual: str, target: str
+) -> bool:
+    """Whether a link leads to a directory its own name runs through.
+
+    Args:
+        links (LinkView): the namespace's symlink facts.
+        root (PathSpec): the operand the name was walked from.
+        virtual (str): the link's name, below or at the operand.
+        target (str): the directory it resolves to.
+    """
+    base = root.virtual.rstrip("/") or "/"
+    above = virtual
+    while above != base:
+        above = above.rpartition("/")[0] or "/"
+        if links.resolve(above) == target:
+            return True
+    return False
+
+
 async def _follow(
     virtual: str,
     root: PathSpec,
@@ -192,13 +213,18 @@ async def _follow(
     """What dereferencing puts in the archive in place of one symlink.
 
     The member keeps the link's own name and takes the target's content,
-    which is what dereferencing means. Two links resolving to the same
-    file are not a loop and both are archived; a real loop is whatever
-    ``resolve`` refuses to resolve, since the namespace already walks
-    the chain under a hop limit and raises ELOOP at the end of it.
+    which is what dereferencing means. The entries can be links in turn,
+    for the caller to follow. Two links resolving to the same file are not
+    a loop and both are archived. A chain ``resolve`` refuses is ELOOP,
+    and so is a link back to a directory its own name runs through, which
+    is where the real tools diverge: GNU tar follows one until its disk or
+    its stack is full, and Info-ZIP until the kernel stops it 40 links
+    down. Both archivers stop at the first turn here, as ``find -L`` does,
+    with everything the loop holds already archived once.
 
     Args:
-        virtual (str): the link's absolute virtual path.
+        virtual (str): the link's absolute virtual path, under the names
+            of the links followed to it.
         root (PathSpec): the operand, for backend keys.
         stat (StatFn): backend stat.
         walk (WalkFn): subtree listing, by find type.
@@ -246,6 +272,8 @@ async def _follow(
         )
     if not recurse:
         return [Entry(name_path=virtual, kind="dir", stamped=spec)], [], "", []
+    if _leads_back(links, root, virtual, target):
+        return [], [], posix_phrase(FsCondition.ELOOP), []
     entries, crossings, unreadable = await _subtree(
         root, target, virtual, walk, links, mounts
     )
@@ -419,7 +447,12 @@ async def scan_operand(
                 problems.extend(_unreadable_problems(closed))
     if dereference and links is not None:
         expanded: list[Entry] = []
-        for entry in entries:
+        budget = YieldBudget()
+        # What a link leads to takes its place, links of its own included.
+        left = entries[::-1]
+        while left:
+            await budget.run()
+            entry = left.pop()
             if entry.kind != "link":
                 expanded.append(entry)
                 continue
@@ -433,7 +466,7 @@ async def scan_operand(
                     )
                 )
                 continue
-            expanded.extend(followed)
+            left.extend(reversed(followed))
             problems.extend(
                 Problem(path=entry.name_path, reason=reason) for reason in why
             )

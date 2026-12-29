@@ -204,6 +204,9 @@ export async function zipGeneric(
       continue
     }
     const base = rstripSlash(path.virtual) || '/'
+    // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
+    // is named bare.
+    const spelling = raw === '.' ? '' : raw
     const scan = await scanOperand(path, {
       stat,
       walk: deps.walk.subtree,
@@ -216,7 +219,7 @@ export async function zipGeneric(
       // Info-ZIP stores a directory it could not open and says nothing about
       // it (pinned on debian:stable-slim).
       if (problem.unreadable === true) continue
-      const shown = respellOne(problem.path, base, raw)
+      const shown = respellOne(problem.path, base, spelling)
       const text =
         problem.fatal === true ? NOT_MATCHED + shown : `${shown}: ${problem.reason ?? ''}`
       warnings.push(byteView(text))
@@ -237,9 +240,7 @@ export async function zipGeneric(
       const local = mtime === null ? null : localSeconds(mtime, zone)
       stamped.push([entry, [local, mtime, mode, size]])
     }
-    // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
-    // is named bare.
-    scans.push([stamped, base, raw === '.' ? '' : raw])
+    scans.push([stamped, base, spelling])
   }
   if (flags.exclude.length === 0 && flags.include.length === 0 && !flags.update && !flags.freshen)
     deps.reads?.(

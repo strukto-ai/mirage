@@ -32,6 +32,8 @@ import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { YieldBudget } from '../../../../io/yield_budget.ts'
+import { callerSignal } from '../../../../context/session_context.ts'
 import type { SiblingReads } from '../../../../workspace/planner/walk.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
@@ -162,16 +164,31 @@ async function subtree(
   return [entries, visibleCrossings.map((c) => rstripSlash(c)), unreadable]
 }
 
+// Whether a link leads to a directory its own name runs through. `virtual` is
+// the link's name, at or below the operand `root`.
+function leadsBack(links: LinkView, root: PathSpec, virtual: string, target: string): boolean {
+  const base = rstripSlash(root.virtual) || '/'
+  let above = virtual
+  while (above !== base) {
+    above = above.slice(0, above.lastIndexOf('/')) || '/'
+    if (links.resolve(above) === target) return true
+  }
+  return false
+}
+
 // What dereferencing puts in the archive in place of one symlink.
 //
 // The member keeps the link's own name and takes the target's content,
-// which is what dereferencing means. Two links resolving to the same
-// file are not a loop and both are archived; a real loop is whatever
-// `resolve` refuses to resolve, since the namespace already walks the
-// chain under a hop limit and raises ELOOP at the end of it. The third
-// return value is why the link was unreachable, empty when it was not;
-// the fourth names the directories below the target the walk could not
-// open.
+// which is what dereferencing means. The entries can be links in turn, for
+// the caller to follow. Two links resolving to the same file are not a loop
+// and both are archived. A chain `resolve` refuses is ELOOP, and so is a link
+// back to a directory its own name runs through, which is where the real tools
+// diverge: GNU tar follows one until its disk or its stack is full, and
+// Info-ZIP until the kernel stops it 40 links down. Both archivers stop at the
+// first turn here, as `find -L` does, with everything the loop holds already
+// archived once. The third return value is why the link was unreachable, empty
+// when it was not; the fourth names the directories below the target the walk
+// could not open.
 async function follow(
   virtual: string,
   root: PathSpec,
@@ -198,6 +215,7 @@ async function follow(
     return [[{ namePath: virtual, kind: 'file', read: spec, size: targetStat.size }], [], '', []]
   }
   if (!deps.recurse) return [[{ namePath: virtual, kind: 'dir', stamped: spec }], [], '', []]
+  if (leadsBack(links, root, virtual, target)) return [[], [], posixPhrase('ELOOP'), []]
   const [entries, crossings, unreadable] = await subtree(root, target, virtual, deps)
   return [
     [{ namePath: virtual, kind: 'dir', stamped: spec }, ...entries],
@@ -326,7 +344,11 @@ export async function scanOperand(path: PathSpec, deps: ScanOperandDeps): Promis
   }
   if (deps.dereference && links !== null) {
     const expanded: Entry[] = []
-    for (const entry of entries) {
+    const budget = new YieldBudget(callerSignal())
+    // What a link leads to takes its place, links of its own included.
+    const left = [...entries].reverse()
+    for (let entry = left.pop(); entry !== undefined; entry = left.pop()) {
+      await budget.run()
       if (entry.kind !== 'link') {
         expanded.push(entry)
         continue
@@ -336,7 +358,7 @@ export async function scanOperand(path: PathSpec, deps: ScanOperandDeps): Promis
         problems.push({ path: entry.namePath, reason: unreachable, fatal: true })
         continue
       }
-      for (const item of followed) expanded.push(item)
+      for (const item of followed.reverse()) left.push(item)
       for (const item of why.map((reason) => ({ path: entry.namePath, reason })))
         problems.push(item)
       for (const item of unreadableProblems(closed)) problems.push(item)

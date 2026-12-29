@@ -36,6 +36,8 @@ import {
   FATAL_TRAILER,
   SELF_DUMP,
   USAGE_HINT,
+  VANISHED,
+  VANISHED_EXIT,
 } from './constants.ts'
 import type { CreateResult, Member, Notice } from './types.ts'
 
@@ -94,6 +96,15 @@ function pruned(names: readonly string[], rules: readonly Exclusion[]): string[]
     kept.push(name)
   }
   return kept
+}
+
+// Whether a name or a directory above it is excluded, so that GNU never gets
+// to it and says nothing of what is wrong with it.
+function outOfReach(name: string, rules: readonly Exclusion[]): boolean {
+  const parts = name.split('/')
+  return parts.some((_, end) =>
+    rules.some((rule) => excluded(parts.slice(0, end + 1).join('/'), rule)),
+  )
 }
 
 // Split a spelled path into the name tar stores and what it drops. tar
@@ -309,6 +320,7 @@ export async function planCreate(
       // A link followed onto another mount is a crossing too, which
       // --one-file-system leaves unreported, as in GNU.
       if (deps.oneFileSystem === true && problem.reason === OTHER_FILESYSTEM) continue
+      if (outOfReach(memberName(shown, 'file', absolute), deps.exclude)) continue
       let line: string
       if (problem.unreadable === true) {
         // A directory the walk could not open: GNU names it, leaves it out
@@ -317,6 +329,9 @@ export async function planCreate(
         exitCode = CREATE_ERROR_EXIT
       } else if (problem.fatal !== true) {
         line = `tar: ${shown}: ${problem.reason ?? ''}`
+      } else if (!scan.missing && problem.reason === posixPhrase('ENOENT')) {
+        line = `tar: ${shown}: ${VANISHED}`
+        exitCode = Math.max(exitCode, VANISHED_EXIT)
       } else {
         line = cannot(shown, 'stat', problem.reason ?? '')
         exitCode = CREATE_ERROR_EXIT

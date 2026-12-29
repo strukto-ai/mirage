@@ -162,6 +162,28 @@ async def _shell(line: str) -> tuple[int, bytes, bytes]:
             id="no_directory_entries",
         ),
         pytest.param(
+            "mkdir c; echo c > c/n; ln -s nowhere c/gone; ln -s ../c d/c;"
+            " ln -s ../d c/back; cd d; mkdir e; ln -s ../../c e/l;"
+            " zip -r ../o.zip . 2>&1; unzip -p ../o.zip e/l/n",
+            (
+                0,
+                b"\tzip warning: name not matched: c/back\n"
+                b"\tzip warning: name not matched: c/gone\n"
+                b"\tzip warning: name not matched: e/l/back\n"
+                b"\tzip warning: name not matched: e/l/gone\n"
+                b"  adding: a (stored 0%)\n"
+                b"  adding: b (stored 0%)\n"
+                b"  adding: c/ (stored 0%)\n"
+                b"  adding: c/n (stored 0%)\n"
+                b"  adding: e/ (stored 0%)\n"
+                b"  adding: e/l/ (stored 0%)\n"
+                b"  adding: e/l/n (stored 0%)\n"
+                b"c\n",
+                b"",
+            ),
+            id="links_in_a_linked_folder",
+        ),
+        pytest.param(
             "zip -q - missing",
             (12, b"", b"\nzip error: Nothing to do! (-)\n"),
             id="stdout_missing_member",
