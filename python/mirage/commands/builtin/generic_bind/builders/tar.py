@@ -14,6 +14,7 @@
 
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 
 from mirage.commands.builtin.generic.crossmount.utils import (
     file_stream_op,
@@ -135,18 +136,19 @@ async def tar(
             set_attrs=set_attrs,
             sized=_archive_size(files, ctx),
         )
-    return await tar_generic(
-        parsed,
-        resolved,
-        texts,
-        ctx,
-        normalized_read(files.read),
-        files.stat,
-        walk,
-        is_dir_of(files),
-        set_attrs=set_attrs,
-        reads=files.reads_files,
-    )
+    async with aclosing(walk.reads):
+        return await tar_generic(
+            parsed,
+            resolved,
+            texts,
+            ctx,
+            normalized_read(files.read),
+            files.stat,
+            walk,
+            is_dir_of(files),
+            set_attrs=set_attrs,
+            reads=files.reads_files,
+        )
 
 
 BUILDER = GenericCommand("tar", tar, write=True, facts=facts)

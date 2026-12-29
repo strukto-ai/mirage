@@ -401,7 +401,7 @@ async def dir_rules(
     return DirRules(dir_, has_git, custom, dot, git, exclude, tuple(failed))
 
 
-async def _listed_rules(
+async def listed_rules(
     dir_: str,
     sources: IgnoreSources,
     reader: IgnoreReader,
@@ -484,12 +484,12 @@ async def root_stack(
     for dir_ in above:
         if dir_ not in held:
             held[dir_] = asyncio.ensure_future(
-                _listed_rules(dir_, sources, reader, not sources.parents)
+                listed_rules(dir_, sources, reader, not sources.parents)
             )
     parents, passed = await asyncio.gather(
         asyncio.gather(*(held[dir_] for dir_ in above)),
         asyncio.gather(
-            *(_listed_rules(dir_, sources, reader) for dir_ in walked)
+            *(listed_rules(dir_, sources, reader) for dir_ in walked)
         ),
     )
     stack = IgnoreStack(sources)

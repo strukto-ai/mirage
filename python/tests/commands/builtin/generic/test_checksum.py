@@ -1840,3 +1840,47 @@ async def test_a_list_checks_a_name_that_is_not_utf8(
         ) == (code, out, err)
     finally:
         await ws.close()
+
+
+class Tally(RAMVFS):
+    """A mount that shows a ``.tally`` file as other text than it stores."""
+
+    renderers = {".tally": "read_tally"}
+
+    async def read_tally(self, path: PathSpec) -> bytes:
+        return b"shown\n"
+
+
+@pytest.mark.asyncio
+async def test_a_list_checks_the_bytes_the_sum_was_taken_of():
+    ws = Workspace({"/data": Tally()}, mode=MountMode.EXEC)
+    try:
+        io = await ws.shell(
+            "cd /data; echo stored > a.tally; md5sum a.tally | md5sum -c"
+        )
+        assert (io.exit_code, await io.stdout_str()) == (0, "a.tally: OK\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_long_list_is_checked_in_its_order():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        io = await ws.shell(
+            "cd /data; for i in $(seq 150); do echo $i > f$i; done;"
+            " for i in $(seq 150); do md5sum f$i; done > s;"
+            " rm f70; echo changed > f140; md5sum -c s"
+        )
+        assert io.exit_code == 1
+        said = {70: "FAILED open or read", 140: "FAILED"}
+        assert await io.stdout_str() == "".join(
+            f"f{i}: {said.get(i, 'OK')}\n" for i in range(1, 151)
+        )
+        assert await io.stderr_str() == (
+            "md5sum: f70: No such file or directory\n"
+            "md5sum: WARNING: 1 listed file could not be read\n"
+            "md5sum: WARNING: 1 computed checksum did NOT match\n"
+        )
+    finally:
+        await ws.close()

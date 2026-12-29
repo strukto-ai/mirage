@@ -34,7 +34,6 @@ async def sort(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     paths = await resolve_or_empty(files, paths)
-    files.read_operands(paths)
     return await generic_sort(
         paths,
         read=files.read,
@@ -44,6 +43,7 @@ async def sort(
         cwd=ctx.cwd,
         ids=ctx.ids,
         env=ctx.env,
+        read_operands=files.read_operands,
     )
 
 

@@ -165,6 +165,23 @@
         "stdout": "0\nram                    -    -         -    - /\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "df_root_expands_distinct_visible_mounts",
+      "seq": 110000356,
+      "targets": [
+        "ram"
+      ],
+      "command": "df -P -- /data2 /data2 / / | awk 'NR > 1 && ($NF == \"/data\" || $NF == \"/data2\") {print $NF}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data2\n/data\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P"
+      ],
+      "note": "The root adds /data and keeps the first occurrence of the explicitly named /data2."
     }
   ]
 }

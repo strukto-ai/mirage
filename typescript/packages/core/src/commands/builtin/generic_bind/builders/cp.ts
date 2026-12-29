@@ -14,7 +14,7 @@
 
 import { transferLinksOf } from '../../generic/crossmount/utils.ts'
 import type { FileStat, NativeCopy, PathSpec, PrimitiveCopy } from '../../../../types.ts'
-import { treeWalk } from '../../../../workspace/planner/walk.ts'
+import { subtreeWalk, treeWalk } from '../../../../workspace/planner/walk.ts'
 import { walkFind } from '../../../../core/generic/find.ts'
 import { stripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -124,6 +124,10 @@ const cp: CommandFn = async (_client, paths, _texts, ctx) => {
     files.readsFiles,
     mounts?.concurrentReads,
     mounts?.rootOf,
+    files.answers('read_tree')
+      ? () => subtreeWalk(files.readTree, files.readdir, files.stat, mounts, files.signal)
+      : undefined,
+    mounts?.answers.bind(mounts),
   )
 }
 

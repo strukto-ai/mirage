@@ -1,0 +1,79 @@
+{
+  "targets": [
+    "ram",
+    "disk",
+    "redis",
+    "opfs",
+    "s3",
+    "databricks",
+    "gridfs",
+    "s3-prefix",
+    "databricks-prefix",
+    "gridfs-prefix",
+    "hf",
+    "hf-prefix",
+    "dropbox",
+    "dropbox-root",
+    "onedrive",
+    "sharepoint",
+    "sharepoint-prefix",
+    "nextcloud",
+    "tidb-filesystem",
+    "gdrive",
+    "gdrive-folder",
+    "box"
+  ],
+  "cases": [
+    {
+      "id": "hash_path_search_forgets_shadowed_program",
+      "seq": 110000347,
+      "command": "(mkdir -p /data/path-first /data2/path-second; printf '#!/bin/bash\\necho first\\n' > /data/path-first/show-me; printf '#!/bin/bash\\necho second\\n' > /data2/path-second/show-me; chmod +x /data/path-first/show-me /data2/path-second/show-me; PATH=/data/path-first:/data2/path-second:/usr/bin; hash show-me; hash -t show-me; command -v show-me; hash -p /data2/path-second/show-me show-me; hash -t show-me; command -v show-me; hash -d show-me; hash show-me; hash -t show-me)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/path-first/show-me\n/data/path-first/show-me\n/data2/path-second/show-me\n/data2/path-second/show-me\n/data/path-first/show-me\n",
+        "stderr": ""
+      },
+      "note": "Bash resolves a command on PATH, accepts an explicit path on the other mount and returns to the first after hash -d. Pinned on debian:stable-slim."
+    },
+    {
+      "id": "hash_reusable_listing_preserves_paths",
+      "seq": 110000348,
+      "command": "(hash -r; hash -p/data/program run; hash -l; hash -p /data2/report status; hash -t -- status run; hash -d run status; hash)",
+      "expect": {
+        "exit": 0,
+        "stdout": "builtin hash -p /data/program run\nstatus\t/data2/report\nrun\t/data/program\nhash: hash table empty\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hash_rejects_a_folder_and_preserves_prior_path",
+      "seq": 110000349,
+      "command": "(hash -p /data/run tool; hash -p /data2 tool 2>/dev/null; echo directory=$?; hash -t tool; hash -d tool; hash -t tool 2>/dev/null; echo missing=$?; set +h; hash -p /data2/tool tool 2>/dev/null; echo disabled=$?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "directory=1\n/data/run\nmissing=1\ndisabled=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hash_name_errors_do_not_prevent_later_matches",
+      "seq": 110000350,
+      "command": "(hash -r; hash -p /data2/f existing; hash -t absent existing 2>/dev/null; echo lookup=$?; hash -d absent existing 2>/dev/null; echo deletion=$?; hash -t existing 2>/dev/null; echo removed=$?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "existing\t/data2/f\nlookup=1\ndeletion=1\nremoved=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hash_builtin_arguments_and_bad_options",
+      "seq": 110000351,
+      "command": "(hash -r; hash echo /data/file; hash -t 2>/dev/null; echo no_name=$?; hash -p 2>/dev/null; echo no_path=$?; hash -q 2>/dev/null; echo invalid=$?; hash absent-command 2>/dev/null; echo absent=$?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "no_name=1\nno_path=2\ninvalid=2\nabsent=1\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

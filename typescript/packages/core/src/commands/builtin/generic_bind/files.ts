@@ -158,7 +158,8 @@ export interface CommandFiles {
   /**
    * Offer resolved operands together before their individual opens, optionally
    * for a line window alone, or for each file's stat alone (`firstLines: 0`).
-   * Set once when the command reads each operand at most once.
+   * Set once when the command reads each operand at most once. A file a list
+   * names (`--files0-from`) joins the operands here.
    */
   readonly readMany: (
     paths: readonly PathSpec[],
@@ -171,6 +172,12 @@ export interface CommandFiles {
    * can close before the later files open.
    */
   readonly readOperands: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void
+  /**
+   * Say the command reads each of these files whole next, in order, and none
+   * a window before them named, so a list of any length is read ahead a
+   * window at a time.
+   */
+  readonly readsWindow: (files: readonly PathSpec[]) => void
   /**
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
@@ -348,6 +355,15 @@ class Run {
     this.order = null
     return this.names.splice(0, count)
   }
+
+  /** Let go of these files, wherever they stand. */
+  leave(gone: ReadonlySet<string>): void {
+    this.sent -= this.names.slice(0, this.sent).filter((name) => gone.has(name)).length
+    const kept = this.names.filter((name) => !gone.has(name))
+    this.names.length = 0
+    for (const name of kept) this.names.push(name)
+    this.order = new Map(kept.map((name, i) => [name, i]))
+  }
 }
 
 // A subtree answer, or the part of a streamed walk that came in together, and,
@@ -414,7 +430,7 @@ interface Tree {
 export class ReadAhead {
   private readonly operands = new Run([])
   // The files the command's walk named ahead of its reads, in its order.
-  private readonly next = new Run([])
+  private next = new Run([])
   private everyNext = true
   /** Whether a search has answered. */
   searched = false
@@ -485,6 +501,16 @@ export class ReadAhead {
     order?.set(path.virtual, names.length)
     names.push(path.virtual)
     if (stat !== null) this.stats.set(path.virtual, stat)
+  }
+
+  /**
+   * Say the walk reads these files whole next, and is done with the ones it
+   * named before.
+   */
+  readsWindow(files: readonly PathSpec[]): void {
+    for (const name of this.next.names) this.stats.delete(name)
+    this.next = new Run([])
+    for (const path of files) this.readsNext(path, null)
   }
 
   /**
@@ -565,22 +591,23 @@ export class ReadAhead {
   }
 
   /**
-   * Drop operands from their run (the batch already answered them), so
-   * read-ahead skips them.
+   * Drop the files a batch already answered from the operands and from those
+   * named next, so read-ahead skips them.
    *
    * @param names the files' virtual paths.
    */
   answered(names: Iterable<string>): void {
-    const run = this.operands
-    const gone = new Set([...names].filter((name) => this.specs.delete(name)))
+    const named = new Set(names)
+    const read = new Set([...named].filter((name) => this.next.at(name) !== undefined))
+    if (read.size > 0) {
+      this.next.leave(read)
+      for (const name of read) this.stats.delete(name)
+    }
+    const gone = new Set([...named].filter((name) => this.specs.delete(name)))
     if (gone.size === 0) return
+    this.operands.leave(gone)
     // The first is read on its own, beside the batch after it.
-    const before = run.names.slice(0, run.sent).filter((name) => gone.has(name)).length
-    run.sent = Math.max(1, run.sent - before)
-    const kept = run.names.filter((name) => !gone.has(name))
-    run.names.length = 0
-    for (const name of kept) run.names.push(name)
-    run.order = new Map(kept.map((name, i) => [name, i]))
+    this.operands.sent = Math.max(1, this.operands.sent)
   }
 
   /**
@@ -645,7 +672,11 @@ export class ReadAhead {
     const answer = await this.inner(name, path, args, kwargs, report)
     if (!this.kept) return answer
     const folder = rstripSlash(path.virtual) || '/'
-    if (name === 'stat' && this.specs.has(path.virtual) && answer[0] instanceof FileStat) {
+    if (
+      name === 'stat' &&
+      (this.specs.has(path.virtual) || this.next.at(path.virtual) !== undefined) &&
+      answer[0] instanceof FileStat
+    ) {
       this.stats.set(path.virtual, answer[0])
     } else if (name === 'readdir' && Array.isArray(answer[0])) {
       const files = (answer[0] as string[]).filter((n) => !n.endsWith('/'))
@@ -1422,9 +1453,9 @@ export function commandFiles(
   let offered: FileBatch | null = null
   let operandsDue: readonly PathSpec[] | null = null
   let fetching: Promise<void> | null = null
-  // Ask for the operands `readOperands` named, at the first look at one; a
-  // look beside it waits for the same answer. Where the mount fails to answer,
-  // each operand is read on its own, as it would be without the batch.
+  // Ask for the files `readOperands` or `readsWindow` named, at the first look
+  // at one; a look beside it waits for the same answer. Where the mount fails
+  // to answer, each is read on its own, as it would be without the batch.
   const fetchOperands = async (): Promise<void> => {
     if (operandsDue === null) {
       await fetching
@@ -1432,7 +1463,7 @@ export function commandFiles(
     }
     const named = operandsDue
     operandsDue = null
-    fetching = readMany(named)
+    fetching = offer(named)
       .catch((err: unknown) => {
         if (hasAborted(ctx.signal)) throw err
         logger.debug?.(`read-ahead from ${named[0]?.virtual ?? ''} failed: ${String(err)}`)
@@ -1551,13 +1582,13 @@ export function commandFiles(
     await fetchOperands()
     return offered === null ? null : offered.stat(path)
   }
-  const answers = (name: string): boolean =>
+  const answers = (name: string, at = anchor): boolean =>
     (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
     reading?.stream != null
       ? false
       : crossing
         ? CROSSING_CALLS.has(name) || name === 'read_tree'
-        : (mounts?.answers(anchor, name) ?? false)
+        : (mounts?.answers(at, name) ?? false)
   const statMany = async (paths: PathSpec[]): Promise<Map<string, FileStat>> => {
     const rows = new Map<string, FileStat>()
     const [path, ...rest] = paths
@@ -1601,14 +1632,14 @@ export function commandFiles(
   const expr = ctx.find
   if (expr?.maxDepth === null && !expr.depthFirst && treeHas(expr.tree, ['quit', 'prune']))
     readTree = deferSubtrees(readTree, answers('walk_tree') ? walkTree : undefined)
-  const readMany: CommandFiles['readMany'] = guard(
+  const offer: CommandFiles['readMany'] = guard(
     async (
       resolved: readonly PathSpec[],
       options?: { firstLines?: number; lastLines?: number; once?: boolean },
     ) => {
-      if (!answers('read_many')) return
       const [path, ...paths] = resolved.filter((p) => !isStdin(p))
-      if (path === undefined) return
+      // A list names files anywhere, so it is their mount that is asked.
+      if (path === undefined || !answers('read_many', path.virtual)) return
       const batch = (await call('read_many', path, [], {
         paths,
         first_lines: options?.firstLines,
@@ -1624,6 +1655,10 @@ export function commandFiles(
       }
     },
   )
+  const readMany: CommandFiles['readMany'] = async (resolved, options) => {
+    ahead.noted(resolved.filter((p) => !isStdin(p)))
+    await offer(resolved, options)
+  }
   return {
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     stat,
@@ -1675,7 +1710,13 @@ export function commandFiles(
     readOperands: (resolved, options) => {
       if (resolved.length < 2 || (options?.stops === true && feedsPipe())) return
       ahead.everyOperand = true
+      ahead.noted(resolved.filter((p) => !isStdin(p)))
       if (!crossing) operandsDue = resolved
+    },
+    readsWindow: (files) => {
+      const named = files.filter((p) => !isStdin(p))
+      ahead.readsWindow(named)
+      if (named.length > 0 && !crossing) operandsDue = named
     },
     readsEvery: (reads, left) => {
       ahead.readsEvery(reads ?? null, left ?? null)

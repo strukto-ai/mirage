@@ -1367,3 +1367,29 @@ it('lists siblings in bounded groups for depth-limited find', async () => {
   expect(vfs.trees).toEqual([])
   expect(vfs.peak).toBe(2)
 })
+
+it('keeps only the window it is in', async () => {
+  const inner: DispatchFn = (_name, path) =>
+    Promise.resolve([
+      new FileStat({ name: path.virtual, type: FileType.FILE, size: 1 }),
+      new IOResult(),
+    ])
+  const ahead = new ReadAhead(inner, [at('/r/list')])
+  const held = ahead as unknown as {
+    next: { names: string[] }
+    operands: { names: string[] }
+    stats: Map<string, FileStat>
+    specs: Map<string, PathSpec>
+  }
+  for (const start of [0, 4, 8]) {
+    const window = [0, 1, 2, 3].map((i) => at(`/r/f${String(start + i)}`))
+    const names = window.map((path) => path.virtual)
+    ahead.readsWindow(window)
+    for (const path of window) await ahead.dispatch('stat', path)
+    ahead.answered(names.slice(0, 2))
+    expect(held.next.names).toEqual(names.slice(2))
+    expect([...held.stats.keys()]).toEqual(names.slice(2))
+    expect([...held.specs.keys()]).toEqual(['/r/list'])
+    expect(held.operands.names).toEqual(['/r/list'])
+  }
+})

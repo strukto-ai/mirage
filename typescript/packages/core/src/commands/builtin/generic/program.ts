@@ -6,7 +6,7 @@ import { osErrorText } from '../rg_scan.ts'
 import { dispatchStat } from '../utils/paths.ts'
 import { isStdin, resolveSource } from '../utils/stream.ts'
 import { isSearchCommand, specOf } from '../../spec/builtins.ts'
-import { FlagView, flagBag } from '../../spec/flag_view.ts'
+import { FlagView, flagBag, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { loadFailure } from '../../../core/jq/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
@@ -116,9 +116,10 @@ function stdinReader(fl: FlagView): string | null {
 /**
  * grep's --exclude-from files read into the globs they hold. GNU grep takes
  * one glob per line, trailing blanks dropped and blank lines skipped, and `-`
- * is stdin (`source`, shared with -f). The globs stay under `exclude_from`,
- * where the option stood among --include and --exclude. A file grep cannot
- * read stops it before it searches anything, exit 2. Returns the flags,
+ * is stdin (`source`, shared with -f). Each file's globs replace just its own
+ * occurrence on the tape, leaving the surrounding --include, --exclude and
+ * other options in place. A file grep cannot read stops it before it
+ * searches anything, exit 2. Returns the flags,
  * whether stdin was read, and the refusal. Mirrors Python's
  * lower_exclude_from.
  */
@@ -127,8 +128,9 @@ async function lowerExcludeFrom(
   bag: Record<string, FlagValue>,
   source: ByteSource,
   dispatch: DispatchFn,
+  captureStdin?: (data: Uint8Array) => void,
 ): Promise<[Record<string, FlagValue>, boolean, IOResult | null]> {
-  const globs: string[] = []
+  const groups: string[][] = []
   let consumed = false
   const reader = stdinReader(fl)
   for (const path of fl.asPaths('exclude_from')) {
@@ -136,6 +138,7 @@ async function lowerExcludeFrom(
     try {
       if (isStdin(path)) {
         data = reader === 'file' ? new Uint8Array() : await materialize(source)
+        if (reader !== 'file' && !consumed) captureStdin?.(data)
         consumed = reader !== 'file'
       } else {
         data = await readProgramFile('grep', path, dispatch)
@@ -145,14 +148,24 @@ async function lowerExcludeFrom(
       const line = fsErrorLine('grep', path, err)
       return [bag, consumed, new IOResult({ exitCode: 2, stderr: encodeText(line) })]
     }
+    const globs: string[] = []
     for (const line of decodeText(data).split('\n')) {
       let end = line.length
       while (end > 0 && ' \t\n\v\f\r'.includes(line.charAt(end - 1))) end--
       if (end > 0) globs.push(line.slice(0, end))
     }
+    groups.push(globs)
   }
-  const lowered = flagBag(bag)
-  lowered.exclude_from = globs
+  const lowered = { ...bag, exclude_from: groups.flat() }
+  const tape = flagOccurrences(lowered)
+  const lists = groups.values()
+  for (const entry of flagOccurrences(bag)) {
+    if (entry[0] === 'exclude_from') {
+      for (const glob of lists.next().value ?? []) tape.push(['exclude_from', glob])
+    } else {
+      tape.push(entry)
+    }
+  }
   return [lowered, consumed, null]
 }
 
@@ -180,7 +193,8 @@ export function valueRefusal(name: string, bag: Record<string, FlagValue>): IORe
  * including when reading it consumed stdin. Pinned against debian:stable-slim
  * (grep 3.11, sed 4.9, ripgrep 14.1.1).
  * `operands` are the path operands, which rg checks for a `-` once `-f -` has
- * read stdin.
+ * read stdin. `captureStdin` retains stdin read as a program for handlers
+ * that receive the original options.
  */
 export async function prepareProgram(
   name: string,
@@ -189,12 +203,13 @@ export async function prepareProgram(
   stdin: ByteSource | null,
   dispatch: DispatchFn,
   operands: readonly PathSpec[] = [],
+  captureStdin?: (data: Uint8Array) => void,
 ): Promise<[string[], Record<string, FlagValue>, ByteSource | null, IOResult | null]> {
   let fl = new FlagView(bag, specOf(name))
   const source = resolveSource(stdin)
   let consumed = false
   if (name === 'grep' && fl.asPaths('exclude_from').length > 0) {
-    const [lowered, read, refusal] = await lowerExcludeFrom(fl, bag, source, dispatch)
+    const [lowered, read, refusal] = await lowerExcludeFrom(fl, bag, source, dispatch, captureStdin)
     if (refusal !== null) return [texts, bag, stdin, refusal]
     bag = lowered
     consumed = read
@@ -221,7 +236,9 @@ export async function prepareProgram(
           }
           taken = true
         }
-        pieces.push(await materialize(source))
+        const data = await materialize(source)
+        if (!consumed) captureStdin?.(data)
+        pieces.push(data)
         consumed = true
       } else {
         pieces.push(await readProgramFile(name, path, dispatch))

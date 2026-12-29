@@ -17,6 +17,7 @@ from collections import deque
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -81,8 +82,12 @@ from mirage.commands.builtin.grep_pattern import (
     pattern_arguments,
 )
 from mirage.commands.builtin.grep_select import dir_admitted, excluded_by
+from mirage.commands.builtin.rg_glob import IgnoreStack
 from mirage.commands.builtin.rg_scan import (
     Haystack,
+    WalkFilter,
+    listed_rules,
+    root_stack,
     walk_error_line,
     walk_haystacks,
 )
@@ -119,6 +124,7 @@ from mirage.shell.bytes import byte_view, encode_text
 from mirage.shell.console import Channel
 from mirage.shell.console.utils import interleaved
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.path import parent
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import WalkBudget
 
@@ -143,7 +149,33 @@ class SearchContext:
     cwd: str
     utf8: bool
     requires_file_scopes: Callable[[str], bool] | None = None
+    searches_whole: Callable[[str], bool] | None = None
     operand_origin: OperandOrigin | None = None
+
+
+def searches_apart(name: str, flags: Mapping[str, FlagValue]) -> bool:
+    """Whether a search each mount makes of its own part finds what one
+    search of them all does: not where rg orders the files of the whole walk,
+    counts its depth from the operand or judges a path from there, nor where
+    it searches nothing.
+
+    Args:
+        name (str): grep or rg.
+        flags (Mapping[str, FlagValue]): the options, by the builtin's names.
+    """
+    if name != "rg":
+        return True
+    view = FlagView(flags, spec=SPECS["rg"])
+    rg = parse_rg_flags(view)
+    return not (
+        rg.type_list
+        or rg.sort is not None
+        or rg.max_depth is not None
+        or rg.follow
+        or rg.one_file_system
+        or filters_files(rg)
+        or view.raw("ignore_file")
+    )
 
 
 _RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
@@ -182,6 +214,38 @@ def _admit_grep(
         and search_target_admitted(flags, path, info)
         and (excluded is None or not excluded(path.virtual))
     )
+
+
+def _admit_rg(
+    root: str, vfs: Files | None, rg: RgFlags, walk: WalkFilter
+) -> Callable[[PathSpec, FileStat], Awaitable[bool]]:
+    """Filter the way to each nested mount as one walk from the operand.
+
+    Args:
+        root (str): the operand searched by a registered command.
+        vfs (Files | None): the session's files.
+        rg (RgFlags): the walk's ignore settings.
+        walk (WalkFilter): ripgrep's filter for walked directories.
+    """
+    reader = ignore_reader(vfs, root)
+    sources = rg.ignore_sources
+    stacks: dict[str, IgnoreStack] = {}
+
+    async def admit(path: PathSpec, _info: FileStat) -> bool:
+        directory = parent(path.virtual)
+        name = path.virtual.rpartition("/")[2]
+        if reader is None or not (sources.vcs or sources.dot):
+            return walk.admits(path.virtual, name, True)
+        if directory not in stacks:
+            stack = stacks.get(parent(directory))
+            if stack is None:
+                stack = await root_stack(directory, sources, reader)
+            own = await listed_rules(directory, sources, reader)
+            stacks[directory] = stack if own is None else stack.within(own)
+        verdict = stacks[directory].verdict(path.virtual, True)
+        return walk.admits(path.virtual, name, True, verdict)
+
+    return admit
 
 
 def _operand_stats(
@@ -386,7 +450,6 @@ async def run_search(
             return None, IOResult(exit_code=1)
 
     def admit(path: PathSpec, info: FileStat) -> bool:
-        # rg's own walker filters what lies below its operands.
         assert grep is not None
         return _admit_grep(grep, path, info, excluded)
 
@@ -653,7 +716,9 @@ async def run_search(
                         original or path,
                         dispatch,
                         vfs,
-                        admit,
+                        _admit_rg(path.virtual, vfs, rg, walk)
+                        if rg is not None and walk is not None
+                        else admit,
                         follow_links=bool(grep and grep.dereference),
                         split_directory=requires_files,
                         budget=budget,
@@ -665,6 +730,7 @@ async def run_search(
                         descend=partial(split_scopes, budget)
                         if rg is not None
                         else None,
+                        searches_whole=context.searches_whole,
                     )
                 ) as owned:
                     async for scope in owned:

@@ -228,6 +228,88 @@
         "d",
         "D"
       ]
+    },
+    {
+      "id": "grep_interleaved_filters_expand_each_exclusion_list_in_place",
+      "seq": 14490271,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( mkdir -p /data/gfl/order && printf 'foo\\n' > /data/gfl/order/a && cd /data/gfl/order || exit 1; printf 'foo\\n' > b; printf 'foo\\n' > c; printf '\\n  \\n' > empty; printf 'a\\nb\\n' > pair; printf 'a\\n' > one; grep -l --include=a --exclude=a --include=a foo a b c; grep -l --exclude=a --include=a --exclude=a foo a b c; grep -l --exclude-from=empty --include=a --exclude-from=pair --include=a --include=b --exclude-from=one foo a b c; printf 'a\\nb\\n' | grep -rl --include=a --include=b --exclude-from=- --include=a --exclude-from=- foo . )",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nc\nb\n./a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "exclude-from",
+        "include",
+        "exclude",
+        "r",
+        "l"
+      ]
+    },
+    {
+      "id": "grep_cross_mount_pattern_and_exclusion_files",
+      "seq": 110000354,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/rg-a /data2/rg-b; printf 'hello\\n' >/data/rg-a/a.txt; printf 'hello\\n' >/data2/rg-b/b.txt; printf 'hello\\n' > /data2/patterns; printf '*.txt\\n' >/data/ignore; grep -r -f /data2/patterns --exclude-from=/data/ignore --include='b*' /data/rg-a /data2/rg-b)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data2/rg-b/b.txt:hello\n",
+        "stderr": ""
+      },
+      "flags": [
+        "r",
+        "f",
+        "exclude-from",
+        "include"
+      ],
+      "note": "The pattern and exclude list are on different mounts. The later include overrides only one of the excluded names."
     }
   ]
 }

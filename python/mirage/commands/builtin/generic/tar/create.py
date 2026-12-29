@@ -5,7 +5,7 @@ from mirage.commands.builtin.generic.archive.types import Entry, MemberKind
 from mirage.commands.builtin.generic.archive.walk import (
     OTHER_FILESYSTEM,
     DirProbe,
-    WalkFn,
+    OperandWalk,
     link_time,
     recorded_stamp,
     scan_operand,
@@ -238,7 +238,7 @@ async def plan_create(
     exclude: Sequence[Exclusion],
     dereference: bool,
     stat: StatFn,
-    walk: WalkFn,
+    walk: OperandWalk,
     is_dir: DirProbe,
     directories: list[PathSpec] | None = None,
     links: LinkView | None = None,
@@ -271,7 +271,7 @@ async def plan_create(
             out.
         dereference (bool): ``-h``, archive what a symlink points at.
         stat (StatFn): backend stat, raising when nothing is there.
-        walk (WalkFn): subtree listing, by find type.
+        walk (OperandWalk): lists the operands' subtrees, by find type.
         is_dir (DirProbe): whether a ``-C`` can be entered.
         directories (list[PathSpec] | None): every ``-C`` the operands
             were based on, in order, checked here because GNU chdirs at
@@ -322,7 +322,15 @@ async def plan_create(
             dropped.append(prefix)
             say(removing_leading(prefix))
 
-    stat_operand = stat_operands(stat, paths, links, mounts)
+    alone = {id(path) for path, below in zip(paths, recursion) if not below}
+    stat_operand = stat_operands(
+        stat,
+        paths,
+        links,
+        mounts,
+        walk.reads,
+        lambda path: id(path) not in alone,
+    )
     for index, path in enumerate(paths):
         if path.walk_error is not None:
             # The walk refused the operand before tar ran (the empty
@@ -344,7 +352,7 @@ async def plan_create(
         scan = await scan_operand(
             path,
             stat=stat_operand,
-            walk=walk,
+            walk=walk.subtree,
             links=links,
             mounts=mounts,
             dereference=dereference,
@@ -420,7 +428,9 @@ async def plan_create(
             ):
                 say(f"tar: {spelled}: {constants.SELF_DUMP}")
                 continue
-            mtime, mode, _ = await recorded_stamp(stat, read or entry.stamped)
+            mtime, mode, _ = await recorded_stamp(
+                stat, read or entry.stamped, entry.found
+            )
             if entry.kind == "link":
                 mtime = link_time(links, entry.name_path)
             members.append(

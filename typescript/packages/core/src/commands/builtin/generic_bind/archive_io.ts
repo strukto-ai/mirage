@@ -21,7 +21,7 @@ import { isEnotdir, isMissingPath } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { readdirOp, statOp } from '../generic/crossmount/utils.ts'
-import type { DirProbe, WalkFn } from '../generic/archive/walk.ts'
+import type { DirProbe, OperandWalk, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import {
@@ -38,7 +38,6 @@ const logger = getLogger('mirage.commands.builtin.generic_bind.archive_io')
 function walkWith(
   readdir: WalkFindDeps['readdir'],
   stat: WalkFindDeps['stat'],
-  reads: SiblingReads,
   dispatch: DispatchFn | undefined,
   command: string,
 ): WalkFn {
@@ -47,12 +46,8 @@ function walkWith(
     const unreadable: string[] = []
     const paths: string[] = []
     const tree: PredNode = { op: 'type', kind: findType }
-    try {
-      for await (const run of walkFind(p, { unreadable, readdir, stat }, { tree })) {
-        paths.push(...run)
-      }
-    } finally {
-      await reads.close()
+    for await (const run of walkFind(p, { unreadable, readdir, stat }, { tree })) {
+      paths.push(...run)
     }
     return { paths: paths.sort(compareCodePoints), unreadable }
   }
@@ -60,16 +55,22 @@ function walkWith(
 
 /**
  * The listings an archiver's walk reads ahead: one after another on a mount
- * that lists from its own store. Mirrors Python's `_listings`.
+ * that lists from its own store. A `whole` walk asks for each operand as one
+ * subtree, and lists a level at a time below one whose mount declines. Mirrors
+ * Python's `_listings`.
  */
-function listings(mounts: MountView | undefined, signal: AbortSignal | undefined): SiblingReads {
+function listings(
+  mounts: MountView | undefined,
+  whole: boolean,
+  signal: AbortSignal | undefined,
+): SiblingReads {
   const width = mounts?.concurrentReads
-  return new SiblingReads(
+  const paced =
     width === undefined
       ? undefined
-      : (virtual) => (mounts?.local?.(virtual) === true ? 1 : width(virtual)),
-    { signal },
-  )
+      : (virtual: string) => (mounts?.local?.(virtual) === true ? 1 : width(virtual))
+  const levels = new SiblingReads(paced, { signal })
+  return whole ? new SiblingReads(paced, { whole, levels, signal }) : levels
 }
 
 /**
@@ -93,21 +94,22 @@ export function walkOf(
   dispatch: DispatchFn | undefined,
   command: string,
   mounts?: MountView,
-): WalkFn {
-  const reads = listings(mounts, files.signal)
+): OperandWalk {
+  const whole = files.answers('read_tree')
+  const reads = listings(mounts, whole, files.signal)
   // tar and zip read their files once the walk has planned the archive, so
   // the walk keeps every subtree whole for the read-ahead to follow.
   const [readdir, stat] = treeWalk(
     files.readTree,
     files.readdir,
     files.stat,
-    files.answers('read_tree'),
+    whole,
     files.signal,
     -1,
     undefined,
     reads,
   )
-  return walkWith((spec) => readdir(spec), stat, reads, dispatch, command)
+  return { subtree: walkWith((spec) => readdir(spec), stat, dispatch, command), reads }
 }
 
 /**
@@ -177,9 +179,9 @@ export function relayWalkOf(
   command: string,
   readTree?: ReadTree,
   mounts?: MountView,
-): WalkFn {
+): OperandWalk {
   const signal = callerSignal()
-  const reads = listings(mounts, signal)
+  const reads = listings(mounts, readTree !== undefined, signal)
   const [readdir, stat] = treeWalk(
     readTree,
     readdirOp(dispatch),
@@ -190,7 +192,7 @@ export function relayWalkOf(
     undefined,
     reads,
   )
-  return walkWith(ownListing(readdir, owed), stat, reads, dispatch, command)
+  return { subtree: walkWith(ownListing(readdir, owed), stat, dispatch, command), reads }
 }
 
 // The directory probe tar's `-C` check uses when a line spans mounts.

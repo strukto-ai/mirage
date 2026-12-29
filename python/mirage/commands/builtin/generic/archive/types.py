@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
 
-from mirage.types import PathSpec
+from mirage.types import FileStat, PathSpec
 
 # What a member is, which is the whole of what an archive records beyond
 # its name: a regular file carries bytes, a directory carries none and
@@ -25,6 +25,8 @@ class Entry:
         read (PathSpec | None): where a file's bytes come from.
         stamped (PathSpec | None): where a directory's time and mode come
             from.
+        found (FileStat | None): an operand's own stat, which its time and
+            mode are taken from; None for an entry a listing named.
     """
 
     name_path: str
@@ -33,6 +35,7 @@ class Entry:
     read: PathSpec | None = None
     size: int | None = None
     stamped: PathSpec | None = None
+    found: FileStat | None = None
 
 
 @dataclass(frozen=True, slots=True)

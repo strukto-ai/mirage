@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { type FileGlob, excludedBy, fileAdmitted, parseFileGlobs } from './grep_select.ts'
 import type { MountView } from '../../view/types.ts'
 import { SPECS } from '../spec/index.ts'
-import { FlagView } from '../spec/flag_view.ts'
+import { FlagView, flagOccurrences } from '../spec/flag_view.ts'
 
 function rules(...pairs: [string, boolean][]): {
   fileGlobs: FileGlob[]
@@ -59,6 +59,16 @@ describe('parseFileGlobs', () => {
     expect(parseFileGlobs(incFirst)).toEqual([
       { glob: '*.tex', admit: true },
       { glob: 'notes.*', admit: false },
+    ])
+  })
+
+  it('keeps interleaved rules in line order', () => {
+    const flags = { include: ['*.txt', 'a.txt'], exclude: ['a.*'] }
+    flagOccurrences(flags).push(['include', '*.txt'], ['exclude', 'a.*'], ['include', 'a.txt'])
+    expect(parseFileGlobs(new FlagView(flags, SPECS.grep))).toEqual([
+      { glob: '*.txt', admit: true },
+      { glob: 'a.*', admit: false },
+      { glob: 'a.txt', admit: true },
     ])
   })
 })

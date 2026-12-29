@@ -77,6 +77,14 @@ class ExecuteNodeFn(Protocol):
     ) -> Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]: ...
 
 
+@dataclass(slots=True)
+class ProgramInput:
+    """Options and stdin as a custom search reads them before lowering."""
+
+    flags: dict[str, FlagValue]
+    stdin: bytes | None = None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ParsedCommand:
     """Classified operands, resolved flags and option errors in scan order."""
@@ -84,6 +92,7 @@ class ParsedCommand:
     paths: list[PathSpec]
     texts: list[str]
     flag_kwargs: dict[str, FlagValue]
+    before_program: ProgramInput | None = None
     invalid_options: list[str] = field(default_factory=list)
     ambiguous_options: list[tuple[str, tuple[str, ...]]] = field(
         default_factory=list

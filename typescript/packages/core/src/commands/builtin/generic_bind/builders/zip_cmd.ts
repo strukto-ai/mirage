@@ -23,12 +23,17 @@ import { dispatchOf, mountsOf } from '../../utils/links.ts'
 const zipCmd: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  return zipGeneric(resolved, ctx, {
-    stream: files.read,
-    stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
-    walk: walkOf(files, dispatchOf(ctx), 'zip', mountsOf(ctx)),
-    reads: files.readsFiles,
-  })
+  const walk = walkOf(files, dispatchOf(ctx), 'zip', mountsOf(ctx))
+  try {
+    return await zipGeneric(resolved, ctx, {
+      stream: files.read,
+      stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
+      walk,
+      reads: files.readsFiles,
+    })
+  } finally {
+    await walk.reads.close()
+  }
 }
 
 export const BUILDER: GenericCommand = {

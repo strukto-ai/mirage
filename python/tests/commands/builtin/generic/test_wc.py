@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
 from unittest.mock import ANY, patch
 
 import pytest
@@ -859,5 +860,79 @@ async def test_wc_reads_the_files_a_stat_gives_no_size_together() -> None:
         assert io.exit_code == 0
         assert await io.stdout_str() == "1 /m/a\n2 /m/b\n3 /m/c\n6 total\n"
         assert vfs.most == 3
+    finally:
+        await ws.close()
+
+
+class FailedBatch(RAMVFS):
+    bounded_read_ahead = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.batches: list[list[str]] = []
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead] | None:
+        self.batches.append([p.virtual for p in paths])
+        raise enoent(paths[0])
+
+
+@pytest.mark.asyncio
+async def test_listed_line_counts_retry_files_after_a_batch_failure():
+    vfs = FailedBatch()
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "cd /data; echo a > f; printf 'b\\nc\\n' > g;"
+            " printf 'f\\0g\\0' > list; wc -l --files0-from=list"
+        )
+        assert ["/data/f", "/data/g"] in vfs.batches
+        assert io.exit_code == 0
+        assert await io.stdout_str() == "1 f\n2 g\n3 total\n"
+        assert not io.stderr
+    finally:
+        await ws.close()
+
+
+class Unsized(RAMVFS):
+    """A mount that gives no sizes, and notes how many reads of one file it
+    served at once."""
+
+    concurrent_reads = 8
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reading: list[str] = []
+        self.most = 0
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        return replace(await super().stat(path), size=None)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        self.reading.append(path.virtual)
+        self.most = max(self.most, self.reading.count(path.virtual))
+        await asyncio.sleep(0)
+        self.reading.remove(path.virtual)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+async def test_a_name_listed_twice_is_not_read_twice_at_once():
+    vfs = Unsized()
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "cd /data; printf abc > f; printf de > g;"
+            " printf 'f\\0g\\0f\\0' > list; wc -c --files0-from=list"
+        )
+        assert await io.stdout_str() == "3 f\n2 g\n3 f\n8 total\n"
+        assert vfs.most == 1
     finally:
         await ws.close()

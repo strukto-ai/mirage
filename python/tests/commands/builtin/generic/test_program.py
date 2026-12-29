@@ -5,6 +5,7 @@ from mirage.commands.builtin.generic.program import (
     program_file_refusal,
     read_program_file,
 )
+from mirage.commands.spec.flag_view import FlagBag, flag_occurrences
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -67,6 +68,38 @@ async def test_grep_exclude_from_trims_trailing_ascii_whitespace():
     )
     assert error is None
     assert flags["exclude_from"] == ["*.log", "\tkeep\u00a0"]
+
+
+@pytest.mark.asyncio
+async def test_grep_exclude_from_spreads_each_list_where_it_was_typed():
+    bag = FlagBag(
+        {
+            "exclude_from": [_typed("-"), _typed("-")],
+            "include": ["a"],
+            "devices": "read",
+        }
+    )
+    bag.occurrences = [
+        ("devices", "skip"),
+        ("exclude_from", "-"),
+        ("include", "a"),
+        ("exclude_from", "-"),
+        ("devices", "read"),
+    ]
+    _, flags, rest, error = await prepare_program(
+        "grep", ["foo"], bag, b"a\n\nb\n", _no_dispatch
+    )
+    assert error is None
+    assert await materialize(rest) == b""
+    assert flags["exclude_from"] == ["a", "b"]
+    assert flag_occurrences(flags) == [
+        ("devices", "skip"),
+        ("exclude_from", "a"),
+        ("exclude_from", "b"),
+        ("include", "a"),
+        ("devices", "read"),
+    ]
+    assert bag.occurrences[1] == ("exclude_from", "-")
 
 
 @pytest.mark.asyncio

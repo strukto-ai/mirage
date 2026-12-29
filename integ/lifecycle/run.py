@@ -31,13 +31,14 @@ from typing import Any
 from mirage import ShellExecution
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context, command
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.flag_view import flag_occurrences
+from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
 from mirage.config import load_config
 from mirage.context import reset_caller, set_current_session
 from mirage.errors import classify
 from mirage.execution.process.types import SpawnRequest
 from mirage.io.cooperative import chunks
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy import Policy, PolicyDenied
 from mirage.policy.match import Outcome
 from mirage.policy.types import (
@@ -385,6 +386,15 @@ def profile_document(raw: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
+def flag_value(value: FlagValue) -> Any:
+    """Keep a path distinguishable from text with the same spelling."""
+    if isinstance(value, PathSpec):
+        return {"path": value.virtual, "raw": value.raw_path}
+    if isinstance(value, list):
+        return [flag_value(item) for item in value]
+    return value
+
+
 async def action(
     ws: Workspace,
     step: dict[str, Any],
@@ -518,14 +528,47 @@ async def action(
                 ]
             )
             return None
+        arguments = step.get("arguments")
+
+        async def handed(
+            client: Any, paths: Any, texts: Any, ctx: Context
+        ) -> tuple[bytes, IOResult]:
+            """A line for each path, with the options and texts beside it."""
+            held["command_calls"].append(
+                {
+                    "name": step["name"],
+                    "flags": {k: flag_value(v) for k, v in ctx.flags.items()},
+                    "order": [k for k, _ in flag_occurrences(ctx.flags)],
+                    "paths": [path.virtual for path in paths],
+                    "texts": texts,
+                    **(
+                        {"stdin": (await materialize(ctx.stdin)).decode()}
+                        if step.get("read_stdin")
+                        else {}
+                    ),
+                }
+            )
+            words = [
+                step["name"],
+                *sorted(name for name, value in ctx.flags.items() if value),
+                *texts,
+            ]
+            lines = [f"{' '.join([*words, path.virtual])}\n" for path in paths]
+            return "".join(lines).encode(), IOResult()
+
         ws.mount(step["path"]).register_commands(
             [
                 command(
                     step["name"],
                     vfs=None,
-                    spec=CommandSpec(),
+                    spec=CommandSpec(
+                        arguments=tuple(
+                            Argument(each.pop("name"), **each)
+                            for each in map(dict, arguments or ())
+                        )
+                    ),
                     write=step.get("write", False),
-                )(answer)
+                )(answer if arguments is None else handed)
             ]
         )
     elif op == "unregister_cli":
@@ -754,6 +797,7 @@ async def run(case: dict[str, Any]) -> int:
     held: dict[str, Any] = {}
     try:
         for index, step in enumerate(case["steps"]):
+            held["command_calls"] = []
             try:
                 if step["op"] == "load":
                     ws = await reload(ws)
@@ -769,6 +813,7 @@ async def run(case: dict[str, Any]) -> int:
                     actual["errno"] = condition.name
                 if isinstance(exc, PolicyDenied) and exc.decision is not None:
                     actual["reason"] = exc.decision.reason
+            actual["command_calls"] = held["command_calls"]
             expected = step.get("expect", {"value": None})
             if not matches(actual, expected):
                 raise AssertionError(
