@@ -69,13 +69,13 @@ Then name them in the multi env below in place of the benchmark's own, and add `
 
 A gateway tool that does something no CLI or mount does stays too (`GATEWAY_KEPT` in `services.py`), such as uploading a Drive file's content or searching HubSpot for a word. Gmail, Calendar, Contacts and QuickBooks stay on the benchmark's servers, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's. `--mocks-ref` builds the mocks from another commit than the workspace's Mirage.
 
-After each line an agent runs over SSH, the `vfs` env makes one `get_time` call at the gateway as them, because the judges take a message that came after a person's last logged call as one they never saw, and a line that only reads a mount or runs a service's CLI logs none.
+With services on mocks, the `vfs` env looks every second for lines an agent has run over SSH, and makes one `get_time` call at the gateway as them when there are new ones, because the judges take a message that came after a person's last logged call as one they never saw, and a line that only reads a mount or runs a service's CLI logs none.
 
 ### Slack
 
 The env `mirage-slack` serves the benchmark's Slack tools, with the same names, arguments and answers, so the tasks' triggers fire on the messages an agent sends and the judges read them. With `slack` in `VFS_SERVICES`, an agent reads it under `/slack`, and reads and writes it with the `slack` CLI. The gateway's tools, the CLIs and the mounts read the same mock, so a message shows in the next command's files.
 
-- A person reads what is theirs: their own channels and DMs.
+- A person reads what they would at the benchmark's: every public channel, and the private channels and DMs they are in.
 - What a CLI writes is a gateway call. The mock's address takes the CLI's request (`chat.postMessage`), calls the benchmark's tool that does it (`slack_send_message`) at the gateway as the same person, and answers as the service's API does, so a trigger fires and a role's locks hold whichever way a message is sent. A request with something the tool has no argument for is refused. The mounts are read-only.
 - No one can edit, delete, pin or unschedule a Slack message: the benchmark has no tool for it, so the CLI's commands for these are refused.
 - The workspace refuses each gateway command a CLI or a file replaces, and says which. What no CLI does stays (`GATEWAY_KEPT`): opening a channel, sharing a file in Slack, and Slack's drafts.
@@ -92,15 +92,15 @@ A Google Doc or Sheet doesn't export as a PDF, as on the benchmark's Drive.
 
 ## Settings
 
-| Variable                  | Default                              |                                                                                                                                                                       |
-| ------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VFS_MIRAGE_PYTHON`       | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon                                                                                                                      |
-| `VFS_GATEWAY_URL`         | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                                                                                                                                            |
-| `VFS_SERVICES`            | `[]`                                 | the services on Mirage's mocks, a JSON list                                                                                                                           |
-| `MIRAGE_QUICKJS_HOME`     | unset: no Code Mode                  | a QuickJS build, in an image whose Mirage has its `quickjs` extra: the env's second tool, `code_execute`, then runs JavaScript programs that call the gateway's tools |
-| `VFS_SSH_PORT`            | unset: no SSH                        | where the daemon serves SSH, a workspace's id as the login name, and the env answers `GET /mirage/login` with the acting user's workspace and it                      |
-| `VFS_SSH_AUTHORIZED_KEYS` | unset                                | the public keys that SSH server takes, a file; needed with `VFS_SSH_PORT`                                                                                             |
-| `VFS_SSH_HOST_KEY`        | unset                                | the private host key that SSH server answers with, a file, for an agent to pin; unset, the daemon mints one at each start                                             |
+| Variable                  | Default                              |                                                                                                                                                                                                         |
+| ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VFS_MIRAGE_PYTHON`       | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon                                                                                                                                                        |
+| `VFS_GATEWAY_URL`         | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                                                                                                                                                                              |
+| `VFS_SERVICES`            | `[]`                                 | the services on Mirage's mocks, a JSON list                                                                                                                                                             |
+| `MIRAGE_QUICKJS_HOME`     | unset: no Code Mode                  | a QuickJS build, in an image whose Mirage has its `quickjs` extra: the env's second tool, `code_execute`, then runs JavaScript programs that call the gateway's tools, and `data/add` takes no snapshot |
+| `VFS_SSH_PORT`            | unset: no SSH                        | where the daemon serves SSH, a workspace's id as the login name, and the env answers `GET /mirage/login` with the acting user's workspace and it                                                        |
+| `VFS_SSH_AUTHORIZED_KEYS` | unset                                | the public keys that SSH server takes, a file; needed with `VFS_SSH_PORT`                                                                                                                               |
+| `VFS_SSH_HOST_KEY`        | unset                                | the private host key that SSH server answers with, a file, for an agent to pin; unset, the daemon mints one at each start                                                                               |
 
 ## Deploy
 

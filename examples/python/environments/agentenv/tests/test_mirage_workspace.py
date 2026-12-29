@@ -186,6 +186,19 @@ async def test_a_replacement_is_held_before_its_predecessor_goes() -> None:
     assert sorted(daemon.deleted) == ["w1", "w2"]
 
 
+async def test_a_snapshot_is_refused_in_code_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MIRAGE_QUICKJS_HOME", "/opt/quickjs")
+    daemon = FlakyDaemon()
+    daemon.finish.set()
+    held = workspaces(daemon)
+    held.hold("pat@example.com", "w1", None)
+    with pytest.raises(ValueError, match="code_execute"):
+        await held.load("pat@example.com", b"tar")
+    assert held.held == {"pat@example.com": "w1"}
+
+
 async def test_a_close_keeps_what_it_could_not_delete_and_tries_the_rest() -> (
     None
 ):

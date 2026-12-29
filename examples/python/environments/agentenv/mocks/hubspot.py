@@ -286,7 +286,11 @@ class HubSpot(Service):
             for key, value in minted.items()
             if key.startswith(("owner:", "object:"))
         }
-        for owner in data.get("owners", []):
+        # The mock's pages of owners go by number.
+        for owner in sorted(
+            data.get("owners", []),
+            key=lambda o: int(minted[f"owner:{o['id']}"]),
+        ):
             slug = str(owner["id"])
             row = {
                 "id": minted[f"owner:{slug}"],

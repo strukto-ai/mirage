@@ -641,19 +641,30 @@ class SlackTools(Proxied, Service):
         Args:
             **args (Any): what ``files.list`` takes to name fewer.
         """
-        listed = await self.api("files.list", count=PAGE, **args)
-        return {f["id"]: f for f in listed["files"]}
+        rows, page, pages = {}, 1, 1
+        while page <= pages:
+            listed = await self.api(
+                "files.list", count=PAGE, page=page, **args
+            )
+            rows |= {f["id"]: f for f in listed["files"]}
+            pages = listed["paging"]["pages"]
+            page += 1
+        return rows
 
-    async def linked(self, link: Any, answer: dict) -> dict:
-        """The one message a search for its own link finds.
+    async def linked(self, link: Any, public: bool, answer: dict) -> dict:
+        """The one message a search for its own link finds, whatever else
+        the search asks for, as at the benchmark's.
 
         Args:
             link (Any): the match of the link.
+            public (bool): whether public channels alone are searched.
             answer (dict): the answer that finds nothing.
         """
         users, rooms = await self.users(), await self.rooms()
         try:
             room = self.room(link[1], rooms)
+            if public and wire.kind_of(room) != "public_channel":
+                return answer
             message = await self.one(room["id"], f"{link[2]}.{link[3]}")
         except SlackError as exc:
             logger.debug("%s links to nothing here (%s)", link[0], exc)
@@ -676,6 +687,7 @@ class SlackTools(Proxied, Service):
         sort: str | None = None,
         sort_dir: str | None = None,
         filters: Mapping[str, str | None] | None = None,
+        public: bool = False,
     ) -> dict:
         """One page of what a search finds. The mock finds the words; the
         modifiers, whose names, days and scopes are the benchmark's, are
@@ -726,7 +738,7 @@ class SlackTools(Proxied, Service):
         link = wire.PERMALINK.fullmatch(query.strip())
         if link:
             return await self.linked(
-                link, wire.paged("messages", [], None, size)
+                link, public, wire.paged("messages", [], None, size)
             )
         users, rooms = await self.users(), await self.rooms()
         start = float(wire.bound(after, "after") or 0)
@@ -819,16 +831,15 @@ class SlackTools(Proxied, Service):
             asked (wire.Asked): the search.
             now (datetime): the time it is.
         """
-        one = timedelta(days=1)
         first, last = 0.0, float(LAST)
         for value in asked.names("on")[-1:]:
             at = wire.day(value, now)
-            return at.timestamp(), (at + one).timestamp()
+            return at.timestamp(), wire.next_day(at).timestamp()
         for value in asked.names("during")[-1:]:
             start, end = wire.period(value, now)
             return start.timestamp(), end.timestamp()
         for value in asked.names("after")[-1:]:
-            first = (wire.day(value, now) + one).timestamp()
+            first = wire.next_day(wire.day(value, now)).timestamp()
         for value in asked.names("before")[-1:]:
             last = wire.day(value, now).timestamp()
         return first, last
@@ -1229,6 +1240,7 @@ class SlackTools(Proxied, Service):
             response_format,
             sort,
             sort_dir,
+            public=True,
         )
 
     @tool()
@@ -1815,7 +1827,15 @@ class SlackTools(Proxied, Service):
             inclusive="true",
             **at,
         )
-        sent = next(
+        # Those scheduled alike are posted in the order they were scheduled.
+        said = ("channel", "user", "post_at", "thread_ts", "text")
+        alike = [
+            named
+            for named, other in self.scheduled.items()
+            if all(other[k] == held[k] for k in said)
+        ]
+        turn = alike.index(scheduled_message_id)
+        posted = sorted(
             (
                 m
                 for m in page["messages"]
@@ -1823,10 +1843,11 @@ class SlackTools(Proxied, Service):
                 and m["text"] == held["text"]
                 and m["ts"].startswith(str(held["post_at"]))
             ),
-            None,
+            key=lambda m: float(m["ts"]),
         )
-        if sent is None:
+        if turn >= len(posted):
             raise SlackError("invalid_scheduled_message_id", "not posted yet")
+        sent = posted[turn]
         users = {
             u["id"]: u
             for u in (await self.api("users.list", sender))["members"]

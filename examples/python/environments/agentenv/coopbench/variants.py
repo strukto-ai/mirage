@@ -33,7 +33,7 @@ PROMPT = (
     ("gdrive_search fullText", "gws drive files list fullText contains"),
     (
         "gdocs_get_document_text or gdocs_get_document",
-        "gws drive files export to text/plain, with -o naming each file",
+        "gws drive files export (as text/plain, with -o naming each output)",
     ),
     ("gsheets_get_spreadsheet", "gws sheets spreadsheets get"),
     ("gsheets_values_get", "gws sheets spreadsheets values get"),

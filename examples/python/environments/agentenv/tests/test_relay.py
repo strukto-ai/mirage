@@ -56,6 +56,14 @@ def test_a_gateway_elsewhere_has_an_address_on_this_machine() -> None:
     assert [a.content for a in answers] == [b"ana " + body] * 2
 
 
+def test_a_relay_ends_with_a_context_that_fails() -> None:
+    before = threading.active_count()
+    with pytest.raises(RuntimeError), loopback("http://localhost:1/mcp"):
+        assert threading.active_count() == before + 1
+        raise RuntimeError
+    assert threading.active_count() == before
+
+
 @pytest.mark.parametrize("resets", ["the gateway", "the caller"])
 def test_a_side_that_resets_ends_the_other(resets: str) -> None:
     with socket.create_server(("127.0.0.1", 0)) as gateway:

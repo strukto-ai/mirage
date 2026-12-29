@@ -455,6 +455,59 @@ async def test_code_mode_is_served_where_quickjs_is(
     assert {t.name for t in await app.list_tools()} == tools
 
 
+async def test_a_program_that_runs_long_is_waited_for() -> None:
+    answers = [
+        {
+            "text": "Script running with cell ID c1\none ",
+            "is_error": False,
+            "cell_id": "c1",
+        },
+        {"text": "Script failed\ntwo", "is_error": True},
+    ]
+    asked = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json=answers[len(asked) - 1])
+
+    daemon = Daemon("http://daemon")
+    daemon.http = httpx.AsyncClient(
+        base_url="http://daemon", transport=httpx.MockTransport(answer)
+    )
+    done = await daemon.code_execute("w1", "work()")
+    assert (done["text"], done["is_error"]) == ("one two", True)
+    assert asked == [
+        {"name": "code_execute", "arguments": {"code": "work()"}},
+        {"name": "code_wait", "arguments": {"cell_id": "c1"}},
+    ]
+
+
+async def test_a_program_its_caller_gave_up_on_is_stopped() -> None:
+    asked, waiting = [], asyncio.Event()
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content)["arguments"])
+        if len(asked) == 2:
+            waiting.set()
+            await asyncio.Event().wait()
+        said = {"text": "", "is_error": False, "cell_id": "c1"}
+        return httpx.Response(200, json=said)
+
+    daemon = Daemon("http://daemon")
+    daemon.http = httpx.AsyncClient(
+        base_url="http://daemon", transport=httpx.MockTransport(answer)
+    )
+    running = asyncio.create_task(daemon.code_execute("w1", "work()"))
+    await waiting.wait()
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert asked[1:] == [
+        {"cell_id": "c1"},
+        {"cell_id": "c1", "terminate": True},
+    ]
+
+
 async def code(env: str, program: str) -> str:
     async with ToolSession(mcp_url=f"{env}/mcp", role="solver") as session:
         result = await session.call_tool("code_execute", {"code": program})

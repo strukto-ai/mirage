@@ -81,8 +81,14 @@ class Api:
         self.answers: dict[str, Callable[[dict], dict]] = {}
         self.signed: set[str] = set()
         self.stored = b"abcdef"
+        self.rows: list[tuple[str, str, dict]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/_world/rows"):
+            sent = json.loads(request.content or b"{}")
+            path = request.url.raw_path.decode()
+            self.rows.append((request.method, path, sent))
+            return httpx.Response(200, json={})
         self.signed.add(request.headers["authorization"])
         method = request.url.path.removeprefix("/api/")
         if method.startswith("/files/download/"):
@@ -187,6 +193,27 @@ def test_a_search_names_days_of_the_envs_zone(query, first, last):
         datetime.fromisoformat(f"{at}T00:00:00-05:00").timestamp()
         for at in (first, last)
     )
+
+
+@pytest.mark.parametrize(
+    ("query", "error"),
+    [
+        ("during:9999", "invalid_date_period"),
+        ("during:9999-12", "invalid_date_period"),
+        ("during:9999-12-31", "invalid_date"),
+        ("on:9999-12-31", "invalid_date"),
+        ("after:9999-12-31", "invalid_date"),
+    ],
+)
+def test_a_span_that_ends_past_the_calendar_is_refused(query, error):
+    with pytest.raises(SlackError, match=error):
+        SlackTools.days(wire.asked(query), NOW)
+
+
+@pytest.mark.parametrize("query", ["-to:<@U_PAT>", "-with:<@U_PAT|pat>"])
+def test_a_mention_is_excluded_only_where_a_name_is(query):
+    with pytest.raises(SlackError, match="query_operators_unsupported"):
+        wire.asked(query)
 
 
 def test_a_page_leads_to_the_next_and_the_last_to_none():
@@ -398,6 +425,21 @@ async def test_a_search_for_a_messages_link_finds_it(root):
     assert [m["ts"] for m in page["messages"]] == [ts]
 
 
+async def test_a_public_search_does_not_find_a_dm_by_its_link():
+    ts = "1783346401.000000"
+    api = Api()
+    api.answers["conversations.replies"] = lambda args: {
+        "messages": [message(args["ts"], "yes")]
+    }
+    env, link = slack(api), wire.permalink("D_1", ts, None)
+    public = await env.slack_search_public(query=link)
+    every = await env.slack_search_public_and_private(
+        query=link, channel_types="public_channel"
+    )
+    assert (public["messages"], public["total_count"]) == ([], 0)
+    assert [m["ts"] for m in every["messages"]] == [ts]
+
+
 async def test_a_search_of_a_dm_there_is_not_is_refused():
     refused = await searching().slack_conversations_search_messages(
         filter_in_channel="ops-desk", filter_in_im_or_mpim="D_NOPE"
@@ -431,7 +473,8 @@ async def test_the_oldest_of_many_files_is_found_and_read():
     api = env.mock.http._transport.handler
     api.answers |= {
         "files.list": lambda args: {
-            "files": files[: int(args.get("count", 100))]
+            "files": files[50 * (int(args.get("page", 1)) - 1) :][:50],
+            "paging": {"pages": 3},
         },
         "search.files": lambda args: {
             "files": {"matches": files[-1:], "paging": {"pages": 1}}
@@ -490,15 +533,8 @@ def grouped() -> SlackTools:
         await asyncio.sleep(0)
         return NOW
 
-    async def add(rows: dict) -> None:
-        env.stored.append(rows)
-
-    async def remove(table: str, **where: str) -> None:
-        env.stored.append((table, where))
-
     env.now = now
-    env.stored = []
-    env.mock.add, env.mock.remove = add, remove
+    env.stored = api.rows
     return env
 
 
@@ -519,9 +555,10 @@ async def test_a_new_group_dm_has_its_name_and_everyone_in_it(people, held):
     # Mirage names a group DM's folder after a member, and lists no DM at all
     # while one has none.
     others = [p for p in people if p != PAT]
-    [gone, added] = env.stored
+    [gone, (*made_by, added)] = env.stored
     [stored] = added["channels"]
-    assert gone == ("channels", {"id": "G_1"})
+    assert gone == ("DELETE", "/_world/rows/channels?id=G_1", {})
+    assert made_by == ["POST", "/_world/rows"]
     assert stored["dmUserId"] == others[-1]
     assert stored["membersJson"] == [PAT, *others]
     assert (stored["kind"], stored["isPrivate"]) == ("mpim", True)
@@ -630,6 +667,20 @@ async def test_a_delivered_message_is_told_of_as_the_one_posted():
     sent = await env.slack_deliver_scheduled_message("Q1")
     assert sent["channel_info"]["user"] == SAM
     assert sent["message"] == {"text": "later", "user": PAT}
+
+
+async def test_two_messages_scheduled_alike_are_each_told_of_as_their_own():
+    end = {"ok": True, "response_metadata": {"next_cursor": ""}}
+    ts = ["1783346400.000001", "1783346400.000002"]
+    page = {**end, "messages": [message(t, "later") for t in reversed(ts)]}
+    api = Api([page, page])
+    api.answers = {"conversations.info": lambda args: {"channel": ROOMS[1]}}
+    env = slack(api)
+    held = {"post_at": 1783346400, "channel": "D_1", "text": "later"}
+    for named in ("Q1", "Q2"):
+        env.scheduled[named] = {**held, "user": PAT, "thread_ts": None}
+    sent = [await env.slack_deliver_scheduled_message(n) for n in ("Q1", "Q2")]
+    assert [s["message_context"]["message_ts"] for s in sent] == ts
 
 
 async def test_a_private_channel_and_a_group_dm_keep_their_members():

@@ -144,10 +144,11 @@ class VFSEnvironment(AgentEnvEnvironment):
         self.mcp.custom_route(LOGIN, methods=["GET"])(login)
 
     async def log_commands(self, user: str) -> None:
-        """Leave a call of ``user``'s in the gateway's log after each line
-        they run over SSH. The judges take a message that came after the
-        last call in it as one the agent never saw, and a line that reads a
-        mount or runs a service's CLI makes none.
+        """Leave a call of ``user``'s in the gateway's log after the lines
+        they run over SSH, one for those since the last look. The judges
+        take a message that came after the last call in it as one the agent
+        never saw, and a line that reads a mount or runs a service's CLI
+        makes none.
 
         Args:
             user (str): who the lines run as.

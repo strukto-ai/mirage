@@ -1597,6 +1597,24 @@ async def test_hubspots_owners_are_read_page_by_page(monkeypatch):
     assert asked == [{"limit": 100}, {"limit": 100, "after": "2"}]
 
 
+def test_hubspots_owners_are_kept_in_the_order_their_pages_go_by(monkeypatch):
+    owners = [
+        {
+            "id": f"owner_{n}",
+            "email": f"o{n}@x.com",
+            "first_name": "O",
+            "last_name": str(n),
+            "is_active": True,
+        }
+        for n in range(9)
+    ]
+    monkeypatch.setattr("mocks.hubspot.standard_settings", lambda: "")
+    fixture = HubSpot(Mock("http://hubspot:8090")).fixture({"owners": owners})
+    ids = [int(s["id"]) for s in fixture["settings"] if s["kind"] == "owners"]
+    assert len(ids) == 9
+    assert ids == sorted(ids)
+
+
 async def test_a_share_that_names_no_one_is_refused_before_it_is_made():
     drive = GDrive(mock=None)
 

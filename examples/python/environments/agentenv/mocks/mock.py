@@ -151,6 +151,15 @@ class Mock:
         )
         response.raise_for_status()
 
+    async def add(self, rows: dict) -> None:
+        """Add rows to the mock's tables.
+
+        Args:
+            rows (dict): each table's new rows.
+        """
+        response = await self.http.post("/_world/rows", json=rows)
+        response.raise_for_status()
+
     async def remove(self, table: str, **where: str) -> None:
         """Delete rows of one of the mock's tables.
 

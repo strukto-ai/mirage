@@ -257,7 +257,14 @@ class MirageWorkspace:
         Args:
             user (str): who its CLI calls as.
             tar (bytes): the snapshot.
+
+        Raises:
+            ValueError: in Code Mode, whose machine a snapshot leaves out.
         """
+        if os.environ.get("MIRAGE_QUICKJS_HOME"):
+            raise ValueError(
+                "a snapshot has no machines, so it would lose code_execute"
+            )
         async with self.lock:
             now = await self.clock.now()
             override: dict = {

@@ -40,6 +40,11 @@ WALK_LIMITS = {"slack": 10_000}
 AIRTABLE_FILES = {"decision": "deny", "reason": "read it under /airtable"}
 GDRIVE_FILES = {"decision": "deny", "reason": "read it under /gdrive"}
 SLACK_FILES = {"decision": "deny", "reason": "read it under /slack"}
+# No file holds a bot or someone who left.
+SLACK_PEOPLE = {
+    "decision": "deny",
+    "reason": "read it under /slack, or use `slack api users.list`",
+}
 # What no tool of the benchmark's does, so no one in the company can.
 SLACK_UNSERVED = {
     "decision": "deny",
@@ -60,7 +65,6 @@ MOUNTED_READS = {
         "api": {
             "conversations.history": SLACK_FILES,
             "conversations.replies": SLACK_FILES,
-            "users.info": SLACK_FILES,
             "files.getUploadURLExternal": SLACK_UPLOADS,
             "files.completeUploadExternal": SLACK_UPLOADS,
             **dict.fromkeys(
@@ -86,10 +90,11 @@ MOUNTED_TOOLS = {
             "slack_read_channel",
             "slack_read_file",
             "slack_read_thread",
-            "slack_read_user_profile",
-            "slack_search_users",
         ),
         SLACK_FILES,
+    )
+    | dict.fromkeys(
+        ("slack_read_user_profile", "slack_search_users"), SLACK_PEOPLE
     ),
 }
 # The benchmark's tools each service on Mirage's mock serves at the gateway,

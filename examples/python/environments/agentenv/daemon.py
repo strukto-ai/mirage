@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import base64
 import json
 import logging
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -24,10 +26,16 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+import anyio
 import httpx
 from constants import DAEMON_PORT, DOCUMENTS, SNAPSHOT, STARTUP_SECONDS
 
 logger = logging.getLogger(__name__)
+
+# What the daemon says of a program ahead of the output it collects.
+CELL = re.compile(
+    r"\AScript (?:running with cell ID \S+|completed|failed|terminated)\n"
+)
 
 
 class Daemon:
@@ -250,15 +258,45 @@ class Daemon:
         return response.json()
 
     async def code_execute(self, workspace_id: str, code: str) -> dict:
-        """One Code Mode program in a workspace, as the daemon answers it.
+        """One Code Mode program in a workspace, as the daemon answers it
+        once it ends.
 
         Args:
             workspace_id (str): the workspace.
             code (str): the JavaScript program.
         """
+        done = await self.call(workspace_id, "code_execute", {"code": code})
+        said = []
+        while cell := done.get("cell_id"):
+            said.append(CELL.sub("", done["text"]))
+            waited = {"cell_id": cell}
+            try:
+                done = await self.call(workspace_id, "code_wait", waited)
+            except asyncio.CancelledError:
+                with anyio.CancelScope(shield=True):
+                    await self.call(
+                        workspace_id,
+                        "code_wait",
+                        {**waited, "terminate": True},
+                    )
+                raise
+        if said:
+            done["text"] = "".join(said) + CELL.sub("", done["text"])
+        return done
+
+    async def call(
+        self, workspace_id: str, name: str, arguments: dict
+    ) -> dict:
+        """One call of a workspace's tool, as the daemon answers it.
+
+        Args:
+            workspace_id (str): the workspace.
+            name (str): the tool.
+            arguments (dict): what it takes.
+        """
         response = await self.http.post(
             f"/v1/workspaces/{workspace_id}/tools/call",
-            json={"name": "code_execute", "arguments": {"code": code}},
+            json={"name": name, "arguments": arguments},
         )
         response.raise_for_status()
         return response.json()

@@ -74,5 +74,7 @@ def loopback(url: str) -> Iterator[str]:
         relay.daemon_threads = True
         threading.Thread(target=relay.serve_forever, daemon=True).start()
         port = relay.server_address[1]
-        yield server._replace(netloc=f"127.0.0.1:{port}").geturl()
-        relay.shutdown()
+        try:
+            yield server._replace(netloc=f"127.0.0.1:{port}").geturl()
+        finally:
+            relay.shutdown()

@@ -464,6 +464,18 @@ def day(value: str, now: datetime) -> datetime:
         ) from exc
 
 
+def next_day(at: datetime) -> datetime:
+    """The day after one.
+
+    Args:
+        at (datetime): the day's start.
+    """
+    try:
+        return at + timedelta(days=1)
+    except OverflowError as exc:
+        raise SlackError("invalid_date", f"{at:%Y-%m-%d}") from exc
+
+
 def period(value: str, now: datetime) -> tuple[datetime, datetime]:
     """The span a ``during:`` filter names, its end not in it.
 
@@ -480,19 +492,18 @@ def period(value: str, now: datetime) -> tuple[datetime, datetime]:
         years, named = [int(year_month[1])], [int(year_month[2])]
     elif len(named) + len(years) != len(words) or not words:
         start = day(value.replace("/", "-"), now)
-        return start, start + timedelta(days=1)
+        return start, next_day(start)
     if named and not years:
         years = [now.year - (named[0] > now.month)]
     try:
         first = datetime(
             years[0], named[0] if named else 1, 1, tzinfo=now.tzinfo
         )
-    except ValueError as exc:
+        if not named:
+            return first, first.replace(year=first.year + 1)
+        return first, (first + timedelta(days=32)).replace(day=1)
+    except (ValueError, OverflowError) as exc:
         raise SlackError("invalid_date_period", repr(value)) from exc
-    if not named:
-        return first, first.replace(year=first.year + 1)
-    after = first + timedelta(days=32)
-    return first, after.replace(day=1)
 
 
 @dataclass
@@ -533,8 +544,13 @@ def asked(query: str) -> Asked:
     out, month = Asked(), False
     for found in TOKEN.finditer(query):
         if found["op"]:
-            named = found["named"].split("|")[0].strip()
-            out.add(f"{found['dash']}{found['op'].lower()}", named)
+            op = f"{found['dash']}{found['op'].lower()}"
+            if op in ("-to", "-with"):
+                raise SlackError(
+                    "query_operators_unsupported",
+                    f"'{found[0]}' is not supported here.",
+                )
+            out.add(op, found["named"].split("|")[0].strip())
             continue
         word = found["phrase"] or found["word"]
         if month and re.fullmatch(r"\d{4}", word):
