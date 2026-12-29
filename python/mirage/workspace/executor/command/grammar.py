@@ -227,6 +227,13 @@ def read_alike(
         spec = mount.own_grammar(cmd_name)
         if spec is None:
             continue
+        # A private grammar without a file operand cannot take any part
+        # of this read, regardless of which options it understands.
+        if shared.paths and not any(
+            arg.type == "path" and not arg.names[0].startswith("-")
+            for arg in spec.arguments
+        ):
+            return False
         own = parse_flags(parts[1:], spec, cmd_name, cwd)
         refusal = option_error(cmd_name, own)
         if refusal is not None:

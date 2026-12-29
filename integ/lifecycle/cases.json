@@ -7674,6 +7674,48 @@
               "stderr": "cat: incompatible command grammar for /b/file\n"
             }
           }
+        },
+        {
+          "op": "register_command",
+          "path": "/b",
+          "name": "grep",
+          "arguments": [{"name": "-i"}]
+        },
+        {
+          "op": "exec",
+          "command": "printf 'first\\n' | grep -f - /a/file /b/file",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "grep: incompatible command grammar for /b/file\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/a",
+          "name": "grep",
+          "arguments": [{"name": "input", "type": "path"}, {"name": "label"}]
+        },
+        {
+          "op": "session",
+          "id": "filtered",
+          "profile": {"paths": {"hide": ["/b"]}}
+        },
+        {
+          "op": "exec",
+          "session": "filtered",
+          "command": "cd /a && grep /b/file /a/label",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep /a/label /b/file\n",
+              "stderr": ""
+            },
+            "command_calls": [{"name": "grep", "paths": ["/b/file"], "texts": ["/a/label"]}]
+          }
         }
       ]
     },

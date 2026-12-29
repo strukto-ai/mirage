@@ -194,6 +194,14 @@ export function readAlike(
   for (const mount of mounts) {
     const spec = mount.ownGrammar(cmdName)
     if (spec === null) continue
+    // A private grammar without a file operand cannot take part in this read.
+    if (
+      shared.paths.length > 0 &&
+      !spec.arguments.some(
+        (arg) => arg.type === 'path' && arg.names.some((name) => !name.startsWith('-')),
+      )
+    )
+      return false
     const own = parseFlags(parts.slice(1), spec, cmdName, cwd)
     const refusal = optionError(cmdName, own)
     if (refusal !== null) return refusal

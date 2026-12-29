@@ -822,12 +822,17 @@ async function runSingleMount(
     // A joint command cannot split off a hidden operand or pass its
     // private options to the builtin. Refuse before calling the mount.
     const reader = readerOf(files)
-    const missing = parsedPaths
-      .filter((path) => !isStdin(path) && !reader.visible(path))
-      .map((path) => fsErrorLine(cmdName, path, enoent(path)))
-      .join('')
-    if (missing !== '')
+    let hidden = parsedPaths.filter((path) => !isStdin(path) && !reader.visible(path))
+    if (hidden.length > 0 && isSearchCommand(cmdName)) {
+      // A private search may take a path where grep takes a pattern.
+      // Only words both grammars read as search targets are files here.
+      const targets = new Set(operandPaths(cmdName, parts.slice(1), session.cwd))
+      hidden = hidden.filter((path) => targets.has(path))
+    }
+    if (hidden.length > 0) {
+      const missing = hidden.map((path) => fsErrorLine(cmdName, path, enoent(path))).join('')
       return failed(cmdStr, cmdName === 'ls' ? 2 : failureExitCode(cmdName), encodeText(missing))
+    }
   }
   const texts = findExpr !== null ? rawArgv.slice(findExpr.start) : textsRaw
   // The start points are the path words before the expression; the

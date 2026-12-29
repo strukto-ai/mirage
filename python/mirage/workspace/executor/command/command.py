@@ -946,12 +946,23 @@ async def _run_single_mount(
         # A joint command cannot split off a hidden operand or pass its
         # private options to the builtin. Refuse before calling the mount.
         reader = reader_of(files)
-        missing = "".join(
-            fs_error_line(cmd_name, path, enoent(path))
+        hidden = [
+            path
             for path in paths
             if not is_stdin(path) and not reader.visible(path)
-        )
-        if missing:
+        ]
+        if hidden and is_search_command(cmd_name):
+            # A private search may take a path where grep takes a pattern.
+            # Only words both grammars read as search targets are files here.
+            targets = {
+                id(path)
+                for path in operand_paths(cmd_name, parts[1:], session.cwd)
+            }
+            hidden = [path for path in hidden if id(path) in targets]
+        if hidden:
+            missing = "".join(
+                fs_error_line(cmd_name, path, enoent(path)) for path in hidden
+            )
             code = 2 if cmd_name == "ls" else failure_exit_code(cmd_name)
             return _failed(cmd_str, code, encode_text(missing))
 
