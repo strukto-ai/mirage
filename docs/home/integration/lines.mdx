@@ -31,7 +31,7 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
 | A file | `yield FileRead(path, data, stat)` |
 | Known to be missing | `yield MissingPathError(path)` |
 | A folder, or you're unsure | Skip it. Mirage calls `stat` for the paths you skip, as many at once as your mount's `concurrent_reads` (`concurrentReads` in TypeScript), then `read` for any file it finds. |
-| Any path, when you can't batch this call | Return `None` or `null` from the hook, or end the default stream before the first `yield`. |
+| Any path, when you can't batch this call | Return `None` (Python) or `null` (TypeScript) from the hook. For [complete batches](#skip-extra-calls-for-missing-paths), an empty stream means every requested path is missing. |
 
 - `stat` describes the whole file, even when `data` is only some lines.
   It's required when `first_lines=0`.
@@ -150,8 +150,8 @@ For a whole file larger than the remaining allowance, return its stat
 with the full byte length and empty data (`FileRead(path, b"", stat)` or
 `{ path, data: new Uint8Array(), stat }`). Mirage can then stream the file
 on demand without a separate stat. Avoid downloading it during the batch.
-By default Mirage probes omitted paths and walks directories normally. If the mount
-leaves out every path, the search can cost one extra batch.
+By default Mirage probes omitted paths and walks directories normally.
+If the mount leaves out every path, the search can cost one extra batch.
 
 The flag defaults to false. Leave it off when discovering a file's size
 requires downloading it or when most operands are directories. The same
