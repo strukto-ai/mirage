@@ -502,8 +502,8 @@ function patchFile(ctx: GwsCtx): Reply {
   const moved = parents[0] !== item.parents[0]
   ctx.db.setFileParents(item, parents)
   if (moved) followParentDrive(ctx.db, item)
-  const name = asStr(body.name)
-  if (name !== undefined) {
+  const name = asStr(body.name) ?? ''
+  if (name !== '') {
     item.name = name
     const doc = ctx.db.docs.get(item.id)
     if (doc !== undefined) doc.title = name
@@ -812,6 +812,13 @@ export function driveRoutes(): Route[] {
         const item = fileOr404(ctx)
         if (isReply(item)) return item
         if (ctx.query.get('alt') === 'media') {
+          if (isEditorMime(item.mimeType))
+            return driveError(
+              403,
+              'Only files with binary content can be downloaded. Use Export with Docs Editors files.',
+              'fileNotDownloadable',
+              'alt',
+            )
           return media(item.content, header(ctx.headers, 'range'))
         }
         return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)

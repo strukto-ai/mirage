@@ -112,9 +112,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // Simplified, all deterministic so both language runners see byte-identical
 // responses:
 //   - ids and timestamps are counters over a fixed clock, not random
-//   - `fields` masks are ignored (full resources are returned), except in
-//     Sheets, whose spreadsheets.get is trimmed to its mask and whose updates
-//     write what theirs names
+//   - `fields` masks are read by Drive, Docs and Sheets, and ignored elsewhere
+//   - an edit shows at once, where live Drive took seconds to show one
 //   - sheets formulas support literals, A1 cell/range references, + - * / ^ %
 //     & and comparisons, SUM/AVERAGE/MIN/MAX/COUNT/ROUND/IF; other syntax
 //     reports an explicit error. Array formulas are not modeled.
@@ -162,6 +161,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     replaceAllText's searchByRegex; each is refused by name
 //   - Drive turns only plain text into a document, and refuses Markdown, HTML and
 //     Office files it would convert
+//   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
+//     and lists no revisions
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target
 //     revision merges nothing: the batch applies to the latest text
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image

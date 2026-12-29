@@ -136,16 +136,22 @@ export function revisionIdOf(doc: DocBody): string {
  * against a multi-tab document that the real API answers with an empty
  * `.body`.
  */
-export function fmtDocument(st: GwsState, id: string, includeTabsContent: boolean): JsonObj {
+export function fmtDocument(
+  st: GwsState,
+  id: string,
+  includeTabsContent: boolean,
+  suggestionsViewMode?: string,
+): JsonObj {
   const doc = st.docs.get(id) as DocBody
   const item = st.files.get(id)
-  // Whoever may only read a document is not told its revision.
+  // Whoever may only read a document is told neither its revision nor its suggestions.
   const commenter = item === undefined || may(st, item, 'commenter')
   return {
     title: doc.title,
     ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc).text) }),
     ...(commenter ? { revisionId: revisionIdOf(doc) } : {}),
-    suggestionsViewMode: 'SUGGESTIONS_INLINE',
+    suggestionsViewMode:
+      suggestionsViewMode ?? (commenter ? 'SUGGESTIONS_INLINE' : 'PREVIEW_WITHOUT_SUGGESTIONS'),
     documentId: id,
     ...(includeTabsContent ? { tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)) } : {}),
     commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',

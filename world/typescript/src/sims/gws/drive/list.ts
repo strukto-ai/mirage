@@ -16,6 +16,7 @@ import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from './access.ts'
 import { docPlainText } from '../docs/body.ts'
 import { markdownExport, plainExport } from '../docs/convert.ts'
+import { isEditorMime } from './item.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -183,8 +184,11 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
       headers: { 'Content-Type': mimeType },
     }
   }
-  if (mimeType === '') return invalidArgument('Required parameter: mimeType')
-  if ([DOC_MIME, SHEET_MIME].includes(item.mimeType) && !exportsTo(item.mimeType, mimeType))
-    return invalidArgument('The requested conversion is not supported.')
+  if (mimeType === '')
+    return driveError(400, 'Required parameter: mimeType', 'required', 'mimeType')
+  if (!isEditorMime(item.mimeType))
+    return driveError(403, 'Export only supports Docs Editors files.', 'fileNotExportable')
+  if (!exportsTo(item.mimeType, mimeType))
+    return driveError(400, 'The requested conversion is not supported.', 'badRequest', 'convertTo')
   return invalidArgument(`Export of ${item.mimeType} to ${mimeType} is not supported.`)
 }

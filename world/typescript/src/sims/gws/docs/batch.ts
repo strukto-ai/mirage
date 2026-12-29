@@ -14,7 +14,7 @@
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from '../drive/access.ts'
-import { touchNative } from '../drive/item.ts'
+import { isEditorMime, touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
 import { asBool, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -131,6 +131,14 @@ function kept(text: string): string {
   return Buffer.from(text).toString().replace(DROPPED, '')
 }
 
+/** What Docs answers for an id that is no document's. */
+export function noDocument(st: GwsState, id: string): Reply {
+  const other = st.files.get(id)
+  return other === undefined || isEditorMime(other.mimeType)
+    ? NO_ENTITY
+    : invalidArgument('Request contains an invalid argument.')
+}
+
 /**
  * Apply a batch, all of it or none of it.
  *
@@ -144,7 +152,10 @@ function kept(text: string): string {
  */
 export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply {
   const live = st.docs.get(id)
-  if (live === undefined) return NO_ENTITY
+  if (live === undefined) return noDocument(st, id)
+  const item = st.files.get(id)
+  if (item !== undefined && !may(st, item, 'commenter'))
+    return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
   const requests = asObjArr(body.requests)
   if (requests.length === 0) return invalidArgument('Must specify at least one request.')
   // Every request says what it is, and text where it goes, before any is applied.
@@ -158,7 +169,6 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
         `Invalid requests[${String(i)}].insertText: No insertion location set.`,
       )
   }
-  const item = st.files.get(id)
   if (item !== undefined && !may(st, item, 'writer')) {
     const [kind = ''] = Object.keys(requests[0] ?? {})
     return googleError(
@@ -218,21 +228,15 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
         return invalidArgument('Unsupported request: replaceAllText with searchByRegex')
       // One of the three requests that default to ALL tabs rather than to
       // the first, so an absent tabsCriteria means every tab and the
-      // reply counts the occurrences across all of them.
-      const named = asStrArr(asObj(r.tabsCriteria).tabIds)
-      let targets: DocTab[]
-      if (named === undefined || named.length === 0) {
-        targets = allDocTabs(doc)
-      } else {
-        targets = []
-        for (const tabId of named) {
-          const tab = findDocTab(doc, tabId)
-          if (tab === undefined) return refuse(UNKNOWN_TAB)
-          targets.push(tab)
-        }
-      }
+      // reply counts the occurrences across all of them. Tabs named by an
+      // empty list are none.
+      const tabs =
+        r.tabsCriteria === undefined
+          ? allDocTabs(doc)
+          : (asStrArr(asObj(r.tabsCriteria).tabIds) ?? []).map((tabId) => tabFor(doc, { tabId }))
       let occurrences = 0
-      for (const tab of targets) {
+      for (const tab of tabs) {
+        if (tab === null) return refuse(UNKNOWN_TAB)
         const [text, changed] = replaceAllText(
           tab.text,
           needle,

@@ -6153,6 +6153,23 @@ async function testSharedWorld(): Promise<void> {
       [true, false],
       'a reader sees no revision',
     )
+    // What a reader may see of a document, and in which order he is refused.
+    const seen = await as(ben, 'GET', '/v1/documents/doc')
+    assert.equal(seen.body.suggestionsViewMode, 'PREVIEW_WITHOUT_SUGGESTIONS')
+    const inline = await as(ben, 'GET', '/v1/documents/doc?suggestionsViewMode=SUGGESTIONS_INLINE')
+    assert.deepEqual(
+      [inline.status, obj(inline.body.error).message],
+      [403, 'You do not have permission to access the document suggestions.'],
+    )
+    for (const who of [ben, eve]) {
+      const unread = await as(who, 'POST', edit, { requests: [{ x: 1 }] })
+      assert.equal(unread.status, 400, 'a body no one could send, before who sent it')
+      const none = await as(who, 'POST', edit, { requests: [] })
+      assert.deepEqual(
+        [none.status, obj(none.body.error).message],
+        [403, 'The caller does not have permission'],
+      )
+    }
     const comments = { role: 'commenter', type: 'user', emailAddress: eve }
     const lent = await as(ana, 'POST', '/drive/v3/files/doc/permissions', comments)
     assert.equal(await reads(eve), true, 'a commenter does')
@@ -6564,6 +6581,40 @@ async function testDocsConversions(): Promise<void> {
     }
     assert.equal(await count(), files, 'a refused upload makes no file')
     assert.equal((await make('up', SHEET_MIME, 'text/csv', '')).status, 200)
+
+    const folder = obj((await post(drive, 'default', { name: 'F', mimeType: FOLDER_MIME })).body)
+    const reads: [string, number, string, string, string | undefined][] = [
+      [
+        `${id}?alt=media`,
+        403,
+        'Only files with binary content can be downloaded. Use Export with Docs Editors files.',
+        'fileNotDownloadable',
+        'alt',
+      ],
+      [`${id}/export`, 400, 'Required parameter: mimeType', 'required', 'mimeType'],
+      [
+        `${id}/export?mimeType=text/csv`,
+        400,
+        'The requested conversion is not supported.',
+        'badRequest',
+        'convertTo',
+      ],
+      [
+        `${String(folder.id)}/export?mimeType=text/plain`,
+        403,
+        'Export only supports Docs Editors files.',
+        'fileNotExportable',
+        undefined,
+      ],
+    ]
+    for (const [path, code, message, reason, location] of reads) {
+      const where = location === undefined ? {} : { location, locationType: 'parameter' }
+      assert.deepEqual((await api(`${drive}/${path}`, 'default')).body, {
+        error: { code, message, errors: [{ message, domain: 'global', reason, ...where }] },
+      })
+    }
+    const renamed = await api(`${drive}/${id}`, 'default', { method: 'PATCH', body: '{"name":""}' })
+    assert.equal(obj(renamed.body).name, 'In', 'no name is no rename')
     process.stdout.write('  ok   docs conversions: text and Markdown out, text in\n')
   } finally {
     await home.close()
@@ -6691,9 +6742,17 @@ async function testDocsReads(): Promise<void> {
       ['include_tabs_content=yes', true],
       ['includeTabsContent=false', false],
       ['suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', false],
+      ['commentsViewMode=COMMENTS_VIEW_MODE_UNSPECIFIED', false],
     ] as [string, boolean][]) {
       const { body } = await read(`?${query}`)
       assert.deepEqual(['tabs' in body, 'body' in body], [tabs, !tabs], query)
+    }
+    for (const [mode, want] of [
+      ['PREVIEW_WITHOUT_SUGGESTIONS', 'PREVIEW_WITHOUT_SUGGESTIONS'],
+      ['DEFAULT_FOR_CURRENT_ACCESS', 'SUGGESTIONS_INLINE'],
+    ]) {
+      const { body } = await read(`?suggestionsViewMode=${String(mode)}`)
+      assert.equal(body.suggestionsViewMode, want)
     }
     const run = { content: 'hi\n' }
     for (const [fields, want] of [
@@ -6723,6 +6782,8 @@ async function testDocsReads(): Promise<void> {
     ] as [string, Obj][]) {
       assert.deepEqual((await read(`?fields=${fields}`)).body, want, fields)
     }
+    const legacy =
+      'Field mask may not contain legacy text-level Document resource fields while requesting tabs content'
     const mode =
       "Invalid value at 'suggestions_view_mode' (type.googleapis.com/google.apps.docs.v1.SuggestionsViewMode)"
     for (const [query, want] of [
@@ -6732,6 +6793,8 @@ async function testDocsReads(): Promise<void> {
       ['includeTabsContent=x', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), "x"'],
       ['includeTabsContent=', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), ""'],
       ['suggestionsViewMode=bogus', `${mode}, "bogus"`],
+      ['fields=title,body&includeTabsContent=true', legacy],
+      ['fields=body.content,tabs', legacy],
       [
         'commentsViewMode=COMMENTS_VIEW_MODE_OMITTED',
         'Comments view mode may only be specified if tabs content is also requested.',
@@ -6758,6 +6821,8 @@ async function testDocsReads(): Promise<void> {
     ] as [string, [number, string]][]) {
       const got = await api(`${at}/${id}`, 'default')
       assert.deepEqual([got.status, said(got)], want)
+      const sent = await post(`${at}/${id}:batchUpdate`, 'default', { requests })
+      assert.deepEqual([sent.status, said(sent)], want)
     }
     const nowhere = await post(`${at}/nosuchdocument12345:batchUpdate`, 'default', { requests: [] })
     assert.deepEqual([nowhere.status, said(nowhere)], [404, 'Requested entity was not found.'])
@@ -7044,6 +7109,33 @@ async function testDocsPositions(): Promise<void> {
         assert.equal(answer.status, 200, `${where}: ${JSON.stringify(answer.body)}`)
         assert.equal(held, `${want.text}\n`, where)
       }
+    }
+
+    // No tab named is no tab searched, and an empty name is the first tab.
+    for (const [tabsCriteria, changed] of [
+      [null, 1],
+      [{}, undefined],
+      [{ tabIds: [] }, undefined],
+      [{ tabIds: [''] }, 1],
+      [{ tabIds: ['t.0'] }, 1],
+    ] as [JsonValue, number | undefined][]) {
+      const tabs = await post(`${at}/v1/documents`, 'default', { title: 'Tabs' })
+      const answer = await post(
+        `${at}/v1/documents/${String(obj(tabs.body).documentId)}:batchUpdate`,
+        'default',
+        {
+          requests: [
+            insert({ text: 'a', location: { index: 1 } }),
+            { replaceAllText: { containsText: { text: 'a' }, replaceText: 'x', tabsCriteria } },
+          ],
+        },
+      )
+      const reply = changed === undefined ? {} : { occurrencesChanged: changed }
+      assert.deepEqual(
+        arr(obj(answer.body).replies)[1],
+        { replaceAllText: reply },
+        JSON.stringify(tabsCriteria),
+      )
     }
 
     // A flag may come as text or as a number, in Sheets as well.

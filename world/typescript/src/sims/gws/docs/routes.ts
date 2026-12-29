@@ -15,17 +15,22 @@
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { Route } from '../../../engine/index.ts'
-import { createDriveItem, isEditorMime } from '../drive/item.ts'
+import { may } from '../drive/access.ts'
+import { createDriveItem } from '../drive/item.ts'
 import { asStr } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
-import { NO_ENTITY, idVerbOf, invalidArgument, isReply, ok, unknownRoute } from '../wire/reply.ts'
+import { googleError, idVerbOf, invalidArgument, isReply, ok, unknownRoute } from '../wire/reply.ts'
 import { bodyOf, method } from '../sheets/proto.ts'
-import { docsBatchUpdate } from './batch.ts'
-import { BATCH_REPLY, BATCH_UPDATE, DOCUMENT, GET } from './fields.ts'
+import { docsBatchUpdate, noDocument } from './batch.ts'
+import { BATCH_REPLY, BATCH_UPDATE, DOCUMENT, DOCUMENT_TAB, GET } from './fields.ts'
 import { fmtDocument } from './body.ts'
 
 // A document id holds no colon.
 const ID: RouteOpts = { classes: { id: 'id' } }
+
+// What a document holds itself only when its tabs are not asked for.
+const LEGACY = DOCUMENT_TAB.map(([key]) => key)
+const UNSPECIFIED = 'COMMENTS_VIEW_MODE_UNSPECIFIED'
 
 const createDocument = method([], DOCUMENT, (ctx) => {
   const body = bodyOf(ctx, DOCUMENT)
@@ -38,19 +43,28 @@ const createDocument = method([], DOCUMENT, (ctx) => {
 
 const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
   const id = ctx.params.id ?? ''
-  if (!ctx.db.docs.has(id)) {
-    const other = ctx.db.files.get(id)
-    return other === undefined || isEditorMime(other.mimeType)
-      ? NO_ENTITY
-      : invalidArgument('Request contains an invalid argument.')
-  }
+  if (!ctx.db.docs.has(id)) return noDocument(ctx.db, id)
   // A mask that names the tabs asks for them.
   const tabs = asked.includeTabsContent === true || paths.some(([head]) => head === 'tabs')
-  if (!tabs && asked.commentsViewMode !== undefined)
+  if (tabs && paths.some(([head]) => LEGACY.includes(head ?? '')))
+    return invalidArgument(
+      'Field mask may not contain legacy text-level Document resource fields while requesting tabs content',
+    )
+  const { suggestionsViewMode: mode, commentsViewMode: comments = UNSPECIFIED } = asked
+  if (!tabs && comments !== UNSPECIFIED)
     return invalidArgument(
       'Comments view mode may only be specified if tabs content is also requested.',
     )
-  return ok(fmtDocument(ctx.db, id, tabs))
+  const view = mode === 'DEFAULT_FOR_CURRENT_ACCESS' ? undefined : asStr(mode)
+  const item = ctx.db.files.get(id)
+  const reader = item !== undefined && !may(ctx.db, item, 'commenter')
+  if (reader && view !== undefined && view !== 'PREVIEW_WITHOUT_SUGGESTIONS')
+    return googleError(
+      403,
+      'You do not have permission to access the document suggestions.',
+      'PERMISSION_DENIED',
+    )
+  return ok(fmtDocument(ctx.db, id, tabs, view))
 })
 
 const updateDocument = method([], BATCH_REPLY, (ctx) => {

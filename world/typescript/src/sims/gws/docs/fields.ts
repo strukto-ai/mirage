@@ -161,7 +161,8 @@ const STRUCTURAL_ELEMENT: Fields = [
   ...unread('sectionBreak table tableOfContents'),
 ]
 
-const DOCUMENT_TAB: Fields = [
+/** What a tab holds, and a document that is asked for without its tabs. */
+export const DOCUMENT_TAB: Fields = [
   ['body', [['content', { list: STRUCTURAL_ELEMENT }]]],
   ...unread(
     'headers footers footnotes documentStyle suggestedDocumentStyleChanges namedStyles ' +
