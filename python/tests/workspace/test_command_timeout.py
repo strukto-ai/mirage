@@ -234,17 +234,38 @@ async def test_a_stopped_line_keeps_what_its_substitution_said(
 
 
 @pytest.mark.asyncio
-async def test_foreground_timeout_leaves_a_background_job_alone():
-    ws = _ws(line=0.6)
-    r = await ws.shell(
-        "sleep 0.4; { sleep 0.4; echo bg-done; } & sleep 2",
-        cancel=asyncio.Event(),
+async def test_foreground_timeout_leaves_a_background_job_alone(monkeypatch):
+    loop = asyncio.get_running_loop()
+    real = loop.time
+    elapsed = 0
+    monkeypatch.setattr(loop, "time", lambda: real() + elapsed)
+
+    class SpendBudget(Policy):
+        def pre_command(self, ctx):
+            nonlocal elapsed
+            if ctx.command == "true":
+                elapsed += 4
+
+    ram = _GatedRAM()
+    ram.client.store.files["/gate"] = b"bg-done\n"
+    ws = Workspace(
+        {"/": ram}, command_limits=_line(6), policies=[SpendBudget()]
     )
-    assert r.exit_code == 124
-    await ws.job_table.wait(1, ws.default_session_id)
-    job = ws.job_table.get(1, ws.default_session_id)
-    assert job.exit_code == 0
-    assert (await job.console.snapshot(Channel.STDOUT)) == b"bg-done\n"
+    try:
+        line = asyncio.create_task(
+            ws.shell("true; cat /gate & sleep 30", cancel=asyncio.Event())
+        )
+        await asyncio.wait_for(ram.reached.wait(), timeout=15)
+        # The line is eight seconds old, the job only four.
+        elapsed += 4
+        assert (await line).exit_code == 124
+        ram.opened.set()
+        job = await ws.job_table.wait(1, ws.default_session_id)
+        assert job.exit_code == 0
+        assert (await job.console.snapshot(Channel.STDOUT)) == b"bg-done\n"
+    finally:
+        ram.opened.set()
+        await ws.close()
 
 
 @pytest.mark.asyncio
