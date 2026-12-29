@@ -13,11 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import ast
 import dataclasses
 import enum
+import inspect
 import logging
+import textwrap
 import types
 import typing
+from functools import cache
+from itertools import pairwise
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
@@ -126,6 +131,55 @@ def kind_of(annotation: Any) -> tuple[FieldType, list[str] | None] | None:
     return None
 
 
+@cache
+def attribute_docs(model: type[BaseModel]) -> dict[str, str]:
+    """The string under each field a config class itself declares.
+
+    Only the source holds these, and it is read when a list is first asked
+    for. Pydantic's ``use_attribute_docstrings`` reads it as each class is
+    made, which every import of mirage would wait for.
+
+    Args:
+        model (type[BaseModel]): the class, its bases left out.
+    """
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(model)))
+    except (OSError, TypeError, SyntaxError) as e:
+        logger.debug("no source for %s: %s", model.__name__, e)
+        return {}
+    body = tree.body[0].body if isinstance(tree.body[0], ast.ClassDef) else []
+    return {
+        node.target.id: after.value.value
+        for node, after in pairwise(body)
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and isinstance(after, ast.Expr)
+        and isinstance(after.value, ast.Constant)
+        and isinstance(after.value.value, str)
+    }
+
+
+def description_of(model: type[BaseModel], name: str) -> str:
+    """A field's ``Field(description=...)`` or the string under it, on one
+    line.
+
+    A subclass that redeclares a field only to change its default or
+    requiredness keeps the meaning its base documented, so the classes
+    are searched in MRO order for the first that says something.
+
+    Args:
+        model (type[BaseModel]): the config model.
+        name (str): the field's attribute name.
+    """
+    for cls in model.__mro__:
+        if not issubclass(cls, BaseModel) or name not in cls.model_fields:
+            continue
+        stated = cls.model_fields[name].description
+        if text := stated or attribute_docs(cls).get(name):
+            return " ".join(text.split())
+    return ""
+
+
 def described(
     name: str,
     kind: tuple[FieldType, list[str] | None],
@@ -139,7 +193,7 @@ def described(
         field["options"] = kind[1]
     if description:
         field["description"] = description
-    if isinstance(default, (str, int, float, bool)):
+    if not secret and isinstance(default, (str, int, float, bool)):
         field["default"] = default
     return field
 
@@ -173,7 +227,7 @@ def model_fields(model: type[BaseModel]) -> list[Field]:
                 kind,
                 attr in secret,
                 info.is_required(),
-                info.description,
+                description_of(model, attr),
                 default,
             )
         )

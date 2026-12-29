@@ -36,6 +36,7 @@ from pydantic.fields import FieldInfo
 from typing_extensions import TypeForm
 
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS, cli_spec_for
+from mirage.server.resources.fields import description_of
 from mirage.types import JsonValue, MountMode
 from mirage.vfs.machine.constants import LOCAL_PREFIXES
 from mirage.vfs.registry import REGISTRY, build_vfs
@@ -264,52 +265,6 @@ def config_models() -> dict[str, type[BaseModel]]:
     return out
 
 
-def _attribute_docstrings(cls: type) -> dict[str, str]:
-    """The string statement under each annotated field of one class.
-
-    Args:
-        cls (type): A class whose own source declares the fields.
-    """
-    tree = ast.parse(inspect.getsource(cls).lstrip())
-    body = tree.body[0].body if isinstance(tree.body[0], ast.ClassDef) else []
-    out: dict[str, str] = {}
-    for node, after in zip(body, body[1:]):
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and isinstance(after, ast.Expr)
-            and isinstance(after.value, ast.Constant)
-            and isinstance(after.value.value, str)
-        ):
-            out[node.target.id] = inspect.cleandoc(after.value.value)
-    return out
-
-
-def description(model: type[BaseModel], name: str) -> str:
-    """A field's description: ``Field(description=...)`` or its docstring.
-
-    A subclass that redeclares a field only to change its default or
-    requiredness keeps the meaning its base documented, so the classes
-    are searched in MRO order for the first that says something.
-
-    Args:
-        model (type[BaseModel]): The config model.
-        name (str): The field's attribute name.
-    """
-    for cls in model.__mro__:
-        if not (isinstance(cls, type) and issubclass(cls, BaseModel)):
-            continue
-        if name not in cls.__dict__.get("__annotations__", {}):
-            continue
-        field = cls.model_fields.get(name)
-        if field is not None and field.description:
-            return field.description.strip()
-        doc = _attribute_docstrings(cls).get(name)
-        if doc:
-            return doc
-    return ""
-
-
 def _default_text(field: FieldInfo) -> str:
     if field.is_required():
         return ""
@@ -388,7 +343,7 @@ def config_table(
         wires.add(wire)
         if wire in omit:
             continue
-        text = description(model, name)
+        text = description_of(model, name)
         if not text:
             bare.append(wire)
         attrs = [f'name="{wire}"']
@@ -398,7 +353,7 @@ def config_table(
         if field.is_required():
             attrs.append("required")
         default = _default_text(field)
-        if default:
+        if default and name not in secrets:
             attrs.append(f"default={_attr(default)}")
         if name in secrets:
             attrs.append('post={["secret"]}')

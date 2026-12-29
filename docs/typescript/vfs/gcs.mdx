@@ -56,7 +56,7 @@ one host serves every region. A mount takes `MountMode.READ`, `WRITE` or `EXEC`.
 <ResponseField name="profile" type={"string"}>
   Named profile in the shared AWS config and credentials files that supplies credentials when no access key pair is given.
 </ResponseField>
-<ResponseField name="forcePathStyle" type={"boolean"}>
+<ResponseField name="forcePathStyle" type={"boolean"} default={"false"}>
   Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.
 </ResponseField>
 <ResponseField name="keyPrefix" type={"string"}>

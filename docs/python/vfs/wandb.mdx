@@ -49,7 +49,7 @@ another W&B server.
 <ResponseField name="entities" type={"list[str]"} required>
   W&B entities (users or teams) the mount shows as top-level directories; no other entity is reachable.
 </ResponseField>
-<ResponseField name="api_key" type={"str"} default={"SecretStr('')"} post={["secret"]}>
+<ResponseField name="api_key" type={"str"} post={["secret"]}>
   W&B API key, sent as HTTP Basic auth. Empty sends no credentials.
 </ResponseField>
 <ResponseField name="base_url" type={"str"} default={"'https://api.wandb.ai'"}>

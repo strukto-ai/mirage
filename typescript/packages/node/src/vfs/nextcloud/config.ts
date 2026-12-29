@@ -18,10 +18,10 @@ export const NextcloudConfig = z.object({
     .describe(
       'Basic Auth password; use an app password (Settings → Security) rather than the account password.',
     ),
-  verifySsl: z
-    .boolean()
-    .optional()
-    .describe("Accepted but not applied: every request verifies the server's TLS certificate."),
+  verifySsl: z.boolean().optional().meta({
+    description: "Accepted but not applied: every request verifies the server's TLS certificate.",
+    default: true,
+  }),
   timeout: z.number().optional().meta({
     description:
       'Seconds one WebDAV request mirage sends itself (copy, checksum, quota, properties, search, the chunks of a large write) may take; reads, other writes and listings go through OpenDAL and its own timeouts.',

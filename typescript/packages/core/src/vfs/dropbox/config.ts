@@ -42,12 +42,11 @@ export const DropboxConfig = z
       .describe(
         'Dropbox access token, used as is with no refresh; it expires after about four hours. It wins over the refresh token.',
       ),
-    rootPath: z
-      .string()
-      .optional()
-      .describe(
-        'Dropbox folder the mount uses as its root, such as `/Projects`; unset or `/` is the account root. `..` segments are rejected.',
-      ),
+    rootPath: z.string().optional().meta({
+      description:
+        'Dropbox folder the mount uses as its root, such as `/Projects`; `/` is the account root. `..` segments are rejected.',
+      default: '/',
+    }),
     endpoint: z
       .string()
       .optional()

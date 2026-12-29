@@ -165,7 +165,7 @@ function kindOf(inner: Schema): { type: FieldType; options?: string[] } | null {
   return null
 }
 
-/** A field as the form displays it. Only scalar defaults can travel on the wire. */
+/** A field as the form displays it. Only scalar defaults can travel on the wire, never a secret's. */
 function described(
   name: string,
   kind: { type: FieldType; options?: readonly string[] | undefined },
@@ -178,9 +178,8 @@ function described(
   if (kind.options !== undefined) field.options = [...kind.options]
   if (typeof description === 'string' && description !== '') field.description = description
   if (
-    typeof fallback === 'string' ||
-    typeof fallback === 'number' ||
-    typeof fallback === 'boolean'
+    !secret &&
+    (typeof fallback === 'string' || typeof fallback === 'number' || typeof fallback === 'boolean')
   ) {
     field.default = fallback
   }

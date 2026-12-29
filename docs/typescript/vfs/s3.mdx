@@ -61,7 +61,7 @@ needs it, `forcePathStyle: true`. A mount takes `MountMode.READ`, `WRITE` or
 <ResponseField name="sessionToken" type={"string"} post={["secret"]}>
   Session token for temporary credentials, sent with the access key pair.
 </ResponseField>
-<ResponseField name="forcePathStyle" type={"boolean"}>
+<ResponseField name="forcePathStyle" type={"boolean"} default={"false"}>
   Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.
 </ResponseField>
 <ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>

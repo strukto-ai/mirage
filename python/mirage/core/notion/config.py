@@ -15,7 +15,7 @@
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
-from mirage.core.notion.constants import DEFAULT_API_BASE_URL
+from mirage.core.notion.constants import API_VERSION, DEFAULT_API_BASE_URL
 
 
 class NotionConfig(TimeoutConfig):
@@ -25,10 +25,10 @@ class NotionConfig(TimeoutConfig):
     """Notion integration token."""
     base_url: str = DEFAULT_API_BASE_URL
     """Notion API root; override to point at a fake or proxy."""
-    # None means the generation the client is written against. A CLI
+    # The default is the generation the client is written against. A CLI
     # verb overrides it per line from --notion-version, so the override
     # travels with the config the transport already takes rather than as
     # a second argument every call site would have to thread.
-    api_version: str | None = None
-    """`Notion-Version` header sent with every request. Unset sends
-    `2025-09-03`; `ntn --notion-version` overrides it per line."""
+    api_version: str | None = API_VERSION
+    """`Notion-Version` header sent with every request;
+    `ntn --notion-version` overrides it per line."""

@@ -15,6 +15,7 @@
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.discord.constants import DISCORD_API
 
 
 class DiscordConfig(TimeoutConfig):
@@ -22,6 +23,5 @@ class DiscordConfig(TimeoutConfig):
 
     token: SecretStr
     """Discord bot token, sent as `Authorization: Bot <token>`."""
-    base_url: str | None = None
-    """Discord API root. Unset uses `https://discord.com/api/v10`; set it
-    to point at a fake or proxy."""
+    base_url: str | None = DISCORD_API
+    """Discord API root; override to point at a fake or proxy."""

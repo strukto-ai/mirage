@@ -608,6 +608,8 @@ async def test_types_are_read_off_the_config_schemas(client):
         "type": "string",
         "secret": True,
         "required": False,
+        "description": "Hugging Face access token; unset sends anonymous "
+        "requests, which reach public repositories only.",
     }
     assert "github" not in vfs
     assert "ram" not in vfs
