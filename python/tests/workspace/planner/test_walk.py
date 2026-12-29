@@ -984,6 +984,23 @@ async def test_the_root_and_paths_the_answer_lacks_go_to_the_mount():
 
 
 @pytest.mark.asyncio
+async def test_a_folder_below_a_link_is_asked_for_on_its_own():
+    # The answer holds the link as a leaf, so nothing in it covers what a
+    # walk that follows the link meets below.
+    mount = _Mount({"l": FileStat(name="l", type=FileType.SYMLINK)})
+    readdir, stat = _walk(mount)
+    await readdir(PathSpec.from_str_path("/m"))
+    mount.answer = {
+        "e": FileStat(name="e", type=FileType.DIRECTORY),
+        "e/f": FileStat(name="f", type=FILE, size=3),
+    }
+    assert await readdir(PathSpec.from_str_path("/m/l/d")) == ["/m/l/d/e"]
+    assert await readdir(PathSpec.from_str_path("/m/l/d/e")) == ["/m/l/d/e/f"]
+    assert (await stat(PathSpec.from_str_path("/m/l/d/e/f"))).size == 3
+    assert (mount.asked, mount.calls) == (["/m", "/m/l/d"], [])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "mount",
     [
@@ -1220,6 +1237,20 @@ def test_a_walk_budget_stops_once_spent_and_opens_nothing_more():
     assert [budget.spend("/m/d") for _ in range(3)] == [True, True, False]
     assert not budget.opens("/m/d/sub")
     assert budget.stopped == [f"/m/d: {STOP.format(2)}"]
+
+
+def test_a_walk_budget_charges_the_mount_a_link_leads_to():
+    mounts = replace(
+        _limits({"/m/": -1, "/far/": 2}),
+        landing=lambda path: path.replace("/m/link", "/far", 1),
+    )
+    budget = WalkBudget(PathSpec.from_str_path("/m"), mounts)
+    assert budget.listing_limit("/m") is None
+    assert budget.listing_limit("/m/link/d") == 3
+    assert [budget.spend("/m/link/d") for _ in range(3)] == [True, True, False]
+    assert not budget.opens("/m/link")
+    assert budget.spent == {"/far": 2}
+    assert budget.stopped == [f"/m: {STOP.format(2)}"]
 
 
 def test_a_walk_budget_charges_each_mount_under_its_own_root():

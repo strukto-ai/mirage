@@ -375,7 +375,7 @@ export async function walkStats(
       const bare = rstripSlash(listed)
       const name = bare.slice(bare.lastIndexOf('/') + 1)
       const child = PathSpec.fromStrPath(`${rstripSlash(path.virtual)}/${name}`)
-      if (!links.isLink(bare) && !(follow && links.isLink(child.virtual))) {
+      if (!links.isLink(links.followParent(child.virtual))) {
         const real = follow ? links.follow(child.virtual) : child.virtual
         found.push([child, await statOf(child), real, false, null])
         continue

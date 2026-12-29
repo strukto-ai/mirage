@@ -1673,3 +1673,39 @@ it.each(['test', '[', '[['])('an operand the walk refused names no file: %s', as
   expect(dec(r.stdout)).toBe('1\n'.repeat(tests.length))
   await ws.close()
 })
+
+it.each([
+  ['relative', ''],
+  ['absolute', '/data/'],
+])('a walk names what it reaches by the links it took: %s', async (_label, base) => {
+  // own/sub/one leads to own/plain, whose two leads to another mount, whose
+  // back leads to own/sub: each name keeps every link before it.
+  const ws = new Workspace({ '/': new RAMVFS(), '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
+  await ws.shell(
+    'mkdir -p /data/own/sub /data/own/plain/d /far/k; cd /data; ' +
+      'echo hit | tee own/plain/d/f /far/k/g > /far/h; ' +
+      'ln -s ../plain own/sub/one; ln -s /far own/plain/two; ' +
+      'ln -s /data/own/sub /far/back',
+  )
+  const top = `${base}own/sub`
+  const files = ['d/f', 'two/h', 'two/k/g'].map((name) => `${top}/one/${name}`)
+  const folders = ['', '/d', '/two', '/two/k'].map((name) => `${top}/one${name}`)
+  const loop = `${top}/one/two/back`
+  const rows = (text: string): string[] => text.trimEnd().split('\n').sort()
+
+  const grep = await ws.shell(`cd /data; grep -R hit ${top}`)
+  expect(rows(grep.stdoutText)).toEqual(files.map((name) => `${name}:hit`))
+  expect(grep.stderrText).toBe(`grep: ${loop}: warning: recursive directory loop\n`)
+  const find = await ws.shell(`cd /data; find -L ${top}`)
+  expect(rows(find.stdoutText)).toEqual([top, ...folders, ...files].sort())
+  expect(find.stderrText).toBe(
+    `find: File system loop detected; '${loop}' is part of the same ` +
+      `file system loop as '${top}'.\n`,
+  )
+  const du = await ws.shell(`cd /data; du -aL ${top} | cut -f2`)
+  expect(rows(du.stdoutText)).toEqual([top, ...folders, ...files].sort())
+  // The other way round: a mount's own folder leads out to the root's.
+  const out = await ws.shell('ln -s /far /data/out; grep -Rl hit /data/out/k /data')
+  expect(out.stdoutText.trimEnd().split('\n').slice(1)).toContain('/data/out/k/g')
+  await ws.close()
+})

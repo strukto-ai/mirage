@@ -68,6 +68,7 @@ function linkTable(entries: Record<string, string>, cycles = false): NamespaceLi
       if (cycles) throw new CycleError(p)
       return entries[p] ?? p
     },
+    followParent: (p: string) => p,
     linkStatAt: (p: string) => (p in entries ? statOf(p) : null),
     linkStatsBelow: (dir: string) =>
       Object.keys(entries)

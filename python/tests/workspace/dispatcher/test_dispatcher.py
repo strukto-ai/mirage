@@ -3208,6 +3208,35 @@ async def test_a_listing_that_does_not_follow_stops_at_a_link():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path, dotted, names",
+    [
+        # Below a link, and at a second one the first leads to.
+        ("/data/one/d", None, ["/data/one/d/f"]),
+        ("/data/one/two", None, ["/data/one/two/g"]),
+        ("/data/one/two", "/data/one/./two/", ["/data/one/two/g"]),
+        # `..` after a link leaves the folder the link leads to.
+        ("/data/one", "/data/one/two/..", ["/far/two", "/far/up"]),
+    ],
+)
+async def test_a_listing_keeps_every_link_on_the_path_it_was_handed(
+    path, dotted, names
+):
+    ws = Workspace(
+        {"/data/": RAMVFS(), "/far/": RAMVFS()}, mode=MountMode.WRITE
+    )
+    await ws.shell(
+        "mkdir -p /data/real/d /far/up /far/two; echo hi > /far/two/g"
+    )
+    await ws.shell("echo hi > /data/real/d/f; ln -s /data/real /data/one")
+    await ws.shell("ln -s /far/two /data/real/two")
+    spec = dataclasses.replace(PathSpec.from_str_path(path), dotted=dotted)
+    listed, _ = await ws.dispatch("readdir", spec)
+    assert sorted(entry.rstrip("/") for entry in listed) == names
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_stat_names_the_device_of_the_mount_serving_it():
     # The id a runtime reports as st_dev: one per mount, the namespace's
     # own for a directory no mount serves, and a link's is its mount's.

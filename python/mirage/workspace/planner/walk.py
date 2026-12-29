@@ -271,10 +271,10 @@ class WalkBudget:
 
     A walk lists at most ``walk_limit`` entries of each mount it
     crosses: an entry is charged to the mount serving the directory that
-    lists it, counted under the operand, or under the mount's root where
-    that mount starts below the operand. Once a count runs out the walk
-    lists nothing more there, and ``stopped`` holds what the command
-    says about it, one line per folder.
+    lists it, wherever the links on its path lead, counted under the
+    operand, or under the mount's root where that mount starts below the
+    operand. Once a count runs out the walk lists nothing more there, and
+    ``stopped`` holds what the command says about it, one line per folder.
 
     Args:
         operand (PathSpec): the walked operand.
@@ -318,14 +318,17 @@ class WalkBudget:
             and (last[2] or not count_unlimited)
         ):
             return last[1], last[2]
+        at = directory
+        if self.mounts is not None and self.mounts.landing is not None:
+            at = self.mounts.landing(directory)
         if self.mounts is None or self.mounts.walk_limit is None:
             limit = -1
         else:
-            limit = self.mounts.walk_limit(directory)
+            limit = self.mounts.walk_limit(at)
         owner = ""
         if limit >= 0 or count_unlimited:
             owner = (
-                self.mounts.root_of(directory).rstrip("/") or "/"
+                self.mounts.root_of(at).rstrip("/") or "/"
                 if self.mounts is not None
                 else "/"
             )
@@ -1087,7 +1090,8 @@ def tree_walk(
     hidden entries. A subtree read stops at a link (ENOTDIR), so a
     directory a walk reached through one is opened by ``readdir``, which
     follows it as opendir(3) does and meets whatever refuses the
-    directory it leads to. Both take the path first and pass everything
+    directory it leads to, and each directory below it is asked for as
+    one no answer covers. Both take the path first and pass everything
     else through; a listing's ``limit`` reaches ``read_tree`` too, which
     may then answer None for a subtree past it. An answer from the tree
     never suspends, so the walk spends a yield budget, where the line's
@@ -1181,6 +1185,9 @@ def tree_walk(
             if names is not None:
                 return names
         hit = covering(virtual) if _answerable(path) else None
+        if hit is not None and hit[1] not in roots[hit[0]][1]:
+            # Below a link, which the answer holds as a leaf.
+            hit = None
         if (
             read_tree is not None
             and hit is None

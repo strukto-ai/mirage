@@ -679,6 +679,74 @@
         "stdout": "a\nld\nlf\nlx\nsub\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sym_walks_keep_every_link_on_their_path",
+      "seq": 17000032,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/syw32/own/sub /data/syw32/own/plain/d /data/syw32/far/k && cd /data/syw32 && printf 'hit\\n' > own/plain/p && printf 'hit\\n' > own/plain/d/f && printf 'hit\\n' > far/r && printf 'hit\\n' > far/k/m && ln -s ../../far own/plain/x && ln -s /data/syw32/own/plain own/sub/alias && { grep -R hit own/sub | sort; grep -R hit /data/syw32/own/sub | sort; find -L own/sub | sort; find -L /data/syw32/own/sub -type f | sort; du -aL own/sub | cut -f2 | sort; ls -RL own/sub; })",
+      "expect": {
+        "exit": 0,
+        "stdout": "own/sub/alias/d/f:hit\nown/sub/alias/p:hit\nown/sub/alias/x/k/m:hit\nown/sub/alias/x/r:hit\n/data/syw32/own/sub/alias/d/f:hit\n/data/syw32/own/sub/alias/p:hit\n/data/syw32/own/sub/alias/x/k/m:hit\n/data/syw32/own/sub/alias/x/r:hit\nown/sub\nown/sub/alias\nown/sub/alias/d\nown/sub/alias/d/f\nown/sub/alias/p\nown/sub/alias/x\nown/sub/alias/x/k\nown/sub/alias/x/k/m\nown/sub/alias/x/r\n/data/syw32/own/sub/alias/d/f\n/data/syw32/own/sub/alias/p\n/data/syw32/own/sub/alias/x/k/m\n/data/syw32/own/sub/alias/x/r\nown/sub\nown/sub/alias\nown/sub/alias/d\nown/sub/alias/d/f\nown/sub/alias/p\nown/sub/alias/x\nown/sub/alias/x/k\nown/sub/alias/x/k/m\nown/sub/alias/x/r\nown/sub:\nalias\n\nown/sub/alias:\nd\np\nx\n\nown/sub/alias/d:\nf\n\nown/sub/alias/x:\nk\nr\n\nown/sub/alias/x/k:\nm\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sym_walks_name_a_loop_below_two_links",
+      "seq": 17000033,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/syw33/own/sub /data/syw33/own/plain/d /data/syw33/far/k && cd /data/syw33 && printf 'hit\\n' > own/plain/p && printf 'hit\\n' > own/plain/d/f && printf 'hit\\n' > far/r && printf 'hit\\n' > far/k/m && ln -s ../../far own/plain/x && ln -s /data/syw33/own/plain own/sub/alias && ln -s ../own/sub far/back && { grep -R hit own/sub 2>&1 | sort; find -L own/sub -type f 2>&1 | sort; find -L /data/syw33/own/sub -name back 2>&1; chown -RL 0 own/sub; echo rc=$?; })",
+      "expect": {
+        "exit": 0,
+        "stdout": "grep: own/sub/alias/x/back: warning: recursive directory loop\nown/sub/alias/d/f:hit\nown/sub/alias/p:hit\nown/sub/alias/x/k/m:hit\nown/sub/alias/x/r:hit\nfind: File system loop detected; 'own/sub/alias/x/back' is part of the same file system loop as 'own/sub'.\nown/sub/alias/d/f\nown/sub/alias/p\nown/sub/alias/x/k/m\nown/sub/alias/x/r\nfind: File system loop detected; '/data/syw33/own/sub/alias/x/back' is part of the same file system loop as '/data/syw33/own/sub'.\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -106,14 +106,16 @@ async def _walk(
     deref: bool,
     budget: WalkBudget,
     home: str | None = None,
+    inside: tuple[str, ...] = (),
 ) -> Nested[tuple[PathSpec, str]]:
     """A subtree in pre-order, the way nftw hands it to getfattr -R.
 
     Every entry is reported, links included. A link to a directory is
     descended only when ``deref`` says so: for every entry under ``-L``,
-    and for an operand itself unless ``-P``. Under ``--one-file-system``
-    a mount nested below is neither reported nor descended, as nftw
-    skips another device.
+    and for an operand itself unless ``-P``, but never one the walk is
+    inside, the loop it would repeat. Under ``--one-file-system`` a mount
+    nested below is neither reported nor descended, as nftw skips another
+    device.
 
     Args:
         dispatch (DispatchFn): op dispatcher, which follows a link.
@@ -128,6 +130,8 @@ async def _walk(
         budget (WalkBudget): the entries the operand's walk may still list.
         home (str | None): the operand's mount root, which every entry
             stays on, or None to cross into any mount.
+        inside (tuple[str, ...]): the directories the walk is inside, each
+            as the path it resolves to.
     """
     readdir, lstat = walk
     yield path, shown
@@ -140,6 +144,8 @@ async def _walk(
     if stat.type != FileType.DIRECTORY:
         return
     here = links.follow(path.virtual)
+    if here in inside:
+        return
     # A directory a link leads onto another mount is reported, not
     # listed, as nftw stays on the operand's device.
     if (
@@ -174,6 +180,7 @@ async def _walk(
             logical,
             budget,
             home,
+            (*inside, here),
         )
 
 

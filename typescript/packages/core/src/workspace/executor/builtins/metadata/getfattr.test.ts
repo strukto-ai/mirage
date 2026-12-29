@@ -134,6 +134,14 @@ describe('getfattr', () => {
     )
   })
 
+  it('names a loop under -L without entering it', async () => {
+    const ws = new Workspace({ '/r': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.shell('mkdir /r/d && echo hi > /r/d/f && ln -s . /r/d/self')
+    for (const path of ['/r/d', '/r/d/f']) await ws.vfs.setxattr(path, 'user.a', ENC.encode('1'))
+    const blocks = ['d', 'd/f', 'd/self'].map((name) => `# file: ${name}\nuser.a="1"\n\n`)
+    expect(await run(ws, 'getfattr -RL -d d')).toEqual([0, blocks.join(''), ''])
+  })
+
   it('stays off a nested mount under --one-file-system', async () => {
     const ws = new Workspace(
       { '/r': new RAMVFS(), '/r/in': new RAMVFS() },

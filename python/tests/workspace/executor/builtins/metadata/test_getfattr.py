@@ -155,6 +155,20 @@ async def test_recursive_walk_reports_links_without_descending():
 
 
 @pytest.mark.asyncio
+async def test_a_logical_walk_names_a_loop_without_entering_it():
+    ws = Workspace({"/r/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir /r/d && echo hi > /r/d/f && ln -s . /r/d/self")
+    for path in ("/r/d", "/r/d/f"):
+        await ws.vfs.setxattr(path, "user.a", b"1")
+    code, out, err = await _run(ws, "getfattr -RL -d d")
+    assert (code, err) == (0, "")
+    assert out == b"".join(
+        b'# file: %s\nuser.a="1"\n\n' % name
+        for name in (b"d", b"d/f", b"d/self")
+    )
+
+
+@pytest.mark.asyncio
 async def test_one_file_system_stays_off_a_nested_mount():
     ws = Workspace({"/r/": RAMVFS(), "/r/in/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell("echo a > /r/f && echo b > /r/in/g")

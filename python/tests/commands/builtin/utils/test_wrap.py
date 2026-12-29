@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 import pytest
 
 from mirage.commands.builtin.utils.wrap import (
@@ -67,6 +69,21 @@ async def test_readdir_lists_a_mount_parent_as_empty():
         _absent, _mounts(descendants=("/ghost/deep",)), ""
     )
     assert await rd("/ghost") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path, names",
+    [("/in/out/d", ["a.txt"]), ("/in/d", []), ("/in/round", [])],
+)
+async def test_readdir_lists_what_a_link_leads_back_out_to(path, names):
+    # A mount below serves what is under it, but not what a link there
+    # leads out of it to, which is this mount's own to list.
+    leads = {"/in/out/d": "/d", "/in/round": "/in/d"}
+    mounts = replace(
+        _mounts(descendants=("/in",)), landing=lambda p: leads.get(p, p)
+    )
+    assert await mount_parent_readdir(_listing, mounts, "")(path) == names
 
 
 @pytest.mark.asyncio

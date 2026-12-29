@@ -211,12 +211,12 @@ export interface WalkFileCharge {
  * The entries one walk of an operand may still list.
  *
  * A walk lists at most `walkLimit` entries of each mount it crosses: an
- * entry is charged to the mount serving the directory that lists it, counted
- * under the operand, or under the mount's root where that mount starts below
- * the operand. Once a count runs out the walk lists nothing more there, and
- * `stopped` holds what the command says about it, one line per folder,
- * without the command's name, in the order the walk met them. Mirrors
- * Python's `WalkBudget`.
+ * entry is charged to the mount serving the directory that lists it, wherever
+ * the links on its path lead, counted under the operand, or under the mount's
+ * root where that mount starts below the operand. Once a count runs out the
+ * walk lists nothing more there, and `stopped` holds what the command says
+ * about it, one line per folder, without the command's name, in the order the
+ * walk met them. Mirrors Python's `WalkBudget`.
  */
 export class WalkBudget {
   readonly spent = new Map<string, number>()
@@ -240,9 +240,10 @@ export class WalkBudget {
     const last = this.last
     if (last !== null && last[0] === directory && (last[2] !== '' || !countUnlimited))
       return [last[1], last[2]]
-    const limit = this.mounts?.walkLimit?.(directory) ?? -1
+    const at = this.mounts?.landing?.(directory) ?? directory
+    const limit = this.mounts?.walkLimit?.(at) ?? -1
     const owner =
-      limit >= 0 || countUnlimited ? rstripSlash(this.mounts?.rootOf(directory) ?? '/') || '/' : ''
+      limit >= 0 || countUnlimited ? rstripSlash(this.mounts?.rootOf(at) ?? '/') || '/' : ''
     this.last = [directory, limit, owner]
     return [limit, owner]
   }
@@ -943,9 +944,10 @@ async function level(
  * answers without the hidden entries. A subtree read stops at a link
  * (ENOTDIR), so a directory a walk reached through one is opened by
  * `readdir`, which follows it as opendir(3) does and meets whatever refuses
- * the directory it leads to. Both take the path first and pass the rest
- * through; a listing's `limit` reaches `readTree` too, which may then answer
- * null for a subtree past it.
+ * the directory it leads to, and each directory below it is asked for as one
+ * no answer covers. Both take the path first and pass the rest through; a
+ * listing's `limit` reaches `readTree` too, which may then answer null for a
+ * subtree past it.
  *
  * A directory no whole answer covers is read one level at a time
  * (`readTree(path, limit, true)`): its listing and each child's stat in one
@@ -1032,6 +1034,8 @@ export function treeWalk<D, S>(
       if (names !== null) return names
     }
     let hit = answerable(path) ? covering(virtual) : null
+    // Below a link, which the answer holds as a leaf.
+    if (hit !== null && roots.get(hit[0])?.[1].has(hit[1]) !== true) hit = null
     if (
       readTree !== undefined &&
       hit === null &&

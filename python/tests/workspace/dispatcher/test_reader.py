@@ -12,8 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.types import Visibility
+import pytest
+
+from mirage.types import MountMode, Visibility
 from mirage.utils.hidden import classify_paths
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.files import reader_of
 from tests.fixtures.readers import readers
 
 
@@ -48,3 +53,35 @@ def test_hides_under_counts_a_link_that_can_lead_into_a_hide():
     assert reader.hides_under("/repo")
     assert reader.hides_under("/repo/link/secret.txt")
     assert not reader.hides_under("/elsewhere")
+
+
+@pytest.mark.asyncio
+async def test_a_path_lands_where_every_link_on_it_leads():
+    ws = Workspace({"/a/": RAMVFS(), "/b/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir -p /b/d/e; ln -s /b/d /a/l; ln -s loop /a/loop")
+    landing = reader_of(ws.vfs).mounts(False).landing
+    assert landing is not None
+    assert [landing(p) for p in ("/a/l/e/f", "/a/l", "/a/x", "/a/loop/y")] == [
+        "/b/d/e/f",
+        "/b/d",
+        "/a/x",
+        "/a/loop/y",
+    ]
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_link_is_found_below_the_links_that_lead_to_it():
+    # As lstat reaches it: the table keys a link by its resolved folder.
+    ws = Workspace({"/a/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir -p /a/d/e; ln -s /a/d /a/l; ln -s gone /a/d/e/lost")
+    await ws.shell("echo hi > /a/d/f; ln -s loop /a/loop")
+    reader = reader_of(ws.vfs)
+    for path in ("/a/d/e/lost", "/a/l/e/lost", "/a/l", "/a/loop"):
+        row = reader.link_stat_at(path)
+        assert row is not None and row.name == path.rsplit("/", 1)[-1]
+    for path in ("/a/l/f", "/a/l/e", "/a/loop/x"):
+        assert reader.link_stat_at(path) is None
+    r = await ws.shell("cd /a; find -L l -xtype l")
+    assert await r.stdout_str() == "l/e/lost\n"
+    await ws.close()

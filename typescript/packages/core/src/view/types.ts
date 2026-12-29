@@ -134,6 +134,9 @@ export interface MountView {
   // The mount serving a path, so a walker can tell "still mine" from
   // "another backend" before it tries to read something it cannot.
   rootOf: MountRoot
+  // Where a path lands, every link on it followed, so a walk through a link
+  // asks about the mount it leads to; a link loop stays as named.
+  landing?(path: string): string
   // Whether the VFS serving a path answers the function `name` itself (the
   // dispatcher's name; `read_range` for a ranged read), so a command takes
   // its shortcut only where one stands. A walk through the dispatcher has no

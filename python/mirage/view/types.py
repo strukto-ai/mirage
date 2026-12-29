@@ -263,6 +263,9 @@ class MountView:
     # The mount serving a path, so a walker can tell "still mine" from
     # "another backend" before it tries to read something it cannot.
     root_of: MountRoot
+    # Where a path lands, every link on it followed, so a walk through a
+    # link asks about the mount it leads to; a link loop stays as named.
+    landing: Callable[[str], str] | None = None
     # Whether the VFS of the mount serving a path answers a function
     # itself (``read_tree``, ``checksum``, ``read_range``, ...), so a
     # command asks for a one-call answer only where one exists.

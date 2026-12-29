@@ -471,9 +471,7 @@ async def walk_stats(
             child = PathSpec.from_str_path(
                 f"{path.virtual.rstrip('/')}/{name}"
             )
-            if not links.is_link(listed.rstrip("/")) and not (
-                follow and links.is_link(child.virtual)
-            ):
+            if not links.is_link(links.follow_parent(child.virtual)):
                 real = links.follow(child.virtual) if follow else child.virtual
                 found.append((child, await stat_of(child), real, False, None))
                 continue
