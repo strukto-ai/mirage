@@ -397,7 +397,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/znl1/own/sub /data/znl1/own/plain /data/znl1/ram/k && cd /data/znl1 && echo hit | tee own/plain/p ram/k/m > ram/r && echo top > own/sub/t && ln -s /data/znl1/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s k/m ram/lf && { zip -qr o.zip own/sub; echo rc=$?; unzip -Z1 o.zip | sort; unzip -p o.zip own/sub/alias/x/k/m own/sub/alias/x/lf; cd own; ln -s nowhere ../ram/dang; zip -r ../o2.zip . 2>&1 | grep -v adding | sort; unzip -Z1 ../o2.zip | sort; })",
+      "command": "(mkdir -p /data/znl1/own/sub /data/znl1/own/plain /data/znl1/ram/k && echo top > /data/znl1/own/sub/t && cd /data/znl1 && echo hit | tee own/plain/p ram/k/m > ram/r && ln -s /data/znl1/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s k/m ram/lf && { zip -qr o.zip own/sub; echo rc=$?; unzip -Z1 o.zip | sort; unzip -p o.zip own/sub/alias/x/k/m own/sub/alias/x/lf; cd own; ln -s nowhere ../ram/dang; zip -r ../o2.zip . 2>&1 | grep -v adding | sort; unzip -Z1 ../o2.zip | sort; })",
       "expect": {
         "exit": 0,
         "stdout": "rc=0\nown/sub/\nown/sub/alias/\nown/sub/alias/p\nown/sub/alias/x/\nown/sub/alias/x/k/\nown/sub/alias/x/k/m\nown/sub/alias/x/lf\nown/sub/alias/x/r\nown/sub/t\nhit\nhit\n\tzip warning: name not matched: plain/x/dang\n\tzip warning: name not matched: sub/alias/x/dang\nplain/\nplain/p\nplain/x/\nplain/x/k/\nplain/x/k/m\nplain/x/lf\nplain/x/r\nsub/\nsub/alias/\nsub/alias/p\nsub/alias/x/\nsub/alias/x/k/\nsub/alias/x/k/m\nsub/alias/x/lf\nsub/alias/x/r\nsub/t\n",
@@ -431,7 +431,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/znl2/d/s /data/znl2/z && cd /data/znl2 && echo x | tee d/f d/s/g > z/h && ln -s .. d/s/up && ln -s ../z d/z && ln -s ../d z/back && { zip -r o.zip d 2>&1 | sort; unzip -Z1 o.zip | sort; })",
+      "command": "(mkdir -p /data/znl2/d/s /data/znl2/z && echo x > /data/znl2/d/f && cd /data/znl2 && echo x | tee d/s/g > z/h && ln -s .. d/s/up && ln -s ../z d/z && ln -s ../d z/back && { zip -r o.zip d 2>&1 | sort; unzip -Z1 o.zip | sort; })",
       "expect": {
         "exit": 0,
         "stdout": "\tzip warning: name not matched: d/s/up\n\tzip warning: name not matched: d/z/back\n  adding: d/ (stored 0%)\n  adding: d/f (stored 0%)\n  adding: d/s/ (stored 0%)\n  adding: d/s/g (stored 0%)\n  adding: d/z/ (stored 0%)\n  adding: d/z/h (stored 0%)\nd/\nd/f\nd/s/\nd/s/g\nd/z/\nd/z/h\n",

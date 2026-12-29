@@ -1553,7 +1553,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/tnl1/own/sub /data/tnl1/own/plain /data/tnl1/ram/k && cd /data/tnl1 && echo hit | tee own/plain/p ram/k/m > ram/r && echo top > own/sub/t && ln -s /data/tnl1/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s k/m ram/lf && { tar -chf o.tar own/sub; echo rc=$?; tar -tf o.tar | sort; tar -chf c.tar -C own sub; echo rc=$?; tar -tf c.tar | sort; tar -chf a.tar /data/tnl1/own/sub/alias; echo rc=$?; tar -tf a.tar | sort; mkdir out; tar -xf o.tar -C out; cat out/own/sub/alias/x/k/m out/own/sub/alias/x/lf; })",
+      "command": "(mkdir -p /data/tnl1/own/sub /data/tnl1/own/plain /data/tnl1/ram/k && echo top > /data/tnl1/own/sub/t && cd /data/tnl1 && echo hit | tee own/plain/p ram/k/m > ram/r && ln -s /data/tnl1/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s k/m ram/lf && { tar -chf o.tar own/sub; echo rc=$?; tar -tf o.tar | sort; tar -chf c.tar -C own sub; echo rc=$?; tar -tf c.tar | sort; tar -chf a.tar /data/tnl1/own/sub/alias; echo rc=$?; tar -tf a.tar | sort; mkdir out; echo k > out/.k; tar -xf o.tar -C out; cat out/own/sub/alias/x/k/m out/own/sub/alias/x/lf; })",
       "expect": {
         "exit": 0,
         "stdout": "rc=0\nown/sub/\nown/sub/alias/\nown/sub/alias/p\nown/sub/alias/x/\nown/sub/alias/x/k/\nown/sub/alias/x/k/m\nown/sub/alias/x/lf\nown/sub/alias/x/r\nown/sub/t\nrc=0\nsub/\nsub/alias/\nsub/alias/p\nsub/alias/x/\nsub/alias/x/k/\nsub/alias/x/k/m\nsub/alias/x/lf\nsub/alias/x/r\nsub/t\nrc=0\ndata/tnl1/own/sub/alias/\ndata/tnl1/own/sub/alias/p\ndata/tnl1/own/sub/alias/x/\ndata/tnl1/own/sub/alias/x/k/\ndata/tnl1/own/sub/alias/x/k/m\ndata/tnl1/own/sub/alias/x/lf\ndata/tnl1/own/sub/alias/x/r\nhit\nhit\n",
@@ -1587,7 +1587,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/tnl2/own/sub /data/tnl2/own/plain /data/tnl2/ram/k && cd /data/tnl2 && echo hit | tee own/plain/p ram/k/m > ram/r && echo top > own/sub/t && ln -s /data/tnl2/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s nowhere ram/dang && { tar -chf o.tar own/sub; echo rc=$?; tar -tf o.tar | sort; tar -chf o.tar --exclude dang own/sub; echo rc=$?; tar -chf o.tar --exclude x own/sub; echo rc=$?; tar -tf o.tar | sort; })",
+      "command": "(mkdir -p /data/tnl2/own/sub /data/tnl2/own/plain /data/tnl2/ram/k && echo top > /data/tnl2/own/sub/t && cd /data/tnl2 && echo hit | tee own/plain/p ram/k/m > ram/r && ln -s /data/tnl2/ram own/plain/x && ln -s ../plain own/sub/alias && ln -s nowhere ram/dang && { tar -chf o.tar own/sub; echo rc=$?; tar -tf o.tar | sort; tar -chf o.tar --exclude dang own/sub; echo rc=$?; tar -chf o.tar --exclude x own/sub; echo rc=$?; tar -tf o.tar | sort; })",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nown/sub/\nown/sub/alias/\nown/sub/alias/p\nown/sub/alias/x/\nown/sub/alias/x/k/\nown/sub/alias/x/k/m\nown/sub/alias/x/r\nown/sub/t\nrc=0\nrc=0\nown/sub/\nown/sub/alias/\nown/sub/alias/p\nown/sub/t\n",
@@ -1621,7 +1621,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/tnl3/d/s /data/tnl3/z && cd /data/tnl3 && echo x | tee d/f d/s/g > z/h && ln -s .. d/s/up && ln -s ../z d/z && ln -s ../d z/back && { tar -chf o.tar d; echo rc=$?; tar -tf o.tar | sort; tar -chf o.tar d/s; echo rc=$?; tar -tf o.tar | sort; })",
+      "command": "(mkdir -p /data/tnl3/d/s /data/tnl3/z && echo x > /data/tnl3/d/f && cd /data/tnl3 && echo x | tee d/s/g > z/h && ln -s .. d/s/up && ln -s ../z d/z && ln -s ../d z/back && { tar -chf o.tar d; echo rc=$?; tar -tf o.tar | sort; tar -chf o.tar d/s; echo rc=$?; tar -tf o.tar | sort; })",
       "expect": {
         "exit": 0,
         "stdout": "rc=2\nd/\nd/f\nd/s/\nd/s/g\nd/z/\nd/z/h\nrc=2\nd/s/\nd/s/g\nd/s/up/\nd/s/up/f\nd/s/up/s/\nd/s/up/s/g\nd/s/up/z/\nd/s/up/z/h\n",

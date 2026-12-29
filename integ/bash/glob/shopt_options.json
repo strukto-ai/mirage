@@ -163,7 +163,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/gsl1/d/e /data/gsl1/far/k && cd /data/gsl1 && echo x | tee d/f d/e/g far/h > far/k/m && ln -s ../far d/l && ln -s /data/gsl1/d/e far/in && ln -s nowhere d/dang && ln -s f d/lf && shopt -s globstar && { echo **; echo d/**; echo d/**/; echo d/l/**; echo d/**/h; echo **/h; echo d/*/**; echo d/**/**; echo d/f/** d/lf/** d/dang/**; })",
+      "command": "(mkdir -p /data/gsl1/d/e /data/gsl1/far/k && echo x > /data/gsl1/d/f && cd /data/gsl1 && echo x | tee d/e/g far/h > far/k/m && ln -s ../far d/l && ln -s /data/gsl1/d/e far/in && ln -s nowhere d/dang && ln -s f d/lf && shopt -s globstar && { echo **; echo d/**; echo d/**/; echo d/l/**; echo d/**/h; echo **/h; echo d/*/**; echo d/**/**; echo d/f/** d/lf/** d/dang/**; })",
       "expect": {
         "exit": 0,
         "stdout": "d d/dang d/e d/e/g d/f d/l d/lf far far/h far/in far/k far/k/m\nd/ d/dang d/e d/e/g d/f d/l d/lf\nd/ d/e/ d/l/\nd/l/ d/l/h d/l/in d/l/k d/l/k/m\nd/l/h\nfar/h\nd/e d/e/g d/l d/l/h d/l/in d/l/k d/l/k/m\nd d/dang d/e d/e/g d/f d/l d/lf\nd/f/** d/lf/** d/dang/**\n",
@@ -197,7 +197,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/gsl2/d/e /data/gsl2/far/k && cd /data/gsl2 && echo x | tee d/f d/e/g far/h > far/k/m && ln -s ../far d/l && ln -s /data/gsl2/d/e far/in && ln -s . d/self && ln -s ../d far/up && ln -s d top && ln -s far/up two && shopt -s globstar && { echo **; echo d/**; echo top/**/; echo d/**/f; echo d/self/**; echo two/**; })",
+      "command": "(mkdir -p /data/gsl2/d/e /data/gsl2/far/k && echo x > /data/gsl2/d/f && cd /data/gsl2 && echo x | tee d/e/g far/h > far/k/m && ln -s ../far d/l && ln -s /data/gsl2/d/e far/in && ln -s . d/self && ln -s ../d far/up && ln -s d top && ln -s far/up two && shopt -s globstar && { echo **; echo d/**; echo top/**/; echo d/**/f; echo d/self/**; echo two/**; })",
       "expect": {
         "exit": 0,
         "stdout": "d d/e d/e/g d/f d/l d/self far far/h far/in far/k far/k/m far/up top two\nd/ d/e d/e/g d/f d/l d/self\ntop/ top/e/ top/l/ top/self/\nd/f d/self/f\nd/self/ d/self/e d/self/e/g d/self/f d/self/l d/self/self\ntwo/ two/e two/e/g two/f two/l two/self\n",
