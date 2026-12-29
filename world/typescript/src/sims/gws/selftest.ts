@@ -7218,6 +7218,38 @@ async function testCalendarClashes(): Promise<void> {
     await make({ summary: 'Other', ...at(14) })
     const { body } = await as(ANA, 'GET', `${mine}/${series}/instances?syncToken=${token}`)
     assert.deepEqual(field(body.items, 'summary'), ['Daily', 'Daily'])
+
+    // A calendar's end is that of its events for their guests, whom nobody mails (live).
+    const team = String((await as(ANA, 'POST', CALENDARS, { summary: 'Team' })).body.id)
+    const crew = `${CALENDARS}/${team}/events`
+    const box = '/gmail/v1/users/me/messages'
+    for (const [events, end] of [
+      [crew, ['DELETE', `${CALENDARS}/${team}`]],
+      [mine, ['POST', `${CALENDARS}/primary/clear`]],
+    ] as [string, [string, string]][]) {
+      const once = await make({ summary: 'Once', ...at(16), ...guests(BEN) }, '', events)
+      const often = await make(
+        { summary: 'Often', ...at(17), ...daily, ...guests(BEN) },
+        '',
+        events,
+      )
+      const [, second] = arr((await as(BEN, 'GET', `${mine}/${often}/instances`)).body.items)
+      const day = String(obj(second).id)
+      await patch(ANA, day, { summary: 'Other day' }, '', events)
+      await patch(BEN, once, answer('accepted'))
+      const mails = (await as(BEN, 'GET', box)).body
+      assert.equal((await as(ANA, ...end)).status, 204)
+      const [one, all, changed] = [await get(BEN, once), await get(BEN, often), await get(BEN, day)]
+      assert.deepEqual(
+        [one, all, changed].map((ev) => ev.status),
+        ['cancelled', 'cancelled', 'cancelled'],
+        end[1],
+      )
+      assert.deepEqual([one.sequence, all.sequence, answers(one)], [1, 1, ['accepted']])
+      assert.deepEqual((await as(BEN, 'GET', box)).body, mails)
+      const late = await patch(BEN, once, answer('declined'))
+      assert.deepEqual([late.status, answers(late)], ['cancelled', ['declined']])
+    }
     process.stdout.write('gws calendar clashes passed\n')
   } finally {
     await home.close()
@@ -7284,9 +7316,13 @@ async function testInvitationMail(): Promise<void> {
     // Another zone moves the later days of a series, if not its first.
     const phoenix = (time: Obj): Obj => ({ ...time, timeZone: 'America/Phoenix' })
     const weekly = await make({ summary: 'Weekly', ...late, ...guests(BEN) })
+    await patch(BEN, weekly, answer('accepted'))
     const { start: opens, end: closes } = await get(ANA, weekly)
     await patch(ANA, weekly, { start: phoenix(obj(opens)), end: phoenix(obj(closes)) }, ALL)
     assert.match((await last(BEN)).text, /Changed: time/)
+    // So they are asked again (live).
+    const rezoned = await get(BEN, weekly)
+    assert.deepEqual([answers(rezoned), rezoned.sequence], [['needsAction'], 1])
 
     // Who answers is whose copy it is, whoever wrote it there.
     const rule = { role: 'writer', scope: { type: 'user', value: CLEO } }

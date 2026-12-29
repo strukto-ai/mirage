@@ -26,7 +26,8 @@ import { ROLES, calendarIn, calendarOr404, isPersonal, newCalendar, ownRow } fro
 import type { SeenCalendar } from './access.ts'
 import { asSent, readBells } from './details.ts'
 import type { Kind } from './details.ts'
-import { eventsOf } from './event.ts'
+import { eventsOf, keep, sequenceOf } from './event.ts'
+import { sharing } from './guests.ts'
 import {
   choicesIn,
   flagIn,
@@ -143,8 +144,17 @@ export function writeCalendar(ctx: GwsCtx, replace: boolean): Reply {
   return getCalendar(ctx)
 }
 
+// Live, a deleted calendar's events are cancelled for their guests, and nobody is mailed.
 function emptied(st: GwsState, cal: CalendarEntry): void {
   const events = eventsOf(st, cal.id)
+  for (const id of [...events.keys()]) {
+    const ev = events.get(id)
+    if (ev === undefined || ev.status === 'cancelled') continue
+    const details = { ...ev.details, sequence: sequenceOf(ev) + 1 }
+    sharing(st, cal, ev, () => {
+      keep(st, cal, ev, { ...ev, status: 'cancelled', details, updated: st.now() })
+    })
+  }
   for (const id of events.keys()) st.noteCalendarChange(cal.id, id)
   events.clear()
 }

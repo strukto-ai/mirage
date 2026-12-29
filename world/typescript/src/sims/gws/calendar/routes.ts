@@ -146,12 +146,12 @@ function zoned(st: GwsState, cal: SeenCalendar, times: EventTimes, repeats: bool
 }
 
 // Live, `sequence` rises with a new start, a new status, and a recurrence that
-// begins, ends or gives an instance it did not.
+// begins, ends or gives an instance it did not, as the same one in another zone may.
 function moves(cal: CalendarEntry, was: CalendarEvent, is: CalendarEvent): boolean {
   if (was.status !== is.status || isSeries(was) !== isSeries(is)) return true
   if (eventStartMs(was, cal.timeZone) !== eventStartMs(is, cal.timeZone)) return true
-  if (!isSeries(is) || isDeepStrictEqual(was.details.recurrence, is.details.recurrence))
-    return false
+  const rule = (ev: CalendarEvent): unknown[] => [ev.details.recurrence, ev.start.timeZone]
+  if (!isSeries(is) || isDeepStrictEqual(rule(was), rule(is))) return false
   const had = new Set(instancesOf(was, cal.timeZone, null).map(({ id }) => id))
   return instancesOf(is, cal.timeZone, null).some(({ id }) => !had.has(id))
 }
