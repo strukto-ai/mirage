@@ -7165,6 +7165,34 @@ async function testCalendarClashes(): Promise<void> {
     assert.equal((await as(ANA, 'POST', `${mine}/moves1/move?destination=${BEN}`)).status, 200)
     const ofIt = arr((await as(BEN, 'GET', `${mine}?iCalUID=moves@ext`)).body.items).map(obj)
     assert.deepEqual(field(ofIt, 'id'), ['moves1'])
+    // So for the days of a series, by the ids they are written with and those left of what was there.
+    const ofSeries = (id: string, more: Obj = {}): string =>
+      JSON.stringify({ iCalUID: `${id}@ext`, ...more })
+    const rule2 = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+    const slot2 = { dateTime: '2027-03-03T10:00:00Z' }
+    const aDay = { recurringEventId: 'run1', originalStartTime: slot2 }
+    await add({
+      events: [
+        { ...row, id: 'run1', calendarId: ANA, details: ofSeries('run', rule2) },
+        { ...row, id: 'day1', calendarId: ANA, details: ofSeries('run', aDay) },
+        {
+          ...row,
+          id: 'copy2',
+          calendarId: BEN,
+          details: ofSeries('run', { organizer: { email: ANA } }),
+        },
+        { ...row, id: 'run1', calendarId: BEN, details: ofSeries('old', rule2) },
+        { ...row, id: 'run1_20270302T100000Z', calendarId: BEN, summary: 'Stale' },
+        { ...row, id: 'day1', calendarId: BEN, summary: 'Own', details: JSON.stringify(hidden) },
+      ],
+    })
+    const run = `${mine}/run1/move?destination=${BEN}`
+    assert.deepEqual(why(await as(ANA, 'POST', run)), needs('writer'))
+    assert.equal((await get(BEN, 'day1')).summary, 'Own')
+    await as(BEN, 'PATCH', `${mine}/day1`, { visibility: 'default' })
+    assert.equal((await as(ANA, 'POST', run)).status, 200)
+    const days = arr((await as(BEN, 'GET', `${mine}/run1/instances`)).body.items).map(obj)
+    assert.ok(days.length === 2 && days.every((one) => one.summary !== 'Stale'))
     // Lone surrogates are written as one character.
     const half = (iCalUID: string, summary: string): Obj => ({ iCalUID, summary, ...at(15) })
     const load = async (body: Obj): Promise<number> =>
