@@ -6524,6 +6524,7 @@ async function testDocsConversions(): Promise<void> {
     for (const [type, body, text] of [
       ['text/plain', 'new\r\ntext\n', 'new\ntext\n'],
       ['text/plain', 'one\rtwo', 'one\ntwo'],
+      ['text/plain', '\ufeffone', '\ufeffone'],
       ['application/octet-stream', '# H\n\n- a', '# H\n\n- a'],
       ['text/csv', 'a,b\n1,2', 'a,b\n1,2'],
       ['application/json; charset=utf-8', '{"a":1}', '{"a":1}'],
