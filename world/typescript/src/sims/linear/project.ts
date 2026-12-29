@@ -96,7 +96,7 @@ const HYDRATED = Symbol('hydrated')
 // uniqueness, required arguments, defaults, directives, variable positions,
 // fragment type conditions, Node interface spreads, and overlapping fields)
 // across all operations before any handler runs.
-const SCHEMA = buildSchema(`
+export const SCHEMA = buildSchema(`
   interface Node {
     id: ID!
   }
@@ -397,6 +397,10 @@ const SCHEMA = buildSchema(`
     eq: Float
   }
 
+  input BooleanComparator {
+    eq: Boolean
+  }
+
   input TeamFilter {
     id: IDComparator
     key: StringComparator
@@ -422,18 +426,21 @@ const SCHEMA = buildSchema(`
   }
 
   input IssueLabelFilter {
+    id: IDComparator
     name: StringComparator
   }
 
   input IssueLabelCollectionFilter {
     and: [IssueLabelCollectionFilter!]
     some: IssueLabelFilter
+    id: IDComparator
+    name: StringComparator
   }
 
   input NullableUserFilter {
     id: IDComparator
     null: Boolean
-    isMe: Boolean
+    isMe: BooleanComparator
   }
 
   input NullableCycleFilter {

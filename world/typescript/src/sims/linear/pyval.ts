@@ -72,21 +72,6 @@ export function pyList(value: JsonValue | undefined): JsonValue[] {
   throw new PyError(`'${pyTypeName(value)}' object is not iterable`)
 }
 
-// `int(x)`: a float truncates toward zero, a bool is 0 or 1, and a string is
-// parsed strictly, so "2.5" raises where 2.5 truncates to 2.
-export function pyInt(value: JsonValue | undefined): number {
-  if (typeof value === 'boolean') return value ? 1 : 0
-  if (typeof value === 'number') return Math.trunc(value)
-  if (typeof value === 'string') {
-    const body = value.trim()
-    if (!/^[+-]?[0-9]+$/.test(body)) {
-      throw new PyError(`invalid literal for int() with base 10: ${JSON.stringify(value)}`)
-    }
-    return Number(body)
-  }
-  throw new PyError('int() argument must be a string or a number')
-}
-
 // `" ".join([...])`: every part must already be a str.
 export function pyJoinPart(value: JsonValue | undefined): string {
   if (!pyTruthy(value)) return ''
