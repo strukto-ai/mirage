@@ -6376,6 +6376,92 @@ async function testDocsRevisions(): Promise<void> {
   }
 }
 
+// A Docs request must point inside the text: Google refuses any other, by the
+// messages callers have reported, and then writes none of the batch.
+async function testDocsPositions(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = home.endpoint
+    // Nine UTF-16 units, so the body's last newline is at 10 and it ends at 11.
+    const text = 'ab😀cd\nef'
+    const insert = (more: Obj): Obj => ({ insertText: { text: 'X', ...more } })
+    const into = (index: number): Obj => insert({ location: { index } })
+    const cut = (startIndex: number, endIndex: number): Obj => ({
+      deleteContentRange: { range: { startIndex, endIndex } },
+    })
+    const outside = (n: number, end = 11): string =>
+      `Index ${String(n)} must be less than the end index of the referenced segment, ${String(end)}.`
+    const noParagraph = 'The insertion index must be inside the bounds of an existing paragraph.'
+    const splits = 'splits a surrogate pair'
+    const newline = 'The range cannot include the newline character at the end of the segment.'
+    const onePlace = 'exactly one of location and endOfSegmentLocation'
+    const empty = 'The range should not be empty.'
+    const cases: [string, JsonValue[], string | { text: string }][] = [
+      ['the start', [into(1)], { text: 'Xab😀cd\nef' }],
+      ['before the emoji', [into(3)], { text: 'abX😀cd\nef' }],
+      ['after the emoji', [into(5)], { text: 'ab😀Xcd\nef' }],
+      ['before the last newline', [into(10)], { text: 'ab😀cd\nefX' }],
+      ['the end', [insert({ endOfSegmentLocation: {} })], { text: 'ab😀cd\nefX' }],
+      ['before the first paragraph', [into(0)], noParagraph],
+      ['a location with no index', [insert({ location: {} })], noParagraph],
+      ['a negative index', [into(-1)], noParagraph],
+      ['a fraction', [into(1.5)], noParagraph],
+      ['past the last newline', [into(11)], outside(11)],
+      ['far past the end', [into(500)], outside(500)],
+      ['inside the emoji', [into(4)], splits],
+      ['nowhere', [insert({})], onePlace],
+      ['two places', [insert({ location: { index: 1 }, endOfSegmentLocation: {} })], onePlace],
+      ['a whole emoji cut', [cut(3, 5)], { text: 'abcd\nef' }],
+      ['all the text cut', [cut(1, 10)], { text: '' }],
+      ['a cut that ends in the emoji', [cut(1, 4)], splits],
+      ['a cut that starts in the emoji', [cut(4, 6)], splits],
+      ['the last newline cut', [cut(8, 11)], newline],
+      ['a cut past the end', [cut(8, 12)], outside(12)],
+      ['a cut that starts past the end', [cut(50, 60)], outside(60)],
+      ['an empty cut', [cut(3, 3)], empty],
+      ['a cut that ends before it starts', [cut(5, 3)], empty],
+      ['a cut from before the text', [cut(0, 3)], 'Cannot delete the requested range.'],
+      ['a cut with no range', [{ deleteContentRange: {} }], empty],
+      ['a second request, by what the first wrote', [into(1), into(11)], { text: 'Xab😀cd\nefX' }],
+      [
+        'a bad request after a good one',
+        [into(1), into(500)],
+        `s[1].insertText: ${outside(500, 12)}`,
+      ],
+      ['two kinds in one request', [{ ...into(1), ...cut(1, 2) }], 'exactly one kind'],
+      ['a request that is no object', [into(1), 'x'], 'exactly one kind'],
+      ['a request of no kind', [{}], 'exactly one kind'],
+    ]
+    for (const [where, requests, want] of cases) {
+      const made = await post(`${at}/v1/documents`, 'default', { title: 'Positions' })
+      const url = `${at}/v1/documents/${String(obj(made.body).documentId)}`
+      const seeded = await post(`${url}:batchUpdate`, 'default', {
+        requests: [{ insertText: { text, location: { index: 1 } } }],
+      })
+      assert.equal(seeded.status, 200)
+      const answer = await post(`${url}:batchUpdate`, 'default', { requests })
+      const doc = obj((await api(url, 'default')).body)
+      const held = arr(obj(doc.body).content)
+        .flatMap((block) => arr(obj(obj(block).paragraph).elements))
+        .map((run) => String(obj(obj(run).textRun).content))
+        .join('')
+      if (typeof want === 'string') {
+        assert.equal(answer.status, 400, where)
+        const message = String(obj(obj(answer.body).error).message)
+        assert.ok(message.startsWith('Invalid requests[') && message.includes(want), message)
+        assert.equal(held, `${text}\n`, `${where}: writes nothing`)
+        assert.equal(doc.revisionId, 'rev-1', where)
+      } else {
+        assert.equal(answer.status, 200, `${where}: ${JSON.stringify(answer.body)}`)
+        assert.equal(held, `${want.text}\n`, where)
+      }
+    }
+    process.stdout.write('  ok   docs positions: bounds, emoji, ranges, whole batches\n')
+  } finally {
+    await home.close()
+  }
+}
+
 async function testAuthentication(): Promise<void> {
   const home = await start(gwsSim, { fixtureRoot: FIXTURES })
   try {
@@ -6940,4 +7026,5 @@ await testSharedWorld()
 await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
+await testDocsPositions()
 passed('gws')

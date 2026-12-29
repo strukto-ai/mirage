@@ -16,7 +16,7 @@ import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { Route } from '../../../engine/index.ts'
 import { createDriveItem } from '../drive/item.ts'
-import { asObj, asObjArr } from '../wire/json.ts'
+import { asArr, asObj } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
 import { docsBatchUpdate } from './batch.ts'
@@ -60,7 +60,7 @@ export function docsRoutes(): Route[] {
         const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate')
         if (id === null) return unknownRoute('POST', ctx.url.pathname)
         const body = asObj(ctx.json())
-        return docsBatchUpdate(ctx.db, id, asObjArr(body.requests), body.writeControl)
+        return docsBatchUpdate(ctx.db, id, asArr(body.requests), body.writeControl)
       },
       { write: true },
     ),

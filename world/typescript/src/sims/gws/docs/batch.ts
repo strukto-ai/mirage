@@ -15,7 +15,7 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
-import { asBool, asNum, asObj, asStr, asStrArr, isObj } from '../wire/json.ts'
+import { asBool, asObj, asStr, asStrArr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { invalidArgument, NOT_FOUND, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
@@ -68,6 +68,54 @@ function tabFor(doc: DocBody, location: JsonObj): DocTab | null {
 }
 
 const UNKNOWN_TAB = 'Invalid requests: tabId not found in the document'
+const SPLITS_PAIR = 'splits a surrogate pair; indices count UTF-16 code units.'
+
+// An index a request left out or misspelled is 0, as in the API's own messages.
+function indexOf(value: JsonValue | undefined): number {
+  return typeof value === 'number' && Number.isInteger(value) ? value : 0
+}
+
+// Whether an index falls between the two units of one character. A tab's text
+// starts at index 1.
+function splitsPair(text: string, index: number): boolean {
+  return (text.codePointAt(index - 2) ?? 0) > 0xffff
+}
+
+// A tab's body ends after the last newline, which its stored text leaves out.
+function endIndexOf(text: string): number {
+  return text.length + 2
+}
+
+function pastEnd(index: number, end: number): string {
+  return `Index ${String(index)} must be less than the end index of the referenced segment, ${String(end)}.`
+}
+
+// Why text cannot go in at an index, or null. The words are Google's, from
+// errors callers have posted, except SPLITS_PAIR: its docs refuse half a pair
+// for a delete only, and no measured insert says what happens there.
+function insertRefusal(text: string, index: number): string | null {
+  if (index < 1)
+    return (
+      'The insertion index must be inside the bounds of an existing paragraph. ' +
+      'You can still create new paragraphs by inserting newlines.'
+    )
+  const end = endIndexOf(text)
+  if (index >= end) return pastEnd(index, end)
+  return splitsPair(text, index) ? `Index ${String(index)} ${SPLITS_PAIR}` : null
+}
+
+// Why a range cannot be deleted, or null.
+function deleteRefusal(text: string, start: number, stop: number): string | null {
+  if (stop <= start) return 'The range should not be empty.'
+  if (start < 1) return 'Cannot delete the requested range.'
+  const end = endIndexOf(text)
+  if (stop > end) return pastEnd(stop, end)
+  if (stop === end)
+    return 'The range cannot include the newline character at the end of the segment.'
+  return splitsPair(text, start) || splitsPair(text, stop)
+    ? `The range ${String(start)}-${String(stop)} ${SPLITS_PAIR}`
+    : null
+}
 
 /**
  * Apply a batch, all of it or none of it.
@@ -83,7 +131,7 @@ const UNKNOWN_TAB = 'Invalid requests: tabId not found in the document'
 export function docsBatchUpdate(
   st: GwsState,
   id: string,
-  requests: JsonObj[],
+  requests: JsonValue[],
   writeControl?: JsonValue,
 ): Reply {
   const live = st.docs.get(id)
@@ -96,31 +144,38 @@ export function docsBatchUpdate(
     revision: live.revision,
   }
   const replies: JsonValue[] = []
-  for (const request of requests) {
+  for (const [i, request] of requests.entries()) {
+    if (!isObj(request) || Object.keys(request).length !== 1)
+      return invalidArgument(`Invalid requests[${String(i)}]: a request takes exactly one kind`)
     if ('insertText' in request) {
       const r = asObj(request.insertText)
       const text = asStr(r.text) ?? ''
       const location = asObj(r.location)
       const endOfSegment = asObj(r.endOfSegmentLocation)
-      const index = asNum(location.index)
+      const placed = isObj(r.location)
+      if (placed === isObj(r.endOfSegmentLocation))
+        return invalidArgument(
+          `Invalid requests[${String(i)}].insertText: takes exactly one of location and endOfSegmentLocation`,
+        )
       // Whichever of the two location shapes the request used carries the
       // tabId, so both are consulted rather than only the indexed one.
-      const tab = tabFor(doc, index === undefined ? endOfSegment : location)
+      const tab = tabFor(doc, placed ? location : endOfSegment)
       if (tab === null) return invalidArgument(UNKNOWN_TAB)
-      if (index !== undefined) {
-        const offset = Math.max(0, Math.min(tab.text.length, index - 1))
-        tab.text = tab.text.slice(0, offset) + text + tab.text.slice(offset)
-      } else {
-        tab.text += text
-      }
+      const index = placed ? indexOf(location.index) : endIndexOf(tab.text) - 1
+      const refused = insertRefusal(tab.text, index)
+      if (refused !== null)
+        return invalidArgument(`Invalid requests[${String(i)}].insertText: ${refused}`)
+      tab.text = tab.text.slice(0, index - 1) + text + tab.text.slice(index - 1)
       replies.push({})
     } else if ('deleteContentRange' in request) {
       const range = asObj(asObj(request.deleteContentRange).range)
       const tab = tabFor(doc, range)
       if (tab === null) return invalidArgument(UNKNOWN_TAB)
-      const start = Math.max(0, (asNum(range.startIndex) ?? 1) - 1)
-      const end = Math.max(start, (asNum(range.endIndex) ?? 1) - 1)
-      tab.text = tab.text.slice(0, start) + tab.text.slice(end)
+      const [start, stop] = [indexOf(range.startIndex), indexOf(range.endIndex)]
+      const refused = deleteRefusal(tab.text, start, stop)
+      if (refused !== null)
+        return invalidArgument(`Invalid requests[${String(i)}].deleteContentRange: ${refused}`)
+      tab.text = tab.text.slice(0, start - 1) + tab.text.slice(stop - 1)
       replies.push({})
     } else if ('replaceAllText' in request) {
       const r = asObj(request.replaceAllText)
