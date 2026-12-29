@@ -12,17 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { MountMode } from '../types.ts'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 
-// Direct port of tests/shell/test_quoting_coverage.py.
-// Each test is one realistic agent pattern — failures surface as parser,
-// classifier (TEXT vs PATH), or expansion-time bugs.
-
 const ENC = new TextEncoder()
+
+function workspace(ram: RAMVFS, cwd: string): Workspace {
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+  ws.getSession(ws.defaultSessionId).cwd = cwd
+  onTestFinished(() => ws.close())
+  return ws
+}
 
 function makeQuotingWs(): Workspace {
   const ram = new RAMVFS()
@@ -33,317 +36,162 @@ function makeQuotingWs(): Workspace {
   ram.store.files.set('/数据/中文.txt', ENC.encode('unicode path content\n'))
   ram.store.dirs.add('/my folder')
   ram.store.dirs.add('/数据')
-
-  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
-  ws.getSession(ws.defaultSessionId).cwd = '/data'
-  return ws
+  return workspace(ram, '/data')
 }
 
-async function run(ws: Workspace, cmd: string): Promise<{ out: string; exit: number }> {
-  const io = await ws.shell(cmd)
-  return { out: stdoutStr(io), exit: io.exitCode }
+async function expectOutput(line: string, expected: string): Promise<void> {
+  expect(stdoutStr(await makeQuotingWs().shell(line))).toBe(expected)
 }
 
-describe('shell quoting coverage (port of tests/shell/test_quoting_coverage.py)', () => {
-  describe('paths with spaces', () => {
-    it('single-quoted path with space', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "cat '/data/my folder/note.txt'")
-      expect(r.out).toBe('in spaced folder\n')
-      await ws.close()
-    })
+it.each([
+  ["cat '/data/my folder/note.txt'", 'in spaced folder\n'],
+  ['cat "/data/my folder/note.txt"', 'in spaced folder\n'],
+  ['cat /data/my\\ folder/note.txt', 'in spaced folder\n'],
+  ['cat "/data/file\'s copy.txt"', 'with apostrophe\n'],
+  ["cat '/data/数据/中文.txt'", 'unicode path content\n'],
+])('reads a quoted path in %j', expectOutput)
 
-    it('double-quoted path with space', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'cat "/data/my folder/note.txt"')
-      expect(r.out).toBe('in spaced folder\n')
-      await ws.close()
-    })
+it.each([
+  ["ls '/data/my folder/'", 'note.txt'],
+  ["find /data -name 'My File.txt'", 'My File.txt'],
+  ['ls /data/数据/', '中文.txt'],
+])('preserves the file name in %j', async (line, name) => {
+  expect(stdoutStr(await makeQuotingWs().shell(line))).toContain(name)
+})
 
-    it('ls directory with space', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "ls '/data/my folder/'")
-      expect(r.out).toContain('note.txt')
-      await ws.close()
-    })
+it.each(['cat "$DIR/plain.txt"', 'cat "${DIR}/plain.txt"'])(
+  'expands the variable in %j',
+  async (line) => {
+    const ws = makeQuotingWs()
+    await ws.shell('export DIR=/data')
+    expect(stdoutStr(await ws.shell(line))).toBe('plain content\n')
+  },
+)
 
-    it('find name pattern with space', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "find /data -name 'My File.txt'")
-      expect(r.out).toContain('My File.txt')
-      await ws.close()
-    })
+it('keeps a variable in a single-quoted path literal', async () => {
+  const ws = makeQuotingWs()
+  await ws.shell('export DIR=/data')
+  const io = await ws.shell("cat '$DIR/plain.txt'")
+  expect(io.exitCode !== 0 || stdoutStr(io) === '').toBe(true)
+})
+
+it('uses a command substitution as a path', async () => {
+  const ws = makeQuotingWs()
+  await ws.shell('echo /data/plain.txt > /data/path.txt')
+  expect(stdoutStr(await ws.shell('cat $(cat /data/path.txt)'))).toBe('plain content\n')
+})
+
+it('uses a command substitution as a grep pattern', async () => {
+  const ws = makeQuotingWs()
+  await ws.shell('echo plain > /data/needle.txt')
+  expect(stdoutStr(await ws.shell('grep "$(cat /data/needle.txt)" /data/plain.txt'))).toContain(
+    'plain content',
+  )
+})
+
+it.each([
+  ['echo "\\$PATH"', '$PATH'],
+  ["echo '$PATH'", '$PATH'],
+  ['echo \\$PATH', '$PATH'],
+  ["echo 'a'\\''b'", "a'b"],
+  ['echo foo\\nbar', 'foonbar'],
+  ['echo "a""b"', 'ab'],
+])('removes quotes and escapes in %j', async (line, expected) => {
+  expect(stdoutStr(await makeQuotingWs().shell(line)).trim()).toBe(expected)
+})
+
+it('expands a variable inside double quotes', async () => {
+  const ws = makeQuotingWs()
+  await ws.shell('export X=hello')
+  expect(stdoutStr(await ws.shell('echo "$X"')).trim()).toBe('hello')
+})
+
+it('matches an escaped double quote in a grep pattern', async () => {
+  const ws = makeQuotingWs()
+  const ram = ws.mount('/data/').vfs as RAMVFS
+  ram.store.files.set('/quote.txt', ENC.encode('she said "hi"\n'))
+  expect(stdoutStr(await ws.shell('grep "she said \\"hi\\"" /data/quote.txt'))).toContain('hi')
+})
+
+it.each([
+  ['echo \\\\', '\\\n'],
+  ['echo ""', '\n'],
+  ['echo "hello world"', 'hello world\n'],
+  ['echo "\'inner\'"', "'inner'\n"],
+  ['echo "$NONEXISTENT"', '\n'],
+])('prints the quoted argument in %j', expectOutput)
+
+// The parser folds the separating whitespace into the *second*
+// node's extent, so each expansion branch has to re-emit it.
+it.each([
+  ['echo "$(echo a) $(echo b)"', 'a b\n'],
+  ['echo "$(echo a) $(echo b) $(echo c)"', 'a b c\n'],
+  ['x=a; echo "$x $(echo b)"', 'a b\n'],
+  ['x=a; echo "${x} $(echo b)"', 'a b\n'],
+  ['y=b; echo "$(echo a) ${y}"', 'a b\n'],
+  ['echo "$((1+1)) $(echo b)"', '2 b\n'],
+  ['echo "$(echo a) $((1+1))"', 'a 2\n'],
+  ['echo "$((1+1)) $((2+2))"', '2 4\n'],
+  ['x=a; echo "$x $((1+1))"', 'a 2\n'],
+  ['x=a; true; echo "$x $?"', 'a 0\n'],
+  ['x=a; set -- p q; echo "$x $#"', 'a 2\n'],
+  // a run of whitespace is preserved verbatim, not collapsed
+  ['echo "$(echo a)  $(echo b)"', 'a  b\n'],
+  ['printf "%s\\n" "$(echo a)\t$(echo b)"', 'a\tb\n'],
+  // unquoted words never fold, so word splitting is unchanged
+  ['echo $(echo a) $(echo b)', 'a b\n'],
+  ['echo $((1+1)) $((2+2))', '2 4\n'],
+  // "${a[@]}" word-splits, and the folded gap joins its first word
+  ['x=a; arr=(1 2); echo "$x ${arr[@]}"', 'a 1 2\n'],
+  ['arr=(1 2); echo "$(echo p) ${arr[@]}"', 'p 1 2\n'],
+  ['arr=(1 2); echo "${arr[@]} ${arr[@]}"', '1 2 1 2\n'],
+  ['x=a; arr=(); echo "[$x ${arr[@]}]"', '[a ]\n'],
+])('preserves whitespace between expansions in %j', expectOutput)
+
+it.each([
+  ['echo `echo a` `echo b`', 'a b\n'],
+  ['echo "`echo a` `echo b`"', 'a b\n'],
+  ['echo `echo a``echo b`', 'ab\n'],
+  ['echo "`echo a``echo b`"', 'ab\n'],
+  ['echo `echo a` `echo b` `echo c`', 'a b c\n'],
+  ['echo "`echo \'q q\'` `echo b`"', 'q q b\n'],
+  // backslash parity: `\\` is one escaped backslash, so the
+  // backtick after it still closes the region
+  ["echo `echo 'a\\\\'`", 'a\\\n'],
+  ["echo `echo 'a\\\\'` `echo b`", 'a\\ b\n'],
+  ["echo `echo 'a\\\\b'`", 'a\\b\n'],
+  ["echo `echo 'a\\`b'`", 'a`b\n'],
+  ['echo `echo \\`echo n\\``', 'n\n'],
+  // shapes the grammar already handled, kept so the re-lex is
+  // proven not to regress them
+  ['echo `echo a`', 'a\n'],
+  ['echo "`echo a`"', 'a\n'],
+  ['echo "x`echo a`y`echo b`z"', 'xaybz\n'],
+  ['echo "`echo a` lit `echo b`"', 'a lit b\n'],
+  ['echo `echo a` mid `echo b`', 'a mid b\n'],
+  ['x=`echo a`; y=`echo b`; echo "$x $y"', 'a b\n'],
+])('expands adjacent backticks in %j', expectOutput)
+
+describe('line continuation and unterminated backticks', () => {
+  it.each([
+    // bash -c keeps a backslash ending the input, as it keeps one
+    // ending a backtick's body.
+    ['echo a\\', 'a\\\n'],
+    ['echo \\', '\\\n'],
+    ['echo a\\\\', 'a\\\n'],
+    ['echo `echo a\\\\`', 'a\\\n'],
+  ])('%j -> %j', async (line, expected) => {
+    const io = await makeQuotingWs().shell(line)
+    expect(io.exitCode).toBe(0)
+    expect(stdoutStr(io)).toBe(expected)
   })
 
-  describe('paths with special chars', () => {
-    it('double-quoted path with apostrophe inside', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'cat "/data/file\'s copy.txt"')
-      expect(r.out).toBe('with apostrophe\n')
-      await ws.close()
-    })
-  })
-
-  describe('unicode in paths', () => {
-    it('unicode path', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "cat '/data/数据/中文.txt'")
-      expect(r.out).toBe('unicode path content\n')
-      await ws.close()
-    })
-
-    it('unicode directory listing', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'ls /data/数据/')
-      expect(r.out).toContain('中文.txt')
-      await ws.close()
-    })
-  })
-
-  describe('env vars in paths', () => {
-    it('env var in double-quoted path expands', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('export DIR=/data')
-      const r = await run(ws, 'cat "$DIR/plain.txt"')
-      expect(r.out).toBe('plain content\n')
-      await ws.close()
-    })
-
-    it('braced env var in double-quoted path expands', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('export DIR=/data')
-      const r = await run(ws, 'cat "${DIR}/plain.txt"')
-      expect(r.out).toBe('plain content\n')
-      await ws.close()
-    })
-
-    it('env var in single-quoted path is literal (no expansion)', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('export DIR=/data')
-      const r = await run(ws, "cat '$DIR/plain.txt'")
-      // File doesn't literally exist → non-zero exit OR empty stdout.
-      expect(r.exit !== 0 || r.out === '').toBe(true)
-      await ws.close()
-    })
-  })
-
-  describe('command substitution in args', () => {
-    it('command sub produces a path used by cat', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('echo /data/plain.txt > /data/path.txt')
-      const r = await run(ws, 'cat $(cat /data/path.txt)')
-      expect(r.out).toBe('plain content\n')
-      await ws.close()
-    })
-
-    it('command sub in grep pattern', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('echo plain > /data/needle.txt')
-      const r = await run(ws, 'grep "$(cat /data/needle.txt)" /data/plain.txt')
-      expect(r.out).toContain('plain content')
-      await ws.close()
-    })
-  })
-
-  describe('escaping', () => {
-    it('escaped dollar in double quotes is literal $PATH', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo "\\$PATH"')
-      expect(r.out.trim()).toBe('$PATH')
-      await ws.close()
-    })
-
-    it("single-quoted '$PATH' is literal", async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "echo '$PATH'")
-      expect(r.out.trim()).toBe('$PATH')
-      await ws.close()
-    })
-
-    it('double-quoted "$X" expands', async () => {
-      const ws = makeQuotingWs()
-      await ws.shell('export X=hello')
-      const r = await run(ws, 'echo "$X"')
-      expect(r.out.trim()).toBe('hello')
-      await ws.close()
-    })
-  })
-
-  describe('unquoted backslash escapes (POSIX §2.2.1)', () => {
-    it("close-escape-open: echo 'a'\\''b' → a'b", async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, "echo 'a'\\''b'")
-      expect(r.out.trim()).toBe("a'b")
-      await ws.close()
-    })
-
-    it('escaped space in path: cat /data/my\\ folder/note.txt', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'cat /data/my\\ folder/note.txt')
-      expect(r.out).toBe('in spaced folder\n')
-      await ws.close()
-    })
-
-    it('unquoted \\$ is literal $: echo \\$PATH', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo \\$PATH')
-      expect(r.out.trim()).toBe('$PATH')
-      await ws.close()
-    })
-
-    it('unquoted \\\\ is one backslash: echo \\\\', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo \\\\')
-      expect(r.out).toBe('\\\n')
-      await ws.close()
-    })
-
-    it('unquoted \\n is literal n: echo foo\\nbar', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo foo\\nbar')
-      expect(r.out.trim()).toBe('foonbar')
-      await ws.close()
-    })
-  })
-
-  describe('edge cases', () => {
-    it('empty string arg', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo ""')
-      expect(r.out).toBe('\n')
-      await ws.close()
-    })
-
-    it('consecutive quoted strings concatenate', async () => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, 'echo "a""b"')
-      expect(r.out.trim()).toBe('ab')
-      await ws.close()
-    })
-
-    it('grep pattern with escaped embedded quote', async () => {
-      const ws = makeQuotingWs()
-      const mount2 = ws.mount('/data/')
-      const ws2Ram = mount2.vfs as RAMVFS
-      ws2Ram.store.files.set('/quote.txt', ENC.encode('she said "hi"\n'))
-      const r = await run(ws, 'grep "she said \\"hi\\"" /data/quote.txt')
-      expect(r.out).toContain('hi')
-      await ws.close()
-    })
-  })
-
-  describe('echo quoting matrix (parametrized in Python)', () => {
-    const cases: [string, string][] = [
-      ['hello world', 'hello world\n'],
-      ["'inner'", "'inner'\n"],
-      ['$NONEXISTENT', '\n'],
-    ]
-    for (const [input, expected] of cases) {
-      it(`echo "${input}" → ${JSON.stringify(expected)}`, async () => {
-        const ws = makeQuotingWs()
-        const r = await run(ws, `echo "${input}"`)
-        expect(r.out).toBe(expected)
-        await ws.close()
-      })
-    }
-  })
-  describe('whitespace between expansions inside double quotes', () => {
-    // The parser folds the separating whitespace into the *second*
-    // node's extent, so each expansion branch has to re-emit it.
-    const cases: [string, string][] = [
-      ['echo "$(echo a) $(echo b)"', 'a b\n'],
-      ['echo "$(echo a) $(echo b) $(echo c)"', 'a b c\n'],
-      ['x=a; echo "$x $(echo b)"', 'a b\n'],
-      ['x=a; echo "${x} $(echo b)"', 'a b\n'],
-      ['y=b; echo "$(echo a) ${y}"', 'a b\n'],
-      ['echo "$((1+1)) $(echo b)"', '2 b\n'],
-      ['echo "$(echo a) $((1+1))"', 'a 2\n'],
-      ['echo "$((1+1)) $((2+2))"', '2 4\n'],
-      ['x=a; echo "$x $((1+1))"', 'a 2\n'],
-      ['x=a; true; echo "$x $?"', 'a 0\n'],
-      ['x=a; set -- p q; echo "$x $#"', 'a 2\n'],
-      // a run of whitespace is preserved verbatim, not collapsed
-      ['echo "$(echo a)  $(echo b)"', 'a  b\n'],
-      ['printf "%s\\n" "$(echo a)\t$(echo b)"', 'a\tb\n'],
-      // unquoted words never fold, so word splitting is unchanged
-      ['echo $(echo a) $(echo b)', 'a b\n'],
-      ['echo $((1+1)) $((2+2))', '2 4\n'],
-      // "${a[@]}" word-splits, and the folded gap joins its first word
-      ['x=a; arr=(1 2); echo "$x ${arr[@]}"', 'a 1 2\n'],
-      ['arr=(1 2); echo "$(echo p) ${arr[@]}"', 'p 1 2\n'],
-      ['arr=(1 2); echo "${arr[@]} ${arr[@]}"', '1 2 1 2\n'],
-      ['x=a; arr=(); echo "[$x ${arr[@]}]"', '[a ]\n'],
-    ]
-    for (const [line, expected] of cases) {
-      it(`${line} \u2192 ${JSON.stringify(expected)}`, async () => {
-        const ws = makeQuotingWs()
-        const r = await run(ws, line)
-        expect(r.out).toBe(expected)
-        await ws.close()
-      })
-    }
-  })
-  describe('adjacent backtick substitutions', () => {
-    // Pairs separated by nothing or whitespace each run as a line of
-    // their own.
-    const cases: [string, string][] = [
-      ['echo `echo a` `echo b`', 'a b\n'],
-      ['echo "`echo a` `echo b`"', 'a b\n'],
-      ['echo `echo a``echo b`', 'ab\n'],
-      ['echo "`echo a``echo b`"', 'ab\n'],
-      ['echo `echo a` `echo b` `echo c`', 'a b c\n'],
-      ['echo "`echo \'q q\'` `echo b`"', 'q q b\n'],
-      // backslash parity: `\\` is one escaped backslash, so the
-      // backtick after it still closes the region
-      ["echo `echo 'a\\\\'`", 'a\\\n'],
-      ["echo `echo 'a\\\\'` `echo b`", 'a\\ b\n'],
-      ["echo `echo 'a\\\\b'`", 'a\\b\n'],
-      ["echo `echo 'a\\`b'`", 'a`b\n'],
-      ['echo `echo \\`echo n\\``', 'n\n'],
-      // shapes the grammar already handled, kept so the re-lex is
-      // proven not to regress them
-      ['echo `echo a`', 'a\n'],
-      ['echo "`echo a`"', 'a\n'],
-      ['echo "x`echo a`y`echo b`z"', 'xaybz\n'],
-      ['echo "`echo a` lit `echo b`"', 'a lit b\n'],
-      ['echo `echo a` mid `echo b`', 'a mid b\n'],
-      ['x=`echo a`; y=`echo b`; echo "$x $y"', 'a b\n'],
-    ]
-    for (const [line, expected] of cases) {
-      it(`${line} \u2192 ${JSON.stringify(expected)}`, async () => {
-        const ws = makeQuotingWs()
-        const r = await run(ws, line)
-        expect(r.out).toBe(expected)
-        await ws.close()
-      })
-    }
-  })
-  describe('line continuation and unterminated backticks', () => {
-    it.each([
-      // bash -c keeps a backslash ending the input, as it keeps one
-      // ending a backtick's body.
-      ['echo a\\', 'a\\\n'],
-      ['echo \\', '\\\n'],
-      ['echo a\\\\', 'a\\\n'],
-      ['echo `echo a\\\\`', 'a\\\n'],
-    ])('%j -> %j', async (line, expected) => {
-      const ws = makeQuotingWs()
-      const r = await run(ws, line)
-      expect(r.exit).toBe(0)
-      expect(r.out).toBe(expected)
-      await ws.close()
-    })
-
-    it.each(['echo `echo a', 'echo "`echo \'`\'`"'])(
-      'exits 2 on the unterminated backtick in %j',
-      async (line) => {
-        const ws = makeQuotingWs()
-        const r = await run(ws, line)
-        expect(r.exit).toBe(2)
-        await ws.close()
-      },
-    )
-  })
+  it.each(['echo `echo a', 'echo "`echo \'`\'`"'])(
+    'exits 2 on the unterminated backtick in %j',
+    async (line) => {
+      expect((await makeQuotingWs().shell(line)).exitCode).toBe(2)
+    },
+  )
 })
 
 describe('ANSI-C quoting $\'...\' and locale quoting $"..."', () => {
@@ -375,47 +223,16 @@ describe('ANSI-C quoting $\'...\' and locale quoting $"..."', () => {
     ['V=$"tv"; echo "$V"', 'tv\n'],
     // a bare trailing dollar is still literal text
     ['echo a$', 'a$\n'],
-  ])('expands %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
-
-  it('keeps the quoted form one word across spaces', async () => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, 'for i in $\'x y\'; do echo "<$i>"; done')
-    expect(r.out).toBe('<x y>\n')
-    await ws.close()
-  })
+    ['for i in $\'x y\'; do echo "<$i>"; done', '<x y>\n'],
+    ["grep -c $'\\t' <<< $'a\\tb'", '1\n'],
+    ["x=a; [[ $x == $'a' ]] && echo eq", 'eq\n'],
+    ["echo $'\\xe4\\xb8\\xad'", '中\n'],
+  ])('expands %j', expectOutput)
 
   it('names a redirect target through the decoded text', async () => {
     const ws = makeQuotingWs()
-    await run(ws, "echo hi > $'f 1.txt'")
-    const r = await run(ws, "cat '/data/f 1.txt'")
-    expect(r.out).toBe('hi\n')
-    await ws.close()
-  })
-
-  it('carries the decoded text through a herestring', async () => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, "grep -c $'\\t' <<< $'a\\tb'")
-    expect(r.out).toBe('1\n')
-    await ws.close()
-  })
-
-  it('treats the quoted form as literal in a test command', async () => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, "x=a; [[ $x == $'a' ]] && echo eq")
-    expect(r.out).toBe('eq\n')
-    await ws.close()
-  })
-
-  it('emits high bytes as raw output bytes', async () => {
-    const ws = makeQuotingWs()
-    const io = await ws.shell("echo $'\\xe4\\xb8\\xad'")
-    expect(stdoutStr(io)).toBe('中\n')
-    await ws.close()
+    await ws.shell("echo hi > $'f 1.txt'")
+    expect(stdoutStr(await ws.shell("cat '/data/f 1.txt'"))).toBe('hi\n')
   })
 })
 
@@ -447,19 +264,8 @@ describe('quoted case patterns (pinned against bash 5.2 in docker)', () => {
     ['case b in [^a]) echo hit;; *) echo miss;; esac', 'hit\n'],
     ["case b in a|'b') echo hit;; *) echo miss;; esac", 'hit\n'],
     ["case '' in '') echo hit;; *) echo miss;; esac", 'hit\n'],
-  ])('matches %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
-
-  it('matches decoded ANSI-C bytes in a pattern', async () => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, "case \"$(printf 'a\\tb')\" in $'a\\tb') echo hit;; esac")
-    expect(r.out).toBe('hit\n')
-    await ws.close()
-  })
+    ["case \"$(printf 'a\\tb')\" in $'a\\tb') echo hit;; esac", 'hit\n'],
+  ])('matches %j', expectOutput)
 })
 
 describe('quoted declaration operands (pinned against bash 5.2)', () => {
@@ -474,12 +280,7 @@ describe('quoted declaration operands (pinned against bash 5.2)', () => {
     ["declare 'x=(1 2)'; echo [$x] [${x[1]-unset}]", '[(1 2)] [unset]\n'],
     ["f() { local 'l=v'; echo in:[$l]; }; f; echo out:[$l]", 'in:[v]\nout:[]\n'],
     ["readonly 'R=v'; echo [$R]", '[v]\n'],
-  ])('assigns %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('assigns %j', expectOutput)
 })
 
 describe('quoted parameter-expansion and [[ ]] patterns (pinned against bash 5.2 in docker)', () => {
@@ -516,12 +317,7 @@ describe('quoted parameter-expansion and [[ ]] patterns (pinned against bash 5.2
     ['x=ab; [[ $x != "a*" ]] && echo hit || echo miss', 'hit\n'],
     ["x=$'a\\tb'; [[ $x == $'a\\tb' ]] && echo hit || echo miss", 'hit\n'],
     ['[[ abc < abd ]] && echo hit || echo miss', 'hit\n'],
-  ])('matches %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('matches %j', expectOutput)
 })
 
 describe('multi-line double-quoted strings (pinned against bash 5.2 in docker)', () => {
@@ -532,12 +328,7 @@ describe('multi-line double-quoted strings (pinned against bash 5.2 in docker)',
     ['echo "a\n"', 'a\n\n'],
     ['x=1; echo "p$x\n\nq"', 'p1\n\nq\n'],
     ['case "a\nb" in "a\nb") echo hit;; *) echo miss;; esac', 'hit\n'],
-  ])('keeps the newlines of %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('keeps the newlines of %j', expectOutput)
 })
 
 describe('a bare $ is a literal word', () => {
@@ -548,12 +339,7 @@ describe('a bare $ is a literal word', () => {
     // Adjacency decides: $"..." is a translated string, $ "..." is two words.
     ['echo $"x"', 'x\n'],
     ['echo $ "x"', '$ x\n'],
-  ])('prints %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('prints %j', expectOutput)
 })
 
 describe('a quoted "$@" splices into the word around it', () => {
@@ -582,12 +368,7 @@ describe('a quoted "$@" splices into the word around it', () => {
     ['set -- a b c d; printf "[%s]\\n" "${@:0}"', '[mirage]\n[a]\n[b]\n[c]\n[d]\n'],
     // Every other op applies per element.
     ['set -- ax bx; printf "[%s]\\n" "${@/x/y}"', '[ay]\n[by]\n'],
-  ])('prints %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('prints %j', expectOutput)
 })
 
 describe('an empty splat element is still a word', () => {
@@ -607,12 +388,7 @@ describe('an empty splat element is still a word', () => {
     ['arr=(); printf "[%s]\\n" A "$u${arr[@]}" B', '[A]\n[B]\n'],
     // A literal does rescue it, even one space.
     ['set --; printf "[%s]\\n" A "$@ $@" B', '[A]\n[ ]\n[B]\n'],
-  ])('prints %j', async (line, expected) => {
-    const ws = makeQuotingWs()
-    const r = await run(ws, line)
-    expect(r.out).toBe(expected)
-    await ws.close()
-  })
+  ])('prints %j', expectOutput)
 })
 
 // ── quoted globs stay literal ──────────────────────────────
@@ -621,10 +397,7 @@ function makeGlobbableWs(): Workspace {
   const ram = new RAMVFS()
   ram.store.files.set('/a.txt', ENC.encode('hello\n'))
   ram.store.files.set('/b.txt', ENC.encode('world\n'))
-
-  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
-  ws.getSession(ws.defaultSessionId).cwd = '/'
-  return ws
+  return workspace(ram, '/')
 }
 
 describe('quoted globs stay literal', () => {
@@ -638,7 +411,6 @@ describe('quoted globs stay literal', () => {
     const io = await ws.shell(line)
     expect(io.exitCode).toBe(1)
     expect(stderrStr(io)).toBe("chmod: cannot access '/data/*.txt': No such file or directory\n")
-    await ws.close()
   })
 
   it('touch creates the literal name', async () => {
@@ -646,7 +418,6 @@ describe('quoted globs stay literal', () => {
     const io = await ws.shell("touch '/data/*.txt' && ls /data")
     expect(io.exitCode).toBe(0)
     expect(stdoutStr(io)).toBe('*.txt\na.txt\nb.txt\n')
-    await ws.close()
   })
 
   it('rm removes only the literal name', async () => {
@@ -655,42 +426,16 @@ describe('quoted globs stay literal', () => {
     const io = await ws.shell("rm '/data/*.txt' && ls /data")
     expect(io.exitCode).toBe(0)
     expect(stdoutStr(io)).toBe('a.txt\nb.txt\n')
-    await ws.close()
   })
 
-  it('for loop iterates once literally', async () => {
-    const ws = makeGlobbableWs()
-    const r = await run(ws, 'for f in \'/data/*.txt\'; do echo "$f"; done')
-    expect(r.out).toBe('/data/*.txt\n')
-    await ws.close()
-  })
-
-  it('unquoted suffix still globs', async () => {
-    const ws = makeGlobbableWs()
-    const r = await run(ws, 'echo "/data/"*.txt')
-    expect(r.out).toBe('/data/a.txt /data/b.txt\n')
-    await ws.close()
-  })
-
-  it('quoted star in a concatenation stays literal', async () => {
-    const ws = makeGlobbableWs()
-    const r = await run(ws, "echo '/data/*'.txt")
-    expect(r.out).toBe('/data/*.txt\n')
-    await ws.close()
-  })
-
-  it('unquoted variable value still globs', async () => {
-    const ws = makeGlobbableWs()
-    const r = await run(ws, "p='/data/*.txt'; echo $p")
-    expect(r.out).toBe('/data/a.txt /data/b.txt\n')
-    await ws.close()
-  })
-
-  it('quoted brace alternative stays literal', async () => {
-    const ws = makeGlobbableWs()
-    const r = await run(ws, "echo {'/data/*.txt',ok}")
-    expect(r.out).toBe('/data/*.txt ok\n')
-    await ws.close()
+  it.each([
+    ['for f in \'/data/*.txt\'; do echo "$f"; done', '/data/*.txt\n'],
+    ['echo "/data/"*.txt', '/data/a.txt /data/b.txt\n'],
+    ["echo '/data/*'.txt", '/data/*.txt\n'],
+    ["p='/data/*.txt'; echo $p", '/data/a.txt /data/b.txt\n'],
+    ["echo {'/data/*.txt',ok}", '/data/*.txt ok\n'],
+  ])('expands only unquoted glob characters in %j', async (line, expected) => {
+    expect(stdoutStr(await makeGlobbableWs().shell(line))).toBe(expected)
   })
 })
 
@@ -704,9 +449,7 @@ function makeMetacharWs(): Workspace {
   for (const name of ['*a.txt', 'xa.txt', 'a.txt', '?b.txt', '[c].txt']) {
     ram.store.files.set(`/${name}`, ENC.encode('x\n'))
   }
-  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
-  ws.getSession(ws.defaultSessionId).cwd = '/data'
-  return ws
+  return workspace(ram, '/data')
 }
 
 describe('metacharacters are quoted one at a time', () => {
@@ -732,7 +475,6 @@ describe('metacharacters are quoted one at a time', () => {
   ])('%s', async (line, out) => {
     const ws = makeMetacharWs()
     expect(stdoutStr(await ws.shell(line))).toBe(out)
-    await ws.close()
   })
 
   it('falls back to the word after quote removal when nothing matches', async () => {
@@ -740,7 +482,6 @@ describe('metacharacters are quoted one at a time', () => {
     const io = await ws.shell("echo '*'?.zzz")
     expect(stdoutStr(io)).toBe('*?.zzz\n')
     expect(io.exitCode).toBe(0)
-    await ws.close()
   })
 
   it('removes only what bash removes', async () => {
@@ -750,6 +491,5 @@ describe('metacharacters are quoted one at a time', () => {
     const io = await ws.shell("rm '/data/*'?.txt")
     expect(io.exitCode).toBe(0)
     expect(stdoutStr(await ws.shell('ls -1 /data'))).toBe('?b.txt\n[c].txt\na.txt\nxa.txt\n')
-    await ws.close()
   })
 })

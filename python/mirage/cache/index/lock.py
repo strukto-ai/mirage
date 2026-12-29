@@ -12,37 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from weakref import WeakKeyDictionary
 
 from mirage.cache.index.store import IndexCacheStore
+from mirage.cache.lock import KeyLock
 
-_locks: WeakKeyDictionary[
-    IndexCacheStore, dict[str, tuple[asyncio.Lock, int]]
-] = WeakKeyDictionary()
+_locks: WeakKeyDictionary[IndexCacheStore, KeyLock] = WeakKeyDictionary()
 
 
 @asynccontextmanager
 async def index_lock(index: IndexCacheStore, path: str) -> AsyncIterator[None]:
     """Serialize an in-process refresh and its lookup for one index scope.
 
-    Keep queued users on the same lock, including when a waiter is cancelled.
-    Idle scopes are removed so walking new directories does not retain locks.
+    Args:
+        index (IndexCacheStore): the store being refreshed.
+        path (str): the parent directory shared by the lookups.
     """
-    locks = _locks.setdefault(index, {})
-    current = locks.get(path)
-    lock, users = current if current is not None else (asyncio.Lock(), 0)
-    locks[path] = (lock, users + 1)
-    try:
-        async with lock:
-            yield
-    finally:
-        users = locks[path][1] - 1
-        if users:
-            locks[path] = (lock, users)
-        else:
-            del locks[path]
-            if not locks:
-                del _locks[index]
+    lock = _locks.get(index)
+    if lock is None:
+        lock = _locks[index] = KeyLock()
+    async with lock.with_lock(path):
+        yield

@@ -1,4 +1,4 @@
-use super::{Failure, Notes, Pack, Step, Unpack};
+use super::{Codec, Failure, Notes, Step};
 use crate::StreamError;
 
 mod constants;
@@ -113,8 +113,10 @@ impl Decoder {
     }
 }
 
-impl Unpack for Decoder {
-    fn unpack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Step {
+impl Codec for Decoder {
+    const ENCODING: bool = false;
+
+    fn step(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
         let mut step = Step {
             consumed: input.len(),
             ..Step::default()
@@ -128,7 +130,7 @@ impl Unpack for Decoder {
                 step.produced += count;
                 if sent + count < self.filled {
                     self.sent = Some(sent + count);
-                    return step;
+                    return Ok(step);
                 }
                 self.sent = None;
                 self.filled = 0;
@@ -136,7 +138,7 @@ impl Unpack for Decoder {
             if self.stream.is_none() {
                 if self.bits.is_empty() && !self.read(eof) {
                     step.ended = eof;
-                    return step;
+                    return Ok(step);
                 }
                 self.stream = Some(Box::new(Inflater::new(self.verbosity)));
             }
@@ -167,7 +169,7 @@ impl Unpack for Decoder {
                     if eof {
                         step.failure = Some(failure(ENDS));
                     }
-                    return step;
+                    return Ok(step);
                 }
                 Err(Fault::Magic) if self.streams > 0 => {
                     step.failure = Some(Failure {
@@ -178,7 +180,7 @@ impl Unpack for Decoder {
                         first_header: false,
                         progress: Vec::new(),
                     });
-                    return step;
+                    return Ok(step);
                 }
                 Err(fault) => {
                     step.failure = Some(failure(if fault == Fault::Magic {
@@ -186,7 +188,7 @@ impl Unpack for Decoder {
                     } else {
                         INTEGRITY
                     }));
-                    return step;
+                    return Ok(step);
                 }
             }
         }
@@ -267,8 +269,10 @@ impl Encoder {
     }
 }
 
-impl Pack for Encoder {
-    fn pack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
+impl Codec for Encoder {
+    const ENCODING: bool = true;
+
+    fn step(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
         let mut step = Step::default();
         loop {
             let zbits = &self.state.writer.zbits;

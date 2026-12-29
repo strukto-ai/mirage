@@ -70,13 +70,17 @@ async def test_a_keyless_call_says_so_instead_of_sending_a_key():
         ({"detail": {"error": "Invalid API key"}}, "Invalid API key"),
         ({"error": {"message": "slow down"}}, "slow down"),
         ({"error": {"code": "busy", "message": "offline"}}, "offline"),
+        ("gateway offline", '500 Error: "gateway offline"'),
         ({"oops": 1}, '500 Error: {"oops":1}'),
     ],
 )
 async def test_a_refusal_carries_the_message_the_sdk_reads(body, message):
     async with TavilyClient(TavilyConfig(api_key="tvly-k")) as client:
         with aioresponses() as m:
-            m.post(SEARCH, status=500, payload=body)
+            if isinstance(body, str):
+                m.post(SEARCH, status=500, body=body)
+            else:
+                m.post(SEARCH, status=500, payload=body)
             with pytest.raises(TavilyAPIError) as raised:
                 await tavily_request(client, "POST", "search", {})
     assert str(raised.value) == message

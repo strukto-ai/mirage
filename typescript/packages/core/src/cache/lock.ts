@@ -63,14 +63,6 @@ export class KeyLock {
     return false
   }
 
-  discard(key: string): void {
-    this.queues.delete(key)
-  }
-
-  clear(): void {
-    this.queues.clear()
-  }
-
   /** The key's queue: taken at once when the key is free, else once its
    * holder hands it over. */
   private enter(key: string, signal?: AbortSignal): Set<() => void> | Promise<Set<() => void>> {

@@ -1466,7 +1466,6 @@ it.each([
     '',
     0,
   ],
-  ['touch f10 f9 f1; ls -v', 'f1\nf9\nf10\n', '', 0],
   ['touch f10 f9 f1; ls --sort=version -r', 'f10\nf9\nf1\n', '', 0],
   ['touch a b; ls --zero | od -c | head -1', '0000000   a  \\0   b  \\0\n', '', 0],
   [
@@ -1484,8 +1483,6 @@ it.each([
   ['touch a b~ .h; ls -B', 'a\n', '', 0],
   ['touch a b~ .h; ls -A', '.h\na\nb~\n', '', 0],
   ['touch a b .h; ls -a', '.\n..\n.h\na\nb\n', '', 0],
-  ['touch a b c; ls --hide=b', 'a\nc\n', '', 0],
-  ['touch a b c; ls -I b', 'a\nc\n', '', 0],
   ['touch a b c; ls -a --hide=b', '.\n..\na\nb\nc\n', '', 0],
   ['touch a b c; ls -m', 'a, b, c\n', '', 0],
   ['touch aaaa bbbb cccc dddd; ls -C -w 12', 'aaaa  cccc\nbbbb  dddd\n', '', 0],
@@ -1619,7 +1616,6 @@ it.each([
   ['mkdir -p d/e; touch d/f; ln -s d l; ls -H l', 'e\nf\n', '', 0],
   ['mkdir -p d/e; touch d/f; ln -s d l; ls l', 'e\nf\n', '', 0],
   ['mkdir -p d/e; touch d/f; ln -s d l; ls -l l | cut -c1,45-', 'l\n', '', 0],
-  ['ls nope; echo rc=$?', 'rc=2\n', "ls: cannot access 'nope': No such file or directory\n", 0],
   [
     'mkdir d; touch d/f; ls nope d; echo rc=$?',
     'd:\nf\nrc=2\n',

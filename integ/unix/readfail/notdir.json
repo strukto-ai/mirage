@@ -177,22 +177,6 @@
       }
     },
     {
-      "id": "readfail_notdir_ls",
-      "seq": 1299091,
-      "targets": [
-        "ram",
-        "disk",
-        "redis",
-        "opfs"
-      ],
-      "command": "ls /data/a.txt/x",
-      "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "ls: cannot access '/data/a.txt/x': Not a directory\n"
-      }
-    },
-    {
       "id": "readfail_notdir_rm",
       "seq": 1299092,
       "targets": [

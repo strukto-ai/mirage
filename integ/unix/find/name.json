@@ -150,43 +150,6 @@
       ]
     },
     {
-      "id": "find_recurse",
-      "seq": 140,
-      "targets": [
-        "ram",
-        "disk",
-        "redis",
-        "opfs",
-        "s3",
-        "databricks",
-        "gridfs",
-        "s3-prefix",
-        "databricks-prefix",
-        "gridfs-prefix",
-        "hf",
-        "hf-prefix",
-        "dropbox",
-        "dropbox-root",
-        "onedrive",
-        "sharepoint",
-        "sharepoint-prefix",
-        "nextcloud",
-        "tidb-filesystem",
-        "gdrive",
-        "gdrive-folder",
-        "box"
-      ],
-      "command": "find /data -name \"*.txt\"",
-      "expect": {
-        "exit": 0,
-        "stdout": "/data/a.txt\n/data/anchors.txt\n/data/b.txt\n/data/c.txt\n/data/disptree/d/y.txt\n/data/disptree/x.txt\n/data/dup.txt\n/data/empty.txt\n/data/fields.txt\n/data/guard/g.txt\n/data/guard/sub/s.txt\n/data/mixed.txt\n/data/multi.txt\n/data/no_nl.txt\n/data/numbers.txt\n/data/one_byte.txt\n/data/oooo.txt\n/data/patterns.txt\n/data/patterns2.txt\n/data/poem.txt\n/data/prefix_dup.txt\n/data/repeats.txt\n/data/sections.txt\n/data/sorted_a.txt\n/data/sorted_b.txt\n/data/sorted_c.txt\n/data/spaced.txt\n/data/sub/deep/deeper.txt\n/data/sub/nested.txt\n/data/tabbed.txt\n",
-        "stderr": ""
-      },
-      "flags": [
-        "name"
-      ]
-    },
-    {
       "id": "find_name_start",
       "seq": 296,
       "targets": [

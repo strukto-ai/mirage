@@ -12,18 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# ruff: noqa: E402
-
-import sys
-from pathlib import Path
-
-sys.path[:] = [
-    p for p in sys.path if p not in (str(Path(__file__).parent), "")
-]
-
 import asyncio
 import json
 import subprocess
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agents.sandbox import Manifest

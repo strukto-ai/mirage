@@ -13,62 +13,26 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 
 from mirage import RAMVFS, MountMode, Workspace
 
-
-async def _workspace_at(cwd: str) -> Workspace:
-    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
-    await ws.shell(f"mkdir -p {cwd}")
-    await ws.shell(f"cd {cwd}")
-    return ws
+pytestmark = pytest.mark.asyncio
 
 
-@pytest.mark.asyncio
-async def test_redirect_bare_target_resolves_against_cwd():
-    # A redirect target is a path by definition: `> BARE` must write
-    # cwd/BARE even though the bare word would classify as text.
-    ws = await _workspace_at("/data")
-    await ws.shell("echo hi > BARE")
-    io = await ws.shell("cat /data/BARE")
-    assert (io.stdout or b"") == b"hi\n"
-
-
-@pytest.mark.asyncio
-async def test_redirect_extensionless_relative_target():
-    ws = await _workspace_at("/data")
-    await ws.shell("mkdir -p /data/sub")
-    await ws.shell("echo hi > sub/OUT")
-    io = await ws.shell("cat /data/sub/OUT")
-    assert (io.stdout or b"") == b"hi\n"
-
-
-@pytest.mark.asyncio
-async def test_redirect_append_relative_target():
-    ws = await _workspace_at("/data")
-    await ws.shell("echo one > LOG")
-    await ws.shell("echo two >> LOG")
-    io = await ws.shell("cat /data/LOG")
-    assert (io.stdout or b"") == b"one\ntwo\n"
-
-
-@pytest.mark.asyncio
-async def test_redirect_stdin_relative_source():
-    ws = await _workspace_at("/data")
-    await ws.shell("echo hi > IN")
-    io = await ws.shell("wc -l < IN")
-    assert (io.stdout or b"").strip() == b"1"
-
-
-@pytest.mark.asyncio
-async def test_redirect_absolute_target_unchanged():
-    ws = await _workspace_at("/data")
-    await ws.shell("echo hi > /data/ABS")
-    io = await ws.shell("cat /data/ABS")
-    assert (io.stdout or b"") == b"hi\n"
+@pytest_asyncio.fixture
+async def ws() -> AsyncIterator[Workspace]:
+    workspace = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await workspace.shell("mkdir -p /data")
+        await workspace.shell("cd /data")
+        yield workspace
+    finally:
+        await workspace.close()
 
 
 async def _stdout(ws: Workspace, cmd: str) -> str:
@@ -76,83 +40,69 @@ async def _stdout(ws: Workspace, cmd: str) -> str:
     return (io.stdout or b"").decode()
 
 
-@pytest.mark.asyncio
-async def test_heredoc_expands_braced_var_and_cmdsub():
-    ws = await _workspace_at("/data")
-    out = await _stdout(
-        ws, "v=mirage\ncat <<END\nval=$v\nbrace=${v}\nsub=$(echo inner)\nEND"
-    )
-    assert out == "val=mirage\nbrace=mirage\nsub=inner\n"
+async def test_redirect_bare_target_resolves_against_cwd(ws: Workspace):
+    # A redirect target is a path by definition: `> BARE` must write
+    # cwd/BARE even though the bare word would classify as text.
+    await ws.shell("echo hi > BARE")
+    io = await ws.shell("cat /data/BARE")
+    assert (io.stdout or b"") == b"hi\n"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_expands_arithmetic():
-    # A heredoc body expands $((...)) as arithmetic.
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<END\nmath=$((2 + 3))\nEND")
-    assert out == "math=5\n"
+async def test_redirect_extensionless_relative_target(ws: Workspace):
+    await ws.shell("mkdir -p /data/sub")
+    await ws.shell("echo hi > sub/OUT")
+    io = await ws.shell("cat /data/sub/OUT")
+    assert (io.stdout or b"") == b"hi\n"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_undefined_var_expands_empty():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<END\n[$__undefined_var__]\nEND")
-    assert out == "[]\n"
+async def test_redirect_append_relative_target(ws: Workspace):
+    await ws.shell("echo one > LOG")
+    await ws.shell("echo two >> LOG")
+    io = await ws.shell("cat /data/LOG")
+    assert (io.stdout or b"") == b"one\ntwo\n"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_escaped_dollar_stays_literal():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "v=real\ncat <<END\nesc=\\$v exp=$v\nEND")
-    assert out == "esc=$v exp=real\n"
+async def test_redirect_stdin_relative_source(ws: Workspace):
+    await ws.shell("echo hi > IN")
+    io = await ws.shell("wc -l < IN")
+    assert (io.stdout or b"").strip() == b"1"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_backslash_newline_joins_lines():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<END\nline \\\njoined\nEND")
-    assert out == "line joined\n"
+async def test_redirect_absolute_target_unchanged(ws: Workspace):
+    await ws.shell("echo hi > /data/ABS")
+    io = await ws.shell("cat /data/ABS")
+    assert (io.stdout or b"") == b"hi\n"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_quoted_delimiter_disables_expansion():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "v=zzz\ncat <<'END'\nraw=$v\nsub=$(echo x)\nEND")
-    assert out == "raw=$v\nsub=$(echo x)\n"
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "v=mirage\ncat <<END\nval=$v\nbrace=${v}\nsub=$(echo inner)\nEND",
+            "val=mirage\nbrace=mirage\nsub=inner\n",
+        ),
+        ("cat <<END\nmath=$((2 + 3))\nEND", "math=5\n"),
+        ("cat <<END\n[$__undefined_var__]\nEND", "[]\n"),
+        ("v=real\ncat <<END\nesc=\\$v exp=$v\nEND", "esc=$v exp=real\n"),
+        ("cat <<END\nline \\\njoined\nEND", "line joined\n"),
+        (
+            "v=zzz\ncat <<'END'\nraw=$v\nsub=$(echo x)\nEND",
+            "raw=$v\nsub=$(echo x)\n",
+        ),
+        ("cat <<EN'D'\nmixed=$((1+1))\nEND\n", "mixed=$((1+1))\n"),
+        (
+            "cat <<-END\n\ttab-stripped\n   spaces-kept\nEND",
+            "tab-stripped\n   spaces-kept\n",
+        ),
+        ("v=deep\ncat <<-END\n\t$v\n\t\tEND", "deep\n"),
+        ("cat <<END | tr a-z A-Z\nshout this\nEND", "SHOUT THIS\n"),
+    ],
+)
+async def test_heredoc_body_expansion(ws: Workspace, line: str, expected: str):
+    assert await _stdout(ws, line) == expected
 
 
-@pytest.mark.asyncio
-async def test_heredoc_partially_quoted_delimiter_disables_expansion():
-    # Any quoting anywhere in the delimiter counts (bash semantics).
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<EN'D'\nmixed=$((1+1))\nEND\n")
-    assert out == "mixed=$((1+1))\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_dash_strips_tabs_not_spaces():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<-END\n\ttab-stripped\n   spaces-kept\nEND")
-    assert out == "tab-stripped\n   spaces-kept\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_dash_strips_tabs_before_expansion():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "v=deep\ncat <<-END\n\t$v\n\t\tEND")
-    assert out == "deep\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_into_pipeline():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<END | tr a-z A-Z\nshout this\nEND")
-    assert out == "SHOUT THIS\n"
-
-
-@pytest.mark.asyncio
-async def test_procsub_stdin_redirect():
-    ws = await _workspace_at("/data")
+async def test_procsub_stdin_redirect(ws: Workspace):
     out = await _stdout(ws, "sort < <(printf 'b\\na\\n')")
     assert out == "a\nb\n"
 
@@ -165,47 +115,35 @@ async def test_procsub_stdin_redirect():
         "printf warning > >(cat >&2)",
     ],
 )
-@pytest.mark.asyncio
-async def test_procsub_keeps_diagnostics(command: str):
-    ws = await _workspace_at("/data")
-    try:
-        io = await ws.shell(command + "; echo after=$?")
-        assert io.exit_code == 0
-        assert (await io.stdout_str()).endswith("after=0\n")
-        assert await io.stderr_str() == "warning"
-    finally:
-        await ws.close()
-
-
-# ── quoted redirect targets ────────────────────
+async def test_procsub_keeps_diagnostics(ws: Workspace, command: str):
+    io = await ws.shell(command + "; echo after=$?")
+    assert io.exit_code == 0
+    assert (await io.stdout_str()).endswith("after=0\n")
+    assert await io.stderr_str() == "warning"
 
 
 @pytest.mark.parametrize("target", ["'/data/Q'", '"/data/Q"', "/data/Q"])
-@pytest.mark.asyncio
-async def test_redirect_target_quoting_is_syntactic(target: str):
+async def test_redirect_target_quoting_is_syntactic(
+    ws: Workspace, target: str
+):
     # Quoting a redirect target names the same file in bash. A
     # single-quoted target used to leave the parsed target empty, so the
     # write silently went nowhere and exited 0 (silent data loss).
-    ws = await _workspace_at("/data")
     io = await ws.shell(f"printf 'V\\n' > {target}")
     assert io.exit_code == 0
     assert (io.stderr or b"") == b""
     assert await _stdout(ws, "cat /data/Q") == "V\n"
 
 
-@pytest.mark.asyncio
-async def test_redirect_single_quoted_target_appends():
-    ws = await _workspace_at("/data")
+async def test_redirect_single_quoted_target_appends(ws: Workspace):
     await ws.shell("printf 'one\\n' > '/data/APP'")
     await ws.shell("printf 'two\\n' >> '/data/APP'")
     assert await _stdout(ws, "cat /data/APP") == "one\ntwo\n"
 
 
-@pytest.mark.asyncio
-async def test_redirect_single_quoted_stderr_target_captures():
+async def test_redirect_single_quoted_stderr_target_captures(ws: Workspace):
     # The empty-target fallback swallowed stderr entirely: the command
     # failed with no message anywhere.
-    ws = await _workspace_at("/data")
     io = await ws.shell("cat /data/missing 2> '/data/ERR'")
     assert io.exit_code != 0
     assert (
@@ -214,58 +152,45 @@ async def test_redirect_single_quoted_stderr_target_captures():
     )
 
 
-@pytest.mark.asyncio
-async def test_redirect_single_quoted_stdin_source_reads_file():
-    ws = await _workspace_at("/data")
+async def test_redirect_single_quoted_stdin_source_reads_file(ws: Workspace):
     await ws.shell("printf 'a\\nb\\n' > /data/IN")
     assert await _stdout(ws, "wc -l < '/data/IN'") == "2\n"
 
 
-@pytest.mark.asyncio
-async def test_redirect_single_quoted_both_streams_target():
-    ws = await _workspace_at("/data")
+async def test_redirect_single_quoted_both_streams_target(ws: Workspace):
     await ws.shell("{ echo out; echo err >&2; } &> '/data/BOTH'")
     assert await _stdout(ws, "cat /data/BOTH") == "out\nerr\n"
 
 
-@pytest.mark.asyncio
-async def test_single_quoted_targets_do_not_alias_each_other():
+async def test_single_quoted_targets_do_not_alias_each_other(ws: Workspace):
     # Every single-quoted target collapsed to the same empty path, so
     # distinct files aliased onto one phantom entry and a read of an
     # unrelated name returned another file's bytes. Asserted on the
     # bytes rather than the message: the missing-source wording for `<`
     # still differs between the hosts and from GNU.
-    ws = await _workspace_at("/data")
     await ws.shell("printf 'first\\n' > '/data/A1'")
     io = await ws.shell("cat < '/data/A2'")
     assert io.exit_code != 0
     assert b"first" not in (io.stdout or b"")
 
 
-@pytest.mark.asyncio
-async def test_redirect_single_quoted_target_with_space():
-    ws = await _workspace_at("/data")
+async def test_redirect_single_quoted_target_with_space(ws: Workspace):
     await ws.shell("printf 'S\\n' > '/data/sp ace.txt'")
     assert await _stdout(ws, "cat '/data/sp ace.txt'") == "S\n"
 
 
-@pytest.mark.asyncio
-async def test_herestring_single_quoted_body_into_redirect():
+async def test_herestring_single_quoted_body_into_redirect(ws: Workspace):
     # `<<< 'text'` shares the target-type gate; it delivered an empty
     # body (a bare newline) instead of the text.
-    ws = await _workspace_at("/data")
     await ws.shell("cat <<< 'hi' > /data/HS")
     assert await _stdout(ws, "cat /data/HS") == "hi\n"
 
 
-# A later unbraced `$var` followed by a name-terminating character stays
-# in its word: `> /api/$c/$id.json` once wrote a file literally named `$`
-# under /api/<c>. These pin the end-to-end behavior.
+# A later unbraced variable with a suffix once left a file named `$`
+# under /api/<c> instead of the expanded path.
 
 
-@pytest.mark.asyncio
-async def test_redirect_second_unbraced_var_with_suffix():
-    ws = await _workspace_at("/data")
+async def test_redirect_second_unbraced_var_with_suffix(ws: Workspace):
     await ws.shell("c=aa; id=1; mkdir -p /api/$c")
     io = await ws.shell("echo hi > /api/$c/$id.json")
     assert io.exit_code == 0
@@ -273,61 +198,66 @@ async def test_redirect_second_unbraced_var_with_suffix():
     assert await _stdout(ws, "find /api -type f") == "/api/aa/1.json\n"
 
 
-@pytest.mark.asyncio
-async def test_heredoc_into_second_unbraced_var_target():
-    ws = await _workspace_at("/data")
+async def test_heredoc_into_second_unbraced_var_target(ws: Workspace):
     await ws.shell("c=aa; id=1; mkdir -p /api/$c")
     await ws.shell("cat > /api/$c/$id.json <<EOF\nbody\nEOF")
     assert await _stdout(ws, "cat /api/aa/1.json") == "body\n"
 
 
-@pytest.mark.asyncio
-async def test_redirect_three_unbraced_vars_no_suffix():
-    ws = await _workspace_at("/data")
+async def test_redirect_three_unbraced_vars_no_suffix(ws: Workspace):
     await ws.shell("a=x; b=y; c=z; mkdir -p /w/$a/$b")
     await ws.shell("echo hi > /w/$a/$b/$c")
     assert await _stdout(ws, "cat /w/x/y/z") == "hi\n"
 
 
-@pytest.mark.asyncio
-async def test_word_second_unbraced_var_stays_one_argument():
-    ws = await _workspace_at("/data")
+async def test_word_second_unbraced_var_stays_one_argument(ws: Workspace):
     assert (
         await _stdout(ws, "c=aa; id=1; echo /api/$c/$id.json")
         == "/api/aa/1.json\n"
     )
 
 
-@pytest.mark.asyncio
-async def test_assignment_second_unbraced_var_stays_assignment():
-    ws = await _workspace_at("/data")
+async def test_assignment_second_unbraced_var_stays_assignment(ws: Workspace):
     assert (
         await _stdout(ws, "c=aa; id=1; p=/api/$c/$id.json; echo $p")
         == "/api/aa/1.json\n"
     )
 
 
-# A heredoc body line opening with a backslash is body text, and the first
-# line keeps its leading whitespace, as bash reads them (issue #1050).
+# A leading backslash or blank line belongs to the body. Quoting
+# anywhere in the delimiter suppresses expansion (issue #1050).
 
 
-@pytest.mark.asyncio
-async def test_heredoc_keeps_a_leading_backslash_line():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<'END'\n\\first\nsecond\nEND")
-    assert out == "\\first\nsecond\n"
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("cat <<'END'\n\\first\nsecond\nEND", "\\first\nsecond\n"),
+        ("cat <<'END'\n  first\nsecond\nEND", "  first\nsecond\n"),
+        (
+            "hb=val; cat <<END\n\\a $hb\n\\$hb\nsecond\nEND",
+            "\\a val\n$hb\nsecond\n",
+        ),
+        (
+            "cat <<'END' | tr a-z A-Z\n\\first\nsecond\nEND",
+            "\\FIRST\nSECOND\n",
+        ),
+        ("cat <<-'END'\n\t\\first\n\tsecond\n\tEND", "\\first\nsecond\n"),
+        ("cat <<'END'\n\nfirst\nEND", "\nfirst\n"),
+        ("cat <<'END'\n\nEND", "\n"),
+        ("cat <<'END'\n\n\\first\nEND", "\n\\first\n"),
+        ("hb=val; cat <<END\n\n\n$hb\nEND", "\n\nval\n"),
+        ("cat <<-'END'\n\n\tfirst\n\tEND", "\nfirst\n"),
+        ('cat <<"E\\$F"\n\\first\nE$F', "\\first\n"),
+        ('cat <<"E\\"F"\n\\first\nE"F', "\\first\n"),
+    ],
+)
+async def test_heredoc_leading_whitespace_and_escapes(
+    ws: Workspace, line: str, expected: str
+):
+    assert await _stdout(ws, line) == expected
 
 
-@pytest.mark.asyncio
-async def test_heredoc_leading_backslash_line_round_trips_through_a_file():
-    ws = await _workspace_at("/data")
-    await ws.shell("cat > /data/HB <<'END'\n\\first\nsecond\nEND")
-    assert await _stdout(ws, "cat /data/HB") == "\\first\nsecond\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_keeps_indentation_after_a_backslash_line():
-    ws = await _workspace_at("/data")
+async def test_heredoc_keeps_indentation_after_a_backslash_line(ws: Workspace):
     body = (
         "\\begin{table}[!ht]\n  \\begin{center}\n"
         "  \\end{center}\n\\end{table}\n"
@@ -335,166 +265,61 @@ async def test_heredoc_keeps_indentation_after_a_backslash_line():
     assert await _stdout(ws, f"cat <<'END'\n{body}END") == body
 
 
-@pytest.mark.asyncio
-async def test_heredoc_keeps_leading_indentation():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<'END'\n  first\nsecond\nEND")
-    assert out == "  first\nsecond\n"
+# Backslash-newline continues the delimiter without quoting it.
 
 
-@pytest.mark.asyncio
-async def test_heredoc_unquoted_backslash_line_expands_and_escapes():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "hb=val; cat <<END\n\\a $hb\n\\$hb\nsecond\nEND")
-    assert out == "\\a val\n$hb\nsecond\n"
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("hb=val; cat <<EO\\\nF\n$hb\nEOF\n", "val\n"),
+        ("cat <<EO\\\nF\nbody\nEOF\n", "body\n"),
+        ("hb=val; cat <<EO\\\nF\\G\n$hb\nEOFG\n", "$hb\n"),
+        ("hb=END; cat <<END\n$hb\nEND", "END\n"),
+    ],
+)
+async def test_heredoc_delimiter_expansion(
+    ws: Workspace, line: str, expected: str
+):
+    assert await _stdout(ws, line) == expected
 
 
-@pytest.mark.asyncio
-async def test_heredoc_backslash_line_does_not_reach_the_pipeline():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<'END' | tr a-z A-Z\n\\first\nsecond\nEND")
-    assert out == "\\FIRST\nSECOND\n"
+@pytest.mark.parametrize("body", ["\\first\nsecond\n", "  spaced\nsecond\n"])
+async def test_heredoc_body_after_a_case_pattern(ws: Workspace, body: str):
+    line = f"cat <<EOF $(case x in\nx)\n  :\n  ;;\nesac\n)\n{body}EOF\n"
+    assert await _stdout(ws, line) == body
 
 
-@pytest.mark.asyncio
-async def test_heredoc_dash_keeps_a_tab_indented_backslash_line():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<-'END'\n\t\\first\n\tsecond\n\tEND")
-    assert out == "\\first\nsecond\n"
-
-
-# bash keeps the empty lines a body opens with and reads a quoted
-# delimiter with the shell's own escape rules; both reach the workspace
-# through the heredoc package (issue #1050).
-
-
-@pytest.mark.asyncio
-async def test_heredoc_keeps_a_leading_empty_line():
-    ws = await _workspace_at("/data")
-    assert await _stdout(ws, "cat <<'END'\n\nfirst\nEND") == "\nfirst\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_keeps_a_body_that_is_one_empty_line():
-    ws = await _workspace_at("/data")
-    assert await _stdout(ws, "cat <<'END'\n\nEND") == "\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_keeps_an_empty_line_before_a_backslash_line():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<'END'\n\n\\first\nEND")
-    assert out == "\n\\first\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_expands_after_leading_empty_lines():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "hb=val; cat <<END\n\n\n$hb\nEND")
-    assert out == "\n\nval\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_dash_keeps_a_leading_empty_line():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "cat <<-'END'\n\n\tfirst\n\tEND")
-    assert out == "\nfirst\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_reads_an_escaped_dollar_in_a_quoted_delimiter():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, 'cat <<"E\\$F"\n\\first\nE$F')
-    assert out == "\\first\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_reads_an_escaped_quote_in_a_quoted_delimiter():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, 'cat <<"E\\"F"\n\\first\nE"F')
-    assert out == "\\first\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_leading_empty_line_round_trips_through_a_file():
-    ws = await _workspace_at("/data")
-    await ws.shell("cat > /data/HB7 <<'END'\n\nfirst\nEND")
-    assert await _stdout(ws, "cat /data/HB7") == "\nfirst\n"
-
-
-# A backslash before a newline in the delimiter is the reader's line
-# continuation rather than quoting, so the body it opens expands, and its
-# terminator line is not body text (issue #1050).
-
-
-@pytest.mark.asyncio
-async def test_heredoc_continued_delimiter_expands_its_body():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "hb=val; cat <<EO\\\nF\n$hb\nEOF\n")
-    assert out == "val\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_continued_delimiter_drops_its_terminator_line():
-    ws = await _workspace_at("/data")
-    assert await _stdout(ws, "cat <<EO\\\nF\nbody\nEOF\n") == "body\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_continued_delimiter_with_an_escape_is_quoted():
-    ws = await _workspace_at("/data")
-    out = await _stdout(ws, "hb=val; cat <<EO\\\nF\\G\n$hb\nEOFG\n")
-    assert out == "$hb\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_body_expanding_to_the_delimiter_is_kept():
-    ws = await _workspace_at("/data")
-    assert await _stdout(ws, "hb=END; cat <<END\n$hb\nEND") == "END\n"
-
-
-# The operator line runs past a `)` that closes a case pattern and past
-# the quotes a substitution inside double quotes holds, so the body it
-# opens is the one bash reads (issue #1050).
-
-
-@pytest.mark.asyncio
-async def test_heredoc_body_after_a_case_pattern_paren():
-    ws = await _workspace_at("/data")
-    line = (
-        "cat <<EOF $(case x in\nx)\n  :\n  ;;\nesac\n)\n\\first\nsecond\nEOF\n"
-    )
-    assert await _stdout(ws, line) == "\\first\nsecond\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_body_after_a_case_pattern_keeps_indentation():
-    ws = await _workspace_at("/data")
-    line = (
-        "cat <<EOF $(case x in\nx)\n  :\n  ;;\nesac\n)\n"
-        "  spaced\nsecond\nEOF\n"
-    )
-    assert await _stdout(ws, line) == "  spaced\nsecond\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_body_after_a_quote_inside_a_substitution():
-    ws = await _workspace_at("/data")
-    line = (
-        'cat <<EOF >"$( : "a\n  b"; echo /data/HB8)"\n\\first\nsecond\nEOF\n'
-    )
+@pytest.mark.parametrize(
+    ("line", "read", "expected"),
+    [
+        (
+            "cat > /data/HB <<'END'\n\\first\nsecond\nEND",
+            "cat /data/HB",
+            "\\first\nsecond\n",
+        ),
+        (
+            "cat > /data/HB7 <<'END'\n\nfirst\nEND",
+            "cat /data/HB7",
+            "\nfirst\n",
+        ),
+        # A nested quote in the substitution does not end the operator line.
+        (
+            'cat <<EOF >"$( : "a\n  b"; echo /data/HB8)"\n\\first\nsecond\nEOF\n',
+            "cat /data/HB8",
+            "\\first\nsecond\n",
+        ),
+        (
+            'cat <<EOF >"`  : "a\n  b"; echo /data/HB9 `"\n\\first\nsecond\nEOF\n',
+            "cat /data/HB9",
+            "\\first\nsecond\n",
+        ),
+    ],
+)
+async def test_heredoc_round_trip_through_file(
+    ws: Workspace, line: str, read: str, expected: str
+):
     await ws.shell(line)
-    assert await _stdout(ws, "cat /data/HB8") == "\\first\nsecond\n"
-
-
-@pytest.mark.asyncio
-async def test_heredoc_body_after_a_quote_inside_a_backtick():
-    ws = await _workspace_at("/data")
-    line = (
-        'cat <<EOF >"`  : "a\n  b"; echo /data/HB9 `"\n\\first\nsecond\nEOF\n'
-    )
-    await ws.shell(line)
-    assert await _stdout(ws, "cat /data/HB9") == "\\first\nsecond\n"
+    assert await _stdout(ws, read) == expected
 
 
 HEREDOC_CASES = json.loads(
@@ -504,7 +329,6 @@ HEREDOC_CASES = json.loads(
 )["cases"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("case", HEREDOC_CASES, ids=lambda case: case["id"])
 async def test_heredoc_reader_integration(case):
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
@@ -527,7 +351,6 @@ NESTED_HEREDOC_CASES = json.loads(
 )["cases"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case", NESTED_HEREDOC_CASES, ids=lambda case: case["id"]
 )

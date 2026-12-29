@@ -65,6 +65,7 @@ fn grammar(command: &str) -> Result<Grammar, StreamError> {
         "tail" => crate::commands::builtin::generic::tail::scan,
         "tree" => crate::commands::builtin::generic::tree::scan,
         "truncate" => crate::commands::builtin::generic::truncate::scan,
+        "uniq" => crate::commands::builtin::generic::uniq::options::scan,
         "xxd" => crate::commands::builtin::generic::xxd::scan,
         _ => return Err(StreamError::new(format!("scan: no grammar for {command}"))),
     })

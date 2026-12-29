@@ -15,6 +15,7 @@
 import asyncio
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,17 +125,26 @@ async def test_bulk_eviction_rechecks_capacity_after_yielding(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_eviction_leaves_the_cache_within_its_limit():
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_cancelled_eviction_rolls_back_only_its_own_write(replaced):
     cache = RAMFileCacheStore(cache_limit=1)
     await cache.set("/a", b"x")
     async with cache._key_lock.with_lock("/a"):
         write = owned_task(cache.set("/b", b"y"))
         assert not write.done()
+        if replaced:
+            newer = owned_task(cache.set("/b", b"z"))
+            assert not newer.done()
         write.cancel()
         with pytest.raises(asyncio.CancelledError):
             await write
+    if replaced:
+        await newer
+        assert await cache.get("/b") == b"z"
+        assert await cache.get("/a") is None
+    else:
+        assert await cache.sizes(["/a", "/b"]) == [1, None]
     assert cache.cache_size == 1
-    assert await cache.sizes(["/a", "/b"]) == [1, None]
     assert not cache._key_lock._locks
 
 
@@ -243,23 +253,20 @@ async def test_parked_fill_survives_an_unrelated_removal(subtree):
 
 
 @pytest.mark.asyncio
-async def test_a_fill_with_no_token_stores_none():
-    """The entry records what the backend said, and says nothing when the
-    backend said nothing. Inventing md5(content) made the entry claim a
-    token it did not have, which `is_fresh` then rejected on every backend
-    whose own token is not an md5 of the content."""
+async def test_a_fill_without_a_token_is_never_fresh():
     cache = RAMFileCacheStore()
     await cache.set("/a", b"data")
-    assert cache._entries["/a"].fingerprint is None
+    assert await cache.get_versioned("/a") == (b"data", None)
+    for remote in ("etag-1", "", None, hashlib.md5(b"data").hexdigest()):
+        assert not await cache.is_fresh("/a", remote)
 
 
 @pytest.mark.asyncio
 async def test_an_empty_token_is_stored_as_none():
-    """`""` and None mean the same thing at both write methods, so the redis
-    store's `''`-means-none wire convention cannot disagree with this one."""
     cache = RAMFileCacheStore()
     await cache.set("/a", b"data", fingerprint="")
-    assert cache._entries["/a"].fingerprint is None
+    assert await cache.get_versioned("/a") == (b"data", None)
+    assert not await cache.is_fresh("/a", "")
 
 
 @pytest.mark.asyncio
@@ -290,13 +297,7 @@ async def test_a_snapshot_round_trip_preserves_both_token_states():
         entry[CacheKey.DATA] = entry[CacheKey.DATA].encode()
 
     dst = RAMFileCacheStore()
-
-    class _WS:
-        pass
-
-    ws = _WS()
-    ws.cache = dst
-    _restore_cache(ws, {"cache": {"entries": revived}})
+    _restore_cache(SimpleNamespace(cache=dst), {"cache": {"entries": revived}})
 
     assert dst._entries["/none"].fingerprint is None
     assert not await dst.is_fresh("/none", hashlib.md5(b"data").hexdigest())
@@ -317,13 +318,8 @@ async def test_a_restored_entry_folds_a_tokenless_spelling_like_a_write(
     # bytes.
     cache = RAMFileCacheStore()
 
-    class _WS:
-        pass
-
-    ws = _WS()
-    ws.cache = cache
     _restore_cache(
-        ws,
+        SimpleNamespace(cache=cache),
         {
             "cache": {
                 "entries": [
@@ -341,31 +337,6 @@ async def test_a_restored_entry_folds_a_tokenless_spelling_like_a_write(
     )
     assert cache._entries["/a"].fingerprint is None
     assert not await cache.is_fresh("/a", "")
-
-
-@pytest.mark.asyncio
-async def test_an_entry_with_no_token_is_never_fresh():
-    cache = RAMFileCacheStore()
-    await cache.set("/a", b"data")
-    assert not await cache.is_fresh("/a", "etag-1")
-    assert not await cache.is_fresh("/a", hashlib.md5(b"data").hexdigest())
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("remote", ["etag-1", "", None])
-async def test_a_tokenless_entry_answers_no_whatever_it_is_asked(remote):
-    # Including a remote that is itself absent. `_probe` never asks then
-    # -- it answers UNKNOWN on a stat that carries no fingerprint, one
-    # line earlier -- but the store is what has to hold the rule: two
-    # absences comparing equal is a FRESH verdict on a copy nothing
-    # verified, and the redis store, whose meta key is simply missing,
-    # already answers False for the same pair. A store that disagrees
-    # with its twin only for an input the caller is not supposed to
-    # send is the shape that passes every RAM-backed test and diverges
-    # in production.
-    cache = RAMFileCacheStore()
-    await cache.set("/a", b"data")
-    assert not await cache.is_fresh("/a", remote)
 
 
 @pytest.mark.asyncio

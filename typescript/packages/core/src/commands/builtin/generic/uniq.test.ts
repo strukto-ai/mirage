@@ -158,6 +158,7 @@ async function* oneByteChunks(data: string): AsyncIterable<Uint8Array> {
 
 it.each<[Context['flags'], string]>([
   [{ ignore_case: true }, 'A\nb\nC\n'],
+  [{ ignore_case: true, group: true, count: 0 }, 'A\na\nA\n\nb\n\nC\nc\n'],
   [{ ignore_case: true, count: true }, '      3 A\n      1 b\n      2 C\n'],
   [{ ignore_case: true, all_repeated: 'separate' }, 'A\na\nA\n\nC\nc\n'],
   [{ ignore_case: true, group: 'both' }, '\nA\na\nA\n\nb\n\nC\nc\n\n'],
@@ -343,7 +344,7 @@ it.each([
 it('reads an integer count as its digits', async () => {
   const parsed = uniqFlags({ skip_fields: 1 })
   if (parsed instanceof IOResult) throw new Error('uniq refused its flags')
-  expect(parsed.typed).toEqual([['skip_fields', '1']])
+  expect(parsed.skip_fields).toBe(1)
   const [stdout] = await run(new TextEncoder().encode('a k\nb k\n'), { skip_fields: 1 })
   expect(DEC.decode(await materialize(stdout))).toBe('a k\n')
 })

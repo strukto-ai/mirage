@@ -8,7 +8,7 @@ mod codec;
 mod lzma;
 mod xz;
 
-use codec::{Failure, Notes, Pack, Report, Step, Unpack};
+use codec::{Codec, Failure, Notes, Report, Step};
 
 const INPUT: usize = 16 * 1024;
 const EOF: &str = "\ngzip: {}: unexpected end of file";
@@ -174,14 +174,14 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 return Err(StreamError::new("invalid compression level"));
             }
             Ok(match format {
-                Format::Bzip2 => Box::new(Packer::new(bz2::Encoder::new(level, verbosity))),
+                Format::Bzip2 => Box::new(CodecStream::new(bz2::Encoder::new(level, verbosity))),
                 Format::Lzip => return Err(StreamError::new("lzip is decoded only")),
                 Format::Gzip => Box::new(Encoder::new(level, name, mtime)),
                 Format::Xz | Format::Auto | Format::Lzma | Format::Raw => {
                     let chain = settled(layout(format, threaded), level, typed)?;
                     let container = container(format, check, threaded)
                         .ok_or_else(|| StreamError::new("xz writes .xz, .lzma and raw"))?;
-                    Box::new(Packer::new(xz::Encoder::new(&chain, container)?))
+                    Box::new(CodecStream::new(xz::Encoder::new(&chain, container)?))
                 }
             })
         }
@@ -246,10 +246,14 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 ignore_check,
             };
             let xz = |accept| -> Box<dyn Stream> {
-                Box::new(Unpacker::new(xz::Decoder::new(accept, passthrough, flags)))
+                Box::new(CodecStream::new(xz::Decoder::new(
+                    accept,
+                    passthrough,
+                    flags,
+                )))
             };
             Ok(match format {
-                Format::Bzip2 => Box::new(Unpacker::new(bz2::Decoder::new(verbosity))),
+                Format::Bzip2 => Box::new(CodecStream::new(bz2::Decoder::new(verbosity))),
                 Format::Auto => xz(xz::Accept::Auto),
                 Format::Xz => xz(xz::Accept::Xz),
                 Format::Lzma => xz(xz::Accept::Lzma),
@@ -380,10 +384,9 @@ impl Stream for XzListing {
     }
 }
 
-/// The bounded stream over an `Unpack`: a feed is held and decoded a window
-/// of output per call, and a failure is reported as gzip's is.
-struct Unpacker<U> {
-    codec: U,
+/// Hold each feed until the codec consumes it, one output window per call.
+struct CodecStream<C> {
+    codec: C,
     input: Vec<u8>,
     at: usize,
     eof: bool,
@@ -393,8 +396,8 @@ struct Unpacker<U> {
     reported: bool,
 }
 
-impl<U: Unpack> Unpacker<U> {
-    fn new(codec: U) -> Self {
+impl<C: Codec> CodecStream<C> {
+    fn new(codec: C) -> Self {
         Self {
             codec,
             input: Vec::new(),
@@ -407,54 +410,53 @@ impl<U: Unpack> Unpacker<U> {
         }
     }
 
-    fn step(&mut self, out: &mut Vec<u8>) {
-        let mut output = [0; OUTPUT];
-        let step = self
-            .codec
-            .unpack(&self.input[self.at..], &mut output, self.eof);
+    fn process(&mut self, output: &mut [u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+        let step = self.codec.step(&self.input[self.at..], output, self.eof)?;
         self.at += step.consumed;
         out.extend_from_slice(&output[..step.produced]);
-        self.again = step.produced == OUTPUT;
+        self.again = step.produced == output.len();
         self.ended = step.ended || step.failure.is_some();
         self.failure = step.failure;
         if self.at == self.input.len() || self.ended {
             self.input.clear();
             self.at = 0;
         }
+        Ok(())
     }
 }
 
-impl<U: Unpack> Stream for Unpacker<U> {
+impl<C: Codec> Stream for CodecStream<C> {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        if input.len() > INPUT || self.busy() {
+        if input.len() > INPUT || self.busy() || (C::ENCODING && self.eof) {
             return Err(StreamError::new(
                 "compression input must be bounded and drained",
             ));
         }
-        if !self.ended {
-            self.input.extend_from_slice(input);
-            self.step(out);
+        if self.ended {
+            return Ok(());
         }
-        Ok(())
+        self.input.extend_from_slice(input);
+        self.drain(out)
     }
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.eof = true;
-        if !self.ended {
-            self.step(out);
-        }
-        Ok(())
+        self.drain(out)
     }
     fn busy(&self) -> bool {
         !self.ended && (self.at < self.input.len() || self.again || self.eof)
     }
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        if !self.ended {
-            self.step(out);
+        if self.ended {
+            return Ok(());
         }
-        Ok(())
+        if C::ENCODING {
+            self.process(&mut [0; INPUT], out)
+        } else {
+            self.process(&mut [0; OUTPUT], out)
+        }
     }
     fn done(&self) -> bool {
-        self.ended
+        self.failure.is_some() || (!C::ENCODING && self.ended)
     }
     fn status(&self) -> i32 {
         self.failure.as_ref().map_or(0, |f| f.exit_code)
@@ -467,94 +469,6 @@ impl<U: Unpack> Stream for Unpacker<U> {
         if !facts.is_empty() {
             serde_json::to_writer(out, &facts).expect("codec facts serialize");
         }
-    }
-    fn take_stderr(&mut self, out: &mut Vec<u8>) {
-        let notes = self.codec.take_notes();
-        let failure = self.failure.as_ref().filter(|_| !self.reported);
-        if failure.is_none() && notes.is_empty() {
-            return;
-        }
-        self.reported |= failure.is_some();
-        serde_json::to_writer(out, &Report { failure, notes }).expect("codec report serializes");
-    }
-}
-
-/// The bounded stream over a `Pack`, a window of output per call; a
-/// file the encoder refuses is reported as a decoder's failure is.
-struct Packer<P> {
-    codec: P,
-    input: Vec<u8>,
-    at: usize,
-    eof: bool,
-    again: bool,
-    ended: bool,
-    failure: Option<Failure>,
-    reported: bool,
-}
-
-impl<P: Pack> Packer<P> {
-    fn new(codec: P) -> Self {
-        Self {
-            codec,
-            input: Vec::new(),
-            at: 0,
-            eof: false,
-            again: false,
-            ended: false,
-            failure: None,
-            reported: false,
-        }
-    }
-
-    fn step(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        if self.ended {
-            return Ok(());
-        }
-        let mut output = [0; INPUT];
-        let step = self
-            .codec
-            .pack(&self.input[self.at..], &mut output, self.eof)?;
-        self.at += step.consumed;
-        out.extend_from_slice(&output[..step.produced]);
-        self.again = step.produced == INPUT;
-        self.ended = step.ended;
-        self.failure = step.failure;
-        if self.at == self.input.len() || self.failure.is_some() {
-            self.input.clear();
-            self.at = 0;
-        }
-        Ok(())
-    }
-}
-
-impl<P: Pack> Stream for Packer<P> {
-    fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        if input.len() > INPUT || self.busy() || self.eof {
-            return Err(StreamError::new(
-                "compression input must be bounded and drained",
-            ));
-        }
-        if self.ended {
-            return Ok(());
-        }
-        self.input.extend_from_slice(input);
-        self.step(out)
-    }
-    fn done(&self) -> bool {
-        self.failure.is_some()
-    }
-    fn status(&self) -> i32 {
-        self.failure.as_ref().map_or(0, |f| f.exit_code)
-    }
-    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.eof = true;
-        self.step(out)
-    }
-    fn busy(&self) -> bool {
-        !self.ended && (self.at < self.input.len() || self.again || self.eof)
-    }
-    fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.step(out)
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
         let notes = self.codec.take_notes();
@@ -1181,6 +1095,22 @@ mod tests {
         0, 0,
     ];
 
+    fn pump(stream: &mut dyn Stream, input: Option<&[u8]>, limit: usize, out: &mut Vec<u8>) {
+        let mut before = out.len();
+        match input {
+            Some(bytes) => stream.feed(bytes, out).unwrap(),
+            None => stream.finish(out).unwrap(),
+        }
+        loop {
+            assert!((before..=before + limit).contains(&out.len()));
+            if !stream.busy() {
+                break;
+            }
+            before = out.len();
+            stream.drain(out).unwrap();
+        }
+    }
+
     fn decode(
         data: &[u8],
         width: usize,
@@ -1190,23 +1120,14 @@ mod tests {
         let mut decoder = Decoder::new(test, passthrough);
         let mut result = Vec::new();
         for input in data.chunks(width) {
-            let mut out = Vec::new();
-            decoder.feed(input, &mut out).unwrap();
-            assert!(out.len() <= OUTPUT);
-            result.extend(out);
-            while decoder.busy() {
-                let mut out = Vec::new();
-                decoder.drain(&mut out).unwrap();
-                assert!(out.len() <= OUTPUT);
-                result.extend(out);
-            }
+            pump(&mut decoder, Some(input), OUTPUT, &mut result);
             assert!(decoder.fixed.len() <= 10);
             assert!(decoder.input.len() <= INPUT);
             if decoder.done() {
                 break;
             }
         }
-        decoder.finish(&mut result).unwrap();
+        pump(&mut decoder, None, OUTPUT, &mut result);
         (result, decoder.failure)
     }
 
@@ -1315,24 +1236,9 @@ mod tests {
         let mut encoder = Encoder::new(9, "name".into(), 0);
         let mut encoded = Vec::new();
         for data in plain.chunks(INPUT) {
-            let mut out = Vec::new();
-            encoder.feed(data, &mut out).unwrap();
-            assert!(out.len() <= INPUT);
-            encoded.extend(out);
-            while encoder.busy() {
-                let mut out = Vec::new();
-                encoder.drain(&mut out).unwrap();
-                assert!(out.len() <= INPUT);
-                encoded.extend(out);
-            }
+            pump(&mut encoder, Some(data), INPUT, &mut encoded);
         }
-        encoder.finish(&mut encoded).unwrap();
-        while encoder.busy() {
-            let mut out = Vec::new();
-            encoder.drain(&mut out).unwrap();
-            assert!(out.len() <= INPUT);
-            encoded.extend(out);
-        }
+        pump(&mut encoder, None, INPUT, &mut encoded);
         let (out, failure) = decode(&encoded, INPUT, false, false);
         assert_eq!(out, plain);
         assert!(failure.is_none());
@@ -1344,22 +1250,21 @@ mod tests {
     fn a_listing_checks_the_input_and_reads_its_facts_in_any_chunks() {
         let mut encoder = Encoder::new(-1, "a.txt".into(), 0x3a7b8372);
         let mut encoded = Vec::new();
-        encoder.feed(b"hello world hello\n", &mut encoded).unwrap();
-        encoder.finish(&mut encoded).unwrap();
-        while encoder.busy() {
-            encoder.drain(&mut encoded).unwrap();
-        }
+        pump(
+            &mut encoder,
+            Some(b"hello world hello\n"),
+            INPUT,
+            &mut encoded,
+        );
+        pump(&mut encoder, None, INPUT, &mut encoded);
         assert_eq!(&encoded[4..8], &0x3a7b8372u32.to_le_bytes());
         for width in 1..=encoded.len() {
             let mut decoder = Decoder::listing();
             let mut out = Vec::new();
             for input in encoded.chunks(width) {
-                decoder.feed(input, &mut out).unwrap();
-                while decoder.busy() {
-                    decoder.drain(&mut out).unwrap();
-                }
+                pump(&mut decoder, Some(input), OUTPUT, &mut out);
             }
-            decoder.finish(&mut out).unwrap();
+            pump(&mut decoder, None, OUTPUT, &mut out);
             assert!(out.is_empty());
             assert!(decoder.failure.is_none());
             let facts = decoder.facts();
@@ -1433,17 +1338,9 @@ mod tests {
         let mut out = Vec::new();
         decoder.feed(&prefix, &mut out).unwrap();
         assert!(out.is_empty());
-        decoder.feed(&tail, &mut out).unwrap();
-        assert!(out.len() <= OUTPUT);
-        let mut result = out;
-        while decoder.busy() {
-            let mut out = Vec::new();
-            decoder.drain(&mut out).unwrap();
-            assert!(out.len() <= OUTPUT);
-            result.extend(out);
-        }
-        decoder.finish(&mut result).unwrap();
-        assert_eq!(result, [first, vec![b'B'; 100000]].concat());
+        pump(&mut decoder, Some(&tail), OUTPUT, &mut out);
+        pump(&mut decoder, None, OUTPUT, &mut out);
+        assert_eq!(out, [first, vec![b'B'; 100000]].concat());
         assert!(decoder.failure.is_none());
     }
 
@@ -1460,15 +1357,24 @@ mod tests {
     fn terminal_metadata_is_taken_once_and_status_stays_failed() {
         let mut decoder = Decoder::new(false, false);
         decoder.feed(b"not gzip", &mut Vec::new()).unwrap();
-        let mut record = Vec::new();
-        decoder.take_stderr(&mut record);
-        let report: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        let report = take_report(&mut decoder);
         assert_eq!(report["failure"]["exit_code"], 1);
-        record.clear();
-        decoder.take_stderr(&mut record);
-        assert!(record.is_empty());
         assert_eq!(decoder.status(), 1);
         assert!(decoder.done());
+    }
+
+    fn take_report(stream: &mut dyn Stream) -> serde_json::Value {
+        let mut record = Vec::new();
+        stream.take_stderr(&mut record);
+        let report = if record.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&record).unwrap()
+        };
+        record.clear();
+        stream.take_stderr(&mut record);
+        assert!(record.is_empty());
+        report
     }
 
     fn codec(
@@ -1480,29 +1386,25 @@ mod tests {
         let config = format!(r#"{{"operation":"{operation}","format":"{format}"}}"#);
         let mut stream = open(config.as_bytes()).unwrap();
         let mut out = Vec::new();
+        let encoding = operation == "encode";
+        let limit = if encoding { INPUT } else { OUTPUT };
         for input in data.chunks(width.max(1)) {
-            let mut window = Vec::new();
-            stream.feed(input, &mut window).unwrap();
-            assert!(window.len() <= OUTPUT);
-            out.extend(window);
-            while stream.busy() {
-                let mut window = Vec::new();
-                stream.drain(&mut window).unwrap();
-                assert!(window.len() <= OUTPUT);
-                out.extend(window);
-            }
+            pump(&mut *stream, Some(input), limit, &mut out);
         }
-        stream.finish(&mut out).unwrap();
-        while stream.busy() {
-            stream.drain(&mut out).unwrap();
+        pump(&mut *stream, None, limit, &mut out);
+        assert_eq!(stream.done(), !encoding);
+        assert_eq!(stream.feed(b"late", &mut out).is_err(), encoding);
+        let mut facts = Vec::new();
+        stream.metadata(&mut facts);
+        if encoding || format == "bzip2" {
+            assert!(facts.is_empty());
+        } else if stream.status() == 0 {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&facts).unwrap(),
+                serde_json::json!({"compressed": data.len()})
+            );
         }
-        let mut record = Vec::new();
-        stream.take_stderr(&mut record);
-        let report: serde_json::Value = if record.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(&record).unwrap()
-        };
+        let report = take_report(&mut *stream);
         let reason = report["failure"]["reasons"][0].as_str().map(str::to_owned);
         (out, reason)
     }
@@ -1605,22 +1507,10 @@ mod tests {
             if stream.done() {
                 break;
             }
-            stream.feed(input, &mut out).unwrap();
-            while stream.busy() {
-                stream.drain(&mut out).unwrap();
-            }
+            pump(&mut *stream, Some(input), OUTPUT, &mut out);
         }
-        stream.finish(&mut out).unwrap();
-        while stream.busy() {
-            stream.drain(&mut out).unwrap();
-        }
-        let mut record = Vec::new();
-        stream.take_stderr(&mut record);
-        let report = if record.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(&record).unwrap()
-        };
+        pump(&mut *stream, None, OUTPUT, &mut out);
+        let report = take_report(&mut *stream);
         (out, report, stream.status())
     }
 
@@ -1804,12 +1694,7 @@ mod tests {
         stream.feed(&plain[..INPUT], &mut out).unwrap();
         stream.finish(&mut out).unwrap();
         assert_eq!(out.len(), 12);
-        let mut record = Vec::new();
-        stream.take_stderr(&mut record);
-        assert!(!record.is_empty());
-        record.clear();
-        stream.take_stderr(&mut record);
-        assert!(record.is_empty());
+        assert_eq!(take_report(&mut *stream), report);
         let changing = json!({
             "operation": "encode",
             "format": "xz",

@@ -25,7 +25,7 @@ import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/wo
 import { bytesOf, Growing } from '../../../../../tests/fixtures/growing.ts'
 import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
 import type { Context } from '../../../config.ts'
-import { efbig } from '../../../../errors/fs.ts'
+import { efbig, enoent } from '../../../../errors/fs.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
 import { parseFlags, tailGeneric as generic } from './tail.ts'
 
@@ -870,44 +870,41 @@ describe('tail -f', () => {
     )
   })
 
-  it('--follow=name gives up on a read that finds nothing', async () => {
-    const fs = new Growing(new Map([['/d/f', ENC.encode('a\n')]]))
-    let trip = false
-    const readRange = async function* (
-      p: PathSpec,
-      offset: number,
-      size: number | null,
-    ): AsyncIterable<Uint8Array> {
-      if (!trip) {
+  it.each([true, false])(
+    '--follow=name only reports a missing file for a filesystem error (missing %s)',
+    async (missing) => {
+      const fs = new Growing(new Map([['/d/f', ENC.encode('a\n')]]))
+      async function* readRange(p: PathSpec, offset: number, size: number | null) {
+        if (offset > 0) throw missing ? enoent(p) : new Error('broken reader')
         yield* fs.readRange(p, offset, size)
-        return
       }
-      trip = false
-      const err = new Error('ENOENT') as Error & { code: string }
-      err.code = 'ENOENT'
-      throw err
-    }
-    const abort = new AbortController()
-    const [stream, io] = await followStream(
-      [spec('/d/f')],
-      followOpts(abort, { follow: 'name' }),
-      fs.stat,
-      fs.stream,
-      readRange,
-    )
-    const grower = (async () => {
-      await sleep(60)
-      fs.set('/d/f', 'a\nb\n')
-      trip = true
-    })()
-    const text = await drainFor(stream, 300, abort)
-    await grower
-    expect(text).toBe('a\n')
-    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
-      'tail: /d/f: No such file or directory\ntail: no files remaining\n',
-    )
-    expect(io.exitCode).toBe(1)
-  })
+      const abort = new AbortController()
+      const [stream, io] = await followStream(
+        [spec('/d/f')],
+        followOpts(abort, { follow: 'name', sleep_interval: '0' }),
+        fs.stat,
+        fs.stream,
+        readRange,
+      )
+      const output = stream[Symbol.asyncIterator]()
+      try {
+        expect((await output.next()).value).toEqual(ENC.encode('a\n'))
+        fs.append('/d/f', 'b\n')
+        if (!missing) {
+          await expect(output.next()).rejects.toThrow('broken reader')
+          return
+        }
+        expect((await output.next()).done).toBe(true)
+        expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+          'tail: /d/f: No such file or directory\ntail: no files remaining\n',
+        )
+        expect(io.exitCode).toBe(1)
+      } finally {
+        abort.abort()
+        await output.return?.()
+      }
+    },
+  )
 
   it('--follow=name reports a file that vanishes', async () => {
     const fs = new Growing(new Map())

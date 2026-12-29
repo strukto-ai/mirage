@@ -271,33 +271,20 @@ describe('RAMFileCacheStore: a writer waiting on the lock', () => {
 })
 
 describe('a fill that carries no token', () => {
-  it('a set stores null, not a hash of the bytes', async () => {
+  it('never reports a match, even for the hash of the bytes', async () => {
     const cache = new RAMFileCacheStore()
     await cache.set('/a', encode('data'))
-    expect(await cache.isFresh('/a', 'etag-1')).toBe(false)
-    // md5Hex, not node:crypto: the exact function the deleted fallback
-    // called, and core's own helper, so the test stays runtime-agnostic.
-    expect(await cache.isFresh('/a', md5Hex(encode('data')))).toBe(false)
+    expect(await cache.getVersioned('/a')).toEqual([encode('data'), null])
+    for (const remote of ['etag-1', '', null, md5Hex(encode('data'))]) {
+      expect(await cache.isFresh('/a', remote as unknown as string)).toBe(false)
+    }
   })
 
-  it('a set treats an empty token as absent, matching the redis wire convention', async () => {
+  it('treats an empty token as absent', async () => {
     const cache = new RAMFileCacheStore()
     await cache.set('/a', encode('data'), { fingerprint: '' })
+    expect(await cache.getVersioned('/a')).toEqual([encode('data'), null])
     expect(await cache.isFresh('/a', '')).toBe(false)
-  })
-
-  it.each(['etag-1', '', null])('answers no when asked with %o', async (remote) => {
-    // Including a remote that is itself absent. `_probe` never asks then
-    // (it answers UNKNOWN on a stat carrying no fingerprint, one line
-    // earlier), but the store is what has to hold the rule: two absences
-    // comparing equal is a FRESH verdict on a copy nothing verified, and
-    // the redis store, whose meta key is simply missing, already answers
-    // false for the same pair. A store that disagrees with its twin only
-    // for an input the caller is not supposed to send is the shape that
-    // passes every RAM-backed test and diverges in production.
-    const cache = new RAMFileCacheStore()
-    await cache.set('/a', encode('data'))
-    expect(await cache.isFresh('/a', remote as unknown as string)).toBe(false)
   })
 })
 

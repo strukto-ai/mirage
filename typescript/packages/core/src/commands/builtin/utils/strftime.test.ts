@@ -72,8 +72,6 @@ describe('strftime GNU directives', () => {
     ],
     ['%^#B|%#^B|%#B|%^B|%#a|%^#a|%#^b', 'JANUARY|JANUARY|JANUARY|JANUARY|THU|THU|JAN'],
     ['%^#p|%#^p|%#p|%^p|%^#Z|%#Z|%#^Z|%^Z|%#d', 'am|am|am|AM|utc|utc|utc|UTC|01'],
-    ['%^#B|%#^B|%#B|%^B|%#a|%^#a|%#^b', 'JANUARY|JANUARY|JANUARY|JANUARY|THU|THU|JAN'],
-    ['%^#p|%#^p|%#p|%^p|%^#Z|%#Z|%#^Z|%^Z|%#d', 'am|am|am|AM|utc|utc|utc|UTC|01'],
     [
       '%:z|%::z|%:::z|%z|%_:z|%-:z|%5:z|%8:z|%_8:z|%_z|%-z|%6z|%_6z|%8::z|%5:::z',
       '+00:00|+00:00:00|+00|+0000| +0:00|+0:00|+0:00|+0000:00|   +0:00|   +0|+0|+00000|    +0|+0:00:00|+0000',

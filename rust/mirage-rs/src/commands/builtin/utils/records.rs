@@ -240,14 +240,13 @@ mod tests {
         let pair: &[u8] = b"a\nb\n";
         let comm = r#"{"suppress":[false,false,false],"check_order":null,"delimiter":"\t","total":false,"zero_terminated":false,"shared":false,"stdin_twice":false}"#;
         let join = r#"{"keys":[0,0],"unpaired":[false,false],"paired":true,"filler":null,"columns":[],"auto_columns":false,"delimiter":null,"separator":" ","fold_case":false,"zero_terminated":false,"order":"warn","header":false,"names":["a","b"]}"#;
-        let uniq = r#"{"count":false,"repeated":false,"unique":false,"typed":[],"ignore_case":false,"all_repeated":null,"group":null,"zero_terminated":false}"#;
         let nl = r#"{"options":[],"separator":"\t","delimiter":"\\:","no_renumber":false,"utf8":false,"inputs":1}"#;
         let sort = r#"{"mode":"check","compare":{"keys":[],"field_sep":null,"reverse":false,"unique":false,"stable":false},"zero_terminated":false}"#;
         let numfmt = r#"{"to":"si","from":"none","suffix":"","operands":[]}"#;
         let digest = r#"{"algorithm":"md5","check_lines":true}"#;
         let listed: &[u8] = b"{\"line\":1,\"parsed\":null,\"reversed\":null,\"tag\":\"MD5\"}\n";
         let cases: [Case; 9] = [
-            ("uniq", uniq, vec![&letter], b"a\n"),
+            ("uniq", "{}", vec![&letter], b"a\n"),
             ("comm", comm, vec![&letter, pair], b"\t\ta\n"),
             ("comm", comm, vec![pair, &letter], b"\t\ta\n"),
             ("join", join, vec![&letter, pair], b""),

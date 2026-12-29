@@ -20,19 +20,28 @@ fn preset(level: i32, extreme: bool, container: Container) -> Settled {
 }
 
 fn pack(level: i32, extreme: bool, container: Container, input: &[u8]) -> Vec<u8> {
-    let mut encoder = Encoder::new(&preset(level, extreme, container), container).unwrap();
+    let encoder = Encoder::new(&preset(level, extreme, container), container).unwrap();
+    let (out, refusal) = encode(encoder, input, 65536);
+    assert!(refusal.is_none());
+    out
+}
+
+pub(super) fn encode(
+    mut encoder: Encoder,
+    input: &[u8],
+    width: usize,
+) -> (Vec<u8>, Option<Failure>) {
     let mut out = Vec::new();
     let mut window = [0; 4096];
-    for (index, chunk) in input.chunks(65536).enumerate() {
-        let step = encoder.pack(chunk, &mut window, false).unwrap();
-        assert_eq!(step.consumed, chunk.len(), "chunk {index}");
-        out.extend_from_slice(&window[..step.produced]);
-    }
+    let mut chunks = input.chunks(width);
     loop {
-        let step = encoder.pack(&[], &mut window, true).unwrap();
+        let chunk = chunks.next();
+        let input = chunk.unwrap_or_default();
+        let step = encoder.step(input, &mut window, chunk.is_none()).unwrap();
+        assert_eq!(step.consumed, input.len());
         out.extend_from_slice(&window[..step.produced]);
         if step.ended {
-            return out;
+            return (out, step.failure);
         }
     }
 }
@@ -41,7 +50,7 @@ fn xz(check: Check, threaded: bool) -> Container {
     Container::Xz { check, threaded }
 }
 
-const CONCATENATED: Flags = Flags {
+pub(super) const CONCATENATED: Flags = Flags {
     concatenated: true,
     ignore_check: false,
 };
@@ -56,7 +65,7 @@ const IGNORE_CHECK: Flags = Flags {
 
 /// What `decoder` makes of `input` fed `width` bytes a call: its output,
 /// its failure, and the input it counts as taken.
-fn run(
+pub(super) fn run(
     decoder: &mut Decoder,
     input: &[u8],
     width: usize,
@@ -67,7 +76,7 @@ fn run(
     loop {
         let end = (at + width).min(input.len());
         let eof = end == input.len();
-        let step = decoder.unpack(&input[at..end], &mut window, eof);
+        let step = decoder.step(&input[at..end], &mut window, eof).unwrap();
         at += step.consumed;
         out.extend_from_slice(&window[..step.produced]);
         if step.failure.is_some() || step.ended {

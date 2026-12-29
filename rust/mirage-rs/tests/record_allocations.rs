@@ -89,9 +89,13 @@ fn short_records_bound_allocation_volume_and_live_input() {
     let records =
         b"alpha,theta,words\nalpha,theta,words\nbeta,theta,words\nbeta,theta,words\n".repeat(128);
     for (kind, config) in [
-        ("wc", br#"{"lines":false,"words":true,"bytes":false,"chars":false,"max_line_length":false}"#.as_slice()),
+        (
+            "wc",
+            br#"{"lines":false,"words":true,"bytes":false,"chars":false,"max_line_length":false}"#
+                .as_slice(),
+        ),
         ("cut", br#"{"options":[["fields","2"],["delimiter",","]]}"#),
-        ("uniq", br#"{"count":true,"repeated":false,"unique":false,"typed":[],"ignore_case":true,"all_repeated":null,"group":null,"zero_terminated":false}"#),
+        ("uniq", br#"{"count":true,"ignore_case":true}"#),
     ] {
         filter_memory(kind, config, b"", &records, records.len() * 8);
         let calls = ALLOCATION_CALLS.load(Ordering::Relaxed);

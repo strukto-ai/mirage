@@ -39,7 +39,7 @@ function stubApi(status: number, body: unknown): Sent[] {
         body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
       })
       return Promise.resolve(
-        new Response(JSON.stringify(body), {
+        new Response(typeof body === 'string' ? body : JSON.stringify(body), {
           status,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -58,8 +58,7 @@ async function refusal(client: TavilyClient): Promise<unknown> {
   throw new Error('expected the call to fail')
 }
 
-// Mirrors python's tests/core/tavily/test_client.py.
-describe('tavily client', () => {
+describe('tavily transport', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -94,6 +93,7 @@ describe('tavily client', () => {
     [{ detail: { error: 'Invalid API key' } }, 'Invalid API key'],
     [{ error: { message: 'slow down' } }, 'slow down'],
     [{ error: { code: 'busy', message: 'offline' } }, 'offline'],
+    ['gateway offline', '500 Error: "gateway offline"'],
     [{ oops: 1 }, '500 Error: {"oops":1}'],
   ])('carries the message the SDK reads from %j', async (body, message) => {
     stubApi(500, body)

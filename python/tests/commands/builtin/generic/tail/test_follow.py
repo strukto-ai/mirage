@@ -799,26 +799,34 @@ async def test_follow_without_retry_gives_up_on_a_failed_first_read():
 
 
 @pytest.mark.asyncio
-async def test_follow_name_without_retry_gives_up_on_a_read_that_finds_nothing():
-    fs = _GoneAtRead({"/d/f": b"a\n"})
+@pytest.mark.parametrize("missing", [True, False])
+async def test_follow_name_only_reports_a_missing_file_for_a_fs_error(missing):
+    fs = _Growing({"/d/f": b"a\n"})
+
+    async def read_range(p, offset, size):
+        if offset:
+            if missing:
+                raise FileNotFoundError(p.virtual)
+            raise RuntimeError("broken reader")
+        async for chunk in fs.read_range(p, offset, size):
+            yield chunk
+
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        _follow_opts(follow="name"),
+        _follow_opts(follow="name", sleep_interval="0"),
         fs.stat,
         fs.read,
-        fs.read_range,
+        read_range,
     )
     assert stream is not None
-
-    async def rotate() -> None:
-        await asyncio.sleep(0.06)
+    async with aclosing(stream), asyncio.timeout(5):
+        assert await anext(stream) == b"a\n"
         fs.data["/d/f"] = b"a\nb\n"
-        fs.trip = True
-
-    grower = asyncio.create_task(rotate())
-    chunks = await _drain_for(stream, 0.3)
-    await grower
-    assert b"".join(chunks) == b"a\n"
+        if not missing:
+            with pytest.raises(RuntimeError, match="broken reader"):
+                await anext(stream)
+            return
+        assert await anext(stream, None) is None
     assert io.stderr == (
         b"tail: /d/f: No such file or directory\ntail: no files remaining\n"
     )

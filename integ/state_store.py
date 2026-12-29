@@ -11,26 +11,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import asyncio
+import logging
+import os
 import sys
-from pathlib import Path
+import uuid
 
-_INTEG_DIR = str(Path(__file__).parent)
-sys.path[:] = [p for p in sys.path if p not in (_INTEG_DIR, "")]
-
-import asyncio  # noqa: E402
-import logging  # noqa: E402
-import os  # noqa: E402
-import uuid  # noqa: E402
-
-from mirage import MountMode, Workspace  # noqa: E402
-from mirage.execution.errors import WorkspaceHeldError  # noqa: E402
-from mirage.execution.process.config import ProcessPermissions  # noqa: E402
-from mirage.vfs.ram import RAMVFS  # noqa: E402
-from mirage.vfs.s3.config import S3Config  # noqa: E402
-from mirage.workspace.mount.namespace.store import NamespaceStore  # noqa: E402
-from mirage.workspace.session.state import seed_var  # noqa: E402
-from mirage.workspace.store.redis import RedisWorkspaceStateStore  # noqa: E402
-from mirage.workspace.store.s3 import S3WorkspaceStateStore  # noqa: E402
+from mirage import MountMode, Workspace
+from mirage.execution.errors import WorkspaceHeldError
+from mirage.execution.process.config import ProcessPermissions
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.s3.config import S3Config
+from mirage.workspace.mount.namespace.store import NamespaceStore
+from mirage.workspace.session.state import seed_var
+from mirage.workspace.store.redis import RedisWorkspaceStateStore
+from mirage.workspace.store.s3 import S3WorkspaceStateStore
 
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 STORE_BACKEND = os.environ.get("STORE_BACKEND", "redis")

@@ -27,9 +27,7 @@
 import asyncio
 import json
 import logging
-import os
 import shutil
-import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -37,31 +35,16 @@ from pathlib import Path
 import boto3
 from moto.server import ThreadedMotoServer
 
-# Importing mirage while this directory is on sys.path resolves the
-# `redis` package to integ/redis.py (mirage swallows the resulting
-# ImportError as "redis extra not installed", and the half-executed
-# shadow module strips this directory from sys.path, breaking the
-# caller's next sibling import). Import mirage with the directory off
-# the path, mirroring integ/redis.py's own guard.
-_INTEG_DIR = str(Path(__file__).resolve().parent)
-_INTEG_ALIASES = {_INTEG_DIR, str(Path(__file__).parent), ""}
-_ON_PATH = any(p in _INTEG_ALIASES for p in sys.path)
-sys.path[:] = [p for p in sys.path if p not in _INTEG_ALIASES]
-
-from mirage import MountMode, ReadPolicy, ReadSpec, Workspace  # noqa: E402
-from mirage.types import FileStat, PathSpec  # noqa: E402
-from mirage.vfs.ram import RAMVFS  # noqa: E402
-from mirage.vfs.s3 import S3VFS, S3Config  # noqa: E402
-
-if _ON_PATH:
-    sys.path.insert(0, _INTEG_DIR)
+from mirage import MountMode, ReadPolicy, ReadSpec, Workspace
+from mirage.types import FileStat, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.s3 import S3VFS, S3Config
 
 # Every value the truth file asserts: text for the overlay attributes and the
 # ls row, a real boolean for the GC pair. Mirrors the TypeScript twin's
 # Record<string, string | boolean | null>.
 MetaValue = str | bool | None
 
-REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 BUCKET = "mirage-integ-meta"
 CREDS = dict(
     aws_access_key_id="testing",

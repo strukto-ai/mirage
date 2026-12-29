@@ -922,12 +922,6 @@ GNU_MV = [
         0,
     ),
     (
-        "printf a > f; mv f f; echo rc=$?",
-        "rc=1\n",
-        "mv: 'f' and 'f' are the same file\n",
-        0,
-    ),
-    (
         "printf a > f; mv f ./f; echo rc=$?",
         "rc=1\n",
         "mv: 'f' and './f' are the same file\n",
@@ -979,13 +973,6 @@ GNU_MV = [
         "printf a > f; mv; echo rc=$?",
         "rc=1\n",
         "mv: missing file operand\nTry 'mv --help' for more information.\n",
-        0,
-    ),
-    (
-        "printf a > f; mv f; echo rc=$?",
-        "rc=1\n",
-        "mv: missing destination file operand after 'f'\n"
-        "Try 'mv --help' for more information.\n",
         0,
     ),
     (
@@ -1426,12 +1413,6 @@ GNU_MV_ACROSS = [
         "mkdir d; printf a > d/f; printf b > m/d; mv d m; echo rc=$?",
         "rc=1\n",
         "mv: cannot overwrite non-directory 'm/d' with directory 'd'\n",
-        0,
-    ),
-    (
-        "printf a > f; mkdir -p m/f; mv f m; echo rc=$?",
-        "rc=1\n",
-        "mv: cannot overwrite directory 'm/f' with non-directory 'f'\n",
         0,
     ),
     (

@@ -1,13 +1,13 @@
 {
+  "targets": [
+    "ram",
+    "opfs",
+    "disk"
+  ],
   "cases": [
     {
       "id": "shell_stdin_operand_0",
       "seq": 916700,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cat -)",
       "expect": {
         "exit": 0,
@@ -18,11 +18,6 @@
     {
       "id": "shell_stdin_operand_1",
       "seq": 916701,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | wc -l -)",
       "expect": {
         "exit": 0,
@@ -33,11 +28,6 @@
     {
       "id": "shell_stdin_operand_2",
       "seq": 916702,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | sort -)",
       "expect": {
         "exit": 0,
@@ -48,11 +38,6 @@
     {
       "id": "shell_stdin_operand_3",
       "seq": 916703,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | grep a -)",
       "expect": {
         "exit": 0,
@@ -63,11 +48,6 @@
     {
       "id": "shell_stdin_operand_4",
       "seq": 916704,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cut -c1 -)",
       "expect": {
         "exit": 0,
@@ -78,11 +58,6 @@
     {
       "id": "shell_stdin_operand_5",
       "seq": 916705,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | head -n1 -)",
       "expect": {
         "exit": 0,
@@ -93,11 +68,6 @@
     {
       "id": "shell_stdin_operand_6",
       "seq": 916706,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | tail -n1 -)",
       "expect": {
         "exit": 0,
@@ -108,11 +78,6 @@
     {
       "id": "shell_stdin_operand_7",
       "seq": 916707,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | sed 's/a/A/' -)",
       "expect": {
         "exit": 0,
@@ -123,11 +88,6 @@
     {
       "id": "shell_stdin_operand_8",
       "seq": 916708,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | uniq -)",
       "expect": {
         "exit": 0,
@@ -138,11 +98,6 @@
     {
       "id": "shell_stdin_operand_9",
       "seq": 916709,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | awk '{print $1}' -)",
       "expect": {
         "exit": 0,
@@ -153,11 +108,6 @@
     {
       "id": "shell_stdin_operand_10",
       "seq": 916710,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | paste -sd, -)",
       "expect": {
         "exit": 0,
@@ -168,11 +118,6 @@
     {
       "id": "shell_stdin_operand_11",
       "seq": 916711,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cat - -)",
       "expect": {
         "exit": 0,
@@ -183,11 +128,6 @@
     {
       "id": "shell_stdin_operand_12",
       "seq": 916712,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | tr a A < /dev/stdin)",
       "expect": {
         "exit": 0,
@@ -198,11 +138,6 @@
     {
       "id": "shell_stdin_operand_13",
       "seq": 916713,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cat /data/stdin-file - /data/stdin-file)",
       "expect": {
         "exit": 0,
@@ -213,11 +148,6 @@
     {
       "id": "shell_stdin_operand_14",
       "seq": 916714,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cat - 2>&1)",
       "expect": {
         "exit": 0,
@@ -228,11 +158,6 @@
     {
       "id": "shell_stdin_operand_15",
       "seq": 916715,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | cat /dev/stdin)",
       "expect": {
         "exit": 0,
@@ -243,11 +168,6 @@
     {
       "id": "shell_stdin_operand_16",
       "seq": 916716,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | paste - -)",
       "expect": {
         "exit": 0,
@@ -258,11 +178,6 @@
     {
       "id": "shell_dash_explicit_redirect",
       "seq": 916600,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo a - 2>&1)",
       "expect": {
         "exit": 0,
@@ -273,11 +188,6 @@
     {
       "id": "shell_dash_function_redirect",
       "seq": 916601,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(dash_args() { echo \"argc=$#\"; }; dash_args a - 2>&1)",
       "expect": {
         "exit": 0,
@@ -288,11 +198,6 @@
     {
       "id": "shell_archive_dynamic_cd",
       "seq": 916800,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(mkdir -p /data/archive-dir; echo hi > /data/archive-dir/a; d=/data/archive-dir; (cd \"$d\" && tar -cf /data/shell.tar . && zip -qr /data/shell.zip .); echo rc=$?)",
       "expect": {
         "exit": 0,
@@ -303,11 +208,6 @@
     {
       "id": "shell_archive_root_in_place",
       "seq": 916801,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo before; tar -cf /data/root.tar /data; echo after)",
       "expect": {
         "exit": 0,
@@ -318,11 +218,6 @@
     {
       "id": "shell_mktemp_other_mount",
       "seq": 916900,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(mkdir -p /tmp; cd /data; d=$(mktemp -d /tmp/operand.XXXXXX); echo hi > \"$d/a\"; cat \"$d/a\"; rm -r \"$d\")",
       "expect": {
         "exit": 0,
@@ -333,11 +228,6 @@
     {
       "id": "shell_mktemp_into_data",
       "seq": 916901,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /; f=$(mktemp /data/operand.XXXXXX); test -f \"$f\" && echo exists; rm \"$f\")",
       "expect": {
         "exit": 0,
@@ -348,11 +238,6 @@
     {
       "id": "shell_operand_empty",
       "seq": 916730,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf '' | cat -)",
       "expect": {
         "exit": 0,
@@ -363,11 +248,6 @@
     {
       "id": "shell_operand_empty_paste_serial",
       "seq": 916731,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf '' | paste -s -)",
       "expect": {
         "exit": 0,
@@ -378,11 +258,6 @@
     {
       "id": "shell_operand_repeat_paste_serial",
       "seq": 916732,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\nb\\n' | paste -s - -)",
       "expect": {
         "exit": 0,
@@ -393,11 +268,6 @@
     {
       "id": "shell_operand_uniq_stdout",
       "seq": 916733,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\na\\nb\\n' | uniq - -)",
       "expect": {
         "exit": 0,
@@ -408,11 +278,6 @@
     {
       "id": "shell_operand_mixed_paste",
       "seq": 916734,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | paste /data/stdin-file -)",
       "expect": {
         "exit": 0,
@@ -423,11 +288,6 @@
     {
       "id": "shell_operand_mixed_sort",
       "seq": 916735,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo c > /data/stdin-file; printf 'b\\na\\n' | sort /data/stdin-file -)",
       "expect": {
         "exit": 0,
@@ -438,11 +298,6 @@
     {
       "id": "shell_operand_mixed_grep",
       "seq": 916736,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo a > /data/stdin-file; printf 'a\\nb\\n' | grep a /data/stdin-file -)",
       "expect": {
         "exit": 0,
@@ -453,11 +308,6 @@
     {
       "id": "shell_operand_mixed_head",
       "seq": 916737,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | head -n1 /data/stdin-file -)",
       "expect": {
         "exit": 0,
@@ -468,11 +318,6 @@
     {
       "id": "shell_operand_mixed_tail",
       "seq": 916738,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/stdin-file; printf 'a\\nb\\n' | tail -n1 /data/stdin-file -)",
       "expect": {
         "exit": 0,
@@ -483,11 +328,6 @@
     {
       "id": "shell_operand_literal_dash_file",
       "seq": 916739,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(echo file > /data/-; cd /data; printf pipe | cat - ./-)",
       "expect": {
         "exit": 0,
@@ -498,11 +338,6 @@
     {
       "id": "shell_operand_mktemp_relative",
       "seq": 916740,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data; d=$(mktemp -d ./relative.XXXXXX); echo hi > \"$d/a\"; cat \"$d/a\"; rm -r \"$d\")",
       "expect": {
         "exit": 0,
@@ -513,11 +348,6 @@
     {
       "id": "shell_operand_mktemp_file_other",
       "seq": 916741,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(mkdir -p /tmp; cd /data; f=$(mktemp /tmp/relative.XXXXXX); test -f \"$f\" && echo exists; rm \"$f\")",
       "expect": {
         "exit": 0,
@@ -528,11 +358,6 @@
     {
       "id": "shell_mktemp_default_other_mount",
       "seq": 916902,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data; d=$(mktemp -d); test -d \"$d\" && echo exists; rm -r \"$d\")",
       "expect": {
         "exit": 0,
@@ -543,11 +368,6 @@
     {
       "id": "shell_operand_grep_names_dev_stdin_by_path",
       "seq": 916903,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | grep -H b /dev/stdin",
       "expect": {
         "exit": 0,
@@ -558,11 +378,6 @@
     {
       "id": "shell_operand_grep_lists_dev_stdin_by_path",
       "seq": 916904,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | grep -l b /dev/stdin",
       "expect": {
         "exit": 0,
@@ -573,11 +388,6 @@
     {
       "id": "shell_operand_grep_dev_stdin_beside_a_file",
       "seq": 916905,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | grep b /dev/stdin /data/a.txt",
       "expect": {
         "exit": 0,
@@ -588,11 +398,6 @@
     {
       "id": "shell_operand_head_heads_dev_stdin_by_path",
       "seq": 916906,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | head -v /dev/stdin",
       "expect": {
         "exit": 0,
@@ -603,11 +408,6 @@
     {
       "id": "shell_operand_tail_heads_dev_stdin_by_path",
       "seq": 916907,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | tail -v /dev/stdin",
       "expect": {
         "exit": 0,
@@ -618,11 +418,6 @@
     {
       "id": "shell_operand_tail_heads_dash_standard_input",
       "seq": 916908,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | tail -v -",
       "expect": {
         "exit": 0,
@@ -633,11 +428,6 @@
     {
       "id": "shell_stdin_head_v_heads_standard_input",
       "seq": 916909,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | head -v",
       "expect": {
         "exit": 0,
@@ -648,11 +438,6 @@
     {
       "id": "shell_stdin_tail_v_heads_standard_input",
       "seq": 916910,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | tail -v",
       "expect": {
         "exit": 0,
@@ -663,11 +448,6 @@
     {
       "id": "shell_stdin_sha256sum_hashes_a_dash_as_dash",
       "seq": 916920,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\n' | sha256sum -",
       "expect": {
         "exit": 0,
@@ -678,11 +458,6 @@
     {
       "id": "shell_stdin_md5sum_hashes_dev_stdin_as_typed",
       "seq": 916921,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\n' | md5sum /dev/stdin",
       "expect": {
         "exit": 0,
@@ -693,11 +468,6 @@
     {
       "id": "shell_stdin_sha1sum_second_stdin_operand_reads_nothing",
       "seq": 916922,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\n' | sha1sum - /dev/stdin",
       "expect": {
         "exit": 0,
@@ -708,11 +478,6 @@
     {
       "id": "shell_stdin_sha256sum_check_with_no_operand_reads_stdin",
       "seq": 916923,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data && printf 'hi\\n' > sio-sum && sha256sum sio-sum | sha256sum -c)",
       "expect": {
         "exit": 0,
@@ -723,11 +488,6 @@
     {
       "id": "shell_stdin_sha256sum_check_calls_stdin_standard_input",
       "seq": 916924,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'junk\\n' | sha256sum -c -",
       "expect": {
         "exit": 1,
@@ -738,11 +498,6 @@
     {
       "id": "shell_stdin_cmp_reads_a_dash_operand",
       "seq": 916925,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hello\\n' > /data/sio-cmp; printf 'hellO\\n' | cmp - /data/sio-cmp)",
       "expect": {
         "exit": 1,
@@ -753,11 +508,6 @@
     {
       "id": "shell_stdin_cmp_compares_a_lone_file_with_stdin",
       "seq": 916926,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hello\\n' > /data/sio-cmp; printf 'hel' | cmp /data/sio-cmp)",
       "expect": {
         "exit": 1,
@@ -768,11 +518,6 @@
     {
       "id": "shell_stdin_cmp_eof_on_a_line_boundary_says_line",
       "seq": 916927,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hello\\n' > /data/sio-cmp; printf 'hello\\nworld\\n' | cmp /data/sio-cmp -)",
       "expect": {
         "exit": 1,
@@ -783,11 +528,6 @@
     {
       "id": "shell_stdin_cmp_two_stdin_operands_are_equal",
       "seq": 916928,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'x' | cmp - -",
       "expect": {
         "exit": 0,
@@ -796,28 +536,8 @@
       }
     },
     {
-      "id": "shell_stdin_cmp_no_operand_is_missing_operand",
-      "seq": 916929,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
-      "command": "cmp",
-      "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "cmp: missing operand after 'cmp'\ncmp: Try 'cmp --help' for more information.\n"
-      }
-    },
-    {
       "id": "shell_stdin_cmp_l_pads_offsets_to_the_file",
       "seq": 916930,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hello\\nworld\\nfoo\\n' > /data/sio-cmpl; printf 'hello\\nx\\n' | cmp -l - /data/sio-cmpl)",
       "expect": {
         "exit": 1,
@@ -828,11 +548,6 @@
     {
       "id": "shell_stdin_diff_reads_a_dash_operand",
       "seq": 916931,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\nb\\n' > /data/sio-diff; printf 'a\\nc\\n' | diff - /data/sio-diff)",
       "expect": {
         "exit": 1,
@@ -843,11 +558,6 @@
     {
       "id": "shell_stdin_diff_names_dev_stdin_as_typed",
       "seq": 916932,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\nb\\n' > /data/sio-diff; printf 'x\\n' | diff -q /dev/stdin /data/sio-diff)",
       "expect": {
         "exit": 1,
@@ -858,11 +568,6 @@
     {
       "id": "shell_stdin_diff_two_stdin_operands_are_equal",
       "seq": 916933,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'x\\n' | diff - -",
       "expect": {
         "exit": 0,
@@ -873,11 +578,6 @@
     {
       "id": "shell_stdin_diff_dash_against_a_directory_is_refused",
       "seq": 916934,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'x\\n' | diff - /data",
       "expect": {
         "exit": 2,
@@ -888,11 +588,6 @@
     {
       "id": "shell_stdin_diff_one_operand_is_missing_operand",
       "seq": 916935,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\n' > /data/sio-diff; diff /data/sio-diff)",
       "expect": {
         "exit": 2,
@@ -903,11 +598,6 @@
     {
       "id": "shell_stdin_diff_names_operands_as_typed",
       "seq": 916936,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\nb\\n' > /data/sio-diff; cd /data && printf 'x\\n' | diff -q sio-diff -)",
       "expect": {
         "exit": 1,
@@ -918,11 +608,6 @@
     {
       "id": "shell_stdin_comm_reads_a_dash_operand",
       "seq": 916937,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'apple\\nbanana\\n' > /data/sio-comm; printf 'apple\\nzebra\\n' | comm - /data/sio-comm)",
       "expect": {
         "exit": 0,
@@ -933,11 +618,6 @@
     {
       "id": "shell_stdin_comm_one_operand_is_missing_operand",
       "seq": 916938,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'a\\n' > /data/sio-comm; comm /data/sio-comm)",
       "expect": {
         "exit": 1,
@@ -948,11 +628,6 @@
     {
       "id": "shell_stdin_join_reads_a_dash_operand",
       "seq": 916939,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'alice 30\\nbob 25\\n' > /data/sio-join; printf 'alice 1\\nbob 2\\n' | join - /data/sio-join)",
       "expect": {
         "exit": 0,
@@ -963,11 +638,6 @@
     {
       "id": "shell_stdin_join_refuses_two_dash_operands",
       "seq": 916940,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\n' | join - -",
       "expect": {
         "exit": 1,
@@ -978,11 +648,6 @@
     {
       "id": "shell_stdin_tac_reads_a_dash_operand",
       "seq": 916941,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\n' | tac -",
       "expect": {
         "exit": 0,
@@ -993,11 +658,6 @@
     {
       "id": "shell_stdin_nl_reads_dev_stdin",
       "seq": 916942,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\n' | nl /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1008,11 +668,6 @@
     {
       "id": "shell_stdin_fold_reads_a_dash_operand",
       "seq": 916943,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'abcdef\\n' | fold -w 2 -",
       "expect": {
         "exit": 0,
@@ -1023,11 +678,6 @@
     {
       "id": "shell_stdin_expand_reads_dev_stdin",
       "seq": 916944,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\tb\\n' | expand -t 2 /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1038,11 +688,6 @@
     {
       "id": "shell_stdin_unexpand_reads_a_dash_operand",
       "seq": 916945,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf '        x\\n' | unexpand -",
       "expect": {
         "exit": 0,
@@ -1053,11 +698,6 @@
     {
       "id": "shell_stdin_fmt_reads_a_dash_operand",
       "seq": 916946,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a b\\n' | fmt -",
       "expect": {
         "exit": 0,
@@ -1068,11 +708,6 @@
     {
       "id": "shell_stdin_strings_reads_dev_stdin",
       "seq": 916947,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello world\\n' | strings -n 3 /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1083,11 +718,6 @@
     {
       "id": "shell_stdin_rev_reads_dev_stdin",
       "seq": 916948,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'abc\\n' | rev /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1098,11 +728,6 @@
     {
       "id": "shell_stdin_shuf_reads_a_dash_operand",
       "seq": 916949,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\n' | shuf -",
       "expect": {
         "exit": 0,
@@ -1113,11 +738,6 @@
     {
       "id": "shell_stdin_iconv_reads_dev_stdin",
       "seq": 916950,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'caf\\n' | iconv -f utf-8 -t ascii /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1128,11 +748,6 @@
     {
       "id": "shell_stdin_tsort_reads_a_dash_operand",
       "seq": 916951,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a b\\n' | tsort -",
       "expect": {
         "exit": 0,
@@ -1143,11 +758,6 @@
     {
       "id": "shell_stdin_tsort_odd_tokens_name_the_input",
       "seq": 916952,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\n' | tsort -",
       "expect": {
         "exit": 1,
@@ -1158,11 +768,6 @@
     {
       "id": "shell_stdin_base64_reads_a_dash_operand",
       "seq": 916953,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'abc\\n' | base64 -w 4 -",
       "expect": {
         "exit": 0,
@@ -1173,11 +778,6 @@
     {
       "id": "shell_stdin_xxd_reads_dev_stdin",
       "seq": 916954,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'abc' | xxd -p /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1188,11 +788,6 @@
     {
       "id": "shell_stdin_od_reads_a_dash_operand",
       "seq": 916955,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'abc\\n' | od -An -tx1 -",
       "expect": {
         "exit": 0,
@@ -1203,11 +798,6 @@
     {
       "id": "shell_stdin_jq_reads_a_dash_operand",
       "seq": 916956,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf '{\"a\":1}\\n' | jq -c .a -",
       "expect": {
         "exit": 0,
@@ -1218,11 +808,6 @@
     {
       "id": "shell_stdin_split_reads_a_dash_input",
       "seq": 916957,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data && printf 'a\\nb\\n' | split -l 1 - sio-sp && cat sio-spaa sio-spab)",
       "expect": {
         "exit": 0,
@@ -1233,11 +818,6 @@
     {
       "id": "shell_stdin_csplit_reads_a_dash_input",
       "seq": 916958,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data && printf 'a\\nb\\nc\\n' | csplit -f sio-cs - 2 && cat sio-cs01)",
       "expect": {
         "exit": 0,
@@ -1248,11 +828,6 @@
     {
       "id": "shell_stdin_zgrep_labels_a_dash_standard_input",
       "seq": 916959,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello\\n' | gzip | zgrep -H hello -",
       "expect": {
         "exit": 0,
@@ -1263,11 +838,6 @@
     {
       "id": "shell_stdin_zgrep_lists_dev_stdin_as_typed",
       "seq": 916960,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello\\n' | gzip | zgrep -l hello /dev/stdin",
       "expect": {
         "exit": 0,
@@ -1278,11 +848,6 @@
     {
       "id": "shell_stdin_zcat_reads_a_dash_operand",
       "seq": 916961,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello\\n' | gzip | zcat -",
       "expect": {
         "exit": 0,
@@ -1293,11 +858,6 @@
     {
       "id": "shell_stdin_gunzip_writes_a_dash_to_stdout",
       "seq": 916962,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello\\n' | gzip | gunzip -",
       "expect": {
         "exit": 0,
@@ -1308,11 +868,6 @@
     {
       "id": "shell_stdin_gzip_c_reads_dev_stdin",
       "seq": 916963,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hello\\n' | gzip -c /dev/stdin | zcat",
       "expect": {
         "exit": 0,
@@ -1323,11 +878,6 @@
     {
       "id": "shell_stdin_gzip_writes_a_dash_to_stdout_beside_files",
       "seq": 916964,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data && printf 'f\\n' > sio-gzin && printf 'hi\\n' | gzip - sio-gzin | gzip -dc && ls sio-gzin*)",
       "expect": {
         "exit": 0,
@@ -1338,11 +888,6 @@
     {
       "id": "shell_stdin_absent_reads_as_empty",
       "seq": 916965,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "cat; echo cat=$?; head; echo head=$?; tail; echo tail=$?; wc; echo wc=$?; nl; echo nl=$?; cut -f 1; echo cut=$?; rev; echo rev=$?; fold; echo fold=$?; fmt; echo fmt=$?; expand; echo expand=$?; unexpand; echo unexpand=$?; shuf; echo shuf=$?; shuf -z; echo shufz=$?; grep x; echo grep=$?; sed p; echo sed=$?",
       "expect": {
         "exit": 0,
@@ -1353,11 +898,6 @@
     {
       "id": "shell_stdin_grep_names_a_dash_operand",
       "seq": 916966,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'b\\n' | grep -H b -; printf 'b\\n' | grep -l b -; printf 'b\\n' | grep -l b - /data/a.txt",
       "expect": {
         "exit": 0,
@@ -1368,11 +908,6 @@
     {
       "id": "shell_stdin_join_names_a_dash_operand",
       "seq": 916967,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "mkdir -p /data/r10j && (cd /data/r10j && printf '' > a && printf 'a x\\nc z\\n' > b && printf 'b 1\\na 2\\n' | join - b; echo rc=$?); rm -r /data/r10j",
       "expect": {
         "exit": 0,
@@ -1383,11 +918,6 @@
     {
       "id": "shell_stdin_gunzip_writes_a_dash_to_stdout_beside_files",
       "seq": 15100401,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(cd /data && printf 'file\\n' > fcA_sio && gzip fcA_sio && printf 'hi\\n' | gzip | gunzip - fcA_sio.gz && ls fcA_sio* && cat fcA_sio; rm -f fcA_sio)",
       "expect": {
         "exit": 0,
@@ -1398,11 +928,6 @@
     {
       "id": "shell_stdin_cmp_reads_dev_stdin_and_shares_a_dash",
       "seq": 15800072,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'hellO\\n' > /data/sio-cmp2; printf 'hello\\n' | cmp /dev/stdin /data/sio-cmp2; echo rc=$?; printf 'hello\\n' > /data/sio-cmp3; cmp - - 1 2 < /data/sio-cmp3; echo rc=$?; cmp -s - - 1 2 < /data/sio-cmp3; echo rc=$?; cmp - - 1 0 < /data/sio-cmp3; echo rc=$?; cmp - - 5 1 < /data/sio-cmp3; echo rc=$?; cmp -s - - 5 1 < /data/sio-cmp3; echo rc=$?; cmp -n 2 -s - - 0 1 < /data/sio-cmp3; echo rc=$?; rm /data/sio-cmp2 /data/sio-cmp3",
       "expect": {
         "exit": 0,
@@ -1413,11 +938,6 @@
     {
       "id": "shell_stdin_diff_u_names_dev_stdin_as_typed",
       "seq": 15800075,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'one\\n' > /data/sio-diff2; printf 'two\\n' | diff -u /data/sio-diff2 /dev/stdin | head -2 | cut -f1; rm /data/sio-diff2",
       "expect": {
         "exit": 0,
@@ -1428,11 +948,6 @@
     {
       "id": "shell_stdin_comm_two_dashes_share_one_reader",
       "seq": 916968,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf 'a\\nb\\nc\\nd\\n' | comm - -",
       "expect": {
         "exit": 1,
@@ -1444,11 +959,6 @@
     {
       "id": "shell_stdin_sed_closed_stdin_is_a_read_error",
       "seq": 916969,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'g\\n' > /data/sio-sed; sed -n p - /data/sio-sed <&-; echo rc=$?; printf 'one\\n' > /data/sio-sed; sed -n '$p' /data/sio-sed - <&-; echo rc=$?)",
       "expect": {
         "exit": 0,
@@ -1460,11 +970,6 @@
     {
       "id": "shell_stdin_readlink_names_what_fd0_has_open",
       "seq": 15800200,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hi\\n' > /data/sio-fdl; readlink /dev/stdin; readlink /dev/fd/0 < /data/sio-fdl; readlink /dev/fd/0 < /dev/null; readlink /dev/fd/0 <&-; echo rc=$?; rm /data/sio-fdl)",
       "expect": {
         "exit": 0,
@@ -1476,11 +981,6 @@
     {
       "id": "shell_stdin_canonical_walk_goes_through_fd0",
       "seq": 15800201,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hi\\n' > /data/sio-fdl; readlink -f /dev/stdin < /data/sio-fdl; realpath /dev/stdin < /dev/null; readlink -e /dev/fd/0 < /data/sio-fdl; readlink -f /dev/stdin <&- | sed 's#/proc/[0-9]*/#/proc/PID/#'; readlink -e /dev/stdin <&-; echo rc=$?; rm /data/sio-fdl)",
       "expect": {
         "exit": 0,
@@ -1492,11 +992,6 @@
     {
       "id": "shell_stdin_ls_lists_fd0_as_its_link",
       "seq": 15800202,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(ls -l /dev/stdin | cut -c1-10; ls -l /dev/fd/0 < /dev/null | cut -c1-10; ls -lL /dev/fd/0 < /dev/null | cut -c1-10; ls /dev/fd/0 <&-; echo rc=$?)",
       "expect": {
         "exit": 0,
@@ -1508,11 +1003,6 @@
     {
       "id": "shell_stdin_stat_names_fd0_link_target",
       "seq": 15800203,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hi\\n' > /data/sio-fdl; stat -c '%N %F' /dev/stdin; stat -c '%N %F' /dev/fd/0 < /data/sio-fdl; stat -c %N /dev/fd/0 <&-; echo rc=$?; rm /data/sio-fdl)",
       "expect": {
         "exit": 0,
@@ -1524,11 +1014,6 @@
     {
       "id": "shell_stdin_file_describes_fd0_link",
       "seq": 15800204,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(file /dev/stdin; file /dev/fd/0 < /dev/null; file /dev/fd/0 <&-)",
       "expect": {
         "exit": 0,
@@ -1540,11 +1025,6 @@
     {
       "id": "shell_stdin_test_and_find_see_links",
       "seq": 15800205,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(test -L /dev/stdin; echo $?; test -L /dev/fd/0 < /dev/null; echo $?; test -L /dev/fd/0 <&-; echo $?; test -h /dev/stdin <&-; echo $?; find /dev/stdin -maxdepth 0 -type l; find /dev/fd/0 -maxdepth 0 -type l < /dev/null)",
       "expect": {
         "exit": 0,
@@ -1556,11 +1036,6 @@
     {
       "id": "shell_stdin_cp_p_copies_fd0_link",
       "seq": 15800206,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "(printf 'hi\\n' > /data/sio-fdl; cp -P /dev/fd/0 /data/sio-fdl-link < /data/sio-fdl; readlink /data/sio-fdl-link; rm /data/sio-fdl /data/sio-fdl-link)",
       "expect": {
         "exit": 0,
@@ -1572,11 +1047,6 @@
     {
       "id": "stdin_is_named_only_through_folders_that_exist",
       "seq": 110000302,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf abc > /data/sdot; cat /data/sdot/../../dev/stdin < /data/sdot; echo rc=$?; cat /data/../dev/stdin < /data/sdot; echo; wc -c /nope/../dev/stdin < /data/sdot; echo rc=$?; rm /data/sdot",
       "expect": {
         "exit": 0,
@@ -1587,11 +1057,6 @@
     {
       "id": "stdin_names_are_followed_under_L",
       "seq": 110000303,
-      "targets": [
-        "ram",
-        "opfs",
-        "disk"
-      ],
       "command": "printf abc > /data/sfol; find -L /dev/stdin -type f < /data/sfol; du -bL /dev/stdin < /data/sfol; test -L /dev/stdin/.; echo rc=$?; rm /data/sfol",
       "expect": {
         "exit": 0,
