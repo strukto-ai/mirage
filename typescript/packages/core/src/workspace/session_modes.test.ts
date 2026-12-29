@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { command, type CommandFn } from '../commands/config.ts'
+import { type Command, command, type CommandFn } from '../commands/config.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { setCurrentSession } from '../context/session_context.ts'
 import { IOResult } from '../io/types.ts'
@@ -207,10 +207,67 @@ describe('per-session mount grants', () => {
     for (const operand of ['/b/secret.txt', '']) {
       session.cwd = shape === 'tree' || operand === '' ? '/b' : '/'
       const refused = await ws.shell(`${prog} ${operand}`, { sessionId: 'agent' })
+      if (shape === 'flat' && operand !== '') {
+        const gone = await ws.shell(`${prog} /nowhere/secret.txt`, { sessionId: 'agent' })
+        expect([refused.exitCode, stderrStr(refused)]).toEqual([
+          gone.exitCode,
+          stderrStr(gone).replace('/nowhere/', '/b/'),
+        ])
+        continue
+      }
       expect(refused.exitCode).toBe(127)
       expect(stderrStr(refused)).toBe(`bash: line 1: ${prog}: command not found\n`)
       expect(calls).toEqual([])
     }
+  })
+
+  it.each([
+    'cat /b/f',
+    'cat /b/f /a/f',
+    'cat /a/f /b/f',
+    'cat /b/f.log',
+    'cat --help /b/f',
+    'ls /b',
+    'ls --bogus /b',
+    'ls /b /a',
+    'stat -c %n /b/f',
+    'wc -l /b/f /a/f',
+    'rm -f /b/f',
+    'find /b /a',
+    'cp /b/f /a/g',
+    'meter /b/f',
+    'meter read /b/f',
+    'man meter',
+    'xargs cat <<< /b/f',
+  ])('a hidden mount reads the same whatever it registers: %s', async (line) => {
+    const called: string[] = []
+    const own = (name: string, filetype: string | null = null): Command[] =>
+      command({
+        name,
+        vfs: 'ram',
+        filetype,
+        spec: new CommandSpec({
+          arguments: [new Argument('-n'), new Argument('paths', { type: 'path', nargs: '*' })],
+        }),
+        fn: () => {
+          called.push(name)
+          return [ENC.encode('own\n'), new IOResult()]
+        },
+      })
+    const answer = async (...commands: Command[]): Promise<unknown> => {
+      const { ws, a, b } = makeGrantsWorkspace()
+      for (const vfs of [a, b]) vfs.store.files.set('/f', ENC.encode('x\n'))
+      ws.mount('/b').registerCommands(commands)
+      ws.createSession('agent', { profile: { paths: { hide: ['/b'] } } })
+      const io = await ws.shell(line, { sessionId: 'agent' })
+      return [io.exitCode, stdoutStr(io), stderrStr(io)]
+    }
+    const names = ['ls', 'stat', 'wc', 'rm', 'find', 'cp', 'meter', 'meter read']
+    const owned = names.flatMap((name) => own(name))
+    // The second answers for a file type alone.
+    for (const cat of [own('cat'), own('cat', '.log')])
+      expect(await answer(...owned, ...cat)).toEqual(await answer())
+    expect(called).toEqual([])
   })
 
   it('a user-defined root mount is governed like any other', async () => {

@@ -1139,7 +1139,7 @@ def _spanning(
             if owner is not None:
                 mount_prefixes.add(norm_dir(owner))
         else:
-            m = registry.try_mount_for(s.virtual)
+            m = registry.shown_mount_for(s.virtual, session_access(session))
             if m is not None:
                 mount_prefixes.add(m.prefix)
     if len(mount_prefixes) <= 1:

@@ -2642,6 +2642,14 @@ export class MountEntry {
   }
 
   /**
+   * Whether a user command (`isUserCommand`) answers to this name here, for one
+   * file type alone or for every file. Mirrors Python's MountEntry.overrides.
+   */
+  overrides(cmdName: string): boolean {
+    return [...this.userKeys].some((key) => this.cmds.get(key)?.name === cmdName)
+  }
+
+  /**
    * Whether `cmd` is a user command: one this mount serves that is not
    * mirage's own, registered through `registerCommands` (a VFS's handed
    * commands among them) rather than as a builtin. Mirrors Python's

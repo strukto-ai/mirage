@@ -999,8 +999,8 @@ class MountRegistry:
         Command names may span several words (``gws docs documents
         get``), git-style. A nested name resolves from anywhere its
         owning mount is reachable, so this scans every mount (mirroring
-        ``mount_for_command``) and returns the longest prefix any mount
-        recognises, or 1 (bare first token) when none does.
+        ``mount_for_command``) and returns the longest prefix any mount the
+        session sees recognises, or 1 (bare first token) when none does.
 
         Args:
             words (list[str]): expanded leading words of a command line.
@@ -1018,7 +1018,11 @@ class MountRegistry:
         if self._root is not None:
             candidates.append(self._root)
         for mount in candidates:
-            best = max(best, mount.longest_command_match(words))
+            found = mount.longest_command_match(words)
+            if found > best and path_visible(
+                session_visibility(), mount.prefix
+            ):
+                best = found
         return best
 
     def command_mount(
@@ -1055,8 +1059,9 @@ class MountRegistry:
     ) -> list[MountEntry]:
         """The bound mount, or the ordered mounts a pathless run can reach.
 
-        A bound path keeps its owner so the dispatcher answers hidden
-        operands as absent; visibility filters only the fallback search.
+        A bound path keeps its owner so the dispatcher answers operands that
+        are not there; visibility filters the fallback search, and an owner
+        whose own command the session cannot run (``_stand_in``).
 
         Args:
             cmd_name (str): command name.
@@ -1067,14 +1072,58 @@ class MountRegistry:
         visible = self.visible_mounts(
             access.session_id if access is not None else None
         )
-        mount = _owning_mount(
-            visible, path_scopes[0].virtual if path_scopes else cwd
-        )
+        at = path_scopes[0].virtual if path_scopes else cwd
+        mount = _owning_mount(visible, at)
+        if (
+            mount is not None
+            and mount.overrides(cmd_name)
+            and not path_visible(session_visibility(access), mount.prefix)
+        ):
+            mount = self._stand_in(
+                cmd_name, mount, path_scopes, visible, access
+            )
         if mount is not None and mount.resolve_command(cmd_name) is not None:
             return [mount]
         if mount is not None and path_scopes:
             return []
         return self._fallback_candidates(cmd_name, access, visible)
+
+    def _stand_in(
+        self,
+        cmd_name: str,
+        owner: MountEntry,
+        path_scopes: list[PathSpec],
+        visible: list[MountEntry],
+        access: SessionAccess | None,
+    ) -> MountEntry:
+        """The mount a line binds to where ``owner``, whose own command
+        answers to the name, is not shown: one that runs mirage's own, which
+        asks the dispatcher for the path and reports it missing. For a name
+        mirage has no command by, the mount that would hold the path where
+        that one lacks it too, and otherwise ``owner``, which refuses to run
+        it. No mount's own command is handed the path.
+
+        Args:
+            cmd_name (str): command name.
+            owner (MountEntry): the mount that holds the path.
+            path_scopes (list[PathSpec]): the line's paths, first one binds.
+            visible (list[MountEntry]): the mounts to choose from.
+            access (SessionAccess | None): owner, else the current session.
+        """
+        shown = (
+            self.shown_mount_for(path_scopes[0].virtual, access)
+            if path_scopes
+            else None
+        )
+        for mount in (shown, *visible):
+            if (
+                mount is not None
+                and not mount.overrides(cmd_name)
+                and mount.resolve_command(cmd_name) is not None
+            ):
+                return mount
+        lacks = shown is not None and shown.resolve_command(cmd_name) is None
+        return shown if shown is not None and lacks else owner
 
     def invocation_candidates(
         self,
@@ -1261,7 +1310,7 @@ class MountRegistry:
         """
         mount = self.execution_mount(cmd_name, path_scopes, cwd, argv, access)
         if mount is None and path_scopes:
-            owner = self.try_mount_for(path_scopes[0].virtual)
+            owner = self.shown_mount_for(path_scopes[0].virtual, access)
             if owner is not None:
                 raise MountCommandUnsupported(
                     cmd_name,
@@ -1333,6 +1382,35 @@ class MountRegistry:
             for m in self._mounts
             if m.visible is None or m.visible(session_id)
         ]
+
+    def shown_mounts(
+        self, access: SessionAccess | None = None
+    ) -> list[MountEntry]:
+        """The mounts whose roots a session sees.
+
+        Args:
+            access (SessionAccess | None): owner, else the current session.
+        """
+        visibility = session_visibility(access)
+        return [
+            m
+            for m in self.visible_mounts(
+                access.session_id if access is not None else None
+            )
+            if path_visible(visibility, m.prefix)
+        ]
+
+    def shown_mount_for(
+        self, path: str, access: SessionAccess | None = None
+    ) -> MountEntry | None:
+        """The mount a session finds a path on, which for a path that is not
+        there is the one that would hold it.
+
+        Args:
+            path (str): an absolute virtual path.
+            access (SessionAccess | None): owner, else the current session.
+        """
+        return _owning_mount(self.shown_mounts(access), path)
 
     @property
     def version(self) -> int:

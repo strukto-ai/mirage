@@ -241,7 +241,7 @@ def _command_page(name: str, registry: MountRegistry) -> ManPage | None:
         name (str): the word.
         registry (MountRegistry): registry holding the mounts.
     """
-    for mount in registry.mounts():
+    for mount in registry.shown_mounts():
         if mount.prefix == DEV_PREFIX:
             continue
         cmd = mount.resolve_command(name)
@@ -361,7 +361,7 @@ def _all_pages(registry: MountRegistry) -> list[ManPage]:
         *(name for name in SHELL_SYNOPSES if name in BASH_BUILTINS),
         *_SHELL_WORDS,
     }
-    for mount in registry.mounts():
+    for mount in registry.shown_mounts():
         if mount.prefix != DEV_PREFIX:
             words.update(cmd.name for cmd in mount.all_commands())
     words.update(w for w, (runs, _) in EXEC_WRAPPERS.items() if runs in words)

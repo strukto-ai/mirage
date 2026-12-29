@@ -193,7 +193,7 @@ function shellPage(name: string): ManPage | null {
  * runs, as Debian links one to the other.
  */
 function commandPage(name: string, registry: MountRegistry): ManPage | null {
-  for (const mount of registry.allMounts()) {
+  for (const mount of registry.shownMounts()) {
     if (mount.prefix === DEV_PREFIX) continue
     const cmd = mount.resolveCommand(name)
     if (cmd !== null) return specPage(name, cmd.spec)
@@ -278,7 +278,7 @@ function allPages(registry: MountRegistry): ManPage[] {
     ...Object.keys(SHELL_SYNOPSES).filter((name) => BASH_BUILTINS.has(name)),
     ...SHELL_WORDS,
   ])
-  for (const mount of registry.allMounts()) {
+  for (const mount of registry.shownMounts()) {
     if (mount.prefix !== DEV_PREFIX) for (const cmd of mount.allCommands()) words.add(cmd.name)
   }
   for (const [word, [runs]] of EXEC_WRAPPERS) if (words.has(runs)) words.add(word)

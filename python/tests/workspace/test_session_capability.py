@@ -98,8 +98,11 @@ async def test_hidden_mounts_never_run_custom_handlers_for_bound_paths_or_cwd():
     )
     try:
         named = await ws.shell("stamp /hidden/file", session_id="agent")
-        assert named.exit_code == 127
-        assert named.stderr == b"bash: line 1: stamp: command not found\n"
+        gone = await ws.shell("stamp /nowhere/file", session_id="agent")
+        assert (named.exit_code, named.stderr) == (
+            gone.exit_code,
+            gone.stderr.replace(b"/nowhere/", b"/hidden/"),
+        )
         session.cwd = "/hidden"
         for line, name in (
             ("stamp", "stamp"),
@@ -114,6 +117,71 @@ async def test_hidden_mounts_never_run_custom_handlers_for_bound_paths_or_cwd():
         assert called == []
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cat /b/f",
+        "cat /b/f /a/f",
+        "cat /a/f /b/f",
+        "cat /b/f.log",
+        "cat --help /b/f",
+        "ls /b",
+        "ls --bogus /b",
+        "ls /b /a",
+        "stat -c %n /b/f",
+        "wc -l /b/f /a/f",
+        "rm -f /b/f",
+        "find /b /a",
+        "cp /b/f /a/g",
+        "meter /b/f",
+        "meter read /b/f",
+        "man meter",
+        "xargs cat <<< /b/f",
+    ],
+)
+async def test_a_hidden_mount_reads_the_same_whatever_it_registers(line):
+    called = []
+    files = Argument("paths", type="path", nargs="*")
+
+    def own(name, filetype=None):
+        @command(
+            name,
+            vfs="ram",
+            spec=CommandSpec(arguments=(Argument("-n"), files)),
+            filetype=filetype,
+        )
+        async def handler(client, paths, texts, ctx):
+            called.append(name)
+            return b"own\n", IOResult()
+
+        return handler
+
+    async def answer(*own_commands):
+        ws = Workspace(
+            {"/a": _seed("f", b"x\n"), "/b": _seed("f", b"x\n")},
+            mode=MountMode.WRITE,
+        )
+        ws.mount("/b").register_commands(own_commands)
+        ws.create_session("agent", profile={"paths": {"hide": ["/b"]}})
+        try:
+            io = await ws.shell(line, session_id="agent")
+            return (
+                io.exit_code,
+                await io.stdout_str(),
+                await io.stderr_str(),
+            )
+        finally:
+            await ws.close()
+
+    names = ("ls", "stat", "wc", "rm", "find", "cp", "meter", "meter read")
+    # One of them answers for a file type alone.
+    owned = [own(name) for name in names]
+    for cat in (own("cat"), own("cat", ".log")):
+        assert await answer(*owned, cat) == await answer()
+    assert called == []
 
 
 def test_a_mount_the_role_does_not_name_stays_reachable():

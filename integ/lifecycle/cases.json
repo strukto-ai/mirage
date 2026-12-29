@@ -7999,6 +7999,213 @@
           }
         }
       ]
+    },
+    {
+      "id": "a-path-out-of-view-is-missing-whatever-its-mount-registers",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo x | tee /own/a > /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "cat",
+          "stdout": "own cat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "ls",
+          "stdout": "own ls\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "stat",
+          "stdout": "own stat\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "rm",
+          "stdout": "own rm\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter",
+          "stdout": "own meter\n"
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter read",
+          "stdout": "own meter read\n"
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /ram/a /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a /ram/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "x\n",
+              "stderr": "cat: /own/a: No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: cannot access '/own': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls /own /ram",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/ram:\na\n",
+              "stderr": "ls: cannot access '/own': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "stat -c %n /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "stat: cannot statx '/own/a': No such file or directory\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rm -f /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 127,
+              "stdout": "",
+              "stderr": "bash: line 1: meter: command not found\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter read /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 127,
+              "stdout": "",
+              "stderr": "bash: line 1: meter: command not found\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "man meter",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 16,
+              "stdout": "",
+              "stderr": "No manual entry for meter\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /own/a; meter read",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "own cat\nown meter read\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
     }
   ]
 }

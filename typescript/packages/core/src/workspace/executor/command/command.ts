@@ -909,7 +909,7 @@ function spanning(
       const owner = reader.visible(s) ? reader.mountOf(s) : null
       if (owner !== null) mountPrefixes.add(normDir(owner))
     } else {
-      const m = registry.tryMountFor(s.virtual)
+      const m = registry.shownMountFor(s.virtual, sessionAccess(session))
       if (m !== null) mountPrefixes.add(m.prefix)
     }
   }

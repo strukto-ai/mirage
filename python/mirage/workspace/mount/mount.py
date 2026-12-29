@@ -973,6 +973,15 @@ class MountEntry:
         for rc in commands:
             self._user_keys.discard(self._put(rc))
 
+    def overrides(self, cmd_name: str) -> bool:
+        """Whether a user command (``_is_user_command``) answers to this name
+        here, for one file type alone or for every file.
+
+        Args:
+            cmd_name (str): the command's name.
+        """
+        return any(name == cmd_name for name, _ in self._user_keys)
+
     def _is_user_command(self, cmd: Command) -> bool:
         """Whether ``cmd`` is a user command: one a VFS was handed
         (``vfs.commands()``) or one registered later
