@@ -14,7 +14,13 @@
 
 import { PaginationStalledError } from '../api/errors.ts'
 import { callerSignal, currentCaller } from '../../context/session_context.ts'
-import { ABORT_JOIN_MS, runCancellable, hasAborted, makeAbortError } from '../../utils/abort.ts'
+import {
+  ABORT_JOIN_MS,
+  abortable,
+  runCancellable,
+  hasAborted,
+  makeAbortError,
+} from '../../utils/abort.ts'
 import { MoveError } from '../../errors/types.ts'
 import { CONDITION_SUPPORT } from './constants.ts'
 import { ByteSpool } from '../../io/spool.ts'
@@ -87,10 +93,11 @@ async function* listPages(
     const page: Record<string, unknown> = { ...input }
     if (continuationToken !== undefined) page.ContinuationToken = continuationToken
     if (hasAborted(signal)) throw makeAbortError(signal)
-    const resp = (await conn.send(
+    const pending = conn.send(
       new conn.mod.ListObjectsV2Command(page),
       signal === undefined ? undefined : { abortSignal: signal },
-    )) as Listing
+    )
+    const resp = (await abortable(pending, signal)) as Listing
     if (hasAborted(signal)) throw makeAbortError(signal)
     continuationToken = resp.IsTruncated === true ? resp.NextContinuationToken : undefined
     if (resp.IsTruncated === true) {

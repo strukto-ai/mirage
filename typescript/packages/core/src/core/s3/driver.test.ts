@@ -73,6 +73,38 @@ describe('an S3 listing', () => {
     },
   )
 
+  it('preserves the abort reason while a listing request is pending', async () => {
+    const controller = new AbortController()
+    let started!: () => void
+    const sending = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let finish!: () => void
+    const response = new Promise<Record<string, unknown>>((resolve) => {
+      finish = () => {
+        resolve({})
+      }
+    })
+    const conn: S3Conn = {
+      config: { bucket: 'b' } as S3Config,
+      mod: { ListObjectsV2Command: Command } as unknown as S3Module,
+      send: () => {
+        started()
+        return response
+      },
+    }
+    const first = bindCaller({ ...currentCaller(), fileSignal: controller.signal }, () =>
+      DRIVER.listChildren(conn, '')[Symbol.asyncIterator]().next(),
+    )
+    await sending
+    controller.abort('stop')
+    try {
+      await expect(first).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    } finally {
+      finish()
+    }
+  })
+
   it('discards a listing page that resolves after cancellation', async () => {
     const controller = new AbortController()
     const conn: S3Conn = {

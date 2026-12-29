@@ -344,6 +344,69 @@ describe('createBrowserS3Client — command dispatch', () => {
     expect(calls[0]?.opts).toEqual({ listPrefix: '' })
   })
 
+  it('LIST never fetches a URL signed after cancellation', async () => {
+    const stop = new AbortController()
+    const { provider } = makeProvider(() => {
+      stop.abort()
+      return 'https://signed/list'
+    })
+    fetchHandle = installTimeout(() => new Response(''))
+    const client = createBrowserS3Client(cfg(provider))
+    const cmd = new BROWSER_S3_MODULE.ListObjectsV2Command({ Bucket: 'b' })
+    await expect(client.send(cmd, { abortSignal: stop.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(fetchHandle.calls).toHaveLength(0)
+  })
+
+  it.each(['headers', 'body'])('LIST cancels a fetch waiting for its %s', async (phase) => {
+    const stop = new AbortController()
+    const { provider } = makeProvider(() => 'https://signed/list')
+    let body: ReadableStream<Uint8Array> | undefined
+    fetchHandle = installTimeout(({ init }) => {
+      const signal = init?.signal
+      if (phase === 'headers') {
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              reject(signal.reason as Error)
+            },
+            { once: true },
+          )
+        })
+      }
+      body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              controller.error(signal.reason)
+            },
+            { once: true },
+          )
+        },
+      })
+      return new Response(body)
+    })
+    const client = createBrowserS3Client(cfg(provider))
+    const cmd = new BROWSER_S3_MODULE.ListObjectsV2Command({ Bucket: 'b' })
+    vi.useFakeTimers()
+    try {
+      const pending = client.send(cmd, { abortSignal: stop.signal })
+      await vi.advanceTimersByTimeAsync(0)
+      if (phase === 'body') expect(body?.locked).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
+      stop.abort()
+      expect(fetchHandle.calls[0]?.init?.signal?.aborted).toBe(true)
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      if (phase === 'body') expect(body?.locked).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('PUT sends body + Content-Type, returns {} on success', async () => {
     const { provider, calls } = makeProvider(() => 'https://signed/put')
     fetchHandle = installTimeout(() => new Response('', { status: 200 }))

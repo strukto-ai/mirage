@@ -239,6 +239,7 @@ async function sendBrowserCommand(
   defaultContentType: string | undefined,
   cmd: unknown,
   send: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const browserCmd = cmd as BrowserCommand<BrowserCmdTag, Record<string, unknown>>
   if (typeof browserCmd.__mirageTag !== 'string') {
@@ -323,7 +324,8 @@ async function sendBrowserCommand(
       if (input.ContinuationToken !== undefined)
         opts.listContinuationToken = input.ContinuationToken
       const url = await provider('/', 'LIST', opts)
-      const resp = await send(url)
+      signal?.throwIfAborted()
+      const resp = await send(url, signal === undefined ? undefined : { signal })
       if (resp.status === 403) throw makeDenied(opts.listPrefix)
       if (!resp.ok) {
         throw new Error(`S3 LIST failed: ${String(resp.status)} ${resp.statusText}`)
@@ -409,6 +411,7 @@ export function createBrowserS3Client(config: S3Config): S3SendClient {
   }
   const send = stallTimeout(config.timeout)
   return {
-    send: (cmd) => sendBrowserCommand(provider, config.defaultContentType, cmd, send),
+    send: (cmd, options) =>
+      sendBrowserCommand(provider, config.defaultContentType, cmd, send, options?.abortSignal),
   }
 }
