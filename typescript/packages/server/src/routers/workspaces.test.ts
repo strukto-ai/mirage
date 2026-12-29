@@ -727,6 +727,37 @@ describe('workspaces router', () => {
     }
   })
 
+  it('retries a clone if a tool it gives settings is replaced', async () => {
+    const app = buildApp({})
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
+    const tools = { t: { source: { cli: 'gh' }, config: { token: 'a' } } }
+    const given = { override: { tools: { t: { config: { token: 'b' } } } } }
+    try {
+      const made = await post('/v1/workspaces', { config: { mounts: {}, tools } })
+      expect(made.statusCode, made.body).toBe(201)
+      const url = `/v1/workspaces/${made.json<{ id: string }>().id}`
+      const claim = app.registry.claim.bind(app.registry)
+      const claiming = vi.spyOn(app.registry, 'claim').mockImplementation(async (...args) => {
+        const result = await claim(...args)
+        const removed = await app.inject({ method: 'DELETE', url: `${url}/tools/t` })
+        expect(removed.statusCode, removed.body).toBe(204)
+        const added = await post(`${url}/tools`, { tools })
+        expect(added.statusCode, added.body).toBe(204)
+        return result
+      })
+      const refused = await post(`${url}/clone`, given)
+      expect(refused.statusCode, refused.body).toBe(409)
+      expect(refused.body).toContain('tools changed during clone')
+      const plain = await post(`${url}/clone`, {})
+      expect(plain.statusCode, plain.body).toBe(201)
+      claiming.mockRestore()
+      const retry = await post(`${url}/clone`, given)
+      expect(retry.statusCode, retry.body).toBe(201)
+    } finally {
+      await app.close()
+    }
+  })
+
   it('runs a policy file the way it runs its policies', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-policy-file-'))
     writeFileSync(

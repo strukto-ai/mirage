@@ -18,7 +18,13 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Coroutine, Iterable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Coroutine,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -136,6 +142,7 @@ from mirage.workspace.store.base import WorkspaceStateStore
 from mirage.workspace.store.disk import DOT_IDS
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
 from mirage.workspace.tools.errors import ToolNotFoundError
+from mirage.workspace.tools.registry import tool_name
 from mirage.workspace.tools.types import ToolInstall
 
 logger = logging.getLogger(__name__)
@@ -629,14 +636,14 @@ async def _connection_view(
 
 
 async def _judged(
-    config: dict[str, Any], installed: Iterable[ToolInstall] = ()
+    config: dict[str, Any], installed: Mapping[str, ToolInstall] | None = None
 ) -> dict[str, Any]:
     """The config as the server's policies are shown it, read off the loop:
     the first use of a VFS or a CLI imports it.
 
     Args:
         config (dict[str, Any]): what ``_admit`` takes.
-        installed (Iterable[ToolInstall]): what ``_admit`` takes.
+        installed (Mapping[str, ToolInstall] | None): what ``_admit`` takes.
 
     Raises:
         HttpError: 400 for a value no loader takes.
@@ -650,7 +657,7 @@ async def _judged(
 async def _admit(
     request: Request,
     config: dict[str, Any],
-    installed: Iterable[ToolInstall] = (),
+    installed: Mapping[str, ToolInstall] | None = None,
 ) -> None:
     """Refuse a workspace the server's policies refuse, before any of it
     is built or any secret it names is read.
@@ -659,8 +666,8 @@ async def _admit(
         request (Request): the request, for the registry and its account.
         config (dict[str, Any]): the public connection view, a clone's
             override, or what a load rebuilds.
-        installed (Iterable[ToolInstall]): the tools a clone's override
-            gives new settings.
+        installed (Mapping[str, ToolInstall] | None): the tools a clone's
+            override gives new settings, by name.
 
     Raises:
         HttpError: 403 with the refusal's reason.
@@ -1425,13 +1432,21 @@ async def clone_workspace(
             ErrorCode.ALREADY_EXISTS, "workspace id already exists"
         )
     wid = req.id or new_workspace_id()
-    installed = src_entry.runner.ws.registry.tools.registrations()
-    await _admit(request, req.override or {}, installed.values())
+    override = req.override or {}
+    tools = src_entry.runner.ws.registry.tools
+    judged = {tool_name(tool): tool for tool in tools.registrations().values()}
+    await _admit(request, override, judged)
+    given = override.get("tools")
+    named = given if isinstance(given, dict) else {}
     mounts = src_entry.mount_connections.copy()
     reserved = set(mounts.values()) | set(src_entry.tool_connections.values())
     captured: dict[str, str] = {}
 
     def capture_tools(names: Iterable[str]) -> None:
+        if any(
+            tools.by_source(name) is not judged.get(name) for name in named
+        ):
+            raise HttpError(ErrorCode.CONFLICT, "tools changed during clone")
         for name in names:
             ref = src_entry.tool_connections.get(name)
             if ref is None:

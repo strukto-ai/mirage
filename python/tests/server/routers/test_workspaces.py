@@ -540,6 +540,43 @@ async def test_a_server_policy_reads_one_way_to_write_a_setting():
         )
 
 
+@pytest.mark.asyncio
+async def test_a_clone_retries_if_a_tool_it_gives_settings_is_replaced(
+    monkeypatch,
+):
+    app = build_app(idle_grace_seconds=10.0)
+    registry = app.state.registry
+    claim = registry.claim
+    tools = {"t": {"source": {"cli": "gh"}, "config": {"token": "a"}}}
+    given = {"override": {"tools": {"t": {"config": {"token": "b"}}}}}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        made = await client.post(
+            "/v1/workspaces", json={"config": {"mounts": {}, "tools": tools}}
+        )
+        assert made.status_code == 201, made.text
+        url = f"/v1/workspaces/{made.json()['id']}"
+
+        async def replace_during_claim(*args, **kwargs):
+            result = await claim(*args, **kwargs)
+            removed = await client.delete(f"{url}/tools/t")
+            assert removed.status_code == 204, removed.text
+            added = await client.post(f"{url}/tools", json={"tools": tools})
+            assert added.status_code == 204, added.text
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(registry, "claim", replace_during_claim)
+            refused = await client.post(f"{url}/clone", json=given)
+            plain = await client.post(f"{url}/clone", json={})
+        assert refused.status_code == 409, refused.text
+        assert "tools changed during clone" in refused.text
+        assert plain.status_code == 201, plain.text
+        retry = await client.post(f"{url}/clone", json=given)
+        assert retry.status_code == 201, retry.text
+
+
 _NO_MACHINES = """
 def pre_workspace(ctx):
     if "machines" in ctx["config"]:

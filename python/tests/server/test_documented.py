@@ -171,7 +171,7 @@ def test_an_overrides_settings_are_read_by_the_installed_tool():
     tools.install("t", cli_spec_for("gh"), {"token": "k"})
     written = _tool({"script": "x.py"}, token="k", timeout="30")
     shown = _tool({"script": "x.py"}, token="k", timeout=30.0)
-    installed = tools.registrations().values()
+    installed = tools.registrations()
     assert documented_config(written, installed) == shown
     bare = {"tools": {"t": {"config": {"timeout": "30"}}}}
     assert documented_config(bare, installed) == {

@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel
@@ -36,7 +36,6 @@ from mirage.types import MountMode, ReadPolicy, WritePolicy, parse_mount_mode
 from mirage.utils.path import norm, norm_dir
 from mirage.workspace.mount.read_policy import coerce_read_policy
 from mirage.workspace.mount.write_policy import coerce_write_policy
-from mirage.workspace.tools.registry import tool_name
 from mirage.workspace.tools.types import CLIInstall, ToolInstall
 
 logger = logging.getLogger(__name__)
@@ -50,7 +49,7 @@ WORDS: dict[str, Callable[[str], MountMode | ReadPolicy | WritePolicy]] = {
 
 
 def documented_config(
-    config: dict[str, Any], installed: Iterable[ToolInstall] = ()
+    config: dict[str, Any], installed: Mapping[str, ToolInstall] | None = None
 ) -> dict[str, Any]:
     """A config as the docs write one, for the server's ``pre_workspace``
     policies: each mount at its ``/prefix``, each setting under one name
@@ -60,8 +59,8 @@ def documented_config(
     Args:
         config (dict[str, Any]): a create's config, a clone's override, or
             what a load rebuilds.
-        installed (Iterable[ToolInstall]): the tools a clone's override
-            gives new settings.
+        installed (Mapping[str, ToolInstall] | None): the tools a clone's
+            override gives new settings, by name.
 
     Raises:
         ValueError: two mounts share a prefix, or a loader takes no such
@@ -73,9 +72,8 @@ def documented_config(
         view["mounts"] = _mounts_of(mounts)
     tools = config.get("tools")
     if isinstance(tools, dict):
-        held = {tool_name(install): install for install in installed}
         view["tools"] = {
-            name: _tool_of(block, held.get(name))
+            name: _tool_of(block, (installed or {}).get(name))
             for name, block in tools.items()
         }
     env = config.get("env")

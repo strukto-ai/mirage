@@ -28,7 +28,10 @@ const SCRIPT = { source: 'x = 1', language: 'python', module: false }
 const SDL = 'type Query { a: Int }'
 const APP = { private_key: 'k', installation_id: 2 }
 
-function shown(config: JsonObject, installed?: Iterable<ToolInstall>): Promise<JsonObject> {
+function shown(
+  config: JsonObject,
+  installed?: ReadonlyMap<string, ToolInstall>,
+): Promise<JsonObject> {
   return documentedConfig(config, { vfsSchemas: CONFIG_SCHEMAS }, installed)
 }
 
@@ -180,7 +183,7 @@ it("an installed tool's settings show under its own names, whatever source is wr
   const source = { script: 'x.py' }
   const written = tool(source, { token: 'k', baseUrl: 'https://h' })
   const documented = tool(source, { token: 'k', base_url: 'https://h' })
-  const installed = [...tools.registrations().values()]
+  const installed = tools.registrations()
   expect(await shown(written, installed)).toEqual(documented)
   const bare = { tools: { t: { config: { baseUrl: 'https://h' } } } }
   expect(await shown(bare, installed)).toEqual({
@@ -192,7 +195,7 @@ it.each([
   ['an OpenAPI', { operations: [] }],
   ['a GraphQL', { document: 'query Q { a }' }],
 ])("%s tool's override shows under its own names", async (_kind, source) => {
-  const installed = [{ name: 't', source }] as unknown as ToolInstall[]
+  const installed = new Map([['t', { name: 't', source } as unknown as ToolInstall]])
   expect(await shown({ tools: { t: { config: { baseUrl: 'https://h' } } } }, installed)).toEqual({
     tools: { t: { config: { base_url: 'https://h' } } },
   })
