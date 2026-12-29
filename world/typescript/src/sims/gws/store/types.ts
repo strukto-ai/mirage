@@ -228,11 +228,14 @@ export type PersonSource = 'CONTACT' | 'OTHER_CONTACT' | 'DOMAIN_PROFILE' | 'PRO
 export interface Person {
   id: string
   source: PersonSource
+  // The address of the person whose it is, null for the world's own account.
+  owner: string | null
   fields: JsonObj
   updated: string
 }
 
 export interface ContactGroup {
   name: string
+  owner: string | null
   updated: string
 }

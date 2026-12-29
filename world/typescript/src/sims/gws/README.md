@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `0ac216c26c853cb23d20c5985f4900d284ff178548122221ec8dba6333183681`. A world that holds another digest in a
+Schema sha256: `1e34ea7cc9ea6b2eb5eaa2b14b5267b9e55c9e30ea9c0e3553171e66b0124932`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -470,6 +470,7 @@ Table `Person`; key `id`.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
 | `source` | string | yes |  |  |
+| `owner` | string | no |  |  |
 | `fields` | string | no | `"{}"` |  |
 | `updated` | string | yes |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
@@ -482,6 +483,7 @@ Table `ContactGroup`; key `id`.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
 | `name` | string | yes |  |  |
+| `owner` | string | no |  |  |
 | `updated` | string | yes |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
@@ -967,6 +969,8 @@ dataset_info:
         dtype: string
       - name: source
         dtype: string
+      - name: owner
+        dtype: string
       - name: fields
         dtype: string
       - name: updated
@@ -978,6 +982,8 @@ dataset_info:
       - name: id
         dtype: string
       - name: name
+        dtype: string
+      - name: owner
         dtype: string
       - name: updated
         dtype: string

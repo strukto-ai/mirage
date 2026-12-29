@@ -134,6 +134,12 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - a key naming no person sends mail that reaches no one
 //   - Gmail search matches whole words, not their stems, and knows no AROUND,
 //     size or list operators
+//   - a mail sent adds nobody to Other contacts, and the directory is open to
+//     every asker, whatever their domain
+//   - another person's Other contacts and account profile are missing, as their
+//     contacts are on live Google; live, neither of the two was tried
+//   - a guess, not tried on live Google: somebody no row describes has a people/me
+//     of their address and name
 //   - an event repeats daily, weekly, monthly or yearly, as in Calendar, and
 //     BYHOUR, BYMINUTE and BYSECOND change nothing
 //   - an instance its series no longer has is there again, as the series has it,

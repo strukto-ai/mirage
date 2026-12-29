@@ -6075,6 +6075,269 @@ async function keyedSim(): Promise<{
   return { home, as }
 }
 
+// Each person has contacts and groups of their own, which nobody else can reach;
+// the company's directory is everybody's.
+async function testAddressBooks(): Promise<void> {
+  const { home, as } = await keyedSim()
+  const [ana, ben, integ] = ['ana.ruiz@acme.test', 'ben.low@acme.test', 'integ@example.com']
+  const nameless = 'gws-integ-token'
+  const dot = 'JoDoe@gmail.com'
+  const mask = 'personFields=names,emailAddresses,memberships'
+  const shown = (body: Obj, list: string): (JsonValue | undefined)[] =>
+    arr(body[list]).map((one) => obj(arr(obj(obj(one).person ?? one).names)[0]).displayName)
+  const people = async (who: string): Promise<(JsonValue | undefined)[]> =>
+    shown((await as(who, 'GET', `/v1/people/me/connections?${mask}`)).body, 'connections')
+  const groups = async (who: string): Promise<string[]> =>
+    field((await as(who, 'GET', '/v1/contactGroups')).body.contactGroups, 'name').slice(0, -8)
+  const added = async (who: string, givenName: string): Promise<Obj> =>
+    (await as(who, 'POST', '/v1/people:createContact', { names: [{ givenName }] })).body
+  try {
+    const updated = '2026-01-01T00:00:00Z'
+    const person = (id: string, source: string, name: string, owner?: string): JsonValue => ({
+      id,
+      source,
+      fields: { names: [{ givenName: name }] },
+      updated,
+      ...(owner === undefined ? {} : { owner }),
+    })
+    const rows = {
+      persons: [
+        person('people/a1', 'CONTACT', 'Plumber', ana),
+        person('people/b1', 'CONTACT', 'Roofer', 'Ben.Low@Acme.test'),
+        person('people/w1', 'CONTACT', 'Locksmith'),
+        person('people/i1', 'CONTACT', 'Glazier', integ),
+        person('people/d1', 'DOMAIN_PROFILE', 'Dora'),
+        person('people/p1', 'PROFILE', 'Benjamin', ben),
+        person('otherContacts/o1', 'OTHER_CONTACT', 'Caller', ana),
+        person('people/c0001', 'CONTACT', 'Tiler', dot),
+        person('people/me', 'PROFILE', 'World'),
+      ],
+      contactGroups: [
+        { id: 'group0001', name: 'Early', updated, owner: dot },
+        { id: 'vend', name: 'Vendors', updated, owner: ana },
+        { id: 'club', name: 'Club', updated },
+      ],
+    }
+    const loaded = await fetch(`${home.endpoint}/_world/rows`, {
+      method: 'POST',
+      body: JSON.stringify(rows),
+    })
+    assert.equal(loaded.status, 200, await loaded.text())
+    for (const who of [ana, ben, integ, dot, 'jo.doe@gmail.com', 'Ana.Ruiz@ACME.test']) {
+      const body = new URLSearchParams({ refresh_token: `default:${who}` })
+      assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
+    }
+
+    assert.deepEqual(await people(ana), ['Plumber'])
+    assert.deepEqual(await people(ben), ['Roofer'], 'an address is one however it is capitalized')
+    for (const who of [nameless, integ]) {
+      assert.deepEqual(await people(who), ['Locksmith', 'Glazier'], `${who} is the world's own`)
+      assert.deepEqual(await groups(who), ['Club'])
+    }
+    assert.deepEqual([await groups(ana), await groups(ben)], [['Vendors'], []])
+
+    // What is somebody else's is missing, and stays as it was.
+    const search = `/v1/people:searchContacts?readMask=names&query=plumber`
+    assert.deepEqual((await as(ben, 'GET', search)).body, {})
+    assert.deepEqual(shown((await as(ana, 'GET', search)).body, 'results'), ['Plumber'])
+    const etag = (await as(ana, 'GET', `/v1/people/a1?${mask}`)).body.etag ?? null
+    const change = { etag, names: [{ givenName: 'Mine' }] }
+    for (const [method, path, body] of [
+      ['GET', `/v1/people/a1?${mask}`],
+      ['PATCH', '/v1/people/a1:updateContact?updatePersonFields=names', change],
+      ['DELETE', '/v1/people/a1:deleteContact'],
+      ['POST', '/v1/otherContacts/o1:copyOtherContactToMyContactsGroup', { copyMask: 'names' }],
+      ['GET', '/v1/contactGroups/vend'],
+      ['PUT', '/v1/contactGroups/vend', { contactGroup: { etag: 'x', name: 'Mine' } }],
+      ['DELETE', '/v1/contactGroups/vend?deleteContacts=true'],
+      ['POST', '/v1/contactGroups/vend/members:modify', { resourceNamesToAdd: ['people/b1'] }],
+    ] as [string, string, JsonValue?][]) {
+      assert.equal((await as(ben, method, path, body)).status, 404, `${method} ${path}`)
+    }
+    const both = `/v1/people:batchGet?${mask}&resourceNames=people/a1&resourceNames=people/b1`
+    assert.deepEqual(field((await as(ben, 'GET', both)).body.responses, 'httpStatusCode'), [
+      '404',
+      '200',
+    ])
+    assert.deepEqual((await as(ben, 'GET', '/v1/otherContacts?readMask=names')).body, {})
+    assert.deepEqual([await people(ana), await groups(ana)], [['Plumber'], ['Vendors']])
+
+    // A group's name is taken only among one's own, and takes only one's own people.
+    const made = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: 'Vendors' } })
+    assert.equal(made.status, 200, JSON.stringify(made.body))
+    const members = await as(ben, 'POST', `/v1/${String(made.body.resourceName)}/members:modify`, {
+      resourceNamesToAdd: ['people/a1', 'people/b1'],
+    })
+    assert.deepEqual(members.body, { notFoundResourceNames: ['people/a1'] })
+    // Live: a new name comes with an etag, a group has a name, a change names somebody, and a
+    // group that is missing is told of only where a contact is not.
+    const bens = `/v1/${String(made.body.resourceName)}`
+    const refusal = ({ status, body }: { status: number; body: Obj }): JsonValue[] => [
+      status,
+      obj(body.error).message ?? null,
+    ]
+    const bare = await as(ben, 'PUT', bens, { contactGroup: { name: 'Trades' } })
+    assert.deepEqual(refusal(bare), [400, 'Fingerprint is missing.'])
+    const blank = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: '  ' } })
+    assert.equal(blank.status, 400)
+    const nobody = refusal(await as(ben, 'POST', `${bens}/members:modify`, {}))
+    assert.match(String(nobody[1]), /^No contact resource names specified/)
+    const adds = (id: string): Promise<{ status: number; body: Obj }> =>
+      as(ben, 'POST', '/v1/contactGroups/vend/members:modify', { resourceNamesToAdd: [id] })
+    assert.deepEqual((await adds('people/a1')).body, { notFoundResourceNames: ['people/a1'] })
+    const mixed = { resourceNamesToAdd: ['people/a1', 'people/b1'] }
+    const some = await as(ben, 'POST', '/v1/contactGroups/vend/members:modify', mixed)
+    assert.equal(some.status, 404)
+    const strange = 'Contact group resource name contactGroups/vend was not found.'
+    assert.deepEqual(refusal(await adds('people/b1')), [404, strange])
+    const empty = await as(ben, 'POST', '/v1/people:createContact', {})
+    assert.deepEqual(refusal(empty), [400, 'Request must contain a person.'])
+    const stale = await as(ben, 'PUT', bens, { contactGroup: { etag: 'x', name: 'Trades' } })
+    assert.deepEqual([stale.status, obj(stale.body.error).status], [409, 'ABORTED'])
+    const renamed = { contactGroup: { etag: made.body.etag ?? null, name: 'Trades' } }
+    assert.equal((await as(ben, 'PUT', bens, renamed)).status, 200)
+    // The etag it had is spent, and one without any is refused before whose the group is.
+    assert.equal((await as(ben, 'PUT', bens, renamed)).status, 409)
+    const theirs = await as(ben, 'PUT', '/v1/contactGroups/vend', { contactGroup: { name: 'X' } })
+    assert.deepEqual(refusal(theirs), [400, 'Fingerprint is missing.'])
+    const lower = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: 'trades' } })
+    assert.equal(lower.status, 200)
+    assert.equal((await as(ben, 'DELETE', `/v1/${String(lower.body.resourceName)}`)).status, 200)
+    const takes = { resourceNamesToRemove: ['people/a1'] }
+    const taken = await as(ben, 'POST', `${bens}/members:modify`, takes)
+    assert.deepEqual(taken.body, { notFoundResourceNames: ['people/a1'] })
+    assert.deepEqual([await groups(ben), await groups(ana)], [['Trades'], ['Vendors']])
+
+    // A contact joins no group its owner does not have.
+    const joining = (id: string, etag?: JsonValue): JsonValue => ({
+      ...(etag === undefined ? {} : { etag }),
+      memberships: [
+        { contactGroupMembership: { contactGroupResourceName: `contactGroups/${id}` } },
+      ],
+    })
+    const roofer = (await as(ben, 'GET', `/v1/people/b1?${mask}`)).body
+    const joins = '/v1/people/b1:updateContact?updatePersonFields=memberships'
+    for (const id of ['vend', 'nope']) {
+      const add = await as(ben, 'POST', '/v1/people:createContact', joining(id))
+      const edit = await as(ben, 'PATCH', joins, joining(id, roofer.etag))
+      assert.deepEqual([add.status, edit.status], [404, 404], id)
+    }
+    const odd = { contactGroupMembership: { contactGroupResourceName: 'x/myContacts' } }
+    const prefixed = await as(ben, 'POST', '/v1/people:createContact', { memberships: [odd] })
+    assert.equal(prefixed.status, 404)
+    assert.deepEqual((await as(ben, 'GET', `/v1/people/b1?${mask}`)).body, roofer)
+    assert.deepEqual(await people(ben), ['Roofer'])
+    // A group the update is not about is not looked at.
+    const renames = '/v1/people/b1:updateContact?updatePersonFields=names'
+    const named = { ...obj(joining('vend', roofer.etag)), names: roofer.names ?? null }
+    const kept = await as(ben, 'PATCH', renames, named)
+    assert.equal(kept.status, 200, JSON.stringify(kept.body))
+    const fresh = (await as(ben, 'GET', `/v1/people/b1?${mask}`)).body.etag
+    const joined = joining(String(made.body.resourceName).split('/')[1] ?? '', fresh)
+    assert.equal((await as(ben, 'PATCH', joins, joined)).status, 200)
+    const trades = (await as(ben, 'GET', `/v1/${String(made.body.resourceName)}`)).body
+    assert.equal(trades.memberCount, 1)
+    assert.match(String(obj(trades.metadata).updateTime), /^\d{4}-.*Z$/)
+
+    // Everybody's are in its own system groups, and go with a group of theirs only.
+    const every = (await as(ben, 'GET', '/v1/contactGroups/all?maxMembers=10')).body
+    assert.deepEqual(every.memberResourceNames, ['people/b1'])
+    const spare = { id: 'spare', name: 'Spare', updated, owner: ana }
+    const spared = {
+      ...obj(person('people/b2', 'CONTACT', 'Mason', ben)),
+      fields: {
+        names: [{ givenName: 'Mason' }],
+        memberships: [
+          { contactGroupMembership: { contactGroupResourceName: 'contactGroups/spare' } },
+        ],
+      },
+    }
+    const seeded = JSON.stringify({ contactGroups: [spare], persons: [spared] })
+    await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body: seeded })
+    // One loaded in such a group may stay there.
+    const mason = (await as(ben, 'GET', `/v1/people/b2?${mask}`)).body
+    const stays = '/v1/people/b2:updateContact?updatePersonFields=memberships'
+    assert.equal((await as(ben, 'PATCH', stays, joining('spare', mason.etag))).status, 200)
+    const cleared = await as(ana, 'DELETE', '/v1/contactGroups/spare?deleteContacts=true')
+    assert.equal(cleared.status, 200)
+    assert.deepEqual(await people(ben), ['Roofer', 'Mason'])
+
+    // An id the world already has is not given again.
+    await added(ana, 'Painter')
+    assert.deepEqual([await people(dot), await groups('jo.doe@gmail.com')], [['Tiler'], ['Early']])
+    await added(nameless, 'Welder')
+    const group = { id: 'late', name: 'Late', updated, owner: ben }
+    const more = JSON.stringify({ contactGroups: [group] })
+    await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body: more })
+    assert.deepEqual(await groups(ben), ['Trades', 'Late'], 'the rows say whose each is')
+    assert.deepEqual(await people(ana), ['Plumber', 'Painter'])
+    assert.deepEqual(await people(ben), ['Roofer', 'Mason'])
+    assert.deepEqual(await people(integ), ['Locksmith', 'Glazier', 'Welder'])
+
+    const directory = 'readMask=names&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE'
+    for (const who of [ana, ben, nameless]) {
+      const listed = await as(who, 'GET', `/v1/people:listDirectoryPeople?${directory}`)
+      assert.deepEqual(shown(listed.body, 'people'), ['Dora'])
+      assert.equal((await as(who, 'GET', `/v1/people/d1?${mask}`)).status, 200)
+    }
+
+    // people/me is the asker: the profile the world states, or the account's own.
+    const me = async (who: string): Promise<Obj> =>
+      (await as(who, 'GET', `/v1/people/me?${mask}`)).body
+    assert.equal((await me(ben)).resourceName, 'people/p1')
+    assert.equal((await as(ana, 'GET', `/v1/people/p1?${mask}`)).status, 404)
+    const own = await me(ana)
+    assert.match(String(own.resourceName), /^people\/\d{21}$/)
+    const name = obj(arr(own.names)[0])
+    assert.deepEqual([name.displayName, name.familyName], ['Ana Ruiz', 'Ruiz'])
+    assert.deepEqual(field(own.emailAddresses, 'value'), [ana])
+    const again = (await as(ana, 'GET', `/v1/${String(own.resourceName)}?${mask}`)).body
+    assert.deepEqual(again, own, 'the name it gives is the name it answers to')
+    assert.deepEqual(await me('Ana.Ruiz@ACME.test'), {
+      ...own,
+      emailAddresses: (await me('Ana.Ruiz@ACME.test')).emailAddresses,
+    })
+    assert.equal(obj(arr((await me(nameless)).names)[0]).displayName, 'World')
+
+    const extras = { people: [{ names: [{ givenName: 'Seeded' }], owner: ana }] }
+    const reset = await fetch(`${home.endpoint}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ extras }),
+    })
+    assert.equal(reset.status, 200, await reset.text())
+    assert.ok((await people(ana)).includes('Seeded'))
+    assert.ok(!(await people(integ)).includes('Seeded'))
+    // Whose somebody is has to be an address: nobody could reach them otherwise.
+    for (const owner of ['', 'Ana', 5, [ana]]) {
+      const body = JSON.stringify({ extras: { people: [{ owner }] } })
+      const refused = await fetch(`${home.endpoint}/reset`, { method: 'POST', body })
+      assert.equal(refused.status, 400, `reset owner ${JSON.stringify(owner)}`)
+    }
+    const stray = { id: 'stray', name: 'Stray', updated, owner: '' }
+    for (const bad of [
+      { persons: [person('people/s1', 'CONTACT', 'Stray', 'Ana')] },
+      { contactGroups: [stray] },
+    ]) {
+      const body = JSON.stringify(bad)
+      await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
+      const next = await as(integ, 'GET', '/v1/contactGroups')
+      assert.match(String(next.body.message), /has an owner that is no address/, body)
+      await fetch(`${home.endpoint}/reset`, { method: 'POST', body: '{}' })
+    }
+    // With no row for either, both have the profile their address gives.
+    const plain = async (who: string): Promise<Obj> =>
+      obj(arr((await as(who, 'GET', `/v1/people/me?${mask}`)).body.names)[0])
+    assert.equal((await plain(nameless)).displayName, 'Integ User')
+    const body = new URLSearchParams({ refresh_token: 'default:bob@acme.test' })
+    assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
+    const bob = await plain('bob@acme.test')
+    assert.deepEqual([bob.displayName, 'familyName' in bob], ['Bob', false])
+    process.stdout.write('gws address books passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
 // A key that ends in an address makes its request that person's: they see what
 // is theirs or shared with them, and change only what they may.
 async function testSharedWorld(): Promise<void> {
@@ -8077,6 +8340,7 @@ await main()
 await testCredentialRuns()
 await testSharedWorld()
 await testMailboxes()
+await testAddressBooks()
 await testAuthentication()
 await testDocsRevisions()
 await testDocsReads()

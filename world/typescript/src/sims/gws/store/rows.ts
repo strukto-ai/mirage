@@ -312,6 +312,7 @@ export interface Person {
   tenant: string
   id: string
   source: string
+  owner: string | null
   fields: string
   updated: string
   seq: number
@@ -321,6 +322,7 @@ export interface ContactGroup {
   tenant: string
   id: string
   name: string
+  owner: string | null
   updated: string
   seq: number
 }

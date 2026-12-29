@@ -186,8 +186,11 @@ function seedPeople(st: GwsState, entries: JsonObj[]): void {
     if (!hasSource(source)) {
       throw new ResetBodyError(`seed person source is not one the API has: ${String(source)}`)
     }
-    const id = asStr(entry.resourceName)
-    addPerson(st, source, writable(entry), ...(id === undefined ? [] : [id]))
+    const { owner = null } = entry
+    if (owner !== null && asStr(owner)?.includes('@') !== true) {
+      throw new ResetBodyError(`seed person owner is no address: ${JSON.stringify(owner)}`)
+    }
+    addPerson(st, source, writable(entry), asStr(entry.resourceName), asStr(owner))
   }
 }
 
