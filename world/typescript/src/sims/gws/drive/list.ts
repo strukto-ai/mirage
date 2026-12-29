@@ -15,6 +15,7 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from './access.ts'
 import { docPlainText } from '../docs/body.ts'
+import { markdownExport, plainExport } from '../docs/convert.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -163,11 +164,12 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
   if (item.mimeType === DOC_MIME && ['text/plain', 'text/markdown', PDF].includes(mimeType)) {
     const doc = st.docs.get(item.id)
     const text = doc === undefined ? '' : docPlainText(doc)
+    const written = mimeType === 'text/plain' ? plainExport(text) : markdownExport(text)
     // An export is of the document, not of one tab, so every tab's text
     // is in it; a single-tab doc renders exactly as it always did.
     return {
       status: 200,
-      body: mimeType === PDF ? pdfOf(text) : Buffer.from(text),
+      body: mimeType === PDF ? pdfOf(text) : Buffer.from(written),
       headers: { 'Content-Type': mimeType },
     }
   }
@@ -182,7 +184,7 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
     }
   }
   if (mimeType === '') return invalidArgument('Required parameter: mimeType')
-  if (item.mimeType === SHEET_MIME && !exportsTo(SHEET_MIME, mimeType))
+  if ([DOC_MIME, SHEET_MIME].includes(item.mimeType) && !exportsTo(item.mimeType, mimeType))
     return invalidArgument('The requested conversion is not supported.')
   return invalidArgument(`Export of ${item.mimeType} to ${mimeType} is not supported.`)
 }

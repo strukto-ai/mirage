@@ -120,6 +120,11 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
   return out
 }
 
+// A document's revisionId: it moves on with each batch that changes it.
+export function revisionIdOf(doc: DocBody): string {
+  return `rev-${String(doc.revision)}`
+}
+
 /**
  * The documents.get response, in one of its two exclusive shapes.
  *
@@ -131,11 +136,6 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
  * against a multi-tab document that the real API answers with an empty
  * `.body`.
  */
-// A document's revisionId: it moves on with each batch that changes it.
-export function revisionIdOf(doc: DocBody): string {
-  return `rev-${String(doc.revision)}`
-}
-
 export function fmtDocument(st: GwsState, id: string, includeTabsContent: boolean): JsonObj {
   const doc = st.docs.get(id) as DocBody
   const item = st.files.get(id)

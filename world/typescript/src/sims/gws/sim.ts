@@ -160,6 +160,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Docs requests that need document structure beyond a text body
 //     (insertTable, insertInlineImage, updateTextStyle, bullets), and
 //     replaceAllText's searchByRegex; each is refused by name
+//   - Drive turns only plain text into a document, and refuses Markdown, HTML and
+//     Office files it would convert
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target
 //     revision merges nothing: the batch applies to the latest text
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image

@@ -152,7 +152,7 @@
       "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --output /scratch/plan.txt && cat /scratch/plan.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/scratch/plan.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
+        "stdout": "{\n  \"bytes\": 13,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/scratch/plan.txt\",\n  \"status\": \"success\"\n}\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -165,7 +165,7 @@
       "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' && cat download.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
+        "stdout": "{\n  \"bytes\": 13,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -178,7 +178,7 @@
       "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format csv && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format table && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format yaml",
       "expect": {
         "exit": 0,
-        "stdout": "{\"bytes\":10,\"mimeType\":\"text/plain\",\"saved_file\":\"download.txt\",\"status\":\"success\"}\nbytes       10\nmimeType    text/plain\nsaved_file  download.txt\nstatus      success\n\n\nbytes: 10\nmimeType: \"text/plain\"\nsaved_file: \"download.txt\"\nstatus: \"success\"\n",
+        "stdout": "{\"bytes\":13,\"mimeType\":\"text/plain\",\"saved_file\":\"download.txt\",\"status\":\"success\"}\nbytes       13\nmimeType    text/plain\nsaved_file  download.txt\nstatus      success\n\n\nbytes: 13\nmimeType: \"text/plain\"\nsaved_file: \"download.txt\"\nstatus: \"success\"\n",
         "stderr": ""
       }
     },
@@ -243,7 +243,7 @@
       "command": "cd /scratch && ln -s plan-via-link.txt doc-link && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o doc-link | jq -r .saved_file && cat plan-via-link.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/plan-via-link.txt\nhello gdoc",
+        "stdout": "/scratch/plan-via-link.txt\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -269,7 +269,7 @@
       "command": "cd /scratch && mkdir -p inner/deep && ln -s /scratch/inner/deep alias && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o alias/../linkout.txt | jq -r .saved_file && cat /scratch/inner/linkout.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/inner/linkout.txt\nhello gdoc",
+        "stdout": "/scratch/inner/linkout.txt\n\ufeffhello gdoc",
         "stderr": ""
       }
     },

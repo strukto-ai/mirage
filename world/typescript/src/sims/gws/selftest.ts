@@ -27,7 +27,7 @@ import { ROOT_ID } from './drive/parents.ts'
 import { asStr } from './wire/json.ts'
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
-import { FOLDER_MIME, SLIDE_MIME } from './wire/mime.ts'
+import { DOC_MIME, FOLDER_MIME, SHEET_MIME, SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
@@ -6445,6 +6445,131 @@ async function testDocsRevisions(): Promise<void> {
   }
 }
 
+// A document's text out of Drive and into it, as live Drive answered on
+// 2026-12-28. The Markdown marks were measured over 592 lines.
+async function testDocsConversions(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const drive = `${home.endpoint}/drive/v3/files`
+    const upload = `${home.endpoint}/upload/drive/v3/files`
+    const send = (url: string, type: string, body: string | Buffer, method = 'PATCH') =>
+      api(url, 'default', {
+        method,
+        headers: { 'Content-Type': type },
+        body: new Uint8Array(Buffer.from(body)),
+      })
+    const exported = async (id: string, type: string): Promise<string> => {
+      const answer = await fetch(`${drive}/${id}/export?mimeType=${type}`, {
+        headers: { Authorization: 'Bearer gws-integ-token', 'x-simworld-tenant': 'default' },
+      })
+      return Buffer.from(await answer.arrayBuffer()).toString()
+    }
+    const doc = async (title: string): Promise<string> =>
+      String(
+        obj((await post(`${home.endpoint}/v1/documents`, 'default', { title })).body).documentId,
+      )
+
+    const texts: [string, string, string][] = [
+      ['', '', ''],
+      ['a', 'a', 'a'],
+      ['a\n', 'a', 'a  \n'],
+      ['a\nb', 'a\r\nb', 'a  \nb'],
+      ['a\n\nb', 'a\r\n\r\n\r\nb', 'a\n\nb'],
+      ['a\n\n\nb', 'a\r\n\r\n\r\n\r\n\r\nb', 'a\n\nb'],
+      ['\n\na\n\n', 'a', '\n\na\n\n'],
+      ['a\tb\n\tc', 'a        b\r\n        c', 'a\tb  \n\tc'],
+      ['a\u000bb', 'a\r\nb', 'a  \nb'],
+      [' a \n  b', 'a \r\n  b', ' a   \n  b'],
+      ['é 😀\u2028z\u00a0w', 'é 😀 z w', 'é 😀\u2028z\u00a0w'],
+      ['# h\n1. z\n1.z\n2) w', '# h\r\n1. z\r\n1.z\r\n2) w', '\\# h  \n1\\. z  \n1.z  \n2\\) w'],
+      ['a-b a - b -- +1 a=b', 'a-b a - b -- +1 a=b', 'a-b a \\- b \\-- \\+1 a=b'],
+      ['a_b *c* $5 & &d', 'a_b *c* $5 & &d', 'a\\_b \\*c\\* \\$5 & \\&d'],
+      ['https://a.b www.a.b 10:30', 'https://a.b www.a.b 10:30', 'https\\://a.b www\\.a.b 10:30'],
+    ]
+    for (const [text, plain, markdown] of texts) {
+      const id = await doc('Out')
+      if (text !== '')
+        await post(`${home.endpoint}/v1/documents/${id}:batchUpdate`, 'default', {
+          requests: [{ insertText: { text, location: { index: 1 } } }],
+        })
+      assert.equal(await exported(id, 'text/plain'), `\ufeff${plain}`, JSON.stringify(text))
+      assert.equal(await exported(id, 'text/markdown'), markdown, JSON.stringify(text))
+    }
+
+    const id = await doc('In')
+    const now = async (one: string): Promise<{ text: string; revision: JsonValue }> => {
+      const read = obj((await api(`${home.endpoint}/v1/documents/${one}`, 'default')).body)
+      const runs = arr(obj(read.body).content).flatMap((part) =>
+        arr(obj(obj(part).paragraph).elements).map((run) => obj(obj(run).textRun).content),
+      )
+      return { text: runs.join('').slice(0, -1), revision: read.revisionId ?? null }
+    }
+    for (const [type, body, text] of [
+      ['text/plain', 'new\r\ntext\n', 'new\ntext\n'],
+      ['text/plain', 'one\rtwo', 'one\ntwo'],
+      ['application/octet-stream', '# H\n\n- a', '# H\n\n- a'],
+      ['text/csv', 'a,b\n1,2', 'a,b\n1,2'],
+      ['application/json; charset=utf-8', '{"a":1}', '{"a":1}'],
+      ['text/plain', '', ''],
+    ] as const) {
+      const before = await now(id)
+      const answer = await send(`${upload}/${id}?uploadType=media&fields=name,mimeType`, type, body)
+      assert.deepEqual(
+        [answer.status, answer.body],
+        [200, { name: 'In', mimeType: DOC_MIME }],
+        type,
+      )
+      const after = await now(id)
+      assert.equal(after.text, text, type)
+      assert.notEqual(after.revision, before.revision, 'a new revision')
+    }
+    await send(`${upload}/${id}?uploadType=media`, 'text/plain', 'kept')
+    // Live Drive converts Markdown and HTML, styles and all.
+    const cannot = (type: string, to: string): string =>
+      `This mock of Drive does not convert ${type} to ${to}.`
+    const refused: [string, string | Buffer, string][] = [
+      ['application/octet-stream', '%PDF-1.4', 'Bad Request'],
+      ['application/octet-stream', Buffer.from([0xff, 0xfe, 0]), 'Bad Request'],
+      ['text/markdown', '# H', cannot('text/markdown', DOC_MIME)],
+      ['text/html', '<p>x</p>', cannot('text/html', DOC_MIME)],
+    ]
+    for (const [type, body, message] of refused) {
+      const answer = await send(`${upload}/${id}?uploadType=media`, type, body)
+      assert.deepEqual([answer.status, obj(obj(answer.body).error).message], [400, message], type)
+      assert.equal((await now(id)).text, 'kept', type)
+    }
+
+    const make = (name: string, mimeType: string, type: string, body: string) =>
+      send(
+        `${upload}?uploadType=multipart`,
+        'multipart/related; boundary=b',
+        `--b\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ name, mimeType })}\r\n` +
+          `--b\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--b--\r\n`,
+        'POST',
+      )
+    const made = obj((await make('up.txt', DOC_MIME, 'text/plain', 'one\ntwo')).body)
+    assert.deepEqual([made.name, made.mimeType], ['up', DOC_MIME])
+    assert.equal((await now(String(made.id))).text, 'one\ntwo')
+    const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
+    const files = await count()
+    for (const [to, type] of [
+      [DOC_MIME, 'text/html'],
+      [SHEET_MIME, 'text/csv'],
+    ] as const) {
+      const answer = await make('up', to, type, 'a,b')
+      assert.deepEqual(
+        [answer.status, obj(obj(answer.body).error).message],
+        [400, cannot(type, to)],
+      )
+    }
+    assert.equal(await count(), files, 'a refused upload makes no file')
+    assert.equal((await make('up', SHEET_MIME, 'text/csv', '')).status, 200)
+    process.stdout.write('  ok   docs conversions: text and Markdown out, text in\n')
+  } finally {
+    await home.close()
+  }
+}
+
 // What replaceAllText finds and leaves, as live Docs did on 2026-12-28.
 async function testDocsReplace(): Promise<void> {
   const home = await start(gwsSim, { fixtureRoot: FIXTURES })
@@ -6528,6 +6653,17 @@ async function testDocsReads(): Promise<void> {
     }
 
     const made = await post(at, 'default', { title: 'Plan' })
+    // A create alone answers with both the body and the tabs.
+    const born = obj(made.body)
+    assert.deepEqual(Object.keys(born), [
+      'title',
+      'body',
+      'revisionId',
+      'suggestionsViewMode',
+      'documentId',
+      'tabs',
+    ])
+    assert.deepEqual(obj(obj(arr(born.tabs)[0]).documentTab).body, born.body)
     const one = `${at}/${String(obj(made.body).documentId)}`
     const requests = [{ insertText: { text: 'hi', location: { index: 1 } } }]
     const narrow = await post(`${one}:batchUpdate?fields=replies`, 'default', { requests })
@@ -7596,5 +7732,6 @@ await testAuthentication()
 await testDocsRevisions()
 await testDocsReads()
 await testDocsReplace()
+await testDocsConversions()
 await testDocsPositions()
 passed('gws')

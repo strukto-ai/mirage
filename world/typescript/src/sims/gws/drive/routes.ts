@@ -16,13 +16,14 @@ import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
-import { copyDocTabs } from '../docs/body.ts'
+import { copyDocTabs, firstTabOf, initialDocTab } from '../docs/body.ts'
+import { UPLOADED_TEXT, textOfUpload } from '../docs/convert.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
 import { asObj, asStr, asStrArr, asBool } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Schema } from '../wire/fields.ts'
-import { FOLDER_MIME } from '../wire/mime.ts'
+import { DOC_MIME, FOLDER_MIME } from '../wire/mime.ts'
 import {
   driveError,
   fileNotFound,
@@ -35,7 +36,14 @@ import {
   NOT_FOUND,
 } from '../wire/reply.ts'
 import { among, demoteOwner, may, notAllowed } from './access.ts'
-import { createDriveItem, deleteTree, freshId, isWellFormedId, pushRevision } from './item.ts'
+import {
+  createDriveItem,
+  deleteTree,
+  freshId,
+  isEditorMime,
+  isWellFormedId,
+  pushRevision,
+} from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
   ROOT,
@@ -177,6 +185,17 @@ function bodyParents(raw: JsonValue | undefined): string[] | undefined {
   return asStrArr(raw)?.map(storedParent)
 }
 
+// Uploaded bytes as the text of the editor file they are to become, or why
+// they cannot be. Live Drive converts Office files, Markdown and HTML too, and
+// a CSV to a sheet; refused here, where an empty file would hide the loss.
+function converted(to: string, bytes: Buffer, mediaType: string | undefined): string | Reply {
+  if (bytes.length === 0) return ''
+  const type = (mediaType ?? '').split(';')[0]?.trim() || 'application/octet-stream'
+  if (to !== DOC_MIME || !UPLOADED_TEXT.includes(type))
+    return invalidArgument(`This mock of Drive does not convert ${type} to ${to}.`)
+  return textOfUpload(bytes) ?? driveError(400, 'Bad Request', 'badRequest')
+}
+
 // A file made from an upload's metadata and its bytes, as a multipart upload
 // and a resumable session's last chunk both make one.
 function createUploaded(
@@ -189,13 +208,19 @@ function createUploaded(
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const name = String(meta.name ?? 'Untitled')
+  const type = uploadType(asStr(meta.mimeType), mediaType, name)
+  const editor = isEditorMime(type)
+  const text = editor ? converted(type, bytes, mediaType) : ''
+  if (typeof text !== 'string') return text
   const item = createDriveItem(
     ctx.db,
-    name,
-    uploadType(asStr(meta.mimeType), mediaType, name),
+    editor ? name.replace(/\.txt$/, '') : name,
+    type,
     parents,
-    bytes,
+    editor ? undefined : bytes,
   )
+  const doc = ctx.db.docs.get(item.id)
+  if (doc !== undefined) firstTabOf(doc).text = text
   item.description = asStr(meta.description) ?? ''
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
@@ -224,13 +249,25 @@ function uploadCreate(ctx: GwsCtx): Reply {
 // New content: a media type that names one retypes the file, octet-stream
 // keeps its type; Drive counts it as two changes and records the current name
 // as the one the content arrived under.
+// An editor file stays one, holding what the bytes convert to.
 function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: string): Reply {
-  item.content = bytes
-  item.mimeType = updatedType(item.mimeType, mediaType)
+  const editor = isEditorMime(item.mimeType)
+  if (editor) {
+    const text = converted(item.mimeType, bytes, mediaType)
+    if (typeof text !== 'string') return text
+    const doc = ctx.db.docs.get(item.id)
+    if (doc !== undefined) {
+      doc.tabs = [initialDocTab(text)]
+      doc.revision += 1
+    }
+  } else {
+    item.content = bytes
+    item.mimeType = updatedType(item.mimeType, mediaType)
+    item.originalFilename = item.name
+  }
   item.modifiedTime = ctx.db.now()
   item.version += 2
-  item.originalFilename = item.name
-  pushRevision(ctx.db, item)
+  if (!editor) pushRevision(ctx.db, item)
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }

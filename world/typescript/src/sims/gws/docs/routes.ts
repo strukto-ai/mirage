@@ -32,7 +32,8 @@ const createDocument = method([], DOCUMENT, (ctx) => {
   if (isReply(body)) return body
   const title = asStr(body.title) ?? ''
   const item = createDriveItem(ctx.db, title === '' ? 'Untitled document' : title, DOC_MIME, [])
-  return ok(fmtDocument(ctx.db, item.id, false))
+  const { commentsViewMode: _, ...made } = fmtDocument(ctx.db, item.id, false)
+  return ok({ ...made, tabs: fmtDocument(ctx.db, item.id, true).tabs ?? [] })
 })
 
 const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
