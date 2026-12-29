@@ -27,7 +27,7 @@ import { ROOT_ID } from './drive/parents.ts'
 import { asStr } from './wire/json.ts'
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
-import { FOLDER_MIME, SLIDE_MIME } from './wire/mime.ts'
+import { DOC_MIME, FOLDER_MIME, SHEET_MIME, SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
@@ -6146,6 +6146,64 @@ async function testSharedWorld(): Promise<void> {
     const insert = { requests: [{ insertText: { location: { index: 1 }, text: 'July ' } }] }
     const edit = '/v1/documents/doc:batchUpdate'
     assert.equal((await as(ben, 'POST', edit, insert)).status, 403, 'a reader changes nothing')
+    const reads = async (who: string): Promise<boolean> =>
+      'revisionId' in (await as(who, 'GET', '/v1/documents/doc')).body
+    assert.deepEqual(
+      [await reads(ana), await reads(ben)],
+      [true, false],
+      'a reader sees no revision',
+    )
+    const other = await as(ben, 'POST', '/v1/documents/own:batchUpdate', insert)
+    assert.equal(other.status, 403, 'what kind of file he may not see is not told')
+    // What a reader may see of a document, and in which order he is refused.
+    const seen = await as(ben, 'GET', '/v1/documents/doc')
+    assert.equal(seen.body.suggestionsViewMode, 'PREVIEW_WITHOUT_SUGGESTIONS')
+    const view = (mode: string) => as(ben, 'GET', `/v1/documents/doc?suggestionsViewMode=${mode}`)
+    assert.equal((await view('PREVIEW_WITHOUT_SUGGESTIONS')).status, 200)
+    for (const mode of ['SUGGESTIONS_INLINE', 'PREVIEW_SUGGESTIONS_ACCEPTED']) {
+      const denied = await view(mode)
+      assert.deepEqual(
+        [denied.status, obj(denied.body.error).message],
+        [403, 'You do not have permission to access the document suggestions.'],
+      )
+    }
+    for (const who of [ben, eve]) {
+      const unread = await as(who, 'POST', edit, { requests: [{ x: 1 }] })
+      assert.equal(unread.status, 400, 'a body no one could send, before who sent it')
+      const none = await as(who, 'POST', edit, { requests: [] })
+      assert.deepEqual(
+        [none.status, obj(none.body.error).message],
+        [403, 'The caller does not have permission'],
+      )
+    }
+    const comments = { role: 'commenter', type: 'user', emailAddress: eve }
+    const lent = await as(ana, 'POST', '/drive/v3/files/doc/permissions', comments)
+    assert.equal(await reads(eve), true, 'a commenter does')
+    const byAccess =
+      '/v1/documents/doc?includeTabsContent=true&commentsViewMode=COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS'
+    assert.equal(
+      (await as(ben, 'GET', byAccess)).body.commentsViewMode,
+      'COMMENTS_VIEW_MODE_OMITTED',
+    )
+    assert.equal(
+      (await as(eve, 'GET', byAccess)).body.commentsViewMode,
+      'COMMENTS_VIEW_MODE_INCLUDED',
+    )
+    const rename = { replaceAllText: { containsText: { text: 'rent' }, replaceText: 'x' } }
+    for (const [kind, sent] of [
+      ['insertText', insert],
+      ['replaceAllText', { requests: [rename] }],
+    ] as [string, Obj][]) {
+      const held = await as(eve, 'POST', edit, sent)
+      assert.deepEqual(
+        [held.status, obj(held.body.error).message],
+        [
+          403,
+          `Forbidden requests[0].${kind}: Write access is required, comment-only access is not sufficient.`,
+        ],
+      )
+    }
+    await as(ana, 'DELETE', `/drive/v3/files/doc/permissions/${String(lent.body.id)}`)
     assert.equal((await as(ben, 'POST', '/drive/v3/files/doc/copy', {})).status, 200)
     const share = { role: 'writer', type: 'user', emailAddress: ben }
     const shared = await as(ana, 'POST', '/drive/v3/files/doc/permissions', share)
@@ -6344,16 +6402,54 @@ async function testDocsRevisions(): Promise<void> {
     assert.equal(stale.status, 400)
     assert.equal(
       String(obj(obj(stale.body).error).message),
-      'The required revision ID is not the latest revision of the document; the request was not processed.',
+      "The required revision ID 'rev-0' does not match the latest revision.",
     )
-    const refused = [
-      { requiredRevisionId: 'rev-1', targetRevisionId: 'rev-1' },
-      { requiredRevisionId: '' },
-      { revision: 'rev-1' },
+    const unmatched = (id: string): string =>
+      `The required revision ID '${id}' does not match the latest revision.`
+    const missing = { insertText: { text: 'x' } }
+    const refused: [JsonValue, JsonValue[], string][] = [
+      [
+        { targetRevisionId: 'rev-1', requiredRevisionId: 'rev-1' },
+        insert('x'),
+        "Invalid value at 'write_control' (oneof), oneof field 'control' is already set. Cannot set 'requiredRevisionId'",
+      ],
+      [{ requiredRevisionId: '' }, insert('x'), unmatched('')],
+      [{ requiredRevisionId: 'junk' }, [], 'Must specify at least one request.'],
+      [
+        { requiredRevisionId: 'junk' },
+        [missing],
+        'Invalid requests[0].insertText: No insertion location set.',
+      ],
+      [{ requiredRevisionId: 'junk' }, insert(''), unmatched('junk')],
+      [
+        { requiredRevisionId: 5 },
+        insert('x'),
+        "Invalid value at 'write_control.required_revision_id' (TYPE_STRING), 5",
+      ],
+      [{ targetRevisionId: 'junk' }, insert('x'), 'Invalid revision ID: junk'],
+      [{ targetRevisionId: '' }, insert('x'), 'Invalid revision ID: '],
+      [{ targetRevisionId: 'rev-9' }, insert('x'), 'Invalid revision ID: rev-9'],
+      [
+        { revision: 'rev-1' },
+        insert('x'),
+        'Invalid JSON payload received. Unknown name "revision" at \'write_control\': Cannot find field.',
+      ],
+      [
+        [],
+        insert('x'),
+        'Invalid JSON payload received. Unknown name "writeControl": Proto field is not repeating, cannot start list.',
+      ],
+      [
+        { writeMode: 'bogus' },
+        insert('x'),
+        'Invalid value at \'write_control.write_mode\' (type.googleapis.com/google.apps.docs.v1.WriteControl.WriteMode), "bogus"',
+      ],
+      [{ writeMode: 'SUGGEST' }, insert('x'), 'Unsupported writeMode: SUGGEST'],
     ]
-    for (const writeControl of refused) {
-      const answer = await post(batch, 'default', { requests: insert('x'), writeControl })
+    for (const [writeControl, requests, want] of refused) {
+      const answer = await post(batch, 'default', { requests, writeControl })
       assert.equal(answer.status, 400, JSON.stringify(writeControl))
+      assert.equal(obj(obj(answer.body).error).message, want)
     }
     assert.equal((await read()).revisionId, 'rev-1', 'refused batches write nothing')
     const target = await post(batch, 'default', {
@@ -6365,12 +6461,1055 @@ async function testDocsRevisions(): Promise<void> {
       [obj(target.body).writeControl, obj(bare.body).writeControl],
       [{ requiredRevisionId: 'rev-2' }, { requiredRevisionId: 'rev-3' }],
     )
+    const snake = { required_revision_id: 'rev-3', write_mode: 'EDIT' }
+    const spelled = await post(batch, 'default', {
+      requests: [...insert('six '), ...insert('five ')],
+      write_control: snake,
+    })
+    assert.deepEqual(spelled.body, {
+      replies: [{}, {}],
+      writeControl: { requiredRevisionId: 'rev-4' },
+      documentId: id,
+      suggestionResponses: [{}, {}],
+      commentUpdateState: 'NO_UPDATES_REQUESTED',
+    })
+    // A batch that changes no text is a new revision of a file no newer.
+    const dated = async (base = at): Promise<Obj> =>
+      obj((await api(`${base}/drive/v3/files/${id}?fields=version,modifiedTime`, 'default')).body)
+    const before = await dated()
+    const none = { replaceAllText: { containsText: { text: 'nowhere' }, replaceText: 'x' } }
+    const idle = await post(batch, 'default', { requests: [none] })
+    assert.deepEqual(obj(idle.body).writeControl, { requiredRevisionId: 'rev-5' })
+    const after = await dated()
+    assert.equal(after.modifiedTime, before.modifiedTime)
+    assert.ok(Number(after.version) > Number(before.version))
+    const runs = `${at}/_world/runs`
+    const snapshot = await api(`${runs}/${DEFAULT_RUN}/snapshot`, 'default')
+    assert.equal(snapshot.status, 200)
+    assert.equal((await post(`${runs}/restored/load`, 'default', snapshot.body)).status, 200)
+    const restored = `${at}/_run/restored`
+    assert.deepEqual(await dated(restored), after, 'the Drive version survives a no-op and reload')
+    assert.equal(
+      obj((await api(`${restored}/v1/documents/${id}`, 'default')).body).revisionId,
+      'rev-5',
+    )
     const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
     const copy = obj(
       (await api(`${at}/v1/documents/${String(obj(copied.body).id)}`, 'default')).body,
     )
     assert.equal(copy.revisionId, 'rev-0', 'a copy starts its own revisions')
     process.stdout.write('  ok   docs revisions: writeControl, refusals, copies\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// A document's text out of Drive and into it, as live Drive answered on
+// 2026-12-28. The Markdown marks were measured over 592 lines.
+async function testDocsConversions(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const drive = `${home.endpoint}/drive/v3/files`
+    const upload = `${home.endpoint}/upload/drive/v3/files`
+    const send = (url: string, type: string, body: string | Buffer, method = 'PATCH') =>
+      api(url, 'default', {
+        method,
+        headers: { 'Content-Type': type },
+        body: new Uint8Array(Buffer.from(body)),
+      })
+    const exported = async (id: string, type: string): Promise<string> => {
+      const answer = await fetch(`${drive}/${id}/export?mimeType=${type}`, {
+        headers: { Authorization: 'Bearer gws-integ-token', 'x-simworld-tenant': 'default' },
+      })
+      return Buffer.from(await answer.arrayBuffer()).toString()
+    }
+    const doc = async (title: string): Promise<string> =>
+      String(
+        obj((await post(`${home.endpoint}/v1/documents`, 'default', { title })).body).documentId,
+      )
+
+    const texts: [string, string, string][] = [
+      ['', '', ''],
+      ['a', 'a', 'a'],
+      ['a\n', 'a', 'a  \n'],
+      ['a\nb', 'a\r\nb', 'a  \nb'],
+      ['a\n\nb', 'a\r\n\r\n\r\nb', 'a\n\nb'],
+      ['a\n\n\nb', 'a\r\n\r\n\r\n\r\n\r\nb', 'a\n\nb'],
+      ['\n\na\n\n', 'a', '\n\na\n\n'],
+      ['a\tb\n\tc', 'a        b\r\n        c', 'a\tb  \n\tc'],
+      ['a\u000bb', 'a\r\nb', 'a  \nb'],
+      ['a\u000b1. b', 'a\r\n1. b', 'a  \n1\\. b'],
+      [' a \n  b', 'a \r\n  b', ' a   \n  b'],
+      ['é 😀\u2028z\u00a0w', 'é 😀 z w', 'é 😀\u2028z\u00a0w'],
+      ['# h\n1. z\n1.z\n2) w', '# h\r\n1. z\r\n1.z\r\n2) w', '\\# h  \n1\\. z  \n1.z  \n2\\) w'],
+      ['a-b a - b -- +1 a=b', 'a-b a - b -- +1 a=b', 'a-b a \\- b \\-- \\+1 a=b'],
+      ['a_b *c* $5 & &d', 'a_b *c* $5 & &d', 'a\\_b \\*c\\* \\$5 & \\&d'],
+      [
+        'a*b* _c_ __d__ [l](u) `x` <t> & ~s~ | p \\ ! $ {} = ^ @',
+        'a*b* _c_ __d__ [l](u) `x` <t> & ~s~ | p \\ ! $ {} = ^ @',
+        'a\\*b\\* \\_c\\_ \\_\\_d\\_\\_ \\[l\\](u) \\`x\\` \\<t\\> & \\~s\\~ \\| p \\\\ \\! \\$ {} \\= ^ @',
+      ],
+      ['http://a.b\n===', 'http://a.b\r\n===', 'http\\://a.b  \n\\==='],
+      ['https://a.b www.a.b 10:30', 'https://a.b www.a.b 10:30', 'https\\://a.b www\\.a.b 10:30'],
+    ]
+    for (const [text, plain, markdown] of texts) {
+      const id = await doc('Out')
+      if (text !== '')
+        await post(`${home.endpoint}/v1/documents/${id}:batchUpdate`, 'default', {
+          requests: [{ insertText: { text, location: { index: 1 } } }],
+        })
+      assert.equal(await exported(id, 'text/plain'), `\ufeff${plain}`, JSON.stringify(text))
+      assert.equal(await exported(id, 'text/markdown'), markdown, JSON.stringify(text))
+    }
+
+    const id = await doc('In')
+    const row = { documentId: id, tabId: 't.1', title: 'Two', text: 'rent\r\ndue\n', seq: 1 }
+    const loaded = await post(`${home.endpoint}/_world/rows`, 'default', { docTabs: [row] })
+    assert.equal(loaded.status, 200)
+    assert.equal(await exported(id, 'text/plain'), '\ufeffrent\r\ndue', 'a loaded line end')
+    assert.equal(await exported(id, 'text/markdown'), '  \nrent  \ndue  \n')
+    const now = async (one: string) => {
+      const read = obj((await api(`${home.endpoint}/v1/documents/${one}`, 'default')).body)
+      const runs = arr(obj(read.body).content).flatMap((part) =>
+        arr(obj(obj(part).paragraph).elements).map((run) => obj(obj(run).textRun).content),
+      )
+      return {
+        title: read.title,
+        text: runs.join('').slice(0, -1),
+        revision: read.revisionId ?? null,
+      }
+    }
+    const dated = async (one: string): Promise<Obj> =>
+      obj((await api(`${drive}/${one}?fields=version,modifiedTime`, 'default')).body)
+    for (const [type, body, text] of [
+      ['text/plain', 'new\r\ntext\n', 'new\ntext\n'],
+      ['text/plain', 'one\rtwo', 'one\ntwo'],
+      ['text/plain', '\ufeffone', '\ufeffone'],
+      ['Text/Plain', 'a\u000bb\u000cc\u0000d', 'a\u000bb c d'],
+      ['application/octet-stream', '# H\n\n- a', '# H\n\n- a'],
+      ['text/csv', 'a,b\n1,2', 'a,b\n1,2'],
+      ['application/json; charset=utf-8', '{"a":1}', '{"a":1}'],
+      ['text/plain', '', ''],
+    ] as const) {
+      const before = await now(id)
+      const old = await dated(id)
+      const answer = await send(`${upload}/${id}?uploadType=media&fields=name,mimeType`, type, body)
+      const { version, modifiedTime } = await dated(id)
+      assert.ok(Number(version) > Number(old.version), 'a new version')
+      assert.ok(String(modifiedTime) > String(old.modifiedTime), 'a new time')
+      assert.deepEqual(
+        [answer.status, answer.body],
+        [200, { name: 'In', mimeType: DOC_MIME }],
+        type,
+      )
+      const after = await now(id)
+      assert.equal(after.text, text, type)
+      assert.notEqual(after.revision, before.revision, 'a new revision')
+    }
+    await send(`${upload}/${id}?uploadType=media`, 'text/plain', 'kept')
+    // Live Drive converts Markdown and HTML, styles and all.
+    const cannot = (type: string, to: string): string =>
+      `This mock of Drive does not convert ${type} to ${to}.`
+    const refused: [string, string | Buffer, string][] = [
+      ['application/octet-stream', '%PDF-1.4', 'Bad Request'],
+      ['application/octet-stream', Buffer.from([0xff, 0xfe, 0]), 'Bad Request'],
+      ['text/markdown', '# H', cannot('text/markdown', DOC_MIME)],
+      ['text/html', '<p>x</p>', cannot('text/html', DOC_MIME)],
+    ]
+    for (const [type, body, message] of refused) {
+      const answer = await send(`${upload}/${id}?uploadType=media`, type, body)
+      assert.deepEqual([answer.status, obj(obj(answer.body).error).message], [400, message], type)
+      assert.equal((await now(id)).text, 'kept', type)
+    }
+
+    const multipart = (meta: Obj, type: string, body: string, target?: string) =>
+      send(
+        target === undefined
+          ? `${upload}?uploadType=multipart`
+          : `${upload}/${target}?uploadType=multipart&fields=id,name,mimeType`,
+        'multipart/related; boundary=b',
+        `--b\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n` +
+          `--b\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--b--\r\n`,
+        target === undefined ? 'POST' : 'PATCH',
+      )
+    const make = (name: string, mimeType: string, type: string, body: string) =>
+      multipart({ name, mimeType }, type, body)
+    const made = obj((await make('up.txt', DOC_MIME, 'text/plain', 'one\ntwo')).body)
+    assert.deepEqual([made.name, made.mimeType], ['up', DOC_MIME])
+    const target = String(made.id)
+    const before = await now(target)
+    assert.equal(before.text, 'one\ntwo')
+    const patch = await multipart({ name: 'Renamed' }, 'text/plain', '# new\r\ntext', target)
+    assert.deepEqual(patch, {
+      status: 200,
+      body: { id: target, name: 'Renamed', mimeType: DOC_MIME },
+    })
+    const after = await now(target)
+    assert.equal(after.title, 'Renamed')
+    assert.equal(after.text, '# new\ntext')
+    assert.notEqual(after.revision, before.revision)
+    assert.equal(await exported(target, 'text/x-markdown'), '\\# new  \ntext')
+    const stamp = await dated(target)
+    const badType = await multipart({ name: 'Lost' }, 'text/html', '<p>bad</p>', target)
+    assert.equal(badType.status, 400)
+    const badMeta = await multipart({ name: 'Lost', parents: ['root'] }, 'text/plain', 'x', target)
+    assert.equal(badMeta.status, 403)
+    assert.deepEqual(await now(target), after)
+    assert.deepEqual(await dated(target), stamp)
+    // A boundary is one only on a line of its own.
+    const inner = 'alpha--bomega\nalpha--b\n--bo\n --b\n--b-\n--b--omega\nend\n'
+    const kept = await multipart({ name: 'a--b' }, 'text/plain', inner, target)
+    assert.equal(kept.status, 200)
+    assert.equal(obj(kept.body).name, 'a--b')
+    assert.equal((await now(target)).text, inner)
+    const patchLf = (end: string) =>
+      send(
+        `${upload}/${target}?uploadType=multipart`,
+        'multipart/related; boundary="b"',
+        '--b\nContent-Type: application/json\n\n{}\n--b\nContent-Type: text/plain\n\n' +
+          `alpha--bomega\r\n\r\nbeta\n${end}\n`,
+      )
+    assert.equal((await patchLf('--b--omega')).status, 400)
+    assert.equal((await patchLf('--b')).status, 400)
+    assert.equal((await now(target)).text, inner)
+    assert.equal((await patchLf('--b--')).status, 200)
+    assert.equal((await now(target)).text, 'alpha--bomega\n\nbeta')
+    // The part's own headers say where its bytes start, whatever breaks the boundary lines use.
+    const bytes = Buffer.concat([
+      Buffer.from([0xff, 0, 0x80]),
+      Buffer.from('A\n\nB\r\n\r\nC'),
+      Buffer.from([0xfe]),
+    ])
+    for (const line of ['\r\n', '\n'])
+      for (const head of ['\r\n', '\n']) {
+        const saved = await send(
+          `${upload}?uploadType=multipart`,
+          'multipart/related; boundary=b',
+          Buffer.concat([
+            Buffer.from(
+              `--b${line}Content-Type: application/json${head}${head}{}${line}--b${line}`,
+            ),
+            Buffer.from(`Content-Type: application/zip${head}Content-Description: é${head}${head}`),
+            bytes,
+            Buffer.from(`${line}--b--${line}`),
+          ]),
+          'POST',
+        )
+        const media = await fetch(`${drive}/${String(obj(saved.body).id)}?alt=media`, {
+          headers: { Authorization: 'Bearer gws-integ-token', 'x-simworld-tenant': 'default' },
+        })
+        const breaks = JSON.stringify([line, head])
+        assert.equal(Buffer.from(await media.arrayBuffer()).compare(bytes), 0, breaks)
+      }
+    const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
+    assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
+    const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
+    const files = await count()
+    for (const [to, type] of [
+      [DOC_MIME, 'text/html'],
+      [DOC_MIME, 'text/csv'],
+      [DOC_MIME, 'application/json'],
+      [SHEET_MIME, 'text/csv'],
+    ] as const) {
+      const answer = await make('up', to, type, 'a,b')
+      assert.deepEqual(
+        [answer.status, obj(obj(answer.body).error).message],
+        [400, cannot(type, to)],
+      )
+    }
+    assert.equal(await count(), files, 'a refused upload makes no file')
+    // A plain file retyped to a document has none yet, and its next text makes one.
+    const blob = String(obj((await make('b.txt', 'text/plain', 'text/plain', 'b')).body).id)
+    for (const [type, text] of [
+      [DOC_MIME, ''],
+      ['text/plain', 'again'],
+    ] as const)
+      assert.equal((await send(`${upload}/${blob}?uploadType=media`, type, text)).status, 200)
+    assert.equal((await now(blob)).text, 'again')
+    assert.equal((await make('up', SHEET_MIME, 'text/csv', '')).status, 200)
+
+    const folder = obj((await post(drive, 'default', { name: 'F', mimeType: FOLDER_MIME })).body)
+    const reads: [string, number, string, string, string | undefined][] = [
+      [
+        `${id}?alt=media`,
+        403,
+        'Only files with binary content can be downloaded. Use Export with Docs Editors files.',
+        'fileNotDownloadable',
+        'alt',
+      ],
+      [`${id}/export`, 400, 'Required parameter: mimeType', 'required', 'mimeType'],
+      [
+        `${id}/export?mimeType=text/csv`,
+        400,
+        'The requested conversion is not supported.',
+        'badRequest',
+        'convertTo',
+      ],
+      [
+        `${String(folder.id)}/export?mimeType=text/plain`,
+        403,
+        'Export only supports Docs Editors files.',
+        'fileNotExportable',
+        undefined,
+      ],
+    ]
+    for (const [path, code, message, reason, location] of reads) {
+      const where = location === undefined ? {} : { location, locationType: 'parameter' }
+      assert.deepEqual((await api(`${drive}/${path}`, 'default')).body, {
+        error: { code, message, errors: [{ message, domain: 'global', reason, ...where }] },
+      })
+    }
+    const renamed = await api(`${drive}/${id}`, 'default', { method: 'PATCH', body: '{"name":""}' })
+    assert.equal(obj(renamed.body).name, 'In', 'no name is no rename')
+    process.stdout.write('  ok   docs conversions: text and Markdown out, text in\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What replaceAllText finds and leaves, as live Docs did on 2026-12-28.
+async function testDocsReplace(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = `${home.endpoint}/v1/documents`
+    const cases: [string, string, boolean, string, number][] = [
+      ['café cafe\u0301 cafe CAFÉ', 'cafe', false, '# # # #', 4],
+      ['café cafe\u0301 cafe CAFÉ', 'café', true, '# # # CAFÉ', 3],
+      ['Straße STRASSE', 'strasse', false, '# #', 2],
+      // Live Docs counts the ß twice and eats a letter beside it.
+      ['Straße', 's', false, '#tra#e', 2],
+      ['Straße', 'stras', false, '#ße', 1],
+      ['aÆe\u0301', 'aa', false, '#Æe\u0301', 1],
+      ['aÆ', 'aA', false, '#Æ', 1],
+      ['Æ', 'A', false, '#', 1],
+      ['Ærø Łódź', 'aero lodz', false, '#', 1],
+      ['İstanbul ı', 'i', true, 'İstanbul #', 1],
+      ['й ば ﬁ １ ½', 'и', false, 'й ば ﬁ １ ½', 0],
+      ['q\u05e9\u05b8z 1\u20e3', 'q\u05e9z 1', false, '#', 1],
+      ['q\u0628\u064ez', 'q\u0628z', false, '#', 1],
+      ['a‚b a‛b', "a'b", false, '# #', 2],
+      ['a„b a‟b', 'a"b', false, '# #', 2],
+      ["it’s it's", "it's", false, '# #', 2],
+      ["it’s it's", 'it’s', false, "# it's", 1],
+      ['“q” "q"', '"q"', false, '# #', 2],
+      ['“q” "q"', '“q”', false, '# "q"', 1],
+      ['wait… wait...', 'wait...', false, '# #', 2],
+      ['wait… wait...', 'wait…', false, '# #', 2],
+      ['wait…', '.', false, 'wait…', 0],
+      // Live Docs spells out a needle's first ellipsis alone, so two are never found.
+      ['a…b…', 'a…b…', false, 'a…b…', 0],
+      ['“q" ”', '"q" ”', false, '#', 1],
+      ['“q” “', '"q" ”', false, '“q” “', 0],
+      ['ǆ ǅ ς ſ K', 'dz dz σ s k', false, '#', 1],
+      ['😀', '\ud83d', false, '😀', 0],
+      ['"“”', '“”', false, '"#', 1],
+      ['և x', 'x', false, 'և #', 1],
+      [`${'"it\'s" '.repeat(8_000)}.`, `${'"it\'s" '.repeat(8_000)}.`, false, '#', 1],
+      ['a\u00a0b a b', 'a b', false, 'a\u00a0b #', 1],
+      ['a–b a-b', 'a-b', false, 'a–b #', 1],
+      ['Hawaiʻi', 'hawaii', false, '#', 1],
+      ['aaaa', 'aa', false, '##', 2],
+      ['a+b (c) $', '+b (c) $', false, 'a#', 1],
+      ['ab\ncd\nef', 'b\nc', false, 'a#d\nef', 1],
+      ['a\nb\n\nc', '\n', false, 'a#b##c#', 4],
+      ['ab\ncd', 'd\n', false, 'ab\nc#', 1],
+      ['👍🏽', '👍', false, '#🏽', 1],
+    ]
+    for (const [text, needle, matchCase, want, count] of cases) {
+      const made = await post(at, 'default', { title: 'Replace' })
+      const url = `${at}/${String(obj(made.body).documentId)}`
+      const replaceAllText = { containsText: { text: needle, matchCase }, replaceText: '#' }
+      const answer = await post(`${url}:batchUpdate`, 'default', {
+        requests: [{ insertText: { text, location: { index: 1 } } }, { replaceAllText }],
+      })
+      const reply = count === 0 ? {} : { occurrencesChanged: count }
+      assert.deepEqual(obj(answer.body).replies, [{}, { replaceAllText: reply }], text)
+      const read = obj((await api(`${url}?fields=body`, 'default')).body)
+      const kept = arr(obj(read.body).content).flatMap((one) =>
+        arr(obj(obj(one).paragraph).elements).map((run) => obj(obj(run).textRun).content),
+      )
+      assert.equal(kept.join(''), `${want}\n`, `${needle} in ${text}`)
+    }
+    process.stdout.write('  ok   docs replacements: accents, quotes, dots, newlines\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What a document answers, however it is asked for: as live Docs did on 2026-12-28.
+async function testDocsReads(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = `${home.endpoint}/v1/documents`
+    const said = (answer: { body: JsonValue }): JsonValue | undefined =>
+      obj(obj(answer.body).error).message
+    const payload = 'Invalid JSON payload received. Unknown name'
+    const unbound = (name: string): string =>
+      `${payload} "${name}": Cannot bind query parameter. Field '${name}' could not be found in request message.`
+    for (const [body, want] of [
+      [{ title: 'Plan', body: { content: [{ paragraph: {} }] }, documentId: 'mine' }, 'Plan'],
+      [{}, 'Untitled document'],
+      [{ title: '' }, 'Untitled document'],
+      [{ title: null }, 'Untitled document'],
+    ] as [Obj, string][]) {
+      const made = await post(at, 'default', body)
+      assert.equal(obj(made.body).title, want)
+      assert.notEqual(obj(made.body).documentId, 'mine')
+    }
+    const badMode =
+      'Invalid value at \'suggestions_view_mode\' (type.googleapis.com/google.apps.docs.v1.SuggestionsViewMode), "bogus"'
+    for (const [url, body, want] of [
+      [at, { title: 5 }, "Invalid value at 'title' (TYPE_STRING), 5"],
+      [at, { title: 'Plan', suggestionsViewMode: 'bogus' }, badMode],
+      [
+        at,
+        { commentsViewMode: 'bogus' },
+        'Invalid value at \'comments_view_mode\' (type.googleapis.com/google.apps.docs.v1.CommentsViewMode), "bogus"',
+      ],
+      [at, { nope: 1 }, `${payload} "nope": Cannot find field.`],
+      [at, [], `${payload} "": Root element must be a message.`],
+      [`${at}?includeTabsContent=true`, {}, unbound('includeTabsContent')],
+    ] as [string, JsonValue, string][]) {
+      const answer = await post(url, 'default', body)
+      assert.deepEqual([answer.status, said(answer)], [400, want])
+    }
+
+    const made = await post(at, 'default', { title: 'Plan' })
+    // A create alone answers with both the body and the tabs.
+    const born = obj(made.body)
+    assert.deepEqual(Object.keys(born), [
+      'title',
+      'body',
+      'revisionId',
+      'suggestionsViewMode',
+      'documentId',
+      'tabs',
+    ])
+    assert.deepEqual(obj(obj(arr(born.tabs)[0]).documentTab).body, born.body)
+    const one = `${at}/${String(obj(made.body).documentId)}`
+    const requests = [{ insertText: { text: 'hi', location: { index: 1 } } }]
+    const narrow = await post(`${one}:batchUpdate?fields=replies`, 'default', { requests })
+    assert.deepEqual(narrow.body, { replies: [{}] })
+    const { status } = await post(`${one}:batchUpdate?nope=1`, 'default', { requests })
+    assert.equal(status, 400)
+
+    const read = async (query: string): Promise<{ status: number; body: Obj }> => {
+      const answer = await api(`${one}${query}`, 'default')
+      return { status: answer.status, body: obj(answer.body) }
+    }
+    const whole = (await read('')).body
+    const modes = {
+      suggestionsViewMode: 'SUGGESTIONS_INLINE',
+      commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',
+    }
+    assert.partialDeepStrictEqual(whole, { title: 'Plan', revisionId: 'rev-1', ...modes })
+    const [section] = arr(obj(whole.body).content)
+    assert.deepEqual(Object.keys(obj(section)), ['endIndex', 'sectionBreak'])
+    for (const [query, tabs] of [
+      ['includeTabsContent=true', true],
+      ['includeTabsContent=TRUE', true],
+      ['includeTabsContent=1', true],
+      ['includeTabsContent=t', true],
+      ['include_tabs_content=yes', true],
+      ['includeTabsContent=false', false],
+      ['suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', false],
+      ['commentsViewMode=COMMENTS_VIEW_MODE_UNSPECIFIED', false],
+      ['includeTabsContent=true&commentsViewMode=COMMENTS_VIEW_MODE_OMITTED', true],
+    ] as [string, boolean][]) {
+      const { body } = await read(`?${query}`)
+      assert.deepEqual(['tabs' in body, 'body' in body], [tabs, !tabs], query)
+    }
+    for (const [mode, want] of [
+      ['PREVIEW_WITHOUT_SUGGESTIONS', 'PREVIEW_WITHOUT_SUGGESTIONS'],
+      ['DEFAULT_FOR_CURRENT_ACCESS', 'SUGGESTIONS_INLINE'],
+    ]) {
+      const { body } = await read(`?suggestionsViewMode=${String(mode)}`)
+      assert.equal(body.suggestionsViewMode, want)
+    }
+    const comments =
+      '?includeTabsContent=true&fields=commentsViewMode&commentsViewMode=COMMENTS_VIEW_MODE_'
+    for (const [query, expected] of [
+      ['INCLUDED&suggestionsViewMode=SUGGESTIONS_INLINE', 'INCLUDED'],
+      ['DEFAULT_FOR_CURRENT_ACCESS', 'INCLUDED'],
+      ['OMITTED&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', 'OMITTED'],
+      ['UNSPECIFIED&suggestionsViewMode=SUGGESTIONS_INLINE', 'OMITTED'],
+    ] as const) {
+      const answer = await read(comments + query)
+      assert.deepEqual(answer.body, { commentsViewMode: `COMMENTS_VIEW_MODE_${expected}` }, query)
+    }
+    const explicit =
+      'Comments may only be explicitly included if inline suggestions are also explicitly requested.'
+    const preview = 'Comments may not be requested when previewing suggestions.'
+    for (const [query, message] of [
+      ['INCLUDED', explicit],
+      ['INCLUDED&suggestionsViewMode=DEFAULT_FOR_CURRENT_ACCESS', explicit],
+      ['INCLUDED&suggestionsViewMode=PREVIEW_SUGGESTIONS_ACCEPTED', preview],
+      ['DEFAULT_FOR_CURRENT_ACCESS&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', preview],
+    ] as const) {
+      const answer = await read(comments + query)
+      assert.deepEqual([answer.status, said(answer)], [400, message], query)
+    }
+    const run = { content: 'hi\n' }
+    for (const [fields, want] of [
+      ['title', { title: 'Plan' }],
+      ['title,revisionId', { title: 'Plan', revisionId: 'rev-1' }],
+      ['body/content/endIndex', { body: { content: [{ endIndex: 1 }, { endIndex: 4 }] } }],
+      [
+        'body.content.paragraph.paragraphStyle(namedStyleType,borderLeft.width.magnitude)',
+        {
+          body: {
+            content: [{}, { paragraph: { paragraphStyle: { namedStyleType: 'NORMAL_TEXT' } } }],
+          },
+        },
+      ],
+      [
+        'body.content.paragraph.elements.textRun(content,textStyle(bold,link.url,fontSize.unit))',
+        { body: { content: [{}, { paragraph: { elements: [{ textRun: run }] } }] } },
+      ],
+      ['tabs.childTabs.childTabs.tabProperties.title', { tabs: [{}] }],
+      [
+        'body(content(startIndex,endIndex))',
+        { body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 4 }] } },
+      ],
+      [
+        'tabs.tabProperties',
+        { tabs: [{ tabProperties: { tabId: 't.0', title: 'Tab 1', index: 0 } }] },
+      ],
+      [
+        'tabs.documentTab.body.content.paragraph.elements.textRun.content',
+        {
+          tabs: [
+            {
+              documentTab: {
+                body: { content: [{}, { paragraph: { elements: [{ textRun: run }] } }] },
+              },
+            },
+          ],
+        },
+      ],
+    ] as [string, Obj][]) {
+      assert.deepEqual((await read(`?fields=${fields}`)).body, want, fields)
+    }
+    const legacy =
+      'Field mask may not contain legacy text-level Document resource fields while requesting tabs content'
+    const invalid = 'Request contains an invalid argument.'
+    for (const [query, want] of [
+      ['fields=nope', invalid],
+      ['fields=body.content.nope', invalid],
+      ['fields=body.content.paragraph.paragraphStyle.noSuchField', invalid],
+      ['fields=body.content.paragraph.elements.textRun.textStyle.noSuchField', invalid],
+      ['fields=tabs.childTabs.noSuchField', invalid],
+      ['fields=tabs.childTabs.childTabs.tabProperties.noSuchField', invalid],
+      ['nope=1', unbound('nope')],
+      ['includeTabsContent=x', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), "x"'],
+      ['includeTabsContent=', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), ""'],
+      ['suggestionsViewMode=bogus', badMode],
+      ['fields=title,body&includeTabsContent=true', legacy],
+      ['fields=body.content,tabs', legacy],
+      ['fields=documentStyle&includeTabsContent=true', legacy],
+      [
+        'commentsViewMode=COMMENTS_VIEW_MODE_OMITTED',
+        'Comments view mode may only be specified if tabs content is also requested.',
+      ],
+    ] as [string, string][]) {
+      const answer = await read(`?${query}`)
+      assert.deepEqual([answer.status, said(answer)], [400, want], query)
+    }
+
+    const replace = { replaceAllText: { containsText: { text: 'hi' }, replaceText: 'bye' } }
+    const batch = `${one}:batchUpdate?fields=`
+    for (const fields of [
+      'replies.noSuchField',
+      'replies.replaceAllText.noSuchField',
+      'replies(replaceAllText(occurrencesChanged)),suggestionResponses.noSuchField',
+    ]) {
+      const refused = await post(batch + fields, 'default', { requests: [replace] })
+      assert.deepEqual([refused.status, said(refused)], [400, invalid], fields)
+      assert.deepEqual((await read('')).body, whole, fields)
+    }
+    const changed = await post(batch + 'replies.replaceAllText.occurrencesChanged', 'default', {
+      requests: [replace],
+    })
+    assert.deepEqual(changed.body, { replies: [{ replaceAllText: { occurrencesChanged: 1 } }] })
+
+    const drive = `${home.endpoint}/drive/v3/files`
+    const kind = async (mimeType: string): Promise<string> =>
+      String(obj((await post(drive, 'default', { name: 'Other', mimeType })).body).id)
+    for (const [id, want] of [
+      ['nosuchdocument12345', [404, 'Requested entity was not found.']],
+      [await kind(SHEET_MIME), [404, 'Requested entity was not found.']],
+      [
+        await kind('application/vnd.google-apps.presentation'),
+        [404, 'Requested entity was not found.'],
+      ],
+      [await kind('text/plain'), [400, 'Request contains an invalid argument.']],
+      [await kind(FOLDER_MIME), [400, 'Request contains an invalid argument.']],
+    ] as [string, [number, string]][]) {
+      const got = await api(`${at}/${id}`, 'default')
+      assert.deepEqual([got.status, said(got)], want)
+      const sent = await post(`${at}/${id}:batchUpdate`, 'default', { requests })
+      assert.deepEqual([sent.status, said(sent)], want)
+    }
+    const nowhere = await post(`${at}/nosuchdocument12345:batchUpdate`, 'default', { requests: [] })
+    assert.deepEqual([nowhere.status, said(nowhere)], [404, 'Requested entity was not found.'])
+    process.stdout.write('  ok   docs reads: titles, queries, masks, other files\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// A Docs request must point inside the text: Google refuses any other, by the
+// messages live Docs gave, and then writes none of the batch.
+async function testDocsPositions(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = home.endpoint
+    // Nine UTF-16 units, so the body's last newline is at 10 and it ends at 11.
+    const text = 'ab😀cd\nef'
+    const insert = (more: Obj): Obj => ({ insertText: { text: 'X', ...more } })
+    const into = (index: number): Obj => insert({ location: { index } })
+    const cut = (startIndex: number, endIndex: number): Obj => ({
+      deleteContentRange: { range: { startIndex, endIndex } },
+    })
+    const outside = (n: number, end = 11): string =>
+      `Index ${String(n)} must be less than the end index of the referenced segment, ${String(end)}.`
+    const place = (location: JsonValue): Obj => insert({ location })
+    const range = (more: Obj): Obj => ({ deleteContentRange: { range: more } })
+    const put = 'Invalid requests[0].insertText: '
+    const drop = 'Invalid requests[0].deleteContentRange: '
+    const noParagraph =
+      `${put}The insertion index must be inside the bounds of an existing paragraph. ` +
+      'You can still create new paragraphs by inserting newlines.'
+    const inCluster = `${put}The insertion index cannot be within a grapheme cluster.`
+    const negative = 'Index must be greater than or equal to 0.'
+    const noPlace = `${put}No insertion location set.`
+    const noText = `${put}Insert text requests must specify text to insert.`
+    const empty = `${drop}The range should not be empty.`
+    const reversed = `${drop}Invalid range: end index cannot be less than start index`
+    const bounds = `${drop}Invalid range: must contain a start and end index`
+    const splits = `${drop}Invalid deletion range. Cannot delete the requested range.`
+    const section = `${drop}Cannot operate on the first section break in the document.`
+    const badTab = 'Cannot apply request to an invalid tab ID.'
+    const badSegment =
+      'Segment with ID nope was not found. If a segment ID is provided, it must be a header, ' +
+      'footer or footnote ID. Use an empty segment ID to reference the body.'
+    const none = 'Must specify at least one request.'
+    const noInt = (sent: string): string =>
+      `Invalid value at 'requests[0].insert_text.location.index' (TYPE_INT32), ${sent}`
+    const already = (at: string, name: string, second: string): string =>
+      `Invalid value at '${at}' (oneof), oneof field '${name}' is already set. Cannot set '${second}'`
+    const unknownName = (name: string, at: string): string =>
+      `Invalid JSON payload received. Unknown name "${name}" at '${at}': Cannot find field.`
+    // What Google Docs answered each of these on 2026-12-28.
+    const cases: [string, JsonValue, string | { text: string }][] = [
+      ['the start', [into(1)], { text: 'Xab😀cd\nef' }],
+      ['before the emoji', [into(3)], { text: 'abX😀cd\nef' }],
+      ['after the emoji', [into(5)], { text: 'ab😀Xcd\nef' }],
+      ['before the last newline', [into(10)], { text: 'ab😀cd\nefX' }],
+      ['the end', [insert({ endOfSegmentLocation: {} })], { text: 'ab😀cd\nefX' }],
+      ['before the first paragraph', [into(0)], noParagraph],
+      ['a location with no index', [place({})], noParagraph],
+      ['a null index', [place({ index: null })], noParagraph],
+      ['a negative index', [into(-1)], `${put}${negative}`],
+      ['past the last newline', [into(11)], `${put}${outside(11)}`],
+      ['far past the end', [into(500)], `${put}${outside(500)}`],
+      ['inside the emoji', [into(4)], inCluster],
+      ['nowhere', [insert({})], noPlace],
+      ['a null place', [insert({ location: null })], noPlace],
+      ['neither place nor text', [{ insertText: {} }], noPlace],
+      [
+        'two places',
+        [insert({ location: { index: 1 }, endOfSegmentLocation: {} })],
+        already('requests[0].insert_text', 'insertion_location', 'endOfSegmentLocation'),
+      ],
+      ['no text', [{ insertText: { location: { index: 1 } } }], noText],
+      ['empty text', [{ insertText: { text: '', location: { index: 1 } } }], noText],
+      [
+        'text that is a number',
+        [{ insertText: { text: 5, location: { index: 1 } } }],
+        "Invalid value at 'requests[0].insert_text.text' (TYPE_STRING), 5",
+      ],
+      ['a tab the document has not', [place({ index: 500, tabId: 'nope' })], `${put}${badTab}`],
+      ['a segment it has not', [place({ index: 1, segmentId: 'nope' })], `${put}${badSegment}`],
+      [
+        'the end of a segment it has not',
+        [insert({ endOfSegmentLocation: { segmentId: 'nope' } })],
+        `${put}${badSegment}`,
+      ],
+      ['no segment by name', [place({ index: 1, segmentId: '' })], { text: 'Xab😀cd\nef' }],
+      ['a whole emoji cut', [cut(3, 5)], { text: 'abcd\nef' }],
+      ['a newline cut', [cut(6, 8)], { text: 'ab😀cef' }],
+      ['all the text cut', [cut(1, 10)], { text: '' }],
+      ['a cut that ends in the emoji', [cut(1, 4)], splits],
+      ['a cut that starts in the emoji', [cut(4, 6)], splits],
+      [
+        'the last newline cut',
+        [cut(8, 11)],
+        `${drop}The range cannot include the newline character at the end of the segment.`,
+      ],
+      ['a cut past the end', [cut(8, 12)], `${drop}${outside(11)}`],
+      ['a cut that starts past the end', [cut(50, 60)], `${drop}${outside(50)}`],
+      ['an empty cut past the end', [cut(50, 50)], `${drop}${outside(50)}`],
+      ['a cut of more than there is', [cut(0, 500)], `${drop}${outside(499)}`],
+      ['an empty cut', [cut(3, 3)], empty],
+      ['an empty cut before the text', [cut(0, 0)], empty],
+      ['a cut that ends before it starts', [cut(5, 3)], reversed],
+      ['a cut from the end to a negative index', [cut(500, -1)], reversed],
+      ['a cut from a negative index', [cut(-1, 2)], `${drop}${negative}`],
+      ['a cut from before the text', [cut(0, 3)], section],
+      [
+        'a cut with no range',
+        [{ deleteContentRange: {} }],
+        `${drop}Delete content range requests must include a range to delete.`,
+      ],
+      ['a cut with no start', [range({ endIndex: 3 })], bounds],
+      ['a cut with a null end', [range({ startIndex: 1, endIndex: null })], bounds],
+      [
+        'a cut in a tab the document has not',
+        [range({ startIndex: 1, endIndex: 2, tabId: 'nope' })],
+        `${drop}${badTab}`,
+      ],
+      [
+        'a cut in a segment it has not',
+        [range({ startIndex: 1, endIndex: 2, segmentId: 'nope' })],
+        `${drop}${badSegment}`,
+      ],
+      [
+        'a replacement of nothing',
+        [{ replaceAllText: { containsText: { text: '' }, replaceText: 'X' } }],
+        'Invalid requests[0].replaceAllText: The substring match text should not be empty',
+      ],
+      ['a second request, by what the first wrote', [into(1), into(11)], { text: 'Xab😀cd\nefX' }],
+      [
+        'a bad request after a good one',
+        [into(1), into(500)],
+        `Invalid requests[1].insertText: ${outside(500, 12)}`,
+      ],
+      ['an index sent as text', [place({ index: '3' })], { text: 'abX😀cd\nef' }],
+      ['an index with a leading zero', [place({ index: '01' })], { text: 'Xab😀cd\nef' }],
+      ['an index with a space', [place({ index: ' 1' })], noInt('" 1"')],
+      ['an index with a point', [place({ index: '1.0' })], noInt('"1.0"')],
+      ['a fraction', [into(1.5)], noInt('1.5')],
+      ['an index that is a flag', [place({ index: true })], noInt('true')],
+      ['a null field', [{ ...into(1), deleteContentRange: null }], { text: 'Xab😀cd\nef' }],
+      [
+        'names in snake case',
+        [
+          { insert_text: { text: 'X', end_of_segment_location: {} } },
+          { delete_content_range: { range: { start_index: 1, end_index: 2 } } },
+        ],
+        { text: 'b😀cd\nefX' },
+      ],
+      [
+        'a field Google has not',
+        [{ insertText: { text: 'X', location: { index: 1 }, nope: 1 } }],
+        unknownName('nope', 'requests[0].insert_text'),
+      ],
+      ['a kind Google has not', [{ nonsense: {} }], unknownName('nonsense', 'requests[0]')],
+      [
+        'two kinds in one request',
+        [{ ...into(1), ...cut(1, 2) }],
+        already('requests[0]', 'request', 'deleteContentRange'),
+      ],
+      ['one request that is no list', into(1), { text: 'Xab😀cd\nef' }],
+      ['a request of no kind', [{}], 'Invalid requests[0]: No request set.'],
+      ['a null request', [null], none],
+      ['an empty batch', [], none],
+      ['no batch', null, none],
+      // With two things wrong, the one Google names.
+      [
+        'a bad tab and segment',
+        [place({ index: 1, tabId: 'no', segmentId: 'nope' })],
+        `${put}${badTab}`,
+      ],
+      ['a bad segment and index', [place({ index: 99, segmentId: 'nope' })], `${put}${badSegment}`],
+      [
+        'a negative index in a bad segment',
+        [place({ index: -1, segmentId: 'nope' })],
+        `${put}${negative}`,
+      ],
+      [
+        'no text for a bad tab',
+        [{ insertText: { location: { index: 1, tabId: 'no' } } }],
+        `${put}${badTab}`,
+      ],
+      [
+        'no text for a bad segment',
+        [{ insertText: { location: { index: 1, segmentId: 'nope' } } }],
+        noText,
+      ],
+      ['no text at a negative index', [{ insertText: { location: { index: -1 } } }], noText],
+      ['no bounds in a bad tab', [range({ tabId: 'no' })], `${drop}${badTab}`],
+      [
+        'a reversed cut in a bad segment',
+        [range({ startIndex: 3, endIndex: 2, segmentId: 'nope' })],
+        reversed,
+      ],
+      [
+        'a negative cut in a bad segment',
+        [range({ startIndex: -1, endIndex: 2, segmentId: 'nope' })],
+        `${drop}${negative}`,
+      ],
+      [
+        'a cut past the end of a bad segment',
+        [range({ startIndex: 50, endIndex: 60, segmentId: 'nope' })],
+        `${drop}${badSegment}`,
+      ],
+      ['an empty cut at a negative index', [cut(-1, -1)], `${drop}${negative}`],
+      ['a cut of the whole document', [cut(0, 11)], section],
+      [
+        'a cut from inside the emoji to the end',
+        [cut(4, 11)],
+        `${drop}The range cannot include the newline character at the end of the segment.`,
+      ],
+      [
+        'a replacement of nothing in a bad tab',
+        [{ replaceAllText: { containsText: { text: '' }, tabsCriteria: { tabIds: ['nope'] } } }],
+        'Invalid requests[0].replaceAllText: The substring match text should not be empty',
+      ],
+      // Every request says what it is and where before the first is applied.
+      ['a bad index, then no kind', [into(500), {}], 'Invalid requests[1]: No request set.'],
+      [
+        'a bad index, then no place',
+        [into(500), insert({})],
+        'Invalid requests[1].insertText: No insertion location set.',
+      ],
+      [
+        'a bad index, then no text',
+        [into(500), { insertText: { location: { index: 1 } } }],
+        `${put}${outside(500)}`,
+      ],
+      ['an index with a plus', [place({ index: '+1' })], { text: 'Xab😀cd\nef' }],
+      ['an index with an exponent', [place({ index: '1e0' })], noInt('"1e0"')],
+      [
+        'characters Docs drops',
+        [
+          insert({
+            text: '1\u00002\u00083\t4\u000b5\f6\r7\r\n8\u001f9\u007f\ue000A\uf8ffB',
+            location: { index: 1 },
+          }),
+        ],
+        { text: '123\t4\u000b567\n89\u007fABab😀cd\nef' },
+      ],
+      [
+        'a replacement with characters Docs drops',
+        [{ replaceAllText: { containsText: { text: 'cd' }, replaceText: 'x\u0000\r\ny\u000b' } }],
+        { text: 'ab😀x\ny\u000b\nef' },
+      ],
+      [
+        'nothing but those',
+        [insert({ text: '\u0000', location: { index: 1 } })],
+        { text: 'ab😀cd\nef' },
+      ],
+      [
+        'half an emoji',
+        [insert({ text: '\ud83d', location: { index: 1 } })],
+        { text: '\ufffdab😀cd\nef' },
+      ],
+      // Live Docs answers this one 500, `Internal error encountered.`
+      [
+        'a replacement in a tab the document has not',
+        [
+          {
+            replaceAllText: {
+              containsText: { text: 'a' },
+              replaceText: 'X',
+              tabsCriteria: { tabIds: ['t.0', 'nope'] },
+            },
+          },
+        ],
+        `Invalid requests[0].replaceAllText: ${badTab}`,
+      ],
+      // These two Google takes, and this sim says it does not.
+      ['a kind not kept', [{ insertPageBreak: {} }], 'Unsupported request: insertPageBreak'],
+      [
+        'a search by pattern',
+        [{ replaceAllText: { containsText: { text: 'a', searchByRegex: true } } }],
+        'Unsupported request: replaceAllText with searchByRegex',
+      ],
+    ]
+    for (const [where, requests, want] of cases) {
+      const made = await post(`${at}/v1/documents`, 'default', { title: 'Positions' })
+      const url = `${at}/v1/documents/${String(obj(made.body).documentId)}`
+      const seeded = await post(`${url}:batchUpdate`, 'default', {
+        requests: [{ insertText: { text, location: { index: 1 } } }],
+      })
+      assert.equal(seeded.status, 200)
+      const answer = await post(`${url}:batchUpdate`, 'default', { requests })
+      const doc = obj((await api(url, 'default')).body)
+      const held = arr(obj(doc.body).content)
+        .flatMap((block) => arr(obj(obj(block).paragraph).elements))
+        .map((run) => String(obj(obj(run).textRun).content))
+        .join('')
+      if (typeof want === 'string') {
+        assert.equal(answer.status, 400, where)
+        assert.equal(obj(obj(answer.body).error).message, want, where)
+        assert.equal(held, `${text}\n`, `${where}: writes nothing`)
+        assert.equal(doc.revisionId, 'rev-1', where)
+      } else {
+        assert.equal(answer.status, 200, `${where}: ${JSON.stringify(answer.body)}`)
+        assert.equal(held, `${want.text}\n`, where)
+      }
+    }
+
+    // No tab named is no tab searched, and an empty name is the first tab.
+    for (const [tabsCriteria, changed] of [
+      [null, 1],
+      [{}, undefined],
+      [{ tabIds: [] }, undefined],
+      [{ tabIds: [''] }, 1],
+      [{ tabIds: ['t.0'] }, 1],
+    ] as [JsonValue, number | undefined][]) {
+      const tabs = await post(`${at}/v1/documents`, 'default', { title: 'Tabs' })
+      const answer = await post(
+        `${at}/v1/documents/${String(obj(tabs.body).documentId)}:batchUpdate`,
+        'default',
+        {
+          requests: [
+            insert({ text: 'a', location: { index: 1 } }),
+            { replaceAllText: { containsText: { text: 'a' }, replaceText: 'x', tabsCriteria } },
+          ],
+        },
+      )
+      const reply = changed === undefined ? {} : { occurrencesChanged: changed }
+      assert.deepEqual(
+        arr(obj(answer.body).replies)[1],
+        { replaceAllText: reply },
+        JSON.stringify(tabsCriteria),
+      )
+    }
+
+    // A flag may come as text or as a number, in Sheets as well.
+    for (const [matchCase, status, changed] of [
+      ['true', 200, undefined],
+      ['TRUE', 200, undefined],
+      ['yes', 200, undefined],
+      [1, 200, undefined],
+      ['false', 200, 1],
+      ['0', 200, 1],
+      [0, 200, 1],
+      [null, 200, 1],
+      ['', 400, undefined],
+      ['maybe', 400, undefined],
+    ] as [JsonValue, number, number | undefined][]) {
+      const flags = await post(`${at}/v1/documents`, 'default', { title: 'Flags' })
+      const answer = await post(
+        `${at}/v1/documents/${String(obj(flags.body).documentId)}:batchUpdate`,
+        'default',
+        {
+          requests: [
+            insert({ text: 'ab', location: { index: 1 } }),
+            { replaceAllText: { containsText: { text: 'AB', matchCase }, replaceText: 'x' } },
+          ],
+        },
+      )
+      assert.equal(answer.status, status, `matchCase ${JSON.stringify(matchCase)}`)
+      if (status === 200)
+        assert.deepEqual(obj(answer.body).replies, [
+          {},
+          { replaceAllText: changed === undefined ? {} : { occurrencesChanged: changed } },
+        ])
+    }
+
+    // Sheets reads a whole number sent as text by the same rule.
+    const book = await post(`${at}/v4/spreadsheets`, 'default', {})
+    const sheet = `${at}/v4/spreadsheets/${String(obj(book.body).spreadsheetId)}:batchUpdate`
+    for (const [rowCount, status] of [
+      ['50', 200],
+      ['050', 200],
+      ['50.0', 400],
+      [' 50', 400],
+    ]) {
+      const properties = { sheetId: 0, gridProperties: { rowCount: rowCount ?? null } }
+      const requests = [
+        { updateSheetProperties: { properties, fields: 'gridProperties.rowCount' } },
+      ]
+      const answer = await post(sheet, 'default', { requests })
+      assert.equal(answer.status, status, `rowCount ${JSON.stringify(rowCount)}`)
+    }
+
+    // Text goes in between characters as a reader sees them; a cut may split all but an emoji's pair.
+    const clusters = 'e\u0301x 👨\u200d👩y 🇻🇳z👍🏽w'
+    const joined = await post(`${at}/v1/documents`, 'default', { title: 'Clusters' })
+    const batch = `${at}/v1/documents/${String(obj(joined.body).documentId)}:batchUpdate`
+    assert.equal(
+      (
+        await post(batch, 'default', {
+          requests: [insert({ text: clusters, location: { index: 1 } })],
+        })
+      ).status,
+      200,
+    )
+    const refused: number[] = []
+    for (let index = 1; index <= clusters.length + 1; index += 1) {
+      const undo = { deleteContentRange: { range: { startIndex: index, endIndex: index + 1 } } }
+      const { status } = await post(batch, 'default', { requests: [into(index), undo] })
+      if (status === 400) refused.push(index)
+      else assert.equal(status, 200, `text put in at ${String(index)}`)
+    }
+    assert.deepEqual(refused, [2, 6, 7, 8, 9, 13, 14, 15, 18, 19, 20])
+    for (const [from, to, status] of [
+      [1, 2, 200],
+      [2, 3, 200],
+      [5, 8, 200],
+      [12, 14, 200],
+      [17, 19, 200],
+      [6, 10, 400],
+    ] as const) {
+      const answer = await post(batch, 'default', { requests: [cut(from, to)] })
+      assert.equal(answer.status, status, `a cut from ${String(from)} to ${String(to)}`)
+      if (status === 400) continue
+      const all = {
+        deleteContentRange: {
+          range: { startIndex: 1, endIndex: clusters.length + 1 - (to - from) },
+        },
+      }
+      assert.equal(
+        (
+          await post(batch, 'default', {
+            requests: [all, insert({ text: clusters, location: { index: 1 } })],
+          })
+        ).status,
+        200,
+      )
+    }
+
+    // A place in another tab is judged by that tab's text.
+    const made = await post(`${at}/v1/documents`, 'default', { title: 'Tabs' })
+    const documentId = String(obj(made.body).documentId)
+    const tab = { documentId, tabId: 't.1', title: 'Two', text: 'abcdef', seq: 1 }
+    const loaded = await post(`${at}/_world/rows`, 'default', { docTabs: [tab] })
+    assert.equal(loaded.status, 200, JSON.stringify(loaded.body))
+    const url = `${at}/v1/documents/${documentId}`
+    const within = (index: number, tabId: string): Obj => insert({ location: { index, tabId } })
+    const both = [
+      within(7, 't.1'),
+      { deleteContentRange: { range: { startIndex: 4, endIndex: 8, tabId: 't.1' } } },
+    ]
+    assert.equal((await post(`${url}:batchUpdate`, 'default', { requests: both })).status, 200)
+    const past = await post(`${url}:batchUpdate`, 'default', { requests: [within(5, 't.1')] })
+    assert.ok(String(obj(obj(past.body).error).message).endsWith(outside(5, 5)))
+    const tabs = arr(obj((await api(`${url}?includeTabsContent=true`, 'default')).body).tabs)
+    assert.deepEqual(
+      tabs.map((one) => JSON.stringify(one).includes('"content":"abc\\n"')),
+      [false, true],
+    )
+    // A replacement that names no tab is made in all of them.
+    const all = [
+      insert({ text: 'abc', location: { index: 1 } }),
+      { replaceAllText: { containsText: { text: 'b' }, replaceText: '#' } },
+    ]
+    const everywhere = await post(`${url}:batchUpdate`, 'default', { requests: all })
+    assert.deepEqual(obj(everywhere.body).replies, [
+      {},
+      { replaceAllText: { occurrencesChanged: 2 } },
+    ])
+    const changed = arr(obj((await api(`${url}?includeTabsContent=true`, 'default')).body).tabs)
+    assert.deepEqual(
+      changed.map((one) => JSON.stringify(one).includes('"content":"a#c\\n"')),
+      [true, true],
+    )
+    process.stdout.write('  ok   docs positions: bounds, emoji, ranges, whole batches\n')
   } finally {
     await home.close()
   }
@@ -6940,4 +8079,8 @@ await testSharedWorld()
 await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
+await testDocsReads()
+await testDocsReplace()
+await testDocsConversions()
+await testDocsPositions()
 passed('gws')

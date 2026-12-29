@@ -16,13 +16,14 @@ import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
-import { copyDocTabs } from '../docs/body.ts'
+import { copyDocTabs, firstTabOf, initialDocTab } from '../docs/body.ts'
+import { CREATED_TEXT, UPLOADED_TEXT, textOfUpload } from '../docs/convert.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
-import { asObj, asStr, asStrArr, asBool } from '../wire/json.ts'
+import { asObj, asStr, asStrArr, asBool, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Schema } from '../wire/fields.ts'
-import { FOLDER_MIME } from '../wire/mime.ts'
+import { DOC_MIME, FOLDER_MIME } from '../wire/mime.ts'
 import {
   driveError,
   fileNotFound,
@@ -35,7 +36,14 @@ import {
   NOT_FOUND,
 } from '../wire/reply.ts'
 import { among, demoteOwner, may, notAllowed } from './access.ts'
-import { createDriveItem, deleteTree, freshId, isWellFormedId, pushRevision } from './item.ts'
+import {
+  createDriveItem,
+  deleteTree,
+  freshId,
+  isEditorMime,
+  isWellFormedId,
+  pushRevision,
+} from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
   ROOT,
@@ -177,6 +185,22 @@ function bodyParents(raw: JsonValue | undefined): string[] | undefined {
   return asStrArr(raw)?.map(storedParent)
 }
 
+// Uploaded bytes as the text of the editor file they are to become, or why
+// they cannot be. Live Drive converts Office files, Markdown and HTML too, and
+// a CSV to a sheet; refused here, where an empty file would hide the loss.
+function converted(
+  to: string,
+  bytes: Buffer,
+  mediaType: string | undefined,
+  readable: readonly string[],
+): string | Reply {
+  if (bytes.length === 0) return ''
+  const type = (mediaType ?? '').split(';')[0]?.trim().toLowerCase() || 'application/octet-stream'
+  if (to !== DOC_MIME || !readable.includes(type))
+    return invalidArgument(`This mock of Drive does not convert ${type} to ${to}.`)
+  return textOfUpload(bytes) ?? driveError(400, 'Bad Request', 'badRequest')
+}
+
 // A file made from an upload's metadata and its bytes, as a multipart upload
 // and a resumable session's last chunk both make one.
 function createUploaded(
@@ -189,33 +213,43 @@ function createUploaded(
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const name = String(meta.name ?? 'Untitled')
+  const type = uploadType(asStr(meta.mimeType), mediaType, name)
+  const editor = isEditorMime(type)
+  const text = editor ? converted(type, bytes, mediaType, CREATED_TEXT) : ''
+  if (typeof text !== 'string') return text
   const item = createDriveItem(
     ctx.db,
-    name,
-    uploadType(asStr(meta.mimeType), mediaType, name),
+    editor ? name.replace(/\.txt$/, '') : name,
+    type,
     parents,
-    bytes,
+    editor ? undefined : bytes,
   )
+  const doc = ctx.db.docs.get(item.id)
+  if (doc !== undefined) firstTabOf(doc).text = text
   item.description = asStr(meta.description) ?? ''
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
+}
+
+function multipartUpload(ctx: GwsCtx, item?: DriveItem): Reply {
+  let parts: ReturnType<typeof parseMultipartRelated>
+  let meta: JsonValue
+  try {
+    parts = parseMultipartRelated(ctx.body, header(ctx.headers, 'content-type'))
+    meta = JSON.parse(parts.metadata) as JsonValue
+  } catch {
+    return driveError(400, 'Bad Request', 'badRequest')
+  }
+  if (!isObj(meta)) return driveError(400, 'Bad Request', 'badRequest')
+  const type = parts.mediaType ?? undefined
+  return item === undefined
+    ? createUploaded(ctx, meta, parts.media, type)
+    : replaceContent(ctx, item, parts.media, type, meta)
 }
 
 function uploadCreate(ctx: GwsCtx): Reply {
   const kind = ctx.query.get('uploadType')
   if (kind === 'resumable') return openUpload(ctx, undefined)
-  if (kind === 'multipart') {
-    const {
-      metadata,
-      media: bytes,
-      mediaType,
-    } = parseMultipartRelated(ctx.body, header(ctx.headers, 'content-type'))
-    return createUploaded(
-      ctx,
-      asObj(JSON.parse(metadata) as JsonValue),
-      bytes,
-      mediaType ?? undefined,
-    )
-  }
+  if (kind === 'multipart') return multipartUpload(ctx)
   const type = uploadType(undefined, header(ctx.headers, 'content-type'), 'Untitled')
   const item = createDriveItem(ctx.db, 'Untitled', type, [], ctx.body)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
@@ -224,13 +258,30 @@ function uploadCreate(ctx: GwsCtx): Reply {
 // New content: a media type that names one retypes the file, octet-stream
 // keeps its type; Drive counts it as two changes and records the current name
 // as the one the content arrived under.
-function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: string): Reply {
-  item.content = bytes
-  item.mimeType = updatedType(item.mimeType, mediaType)
-  item.modifiedTime = ctx.db.now()
+// An editor file stays one, holding what the bytes convert to.
+function replaceContent(
+  ctx: GwsCtx,
+  item: DriveItem,
+  bytes: Buffer,
+  mediaType: string | undefined,
+  metadata: JsonObj = {},
+): Reply {
+  const editor = isEditorMime(item.mimeType)
+  const text = editor ? converted(item.mimeType, bytes, mediaType, UPLOADED_TEXT) : ''
+  if (typeof text !== 'string') return text
+  const refused = patchMetadata(ctx, item, metadata)
+  if (refused !== null) return refused
   item.version += 2
-  item.originalFilename = item.name
-  pushRevision(ctx.db, item)
+  if (item.mimeType === DOC_MIME) {
+    const revision = (ctx.db.docs.get(item.id)?.revision ?? 0) + 1
+    ctx.db.docs.set(item.id, { title: item.name, tabs: [initialDocTab(text)], revision })
+  }
+  if (!editor) {
+    item.content = bytes
+    item.mimeType = updatedType(item.mimeType, mediaType)
+    item.originalFilename = item.name
+    pushRevision(ctx.db, item)
+  }
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
@@ -238,7 +289,9 @@ function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: 
 function uploadPatch(ctx: GwsCtx): Reply {
   const item = fileOr404(ctx)
   if (isReply(item)) return item
-  if (ctx.query.get('uploadType') === 'resumable') return openUpload(ctx, item)
+  const kind = ctx.query.get('uploadType')
+  if (kind === 'resumable') return openUpload(ctx, item)
+  if (kind === 'multipart') return multipartUpload(ctx, item)
   return replaceContent(ctx, item, ctx.body, header(ctx.headers, 'content-type'))
 }
 
@@ -339,7 +392,7 @@ function uploadChunk(ctx: GwsCtx): Reply {
       ? createUploaded(ctx, session.metadata, held, session.mimeType)
       : item === undefined
         ? fileNotFound(session.fileId)
-        : replaceContent(ctx, item, held, session.mimeType)
+        : replaceContent(ctx, item, held, session.mimeType, session.metadata)
   if (reply.status === 200) ctx.db.uploads.delete(session.id)
   return reply
 }
@@ -435,10 +488,9 @@ function deleteDrive(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-function patchFile(ctx: GwsCtx): Reply {
-  const item = fileOr404(ctx)
-  if (isReply(item)) return item
-  const body = asObj(ctx.json())
+// A metadata-only patch and an upload use the same checks. An upload must
+// finish converting its bytes before changing any of the file's metadata.
+function patchMetadata(ctx: GwsCtx, item: DriveItem, body: JsonObj): Reply | null {
   const stamp = asStr(body.modifiedTime)
   if (stamp !== undefined && Number.isNaN(Date.parse(stamp))) {
     return driveError(400, 'Invalid value for: modifiedTime', 'invalid')
@@ -465,8 +517,8 @@ function patchFile(ctx: GwsCtx): Reply {
   const moved = parents[0] !== item.parents[0]
   ctx.db.setFileParents(item, parents)
   if (moved) followParentDrive(ctx.db, item)
-  const name = asStr(body.name)
-  if (name !== undefined) {
+  const name = asStr(body.name) ?? ''
+  if (name !== '') {
     item.name = name
     const doc = ctx.db.docs.get(item.id)
     if (doc !== undefined) doc.title = name
@@ -482,6 +534,14 @@ function patchFile(ctx: GwsCtx): Reply {
   // modifiedTime is writable: a caller may set it, which Drive keeps to the
   // millisecond; any other update stamps the time of the change.
   item.modifiedTime = stamp === undefined ? ctx.db.now() : new Date(stamp).toISOString()
+  return null
+}
+
+function patchFile(ctx: GwsCtx): Reply {
+  const item = fileOr404(ctx)
+  if (isReply(item)) return item
+  const refused = patchMetadata(ctx, item, asObj(ctx.json()))
+  if (refused !== null) return refused
   item.version += 1
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
@@ -775,6 +835,13 @@ export function driveRoutes(): Route[] {
         const item = fileOr404(ctx)
         if (isReply(item)) return item
         if (ctx.query.get('alt') === 'media') {
+          if (isEditorMime(item.mimeType))
+            return driveError(
+              403,
+              'Only files with binary content can be downloaded. Use Export with Docs Editors files.',
+              'fileNotDownloadable',
+              'alt',
+            )
           return media(item.content, header(ctx.headers, 'range'))
         }
         return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)

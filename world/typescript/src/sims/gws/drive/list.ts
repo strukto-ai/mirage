@@ -15,6 +15,8 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from './access.ts'
 import { docPlainText } from '../docs/body.ts'
+import { markdownExport, plainExport } from '../docs/convert.ts'
+import { isEditorMime } from './item.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -160,14 +162,17 @@ const SHEET_TEXT: Readonly<Record<string, ',' | '\t'>> = {
 }
 
 export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Reply {
-  if (item.mimeType === DOC_MIME && ['text/plain', 'text/markdown', PDF].includes(mimeType)) {
+  if (
+    item.mimeType === DOC_MIME &&
+    ['text/plain', 'text/markdown', 'text/x-markdown', PDF].includes(mimeType)
+  ) {
     const doc = st.docs.get(item.id)
     const text = doc === undefined ? '' : docPlainText(doc)
-    // An export is of the document, not of one tab, so every tab's text
-    // is in it; a single-tab doc renders exactly as it always did.
+    // An export is of the document, not of one tab, so every tab's text is in it.
+    const written = mimeType === 'text/plain' ? plainExport : markdownExport
     return {
       status: 200,
-      body: mimeType === PDF ? pdfOf(text) : Buffer.from(text),
+      body: mimeType === PDF ? pdfOf(text) : Buffer.from(written(text)),
       headers: { 'Content-Type': mimeType },
     }
   }
@@ -181,8 +186,11 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
       headers: { 'Content-Type': mimeType },
     }
   }
-  if (mimeType === '') return invalidArgument('Required parameter: mimeType')
-  if (item.mimeType === SHEET_MIME && !exportsTo(SHEET_MIME, mimeType))
-    return invalidArgument('The requested conversion is not supported.')
+  if (mimeType === '')
+    return driveError(400, 'Required parameter: mimeType', 'required', 'mimeType')
+  if (!isEditorMime(item.mimeType))
+    return driveError(403, 'Export only supports Docs Editors files.', 'fileNotExportable')
+  if (!exportsTo(item.mimeType, mimeType))
+    return driveError(400, 'The requested conversion is not supported.', 'badRequest', 'convertTo')
   return invalidArgument(`Export of ${item.mimeType} to ${mimeType} is not supported.`)
 }

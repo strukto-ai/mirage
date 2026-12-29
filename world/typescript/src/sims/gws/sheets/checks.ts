@@ -269,7 +269,7 @@ async function bodies(client: Client): Promise<void> {
       /"title" at .* is not repeating, cannot start/,
     ],
     [{ addSheet: { properties: { title: { a: 1 } } } }, /\(TYPE_STRING\), Starting an object on a/],
-    [{ addSheet: { properties: { hidden: 'true' } } }, /\(TYPE_BOOL\), "true"/],
+    [{ addSheet: { properties: { hidden: 'x' } } }, /\(TYPE_BOOL\), "x"/],
     [{ setBasicFilter: { filter: { criteria: { abc: {} } } } }, /\(TYPE_INT32\), "abc"/],
     [{ addSheet: { properties: 'x' } }, /\(TYPE_MESSAGE\), "x"/],
     [{ setBasicFilter: { filter: { criteria } } }, /criteria\[0\]\.hidden_values\[0\]' \(TYPE_ST/],

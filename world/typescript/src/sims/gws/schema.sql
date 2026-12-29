@@ -236,7 +236,7 @@ CREATE TABLE "Doc" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
   "title" TEXT NOT NULL,
-  -- How many batches have changed it: its revisionId is rev-<revision>, which
+  -- How many batches and uploads it has had: its revisionId is rev-<revision>, which
   -- a batch's writeControl.requiredRevisionId must name.
   "revision" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "id"),

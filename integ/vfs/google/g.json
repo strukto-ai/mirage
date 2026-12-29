@@ -10,7 +10,7 @@
       "command": "gws docs documents create --json '{\"title\": \"Notes\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"body\": {\n    \"content\": [\n      {\n        \"endIndex\": 1,\n        \"sectionBreak\": {\n          \"sectionStyle\": {\n            \"columnSeparatorStyle\": \"NONE\",\n            \"contentDirection\": \"LEFT_TO_RIGHT\",\n            \"sectionType\": \"CONTINUOUS\"\n          }\n        },\n        \"startIndex\": 1\n      },\n      {\n        \"endIndex\": 2,\n        \"paragraph\": {\n          \"elements\": [\n            {\n              \"endIndex\": 2,\n              \"startIndex\": 1,\n              \"textRun\": {\n                \"content\": \"\\n\",\n                \"textStyle\": {}\n              }\n            }\n          ],\n          \"paragraphStyle\": {\n            \"direction\": \"LEFT_TO_RIGHT\",\n            \"namedStyleType\": \"NORMAL_TEXT\"\n          }\n        },\n        \"startIndex\": 1\n      }\n    ]\n  },\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"revisionId\": \"rev-0\",\n  \"title\": \"Notes\"\n}\n",
+        "stdout": "{\n  \"body\": {\n    \"content\": [\n      {\n        \"endIndex\": 1,\n        \"sectionBreak\": {\n          \"sectionStyle\": {\n            \"columnSeparatorStyle\": \"NONE\",\n            \"contentDirection\": \"LEFT_TO_RIGHT\",\n            \"sectionType\": \"CONTINUOUS\"\n          }\n        }\n      },\n      {\n        \"endIndex\": 2,\n        \"paragraph\": {\n          \"elements\": [\n            {\n              \"endIndex\": 2,\n              \"startIndex\": 1,\n              \"textRun\": {\n                \"content\": \"\\n\",\n                \"textStyle\": {}\n              }\n            }\n          ],\n          \"paragraphStyle\": {\n            \"direction\": \"LEFT_TO_RIGHT\",\n            \"namedStyleType\": \"NORMAL_TEXT\"\n          }\n        },\n        \"startIndex\": 1\n      }\n    ]\n  },\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"revisionId\": \"rev-0\",\n  \"suggestionsViewMode\": \"SUGGESTIONS_INLINE\",\n  \"tabs\": [\n    {\n      \"documentTab\": {\n        \"body\": {\n          \"content\": [\n            {\n              \"endIndex\": 1,\n              \"sectionBreak\": {\n                \"sectionStyle\": {\n                  \"columnSeparatorStyle\": \"NONE\",\n                  \"contentDirection\": \"LEFT_TO_RIGHT\",\n                  \"sectionType\": \"CONTINUOUS\"\n                }\n              }\n            },\n            {\n              \"endIndex\": 2,\n              \"paragraph\": {\n                \"elements\": [\n                  {\n                    \"endIndex\": 2,\n                    \"startIndex\": 1,\n                    \"textRun\": {\n                      \"content\": \"\\n\",\n                      \"textStyle\": {}\n                    }\n                  }\n                ],\n                \"paragraphStyle\": {\n                  \"direction\": \"LEFT_TO_RIGHT\",\n                  \"namedStyleType\": \"NORMAL_TEXT\"\n                }\n              },\n              \"startIndex\": 1\n            }\n          ]\n        }\n      },\n      \"tabProperties\": {\n        \"index\": 0,\n        \"tabId\": \"t.0\",\n        \"title\": \"Tab 1\"\n      }\n    }\n  ],\n  \"title\": \"Notes\"\n}\n",
         "stderr": ""
       }
     },
@@ -24,7 +24,7 @@
       "command": "gws docs +write --document doc00000000000000000000000000000000000000001 --text 'hello gdoc'",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {}\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-1\"\n  }\n}\n",
+        "stdout": "{\n  \"commentUpdateState\": \"NO_UPDATES_REQUESTED\",\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {}\n  ],\n  \"suggestionResponses\": [\n    {}\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-1\"\n  }\n}\n",
         "stderr": ""
       }
     },
@@ -38,7 +38,7 @@
       "command": "gws docs documents get --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"body\": {\n    \"content\": [\n      {\n        \"endIndex\": 1,\n        \"sectionBreak\": {\n          \"sectionStyle\": {\n            \"columnSeparatorStyle\": \"NONE\",\n            \"contentDirection\": \"LEFT_TO_RIGHT\",\n            \"sectionType\": \"CONTINUOUS\"\n          }\n        },\n        \"startIndex\": 1\n      },\n      {\n        \"endIndex\": 12,\n        \"paragraph\": {\n          \"elements\": [\n            {\n              \"endIndex\": 12,\n              \"startIndex\": 1,\n              \"textRun\": {\n                \"content\": \"hello gdoc\\n\",\n                \"textStyle\": {}\n              }\n            }\n          ],\n          \"paragraphStyle\": {\n            \"direction\": \"LEFT_TO_RIGHT\",\n            \"namedStyleType\": \"NORMAL_TEXT\"\n          }\n        },\n        \"startIndex\": 1\n      }\n    ]\n  },\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"revisionId\": \"rev-1\",\n  \"title\": \"Notes\"\n}\n",
+        "stdout": "{\n  \"body\": {\n    \"content\": [\n      {\n        \"endIndex\": 1,\n        \"sectionBreak\": {\n          \"sectionStyle\": {\n            \"columnSeparatorStyle\": \"NONE\",\n            \"contentDirection\": \"LEFT_TO_RIGHT\",\n            \"sectionType\": \"CONTINUOUS\"\n          }\n        }\n      },\n      {\n        \"endIndex\": 12,\n        \"paragraph\": {\n          \"elements\": [\n            {\n              \"endIndex\": 12,\n              \"startIndex\": 1,\n              \"textRun\": {\n                \"content\": \"hello gdoc\\n\",\n                \"textStyle\": {}\n              }\n            }\n          ],\n          \"paragraphStyle\": {\n            \"direction\": \"LEFT_TO_RIGHT\",\n            \"namedStyleType\": \"NORMAL_TEXT\"\n          }\n        },\n        \"startIndex\": 1\n      }\n    ]\n  },\n  \"commentsViewMode\": \"COMMENTS_VIEW_MODE_OMITTED\",\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"revisionId\": \"rev-1\",\n  \"suggestionsViewMode\": \"SUGGESTIONS_INLINE\",\n  \"title\": \"Notes\"\n}\n",
         "stderr": ""
       }
     },
@@ -52,7 +52,7 @@
       "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {\n      \"replaceAllText\": {\n        \"occurrencesChanged\": 1\n      }\n    }\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-2\"\n  }\n}\n",
+        "stdout": "{\n  \"commentUpdateState\": \"NO_UPDATES_REQUESTED\",\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {\n      \"replaceAllText\": {\n        \"occurrencesChanged\": 1\n      }\n    }\n  ],\n  \"suggestionResponses\": [\n    {}\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-2\"\n  }\n}\n",
         "stderr": ""
       }
     },
@@ -66,7 +66,7 @@
       "command": "(cd /data && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' && cat download.txt && rm download.txt)",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\nHELLO gdoc",
+        "stdout": "{\n  \"bytes\": 13,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\n\ufeffHELLO gdoc",
         "stderr": ""
       }
     },
@@ -122,7 +122,7 @@
       "command": "D=$(getfattr --absolute-names --only-values -n user.gdrive.id /data/Plan.gdoc.json) && cd /data && gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/plain\\\"}\" --output Plan.txt && cat Plan.txt && rm Plan.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 0,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/data/Plan.txt\",\n  \"status\": \"success\"\n}\n",
+        "stdout": "{\n  \"bytes\": 3,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/data/Plan.txt\",\n  \"status\": \"success\"\n}\n\ufeff",
         "stderr": ""
       }
     },
@@ -164,7 +164,7 @@
       "command": "du -a /data | grep Plan.gdoc.json; ls -lR /data | grep Plan.gdoc.json | awk '{print $5}'; cat /data/Plan.gdoc.json | wc -c; du -a /data | grep Plan.gdoc.json; ls -lR /data | grep Plan.gdoc.json | awk '{print $5}'",
       "expect": {
         "exit": 0,
-        "stdout": "0\t/data/Plan.gdoc.json\n-\n578\n4\t/data/Plan.gdoc.json\n578\n",
+        "stdout": "0\t/data/Plan.gdoc.json\n-\n654\n4\t/data/Plan.gdoc.json\n654\n",
         "stderr": ""
       }
     },
@@ -553,10 +553,10 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o /data/partial.txt >/dev/null && head -c 5 /data/partial.txt && rm /data/partial.txt",
+      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o /data/partial.txt >/dev/null && head -c 5 /data/partial.txt | xxd -p && rm /data/partial.txt",
       "expect": {
         "exit": 0,
-        "stdout": "HELLO",
+        "stdout": "efbbbf4845\n",
         "stderr": ""
       }
     },

@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../../engine/index.ts'
+import { may } from '../drive/access.ts'
 import type { GwsState } from '../store/state.ts'
-import type { DocBody, DocTab } from '../store/types.ts'
+import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 
 // The flat text string is authoritative; the Document body JSON is rebuilt
@@ -23,7 +24,6 @@ import type { JsonObj } from '../wire/json.ts'
 function buildDocBody(text: string): { content: JsonValue[] } {
   const content: JsonValue[] = [
     {
-      startIndex: 1,
       endIndex: 1,
       sectionBreak: {
         sectionStyle: {
@@ -92,7 +92,7 @@ export function findDocTab(doc: DocBody, tabId: string): DocTab | undefined {
 // about one of its tabs.
 export function docPlainText(doc: DocBody): string {
   return allDocTabs(doc)
-    .map((t) => t.text)
+    .map((t) => t.text.replaceAll('\r\n', '\n'))
     .join('\n')
 }
 
@@ -120,6 +120,11 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
   return out
 }
 
+// A document's revisionId: it moves on with each batch and each upload.
+export function revisionIdOf(doc: DocBody): string {
+  return `rev-${String(doc.revision)}`
+}
+
 /**
  * The documents.get response, in one of its two exclusive shapes.
  *
@@ -131,58 +136,25 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
  * against a multi-tab document that the real API answers with an empty
  * `.body`.
  */
-// A document's revisionId: it moves on with each batch that changes it.
-export function revisionIdOf(doc: DocBody): string {
-  return `rev-${String(doc.revision)}`
-}
-
-export function fmtDocument(st: GwsState, id: string, includeTabsContent: boolean): JsonObj {
+export function fmtDocument(
+  st: GwsState,
+  id: string,
+  includeTabsContent: boolean,
+  suggestionsViewMode?: string,
+  includeComments = false,
+): JsonObj {
   const doc = st.docs.get(id) as DocBody
-  const revisionId = revisionIdOf(doc)
-  if (includeTabsContent) {
-    return {
-      documentId: id,
-      title: doc.title,
-      tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)),
-      revisionId,
-    }
-  }
+  // Whoever may only read a document is told neither its revision nor its suggestions.
+  const commenter = may(st, st.files.get(id) as DriveItem, 'commenter')
   return {
-    documentId: id,
     title: doc.title,
-    body: buildDocBody(firstTabOf(doc).text),
-    revisionId,
+    ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc).text) }),
+    ...(commenter ? { revisionId: revisionIdOf(doc) } : {}),
+    suggestionsViewMode:
+      suggestionsViewMode ?? (commenter ? 'SUGGESTIONS_INLINE' : 'PREVIEW_WITHOUT_SUGGESTIONS'),
+    documentId: id,
+    ...(includeTabsContent ? { tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)) } : {}),
+    commentsViewMode:
+      includeComments && commenter ? 'COMMENTS_VIEW_MODE_INCLUDED' : 'COMMENTS_VIEW_MODE_OMITTED',
   }
-}
-
-// SubstringMatchCriteria.matchCase defaults to false, i.e. the search is
-// case-INSENSITIVE unless the caller opts in. Shared by the Docs and Slides
-// replaceAllText requests.
-//
-// Windows are compared at equal length rather than by lowercasing the whole
-// haystack: a lowercase mapping can change a string's length, which would
-// misalign every index after it.
-export function replaceAllText(
-  haystack: string,
-  needle: string,
-  replacement: string,
-  matchCase: boolean,
-): [string, number] {
-  if (needle === '') return [haystack, 0]
-  const find = matchCase ? needle : needle.toLowerCase()
-  let out = ''
-  let cursor = 0
-  let count = 0
-  while (cursor + needle.length <= haystack.length) {
-    const window = haystack.slice(cursor, cursor + needle.length)
-    if ((matchCase ? window : window.toLowerCase()) === find) {
-      out += replacement
-      cursor += needle.length
-      count += 1
-    } else {
-      out += haystack[cursor] as string
-      cursor += 1
-    }
-  }
-  return [out + haystack.slice(cursor), count]
 }

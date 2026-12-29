@@ -152,41 +152,47 @@ export function parseMultipartRelated(
   if (m === null) throw new Error('missing multipart boundary')
   const boundary = Buffer.from('--' + ((m[1] ?? m[2]) as string).trim())
   const parts: Buffer[] = []
-  let from = body.indexOf(boundary)
-  while (from !== -1) {
-    const start = from + boundary.length
-    const next = body.indexOf(boundary, start)
-    if (next === -1) break
-    parts.push(body.subarray(start, next))
-    from = next
+  let start = -1
+  // Only a delimiter line separates parts. Keep the media as bytes throughout.
+  for (
+    let at = body.indexOf(boundary);
+    at !== -1;
+    at = body.indexOf(boundary, at + boundary.length)
+  ) {
+    if (at !== 0 && body[at - 1] !== 10) continue
+    let end = at + boundary.length
+    const closing = body[end] === 45 && body[end + 1] === 45
+    if (closing) end += 2
+    while (body[end] === 32 || body[end] === 9) end += 1
+    const crlf = body[end] === 13 && body[end + 1] === 10
+    if (!crlf && body[end] !== 10 && !(closing && end === body.length)) continue
+    if (start !== -1) parts.push(body.subarray(start, at))
+    if (closing) break
+    if (parts.length === 2) throw new Error('expected closing multipart boundary')
+    start = end
   }
-  if (parts.length < 2) throw new Error('expected two multipart parts')
+  const [metadata, media] = parts
+  if (metadata === undefined || media === undefined) throw new Error('expected two multipart parts')
+  const payload = relatedPart(media)
   return {
-    metadata: stripPartHead(parts[0] as Buffer).toString('utf-8'),
-    media: stripPartHead(parts[1] as Buffer),
-    mediaType: partType(parts[1] as Buffer),
+    metadata: relatedPart(metadata).body.toString('utf-8'),
+    media: payload.body,
+    mediaType: payload.type,
   }
 }
 
-// A part's own Content-Type, null when its head names none.
-function partType(part: Buffer): string | null {
-  let sep = part.indexOf('\r\n\r\n')
-  if (sep === -1) sep = part.indexOf('\n\n')
-  const head = part.subarray(0, sep === -1 ? 0 : sep).toString('utf-8')
+// The delimiter lines contribute one line break on each side of the part.
+function relatedPart(part: Buffer): { body: Buffer; type: string | null } {
+  const newline = part[0] === 13 ? '\r\n' : '\n'
+  // The headers end at the first blank line, whichever break they use; latin1 keeps one unit a byte.
+  const blank = /\r?\n\r?\n/.exec(part.toString('latin1'))
+  if (blank === null || part.subarray(-newline.length).toString() !== newline) {
+    throw new Error('invalid multipart framing')
+  }
+  const head = part.subarray(0, blank.index).toString('utf-8')
   const found = /^content-type:\s*([^;\r\n]+)/im.exec(head)
-  return found === null ? null : (found[1] as string).trim()
-}
-
-function stripPartHead(part: Buffer): Buffer {
-  let sep = part.indexOf('\r\n\r\n')
-  let sepLen = 4
-  if (sep === -1) {
-    sep = part.indexOf('\n\n')
-    sepLen = 2
+  return {
+    body: part.subarray(blank.index + blank[0].length, -newline.length),
+    type: found === null ? null : (found[1] as string).trim(),
   }
-  let out = part.subarray(sep + sepLen)
-  if (out.length >= 2 && out.subarray(out.length - 2).toString() === '\r\n') {
-    out = out.subarray(0, out.length - 2)
-  }
-  return out
 }

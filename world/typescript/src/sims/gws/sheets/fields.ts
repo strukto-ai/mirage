@@ -36,11 +36,16 @@ export function isMessage(child: Field | undefined): child is Fields {
 export const snake = (name: string): string => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 
 export interface Enumerated {
+  /** The API the enum is in, Sheets when not said. */
+  service?: string
   type: string
   values: readonly string[]
 }
 
-const oneOf = (type: string, values: string): Enumerated => ({ type, values: values.split(' ') })
+export const oneOf = (type: string, values: string): Enumerated => ({
+  type,
+  values: values.split(' '),
+})
 export const DIMENSION = oneOf('Dimension', 'DIMENSION_UNSPECIFIED ROWS COLUMNS')
 export const INPUT_OPTION = oneOf(
   'ValueInputOption',

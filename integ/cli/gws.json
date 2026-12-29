@@ -152,7 +152,7 @@
       "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --output /scratch/plan.txt && cat /scratch/plan.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/scratch/plan.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
+        "stdout": "{\n  \"bytes\": 13,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/scratch/plan.txt\",\n  \"status\": \"success\"\n}\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -165,7 +165,7 @@
       "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' && cat download.txt",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
+        "stdout": "{\n  \"bytes\": 13,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -178,7 +178,7 @@
       "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format csv && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format table && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format yaml",
       "expect": {
         "exit": 0,
-        "stdout": "{\"bytes\":10,\"mimeType\":\"text/plain\",\"saved_file\":\"download.txt\",\"status\":\"success\"}\nbytes       10\nmimeType    text/plain\nsaved_file  download.txt\nstatus      success\n\n\nbytes: 10\nmimeType: \"text/plain\"\nsaved_file: \"download.txt\"\nstatus: \"success\"\n",
+        "stdout": "{\"bytes\":13,\"mimeType\":\"text/plain\",\"saved_file\":\"download.txt\",\"status\":\"success\"}\nbytes       13\nmimeType    text/plain\nsaved_file  download.txt\nstatus      success\n\n\nbytes: 13\nmimeType: \"text/plain\"\nsaved_file: \"download.txt\"\nstatus: \"success\"\n",
         "stderr": ""
       }
     },
@@ -243,7 +243,7 @@
       "command": "cd /scratch && ln -s plan-via-link.txt doc-link && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o doc-link | jq -r .saved_file && cat plan-via-link.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/plan-via-link.txt\nhello gdoc",
+        "stdout": "/scratch/plan-via-link.txt\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -269,7 +269,7 @@
       "command": "cd /scratch && mkdir -p inner/deep && ln -s /scratch/inner/deep alias && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o alias/../linkout.txt | jq -r .saved_file && cat /scratch/inner/linkout.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/inner/linkout.txt\nhello gdoc",
+        "stdout": "/scratch/inner/linkout.txt\n\ufeffhello gdoc",
         "stderr": ""
       }
     },
@@ -3230,6 +3230,84 @@
       "expect": {
         "exit": 0,
         "stdout": "RRULE:FREQ=YEARLY;COUNT=4;BYWEEKNO=1;BYDAY=MO\n[\"2027-01-31\",\"2028-01-03\",\"2029-01-01\",\"2033-01-03\",\"2034-01-02\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_docs_bad_reply_mask_keeps_text_and_revision",
+      "seq": 110001718,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "D=$(gws docs documents create --json '{\"title\":\"Reply mask\"}' | jq -r .documentId); R=$(gws docs +write --document \"$D\" --text Alpha | jq -r .writeControl.requiredRevisionId); replace() { gws docs documents batchUpdate --params \"{\\\"documentId\\\":\\\"$D\\\",\\\"fields\\\":\\\"replies.replaceAllText.$1\\\"}\" --json '{\"requests\":[{\"replaceAllText\":{\"containsText\":{\"text\":\"Alpha\"},\"replaceText\":\"Bravo\"}}]}' 2>/dev/null; }; replace noSuchField | jq .error.code; gws docs documents get --params \"{\\\"documentId\\\":\\\"$D\\\"}\" | jq -c --arg r \"$R\" '[.revisionId == $r,.body.content[1].paragraph.elements[0].textRun.content]'; replace occurrencesChanged | jq -c .",
+      "expect": {
+        "exit": 0,
+        "stdout": "400\n[true,\"Alpha\\n\"]\n{\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_docs_nested_read_masks_reject_unknown_fields",
+      "seq": 110001719,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "for path in body.content.paragraph.paragraphStyle body.content.paragraph.elements.textRun.textStyle tabs.childTabs; do gws docs documents get --params \"{\\\"documentId\\\":\\\"doc00000000000000000000000000000000000000001\\\",\\\"fields\\\":\\\"$path.noSuchField\\\"}\" 2>/dev/null | jq .error.code; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "400\n400\n400\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_docs_comment_modes_follow_the_suggestions_view",
+      "seq": 110001720,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "view() { gws docs documents get --params \"{\\\"documentId\\\":\\\"doc00000000000000000000000000000000000000001\\\",\\\"includeTabsContent\\\":true,\\\"fields\\\":\\\"commentsViewMode\\\",\\\"commentsViewMode\\\":\\\"COMMENTS_VIEW_MODE_$1\\\"$2}\" 2>/dev/null | jq -r '.commentsViewMode // .error.code'; }; view INCLUDED; view INCLUDED ',\"suggestionsViewMode\":\"SUGGESTIONS_INLINE\"'; view DEFAULT_FOR_CURRENT_ACCESS; view DEFAULT_FOR_CURRENT_ACCESS ',\"suggestionsViewMode\":\"PREVIEW_WITHOUT_SUGGESTIONS\"'; view OMITTED ',\"suggestionsViewMode\":\"PREVIEW_WITHOUT_SUGGESTIONS\"'",
+      "expect": {
+        "exit": 0,
+        "stdout": "400\nCOMMENTS_VIEW_MODE_INCLUDED\nCOMMENTS_VIEW_MODE_INCLUDED\n400\nCOMMENTS_VIEW_MODE_OMITTED\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_docs_create_rejects_unknown_suggestions_mode",
+      "seq": 110001721,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws docs documents create --json '{\"title\":\"Bad view mode\",\"suggestionsViewMode\":\"bogus\"}' 2>/dev/null | jq .error.code; gws drive files list --params \"{\\\"q\\\":\\\"name = 'Bad view mode'\\\"}\" | jq '.files | length'",
+      "expect": {
+        "exit": 0,
+        "stdout": "400\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_drive_docs_markdown_export_alias",
+      "seq": 110001722,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && D=$(gws docs documents create --json '{\"title\":\"Markdown alias\"}' | jq -r .documentId) && gws docs +write --document \"$D\" --text $'# Plan\\v1. item' >/dev/null && for type in markdown x-markdown; do gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/$type\\\"}\" -o \"$type.md\" >/dev/null && jq -Rsc . \"$type.md\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "\"\\\\# Plan  \\n1\\\\. item\"\n\"\\\\# Plan  \\n1\\\\. item\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_docs_replacement_stops_before_a_partly_matched_final_letter",
+      "seq": 110001723,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "D=$(gws docs documents create --json '{\"title\":\"Partial matches\"}' | jq -r .documentId) && gws docs documents batchUpdate --params \"{\\\"documentId\\\":\\\"$D\\\"}\" --json '{\"requests\":[{\"insertText\":{\"location\":{\"index\":1},\"text\":\"aÆ Straße\"}},{\"replaceAllText\":{\"containsText\":{\"text\":\"aA\",\"matchCase\":false},\"replaceText\":\"#\"}},{\"replaceAllText\":{\"containsText\":{\"text\":\"stras\",\"matchCase\":false},\"replaceText\":\"#\"}}]}' | jq -c '[.replies[1:][] | .replaceAllText.occurrencesChanged]'; gws docs documents get --params \"{\\\"documentId\\\":\\\"$D\\\"}\" | jq -r '.body.content[1].paragraph.elements[0].textRun.content'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[1,1]\n#Æ #ße\n\n",
         "stderr": ""
       }
     }

@@ -112,9 +112,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // Simplified, all deterministic so both language runners see byte-identical
 // responses:
 //   - ids and timestamps are counters over a fixed clock, not random
-//   - `fields` masks are ignored (full resources are returned), except in
-//     Sheets, whose spreadsheets.get is trimmed to its mask and whose updates
-//     write what theirs names
+//   - `fields` masks are read by Drive, Docs and Sheets, and ignored elsewhere
+//   - an edit shows at once, where live Drive took seconds to show one
 //   - sheets formulas support literals, A1 cell/range references, + - * / ^ %
 //     & and comparisons, SUM/AVERAGE/MIN/MAX/COUNT/ROUND/IF; other syntax
 //     reports an explicit error. Array formulas are not modeled.
@@ -158,7 +157,14 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - spreadsheets.getByDataFilter; the Sheets requests `UNMODELED` lists
 //     (copyPaste, mergeCells, charts, ...) are refused as unsupported
 //   - Docs requests that need document structure beyond a text body
-//     (insertTable, insertInlineImage, updateTextStyle, bullets)
+//     (insertTable, insertInlineImage, updateTextStyle, bullets), and
+//     replaceAllText's searchByRegex; each is refused by name
+//   - Drive makes a document only of text, and refuses the Markdown, HTML and Office
+//     files, and the CSV for a sheet, that live Drive converts
+//   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
+//     and lists no revisions
+//   - documents.get answers no `documentStyle` or `namedStyles`, and a target
+//     revision merges nothing: the batch applies to the latest text
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType
@@ -170,13 +176,14 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // simplifications to "fix": Drive allows duplicate sibling names, folder
 // deletes are recursive, creating a file with a google-apps MIME type
 // auto-creates the linked Docs/Sheets/Slides resource (and vice versa), every
-// content write records a revision that /revisions can list and serve, Gmail
+// content write of a file that is no Google document records a revision that
+// /revisions can list and serve, Gmail
 // messages.insert honors internalDateSource=dateHeader, messages.trash swaps
 // INBOX for TRASH, Sheets keeps a declared grid per tab beside the sparse cell
 // map so an insert or append grows rowCount, object ids are unique across a
 // whole presentation so duplicating a slide re-keys its elements, and
 // replaceAllText is case-INSENSITIVE unless matchCase is set, in both Docs and
-// Slides.
+// Slides, and in Docs accent-insensitive even then.
 //
 // One list: the API-prefixed surfaces first, then Drive, then the editors.
 // Order only matters inside a surface, and each module states its own.

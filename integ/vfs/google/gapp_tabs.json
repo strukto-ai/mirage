@@ -119,10 +119,10 @@
         "gapps-tabs"
       ],
       "clear_cache": true,
-      "command": "D=$(cat /drive/*.gdoc.json | jq -r .documentId); gws docs documents batchUpdate --params \"{\\\"documentId\\\":\\\"$D\\\"}\" --json '{\"requests\":[{\"insertText\":{\"text\":\"x\",\"endOfSegmentLocation\":{\"tabId\":\"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'tabId not found in the document'",
+      "command": "D=$(cat /drive/*.gdoc.json | jq -r .documentId); gws docs documents batchUpdate --params \"{\\\"documentId\\\":\\\"$D\\\"}\" --json '{\"requests\":[{\"insertText\":{\"text\":\"x\",\"endOfSegmentLocation\":{\"tabId\":\"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'Cannot apply request to an invalid tab ID'",
       "expect": {
         "exit": 0,
-        "stdout": "tabId not found in the document\n",
+        "stdout": "Cannot apply request to an invalid tab ID\n",
         "stderr": ""
       }
     },
@@ -189,10 +189,10 @@
         "gapps-tabs"
       ],
       "clear_cache": true,
-      "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"insertText\": {\"text\": \" FIRSTREQ\", \"endOfSegmentLocation\": {\"segmentId\": \"\"}}}, {\"insertText\": {\"text\": \" SECONDREQ\", \"endOfSegmentLocation\": {\"tabId\": \"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'tabId not found in the document'",
+      "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"insertText\": {\"text\": \" FIRSTREQ\", \"endOfSegmentLocation\": {\"segmentId\": \"\"}}}, {\"insertText\": {\"text\": \" SECONDREQ\", \"endOfSegmentLocation\": {\"tabId\": \"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'Cannot apply request to an invalid tab ID'",
       "expect": {
         "exit": 0,
-        "stdout": "tabId not found in the document\n",
+        "stdout": "Cannot apply request to an invalid tab ID\n",
         "stderr": ""
       }
     },
