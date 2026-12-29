@@ -256,8 +256,10 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
   }
   // Every request succeeded, so the copy becomes the document, a revision on.
   // A batch that changed no text leaves the file's time as it was.
-  if (isDeepStrictEqual(live.tabs, doc.tabs)) item.version += 1
-  else touchNative(st, id)
+  if (isDeepStrictEqual(live.tabs, doc.tabs)) {
+    item.version += 1
+    st.markFileChanged(id)
+  } else touchNative(st, id)
   live.tabs = doc.tabs
   live.revision += 1
   return ok({

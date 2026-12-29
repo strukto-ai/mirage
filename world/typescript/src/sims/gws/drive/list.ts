@@ -162,7 +162,10 @@ const SHEET_TEXT: Readonly<Record<string, ',' | '\t'>> = {
 }
 
 export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Reply {
-  if (item.mimeType === DOC_MIME && ['text/plain', 'text/markdown', PDF].includes(mimeType)) {
+  if (
+    item.mimeType === DOC_MIME &&
+    ['text/plain', 'text/markdown', 'text/x-markdown', PDF].includes(mimeType)
+  ) {
     const doc = st.docs.get(item.id)
     const text = doc === undefined ? '' : docPlainText(doc)
     // An export is of the document, not of one tab, so every tab's text is in it.

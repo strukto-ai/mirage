@@ -141,6 +141,7 @@ export function fmtDocument(
   id: string,
   includeTabsContent: boolean,
   suggestionsViewMode?: string,
+  includeComments = false,
 ): JsonObj {
   const doc = st.docs.get(id) as DocBody
   // Whoever may only read a document is told neither its revision nor its suggestions.
@@ -153,6 +154,7 @@ export function fmtDocument(
       suggestionsViewMode ?? (commenter ? 'SUGGESTIONS_INLINE' : 'PREVIEW_WITHOUT_SUGGESTIONS'),
     documentId: id,
     ...(includeTabsContent ? { tabs: doc.tabs.map((tab, i) => fmtTab(tab, i, null, 0)) } : {}),
-    commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',
+    commentsViewMode:
+      includeComments && commenter ? 'COMMENTS_VIEW_MODE_INCLUDED' : 'COMMENTS_VIEW_MODE_OMITTED',
   }
 }

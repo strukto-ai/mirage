@@ -66,6 +66,18 @@ const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
       'Comments view mode may only be specified if tabs content is also requested.',
     )
   const view = mode === 'DEFAULT_FOR_CURRENT_ACCESS' ? undefined : asStr(mode)
+  const includeComments =
+    comments === 'COMMENTS_VIEW_MODE_INCLUDED' ||
+    comments === 'COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS'
+  if (
+    includeComments &&
+    (view === 'PREVIEW_WITHOUT_SUGGESTIONS' || view === 'PREVIEW_SUGGESTIONS_ACCEPTED')
+  )
+    return invalidArgument('Comments may not be requested when previewing suggestions.')
+  if (comments === 'COMMENTS_VIEW_MODE_INCLUDED' && view !== 'SUGGESTIONS_INLINE')
+    return invalidArgument(
+      'Comments may only be explicitly included if inline suggestions are also explicitly requested.',
+    )
   if (
     !may(ctx.db, item, 'commenter') &&
     view !== undefined &&
@@ -76,7 +88,7 @@ const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
       'You do not have permission to access the document suggestions.',
       'PERMISSION_DENIED',
     )
-  return ok(fmtDocument(ctx.db, id, tabs, view))
+  return ok(fmtDocument(ctx.db, id, tabs, view, includeComments))
 })
 
 const updateDocument = method([], BATCH_REPLY, (ctx) => {

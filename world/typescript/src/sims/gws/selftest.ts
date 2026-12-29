@@ -6179,6 +6179,16 @@ async function testSharedWorld(): Promise<void> {
     const comments = { role: 'commenter', type: 'user', emailAddress: eve }
     const lent = await as(ana, 'POST', '/drive/v3/files/doc/permissions', comments)
     assert.equal(await reads(eve), true, 'a commenter does')
+    const byAccess =
+      '/v1/documents/doc?includeTabsContent=true&commentsViewMode=COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS'
+    assert.equal(
+      (await as(ben, 'GET', byAccess)).body.commentsViewMode,
+      'COMMENTS_VIEW_MODE_OMITTED',
+    )
+    assert.equal(
+      (await as(eve, 'GET', byAccess)).body.commentsViewMode,
+      'COMMENTS_VIEW_MODE_INCLUDED',
+    )
     const rename = { replaceAllText: { containsText: { text: 'rent' }, replaceText: 'x' } }
     for (const [kind, sent] of [
       ['insertText', insert],
@@ -6464,8 +6474,8 @@ async function testDocsRevisions(): Promise<void> {
       commentUpdateState: 'NO_UPDATES_REQUESTED',
     })
     // A batch that changes no text is a new revision of a file no newer.
-    const dated = async (): Promise<Obj> =>
-      obj((await api(`${at}/drive/v3/files/${id}?fields=version,modifiedTime`, 'default')).body)
+    const dated = async (base = at): Promise<Obj> =>
+      obj((await api(`${base}/drive/v3/files/${id}?fields=version,modifiedTime`, 'default')).body)
     const before = await dated()
     const none = { replaceAllText: { containsText: { text: 'nowhere' }, replaceText: 'x' } }
     const idle = await post(batch, 'default', { requests: [none] })
@@ -6473,6 +6483,16 @@ async function testDocsRevisions(): Promise<void> {
     const after = await dated()
     assert.equal(after.modifiedTime, before.modifiedTime)
     assert.ok(Number(after.version) > Number(before.version))
+    const runs = `${at}/_world/runs`
+    const snapshot = await api(`${runs}/${DEFAULT_RUN}/snapshot`, 'default')
+    assert.equal(snapshot.status, 200)
+    assert.equal((await post(`${runs}/restored/load`, 'default', snapshot.body)).status, 200)
+    const restored = `${at}/_run/restored`
+    assert.deepEqual(await dated(restored), after, 'the Drive version survives a no-op and reload')
+    assert.equal(
+      obj((await api(`${restored}/v1/documents/${id}`, 'default')).body).revisionId,
+      'rev-5',
+    )
     const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
     const copy = obj(
       (await api(`${at}/v1/documents/${String(obj(copied.body).id)}`, 'default')).body,
@@ -6547,12 +6567,16 @@ async function testDocsConversions(): Promise<void> {
     assert.equal(loaded.status, 200)
     assert.equal(await exported(id, 'text/plain'), '\ufeffrent\r\ndue', 'a loaded line end')
     assert.equal(await exported(id, 'text/markdown'), '  \nrent  \ndue  \n')
-    const now = async (one: string): Promise<{ text: string; revision: JsonValue }> => {
+    const now = async (one: string) => {
       const read = obj((await api(`${home.endpoint}/v1/documents/${one}`, 'default')).body)
       const runs = arr(obj(read.body).content).flatMap((part) =>
         arr(obj(obj(part).paragraph).elements).map((run) => obj(obj(run).textRun).content),
       )
-      return { text: runs.join('').slice(0, -1), revision: read.revisionId ?? null }
+      return {
+        title: read.title,
+        text: runs.join('').slice(0, -1),
+        revision: read.revisionId ?? null,
+      }
     }
     const dated = async (one: string): Promise<Obj> =>
       obj((await api(`${drive}/${one}?fields=version,modifiedTime`, 'default')).body)
@@ -6597,17 +6621,40 @@ async function testDocsConversions(): Promise<void> {
       assert.equal((await now(id)).text, 'kept', type)
     }
 
-    const make = (name: string, mimeType: string, type: string, body: string) =>
+    const multipart = (meta: Obj, type: string, body: string, target?: string) =>
       send(
-        `${upload}?uploadType=multipart`,
+        target === undefined
+          ? `${upload}?uploadType=multipart`
+          : `${upload}/${target}?uploadType=multipart&fields=id,name,mimeType`,
         'multipart/related; boundary=b',
-        `--b\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ name, mimeType })}\r\n` +
+        `--b\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n` +
           `--b\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--b--\r\n`,
-        'POST',
+        target === undefined ? 'POST' : 'PATCH',
       )
+    const make = (name: string, mimeType: string, type: string, body: string) =>
+      multipart({ name, mimeType }, type, body)
     const made = obj((await make('up.txt', DOC_MIME, 'text/plain', 'one\ntwo')).body)
     assert.deepEqual([made.name, made.mimeType], ['up', DOC_MIME])
-    assert.equal((await now(String(made.id))).text, 'one\ntwo')
+    const target = String(made.id)
+    const before = await now(target)
+    assert.equal(before.text, 'one\ntwo')
+    const patch = await multipart({ name: 'Renamed' }, 'text/plain', '# new\r\ntext', target)
+    assert.deepEqual(patch, {
+      status: 200,
+      body: { id: target, name: 'Renamed', mimeType: DOC_MIME },
+    })
+    const after = await now(target)
+    assert.equal(after.title, 'Renamed')
+    assert.equal(after.text, '# new\ntext')
+    assert.notEqual(after.revision, before.revision)
+    assert.equal(await exported(target, 'text/x-markdown'), '\\# new  \ntext')
+    const stamp = await dated(target)
+    const badType = await multipart({ name: 'Lost' }, 'text/html', '<p>bad</p>', target)
+    assert.equal(badType.status, 400)
+    const badMeta = await multipart({ name: 'Lost', parents: ['root'] }, 'text/plain', 'x', target)
+    assert.equal(badMeta.status, 403)
+    assert.deepEqual(await now(target), after)
+    assert.deepEqual(await dated(target), stamp)
     const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
     assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
     const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
@@ -6759,8 +6806,16 @@ async function testDocsReads(): Promise<void> {
       assert.equal(obj(made.body).title, want)
       assert.notEqual(obj(made.body).documentId, 'mine')
     }
+    const badMode =
+      'Invalid value at \'suggestions_view_mode\' (type.googleapis.com/google.apps.docs.v1.SuggestionsViewMode), "bogus"'
     for (const [url, body, want] of [
       [at, { title: 5 }, "Invalid value at 'title' (TYPE_STRING), 5"],
+      [at, { title: 'Plan', suggestionsViewMode: 'bogus' }, badMode],
+      [
+        at,
+        { commentsViewMode: 'bogus' },
+        'Invalid value at \'comments_view_mode\' (type.googleapis.com/google.apps.docs.v1.CommentsViewMode), "bogus"',
+      ],
       [at, { nope: 1 }, `${payload} "nope": Cannot find field.`],
       [at, [], `${payload} "": Root element must be a message.`],
       [`${at}?includeTabsContent=true`, {}, unbound('includeTabsContent')],
@@ -6821,11 +6876,47 @@ async function testDocsReads(): Promise<void> {
       const { body } = await read(`?suggestionsViewMode=${String(mode)}`)
       assert.equal(body.suggestionsViewMode, want)
     }
+    const comments =
+      '?includeTabsContent=true&fields=commentsViewMode&commentsViewMode=COMMENTS_VIEW_MODE_'
+    for (const [query, expected] of [
+      ['INCLUDED&suggestionsViewMode=SUGGESTIONS_INLINE', 'INCLUDED'],
+      ['DEFAULT_FOR_CURRENT_ACCESS', 'INCLUDED'],
+      ['OMITTED&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', 'OMITTED'],
+      ['UNSPECIFIED&suggestionsViewMode=SUGGESTIONS_INLINE', 'OMITTED'],
+    ] as const) {
+      const answer = await read(comments + query)
+      assert.deepEqual(answer.body, { commentsViewMode: `COMMENTS_VIEW_MODE_${expected}` }, query)
+    }
+    const explicit =
+      'Comments may only be explicitly included if inline suggestions are also explicitly requested.'
+    const preview = 'Comments may not be requested when previewing suggestions.'
+    for (const [query, message] of [
+      ['INCLUDED', explicit],
+      ['INCLUDED&suggestionsViewMode=DEFAULT_FOR_CURRENT_ACCESS', explicit],
+      ['INCLUDED&suggestionsViewMode=PREVIEW_SUGGESTIONS_ACCEPTED', preview],
+      ['DEFAULT_FOR_CURRENT_ACCESS&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', preview],
+    ] as const) {
+      const answer = await read(comments + query)
+      assert.deepEqual([answer.status, said(answer)], [400, message], query)
+    }
     const run = { content: 'hi\n' }
     for (const [fields, want] of [
       ['title', { title: 'Plan' }],
       ['title,revisionId', { title: 'Plan', revisionId: 'rev-1' }],
       ['body/content/endIndex', { body: { content: [{ endIndex: 1 }, { endIndex: 4 }] } }],
+      [
+        'body.content.paragraph.paragraphStyle(namedStyleType,borderLeft.width.magnitude)',
+        {
+          body: {
+            content: [{}, { paragraph: { paragraphStyle: { namedStyleType: 'NORMAL_TEXT' } } }],
+          },
+        },
+      ],
+      [
+        'body.content.paragraph.elements.textRun(content,textStyle(bold,link.url,fontSize.unit))',
+        { body: { content: [{}, { paragraph: { elements: [{ textRun: run }] } }] } },
+      ],
+      ['tabs.childTabs.childTabs.tabProperties.title', { tabs: [{}] }],
       [
         'body(content(startIndex,endIndex))',
         { body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 4 }] } },
@@ -6851,15 +6942,18 @@ async function testDocsReads(): Promise<void> {
     }
     const legacy =
       'Field mask may not contain legacy text-level Document resource fields while requesting tabs content'
-    const mode =
-      "Invalid value at 'suggestions_view_mode' (type.googleapis.com/google.apps.docs.v1.SuggestionsViewMode)"
+    const invalid = 'Request contains an invalid argument.'
     for (const [query, want] of [
-      ['fields=nope', 'Request contains an invalid argument.'],
-      ['fields=body.content.nope', 'Request contains an invalid argument.'],
+      ['fields=nope', invalid],
+      ['fields=body.content.nope', invalid],
+      ['fields=body.content.paragraph.paragraphStyle.noSuchField', invalid],
+      ['fields=body.content.paragraph.elements.textRun.textStyle.noSuchField', invalid],
+      ['fields=tabs.childTabs.noSuchField', invalid],
+      ['fields=tabs.childTabs.childTabs.tabProperties.noSuchField', invalid],
       ['nope=1', unbound('nope')],
       ['includeTabsContent=x', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), "x"'],
       ['includeTabsContent=', 'Invalid value at \'include_tabs_content\' (TYPE_BOOL), ""'],
-      ['suggestionsViewMode=bogus', `${mode}, "bogus"`],
+      ['suggestionsViewMode=bogus', badMode],
       ['fields=title,body&includeTabsContent=true', legacy],
       ['fields=body.content,tabs', legacy],
       ['fields=documentStyle&includeTabsContent=true', legacy],
@@ -6871,6 +6965,22 @@ async function testDocsReads(): Promise<void> {
       const answer = await read(`?${query}`)
       assert.deepEqual([answer.status, said(answer)], [400, want], query)
     }
+
+    const replace = { replaceAllText: { containsText: { text: 'hi' }, replaceText: 'bye' } }
+    const batch = `${one}:batchUpdate?fields=`
+    for (const fields of [
+      'replies.noSuchField',
+      'replies.replaceAllText.noSuchField',
+      'replies(replaceAllText(occurrencesChanged)),suggestionResponses.noSuchField',
+    ]) {
+      const refused = await post(batch + fields, 'default', { requests: [replace] })
+      assert.deepEqual([refused.status, said(refused)], [400, invalid], fields)
+      assert.deepEqual((await read('')).body, whole, fields)
+    }
+    const changed = await post(batch + 'replies.replaceAllText.occurrencesChanged', 'default', {
+      requests: [replace],
+    })
+    assert.deepEqual(changed.body, { replies: [{ replaceAllText: { occurrencesChanged: 1 } }] })
 
     const drive = `${home.endpoint}/drive/v3/files`
     const kind = async (mimeType: string): Promise<string> =>

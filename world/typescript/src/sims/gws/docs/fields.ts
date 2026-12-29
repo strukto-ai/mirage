@@ -100,17 +100,46 @@ export const BATCH_UPDATE: Fields = [
   ['writeControl', WRITE_CONTROL],
 ]
 
+const TAB_PROPERTIES: Fields = [
+  ['tabId', 'string'],
+  ['title', 'string'],
+  ['parentTabId', 'string'],
+  ['index', 'int32'],
+  ['nestingLevel', 'int32'],
+  ['iconEmoji', 'string'],
+]
+
+// A mask may name any Docs response, even one the batch cannot produce.
+const RESPONSE: Fields = [
+  ['replaceAllText', [['occurrencesChanged', 'int32']]],
+  ['createNamedRange', [['namedRangeId', 'string']]],
+  ['insertInlineImage', [['objectId', 'string']]],
+  ['insertInlineSheetsChart', [['objectId', 'string']]],
+  ['createHeader', [['headerId', 'string']]],
+  ['createFooter', [['footerId', 'string']]],
+  ['createFootnote', [['footnoteId', 'string']]],
+  ['addDocumentTab', [['tabProperties', TAB_PROPERTIES]]],
+  ['insertComment', unread('commentThread')],
+  ['addCommentReply', unread('post')],
+  ['createDropdownDefinition', unread('dropdownDefinition')],
+  ['insertDropdown', unread('dropdown')],
+]
+
+const SUGGESTION_RESPONSE = unread(
+  'createdSuggestionIds deletedSuggestionIds acceptedSuggestionIds rejectedSuggestionIds ' +
+    'updatedSummarySuggestionIds',
+)
+
 /** The answer to documents.batchUpdate. */
 export const BATCH_REPLY: Fields = [
-  ['replies', null],
+  ['replies', { list: RESPONSE }],
   ['writeControl', WRITE_CONTROL],
   ['documentId', 'string'],
-  ['suggestionResponses', null],
+  ['suggestionResponses', { list: SUGGESTION_RESPONSE }],
   ['commentUpdateState', 'string'],
 ]
 
-/** The query of documents.get. */
-export const GET: Fields = [
+const VIEW_MODES: Fields = [
   [
     'suggestionsViewMode',
     oneOf(
@@ -118,7 +147,6 @@ export const GET: Fields = [
       'DEFAULT_FOR_CURRENT_ACCESS SUGGESTIONS_INLINE PREVIEW_SUGGESTIONS_ACCEPTED PREVIEW_WITHOUT_SUGGESTIONS',
     ),
   ],
-  ['includeTabsContent', 'bool'],
   [
     'commentsViewMode',
     oneOf(
@@ -129,6 +157,61 @@ export const GET: Fields = [
   ],
 ]
 
+/** The query of documents.get. */
+export const GET: Fields = [...VIEW_MODES, ['includeTabsContent', 'bool']]
+
+const DIMENSION = unread('magnitude unit')
+const COLOR: Fields = [['color', [['rgbColor', unread('red green blue')]]]]
+const LINK_TARGET = unread('id tabId')
+const TEXT_STYLE: Fields = [
+  ...unread('bold italic underline strikethrough smallCaps baselineOffset'),
+  ['backgroundColor', COLOR],
+  ['foregroundColor', COLOR],
+  ['fontSize', DIMENSION],
+  ['weightedFontFamily', unread('fontFamily weight')],
+  [
+    'link',
+    [
+      ...unread('url tabId bookmarkId headingId'),
+      ['bookmark', LINK_TARGET],
+      ['heading', LINK_TARGET],
+    ],
+  ],
+]
+
+const BORDER: Fields = [
+  ['color', COLOR],
+  ['width', DIMENSION],
+  ['padding', DIMENSION],
+  ['dashStyle', null],
+]
+const PARAGRAPH_STYLE: Fields = [
+  ...unread(
+    'headingId namedStyleType alignment lineSpacing direction spacingMode keepLinesTogether ' +
+      'keepWithNext avoidWidowAndOrphan pageBreakBefore',
+  ),
+  ['spaceAbove', DIMENSION],
+  ['spaceBelow', DIMENSION],
+  ['borderBetween', BORDER],
+  ['borderTop', BORDER],
+  ['borderBottom', BORDER],
+  ['borderLeft', BORDER],
+  ['borderRight', BORDER],
+  ['indentFirstLine', DIMENSION],
+  ['indentStart', DIMENSION],
+  ['indentEnd', DIMENSION],
+  [
+    'tabStops',
+    {
+      list: [
+        ['offset', DIMENSION],
+        ['alignment', null],
+      ],
+    },
+  ],
+  ['shading', [['backgroundColor', COLOR]]],
+]
+
 const PARAGRAPH_ELEMENT: Fields = [
   ['startIndex', 'int32'],
   ['endIndex', 'int32'],
@@ -136,7 +219,8 @@ const PARAGRAPH_ELEMENT: Fields = [
     'textRun',
     [
       ['content', 'string'],
-      ...unread('textStyle suggestedInsertionIds suggestedDeletionIds suggestedTextStyleChanges'),
+      ['textStyle', TEXT_STYLE],
+      ...unread('suggestedInsertionIds suggestedDeletionIds suggestedTextStyleChanges'),
     ],
   ],
   ...unread(
@@ -152,8 +236,9 @@ const STRUCTURAL_ELEMENT: Fields = [
     'paragraph',
     [
       ['elements', { list: PARAGRAPH_ELEMENT }],
+      ['paragraphStyle', PARAGRAPH_STYLE],
       ...unread(
-        'paragraphStyle suggestedParagraphStyleChanges bullet suggestedBulletChanges ' +
+        'suggestedParagraphStyleChanges bullet suggestedBulletChanges ' +
           'positionedObjectIds suggestedPositionedObjectIds',
       ),
     ],
@@ -171,33 +256,27 @@ export const DOCUMENT_TAB: Fields = [
   ),
 ]
 
+// A child has the same fields as its parent at every depth.
+const TAB: Fields = [
+  ['tabProperties', TAB_PROPERTIES],
+  [
+    'childTabs',
+    {
+      get list(): Fields {
+        return TAB
+      },
+    },
+  ],
+  ['documentTab', DOCUMENT_TAB],
+]
+
 /** A document, as a body creates one and a mask names one: what is null is not looked into. */
 export const DOCUMENT: Fields = [
   ['title', 'string'],
   ...DOCUMENT_TAB.filter(([key]) => !['dropdownDefinitions', 'commentAnchors'].includes(key)),
   ['revisionId', 'string'],
-  ['suggestionsViewMode', 'string'],
+  ...VIEW_MODES,
   ['documentId', 'string'],
-  [
-    'tabs',
-    {
-      list: [
-        [
-          'tabProperties',
-          [
-            ['tabId', 'string'],
-            ['title', 'string'],
-            ['parentTabId', 'string'],
-            ['index', 'int32'],
-            ['nestingLevel', 'int32'],
-            ['iconEmoji', 'string'],
-          ],
-        ],
-        ['childTabs', null],
-        ['documentTab', DOCUMENT_TAB],
-      ],
-    },
-  ],
-  ['commentsViewMode', 'string'],
+  ['tabs', { list: TAB }],
   ...unread('comments suggestions'),
 ]
