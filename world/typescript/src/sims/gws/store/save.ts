@@ -598,11 +598,19 @@ export interface Rows {
     tenant: string
     id: string
     source: string
+    owner: string | null
     fields: string
     updated: string
     seq: number
   }[]
-  contactGroups: { tenant: string; id: string; name: string; updated: string; seq: number }[]
+  contactGroups: {
+    tenant: string
+    id: string
+    name: string
+    owner: string | null
+    updated: string
+    seq: number
+  }[]
 }
 
 // A row types its bytes as `Uint8Array<ArrayBuffer>` where Node's Buffer is
@@ -1079,6 +1087,7 @@ export function buildRows(
       tenant,
       id: person.id,
       source: person.source,
+      owner: person.owner,
       fields: JSON.stringify(person.fields),
       updated: person.updated,
       seq: (personSeq += 1),

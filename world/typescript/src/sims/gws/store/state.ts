@@ -14,7 +14,7 @@
 
 import { SeedError, TICK_MS } from '../../../engine/index.ts'
 import type { Clock } from '../../../engine/index.ts'
-import { addSystemLabels, mailboxKey, newMailbox } from './mailbox.ts'
+import { addSystemLabels, addressKey, mailboxKey, newMailbox } from './mailbox.ts'
 import type { Mailbox } from './mailbox.ts'
 import type {
   CalendarEntry,
@@ -382,6 +382,12 @@ export class GwsState {
     return own === undefined
       ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
       : { emailAddress: own.id, displayName: own.summary }
+  }
+
+  // Whether what an address owns is the asker's; no address is the world's own account.
+  isOwn(owner: string | null): boolean {
+    const address = owner ?? this.defaultAccount().emailAddress
+    return addressKey(address) === addressKey(this.account().emailAddress)
   }
 
   // Record that a Drive file was made, changed or removed, for changes.list,

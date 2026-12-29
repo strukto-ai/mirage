@@ -12,7 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createHash } from 'node:crypto'
+
 import type { JsonValue, Reply } from '../../../engine/index.ts'
+import { addressKey } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { Person, PersonSource } from '../store/types.ts'
 import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
@@ -122,13 +125,46 @@ export function etagOf(id: string, updated: string): string {
   return `%${Buffer.from(`${id} ${updated}`).toString('base64')}`
 }
 
-export function peopleOf(st: GwsState, source: PersonSource): Person[] {
-  return [...st.people.values()].filter((p) => p.source === source)
+// The time of a change, always past the one before it, whose etag it spends.
+export function changedAt(st: GwsState, before = ''): string {
+  const [now, last] = [st.nowMs(), Date.parse(before)]
+  return new Date(last >= now ? last + 1 : now).toISOString()
 }
 
-// `people/me` is the account's own profile.
+// The directory is everybody's, and any other person their owner's alone.
+function isReached(st: GwsState, person: Person): boolean {
+  return person.source === 'DOMAIN_PROFILE' || st.isOwn(person.owner)
+}
+
+export function peopleOf(st: GwsState, source: PersonSource): Person[] {
+  return [...st.people.values()].filter((p) => p.source === source && isReached(st, p))
+}
+
+// The asker's profile where no row gives one: an id and names made from their address and name.
+function profileOf(st: GwsState): Person {
+  const { emailAddress, displayName } = st.account()
+  const [givenName = '', ...rest] = displayName.split(' ')
+  const digest = createHash('sha256').update(addressKey(emailAddress)).digest('hex')
+  const id = String(BigInt(`0x${digest}`)).slice(0, 21)
+  const name = { givenName, ...(rest.length === 0 ? {} : { familyName: rest.join(' ') }) }
+  return {
+    id: `people/${id}`,
+    source: 'PROFILE',
+    owner: emailAddress,
+    fields: { names: [name], emailAddresses: [{ value: emailAddress }] },
+    updated: new Date(st.epochMs).toISOString(),
+  }
+}
+
+// `people/me` is the asker's own profile.
 export function personAt(st: GwsState, resourceName: string): Person | undefined {
-  return resourceName === 'people/me' ? peopleOf(st, 'PROFILE')[0] : st.people.get(resourceName)
+  const person = st.people.get(resourceName)
+  const asMe = resourceName === 'people/me'
+  if (!asMe && person !== undefined && isReached(st, person)) return person
+  const made = profileOf(st)
+  if (!asMe && resourceName !== made.id) return undefined
+  const me = peopleOf(st, 'PROFILE')[0] ?? made
+  return asMe || resourceName === me.id ? me : undefined
 }
 
 // The read-only halves of a name, which Google derives from the parts.
@@ -240,8 +276,8 @@ function membership(group: string): JsonObj {
   }
 }
 
-export function groupsOf(person: Person): string[] {
-  return asObjArr(person.fields.memberships).flatMap(
+export function groupsOf({ fields }: Pick<Person, 'fields'>): string[] {
+  return asObjArr(fields.memberships).flatMap(
     (m) => asStr(asObj(m.contactGroupMembership).contactGroupResourceName) ?? [],
   )
 }
@@ -252,13 +288,23 @@ export function setGroups(person: Person, groups: readonly string[]): void {
   person.fields.memberships = [...new Set(kept)].map(membership)
 }
 
+// An id nobody's contact has yet: a world may bring its own in the same shape.
+function freeId(st: GwsState, source: PersonSource): string {
+  const kind = source === 'OTHER_CONTACT' ? 'otherContacts' : 'people'
+  const next = (): string => `${kind}/c${st.nextId('contact').slice('contact'.length)}`
+  let id = next()
+  while (st.people.has(id)) id = next()
+  return id
+}
+
 export function addPerson(
   st: GwsState,
   source: PersonSource,
   fields: JsonObj,
-  id = `${source === 'OTHER_CONTACT' ? 'otherContacts' : 'people'}/c${st.nextId('contact').slice('contact'.length)}`,
+  id = freeId(st, source),
+  owner = st.viewer ?? null,
 ): Person {
-  const person: Person = { id, source, fields, updated: st.now() }
+  const person: Person = { id, source, owner, fields, updated: st.now() }
   if (source === 'CONTACT') setGroups(person, [MY_CONTACTS, ...groupsOf(person)])
   st.people.set(id, person)
   return person

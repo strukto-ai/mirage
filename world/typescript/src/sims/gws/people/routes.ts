@@ -14,7 +14,7 @@
 
 import type { Route, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
-import type { Person, PersonSource } from '../store/types.ts'
+import type { ContactGroup, Person, PersonSource } from '../store/types.ts'
 import { asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, invalidArgument, ok, unknownRoute, verbOf } from '../wire/reply.ts'
@@ -22,6 +22,7 @@ import { route } from '../wire/route.ts'
 import {
   SINGLETONS,
   addPerson,
+  changedAt,
   etagOf,
   fmtPerson,
   groupsOf,
@@ -170,10 +171,20 @@ function tooMany(fields: JsonObj): Reply | null {
     : invalidArgument(`Cannot have more than one person.${field} per source.`)
 }
 
+// Refuses to put a contact in a group its owner does not have.
+function joinsStrange(st: GwsState, fields: JsonObj, held: string[] = []): Reply | null {
+  const joined = groupsOf({ fields }).filter((group) => !held.includes(group))
+  return joined.some((group) => groupRow(st, group.split('/')[1] ?? '')?.resourceName !== group)
+    ? NO_ENTITY
+    : null
+}
+
 function createContact(ctx: GwsCtx): Reply {
-  const fields = writable(asObj(ctx.json()))
+  const body = asObj(ctx.json())
+  if (Object.keys(body).length === 0) return invalidArgument('Request must contain a person.')
+  const fields = writable(body)
   const add = (): Person => addPerson(ctx.db, 'CONTACT', fields)
-  return tooMany(fields) ?? written(ctx.query, 'personFields', add)
+  return tooMany(fields) ?? joinsStrange(ctx.db, fields) ?? written(ctx.query, 'personFields', add)
 }
 
 function updateContact(ctx: GwsCtx, person: Person): Reply {
@@ -194,7 +205,8 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
     )
   }
   const fields = writable(body)
-  const refused = tooMany(fields)
+  const strange = mask.has('memberships') ? joinsStrange(ctx.db, fields, groupsOf(person)) : null
+  const refused = tooMany(fields) ?? strange
   if (refused !== null) return refused
   return written(ctx.query, 'personFields', () => {
     for (const field of mask) {
@@ -202,7 +214,7 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
       else person.fields[field] = fields[field]
     }
     setGroups(person, groupsOf(person))
-    person.updated = ctx.db.now()
+    person.updated = changedAt(ctx.db, person.updated)
     return person
   })
 }
@@ -213,16 +225,24 @@ function membersOf(st: GwsState, id: string): Person[] {
   )
 }
 
+// The asker's own groups, by id.
+function groupsIn(st: GwsState): Map<string, ContactGroup> {
+  return new Map([...st.contactGroups].filter(([, group]) => st.isOwn(group.owner)))
+}
+
 function groupRow(st: GwsState, id: string): JsonObj | null {
   const system = SYSTEM_GROUPS.find(([name]) => name === id)
-  const group = st.contactGroups.get(id)
+  const held = st.contactGroups.get(id)
+  const group = held !== undefined && st.isOwn(held.owner) ? held : undefined
   const name = system?.[0] ?? group?.name
   if (name === undefined) return null
   const resourceName = `contactGroups/${id}`
   const members = membersOf(st, id)
   return {
     resourceName,
-    ...(group === undefined ? {} : { etag: etagOf(id, group.updated) }),
+    ...(group === undefined
+      ? {}
+      : { etag: etagOf(id, group.updated), metadata: { updateTime: group.updated } }),
     groupType: system === undefined ? 'USER_CONTACT_GROUP' : 'SYSTEM_CONTACT_GROUP',
     name,
     formattedName: system?.[1] ?? name,
@@ -231,7 +251,7 @@ function groupRow(st: GwsState, id: string): JsonObj | null {
 }
 
 function listGroups(ctx: GwsCtx): Reply {
-  const ids = [...ctx.db.contactGroups.keys(), ...SYSTEM_GROUPS.map(([id]) => id)]
+  const ids = [...groupsIn(ctx.db).keys(), ...SYSTEM_GROUPS.map(([id]) => id)]
   const rows = ids.flatMap((id) => groupRow(ctx.db, id) ?? [])
   const [some, next] = page(ctx, rows, 30, 1000)
   return ok({ contactGroups: some, ...next, totalItems: rows.length })
@@ -247,18 +267,44 @@ function getGroup(ctx: GwsCtx): Reply {
   return ok(members.length === 0 ? row : { ...row, memberResourceNames: members })
 }
 
+function freeGroupId(st: GwsState): string {
+  let id = st.nextId('group')
+  while (st.contactGroups.has(id)) id = st.nextId('group')
+  return id
+}
+
 function nameTaken(st: GwsState, name: string, id?: string): boolean {
-  return [...st.contactGroups].some(([other, group]) => other !== id && group.name === name)
+  return [...groupsIn(st)].some(([other, group]) => other !== id && group.name === name)
 }
 
 function writeGroup(ctx: GwsCtx, id: string): Reply {
   const name = asStr(asObj(asObj(ctx.json()).contactGroup).name) ?? ''
-  if (name === '') return invalidArgument('Contact group name is empty, expected to be non empty.')
+  if (name.trim() === '')
+    return invalidArgument('Contact group name is empty, expected to be non empty.')
   if (nameTaken(ctx.db, name, id)) {
     return googleError(409, 'Contact group name already exists.', 'ALREADY_EXISTS')
   }
-  ctx.db.contactGroups.set(id, { name, updated: ctx.db.now() })
+  const owner = ctx.db.viewer ?? null
+  const updated = changedAt(ctx.db, ctx.db.contactGroups.get(id)?.updated)
+  ctx.db.contactGroups.set(id, { name, owner, updated })
   return ok(groupRow(ctx.db, id) ?? {})
+}
+
+// Gives a group a new name, which live comes with the etag the group was read with.
+function renameGroup(ctx: GwsCtx): Reply {
+  const id = ctx.params.id ?? ''
+  const etag = asStr(asObj(asObj(ctx.json()).contactGroup).etag) ?? ''
+  if (etag === '') return invalidArgument('Fingerprint is missing.')
+  const refused = ownGroup(ctx)
+  if (refused !== null) return refused
+  if (etag !== etagOf(id, ctx.db.contactGroups.get(id)?.updated ?? '')) {
+    return googleError(
+      409,
+      'Contact group etag is outdated. Clear the cache and get the latest contact group to set the etag.',
+      'ABORTED',
+    )
+  }
+  return writeGroup(ctx, id)
 }
 
 // What refuses a change to a group the caller does not own.
@@ -266,7 +312,7 @@ function ownGroup(ctx: GwsCtx): Reply | null {
   const id = ctx.params.id ?? ''
   if (SYSTEM_GROUPS.some(([name]) => name === id))
     return invalidArgument('Cannot modify a system group.')
-  return ctx.db.contactGroups.has(id) ? null : NO_ENTITY
+  return groupsIn(ctx.db).has(id) ? null : NO_ENTITY
 }
 
 function deleteGroup(ctx: GwsCtx, id: string): Reply {
@@ -280,7 +326,7 @@ function deleteGroup(ctx: GwsCtx, id: string): Reply {
         person,
         groupsOf(person).filter((g) => g !== resourceName),
       )
-      person.updated = ctx.db.now()
+      person.updated = changedAt(ctx.db, person.updated)
     }
   }
   ctx.db.contactGroups.delete(id)
@@ -289,26 +335,38 @@ function deleteGroup(ctx: GwsCtx, id: string): Reply {
 
 function modifyMembers(ctx: GwsCtx): Reply {
   const resourceName = `contactGroups/${ctx.params.id ?? ''}`
-  if (groupRow(ctx.db, ctx.params.id ?? '') === null) return NO_ENTITY
   const body = asObj(ctx.json())
+  const [added, removed] = [body.resourceNamesToAdd, body.resourceNamesToRemove].map(
+    (names) => asStrArr(names) ?? [],
+  ) as [string[], string[]]
+  const named = [...added, ...removed]
+  if (named.length === 0) {
+    return invalidArgument(
+      'No contact resource names specified. Please add a contact resource name to either the contact_resource_names_to_add or contact_resource_names_to_remove lists.',
+    )
+  }
+  // Live, the contacts are looked for first, and only then the group.
+  if (groupRow(ctx.db, ctx.params.id ?? '') === null) {
+    return named.every((name) => personAt(ctx.db, name)?.source !== 'CONTACT')
+      ? ok({ notFoundResourceNames: named })
+      : googleError(404, `Contact group resource name ${resourceName} was not found.`, 'NOT_FOUND')
+  }
   const missing: string[] = []
   const last: string[] = []
   const edit = (names: string[], change: (groups: string[]) => string[]): void => {
     for (const name of names) {
-      const person = ctx.db.people.get(name)
+      const person = personAt(ctx.db, name)
       const groups = person?.source === 'CONTACT' ? change(groupsOf(person)) : null
       if (person === undefined || groups === null) missing.push(name)
       else if (groups.length === 0) last.push(name)
       else {
         setGroups(person, groups)
-        person.updated = ctx.db.now()
+        person.updated = changedAt(ctx.db, person.updated)
       }
     }
   }
-  edit(asStrArr(body.resourceNamesToAdd) ?? [], (groups) => [...groups, resourceName])
-  edit(asStrArr(body.resourceNamesToRemove) ?? [], (groups) =>
-    groups.filter((g) => g !== resourceName),
-  )
+  edit(added, (groups) => [...groups, resourceName])
+  edit(removed, (groups) => groups.filter((g) => g !== resourceName))
   return ok({
     ...(missing.length === 0 ? {} : { notFoundResourceNames: missing }),
     ...(last.length === 0 ? {} : { canNotRemoveLastContactGroupResourceNames: last }),
@@ -351,7 +409,7 @@ export function peopleRoutes(): Route[] {
   ) => {
     return (ctx: GwsCtx): Reply => {
       const name = verbOf(ctx.url.pathname.slice('/v1/'.length), verb)
-      const person = ctx.db.people.get(name ?? '')
+      const person = personAt(ctx.db, name ?? '')
       return person?.source === source ? act(ctx, person) : NO_ENTITY
     }
   }
@@ -398,16 +456,11 @@ export function peopleRoutes(): Route[] {
       { write: true },
     ),
     route('GET', '/v1/contactGroups', listGroups),
-    route('POST', '/v1/contactGroups', (ctx) => writeGroup(ctx, ctx.db.nextId('group')), {
+    route('POST', '/v1/contactGroups', (ctx) => writeGroup(ctx, freeGroupId(ctx.db)), {
       write: true,
     }),
     route('GET', '/v1/contactGroups/:id', getGroup),
-    route(
-      'PUT',
-      '/v1/contactGroups/:id',
-      (ctx) => ownGroup(ctx) ?? writeGroup(ctx, ctx.params.id ?? ''),
-      { write: true },
-    ),
+    route('PUT', '/v1/contactGroups/:id', renameGroup, { write: true }),
     route(
       'DELETE',
       '/v1/contactGroups/:id',

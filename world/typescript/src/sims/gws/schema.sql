@@ -564,7 +564,11 @@ CREATE UNIQUE INDEX "FormResponse_tenant_formId_responseId_key" ON "FormResponse
 CREATE TABLE "Person" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
+  -- CONTACT, OTHER_CONTACT, PROFILE (the owner themself, as people/me) or
+  -- DOMAIN_PROFILE, the company's directory, which everybody reads.
   "source" TEXT NOT NULL,
+  -- The address of the person whose it is; null for the world's own account.
+  "owner" TEXT,
   "fields" TEXT NOT NULL DEFAULT '{}',
   "updated" TEXT NOT NULL,
   "seq" INTEGER NOT NULL DEFAULT 0,
@@ -575,6 +579,8 @@ CREATE TABLE "ContactGroup" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
   "name" TEXT NOT NULL,
+  -- The address of the person whose it is; null for the world's own account.
+  "owner" TEXT,
   "updated" TEXT NOT NULL,
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "id")

@@ -161,6 +161,12 @@ function ownerOf(st: GwsState, address: string | null): Mailbox {
   return box
 }
 
+// Whose a contact or group is. One that is no address would be out of everybody's reach.
+function personIn({ id, owner }: { id: string; owner: string | null }): string | null {
+  if (owner === null || owner.includes('@')) return owner
+  throw new SeedError(`${id} has an owner that is no address: ${owner}`)
+}
+
 // `epochMs` is for the one caller that KNOWS the epoch and is writing the Meta
 // row rather than reading it: a seed. Every request leaves it out and resumes
 // the stored clock.
@@ -483,12 +489,13 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     st.people.set(row.id, {
       id: row.id,
       source: row.source as PersonSource,
+      owner: personIn(row),
       fields: obj(row.fields),
       updated: row.updated,
     })
   }
   for (const row of contactGroups) {
-    st.contactGroups.set(row.id, { name: row.name, updated: row.updated })
+    st.contactGroups.set(row.id, { name: row.name, owner: personIn(row), updated: row.updated })
   }
   st.syncRevisionOrder(revisions.at(-1)?.seq ?? 0)
   st.clearDriveChanges()
