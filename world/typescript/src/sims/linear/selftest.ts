@@ -14,8 +14,11 @@
 
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { getNamedType, isInputObjectType } from 'graphql'
+import type { GraphQLInputType } from 'graphql'
 import type { JsonValue } from '../../engine/types.ts'
 import { config } from './config.ts'
+import { SCHEMA } from './project.ts'
 import { check, eq, passed, serving, simOf } from '../../testkit.ts'
 import { arr, obj } from '../../engine/json.ts'
 
@@ -1543,6 +1546,179 @@ async function projection(at: string): Promise<void> {
   )
 }
 
+// What each filter finds, as live Linear answered on 2026-12-28, and that none
+// the schema takes goes unread: a filter nothing can match finds nothing.
+async function filters(at: string): Promise<void> {
+  const issue = (number: number, more: Obj): Obj => ({
+    teamId: 'team_fil',
+    id: `iss_fil_${String(number)}`,
+    identifier: `FIL-${String(number)}`,
+    title: 'Filtered probe',
+    ...more,
+  })
+  const loaded = await fetch(`${at}/_world/rows`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: SAM },
+    body: JSON.stringify({
+      teams: [{ id: 'team_fil', key: 'FIL', name: 'Filter Team' }],
+      states: [
+        { teamId: 'team_fil', id: 'fst_wait', name: 'Waiting', type: 'backlog' },
+        { teamId: 'team_fil', id: 'fst_busy', name: 'Busy', type: 'started' },
+      ],
+      labels: [
+        { teamId: 'team_fil', id: 'flb_report', name: 'Owner Report' },
+        { teamId: 'team_fil', id: 'flb_bug', name: 'Bug' },
+      ],
+      members: [
+        { teamId: 'team_fil', id: 'usr_fil_sam', name: 'Sam', email: SAM },
+        { teamId: 'team_fil', id: 'usr_fil_kim', name: 'Kim', email: 'kim@strukto.ai' },
+      ],
+      projects: [{ teamId: 'team_fil', id: 'prj_fil', name: 'Filters' }],
+      cycles: [{ teamId: 'team_fil', id: 'cyc_fil', number: 1 }],
+      documents: [{ teamId: 'team_fil', id: 'doc_fil', title: 'Filters' }],
+      issues: [
+        issue(1, { stateId: 'fst_wait', projectId: 'prj_fil', assigneeId: 'usr_fil_kim' }),
+        issue(2, { stateId: 'fst_busy', cycleId: 'cyc_fil', createdAt: '2026-03-01T00:00:00Z' }),
+        issue(3, { stateId: 'fst_busy', updatedAt: '2026-03-01T00:00:00Z' }),
+      ],
+      issueLabels: [
+        { issueId: 'iss_fil_1', labelId: 'flb_report' },
+        { issueId: 'iss_fil_1', labelId: 'flb_bug' },
+        { issueId: 'iss_fil_2', labelId: 'flb_bug' },
+      ],
+    }),
+  })
+  eq('the filtered world loads', loaded.status, 200)
+  const query = `query($filter: IssueFilter, $team: IssueFilter) {
+    root: issues(filter: $filter) { nodes { identifier } }
+    team(id: "team_fil") { issues(filter: $team) { nodes { identifier } } }
+    searchIssues(term: "probe", filter: $filter) { nodes { identifier } }
+  }`
+  const find = async (asked: Obj): Promise<JsonValue> => {
+    const filter = { ...asked, team: { id: { eq: 'team_fil' }, ...obj(asked.team) } }
+    const { body } = await rawGraphql(at, { query, variables: { filter, team: asked } })
+    if (errorOf(body) !== '') return errorOf(body)
+    const { root, team, searchIssues } = data(body)
+    const found = [root, obj(team).issues, searchIssues].map((page) =>
+      arr(obj(page).nodes)
+        .map((node) => String(obj(node).identifier).replace('FIL-', ''))
+        .join(' '),
+    )
+    return new Set(found).size === 1 ? (found[0] ?? null) : found
+  }
+  const cases: [Obj, string][] = [
+    [{}, '1 2 3'],
+    [{ labels: { some: { name: { eq: 'Owner Report' } } } }, '1'],
+    [{ labels: { name: { eq: 'Owner Report' } } }, '1'],
+    [{ labels: { name: { eq: 'owner report' } } }, ''],
+    [{ labels: { name: { eqIgnoreCase: 'owner report' } } }, '1'],
+    [{ labels: { name: { in: ['Owner Report', 'Bug'] } } }, '1 2'],
+    [{ labels: { name: { in: [] } } }, ''],
+    [{ labels: { some: { id: { eq: 'flb_bug' } } } }, '1 2'],
+    // One label must be all that a filter says of it.
+    [{ labels: { some: { id: { eq: 'flb_report' }, name: { eq: 'Bug' } } } }, ''],
+    [{ labels: { id: { eq: 'flb_report' }, name: { eq: 'Bug' } } }, ''],
+    [{ labels: { id: { eq: 'flb_bug' }, name: { eq: 'Bug' } } }, '1 2'],
+    [
+      {
+        labels: {
+          and: [{ some: { name: { eq: 'Bug' } } }],
+          some: { name: { eq: 'Owner Report' } },
+        },
+      },
+      '1',
+    ],
+    [
+      { labels: { and: [{ name: { eq: 'Bug' } }, { and: [{ name: { eq: 'Owner Report' } }] }] } },
+      '1',
+    ],
+    // Filters that say nothing keep an issue with no label.
+    [{ labels: null }, '1 2 3'],
+    [{ labels: { some: {} } }, '1 2 3'],
+    [{ labels: { name: {} } }, '1 2 3'],
+    [{ labels: { name: { eq: null } } }, ''],
+    [{ state: { type: { eq: 'started' } } }, '2 3'],
+    [{ state: { type: { eq: 'Started' } } }, ''],
+    [{ state: { type: { in: ['backlog'] } } }, '1'],
+    [{ state: { id: { eq: 'fst_wait' } } }, '1'],
+    [{ team: { key: { eq: 'fil' } } }, ''],
+    [{ team: { key: { eqIgnoreCase: 'fil' } } }, '1 2 3'],
+    [{ team: { name: { in: ['Filter Team'] } } }, '1 2 3'],
+    [{ team: { or: [{ key: { eq: 'PLAT' } }, { name: { eq: 'Filter Team' } }] } }, '1 2 3'],
+    [{ team: { key: { eq: 'FIL' }, or: [{ key: { eq: 'PLAT' } }] } }, ''],
+    [{ team: { or: [] } }, '1 2 3'],
+    [{ project: { id: { eq: 'prj_fil' } } }, '1'],
+    [{ cycle: { id: { eq: 'cyc_fil' } } }, '2'],
+    [{ number: { eq: 3 } }, '3'],
+    [{ assignee: { null: true } }, '2 3'],
+    [{ assignee: { null: false } }, '1'],
+    [{ assignee: { id: { in: ['usr_fil_kim'] } } }, '1'],
+    [{ assignee: { isMe: { eq: true } } }, ''],
+    // An issue nobody has is not someone else's.
+    [{ assignee: { isMe: { eq: false } } }, '1'],
+    [{ createdAt: { gte: '2026-02-01T00:00:00Z' } }, '2'],
+    [{ updatedAt: { gte: '2026-02-01T00:00:00Z' } }, '3'],
+  ]
+  for (const [filter, want] of cases) {
+    eq(
+      `issues, team issues and search agree on ${JSON.stringify(filter)}`,
+      await find(filter),
+      want,
+    )
+  }
+
+  const nothing: Record<string, JsonValue> = {
+    ID: 'nothing',
+    String: 'nothing',
+    Float: 987654321,
+  }
+  // One filter for each comparison a type takes, that no row can satisfy.
+  const unmatched = (type: GraphQLInputType, seen: string[] = []): JsonValue[] => {
+    const named = getNamedType(type)
+    if (!isInputObjectType(named)) {
+      const value = seen.at(-1) === 'DateComparator' ? '2999-01-01' : nothing[named.name]
+      return value === undefined ? [] : [value]
+    }
+    if (seen.includes(named.name)) return []
+    return Object.values(named.getFields()).flatMap((one) =>
+      unmatched(one.type, [...seen, named.name]).map((value) => ({ [one.name]: value })),
+    )
+  }
+  const lists = {
+    issues: 'issues(filter: $filter) { nodes { id } }',
+    searchIssues: 'searchIssues(term: "probe", filter: $filter) { nodes { id } }',
+    teams: 'teams(filter: $filter) { nodes { id } }',
+    documents: 'documents(filter: $filter) { nodes { id } }',
+    users: 'users(filter: $filter) { nodes { id } }',
+  }
+  for (const [name, selection] of Object.entries(lists)) {
+    const taken = SCHEMA.getQueryType()
+      ?.getFields()
+      [name]?.args.find((arg) => arg.name === 'filter')
+    if (taken === undefined) throw new Error(`${name} takes no filter`)
+    const asked = `query($filter: ${String(taken.type)}) { list: ${selection} }`
+    const count = async (filter: JsonValue): Promise<number> => {
+      const { body } = await rawGraphql(at, { query: asked, variables: { filter } })
+      if (errorOf(body) !== '') throw new Error(errorOf(body))
+      return arr(obj(data(body).list).nodes).length
+    }
+    const unread: JsonValue[] = []
+    const all = unmatched(taken.type)
+    for (const filter of all) if ((await count(filter)) > 0) unread.push(filter)
+    eq(`${name} reads every filter it takes`, unread, [])
+    check(`${name} has rows and filters to try`, (await count({})) > 0 && all.length > 0)
+  }
+
+  // Live Linear reads an issue's key in any case.
+  const cased = await rawGraphql(at, {
+    query: '{ a: issue(id: "fil-1") { identifier } b: issue(id: "FIL-1") { identifier } }',
+  })
+  eq('an issue key is read in any case', data(cased.body), {
+    a: { identifier: 'FIL-1' },
+    b: { identifier: 'FIL-1' },
+  })
+}
+
 function indexes(): void {
   const db = new DatabaseSync(':memory:')
   try {
@@ -1581,6 +1757,7 @@ try {
   await projection(sim.endpoint)
   await lifecycle(sim.endpoint)
   await started(sim.endpoint)
+  await filters(sim.endpoint)
   indexes()
   passed('linear')
 } finally {
