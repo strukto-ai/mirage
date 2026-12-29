@@ -218,6 +218,9 @@ async def zip_generic(
             warnings.append(byte_view(NOT_MATCHED + raw))
             continue
         base = path.virtual.rstrip("/") or "/"
+        # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
+        # there is named bare.
+        spelling = "" if raw == "." else raw
         scan = await scan_operand(
             path,
             stat=stat_operand,
@@ -231,7 +234,7 @@ async def zip_generic(
             # Info-ZIP stores a directory it could not open and says
             # nothing about it (pinned on debian:stable-slim).
             if not problem.unreadable:
-                shown = respell_one(problem.path, base, raw)
+                shown = respell_one(problem.path, base, spelling)
                 text = f"{shown}: {problem.reason}"
                 warnings.append(
                     byte_view(NOT_MATCHED + shown if problem.fatal else text)
@@ -262,9 +265,7 @@ async def zip_generic(
             )
             local = None if mtime is None else local_seconds(mtime, zone)
             stamped.append((entry, (local, mtime, mode, size)))
-        # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
-        # there is named bare.
-        scans.append((stamped, base, "" if raw == "." else raw))
+        scans.append((stamped, base, spelling))
     if reads is not None and not (
         flags.exclude or flags.include or flags.update or flags.freshen
     ):

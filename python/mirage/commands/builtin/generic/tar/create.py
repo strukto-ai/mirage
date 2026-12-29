@@ -112,6 +112,22 @@ def pruned(names: list[str], rules: Sequence[Exclusion]) -> list[str]:
     return kept
 
 
+def out_of_reach(name: str, rules: Sequence[Exclusion]) -> bool:
+    """Whether a name or a directory above it is excluded, so that GNU
+    never gets to it and says nothing of what is wrong with it.
+
+    Args:
+        name (str): the member name.
+        rules (Sequence[Exclusion]): the patterns, any of which excludes.
+    """
+    parts = name.split("/")
+    return any(
+        excluded("/".join(parts[:end]), rule)
+        for end in range(1, len(parts) + 1)
+        for rule in rules
+    )
+
+
 def strip_prefix(spelled: str) -> tuple[str, str]:
     """Split a spelled path into the name tar stores and what it drops.
 
@@ -386,6 +402,8 @@ async def plan_create(
             # --one-file-system leaves unreported, as in GNU.
             if one_file_system and problem.reason == OTHER_FILESYSTEM:
                 continue
+            if out_of_reach(member_name(shown, "file", absolute), exclude):
+                continue
             if problem.unreadable:
                 # A directory the walk could not open: GNU names it,
                 # leaves it out of the archive, and fails the run.
@@ -393,6 +411,11 @@ async def plan_create(
                 exit_code = constants.CREATE_ERROR_EXIT
             elif not problem.fatal:
                 line = f"tar: {shown}: {problem.reason}"
+            elif not scan.missing and problem.reason == posix_phrase(
+                FsCondition.ENOENT
+            ):
+                line = f"tar: {shown}: {constants.VANISHED}"
+                exit_code = max(exit_code, constants.VANISHED_EXIT)
             else:
                 line = cannot(shown, "stat", problem.reason)
                 exit_code = constants.CREATE_ERROR_EXIT
