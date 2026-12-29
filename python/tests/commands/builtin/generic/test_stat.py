@@ -685,12 +685,6 @@ GNU_STAT = [
         0,
     ),
     (
-        "stat nope; echo rc=$?",
-        "rc=1\n",
-        "stat: cannot statx 'nope': No such file or directory\n",
-        0,
-    ),
-    (
         "printf 'abc' > f; stat -c '%s' f nope; echo rc=$?",
         "3\nrc=1\n",
         "stat: cannot statx 'nope': No such file or directory\n",

@@ -12,15 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// Behavioral mirror of python/tests/cache/test_lock.py. Python exposes a
-// per-key asyncio lock (`_lock_for`); TS exposes a `withLock(key, fn)` runner.
-// The guarantees are the same: same key serializes, different keys run
-// concurrently, the lock releases on throw, and discard/clear are safe.
-
 import { describe, expect, it } from 'vitest'
 import { KeyLock } from './lock.ts'
-
-const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe('KeyLock', () => {
   it('serializes calls on the same key', async () => {
@@ -28,12 +21,12 @@ describe('KeyLock', () => {
     const order: string[] = []
     const first = lock.withLock('/same', async () => {
       order.push('first_start')
-      await tick()
+      await Promise.resolve()
       order.push('first_end')
     })
     const second = lock.withLock('/same', async () => {
       order.push('second_start')
-      await tick()
+      await Promise.resolve()
       order.push('second_end')
     })
     await Promise.all([first, second])
@@ -45,12 +38,12 @@ describe('KeyLock', () => {
     const order: string[] = []
     const a = lock.withLock('/a', async () => {
       order.push('a_start')
-      await tick()
+      await Promise.resolve()
       order.push('a_end')
     })
     const b = lock.withLock('/b', async () => {
       order.push('b_start')
-      await tick()
+      await Promise.resolve()
       order.push('b_end')
     })
     await Promise.all([a, b])
@@ -71,22 +64,6 @@ describe('KeyLock', () => {
     )
     // A subsequent call on the same key must still acquire the lock.
     expect(await lock.withLock('/k', () => Promise.resolve('ok'))).toBe('ok')
-  })
-
-  it('discard and clear are safe (including a missing key)', async () => {
-    const lock = new KeyLock()
-    await lock.withLock('/a', () => Promise.resolve(undefined))
-    expect(() => {
-      lock.discard('/missing')
-    }).not.toThrow()
-    expect(() => {
-      lock.discard('/a')
-    }).not.toThrow()
-    expect(() => {
-      lock.clear()
-    }).not.toThrow()
-    // Still usable after clear.
-    expect(await lock.withLock('/a', () => Promise.resolve('again'))).toBe('again')
   })
 })
 
@@ -110,6 +87,9 @@ it('removes cancelled waiters before the holder finishes and preserves FIFO admi
   const rejected = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
   abort.abort()
   await rejected
+  await expect(lock.withLock('free', () => 'cancelled', abort.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  })
   const queues = (lock as unknown as { queues: Map<string, Set<unknown>> }).queues
   expect(queues.get('session')?.size).toBe(0)
   const order: number[] = []

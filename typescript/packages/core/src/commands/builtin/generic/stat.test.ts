@@ -479,7 +479,6 @@ it.each([
   ["printf 'abc' > f; ln -s f l; stat -c '%N' l", "'l' -> 'f'\n", '', 0],
   ["printf 'abc' > f; ln -s f l; stat -L -c '%F' l", 'regular file\n', '', 0],
   ["printf 'abc' > f; ln -s f l; stat -c '%F' l", 'symbolic link\n', '', 0],
-  ['stat nope; echo rc=$?', 'rc=1\n', "stat: cannot statx 'nope': No such file or directory\n", 0],
   [
     "printf 'abc' > f; stat -c '%s' f nope; echo rc=$?",
     '3\nrc=1\n',

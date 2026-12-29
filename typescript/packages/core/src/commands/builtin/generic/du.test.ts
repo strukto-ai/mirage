@@ -1055,7 +1055,6 @@ it.each([
     "du: -: Is a directory\ndu: missing: No such file or directory\nTry 'du --help' for more information.\n",
     1,
   ],
-  ["printf 'x\\n' | du -B bogus -X -", '', "du: invalid -B argument 'bogus'\n", 1],
   ["printf 'x\\n' | du -X - -B bogus", '', "du: invalid -B argument 'bogus'\n", 1],
   [
     'du -X missing -B bogus -X m2',

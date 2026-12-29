@@ -22,7 +22,7 @@ from mirage.cache.lock import KeyLock
 async def _section(lock: KeyLock, key: str, name: str, order: list[str]):
     async with lock.with_lock(key):
         order.append(f"{name}_start")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         order.append(f"{name}_end")
 
 
@@ -114,6 +114,7 @@ async def test_a_cancelled_wait_to_take_a_let_go_key_back_keeps_the_counts():
     lock = KeyLock()
     taken = asyncio.Event()
     done = asyncio.Event()
+    release = asyncio.Event()
 
     async def let_go_and_take_back() -> None:
         async with lock.with_lock("k") as hold:
@@ -124,7 +125,7 @@ async def test_a_cancelled_wait_to_take_a_let_go_key_back_keeps_the_counts():
     async def other() -> None:
         async with lock.with_lock("k"):
             done.set()
-            await asyncio.sleep(0.01)
+            await release.wait()
 
     first = asyncio.create_task(let_go_and_take_back())
     await taken.wait()
@@ -135,6 +136,7 @@ async def test_a_cancelled_wait_to_take_a_let_go_key_back_keeps_the_counts():
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
+    release.set()
     await holder
     assert not lock.held("k")
     assert lock._locks == {} and lock._users == {} and lock._let_go == {}

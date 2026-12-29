@@ -11,27 +11,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-"""Coverage matrix for shell quoting / escaping edge cases.
 
-Each test is one realistic agent pattern. Failures here surface as
-either parser bugs, classifier bugs (TEXT vs PATH), or
-expansion-time bugs.
-"""
-
-import asyncio
+from collections.abc import AsyncIterator
 
 import pytest
+import pytest_asyncio
 
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
-
-def _run(coro):
-    return asyncio.run(coro)
+pytestmark = pytest.mark.asyncio
 
 
-def _ws_with_paths():
+@pytest_asyncio.fixture
+async def ws() -> AsyncIterator[Workspace]:
     ram = RAMVFS()
     ram._store.files["/plain.txt"] = b"plain content\n"
     ram._store.files["/my folder/note.txt"] = b"in spaced folder\n"
@@ -44,219 +38,111 @@ def _ws_with_paths():
         mounts={"/data/": (ram, MountMode.WRITE)},
     )
     ws.get_session(ws.default_session_id).cwd = "/data"
-    return ws
-
-
-def _stdout(io) -> bytes:
-    if io.stdout is None:
-        return b""
-    if isinstance(io.stdout, bytes):
-        return io.stdout
-    return b""
-
-
-def _exec(ws, cmd, **kw):
-    return _run(ws.shell(cmd, **kw))
-
-
-# ── paths with spaces ──────────────────────────────────────
-
-
-def test_single_quoted_path_with_space():
-    ws = _ws_with_paths()
-    io = _exec(ws, "cat '/data/my folder/note.txt'")
-    assert _stdout(io) == b"in spaced folder\n"
-
-
-def test_double_quoted_path_with_space():
-    ws = _ws_with_paths()
-    io = _exec(ws, 'cat "/data/my folder/note.txt"')
-    assert _stdout(io) == b"in spaced folder\n"
-
-
-def test_ls_directory_with_space():
-    ws = _ws_with_paths()
-    io = _exec(ws, "ls '/data/my folder/'")
-    assert b"note.txt" in _stdout(io)
-
-
-def test_find_name_pattern_with_space():
-    ws = _ws_with_paths()
-    io = _exec(ws, "find /data -name 'My File.txt'")
-    assert b"My File.txt" in _stdout(io)
-
-
-# ── paths with special chars ───────────────────────────────
-
-
-def test_double_quoted_path_with_apostrophe():
-    """`cat "/data/file's copy.txt"` — apostrophe inside double quotes."""
-    ws = _ws_with_paths()
-    io = _exec(ws, 'cat "/data/file\'s copy.txt"')
-    assert _stdout(io) == b"with apostrophe\n"
-
-
-# ── unicode in paths ───────────────────────────────────────
-
-
-def test_unicode_path():
-    ws = _ws_with_paths()
-    io = _exec(ws, "cat '/data/数据/中文.txt'")
-    assert _stdout(io) == b"unicode path content\n"
-
-
-def test_unicode_directory_listing():
-    ws = _ws_with_paths()
-    io = _exec(ws, "ls /data/数据/")
-    assert b"\xe4\xb8\xad\xe6\x96\x87.txt" in _stdout(
-        io
-    ) or "中文.txt".encode() in _stdout(io)
-
-
-# ── env vars in paths ──────────────────────────────────────
-
-
-def test_env_var_in_double_quoted_path():
-    ws = _ws_with_paths()
-    _exec(ws, "export DIR=/data")
-    io = _exec(ws, 'cat "$DIR/plain.txt"')
-    assert _stdout(io) == b"plain content\n"
-
-
-def test_env_var_braced_in_double_quoted_path():
-    ws = _ws_with_paths()
-    _exec(ws, "export DIR=/data")
-    io = _exec(ws, 'cat "${DIR}/plain.txt"')
-    assert _stdout(io) == b"plain content\n"
-
-
-def test_env_var_in_single_quoted_path_not_expanded():
-    """Single quotes preserve $VAR literally — should fail to find file."""
-    ws = _ws_with_paths()
-    _exec(ws, "export DIR=/data")
-    io = _exec(ws, "cat '$DIR/plain.txt'")
-    # Either non-zero exit OR empty stdout (file not found)
-    assert io.exit_code != 0 or _stdout(io) == b""
-
-
-# ── command substitution in args ──────────────────────────
-
-
-def test_command_sub_as_path():
-    ws = _ws_with_paths()
-    _exec(ws, "echo /data/plain.txt > /data/path.txt")
-    io = _exec(ws, "cat $(cat /data/path.txt)")
-    assert _stdout(io) == b"plain content\n"
-
-
-def test_command_sub_in_grep_pattern():
-    ws = _ws_with_paths()
-    _exec(ws, "echo plain > /data/needle.txt")
-    io = _exec(ws, 'grep "$(cat /data/needle.txt)" /data/plain.txt')
-    assert b"plain content" in _stdout(io)
-
-
-# ── escaping ───────────────────────────────────────────────
-
-
-def test_escaped_dollar_in_double_quotes():
-    r"""`echo "\$PATH"` should print literal $PATH, not expand it."""
-    ws = _ws_with_paths()
-    io = _exec(ws, 'echo "\\$PATH"')
-    assert _stdout(io).strip() == b"$PATH"
-
-
-def test_single_quoted_dollar_literal():
-    """`echo '$PATH'` — single quotes, no expansion."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "echo '$PATH'")
-    assert _stdout(io).strip() == b"$PATH"
-
-
-def test_double_quoted_var_expanded():
-    """`echo "$X"` — var expanded inside double quotes."""
-    ws = _ws_with_paths()
-    _exec(ws, "export X=hello")
-    io = _exec(ws, 'echo "$X"')
-    assert _stdout(io).strip() == b"hello"
-
-
-# ── unquoted backslash escapes (POSIX §2.2.1) ──────────────
-
-
-def test_close_escape_open_single_quote():
-    """`echo 'a'\\''b'` — POSIX close-escape-open trick → literal a'b."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "echo 'a'\\''b'")
-    assert _stdout(io).strip() == b"a'b"
-
-
-def test_escaped_space_in_path():
-    r"""`cat /data/my\ folder/note.txt` — backslash-escaped space."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "cat /data/my\\ folder/note.txt")
-    assert _stdout(io) == b"in spaced folder\n"
-
-
-def test_unquoted_escaped_dollar():
-    r"""`echo \$PATH` — unquoted `\$` is literal `$`."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "echo \\$PATH")
-    assert _stdout(io).strip() == b"$PATH"
-
-
-def test_unquoted_escaped_backslash():
-    r"""`echo \\` — unquoted `\\` is one literal backslash."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "echo \\\\")
-    assert _stdout(io) == b"\\\n"
-
-
-def test_unquoted_backslash_n_is_literal_n():
-    r"""`echo foo\nbar` — `\n` outside quotes is literal `n`, not newline."""
-    ws = _ws_with_paths()
-    io = _exec(ws, "echo foo\\nbar")
-    assert _stdout(io).strip() == b"foonbar"
-
-
-# ── edge cases ─────────────────────────────────────────────
-
-
-def test_empty_string_arg():
-    ws = _ws_with_paths()
-    io = _exec(ws, 'echo ""')
-    assert _stdout(io) == b"\n"
-
-
-def test_consecutive_quoted_strings():
-    """`echo "a""b"` should produce `ab` (concatenation)."""
-    ws = _ws_with_paths()
-    io = _exec(ws, 'echo "a""b"')
-    assert _stdout(io).strip() == b"ab"
-
-
-def test_grep_pattern_with_escaped_quote():
-    """`grep "she said \\"hi\\"" file` — literal embedded double quote."""
-    ws = _ws_with_paths()
-    ram = ws.mount("/data/").vfs
-    ram._store.files["/quote.txt"] = b'she said "hi"\n'
-    io = _exec(ws, 'grep "she said \\"hi\\"" /data/quote.txt')
-    assert b"hi" in _stdout(io)
+    try:
+        yield ws
+    finally:
+        await ws.close()
+
+
+async def _stdout(ws: Workspace, line: str) -> bytes:
+    io = await ws.shell(line)
+    return await io.materialize_stdout()
 
 
 @pytest.mark.parametrize(
-    "input_text,expected",
+    ("line", "expected"),
     [
-        ("hello world", b"hello world\n"),
-        # single quotes are literal inside double quotes (bash behavior)
-        ("'inner'", b"'inner'\n"),
-        ("$NONEXISTENT", b"\n"),
+        ("cat '/data/my folder/note.txt'", b"in spaced folder\n"),
+        ('cat "/data/my folder/note.txt"', b"in spaced folder\n"),
+        (r"cat /data/my\ folder/note.txt", b"in spaced folder\n"),
+        ('cat "/data/file\'s copy.txt"', b"with apostrophe\n"),
+        ("cat '/data/数据/中文.txt'", b"unicode path content\n"),
     ],
 )
-def test_echo_quoting_matrix(input_text, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, f'echo "{input_text}"')
-    assert _stdout(io) == expected
+async def test_quoted_path(ws: Workspace, line: str, expected: bytes):
+    assert await _stdout(ws, line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ("ls '/data/my folder/'", b"note.txt"),
+        ("find /data -name 'My File.txt'", b"My File.txt"),
+        ("ls /data/数据/", "中文.txt".encode()),
+    ],
+)
+async def test_listing_preserves_name(ws: Workspace, line: str, name: bytes):
+    assert name in await _stdout(ws, line)
+
+
+@pytest.mark.parametrize(
+    "line", ['cat "$DIR/plain.txt"', 'cat "${DIR}/plain.txt"']
+)
+async def test_double_quoted_path_expands_variable(ws: Workspace, line: str):
+    await ws.shell("export DIR=/data")
+    assert await _stdout(ws, line) == b"plain content\n"
+
+
+async def test_env_var_in_single_quoted_path_not_expanded(ws: Workspace):
+    await ws.shell("export DIR=/data")
+    io = await ws.shell("cat '$DIR/plain.txt'")
+    assert io.exit_code != 0 or await io.materialize_stdout() == b""
+
+
+async def test_command_sub_as_path(ws: Workspace):
+    await ws.shell("echo /data/plain.txt > /data/path.txt")
+    assert await _stdout(ws, "cat $(cat /data/path.txt)") == b"plain content\n"
+
+
+async def test_command_sub_in_grep_pattern(ws: Workspace):
+    await ws.shell("echo plain > /data/needle.txt")
+    assert b"plain content" in await _stdout(
+        ws, 'grep "$(cat /data/needle.txt)" /data/plain.txt'
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('echo "\\$PATH"', b"$PATH"),
+        ("echo '$PATH'", b"$PATH"),
+        (r"echo \$PATH", b"$PATH"),
+        (r"echo 'a'\''b'", b"a'b"),
+        (r"echo foo\nbar", b"foonbar"),
+        ('echo "a""b"', b"ab"),
+    ],
+)
+async def test_escaping_and_quote_removal(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert (await _stdout(ws, line)).strip() == expected
+
+
+async def test_double_quoted_var_expanded(ws: Workspace):
+    await ws.shell("export X=hello")
+    assert (await _stdout(ws, 'echo "$X"')).strip() == b"hello"
+
+
+async def test_grep_pattern_with_escaped_quote(ws: Workspace):
+    ram = ws.mount("/data/").vfs
+    ram._store.files["/quote.txt"] = b'she said "hi"\n'
+    assert b"hi" in await _stdout(
+        ws, 'grep "she said \\"hi\\"" /data/quote.txt'
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (r"echo \\", b"\\\n"),
+        ('echo ""', b"\n"),
+        ('echo "hello world"', b"hello world\n"),
+        ("echo \"'inner'\"", b"'inner'\n"),
+        ('echo "$NONEXISTENT"', b"\n"),
+    ],
+)
+async def test_echo_quoting(ws: Workspace, line: str, expected: bytes):
+    assert await _stdout(ws, line) == expected
 
 
 # ── whitespace between expansions inside double quotes ─────
@@ -291,10 +177,10 @@ def test_echo_quoting_matrix(input_text, expected):
         ('x=a; arr=(); echo "[$x ${arr[@]}]"', b"[a ]\n"),
     ],
 )
-def test_whitespace_between_expansions_survives(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_whitespace_between_expansions_survives(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── adjacent backtick substitutions ────────────────────────
@@ -328,10 +214,10 @@ def test_whitespace_between_expansions_survives(line, expected):
         ('x=`echo a`; y=`echo b`; echo "$x $y"', b"a b\n"),
     ],
 )
-def test_adjacent_backtick_substitutions(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_adjacent_backtick_substitutions(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── ANSI-C quoting $'...' and locale quoting $"..." ────────
@@ -368,38 +254,20 @@ def test_adjacent_backtick_substitutions(line, expected):
         ('V=$"tv"; echo "$V"', b"tv\n"),
         # a bare trailing dollar is still literal text
         ("echo a$", b"a$\n"),
+        ("for i in $'x y'; do echo \"<$i>\"; done", b"<x y>\n"),
+        (r"grep -c $'\t' <<< $'a\tb'", b"1\n"),
+        ("x=a; [[ $x == $'a' ]] && echo eq", b"eq\n"),
     ],
 )
-def test_ansi_c_and_translated_quoting(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_ansi_c_and_translated_quoting(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
-def test_ansi_c_word_splits_never_happen():
-    # The quoted form is one word even with embedded spaces/newlines.
-    ws = _ws_with_paths()
-    io = _exec(ws, "for i in $'x y'; do echo \"<$i>\"; done")
-    assert _stdout(io) == b"<x y>\n"
-
-
-def test_ansi_c_redirect_target_names_the_file():
-    ws = _ws_with_paths()
-    _exec(ws, "echo hi > $'f 1.txt'")
-    io = _exec(ws, "cat '/data/f 1.txt'")
-    assert _stdout(io) == b"hi\n"
-
-
-def test_ansi_c_herestring_carries_the_decoded_text():
-    ws = _ws_with_paths()
-    io = _exec(ws, r"grep -c $'\t' <<< $'a\tb'")
-    assert _stdout(io) == b"1\n"
-
-
-def test_ansi_c_in_test_command_is_literal():
-    ws = _ws_with_paths()
-    io = _exec(ws, "x=a; [[ $x == $'a' ]] && echo eq")
-    assert _stdout(io) == b"eq\n"
+async def test_ansi_c_redirect_target_names_the_file(ws: Workspace):
+    await ws.shell("echo hi > $'f 1.txt'")
+    assert await _stdout(ws, "cat '/data/f 1.txt'") == b"hi\n"
 
 
 # ── quoted case patterns (pinned against bash 5.2 in docker) ──
@@ -440,18 +308,11 @@ def test_ansi_c_in_test_command_is_literal():
         ("case b in [^a]) echo hit;; *) echo miss;; esac", b"hit\n"),
         ("case b in a|'b') echo hit;; *) echo miss;; esac", b"hit\n"),
         ("case '' in '') echo hit;; *) echo miss;; esac", b"hit\n"),
+        ("case \"$(printf 'a\\tb')\" in $'a\\tb') echo hit;; esac", b"hit\n"),
     ],
 )
-def test_quoted_case_patterns(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
-
-
-def test_ansi_c_case_pattern_matches_decoded_bytes():
-    ws = _ws_with_paths()
-    io = _exec(ws, "case \"$(printf 'a\\tb')\" in $'a\\tb') echo hit;; esac")
-    assert _stdout(io) == b"hit\n"
+async def test_quoted_case_patterns(ws: Workspace, line: str, expected: bytes):
+    assert await _stdout(ws, line) == expected
 
 
 # ── quoted declaration operands (pinned against bash 5.2) ──
@@ -475,10 +336,10 @@ def test_ansi_c_case_pattern_matches_decoded_bytes():
         ("readonly 'R=v'; echo [$R]", b"[v]\n"),
     ],
 )
-def test_quoted_declaration_operands(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_quoted_declaration_operands(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── quoted parameter-expansion and [[ ]] patterns (pinned against
@@ -525,10 +386,10 @@ def test_quoted_declaration_operands(line, expected):
         ("[[ abc < abd ]] && echo hit || echo miss", b"hit\n"),
     ],
 )
-def test_quoted_parameter_and_test_patterns(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_quoted_parameter_and_test_patterns(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── multi-line double-quoted strings (pinned against bash 5.2 in
@@ -546,10 +407,10 @@ def test_quoted_parameter_and_test_patterns(line, expected):
         ('case "a\nb" in "a\nb") echo hit;; *) echo miss;; esac', b"hit\n"),
     ],
 )
-def test_multiline_double_quoted_strings(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_multiline_double_quoted_strings(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── a bare $ is a literal word ─────────────────────────────
@@ -567,10 +428,10 @@ def test_multiline_double_quoted_strings(line, expected):
         ('echo $ "x"', b"$ x\n"),
     ],
 )
-def test_bare_dollar_is_a_literal_word(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_bare_dollar_is_a_literal_word(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── a quoted "$@" splices into the word around it ──────────
@@ -614,10 +475,10 @@ def test_bare_dollar_is_a_literal_word(line, expected):
         ('set -- ax bx; printf "[%s]\\n" "${@/x/y}"', b"[ay]\n[by]\n"),
     ],
 )
-def test_at_splat_splices_into_its_word(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_at_splat_splices_into_its_word(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 @pytest.mark.parametrize(
@@ -640,10 +501,10 @@ def test_at_splat_splices_into_its_word(line, expected):
         ('set --; printf "[%s]\\n" A "$@ $@" B', b"[A]\n[ ]\n[B]\n"),
     ],
 )
-def test_empty_element_splat_is_still_a_word(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_empty_element_splat_is_still_a_word(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
 # ── literal backslashes survive classification ─────────────
@@ -666,40 +527,26 @@ def test_empty_element_splat_is_still_a_word(line, expected):
         # ...while an unquoted escape is removed exactly once.
         (r"""echo /data/hello\ world""", b"/data/hello world\n"),
         (r"""echo /data/Zecheng\'s\ Server""", b"/data/Zecheng's Server\n"),
+        (r"""echo "$(printf '/data/x\ty')" """, b"/data/x\ty\n"),
     ],
 )
-def test_backslash_in_path_shaped_word(line, expected):
-    ws = _ws_with_paths()
-    io = _exec(ws, line)
-    assert _stdout(io) == expected
+async def test_backslash_in_path_shaped_word(
+    ws: Workspace, line: str, expected: bytes
+):
+    assert await _stdout(ws, line) == expected
 
 
-def test_control_char_survives_command_substitution():
-    ws = _ws_with_paths()
-    io = _exec(ws, r"""echo "$(printf '/data/x\ty')" """)
-    assert _stdout(io) == b"/data/x\ty\n"
-
-
-# ── quoted globs stay literal ──────────────────────────────
-
-
-def _ws_with_globbables():
+@pytest_asyncio.fixture
+async def glob_ws() -> AsyncIterator[Workspace]:
     ram = RAMVFS()
     ram._store.files["/a.txt"] = b"hello\n"
     ram._store.files["/b.txt"] = b"world\n"
-    ws = Workspace(
-        mounts={"/data/": (ram, MountMode.WRITE)},
-    )
+    ws = Workspace(mounts={"/data/": (ram, MountMode.WRITE)})
     ws.get_session(ws.default_session_id).cwd = "/"
-    return ws
-
-
-def _stderr(io) -> bytes:
-    if io.stderr is None:
-        return b""
-    if isinstance(io.stderr, bytes):
-        return io.stderr
-    return b""
+    try:
+        yield ws
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize(
@@ -711,58 +558,43 @@ def _stderr(io) -> bytes:
         "p='/data/*.txt'; chmod 644 \"$p\"",
     ],
 )
-def test_quoted_glob_operand_is_the_literal_name(line):
-    ws = _ws_with_globbables()
-    io = _exec(ws, line)
+async def test_quoted_glob_operand_is_the_literal_name(
+    glob_ws: Workspace, line: str
+):
+    io = await glob_ws.shell(line)
     assert io.exit_code == 1
-    assert _stderr(io) == (
+    assert await io.materialize_stderr() == (
         b"chmod: cannot access '/data/*.txt': No such file or directory\n"
     )
 
 
-def test_quoted_glob_touch_creates_the_literal_name():
-    ws = _ws_with_globbables()
-    io = _exec(ws, "touch '/data/*.txt' && ls /data")
+async def test_quoted_glob_touch_creates_the_literal_name(glob_ws: Workspace):
+    io = await glob_ws.shell("touch '/data/*.txt' && ls /data")
     assert io.exit_code == 0
-    assert _stdout(io) == b"*.txt\na.txt\nb.txt\n"
+    assert await io.materialize_stdout() == b"*.txt\na.txt\nb.txt\n"
 
 
-def test_quoted_glob_rm_removes_only_the_literal_name():
-    ws = _ws_with_globbables()
-    _exec(ws, "touch '/data/*.txt'")
-    io = _exec(ws, "rm '/data/*.txt' && ls /data")
+async def test_quoted_glob_rm_removes_only_the_literal_name(
+    glob_ws: Workspace,
+):
+    await glob_ws.shell("touch '/data/*.txt'")
+    io = await glob_ws.shell("rm '/data/*.txt' && ls /data")
     assert io.exit_code == 0
-    assert _stdout(io) == b"a.txt\nb.txt\n"
+    assert await io.materialize_stdout() == b"a.txt\nb.txt\n"
 
 
-def test_quoted_glob_for_loop_iterates_once_literally():
-    ws = _ws_with_globbables()
-    io = _exec(ws, "for f in '/data/*.txt'; do echo \"$f\"; done")
-    assert _stdout(io) == b"/data/*.txt\n"
-
-
-def test_unquoted_suffix_still_globs():
-    ws = _ws_with_globbables()
-    io = _exec(ws, 'echo "/data/"*.txt')
-    assert _stdout(io) == b"/data/a.txt /data/b.txt\n"
-
-
-def test_quoted_star_in_concatenation_stays_literal():
-    ws = _ws_with_globbables()
-    io = _exec(ws, "echo '/data/*'.txt")
-    assert _stdout(io) == b"/data/*.txt\n"
-
-
-def test_unquoted_variable_value_still_globs():
-    ws = _ws_with_globbables()
-    io = _exec(ws, "p='/data/*.txt'; echo $p")
-    assert _stdout(io) == b"/data/a.txt /data/b.txt\n"
-
-
-def test_quoted_brace_alternative_stays_literal():
-    ws = _ws_with_globbables()
-    io = _exec(ws, "echo {'/data/*.txt',ok}")
-    assert _stdout(io) == b"/data/*.txt ok\n"
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("for f in '/data/*.txt'; do echo \"$f\"; done", b"/data/*.txt\n"),
+        ('echo "/data/"*.txt', b"/data/a.txt /data/b.txt\n"),
+        ("echo '/data/*'.txt", b"/data/*.txt\n"),
+        ("p='/data/*.txt'; echo $p", b"/data/a.txt /data/b.txt\n"),
+        ("echo {'/data/*.txt',ok}", b"/data/*.txt ok\n"),
+    ],
+)
+async def test_glob_quoting(glob_ws: Workspace, line: str, expected: bytes):
+    assert await _stdout(glob_ws, line) == expected
 
 
 # ── quoting is per character, not per word ─────────────────
@@ -771,7 +603,8 @@ def test_quoted_brace_alternative_stays_literal():
 # debian:stable-slim against the same file set.
 
 
-def _ws_with_metachar_names():
+@pytest_asyncio.fixture
+async def metachar_ws() -> AsyncIterator[Workspace]:
     ram = RAMVFS()
     for name in ("*a.txt", "xa.txt", "a.txt", "?b.txt", "[c].txt"):
         ram._store.files["/" + name] = b"x\n"
@@ -779,7 +612,10 @@ def _ws_with_metachar_names():
         mounts={"/data/": (ram, MountMode.WRITE)},
     )
     ws.get_session(ws.default_session_id).cwd = "/data"
-    return ws
+    try:
+        yield ws
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize(
@@ -805,23 +641,26 @@ def _ws_with_metachar_names():
         ("echo '[*]'?.txt", b"[*]?.txt\n"),
     ],
 )
-def test_metacharacters_are_quoted_one_at_a_time(line, out):
-    assert _stdout(_exec(_ws_with_metachar_names(), line)) == out
+async def test_metacharacters_are_quoted_one_at_a_time(
+    metachar_ws: Workspace, line: str, out: bytes
+):
+    assert await _stdout(metachar_ws, line) == out
 
 
-def test_no_match_falls_back_to_the_word_after_quote_removal():
-    ws = _ws_with_metachar_names()
-    io = _exec(ws, "echo '*'?.zzz")
-    assert _stdout(io) == b"*?.zzz\n"
+async def test_no_match_falls_back_to_the_word_after_quote_removal(
+    metachar_ws: Workspace,
+):
+    io = await metachar_ws.shell("echo '*'?.zzz")
+    assert await io.materialize_stdout() == b"*?.zzz\n"
     assert io.exit_code == 0
 
 
-def test_partly_quoted_glob_removes_only_what_bash_removes():
-    # The regression this pins: reading the word as a whole would let the
-    # quoted `*` match too, and rm would take xa.txt with it.
-    ws = _ws_with_metachar_names()
-    io = _exec(ws, "rm '/data/*'?.txt")
+async def test_partly_quoted_glob_removes_only_what_bash_removes(
+    metachar_ws: Workspace,
+):
+    # Reading the word as a whole would let the quoted star match xa.txt too.
+    io = await metachar_ws.shell("rm '/data/*'?.txt")
     assert io.exit_code == 0
-    assert _stdout(_exec(ws, "ls -1 /data")) == (
+    assert await _stdout(metachar_ws, "ls -1 /data") == (
         b"?b.txt\n[c].txt\na.txt\nxa.txt\n"
     )

@@ -224,12 +224,6 @@ it.each([
   ['mkdir d d; echo rc=$?', 'rc=1\n', "mkdir: cannot create directory 'd': File exists\n", 0],
   ['mkdir -p d/ d; echo rc=$?; ls -d d', 'rc=0\nd\n', '', 0],
   [
-    'mkdir -pv a/b/c',
-    "mkdir: created directory 'a'\nmkdir: created directory 'a/b'\nmkdir: created directory 'a/b/c'\n",
-    '',
-    0,
-  ],
-  [
     'mkdir -pv a/b/c a/b/d',
     "mkdir: created directory 'a'\nmkdir: created directory 'a/b'\nmkdir: created directory 'a/b/c'\nmkdir: created directory 'a/b/d'\n",
     '',

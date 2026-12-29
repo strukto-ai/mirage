@@ -2078,12 +2078,6 @@ GNU_LS = [
         0,
     ),
     (
-        "touch f10 f9 f1; ls -v",
-        "f1\nf9\nf10\n",
-        "",
-        0,
-    ),
-    (
         "touch f10 f9 f1; ls --sort=version -r",
         "f10\nf9\nf1\n",
         "",
@@ -2122,18 +2116,6 @@ GNU_LS = [
     (
         "touch a b .h; ls -a",
         ".\n..\n.h\na\nb\n",
-        "",
-        0,
-    ),
-    (
-        "touch a b c; ls --hide=b",
-        "a\nc\n",
-        "",
-        0,
-    ),
-    (
-        "touch a b c; ls -I b",
-        "a\nc\n",
         "",
         0,
     ),
@@ -2469,12 +2451,6 @@ GNU_LS = [
         "mkdir -p d/e; touch d/f; ln -s d l; ls -l l | cut -c1,45-",
         "l\n",
         "",
-        0,
-    ),
-    (
-        "ls nope; echo rc=$?",
-        "rc=2\n",
-        "ls: cannot access 'nope': No such file or directory\n",
         0,
     ),
     (

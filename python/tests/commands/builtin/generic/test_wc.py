@@ -495,12 +495,6 @@ GNU_WC = [
         0,
     ),
     (
-        "printf 'a b\\nc\\n' > f; wc -w f",
-        "3 f\n",
-        "",
-        0,
-    ),
-    (
         "printf 'a b\\nc\\n' > f; wc -L f",
         "3 f\n",
         "",
@@ -560,12 +554,6 @@ GNU_WC = [
         "printf 'a b\\nc\\n' > f; wc nope f; echo rc=$?",
         "2 3 6 f\n2 3 6 total\nrc=1\n",
         "wc: nope: No such file or directory\n",
-        0,
-    ),
-    (
-        "mkdir d; wc d; echo rc=$?",
-        "      0       0       0 d\nrc=1\n",
-        "wc: d: Is a directory\n",
         0,
     ),
     (

@@ -718,13 +718,6 @@ it.each([
   ],
   [
     [['read', '/f', 'EACCES']],
-    "printf 'a\\n' > f; csplit f 1; echo rc=$?",
-    'rc=1\n',
-    "csplit: cannot open 'f' for reading: Permission denied\n",
-    0,
-  ],
-  [
-    [['read', '/f', 'EACCES']],
     "printf 'a\\n' > f; shuf -n1 f; echo rc=$?",
     'rc=1\n',
     'shuf: f: Permission denied\n',

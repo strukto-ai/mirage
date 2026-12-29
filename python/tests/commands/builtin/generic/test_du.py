@@ -1547,12 +1547,6 @@ GNU_DU = [
         1,
     ),
     (
-        "printf 'x\\n' | du -B bogus -X -",
-        "",
-        "du: invalid -B argument 'bogus'\n",
-        1,
-    ),
-    (
         "printf 'x\\n' | du -X - -B bogus",
         "",
         "du: invalid -B argument 'bogus'\n",

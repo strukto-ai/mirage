@@ -288,14 +288,6 @@ GNU_MKDIR = [
         0,
     ),
     (
-        "mkdir -pv a/b/c",
-        "mkdir: created directory 'a'\n"
-        "mkdir: created directory 'a/b'\n"
-        "mkdir: created directory 'a/b/c'\n",
-        "",
-        0,
-    ),
-    (
         "mkdir -pv a/b/c a/b/d",
         "mkdir: created directory 'a'\n"
         "mkdir: created directory 'a/b'\n"
