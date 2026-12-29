@@ -970,12 +970,12 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         if body is not None:
             await self.known(owner, *body.values(), changing=True)
-        await self.named(owner, what, given, verb, body)
-        held = await self.named(owner, what, given)
+        done = await self.named(owner, what, given, verb, body)
         if LEFT & {*(body or {}).get("removeLabelIds", ())}:
             self.binned -= {
-                (owner, m["id"]) for m in held.get("messages", [held])
+                (owner, m["id"]) for m in done.get("messages", [done])
             }
+        held = await self.named(owner, what, given)
         shown = wire.status if what == "Message" else wire.thread_status
         return shown(held)
 
@@ -1013,15 +1013,17 @@ class GmailTools(Proxied, Service, Jobs):
         """
         owner = await self.owner(user_email)
         held = await self.named(owner, what, given)
-        back = {
-            (owner, m["id"])
-            for m in held.get("messages", [held])
-            if "TRASH" in m.get("labelIds", ())
-        }
-        for _, one in back & self.binned:
-            await self.named(
-                owner, "Message", one, "/modify", {"addLabelIds": [INBOX]}
-            )
+        for m in held.get("messages", [held]):
+            if "TRASH" not in m.get("labelIds", ()):
+                self.binned.discard((owner, m["id"]))
+            elif (owner, m["id"]) in self.binned:
+                await self.named(
+                    owner,
+                    "Message",
+                    m["id"],
+                    "/modify",
+                    {"addLabelIds": [INBOX]},
+                )
         return await self.relabel(what, given, user_email, "/untrash")
 
     @tool()

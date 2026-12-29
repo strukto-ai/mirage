@@ -113,6 +113,9 @@ class Api:
                 self.labels = self.labels - {"INBOX"} | {"TRASH"}
             elif verb == "untrash":
                 self.labels -= {"TRASH"}
+        if path.startswith("threads/t1/"):
+            row = {"id": "t1", "messages": [{"id": "m1"}]}
+            return httpx.Response(200, json=row)
         if path.startswith("messages/m"):
             return httpx.Response(200, json=self.m1())
         if path == "drafts/m2":
@@ -684,6 +687,36 @@ async def test_a_mail_out_of_the_trash_is_not_put_in_the_inbox():
     env.binned = {(PAT, "m1")}
     api.labels = {UNREAD}
     await env.gmail_untrash_message("m1")
+    assert api.labels == {UNREAD}
+    api.labels = {UNREAD, "TRASH"}
+    await env.gmail_untrash_message("m1")
+    assert api.labels == {UNREAD}
+
+
+@pytest.mark.parametrize("what", ["message", "thread"])
+@pytest.mark.parametrize("label", [INBOX, "TRASH"])
+async def test_a_change_that_cannot_be_read_back_is_kept(what, label):
+    api = Api()
+    env = gmail(api)
+    named = env.named
+
+    async def unread(
+        owner: str, what: str, given: str, verb: str = "", *more: Any
+    ) -> dict:
+        if not verb:
+            raise GmailError(503, "down")
+        return await named(owner, what, given, verb, *more)
+
+    given = {"message": "m1", "thread": "t1"}[what]
+    await getattr(env, f"gmail_trash_{what}")(given)
+    env.named = unread
+    refused = await getattr(env, f"gmail_modify_{what}_labels")(
+        given, remove_label_ids=[label]
+    )
+    assert refused.isError
+    env.named = named
+    api.labels = {UNREAD, "TRASH"}
+    await getattr(env, f"gmail_untrash_{what}")(given)
     assert api.labels == {UNREAD}
 
 
