@@ -48,7 +48,8 @@ MOUNTS = (
     " Airtable's bases and tables are files under /airtable, and Drive's files "
     "under /gdrive: list, read and search them there with shell commands, and "
     "use the CLIs for filtered queries and for changes. "
-    "Linear has no files: read it with `linear`. "
+    "Linear and the calendars have no files: read them with `linear` and "
+    "`gws calendar`. "
     "Slack's channels and direct messages are under /slack, each day a folder "
     "whose chat.jsonl has its messages and whose threads folder has the "
     "replies (a direct message's folder ends in its D id and is there from "
@@ -70,11 +71,12 @@ MOUNTS = (
     "estimate, state history and start and completion dates. "
     "Send Slack messages with `slack api chat.postMessage` and email with "
     "`gws gmail +send`, `+reply` and `+forward`, and change anything else in "
-    "Slack or Gmail with `slack` and `gws` too. The gateway has the calendars "
-    "and what those can't do, such as `gateway slack-create-conversation` and "
-    "`gateway slack-upload-file`. A gateway command that a CLI or these files "
-    "replace, such as `gateway slack-send-message`, is refused, and one "
-    "refused command stops the whole line it is on."
+    "Slack, Gmail or Calendar with `slack` and `gws` too. The gateway has "
+    "what those can't do, such as `gateway slack-create-conversation`, "
+    "`gateway slack-upload-file` and `gateway gcal-respond-to-event`. A "
+    "gateway command that a CLI or these files replace, such as "
+    "`gateway slack-send-message`, is refused, and one refused command stops "
+    "the whole line it is on."
 )
 # The vfs env's own tools, which the published company has no counterpart of.
 TOOLS = ["shell", "code_execute"]

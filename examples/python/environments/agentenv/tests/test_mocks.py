@@ -50,6 +50,7 @@ from mocks.airtable import (
     window,
 )
 from mocks.errors import Refused
+from mocks.gcal_tools import CalendarTools
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gmail_tools import GmailTools
@@ -595,8 +596,8 @@ async def test_a_linear_reply_joins_the_thread_of_the_comment_it_answers(
 @pytest.mark.parametrize(
     "services",
     [
-        ("gdrive", "gmail"),
-        ("gmail", "gdrive"),
+        ("gdrive", "gmail", "gcal"),
+        ("gcal", "gmail", "gdrive"),
     ],
 )
 def test_the_agents_gws_is_at_googles_address(services):
@@ -634,6 +635,7 @@ def test_the_agents_gws_is_kept_to_what_the_mock_holds():
         ("gdrive", (GDrive, GDocs, GSheets)),
         ("slack", (SlackTools,)),
         ("gmail", (GmailTools,)),
+        ("gcal", (CalendarTools,)),
     ],
 )
 def test_the_gateway_tools_named_are_the_ones_the_mock_serves(service, mocks):
@@ -936,6 +938,26 @@ class Delivered:
 def tracker_as_brooke(request: httpx.Request) -> httpx.Response:
     assert request.headers["authorization"] == BROOKE
     return httpx.Response(200, json=TRACKER)
+
+
+@pytest.mark.parametrize("up", ["..", "%2e%2E", "."])
+async def test_an_id_never_climbs_out_of_the_api(up):
+    seen = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"access_token": "t"})
+
+    mock = Mock("http://gdrive")
+    mock.http = httpx.AsyncClient(
+        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+    )
+    drive = GDrive(mock)
+    drive.user = lambda: "pat@x.com"
+    path = f"/drive/v3/files/{up}/_world/rows/files"
+    with pytest.raises(Refused):
+        await drive.request("DELETE", path)
+    assert [path for path in seen if path != "/token"] == []
 
 
 def drive_with_tracker() -> GDrive:
@@ -1659,10 +1681,11 @@ async def test_a_share_that_names_no_one_is_refused_before_it_is_made():
         await drive.gdrive_share_file("f1")
 
 
-def test_drive_passes_mail_on_to_the_env_that_has_it():
+def test_drive_passes_mail_and_calendars_on_to_the_envs_that_have_them():
     served = GDrive(mock=None).proxy(httpx.AsyncClient(base_url="http://up"))
 
     assert {at: str(c.base_url) for at, c in served.elsewhere.items()} == {
+        "/calendar/": "http://gcalendar:8090",
         "/gmail/": "http://gmail:8090",
     }
 

@@ -19,6 +19,7 @@ from abc import abstractmethod
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Any, ClassVar
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -47,6 +48,7 @@ CLOCK_SECONDS = 5.0
 # What a gateway's clock read can fail with: no answer, or an answer that
 # names no time.
 UNREAD = (httpx.HTTPError, KeyError, ValueError)
+NOT_FOUND = json.dumps({"error": {"code": 404, "message": "Not Found"}})
 
 
 def wire_time(value: str | None, zone: str | None) -> str | None:
@@ -161,6 +163,9 @@ class Service(AgentEnvEnvironment):
         Raises:
             Refused: the mock refused it; the message is its answer.
         """
+        # An ID such as ``..`` would name what holds it, or another API.
+        if {".", ".."} & {unquote(part) for part in path.split("/")}:
+            raise Refused(404, NOT_FOUND)
         auth = self.scheme + key(self.name, self.user())
         response = await self.mock.http.request(
             method,

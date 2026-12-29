@@ -26,13 +26,17 @@ GOOGLE = (
     "gdocs",
     "gsheets",
     "gmail",
+    "gcal",
+    "gcalendar",
 )
 # A person's key there, as its ``SIMWORLD_RUN_TOKEN_PATTERN``.
 GOOGLE_KEY = r"^(?<run>default):\S+@\S+$"
 # The CLI of a service that has another name than its env.
-CLIS = {"gdrive": "gws", "gmail": "gws"}
+CLIS = {"gdrive": "gws", "gmail": "gws", "gcal": "gws"}
+# The env that serves a service whose env has another name.
+HOSTS = {"gcal": "gcalendar"}
 # The parts of ``gws`` a workspace has only with the service named.
-NOT_OURS = {"gmail": "gmail", "calendar": "calendar", "people": "people"}
+NOT_OURS = {"gmail": "gmail", "calendar": "gcal", "people": "people"}
 # The services a workspace can also mount.
 MOUNTED = ("airtable", "gdrive", "slack", "gmail")
 # The most files and folders one command walks on a mount, where Mirage's own
@@ -250,11 +254,48 @@ GATEWAY_TOOLS = {
         "gmail_update_draft",
         "gmail_update_label",
     ),
+    "gcal": (
+        "gcal_clear_calendar",
+        "gcal_create_event",
+        "gcal_delete_acl",
+        "gcal_delete_calendar",
+        "gcal_delete_calendar_list_entry",
+        "gcal_delete_event",
+        "gcal_freebusy_query",
+        "gcal_get_acl",
+        "gcal_get_agenda",
+        "gcal_get_calendar",
+        "gcal_get_colors",
+        "gcal_get_event",
+        "gcal_get_job_result",
+        "gcal_get_job_status",
+        "gcal_get_setting",
+        "gcal_import_event",
+        "gcal_insert_acl",
+        "gcal_insert_calendar",
+        "gcal_insert_calendar_list_entry",
+        "gcal_list_acl",
+        "gcal_list_calendars",
+        "gcal_list_events",
+        "gcal_list_instances",
+        "gcal_move_event",
+        "gcal_patch_acl",
+        "gcal_patch_calendar",
+        "gcal_patch_calendar_list_entry",
+        "gcal_patch_event",
+        "gcal_respond_to_event",
+        "gcal_search_events",
+        "gcal_submit_freebusy_query",
+        "gcal_update_acl",
+        "gcal_update_calendar_list_entry",
+        "gcal_update_event",
+    ),
 }
 # Those that do something no CLI or mount does: upload a file, search HubSpot
 # for a word, give its account's ID, give a Linear issue's estimate, dates and
 # state history, thread a comment, open a Slack channel, share a file there,
-# or list who has a mailbox.
+# answer an invitation, change a calendar and who shares it, or list who has a
+# mailbox.
 GATEWAY_KEPT = (
     "gdrive_create_file",
     "gdrive_update_file_content",
@@ -267,6 +308,25 @@ GATEWAY_KEPT = (
     "slack_list_drafts",
     "slack_upload_file",
     "gmail_list_users",
+    "gcal_clear_calendar",
+    "gcal_delete_acl",
+    "gcal_delete_calendar",
+    "gcal_delete_calendar_list_entry",
+    "gcal_get_acl",
+    "gcal_get_colors",
+    "gcal_import_event",
+    "gcal_insert_acl",
+    "gcal_insert_calendar",
+    "gcal_insert_calendar_list_entry",
+    "gcal_list_acl",
+    "gcal_list_instances",
+    "gcal_move_event",
+    "gcal_patch_acl",
+    "gcal_patch_calendar",
+    "gcal_patch_calendar_list_entry",
+    "gcal_respond_to_event",
+    "gcal_update_acl",
+    "gcal_update_calendar_list_entry",
 )
 
 
@@ -291,7 +351,7 @@ def account(service: str, user: str) -> dict:
         service (str): the service, as ``VFS_SERVICES`` names it.
         user (str): the user's email.
     """
-    url = f"http://{service}:{MOCK_PORT}"
+    url = f"http://{HOSTS.get(service, service)}:{MOCK_PORT}"
     token = key(service, user)
     google = {
         "client_id": "mirage",
@@ -305,6 +365,7 @@ def account(service: str, user: str) -> dict:
         "hubspot": {"token": token, "base_url": url},
         "gdrive": google,
         "gmail": google,
+        "gcal": google,
         "slack": {
             "token": f"xoxp-{token}",
             "base_url": f"{url}/api",

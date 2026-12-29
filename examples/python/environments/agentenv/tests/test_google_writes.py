@@ -23,6 +23,8 @@ from typing import Any
 import httpx
 import pytest
 from mocks.errors import UnknownIdentity
+from mocks.gcal_tools import CalendarTools
+from mocks.gcal_writes import CalendarWrites
 from mocks.gmail_tools import GmailTools
 from mocks.gmail_writes import GmailWrites
 from mocks.personal import OwnReads
@@ -32,6 +34,7 @@ from standins import Gateway, Upstream, client, mock_at, refusal
 ANA = "ana@starpm.com"
 KEY = {"Authorization": f"Bearer default:{ANA}"}
 MAIL = "/gmail/v1/users/me"
+EVENTS = "/calendar/v3/calendars/primary/events"
 ROW = {
     "id": "m2",
     "threadId": "t2",
@@ -55,6 +58,18 @@ def gmail(gateway: Gateway, upstream: Upstream) -> httpx.AsyncClient:
             mock,
             gate=OwnReads("/gmail/", admit),
             writes=GmailWrites(admit, gateway, mock),
+        ),
+    )
+
+
+def gcal(gateway: Gateway, upstream: Upstream) -> httpx.AsyncClient:
+    mock = mock_at(upstream)
+    return client(
+        "http://gcalendar:8090",
+        Proxy(
+            mock,
+            gate=OwnReads("/calendar/", admit),
+            writes=CalendarWrites(admit, gateway, mock),
         ),
     )
 
@@ -485,6 +500,148 @@ async def test_a_refusal_in_plain_words_is_still_googles_shape():
 
     assert answer.status_code == 403
     assert answer.json()["error"]["message"] == "disabled"
+
+
+EVENT = {"id": "e1", "summary": "Walk", "organizer": {"email": ANA}}
+WRITTEN = {**EVENT, "organizerEmail": ANA, "guestEmails": []}
+
+
+@pytest.mark.parametrize(
+    ("verb", "path", "query", "body", "tool", "args"),
+    [
+        (
+            "POST",
+            EVENTS,
+            {"sendUpdates": "all"},
+            {"summary": "Walk"},
+            "gcal_create_event",
+            {
+                "calendarId": "primary",
+                "event": {"summary": "Walk"},
+                "sendUpdates": "all",
+            },
+        ),
+        (
+            "PATCH",
+            "/calendar/v3/calendars/ops%40x.com/events/e1",
+            {},
+            {"location": None},
+            "gcal_patch_event",
+            {
+                "calendarId": "ops@x.com",
+                "eventId": "e1",
+                "patch": {"location": None},
+            },
+        ),
+        (
+            "PUT",
+            f"{EVENTS}/e1",
+            {"sendNotifications": "true"},
+            {"summary": "Walk"},
+            "gcal_update_event",
+            {
+                "calendarId": "primary",
+                "eventId": "e1",
+                "event": {"summary": "Walk"},
+                "sendUpdates": "all",
+            },
+        ),
+        (
+            "DELETE",
+            f"{EVENTS}/e1",
+            {"sendUpdates": "externalOnly"},
+            None,
+            "gcal_delete_event",
+            {
+                "calendarId": "primary",
+                "eventId": "e1",
+                "sendUpdates": "externalOnly",
+            },
+        ),
+    ],
+)
+async def test_each_calendar_write_is_its_tools_call(
+    verb, path, query, body, tool, args
+):
+    gateway = Gateway(CalendarTools, **{tool: WRITTEN})
+    upstream = Upstream(e1=EVENT)
+
+    answer = await gcal(gateway, upstream).request(
+        verb, path, params=query, json=body, headers=KEY
+    )
+
+    assert gateway.calls == [(ANA, tool, args)]
+    if verb == "DELETE":
+        assert (answer.status_code, answer.content) == (204, b"")
+        assert upstream.seen == []
+        return
+    # The event as Calendar's API shows it, and not as the tool does.
+    assert (answer.status_code, answer.json()) == (200, EVENT)
+    [read] = upstream.seen
+    at = path if path.endswith("/e1") else f"{path}/e1"
+    assert (read.method, read.url.raw_path.decode()) == ("GET", at)
+    assert read.headers["authorization"] == KEY["Authorization"]
+
+
+async def test_an_event_that_cannot_be_read_back_is_still_made():
+    gateway = Gateway(CalendarTools, gcal_create_event=WRITTEN)
+    mock = httpx.AsyncClient(
+        base_url="http://mock",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(404, json={"error": {"code": 404}})
+        ),
+    )
+    writes = CalendarWrites(admit, gateway, mock)
+    async with client("http://up", Proxy(mock, writes=writes)) as cli:
+        answer = await cli.post(EVENTS, json={"summary": "x"}, headers=KEY)
+
+    assert (answer.status_code, answer.json()) == (200, WRITTEN)
+
+
+async def test_a_calendar_option_no_tool_has_is_refused():
+    gateway = Gateway(CalendarTools)
+
+    answer = await gcal(gateway, Upstream()).post(
+        EVENTS, params={"maxAttendees": 1, "alt": "json"}, json={}, headers=KEY
+    )
+
+    assert answer.status_code == 400
+    assert "maxAttendees" in answer.json()["error"]["message"]
+    assert "alt" not in answer.json()["error"]["message"]
+    assert gateway.calls == []
+
+
+@pytest.mark.parametrize(
+    ("verb", "path"),
+    [
+        ("POST", f"{EVENTS}/e1/move"),
+        ("POST", f"{EVENTS}/import"),
+        ("POST", "/calendar/v3/calendars"),
+        ("DELETE", "/calendar/v3/calendars/c1"),
+        ("POST", "/calendar/v3/calendars/primary/acl"),
+    ],
+)
+async def test_a_calendar_write_gws_has_no_command_for_is_refused(verb, path):
+    gateway, upstream = Gateway(CalendarTools), Upstream()
+
+    answer = await gcal(gateway, upstream).request(
+        verb, path, json={}, headers=KEY
+    )
+
+    assert answer.status_code == 403
+    assert gateway.calls == upstream.seen == []
+
+
+async def test_asking_who_is_busy_is_a_read():
+    gateway, upstream = Gateway(CalendarTools), Upstream()
+
+    answer = await gcal(gateway, upstream).post(
+        "/calendar/v3/freeBusy", json={"items": []}, headers=KEY
+    )
+
+    assert answer.status_code == 200
+    assert [r.url.path for r in upstream.seen] == ["/calendar/v3/freeBusy"]
+    assert gateway.calls == []
 
 
 @pytest.mark.parametrize("name", ["=?utf-8?B?/w==?=", "=?utf-8?B?a?="])

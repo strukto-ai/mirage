@@ -145,6 +145,7 @@ def test_the_prompt_names_the_commands_the_clis_have_no_match_for() -> None:
         "linear_get_issue",
         "slack_create_conversation",
         "slack_upload_file",
+        "gcal_respond_to_event",
     ):
         assert name in GATEWAY_KEPT
         assert f"`gateway {command_word(name)}" in MOUNTS

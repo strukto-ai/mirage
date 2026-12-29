@@ -34,7 +34,7 @@ The workspaces live on a Mirage daemon that `main.py` runs beside the env, with 
 
 ## Services on Mirage's mocks
 
-`mocks/` serves Linear, Airtable, HubSpot, Slack and Google's Drive, Docs, Sheets and Gmail from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do. The agent reaches Linear, Airtable, HubSpot, Drive, Docs and Sheets through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). Slack and Gmail are below. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone. Since they write to the mocks past the workspace, each mount keeps what it read for a second at most (`READ_TTL`), rather than Mirage's default ten minutes, so the agent sees their changes on its next command.
+`mocks/` serves Linear, Airtable, HubSpot, Slack and Google's Drive, Docs, Sheets, Gmail and Calendar from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do. The agent reaches Linear, Airtable, HubSpot, Drive, Docs and Sheets through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). Slack, Gmail and Calendar are below. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone. Since they write to the mocks past the workspace, each mount keeps what it read for a second at most (`READ_TTL`), rather than Mirage's default ten minutes, so the agent sees their changes on its next command.
 
 Those tools answer as the benchmark's servers do, so a colleague or a judge reads what it would read there: the same rows and envelopes (a Linear issue with its status, labels and history, an Airtable select as its choice, a Drive file with its people's names), the same search and paging, the same IDs (HubSpot's minted from each record's key, Linear's and Drive's permissions derived as they are there), and times in the env's zone. The Google mocks also put their accounts on the roster the benchmark's Google servers share, which Contacts and Gmail check a caller against.
 
@@ -44,14 +44,14 @@ Those tools answer as the benchmark's servers do, so a colleague or a judge read
 | `mocks/*_wire.py`                                          | a service's rows as the benchmark's server shapes them, and a Linear issue's lifecycle                  |
 | `mocks/hubspot_pipelines.py`                               | the deal and ticket pipelines the benchmark's HubSpot server seeds, and its minted IDs                  |
 | `mocks/gdrive.py`, `mocks/gdocs.py`, `mocks/gsheets.py`    | the same for Google's, on one mock that `gdrive` runs                                                   |
-| `mocks/google.py`                                          | `Google`, what those three share                                                                        |
+| `mocks/google.py`                                          | `Google`, what those three share, and `SignedIn`, a caller's sign-in at any Google mock                 |
 | `mocks/roster.py`                                          | the Google account roster, in the database the env gives each service                                   |
 | `mocks/proxy.py`                                           | an env's address for a mock on its loopback, which hands each Drive share to `mocks/notice.py`          |
 | `mocks/notice.py`                                          | Drive's share email, landed in Gmail                                                                    |
 | `mocks/slack.py`                                           | the published Slack as rows of Mirage's mock, and the gate its reads pass                               |
-| `mocks/personal.py`                                        | the gate the reads of a person's mailbox pass                                                           |
-| `mocks/*_writes.py`, `mocks/gateway.py`                    | a CLI's write to Slack or Gmail as the benchmark's tool's call at the gateway                           |
-| `mocks/*_tools.py`                                         | the benchmark's tools of Slack and Gmail, on Mirage's mocks                                             |
+| `mocks/personal.py`                                        | the gate the reads of a person's mailbox and calendars pass                                             |
+| `mocks/*_writes.py`, `mocks/gateway.py`                    | a CLI's write to Slack, Gmail or Calendar as the benchmark's tool's call at the gateway                 |
+| `mocks/*_tools.py`                                         | the benchmark's tools of Slack, Gmail and Calendar, on Mirage's mocks                                   |
 | `mocks/company.py`                                         | the database the benchmark's Google servers share: accounts, mail and contacts                          |
 | `mocks/jobs.py`                                            | the answers a tool that submits a job keeps for its caller                                              |
 | `mocks/landing.py`                                         | the Gmail tables the benchmark's other servers write their emails into                                  |
@@ -69,28 +69,33 @@ environment_name = "linear"
 image = { dockerfile = "mocks/Dockerfile" }
 ```
 
-Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive", "slack", "gmail"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`. `coopbench/bundle.py` does all of this (below).
+Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive", "slack", "gmail", "gcal"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`. `coopbench/bundle.py` does all of this (below).
 
-A gateway tool that does something no CLI or mount does stays too (`GATEWAY_KEPT` in `services.py`), such as uploading a Drive file's content or searching HubSpot for a word. Calendar, Contacts and QuickBooks stay on the benchmark's servers, and the agent's `gws` refuses `calendar` and `people`, and `gmail` when `VFS_SERVICES` leaves it out. Scores on this setup don't compare with the public leaderboard's. `--mocks-ref` builds the mocks from another commit than the workspace's Mirage.
+A gateway tool that does something no CLI or mount does stays too (`GATEWAY_KEPT` in `services.py`), such as uploading a Drive file's content or searching HubSpot for a word. Contacts and QuickBooks stay on the benchmark's servers, and the agent's `gws` refuses `people`, and `gmail` or `calendar` when `VFS_SERVICES` leaves it out. Scores on this setup don't compare with the public leaderboard's. `--mocks-ref` builds the mocks from another commit than the workspace's Mirage.
 
 With services on mocks, the `vfs` env looks every second for lines an agent has run over SSH, and makes one `get_time` call at the gateway as them when there are new ones, because the judges take a message that came after a person's last logged call as one they never saw, and a line that only reads a mount or runs a service's CLI logs none.
 
-### Slack and Gmail
+### Slack, Gmail and Calendar
 
-The envs `mirage-slack` and `mirage-gmail` serve the benchmark's tools of the same services, with the same names, arguments and answers, so the tasks' triggers fire on the messages an agent sends and the judges read them. With `slack` and `gmail` in `VFS_SERVICES`, an agent reads them under `/slack` and `/gmail`, and reads and writes them with the `slack` and `gws gmail` CLIs. The gateway's tools, the CLIs and the mounts read the same mock, so a message shows in the next command's files. `gws` has one address for all of Google, the `gdrive` env's, whose proxy passes Gmail requests on to the env that has them, so `gmail` needs `gdrive` in `VFS_SERVICES` too.
+The envs `mirage-slack`, `mirage-gmail` and `mirage-gcalendar` serve the benchmark's tools of the same services, with the same names, arguments and answers, so the tasks' triggers fire on the messages an agent sends and the judges read them. With `slack`, `gmail` and `gcal` in `VFS_SERVICES`, an agent reads Slack and Gmail under `/slack` and `/gmail`, and reads and writes all three with the `slack`, `gws gmail` and `gws calendar` CLIs. The gateway's tools, the CLIs and the mounts read the same mock, so a message shows in the next command's files. `gws` has one address for all of Google, the `gdrive` env's, whose proxy passes Gmail and Calendar requests on to the envs that have them, so `gmail` and `gcal` need `gdrive` in `VFS_SERVICES` too.
 
-- A person reads what they would at the benchmark's: every public channel, the private channels and DMs they are in, and their own mailbox.
-- What a CLI writes is a gateway call. The mock's address takes the CLI's request (`chat.postMessage`, `messages/send`), calls the benchmark's tool that does it (`slack_send_message`, `gmail_send_message`) at the gateway as the same person, and answers as the service's API does, so a trigger fires and a role's locks hold whichever way a message is sent. A request with something the tool has no argument for is refused. The mounts are read-only.
+- A person reads what they would at the benchmark's: every public channel, the private channels and DMs they are in, and their own mailbox and calendars.
+- What a CLI writes is a gateway call. The mock's address takes the CLI's request (`chat.postMessage`, `messages/send`, `events`), calls the benchmark's tool that does it (`slack_send_message`, `gmail_send_message`, `gcal_create_event`) at the gateway as the same person, and answers as the service's API does, so a trigger fires and a role's locks hold whichever way a message is sent. A request with something the tool has no argument for is refused. The mounts are read-only.
 - No one can edit, delete, pin or unschedule a Slack message: the benchmark has no tool for it, so the CLI's commands for these are refused.
-- The workspace refuses each gateway command a CLI or a file replaces, and says which. What no CLI does stays (`GATEWAY_KEPT`): opening a channel, sharing a file in Slack, and Slack's drafts. A label under `/gmail` lists its 50 newest messages, so a `grep -r` there covers those alone, while `gws gmail +triage --query` searches the whole mailbox, 20 results unless `--max` asks for more, and no file holds a thread.
+- The workspace refuses each gateway command a CLI or a file replaces, and says which. What no CLI does stays (`GATEWAY_KEPT`): opening a channel, sharing a file in Slack, Slack's drafts, answering an invitation, and changing a calendar or who shares it. A label under `/gmail` lists its 50 newest messages, so a `grep -r` there covers those alone, while `gws gmail +triage --query` searches the whole mailbox, 20 results unless `--max` asks for more, and no file holds a thread.
 - Day folders under `/slack` and `/gmail` are in UTC.
-- Drive's shares, and the invitations of the benchmark's Calendar, write their emails into the Gmail tables of the database every service shares, with the benchmark's own delivery (`mocks/notice.py`). The Gmail env makes those tables in the benchmark's own shape (`mocks/landing.py`) and brings what lands there into the mock before each call. A mail, a share or an invitation makes an unknown recipient an Other contact.
+- Drive's shares and Calendar's invitations write their emails into the Gmail tables of the database every service shares, with the benchmark's own delivery (`mocks/notice.py`, `mocks/company.py`). The Gmail env makes those tables in the benchmark's own shape (`mocks/landing.py`) and brings what lands there into the mock before each call. A mail, a share or an invitation makes an unknown recipient an Other contact.
 - Gmail bounces a mail to an address its company doesn't have. The benchmark's never does, so here that address gets an empty mailbox.
 - As on Gmail, mail to `ana+news@…` reaches `ana@…`, and the dots in a `gmail.com` name don't count. The benchmark's Gmail delivers neither.
 - An HTML body is kept as its text, and only where the plain-text one is empty. `X-Priority` and other headers the mock has no place for are dropped.
 - As in Slack, the same people have one group DM, under its first name. The benchmark makes a new one each time.
 - A scheduled Slack reply can't also show in the channel, as the mock has no such option, so the tool refuses it.
 - Two of Slack's tools are missing, `slack_send_message_draft` and `slack_read_canvas`, as the mock keeps no drafts and no canvases.
+- Calendars are in the time zone the data gives them, America/Chicago. The benchmark's server puts every calendar in UTC, so there an agenda's days begin at UTC's midnight.
+- A guest has a copy of the event on their own calendar, and can answer there. The benchmark keeps an event on its organizer's calendar alone.
+- A refusal from Calendar says why in the API's own words where the mock has them, so some differ from the benchmark's.
+- An event whose time changes asks its guests again, as Google does: their answers go back to `needsAction`. The benchmark keeps the answers.
+- `gcal_search_events` and `gcal_list_calendars` cover the caller's calendar list. As on Google, a calendar shared with the whole domain is not on it, though it can be read by its ID.
 
 ### Emails from Drive
 
@@ -140,7 +145,7 @@ A task deploys that env with `gateway_mode = "performance"`. `shell` is a tool c
 
 ## Cooperation Bench with Codex
 
-`coopbench/` runs the benchmark's published tasks with its Codex agent working in Mirage: the same Codex the leaderboard ran, with its commands running in the acting user's workspace over the daemon's SSH server instead of on the env gateway's MCP tools. Only the solver changes. The colleagues, the scripted events and the judges call the benchmark's tools as published, all but Calendar, Contacts and QuickBooks on Mirage's mocks.
+`coopbench/` runs the benchmark's published tasks with its Codex agent working in Mirage: the same Codex the leaderboard ran, with its commands running in the acting user's workspace over the daemon's SSH server instead of on the env gateway's MCP tools. Only the solver changes. The colleagues, the scripted events and the judges call the benchmark's tools as published, all but Contacts and QuickBooks on Mirage's mocks.
 
 | File                     |                                                                                                                                                                                                 |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

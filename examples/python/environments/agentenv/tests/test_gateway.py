@@ -24,6 +24,7 @@ from mcp.types import CallToolResult, TextContent
 from mocks import gateway
 from mocks.errors import ToolRefusal
 from mocks.gateway import ToolGateway
+from mocks.gcal_tools import CalendarTools
 from mocks.gmail_tools import GmailTools
 from mocks.mock import Mock
 from mocks.slack_tools import SlackTools
@@ -108,6 +109,14 @@ async def test_a_gateway_not_heard_of_yet_takes_no_call(clock):
             "/gmail/v1/users/me/messages/m1/trash",
             None,
             "gmail_trash_message",
+        ),
+        (
+            CalendarTools,
+            f"Bearer default:{ANA}",
+            "DELETE",
+            "/calendar/v3/calendars/primary/events/e1",
+            None,
+            "gcal_delete_event",
         ),
     ],
 )

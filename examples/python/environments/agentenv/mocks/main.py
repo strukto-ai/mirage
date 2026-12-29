@@ -15,6 +15,7 @@
 import os
 
 from mocks.airtable import Airtable
+from mocks.gcal_tools import CalendarTools
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive
 from mocks.gmail_tools import GmailTools
@@ -27,6 +28,7 @@ SERVICES = {
     env.name: env
     for env in (
         Airtable,
+        CalendarTools,
         GDocs,
         GDrive,
         GmailTools,
