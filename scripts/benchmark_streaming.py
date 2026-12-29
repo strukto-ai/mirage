@@ -13,12 +13,14 @@ from typing import Any, NoReturn, NotRequired, TypedDict
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.manager import CacheManager
+from mirage.commands.builtin.generic.archive.walk import OperandWalk
 from mirage.commands.builtin.generic.gzip import GzipFlags, gzip_generic
 from mirage.commands.builtin.generic.tar.tar import TarFlags, parse_flags, tar
 from mirage.commands.config import Context
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, materialize
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.workspace.planner.walk import SiblingReads
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
@@ -146,7 +148,7 @@ async def main() -> None:
             flags,
             stream=read_whole if args.whole_read else read_stream,
             stat=stat,
-            walk=unexpected,
+            walk=OperandWalk(unexpected, SiblingReads(None)),
             is_dir=unexpected,
             dispatch=None,
             cwd=PathSpec.from_str_path("/"),
