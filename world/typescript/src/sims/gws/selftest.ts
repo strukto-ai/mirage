@@ -6078,23 +6078,35 @@ async function keyedSim(): Promise<{
   return { home, as }
 }
 
+const updatedAt = (ms: number): string => `2099-01-01T00:00:00.00${ms}Z`
+
+function namesIn(body: Obj, list: string): (JsonValue | undefined)[] {
+  return arr(body[list]).map((one) => obj(arr(obj(obj(one).person ?? one).names)[0]).displayName)
+}
+
+const whyNot = ({ status, body }: Answer): JsonValue[] => [status, obj(body.error).message ?? null]
+
+const inGroup = (id: string, etag?: JsonValue): JsonValue => ({
+  ...(etag === undefined ? {} : { etag }),
+  memberships: [{ contactGroupMembership: { contactGroupResourceName: `contactGroups/${id}` } }],
+})
+
 // A change is told as later than the one before it, whatever the clock says, so the etag it
 // had is spent; and people/me is a profile, whatever a row by that name holds.
 async function testContactChanges(): Promise<void> {
   const { home, as } = await keyedSim()
   const ana = 'ana.ruiz@acme.test'
-  const at = (ms: number): string => `2099-01-01T00:00:00.00${ms}Z`
   try {
     const row = (id: string, name: string): JsonValue => ({
       id,
       source: 'CONTACT',
       fields: { names: [{ givenName: name }] },
-      updated: at(0),
+      updated: updatedAt(0),
       owner: ana,
     })
     const rows = {
       persons: [row('people/a1', 'Plumber'), row('people/me', 'Stray')],
-      contactGroups: [{ id: 'vend', name: 'Vendors', updated: at(0), owner: ana }],
+      contactGroups: [{ id: 'vend', name: 'Vendors', updated: updatedAt(0), owner: ana }],
     }
     const body = JSON.stringify(rows)
     const loaded = await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
@@ -6106,7 +6118,7 @@ async function testContactChanges(): Promise<void> {
     const vend = '/v1/contactGroups/vend'
     const etag = (await as(ana, 'GET', vend)).body.etag ?? null
     const renamed = await as(ana, 'PUT', vend, { contactGroup: { etag, name: 'Trades' } })
-    assert.equal(obj(renamed.body.metadata).updateTime, at(1))
+    assert.equal(obj(renamed.body.metadata).updateTime, updatedAt(1))
 
     const plumber = async (): Promise<[JsonValue, JsonValue]> => {
       const { body: held } = await as(ana, 'GET', '/v1/people/a1?personFields=metadata')
@@ -6117,11 +6129,11 @@ async function testContactChanges(): Promise<void> {
     const patch = '/v1/people/a1:updateContact?updatePersonFields=nicknames'
     const nicknames = [{ value: 'Pip' }]
     assert.equal((await as(ana, 'PATCH', patch, { etag: read, nicknames })).status, 200)
-    assert.equal((await plumber())[0], at(1))
+    assert.equal((await plumber())[0], updatedAt(1))
     await as(ana, 'POST', `${vend}/members:modify`, { resourceNamesToAdd: ['people/a1'] })
-    assert.equal((await plumber())[0], at(2))
+    assert.equal((await plumber())[0], updatedAt(2))
     await as(ana, 'DELETE', vend)
-    assert.equal((await plumber())[0], at(3))
+    assert.equal((await plumber())[0], updatedAt(3))
 
     const me = (await as(ana, 'GET', '/v1/people/me?personFields=names')).body
     assert.match(String(me.resourceName), /^people\/\d{21}$/)
@@ -6138,10 +6150,8 @@ async function testAddressBooks(): Promise<void> {
   const nameless = 'gws-integ-token'
   const dot = 'JoDoe@gmail.com'
   const mask = 'personFields=names,emailAddresses,memberships'
-  const shown = (body: Obj, list: string): (JsonValue | undefined)[] =>
-    arr(body[list]).map((one) => obj(arr(obj(obj(one).person ?? one).names)[0]).displayName)
   const people = async (who: string): Promise<(JsonValue | undefined)[]> =>
-    shown((await as(who, 'GET', `/v1/people/me/connections?${mask}`)).body, 'connections')
+    namesIn((await as(who, 'GET', `/v1/people/me/connections?${mask}`)).body, 'connections')
   const groups = async (who: string): Promise<string[]> =>
     field((await as(who, 'GET', '/v1/contactGroups')).body.contactGroups, 'name').slice(0, -8)
   const added = async (who: string, givenName: string): Promise<Obj> =>
@@ -6194,7 +6204,7 @@ async function testAddressBooks(): Promise<void> {
     // What is somebody else's is missing, and stays as it was.
     const search = `/v1/people:searchContacts?readMask=names&query=plumber`
     assert.deepEqual((await as(ben, 'GET', search)).body, {})
-    assert.deepEqual(shown((await as(ana, 'GET', search)).body, 'results'), ['Plumber'])
+    assert.deepEqual(namesIn((await as(ana, 'GET', search)).body, 'results'), ['Plumber'])
     const etag = (await as(ana, 'GET', `/v1/people/a1?${mask}`)).body.etag ?? null
     const change = { etag, names: [{ givenName: 'Mine' }] }
     for (const [method, path, body] of [
@@ -6227,15 +6237,11 @@ async function testAddressBooks(): Promise<void> {
     // Live: a new name comes with an etag, a group has a name, a change names somebody, and a
     // group that is missing is told of only where a contact is not.
     const bens = `/v1/${String(made.body.resourceName)}`
-    const refusal = ({ status, body }: { status: number; body: Obj }): JsonValue[] => [
-      status,
-      obj(body.error).message ?? null,
-    ]
     const bare = await as(ben, 'PUT', bens, { contactGroup: { name: 'Trades' } })
-    assert.deepEqual(refusal(bare), [400, 'Fingerprint is missing.'])
+    assert.deepEqual(whyNot(bare), [400, 'Fingerprint is missing.'])
     const blank = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: '  ' } })
     assert.equal(blank.status, 400)
-    const nobody = refusal(await as(ben, 'POST', `${bens}/members:modify`, {}))
+    const nobody = whyNot(await as(ben, 'POST', `${bens}/members:modify`, {}))
     assert.equal(nobody[0], 400)
     assert.match(String(nobody[1]), /^No contact resource names specified/)
     const adds = (id: string): Promise<{ status: number; body: Obj }> =>
@@ -6245,9 +6251,9 @@ async function testAddressBooks(): Promise<void> {
     const some = await as(ben, 'POST', '/v1/contactGroups/vend/members:modify', mixed)
     assert.equal(some.status, 404)
     const strange = 'Contact group resource name contactGroups/vend was not found.'
-    assert.deepEqual(refusal(await adds('people/b1')), [404, strange])
+    assert.deepEqual(whyNot(await adds('people/b1')), [404, strange])
     const empty = await as(ben, 'POST', '/v1/people:createContact', {})
-    assert.deepEqual(refusal(empty), [400, 'Request must contain a person.'])
+    assert.deepEqual(whyNot(empty), [400, 'Request must contain a person.'])
     const stale = await as(ben, 'PUT', bens, { contactGroup: { etag: 'x', name: 'Trades' } })
     assert.deepEqual([stale.status, obj(stale.body.error).status], [409, 'ABORTED'])
     const renamed = { contactGroup: { etag: made.body.etag ?? null, name: 'Trades' } }
@@ -6255,7 +6261,7 @@ async function testAddressBooks(): Promise<void> {
     // The etag it had is spent, and one without any is refused before whose the group is.
     assert.equal((await as(ben, 'PUT', bens, renamed)).status, 409)
     const theirs = await as(ben, 'PUT', '/v1/contactGroups/vend', { contactGroup: { name: 'X' } })
-    assert.deepEqual(refusal(theirs), [400, 'Fingerprint is missing.'])
+    assert.deepEqual(whyNot(theirs), [400, 'Fingerprint is missing.'])
     const lower = await as(ben, 'POST', '/v1/contactGroups', { contactGroup: { name: 'trades' } })
     assert.equal(lower.status, 200)
     assert.equal((await as(ben, 'DELETE', `/v1/${String(lower.body.resourceName)}`)).status, 200)
@@ -6265,17 +6271,11 @@ async function testAddressBooks(): Promise<void> {
     assert.deepEqual([await groups(ben), await groups(ana)], [['Trades'], ['Vendors']])
 
     // A contact joins no group its owner does not have.
-    const joining = (id: string, etag?: JsonValue): JsonValue => ({
-      ...(etag === undefined ? {} : { etag }),
-      memberships: [
-        { contactGroupMembership: { contactGroupResourceName: `contactGroups/${id}` } },
-      ],
-    })
     const roofer = (await as(ben, 'GET', `/v1/people/b1?${mask}`)).body
     const joins = '/v1/people/b1:updateContact?updatePersonFields=memberships'
     for (const id of ['vend', 'nope']) {
-      const add = await as(ben, 'POST', '/v1/people:createContact', joining(id))
-      const edit = await as(ben, 'PATCH', joins, joining(id, roofer.etag))
+      const add = await as(ben, 'POST', '/v1/people:createContact', inGroup(id))
+      const edit = await as(ben, 'PATCH', joins, inGroup(id, roofer.etag))
       assert.deepEqual([add.status, edit.status], [404, 404], id)
     }
     const odd = { contactGroupMembership: { contactGroupResourceName: 'x/myContacts' } }
@@ -6285,11 +6285,11 @@ async function testAddressBooks(): Promise<void> {
     assert.deepEqual(await people(ben), ['Roofer'])
     // A group the update is not about is not looked at.
     const renames = '/v1/people/b1:updateContact?updatePersonFields=names'
-    const named = { ...obj(joining('vend', roofer.etag)), names: roofer.names ?? null }
+    const named = { ...obj(inGroup('vend', roofer.etag)), names: roofer.names ?? null }
     const kept = await as(ben, 'PATCH', renames, named)
     assert.equal(kept.status, 200, JSON.stringify(kept.body))
     const fresh = (await as(ben, 'GET', `/v1/people/b1?${mask}`)).body.etag
-    const joined = joining(String(made.body.resourceName).split('/')[1] ?? '', fresh)
+    const joined = inGroup(String(made.body.resourceName).split('/')[1] ?? '', fresh)
     assert.equal((await as(ben, 'PATCH', joins, joined)).status, 200)
     const trades = (await as(ben, 'GET', `/v1/${String(made.body.resourceName)}`)).body
     assert.equal(trades.memberCount, 1)
@@ -6313,7 +6313,7 @@ async function testAddressBooks(): Promise<void> {
     // One loaded in such a group may stay there.
     const mason = (await as(ben, 'GET', `/v1/people/b2?${mask}`)).body
     const stays = '/v1/people/b2:updateContact?updatePersonFields=memberships'
-    assert.equal((await as(ben, 'PATCH', stays, joining('spare', mason.etag))).status, 200)
+    assert.equal((await as(ben, 'PATCH', stays, inGroup('spare', mason.etag))).status, 200)
     const cleared = await as(ana, 'DELETE', '/v1/contactGroups/spare?deleteContacts=true')
     assert.equal(cleared.status, 200)
     assert.deepEqual(await people(ben), ['Roofer', 'Mason'])
@@ -6333,7 +6333,7 @@ async function testAddressBooks(): Promise<void> {
     const directory = 'readMask=names&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE'
     for (const who of [ana, ben, nameless]) {
       const listed = await as(who, 'GET', `/v1/people:listDirectoryPeople?${directory}`)
-      assert.deepEqual(shown(listed.body, 'people'), ['Dora'])
+      assert.deepEqual(namesIn(listed.body, 'people'), ['Dora'])
       assert.equal((await as(who, 'GET', `/v1/people/d1?${mask}`)).status, 200)
     }
 
