@@ -246,6 +246,13 @@ Then remove the old override and test the builtin across mounts.
 | `rg invoice /db` | [`searchFiles` / `search_files`](/home/integration/search#search_files) finds possible matches. `rg` checks each file. |
 | `rg -i RECEIPT /db` | The SQL search is case-sensitive. It returns `null` or `None` so `rg` can find `receipt C` itself. |
 
+For `wc -c /db/team/a.txt /db/team/missing.txt`, the example joins the
+requested paths to the catalog in one SQLite statement. The query returns
+the UTF-8 byte count for `a.txt` without sending the file body to the
+host. Every directory has a catalog row, so a missing row proves the path
+is absent. The mount yields [`MissingPathError`](/home/integration/lines#confirm-a-missing-path)
+for that path in the same batch. A row with a null body is a directory.
+
 ### Run the example
 
 Use a current source checkout and build your SDK first. Version 0.1.2

@@ -837,6 +837,37 @@
       ]
     },
     {
+      "id": "batched_reads_use_the_glob_listing_for_missing_operands",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {"vfs": "indexed", "mode": "read", "files": {"one/a": "one\n", "two/b": "2\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "cat /db/one/gone /db/one/a*",
+          "expect": {
+            "exit": 1,
+            "stdout": "one\n",
+            "stderr": "cat: /db/one/gone: No such file or directory\n",
+            "native_calls": ["readdir /db/one", "read_many /db/one/a"],
+            "backend_counts": {"readdir": 1, "read_many": 1, "batch_files": 1, "stat": 0, "read": 0}
+          }
+        },
+        {
+          "command": "jq . /db/two/gone* /db/two/missing",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "jq: error: Could not open file /db/two/gone*: No such file or directory\njq: error: Could not open file /db/two/missing: No such file or directory\n",
+            "native_calls": ["readdir /db/two"],
+            "backend_counts": {"readdir": 1, "read_many": 0, "stat": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "batched_reads_preserve_argument_order_and_unterminated_lines",
       "world": {
         "track_reads": true,

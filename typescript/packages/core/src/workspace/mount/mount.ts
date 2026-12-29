@@ -3041,6 +3041,8 @@ export class MountEntry {
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
    * whole read skips listed folders and files sized past the remaining budget.
+   * Explicit reads also skip names proved absent by a listing this command
+   * fetched. An older listing cannot rule out a file another client created.
    * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
    * names a command's own operands, which it opens one by one: each one the
    * VFS was asked for and left out is stat'ed (`withMisses`). A request for
@@ -3056,31 +3058,48 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
+    const absent = new Map<string, PathSpec>()
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
-      if (rowsOnly) {
-        for (const [path, scope] of [...scopes]) {
-          if (await this.indexed(scope)) scopes.delete(path)
-        }
-      } else if (whole) {
+      if (this.lists && (rowsOnly || whole)) {
         let left = inlineBytes
         for (const [path, scope] of [...scopes]) {
-          const row = await this.listedEntry(scope)
+          let row: FileStat | null
+          try {
+            row = (await this.stored('stat', scope, this.index)) as FileStat | null
+          } catch (err) {
+            if (!isEnoent(err)) throw err
+            if (rowsOnly) scopes.delete(path)
+            else if (
+              explicit &&
+              this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
+            ) {
+              absent.set(path, scope)
+            }
+            continue
+          }
           if (row === null) continue
           const size = row.size ?? 0
-          if (row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
+          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
           else left -= size
         }
       }
       if (scopes.size === 0) return null
-      const asked = [...scopes].flatMap(([path, scope]) => (this.spells(path) ? [scope] : []))
-      if (asked.length === 0) return null
+      const asked = [...scopes].flatMap(([path, scope]) =>
+        !absent.has(path) && this.spells(path) ? [scope] : [],
+      )
+      if (asked.length === 0 && !absent.size) return null
       return this.framed(async () => {
-        const stream = await this.vfs.readMany(asked, { ...options, inlineBytes })
+        let stream = asked.length
+          ? await this.vfs.readMany(asked, { ...options, inlineBytes })
+          : null
+        if (explicit && !rowsOnly && (stream !== null || absent.size)) {
+          stream = this.withMisses(stream, scopes, absent)
+        }
         if (stream === null) return null
         return new BatchCollector().reads(
-          explicit && !rowsOnly ? this.withMisses(stream, scopes) : stream,
+          stream,
           scopes,
           limit,
           whole,
@@ -3102,18 +3121,23 @@ export class MountEntry {
    * whose stat fails. Mirrors Python's `_with_misses`.
    */
   private async *withMisses(
-    stream: AsyncIterable<FileRead | MissingPathError>,
+    stream: AsyncIterable<FileRead | MissingPathError> | null,
     scopes: ReadonlyMap<string, PathSpec>,
+    absent: ReadonlyMap<string, PathSpec>,
   ): AsyncIterable<FileRead | MissingPathError> {
-    const seen = new Set<string>()
-    try {
-      for await (const row of stream) {
-        seen.add(row.path.virtual)
-        yield row
+    const seen = new Set(absent.keys())
+    if (stream !== null) {
+      try {
+        for await (const row of stream) {
+          seen.add(row.path.virtual)
+          yield row
+        }
+      } finally {
+        await closeQuietly(stream)
       }
-    } finally {
-      await closeQuietly(stream)
     }
+    for (const scope of absent.values()) yield new MissingPathError(scope)
+    if (stream === null) return
     const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
     const missing = async (scope: PathSpec): Promise<boolean> => {
       try {
@@ -3127,31 +3151,6 @@ export class MountEntry {
     const found = await boundedMap(left, missing, Math.max(1, this.vfs.concurrentReads))
     for (const [at, scope] of left.entries()) {
       if (found[at] === true) yield new MissingPathError(scope)
-    }
-  }
-
-  /** The entry from the stored listings, or null. Mirrors Python's `_listed_entry`. */
-  private async listedEntry(scope: PathSpec): Promise<FileStat | null> {
-    if (!this.lists) return null
-    try {
-      return (await this.stored('stat', scope, this.index)) as FileStat | null
-    } catch (err) {
-      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
-      return null
-    }
-  }
-
-  /**
-   * Whether the stored listings answer a stat of `scope`: with a row, or with
-   * a miss they prove. Mirrors Python's `_indexed`.
-   */
-  private async indexed(scope: PathSpec): Promise<boolean> {
-    if (!this.lists) return false
-    try {
-      return (await this.stored('stat', scope, this.index)) !== null
-    } catch (err) {
-      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
-      return true
     }
   }
 

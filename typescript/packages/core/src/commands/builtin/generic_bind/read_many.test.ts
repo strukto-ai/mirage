@@ -589,6 +589,55 @@ class UnlistedVFS extends GroupedVFS {
 }
 
 describe('MountEntry.readMany and the stored listings', () => {
+  it.each([
+    ['cat', 'cat:', "'/db/gone*'", 1],
+    ['jq .', 'jq: error: Could not open file', '/db/gone*', 2],
+  ] as const)(
+    '%s uses the glob listing for misses without a batch',
+    async (command, error, first, code) => {
+      const vfs = new GroupedVFS()
+      expect(await run(vfs, command + ' /db/gone* /db/missing')).toEqual([
+        '',
+        `${error} ${first}: No such file or directory\n${error} /db/missing: No such file or directory\n`,
+        code,
+      ])
+      expect(vfs.listings).toEqual([''])
+      expect(vfs.groups).toEqual([])
+      expect(vfs.stats).toEqual([])
+      expect(vfs.reads).toEqual([])
+    },
+  )
+
+  it('leaves only files in the batch after a glob', async () => {
+    const vfs = new GroupedVFS()
+    expect(await run(vfs, 'cat /db/missing /db/a*')).toEqual([
+      'one\ntwo\n',
+      'cat: /db/missing: No such file or directory\n',
+      1,
+    ])
+    expect(vfs.groups).toEqual([[['a'], undefined, undefined]])
+    expect(vfs.stats).toEqual([])
+    expect(vfs.reads).toEqual([])
+  })
+
+  it.each([false, true])(
+    'does not hide a new file with an old listing (handed %s)',
+    async (handed) => {
+      const vfs = handed ? new ProvenListingVFS() : new GroupedVFS()
+      const ws = new Workspace({ '/db': vfs })
+      try {
+        await ws.shell('ls /db >/dev/null')
+        vfs.files.set('added', 'new\n')
+        const result = await ws.shell('cat /db/added')
+        expect(result.stdoutText).toBe('new\n')
+        expect(result.exitCode).toBe(0)
+        expect(vfs.groups).toEqual([[['added'], undefined, undefined]])
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   // Called outside a command, so no memory budget lowers the limit.
   it('skips listed folders and large files in a whole batch', async () => {
     const vfs = new ProvenListingVFS()

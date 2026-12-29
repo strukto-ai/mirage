@@ -898,12 +898,16 @@ def _search_faults(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 class IndexedRAMVFS(RAMVFS):
     """A complete index that answers no lines_containing lookup, and
-    files_containing only where its mount says that hook fails."""
+    files_containing only where its mount says that hook fails. Read-only
+    catalogs keep listings like a remote VFS. Writable ones keep RAM's
+    zero TTL."""
 
     search_covers_tree = True
 
     def __init__(self, spec: dict[str, Any]) -> None:
         super().__init__()
+        if spec.get("mode") == "read":
+            self.index_ttl = VFS.index_ttl
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
         self.search_in_walk_order = spec.get("search_in_walk_order", False)

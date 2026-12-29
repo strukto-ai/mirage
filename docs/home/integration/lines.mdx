@@ -50,7 +50,7 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
       import asyncio
       from io import BytesIO
 
-      from mirage import FileRead, PathSpec, RAMVFS, Workspace
+      from mirage import FileRead, MissingPathError, PathSpec, RAMVFS, Workspace
 
 
       class Notes(RAMVFS):
@@ -59,6 +59,8 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
               for path in paths:
                   data = self.client.store.files.get(path.mount_path)
                   if data is None:
+                      if path.mount_path not in self.client.store.dirs:
+                          yield MissingPathError(path)
                       continue
                   if first_lines is not None:
                       data = b"".join(BytesIO(data).readlines()[:first_lines])
@@ -85,18 +87,21 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
       ```typescript lines.ts
       import {
-        type FileRead, PathSpec, RAMVFS, Workspace,
+        type FileRead, MissingPathError, PathSpec, RAMVFS, Workspace,
       } from '@struktoai/mirage-node'
 
       class Notes extends RAMVFS {
         override async *readMany(
           paths: readonly PathSpec[],
           { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
-        ): AsyncIterable<FileRead> {
+        ): AsyncIterable<FileRead | MissingPathError> {
           console.log('Batch of', paths.length)
           for (const path of paths) {
             const data = this.store.files.get(path.mountPath)
-            if (!data) continue
+            if (data === undefined) {
+              if (!this.store.dirs.has(path.mountPath)) yield new MissingPathError(path)
+              continue
+            }
             if (firstLines === undefined && lastLines === undefined) {
               yield { path, data }
               continue
@@ -164,6 +169,11 @@ window, that means at most 128 KiB per file. Leave it off for mixed or
 unknown sizes so the search can use listing metadata.
 
 ### Confirm a missing path
+
+For `cat a b c` with only `b` present, return a missing result for `a`
+and `c` alongside the bytes for `b`. All three lookups then take one
+batch. Skipping `a` and `c` leaves Mirage to check them individually,
+unless a directory listing from the same command already proved them absent.
 
 A database can confirm that `notes/a` is missing when it finds neither an
 exact entry at `notes/a` nor any keys under `notes/a/`. Build
