@@ -657,6 +657,31 @@ describe('S3 cache consistency (mocked)', () => {
     )
   }
 
+  it.each([BOUNDED, FRESH])(
+    'head does not pin a warm read to an older listing ($policy)',
+    async (read) => {
+      mock.store.set(BUCKET, 'log', ENC.encode('listed'))
+      const mount = new Mount(new S3VFS(makeConfig()), { mode: MountMode.READ, read })
+      const ws = new Workspace({ '/s3/': mount }, { cache: {} })
+      try {
+        expect((await ws.shell('ls -l /s3')).exitCode).toBe(0)
+        mock.store.set(BUCKET, 'log', ENC.encode('cached'))
+        expect(DEC.decode((await ws.shell('cat /s3/log')).stdout)).toBe('cached')
+        expect(await ws.cache.exists('/s3/log')).toBe(true)
+        mock.store.set(BUCKET, 'log', ENC.encode('latest'))
+        mock.resetCalls()
+        const result = await ws.shell('head -c 3 /s3/log')
+        const fresh = read.policy === ReadPolicy.FRESH
+        expect(DEC.decode(result.stdout)).toBe(fresh ? 'lat' : 'cac')
+        expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(Number(fresh))
+        expect(mock.commandCalls(GetObjectCommand)).toBe(Number(fresh))
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it.each([false, true])(
     'head never combines different versions (stale listing=%s)',
     async (staleListing) => {

@@ -516,6 +516,39 @@ async def test_s3_reads_only_the_requested_bytes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [ReadPolicy.BOUNDED, ReadPolicy.FRESH])
+async def test_s3_head_does_not_pin_a_warm_read_to_an_older_listing(policy):
+    objects = {"log": b"listed"}
+    session = MultiBucketSession({"bucket": objects})
+    with patch_s3_session(session):
+        mount = Mount(
+            vfs=_s3_vfs(), mode=MountMode.READ, read=ReadSpec(policy=policy)
+        )
+        ws = Workspace({"/s3": mount}, cache=CacheConfig())
+        try:
+            assert (await ws.shell("ls -l /s3")).exit_code == 0
+            objects["log"] = b"cached"
+            assert (
+                await (await ws.shell("cat /s3/log")).materialize_stdout()
+                == b"cached"
+            )
+            assert await ws.cache.exists("/s3/log")
+            objects["log"] = b"latest"
+            calls = session._client.calls
+            calls.clear()
+            result = await ws.shell("head -c 3 /s3/log")
+            fresh = policy is ReadPolicy.FRESH
+            assert await result.materialize_stdout() == (
+                b"lat" if fresh else b"cac"
+            )
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert calls["head_object"] == int(fresh)
+            assert calls["get_object"] == int(fresh)
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stale_listing", [False, True])
 async def test_s3_head_never_combines_windows_from_different_versions(
     stale_listing,

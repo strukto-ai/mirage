@@ -14,6 +14,7 @@
 
 import { headerAggregate } from '../../aggregators.ts'
 import { headGeneric, parseFlags } from '../../generic/head.ts'
+import { mountsOf } from '../../utils/links.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { revisionFor } from '../../../../observe/context.ts'
 import { FileStat, FileType, type PathSpec } from '../../../../types.ts'
@@ -32,31 +33,31 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
   const count = parsed.bytesMode
   const opening = dirAwareStat(files, ctx)
   // A renderer-only mount has no stored byte stream to seek in.
-  const ranged = files.answers('read') && files.answers('read_range')
+  const ranged = count !== null && count > 0 && files.answers('read') && files.answers('read_range')
+  const mounts = ranged ? mountsOf(ctx) : undefined
   const stat = async (path: PathSpec): Promise<FileStat> => {
-    let info = await opening(path)
+    const info = await opening(path)
     if (
-      count === null ||
-      count <= 0 ||
+      !ranged ||
       info.type !== FileType.FILE ||
       ctx.vfs === undefined ||
-      !ranged ||
       !files.answers('read_versioned_range') ||
       revisionFor(path.virtual) !== null
     )
       return info
-    // A past listing can have both an old size and an old ETag.
-    // Use one live probe to choose the prefix and pin all its windows.
-    if (!(await files.isWarm(path))) {
-      const [live] = await ctx.vfs.dispatch('stat', path, [], {
-        fresh: true,
-        reuse_probe: true,
-        reuse_listing: true,
-      })
-      if (live instanceof FileStat) info = live
+    // A bounded cache may hold a different version than the listing.
+    // Let one read serve that copy without pinning it to the listed ETag.
+    if (mounts?.keepsBodies?.(path.virtual) && (await files.isWarm(path))) {
+      return info.with({ size: null, fingerprint: null })
     }
-    if (info.fingerprint) files.versions.set(path.virtual, info.fingerprint)
-    return info
+    const [live] = await ctx.vfs.dispatch('stat', path, [], {
+      fresh: true,
+      reuse_probe: true,
+      reuse_listing: true,
+    })
+    if (!(live instanceof FileStat)) return info.with({ size: null, fingerprint: null })
+    if (live.fingerprint) files.versions.set(path.virtual, live.fingerprint)
+    return live
   }
   return headGeneric(
     parsed,

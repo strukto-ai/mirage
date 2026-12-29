@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 from mirage.commands.builtin.aggregators import header_aggregate
 from mirage.commands.builtin.generic.head import head_generic, parse_flags
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
@@ -20,6 +22,7 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stat,
     resolve_or_empty,
 )
+from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.config import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
@@ -44,31 +47,41 @@ async def head(
     count = parsed.bytes_
     opening = dir_aware_stat(files, ctx)
     # A renderer-only mount has no stored byte stream to seek in.
-    ranged = files.answers("read") and files.answers("read_range")
+    ranged = (
+        count is not None
+        and count > 0
+        and files.answers("read")
+        and files.answers("read_range")
+    )
+    mounts = mounts_of(ctx) if ranged else None
 
     async def stat(path: PathSpec) -> FileStat:
         info = await opening(path)
         if (
-            count is None
-            or count <= 0
+            not ranged
             or info.type is not FileType.FILE
             or ctx.vfs is None
-            or not ranged
             or not files.answers("read_versioned_range")
             or revision_for(path.virtual) is not None
         ):
             return info
-        # A past listing can have both an old size and an old ETag.
-        # Use one live probe to choose the prefix and pin all its windows.
-        if not await files.is_warm(path):
-            live, _ = await ctx.vfs.dispatch(
-                "stat", path, fresh=True, reuse_probe=True, reuse_listing=True
-            )
-            if isinstance(live, FileStat):
-                info = live
-        if info.fingerprint:
-            files.versions[path.virtual] = info.fingerprint
-        return info
+        # A bounded cache may hold a different version than the listing.
+        # Let one read serve that copy without pinning it to the listed ETag.
+        if (
+            mounts is not None
+            and mounts.keeps_bodies is not None
+            and mounts.keeps_bodies(path.virtual)
+            and await files.is_warm(path)
+        ):
+            return replace(info, size=None, fingerprint=None)
+        live, _ = await ctx.vfs.dispatch(
+            "stat", path, fresh=True, reuse_probe=True, reuse_listing=True
+        )
+        if not isinstance(live, FileStat):
+            return replace(info, size=None, fingerprint=None)
+        if live.fingerprint:
+            files.versions[path.virtual] = live.fingerprint
+        return live
 
     return await head_generic(
         parsed,
