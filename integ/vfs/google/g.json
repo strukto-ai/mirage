@@ -553,10 +553,10 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o /data/partial.txt >/dev/null && head -c 5 /data/partial.txt && rm /data/partial.txt",
+      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o /data/partial.txt >/dev/null && head -c 5 /data/partial.txt | xxd -p && rm /data/partial.txt",
       "expect": {
         "exit": 0,
-        "stdout": "\ufeffHE",
+        "stdout": "efbbbf4845\n",
         "stderr": ""
       }
     },
