@@ -314,22 +314,47 @@ export function plainNumber(value: number): string {
   return (value < 0 ? '-' : '') + (plain ? plainDigits : scientific)(digits, power)
 }
 
+const MIN_NORMAL = 2 ** -1022
+
+/** Sheets prints a subnormal as zero in scientific notation but still calculates with it. */
+export function subnormalText(value: number): string | undefined {
+  const magnitude = Math.abs(value)
+  if (magnitude === 0 || magnitude >= MIN_NORMAL) return undefined
+  const scaled = magnitude * 1e308
+  return magnitude >= 1e-308 && Math.abs(scaled - Math.round(scaled)) < 1e-15 ? '0E-02' : '0.E-02'
+}
+
 /** Sheets compares at 15 significant digits, rounding ties up. Arithmetic keeps full precision. */
 export function formulaNumber(value: number): number {
-  if (value === 0) return 0
-  const scale = 10 ** (14 - Math.floor(Math.log10(Math.abs(value))))
-  if (!Number.isFinite(scale)) return Number(value.toPrecision(15))
-  const rounded = Math.round(value * scale) / scale
+  const magnitude = Math.abs(value)
+  if (magnitude < MIN_NORMAL) return 0
+  // Sheets uses the rounded logarithm even just below a power of ten.
+  // Take the small difference first to preserve the last bit at the boundary.
+  const power = Math.round(Math.log10(magnitude))
+  const unit = 10 ** power
+  const order = power + Math.log1p((magnitude - unit) / unit) * Math.LOG10E
+  const places = 14 - Math.floor(order)
+  // Split a scale too large for a double before applying it to a tiny value.
+  const extra = Math.max(0, places - 308)
+  const shift = 10 ** extra
+  const scale = 10 ** (places - extra)
+  const rounded = Math.round(value * shift * scale) / scale / shift
   return Number.isFinite(rounded) ? rounded : value
 }
 
 /** A text join rounds the magnitude first, so a tie goes away from zero. */
 export function joinedNumber(value: number): string {
+  const tiny = subnormalText(value)
+  if (tiny !== undefined) return tiny
   const rounded = Math.sign(value) * formulaNumber(Math.abs(value))
-  // A fraction rounded away leaves its point if there was room for a decimal place.
-  const point =
-    Math.abs(value) < 1e14 && Number.isInteger(rounded) && !Number.isInteger(value) ? '.' : ''
-  return plainNumber(rounded) + point
+  const shown = plainNumber(rounded)
+  if (shown.includes('.')) return shown
+  // A fractional mantissa can leave a point when the last digit rounds away.
+  const at = shown.indexOf('E')
+  if (at < 0 && Math.abs(rounded) >= 1e14) return shown
+  const mantissa = at < 0 ? value : value * 10 ** -Number(shown.slice(at + 1))
+  if (Math.abs(mantissa - Math.round(mantissa)) < 1e-15) return shown
+  return at < 0 ? `${shown}.` : shown.replace('E', '.E')
 }
 
 /** A number as a cell with no format shows it: 10 digits, and every one before the point. */

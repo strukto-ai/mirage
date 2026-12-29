@@ -795,6 +795,16 @@ async function formulas(client: Client): Promise<void> {
     ['=(-1.5-4.9e-15)&""', '-1.50000000000001'],
     ['=(1.5+4.9e-15)&""', '1.50000000000001'],
     ['=(1+4.9e-15)&""', '1.'],
+    ['=(2+1e-15)&""', '2'],
+    ['=9.99999999999999e13&""', '100000000000000'],
+    ['=9.99999999999999e20&""', '1.E+21'],
+    ['=9.99999999999992e32&""', '9.9999999999999E+32'],
+    ['=9.99999999999999e-300=1e-299', 'TRUE'],
+    ['=9.99999999999999e5=1e6', 'FALSE'],
+    ['=1e-309=0', 'TRUE'],
+    ['=1e-309&""', '0.E-02'],
+    ['=1e308*10', '#NUM!'],
+    ['=2e308', '#ERROR!'],
     ['=(1e14+0.5)&""', '100000000000001'],
     ['=2^3+50%', '8.5'],
     ['=A5&A9', 'TRUE'],
@@ -830,6 +840,10 @@ async function formulas(client: Client): Promise<void> {
   }
   await book.write('G!A1', [['=IF(1,2,1e400)']])
   assert.deepEqual(await book.formulas('G!A1'), [['=IF(1,2,1e400)']])
+  assert.deepEqual(await book.read('G!A1'), [['#ERROR!']])
+  await book.write('G!A1', [['=1e-308*1e308']])
+  assert.deepEqual(await book.formulas('G!A1'), [['=0E-02*1E+308']])
+  assert.deepEqual(await book.read('G!A1'), [['1']])
   // A `+` starts a formula too, whatever follows it.
   await book.write('G!B1', [['+1,234', '+A1', '+5', '+1 555 0100']])
   assert.deepEqual(await book.formulas('G!B1:E1'), [['+1,234', '+A1', '+5', '+1 555 0100']])
