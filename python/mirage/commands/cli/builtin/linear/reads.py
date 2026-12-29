@@ -26,6 +26,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import LinearClient
+from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.projects import project_summaries
 from mirage.core.linear.transport import (
     check_issue_scope,
@@ -314,11 +315,15 @@ async def issue_view(
         )
     try:
         await check_issue_scope(client, key)
+        issue = await issue_details(
+            client, key, comments=not fl.as_bool("no_comments")
+        )
     except FileNotFoundError:
         return _view_error(f"Issue not found: {key}", 3)
-    issue = await issue_details(
-        client, key, comments=not fl.as_bool("no_comments")
-    )
+    except LinearAPIError as exc:
+        if exc.status is not None or str(exc) != "Entity not found: Issue":
+            raise
+        return _view_error(f"Issue not found: {key}", 3)
     if issue is None:
         return _view_error(f"Issue not found: {key}", 3)
     await _scope_links(client, [issue])

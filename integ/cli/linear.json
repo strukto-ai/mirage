@@ -1603,6 +1603,14 @@
       "targets": [
         "cli-linear"
       ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {"data": {"issue": null}}
+        }
+      ],
       "command": "linear issue relation list ENG-404",
       "expect": {
         "exit": 1,
@@ -1693,6 +1701,17 @@
         "exit": 1,
         "stdout": "",
         "stderr": "linear issue update: issue returned no labels\n"
+      }
+    },
+    {
+      "id": "linear_relation_list_missing_issue",
+      "seq": 19128828,
+      "targets": ["cli-linear"],
+      "command": "linear issue relation list ENG-404",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "✗ Failed to list relations: Issue not found: ENG-404\n"
       }
     }
   ]

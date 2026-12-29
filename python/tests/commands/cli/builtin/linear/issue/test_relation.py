@@ -357,11 +357,11 @@ async def test_failed_mutations_are_not_retried(
 
 @pytest.mark.asyncio
 async def test_an_unknown_issue_never_mutates(linear_account, client):
-    with pytest.raises(UsageError, match="expected struct IssueId") as exc:
+    with pytest.raises(UsageError, match="Issue not found: ENG-404") as exc:
         await relation.add(
             client, [], ["ENG-404", "blocks", "ENG-2"], Context()
         )
-    assert exc.value.exit_code == 1
+    assert exc.value.exit_code == 3
     assert [name for name, _ in await linear_account.asked()] == ["GetIssueId"]
 
 

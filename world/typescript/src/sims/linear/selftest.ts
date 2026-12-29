@@ -116,7 +116,9 @@ function errorOf(reply: Obj): string {
 // The rows of a page, which a reply that failed has none of.
 function nodesOf(page: JsonValue | undefined, reply: RawReply): JsonValue[] {
   const { nodes } = obj(page)
-  if (!Array.isArray(nodes)) throw new Error(`no rows in ${String(reply.status)} ${reply.text}`)
+  if (reply.status !== 200 || errorOf(reply.body) !== '' || !Array.isArray(nodes)) {
+    throw new Error(`filter request failed: ${String(reply.status)} ${reply.text}`)
+  }
   return nodes
 }
 
@@ -154,9 +156,9 @@ async function replies(at: string): Promise<void> {
     seeded.length,
   )
   eq(
-    'IssueComments returns issue: null for an unknown issue id',
-    data(await ask(at, 'IssueComments', { issueId: 'iss_none', first: 10 })).issue,
-    null,
+    'IssueComments reports an unknown issue id',
+    errorOf(await ask(at, 'IssueComments', { issueId: 'iss_none', first: 10 })),
+    'Entity not found: Issue',
   )
   eq(
     'a reply to a comment that does not exist is refused',
@@ -235,9 +237,9 @@ async function history(at: string): Promise<void> {
     ],
   )
   eq(
-    'an issue id that names nothing has no history',
-    data(await ask(at, 'IssueHistory', { issueId: 'iss_none' })).issue,
-    null,
+    'history reports an unknown issue id',
+    errorOf(await ask(at, 'IssueHistory', { issueId: 'iss_none' })),
+    'Entity not found: Issue',
   )
   const kept = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: [] } })
   const repaired = await ask(at, 'IssueUpdate', {
@@ -1117,13 +1119,20 @@ async function projection(at: string): Promise<void> {
 
   // Missing team returns team: null (not a placeholder with null required fields).
   const missingTeam = await rawGraphql(at, {
-    query:
-      '{ team(id: "absent") { id states { nodes { id } } labels { nodes { id } } } issue(id: "absent") { id } }',
+    query: '{ team(id: "absent") { id states { nodes { id } } labels { nodes { id } } } }',
   })
-  eq('missing team and issue both resolve to null', data(missingTeam.body), {
-    team: null,
-    issue: null,
-  })
+  eq('a missing team resolves to null', data(missingTeam.body), { team: null })
+  const missingIssue = await rawGraphql(at, { query: '{ lost: issue(id: "ABS-999") { id } }' })
+  eq(
+    'a missing issue is an execution error at its alias',
+    [
+      missingIssue.status,
+      missingIssue.body.data === null,
+      errorOf(missingIssue.body),
+      obj(arr(missingIssue.body.errors)[0]).path ?? null,
+    ],
+    [200, true, 'Entity not found: Issue', ['lost']],
+  )
 
   // Singleton list coercion for project.id.in and project.id.eq predicate both filter accurately.
   const singletonIn = await rawGraphql(at, {
@@ -1302,9 +1311,13 @@ async function projection(at: string): Promise<void> {
     query: '{ team(id: "team_plat") { issues(filter: { number: { eq: 1.5 } }) { nodes { id } } } }',
   })
   eq(
-    'fractional number.eq does not truncate to integer',
-    arr(obj(obj(data(fracNumberFilter.body).team).issues).nodes),
-    [],
+    'fractional number.eq is refused on nested issues',
+    [
+      fracNumberFilter.status,
+      errorOf(fracNumberFilter.body),
+      obj(arr(fracNumberFilter.body.errors)[0]).path ?? null,
+    ],
+    [200, 'Argument Validation Error', ['team', 'issues']],
   )
   const rootIssuesProjectFilter = await rawGraphql(at, {
     query:
@@ -1553,9 +1566,10 @@ async function projection(at: string): Promise<void> {
   )
 }
 
-// What each filter finds, as live Linear answered on 2026-12-28, and that none
-// the schema takes goes unread: a filter nothing can match finds nothing.
+// Check the results against live Linear's filter semantics, then exercise
+// each comparator the simulator exposes with a value no row can match.
 async function filters(at: string): Promise<void> {
+  const projectId = 'a14ae396-3c9a-4e9e-a916-cf57ee11825b'
   const issue = (number: number, more: Obj): Obj => ({
     teamId: 'team_fil',
     id: `iss_fil_${String(number)}`,
@@ -1580,11 +1594,11 @@ async function filters(at: string): Promise<void> {
         { teamId: 'team_fil', id: 'usr_fil_sam', name: 'Sam', email: SAM },
         { teamId: 'team_fil', id: 'usr_fil_kim', name: 'Kim', email: 'kim@strukto.ai' },
       ],
-      projects: [{ teamId: 'team_fil', id: 'prj_fil', name: 'Filters' }],
+      projects: [{ teamId: 'team_fil', id: projectId, name: 'Filters' }],
       cycles: [{ teamId: 'team_fil', id: 'cyc_fil', number: 1 }],
       documents: [{ teamId: 'team_fil', id: 'doc_fil', title: 'Filters' }],
       issues: [
-        issue(1, { stateId: 'fst_wait', projectId: 'prj_fil', assigneeId: 'usr_fil_kim' }),
+        issue(1, { stateId: 'fst_wait', projectId, assigneeId: 'usr_fil_kim' }),
         issue(2, { stateId: 'fst_busy', cycleId: 'cyc_fil', createdAt: '2026-03-01T00:00:00Z' }),
         issue(3, { stateId: 'fst_busy', assigneeId: 'usr_sam', updatedAt: '2026-03-01T00:00:00Z' }),
         // Its id is the key of another issue, in small letters.
@@ -1643,6 +1657,12 @@ async function filters(at: string): Promise<void> {
       { labels: { and: [{ name: { eq: 'Bug' } }, { and: [{ name: { eq: 'Owner Report' } }] }] } },
       '1',
     ],
+    [{ labels: { some: { name: { eq: 'Bug' } }, id: { eq: 'flb_report' } } }, '1 2'],
+    [{ labels: { and: [{ name: { eq: 'Bug' } }], name: { eq: 'Owner Report' } } }, '1 2'],
+    [{ labels: { and: [], name: { eq: 'Bug' } } }, '1 2 3'],
+    [{ labels: { some: null, name: { eq: 'Owner Report' } } }, '1'],
+    [{ labels: { name: { in: null } } }, '1 2'],
+    [{ labels: { name: { eqIgnoreCase: null } } }, '1 2'],
     // Filters that say nothing keep an issue with no label.
     [{ labels: null }, '1 2 3'],
     [{ labels: { some: {} } }, '1 2 3'],
@@ -1658,11 +1678,21 @@ async function filters(at: string): Promise<void> {
     [{ team: { or: [{ key: { eq: 'PLAT' } }, { name: { eq: 'Filter Team' } }] } }, '1 2 3'],
     [{ team: { key: { eq: 'FIL' }, or: [{ key: { eq: 'PLAT' } }] } }, ''],
     [{ team: { or: [] } }, '1 2 3'],
-    [{ project: { id: { eq: 'prj_fil' } } }, '1'],
+    [{ team: { or: [{}, { name: null }] } }, '1 2 3'],
+    [{ team: { or: [{}, { key: { eq: 'PLAT' } }] } }, ''],
+    [{ project: { id: { eq: projectId } } }, '1'],
+    [{ project: { id: { in: [projectId.toUpperCase()] } } }, '1'],
     [{ cycle: { id: { eq: 'cyc_fil' } } }, '2'],
     [{ number: { eq: 3 } }, '3'],
     [{ assignee: { null: true } }, '2'],
     [{ assignee: { null: false } }, '1 3'],
+    [{ assignee: { null: true, isMe: { eq: true } } }, '2'],
+    [{ assignee: { null: true, id: { eq: 'usr_sam' } } }, '2'],
+    [{ assignee: { null: false, isMe: { eq: false } } }, '1'],
+    [{ number: { eq: null } }, ''],
+    [{ createdAt: { gte: null } }, ''],
+    [{ createdAt: { gte: '-P1Y' } }, '2'],
+    [{ updatedAt: { gte: 'P1Y' } }, ''],
     [{ assignee: { id: { in: ['usr_fil_kim'] } } }, '1'],
     [{ assignee: { isMe: { eq: true } } }, '3'],
     // An issue nobody has is not someone else's.
@@ -1671,7 +1701,7 @@ async function filters(at: string): Promise<void> {
     [{ updatedAt: { gte: '2026-02-01T00:00:00Z' } }, '3'],
     // The same instant, in another zone.
     [{ updatedAt: { gte: '2026-03-01T01:00:00+01:00' } }, '3'],
-    [{ number: { eq: 3 }, project: { id: { eq: 'prj_fil' } } }, ''],
+    [{ number: { eq: 3 }, project: { id: { eq: projectId } } }, ''],
   ]
   for (const [filter, want] of cases) {
     eq(
@@ -1733,6 +1763,15 @@ async function filters(at: string): Promise<void> {
     check(`${name} has rows and filters to try`, rows > 0 && all.length > 0)
   }
 
+  const documents = await rawGraphql(at, {
+    query: `{ documents(filter: {team:{or:[{name:{eq:"Filter Team"}},{key:{in:["NONE"]}}]}}) {
+      nodes { id }
+    } }`,
+  })
+  eq('documents match the team filter', nodesOf(data(documents.body).documents, documents), [
+    { id: 'doc_fil' },
+  ])
+
   // A label list may hold what is no id, and the filter reads the labels the issue shows.
   const made = await rawGraphql(at, {
     query: `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id } } }`,
@@ -1777,11 +1816,54 @@ async function filters(at: string): Promise<void> {
     b: { identifier: 'FIL-2' },
     c: { identifier: 'FIL-4' },
   })
+  const changed = await ask(at, 'IssueUpdate', { id: 'fIl-2', input: { title: 'Updated' } })
+  const added = await ask(at, 'CommentCreate', { input: { issueId: 'fil-2', body: 'Reply' } })
+  eq(
+    'updates and comments resolve a mixed-case key to the same issue',
+    [
+      obj(obj(data(changed).issueUpdate).issue).id ?? null,
+      obj(obj(obj(data(added).commentCreate).comment).issue).id ?? null,
+    ],
+    ['iss_fil_2', 'iss_fil_2'],
+  )
   const inline = '{ issues(filter: { team: { key: { eq: "NONE" } } }) { nodes { id } } }'
-  const listed = await rawGraphql(at, { query: inline, variables: [] })
-  eq('empty variables leave an inline filter', data(listed.body), { issues: { nodes: [] } })
-  const odd = await rawGraphql(at, { query: inline, variables: [1] })
-  eq('variables that are no object are refused', odd.status, 500)
+  for (const variables of [[], [1], 0, false, '[]', '']) {
+    const bad = await rawGraphql(at, { query: inline, variables })
+    eq('invalid variables are refused before resolving filters', bad.status, 400)
+  }
+  for (const variables of [null, {}, '{}']) {
+    const listed = await rawGraphql(at, { query: inline, variables })
+    eq('empty variables leave an inline filter', data(listed.body), { issues: { nodes: [] } })
+  }
+  const search =
+    'query($filter: IssueFilter){ searchIssues(term:"probe",filter:$filter){nodes{id}} }'
+  for (const eqNumber of [-1, 0, 1.5, 2147483648]) {
+    const bad = await rawGraphql(at, {
+      query: search,
+      variables: { filter: { number: { eq: eqNumber } } },
+    })
+    eq(
+      'invalid issue numbers fail even in search',
+      [bad.status, errorOf(bad.body), bad.body.data === null],
+      [200, 'Argument Validation Error', true],
+    )
+  }
+  const badMe = await rawGraphql(at, {
+    query: search,
+    variables: { filter: { assignee: { isMe: true } } },
+  })
+  eq('isMe takes a BooleanComparator', badMe.status, 400)
+  const badDate = await rawGraphql(at, {
+    query: search,
+    variables: { filter: { createdAt: { gte: 'invalid' } } },
+  })
+  eq('an invalid date is refused', badDate.status, 400)
+  const id = String(mixed)
+  const byUuid = await rawGraphql(at, {
+    query: 'query($id:String!){ issue(id:$id){id} }',
+    variables: { id: id.toUpperCase() },
+  })
+  eq('a UUID lookup ignores letter case', data(byUuid.body), { issue: { id } })
 }
 
 function indexes(): void {
