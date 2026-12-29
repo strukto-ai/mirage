@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import httpx
+import pytest
 from mocks.proxy import Proxy
+from sqlalchemy.exc import OperationalError
 
 KEY = "Bearer default:ana@starpm.com"
 
@@ -111,6 +113,14 @@ async def test_a_path_keeps_its_escapes_and_a_read_tells_no_one():
     assert told.shares == []
 
 
+async def test_listing_a_files_people_tells_no_one():
+    upstream, told = Upstream(), Told()
+
+    await proxied(upstream, told).get("/drive/v3/files/f1/permissions")
+
+    assert (len(upstream.seen), told.shares) == (1, [])
+
+
 async def test_a_share_the_mock_refused_tells_no_one():
     upstream, told = Upstream(status=403), Told()
     client = proxied(upstream, told)
@@ -182,3 +192,31 @@ async def test_a_share_whose_email_fails_is_still_answered():
 
     assert answer.status_code == 200
     assert len(told.shares) == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("the mock is down"),
+        ConnectionRefusedError(),
+        OperationalError("SELECT 1", {}, ConnectionRefusedError()),
+    ],
+)
+async def test_a_gate_that_could_not_check_is_answered_as_a_failure(failure):
+    async def failing(*request) -> list[tuple[str, str]]:
+        raise failure
+
+    upstream = Upstream()
+    mock = httpx.AsyncClient(
+        base_url="http://127.0.0.1:8091",
+        transport=httpx.MockTransport(upstream),
+    )
+    client = httpx.AsyncClient(
+        base_url="http://gmail:8090",
+        transport=httpx.ASGITransport(app=Proxy(mock, gate=failing)),
+    )
+
+    answer = await client.get("/gmail/v1/users/me/profile")
+
+    assert answer.status_code == 503
+    assert upstream.seen == []

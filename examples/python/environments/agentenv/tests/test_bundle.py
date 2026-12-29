@@ -12,10 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import tomllib
 from pathlib import Path
 
 import pytest
-from bundle import DRIVE_SERVER, HOST_ALIAS, MAIL_MODULES, host_key, mail
+from bundle import (
+    DRIVE_SERVER,
+    HOST_ALIAS,
+    MAIL_MODULES,
+    MULTI,
+    OURS,
+    host_key,
+    lay,
+    mail,
+    multi,
+)
+
+QUICKBOOKS = "coopbench-star-pm-v2-quickbooks-server"
 
 
 def test_the_agent_trusts_the_vfs_envs_host_key_and_no_other(
@@ -62,3 +75,56 @@ def test_a_drive_server_that_moved_its_delivery_is_refused(
 
     with pytest.raises(ValueError, match="no longer has gsuite/mail.py"):
         mail(tmp_path, tmp_path / "envs" / "mirage-gdrive")
+
+
+def published(bundle: Path) -> Path:
+    """The benchmark's multi env, naming its own servers.
+
+    Args:
+        bundle (Path): the bundle it goes in.
+    """
+    env = bundle / "envs" / MULTI / "env.toml"
+    env.parent.mkdir(parents=True)
+    named = "".join(f'  "{name}",\n' for name in (*OURS, QUICKBOOKS))
+    env.write_text(f'type = "multi"\nmcp_server_envs = [\n{named}]\n')
+    return env
+
+
+def test_each_mocked_server_gives_its_place_to_its_mock(
+    tmp_path: Path,
+) -> None:
+    env = published(tmp_path)
+
+    multi(tmp_path)
+    multi(tmp_path)
+
+    assert tomllib.loads(env.read_text())["mcp_server_envs"] == [
+        *(f"mirage-{service}" for service in OURS.values()),
+        QUICKBOOKS,
+        "mirage-vfs",
+    ]
+    assert "slack" in OURS.values()
+
+
+def test_a_bundle_has_an_env_for_each_mock(tmp_path: Path) -> None:
+    envs = tmp_path / "envs"
+    for module in MAIL_MODULES:
+        (envs / DRIVE_SERVER / module).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (envs / DRIVE_SERVER / module).write_text("")
+    published(tmp_path)
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "evals").mkdir()
+
+    lay(tmp_path, "r", "m")
+
+    laid = {p.name for p in envs.glob("mirage-*")}
+    assert laid == {"mirage-vfs", *(f"mirage-{n}" for n in OURS.values())}
+    assert (
+        "ARG MIRAGE_REF=r\n"
+        in (envs / "mirage-vfs" / "Dockerfile").read_text()
+    )
+    mocks = envs / "mirage-gdrive" / "mocks"
+    assert "ARG MIRAGE_REF=m\n" in (mocks / "Dockerfile").read_text()
+    assert (mocks / "benchmark" / "gsuite" / "mail.py").exists()

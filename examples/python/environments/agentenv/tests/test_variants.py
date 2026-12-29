@@ -12,26 +12,31 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
 import tomllib
 from pathlib import Path
 
 import pytest
 from coopbench.variants import (
     DOCUMENTS,
+    MOUNTS,
     PROMPT,
     TOOLS_NOTE,
     prompt,
     variant,
     write_eval_variants,
 )
+from mirage_workspace import command_word
+from services import GATEWAY_KEPT, GATEWAY_TOOLS, MOUNTED
 
 TASK = "task-coopbench-star-pm-rz-x01"
 PUBLISHED = (
     "Read files with gdrive_read_file; find them with gdrive_search query or "
     "gdrive_search fullText. Read a doc with gdocs_get_document_text or "
     "gdocs_get_document, a sheet with gsheets_get_spreadsheet and "
-    "gsheets_values_get. Post with slack_send_message and read a channel "
-    f"with slack_conversations_history. {TOOLS_NOTE} Ship it."
+    "gsheets_values_get. Post with slack_send_message using the "
+    "colleague's Slack user id as channel_id and read a channel "
+    f"with slack_conversations_history on the same id. {TOOLS_NOTE} Ship it."
 )
 
 
@@ -61,9 +66,7 @@ def published() -> list[dict]:
     ]
 
 
-def test_a_variant_hides_shell_after_the_reset_and_names_mirages_commands() -> (
-    None
-):
+def test_a_variant_hides_the_envs_tools_and_names_mirages_commands() -> None:
     steps = variant(published())
 
     assert [s["id"] for s in steps][:3] == [
@@ -75,7 +78,7 @@ def test_a_variant_hides_shell_after_the_reset_and_names_mirages_commands() -> (
     assert (hide["action"], hide["role"], hide["tools"]) == (
         "disable",
         "*",
-        ["shell"],
+        ["shell", "code_execute"],
     )
     for s in steps[3:]:
         assert {"task_step_id": hide["id"]} in s["depends_on"]
@@ -83,7 +86,7 @@ def test_a_variant_hides_shell_after_the_reset_and_names_mirages_commands() -> (
     assert all(
         old not in said and new in said for old, new in PROMPT if old != new
     )
-    assert f"{TOOLS_NOTE}\n\n{DOCUMENTS} Ship it." in said
+    assert f"{TOOLS_NOTE}\n\n{DOCUMENTS}{MOUNTS} Ship it." in said
     assert published()[-1]["system_prompt"] == PUBLISHED
 
 
@@ -123,3 +126,25 @@ def test_an_eval_its_variant_cannot_copy_is_refused(
 
     with pytest.raises(ValueError, match=refusal):
         write_eval_variants(tmp_path, ["rz-a01"])
+
+
+def test_the_prompt_names_no_folder_that_is_not_there() -> None:
+    assert set(re.findall(r"/(\w+)", MOUNTS)) & {*GATEWAY_TOOLS} == {*MOUNTED}
+
+
+def test_the_prompt_names_the_commands_the_clis_have_no_match_for() -> None:
+    for name in (
+        "gdrive_create_file",
+        "gdrive_update_file_content",
+        "search_crm_objects",
+        "linear_get_issue",
+        "slack_create_conversation",
+        "slack_upload_file",
+    ):
+        assert name in GATEWAY_KEPT
+        assert f"`gateway {command_word(name)}" in MOUNTS
+
+
+def test_the_prompt_names_what_the_files_json_holds() -> None:
+    for name in ("field_name", ".gdoc.json"):
+        assert name in MOUNTS

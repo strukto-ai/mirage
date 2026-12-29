@@ -18,14 +18,22 @@ import tomllib
 from pathlib import Path
 
 PROMPT = (
-    ("slack_send_message", "gateway slack-send-message"),
-    ("slack_conversations_history", "gateway slack-conversations-history"),
+    (
+        "slack_send_message using the colleague's Slack user id as channel_id",
+        "slack api chat.postMessage using the colleague's Slack user id as "
+        "channel",
+    ),
+    (
+        "slack_conversations_history on the same id",
+        "cat on the chat.jsonl of its newest day, under "
+        "/slack/dms/<their Slack name>__<its id>",
+    ),
     ("gdrive_read_file", "pdftotext"),
     ("gdrive_search query", "gws drive files list name contains"),
     ("gdrive_search fullText", "gws drive files list fullText contains"),
     (
         "gdocs_get_document_text or gdocs_get_document",
-        "gws docs documents get",
+        "gws drive files export (as text/plain, with -o naming each output)",
     ),
     ("gsheets_get_spreadsheet", "gws sheets spreadsheets get"),
     ("gsheets_values_get", "gws sheets spreadsheets values get"),
@@ -33,8 +41,39 @@ PROMPT = (
 TOOLS_NOTE = "Colleagues answer on their own time, not instantly."
 DOCUMENTS = (
     "The CLIs registered in this workspace and how to call them are in "
-    "/SKILL.md; the virtual filesystem layout of this workspace is in /VFS.md."
+    "/SKILL.md; the virtual filesystem layout of this workspace is in /VFS.md. "
+    "The shell has jq, rg, awk and sed, and no Python or Node."
 )
+MOUNTS = (
+    " Airtable's bases and tables are files under /airtable, and Drive's files "
+    "under /gdrive: list, read and search them there with shell commands, and "
+    "use the CLIs for filtered queries and for changes. "
+    "Linear has no files: read it with `linear`. "
+    "Slack's channels and direct messages are under /slack, each day a folder "
+    "whose chat.jsonl has its messages and whose threads folder has the "
+    "replies (a direct message's folder ends in its D id and is there from "
+    "the first message on); those days are in UTC. "
+    "`slack api search.messages query=` finds a word across all of Slack "
+    "faster than grep does. "
+    "/airtable/bases/<base>/<table>/table.json names each field in "
+    "field_name. A .gdoc.json or .gsheet.json file is Google's whole JSON, "
+    "often very long: `gws drive files export` gives a document as text and "
+    "`gws sheets spreadsheets values get` a sheet's cells. "
+    "Write a Drive file's content, such as a text file's, with "
+    "`gateway gdrive-create-file` and `gateway gdrive-update-file-content`, "
+    "which take it in base64. `gateway search-crm-objects --query` finds a "
+    "word in HubSpot's records, and `gateway linear-get-issue` has an issue's "
+    "estimate, state history and start and completion dates. "
+    "Send Slack messages with `slack api chat.postMessage`, and change "
+    "anything else there with `slack` too. The gateway has email, the "
+    "calendars and what the CLIs can't do, such as "
+    "`gateway slack-create-conversation` and `gateway slack-upload-file`. A "
+    "gateway command that a CLI or these files replace, such as "
+    "`gateway slack-send-message`, is refused, and one refused command stops "
+    "the whole line it is on."
+)
+# The vfs env's own tools, which the published company has no counterpart of.
+TOOLS = ["shell", "code_execute"]
 SUFFIX = "-vfs"
 # The keys an eval carries that its variant keeps; agent-env's ``id``
 # names one eval, so a copy can't share it.
@@ -56,15 +95,14 @@ def prompt(text: str) -> str:
         text = text.replace(old, new)
     if text.count(TOOLS_NOTE) != 1:
         raise ValueError(f"the published prompt no longer says: {TOOLS_NOTE}")
-    return text.replace(TOOLS_NOTE, f"{TOOLS_NOTE}\n\n{DOCUMENTS}")
+    return text.replace(TOOLS_NOTE, f"{TOOLS_NOTE}\n\n{DOCUMENTS}{MOUNTS}")
 
 
 def variant(steps: list[dict]) -> list[dict]:
     """A published task's Mirage variant: the task as published, but
-    with the vfs env's own ``shell`` tool, which the published company
-    has no counterpart of, hidden from every role, so the colleagues and
-    the judge see the tools they see upstream, and with the solver's
-    prompt naming Mirage's commands (``prompt``).
+    with the vfs env's own tools (``TOOLS``) hidden from every role, so
+    the colleagues and the judge see the tools they see upstream, and
+    with the solver's prompt naming Mirage's commands (``prompt``).
 
     Args:
         steps (list[dict]): the published task's steps.
@@ -78,7 +116,7 @@ def variant(steps: list[dict]) -> list[dict]:
         "id": f"{prefix}-vfs-hide-shell",
         "action": "disable",
         "role": "*",
-        "tools": ["shell"],
+        "tools": TOOLS,
         "depends_on": [{"task_step_id": rbac}],
     }
     steps.insert(steps.index(by[rbac]) + 1, hide)

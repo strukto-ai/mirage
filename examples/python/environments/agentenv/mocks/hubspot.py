@@ -40,6 +40,8 @@ SEARCH_LINK_QUERY = (
 )
 # An ID no record holds, for a filter that keeps none.
 NO_RECORD = "0"
+# The most owners HubSpot answers on one page.
+OWNERS_PAGE = 100
 # The object types a person reads and writes, and whether they write them.
 OBJECT_ACCESS = {
     "CONTACT": "AVAILABLE",
@@ -284,7 +286,11 @@ class HubSpot(Service):
             for key, value in minted.items()
             if key.startswith(("owner:", "object:"))
         }
-        for owner in data.get("owners", []):
+        # The mock's pages of owners go by number.
+        for owner in sorted(
+            data.get("owners", []),
+            key=lambda o: int(minted[f"owner:{o['id']}"]),
+        ):
             slug = str(owner["id"])
             row = {
                 "id": minted[f"owner:{slug}"],
@@ -578,10 +584,15 @@ class HubSpot(Service):
         }
 
     async def owners(self) -> list[dict]:
-        page = {"limit": "500"}
-        return (await self.call("GET", "/crm/v3/owners", params=page))[
-            "results"
-        ]
+        found: list[dict] = []
+        page = {"limit": OWNERS_PAGE}
+        while True:
+            answer = await self.call("GET", "/crm/v3/owners", params=page)
+            found += answer["results"]
+            following = (answer.get("paging") or {}).get("next")
+            if not following:
+                return found
+            page = {**page, "after": following["after"]}
 
     @tool()
     async def get_user_details(self) -> dict:

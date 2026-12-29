@@ -20,10 +20,19 @@ from mocks.gdrive import GDrive
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot
 from mocks.linear import Linear
+from mocks.slack_tools import SlackTools
 
 SERVICES = {
     env.name: env
-    for env in (Airtable, GDocs, GDrive, GSheets, HubSpot, Linear)
+    for env in (
+        Airtable,
+        GDocs,
+        GDrive,
+        GSheets,
+        HubSpot,
+        Linear,
+        SlackTools,
+    )
 }
 
 

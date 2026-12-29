@@ -20,10 +20,23 @@ GATEWAY = "gateway"
 DOCUMENTS = (("vfs", "/VFS.md"), ("skill", "/SKILL.md"))
 DAEMON_PORT = 8765
 STARTUP_SECONDS = 60.0
-# How long a request of a mock may take, and one that loads its data.
+# How long a request of a mock or the gateway's clock may take, and one
+# that loads a mock's data.
 REQUEST_SECONDS = 60.0
 LOAD_SECONDS = 600.0
+# How long a write may take at the gateway, which holds a call until the
+# triggers it sets off are done, up to 30 seconds.
+WRITE_SECONDS = 90.0
+# How long the CLI that asked for it waits, so it hears of a write that was
+# made.
+CLI_SECONDS = WRITE_SECONDS + 30
 DRIFT_SECONDS = 1.0
 READ_TTL = 1
+# How often the env looks for a command an agent ran over SSH.
+LOG_SECONDS = 1.0
+# How long a program no one waits for is given to end.
+STOP_SECONDS = 5.0
 LOGIN = "/mirage/login"
 SKILL_LEAD = "Run these commands through this env's `shell` tool.\n\n"
+# The commands that could call the gateway or a mock as someone else.
+HTTP_CLIENTS = ("curl", "wget")

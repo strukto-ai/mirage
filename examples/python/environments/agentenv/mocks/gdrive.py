@@ -21,23 +21,19 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from datetime import datetime, timezone
+from urllib.parse import parse_qs
 
-import anyio
 import httpx
-import uvicorn
 from agentenv_protocol import environment_card, tool
-from constants import LOAD_SECONDS
 from mocks import roster
+from mocks.errors import Refused
 from mocks.google import DOC, FILE, SHEET, Google, cells, quoted
 from mocks.mock import Mock
 from mocks.notice import Notices, Share
-from mocks.proxy import Proxy, QuietServer
+from mocks.proxy import Headers, Proxied, Proxy
 from pypdf import PdfReader
-from services import MOCK_PORT
+from services import MOCK_PORT, PROXIED_PORT
 
-# Where the mock itself listens, on this env's own loopback: every caller
-# reaches it at MOCK_PORT, through the proxy that emails a share.
-PROXIED_PORT = 8091
 # The role the mock grants a share that names none.
 DEFAULT_ROLE = "reader"
 FOLDER = "application/vnd.google-apps.folder"
@@ -49,6 +45,35 @@ EXPORTS = {DOC: "text/markdown", SHEET: "text/csv"}
 # The most characters of text one read answers.
 TEXT_CAP = 1_000_000
 READ_FOLDER = "Cannot read a folder; use gdrive_list_folder"
+NO_PDF = json.dumps(
+    {
+        "error": {
+            "code": 400,
+            "message": "The requested conversion is not supported. This "
+            f"server cannot render {PDF} for this file.",
+        }
+    }
+)
+
+
+async def no_pdf(
+    method: str, path: str, headers: Headers, query: str = ""
+) -> Headers:
+    """Let every Drive, Docs and Sheets request on but a PDF export, which
+    the benchmark's Drive has none of.
+
+    Args:
+        method (str): unused.
+        path (str): the request's path.
+        headers (Headers): its headers.
+        query (str): its query string.
+
+    Raises:
+        Refused: it asks for a Google file as a PDF.
+    """
+    if path.endswith("/export") and PDF in parse_qs(query).get("mimeType", []):
+        raise Refused(400, NO_PDF)
+    return headers
 
 
 def text_of(file: bytes, kind: str) -> str | None:
@@ -152,7 +177,7 @@ def permissions(file: dict) -> Iterator[dict]:
 
 
 @environment_card(name="gdrive")
-class GDrive(Google):
+class GDrive(Proxied, Google):
     """The company's Google Drive."""
 
     name = "gdrive"
@@ -342,8 +367,8 @@ class GDrive(Google):
 
     @classmethod
     def running(cls) -> AbstractContextManager[Mock]:
-        """The mock that Docs and Sheets use too, behind the proxy
-        ``serve`` runs at its address."""
+        """The mock that Docs and Sheets use too, behind the proxy ``serve``
+        runs at its address."""
         return Mock.spawn(
             "gws",
             {},
@@ -352,39 +377,13 @@ class GDrive(Google):
             via=f"http://127.0.0.1:{MOCK_PORT}",
         )
 
-    def serve(self, transport: str = "streamable-http") -> None:
-        """Serve the tools, and at the mock's address the proxy every
-        caller of the mock goes through.
+    def proxy(self, upstream: httpx.AsyncClient) -> Proxy:
+        """The mock's address for every caller.
 
         Args:
-            transport (str): the tools' transport; streamable HTTP is
-                the one agent-env serves an env on.
+            upstream (httpx.AsyncClient): the mock, at its own address.
         """
-        if transport != "streamable-http":
-            raise ValueError(f"the Drive env serves no {transport} transport")
-        if self.mcp is None:
-            self.create_app()
-        anyio.run(self.serving)
-
-    async def serving(self) -> None:
-        """Run the proxy beside the tools' server until that server
-        stops, as it does on SIGTERM."""
-        upstream = httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{PROXIED_PORT}", timeout=LOAD_SECONDS
-        )
-        proxy = QuietServer(
-            uvicorn.Config(
-                Proxy(upstream, self.shared),
-                host="0.0.0.0",
-                port=MOCK_PORT,
-                lifespan="off",
-                log_level="warning",
-            )
-        )
-        async with upstream, anyio.create_task_group() as group:
-            group.start_soon(proxy.serve)
-            await self.mcp.run_streamable_http_async()
-            proxy.should_exit = True
+        return Proxy(upstream, self.shared, no_pdf)
 
     async def shared(
         self,
@@ -800,6 +799,8 @@ class GDrive(Google):
         """Share a file with a person (emailAddress), a domain or anyone,
         as reader, commenter, writer or owner. A person or group shared
         with gets Drive's email unless sendNotificationEmail is false."""
+        if type in ("user", "group") and not emailAddress:
+            raise ValueError(f"sharing with a {type} needs emailAddress")
         body = {
             "role": role,
             "type": type,

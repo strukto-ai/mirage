@@ -22,7 +22,9 @@ import httpx
 import pytest
 from agentenv_protocol import DataPart, EnvironmentTool
 from clock import GatewayClock
-from mirage_workspace import MirageWorkspace
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mirage_workspace import MirageWorkspace, command_word
 from mocks import hubspot as hubspot_module
 from mocks import hubspot_pipelines, roster
 from mocks import linear_wire as wire
@@ -56,11 +58,12 @@ from mocks.linear import Linear, View, patched, words_held
 from mocks.mock import Mock
 from mocks.notice import Share
 from mocks.service import wire_time
-from services import GATEWAY_TOOLS
+from mocks.slack_tools import SlackTools
+from services import GATEWAY_KEPT, GATEWAY_TOOLS, MOUNTED_TOOLS
 
 
 def served(*mocks: type) -> set[str]:
-    """The MCP tools the mock classes serve.
+    """The MCP tools the mock classes serve and the gateway lists.
 
     Args:
         mocks (type): the mock classes.
@@ -72,7 +75,19 @@ def served(*mocks: type) -> set[str]:
         for member in vars(klass).values()
         for mark in getattr(member, "__dict__", {}).values()
         if isinstance(mark, EnvironmentTool)
+        and not hasattr(member, "_aee_hidden_by_default")
     }
+
+
+def test_text_that_looks_like_json_reaches_a_tool_as_text() -> None:
+    app = Linear(Mock("http://linear")).create_app()
+    [found] = [
+        t
+        for t in app._tool_manager.list_tools()
+        if t.name == "linear_list_issues"
+    ]
+    sent = {"query": "null"}
+    assert found.fn_metadata.pre_parse_json(sent) == sent
 
 
 def test_services_on_mocks_use_their_cli_and_available_mounts():
@@ -99,11 +114,11 @@ def test_services_on_mocks_use_their_cli_and_available_mounts():
     assert config["mounts"]["/airtable"] == {
         "vfs": "airtable",
         "config": config["tools"]["airtable"]["config"],
+        "mode": "read",
         "read": "bounded",
         "ttl": 1,
     }
-    assert "/linear" not in config["mounts"]
-    assert "/hubspot" not in config["mounts"]
+    assert not {"/linear", "/hubspot"} & set(config["mounts"])
     assert config["network"]["allowed_domains"] == [
         "gateway",
         "linear",
@@ -596,10 +611,18 @@ def test_the_agents_gws_is_kept_to_what_the_mock_holds():
         ("airtable", (Airtable,)),
         ("hubspot", (HubSpot,)),
         ("gdrive", (GDrive, GDocs, GSheets)),
+        ("slack", (SlackTools,)),
     ],
 )
 def test_the_gateway_tools_named_are_the_ones_the_mock_serves(service, mocks):
     assert set(GATEWAY_TOOLS[service]) == served(*mocks)
+
+
+def test_the_kept_and_the_filed_tools_are_among_them():
+    every = {name for names in GATEWAY_TOOLS.values() for name in names}
+    filed = {name for tools in MOUNTED_TOOLS.values() for name in tools}
+    assert {*GATEWAY_KEPT, *filed} <= every
+    assert not filed & {*GATEWAY_KEPT}
 
 
 def test_a_mocked_services_gateway_commands_are_refused_and_others_kept():
@@ -608,8 +631,14 @@ def test_a_mocked_services_gateway_commands_are_refused_and_others_kept():
     )
     refused = workspace.config("pat@example.com", None)["profiles"]
     commands = refused["default"]["commands"]["gateway"]
-    assert commands["linear-create-comment"] == "deny"
-    assert len(commands) == len(GATEWAY_TOOLS["linear"])
+    assert commands["linear-create-issue"] == {
+        "decision": "deny",
+        "reason": "use the linear command",
+    }
+    assert set(commands) == {
+        command_word(name)
+        for name in set(GATEWAY_TOOLS["linear"]) - set(GATEWAY_KEPT)
+    }
     assert "search-records" not in commands
     assert "slack-send-message" not in commands
 
@@ -1331,6 +1360,25 @@ def test_an_airtable_membership_filter_reads_what_each_cell_holds():
     )
 
 
+async def test_an_airtable_sort_names_its_field_by_fieldid():
+    server = FastMCP("airtable")
+    server.add_tool(Airtable.list_records_for_table)
+
+    (listed,) = await server.list_tools()
+    with pytest.raises(ToolError, match=r"sort\.0\.fieldId\s+Field required"):
+        await server.call_tool(
+            listed.name, {"sort": [{"field": "Service Date"}]}
+        )
+    with pytest.raises(ToolError, match=r"sort\.0\.order\s+Extra inputs"):
+        await server.call_tool(
+            listed.name, {"sort": [{"fieldId": "a", "order": "desc"}]}
+        )
+
+    sort = listed.inputSchema["$defs"]["Sort"]
+    assert sort["required"] == ["fieldId"]
+    assert sort["properties"]["direction"]["enum"] == ["asc", "desc"]
+
+
 def test_an_airtable_cursor_counts_the_records_before_its_page():
     assert decode_offset(encode_offset(1000)) == 1000
     assert decode_offset(None) == 0
@@ -1531,3 +1579,83 @@ async def test_a_service_outside_an_env_keeps_no_roster(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     assert await roster.record("gdrive", ["pat@example.com"]) == 0
+
+
+async def test_hubspots_owners_are_read_page_by_page(monkeypatch):
+    hubspot = HubSpot(Mock("http://hubspot:8090"))
+    asked = []
+
+    async def call(method, path, params):
+        asked.append(params)
+        if "after" in params:
+            return {"results": [{"id": "2"}]}
+        return {"results": [{"id": "1"}], "paging": {"next": {"after": "2"}}}
+
+    monkeypatch.setattr(hubspot, "call", call)
+
+    assert [o["id"] for o in await hubspot.owners()] == ["1", "2"]
+    assert asked == [{"limit": 100}, {"limit": 100, "after": "2"}]
+
+
+async def test_every_page_of_many_owners_is_read(monkeypatch):
+    owners = [
+        {
+            "id": f"owner_{n}",
+            "email": f"o{n}@x.com",
+            "first_name": "O",
+            "last_name": str(n),
+            "is_active": True,
+        }
+        for n in range(250)
+    ]
+    monkeypatch.setattr("mocks.hubspot.standard_settings", lambda: "")
+    hubspot = HubSpot(Mock("http://hubspot:8090"))
+    settings = hubspot.fixture({"owners": owners})["settings"]
+    held = [s["data"] for s in settings if s["kind"] == "owners"]
+    asked = []
+
+    async def call(method, path, params):
+        """A page as the mock cuts it: the rows from an ID on, as seeded."""
+        asked.append(params)
+        assert len(asked) <= 3
+        left = [o for o in held if int(o["id"]) >= int(params.get("after", 0))]
+        page, rest = left[: params["limit"]], left[params["limit"] :]
+        more = {"paging": {"next": {"after": rest[0]["id"]}}} if rest else {}
+        return {"results": page, **more}
+
+    monkeypatch.setattr(hubspot, "call", call)
+
+    found = [o["email"] for o in await hubspot.owners()]
+    assert sorted(found) == sorted(o["email"] for o in owners)
+    assert len(asked) == 3
+
+
+async def test_a_share_that_names_no_one_is_refused_before_it_is_made():
+    drive = GDrive(mock=None)
+
+    with pytest.raises(ValueError, match="needs emailAddress"):
+        await drive.gdrive_share_file("f1")
+
+
+async def test_a_doc_exports_as_text_and_not_as_a_pdf():
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params["mimeType"])
+        return httpx.Response(200)
+
+    mock = httpx.AsyncClient(
+        base_url="http://up", transport=httpx.MockTransport(answer)
+    )
+    client = httpx.AsyncClient(
+        base_url="http://gdrive:8090",
+        transport=httpx.ASGITransport(app=GDrive(mock=None).proxy(mock)),
+    )
+    url = "/drive/v3/files/f1/export"
+
+    text = await client.get(url, params={"mimeType": "text/plain"})
+    pdf = await client.get(url, params={"mimeType": "application/pdf"})
+
+    assert (text.status_code, pdf.status_code) == (200, 400)
+    assert "not supported" in pdf.json()["error"]["message"]
+    assert seen == ["text/plain"]

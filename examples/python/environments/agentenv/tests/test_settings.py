@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 import pytest
+from bundle import SERVICES
 from pydantic import ValidationError
 from settings import Settings
 
@@ -46,3 +49,12 @@ def test_an_ssh_host_key_needs_the_ssh_port(
     monkeypatch.setenv("VFS_SSH_AUTHORIZED_KEYS", "/app/authorized_keys")
 
     assert Settings(_env_file=None).ssh_host_key == "/app/host_key"
+
+
+def test_the_env_takes_every_service_its_image_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VFS_MIRAGE_PYTHON", "python3")
+    monkeypatch.setenv("VFS_SERVICES", SERVICES)
+
+    assert Settings(_env_file=None).services == json.loads(SERVICES)

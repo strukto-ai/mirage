@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import base64
+import logging
+import os
 import shlex
 from collections.abc import Sequence
 
 import frontmatter
+import httpx
 from agentenv_protocol import (
     DATA_OBJECTS_EXTENSION_URI,
     DEFAULT_ROLE,
@@ -34,13 +38,25 @@ from agentenv_protocol import (
 )
 from agentenv_protocol.types import FileWithBytes
 from clock import GatewayClock
-from constants import ACTING_USER, CLOCK, LOGIN, SKILL_LEAD, SNAPSHOT
+from constants import (
+    ACTING_USER,
+    CLOCK,
+    LOG_SECONDS,
+    LOGIN,
+    SKILL_LEAD,
+    SNAPSHOT,
+)
 from daemon import Daemon
+from mcp import McpError
+from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 from mirage_workspace import MirageWorkspace
 from parts import content
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from wire import connected
+
+logger = logging.getLogger(__name__)
 
 
 def file_part(path: str, data: bytes) -> FilePart:
@@ -59,8 +75,9 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 @environment_card(name="vfs")
 class VFSEnvironment(AgentEnvEnvironment):
-    """The env gateway's tools as commands in a Mirage workspace; its
-    one tool is ``shell``.
+    """The env gateway's tools as commands in a Mirage workspace, run with
+    ``shell``. Where ``MIRAGE_QUICKJS_HOME`` is set, ``code_execute`` runs
+    programs there too.
 
     Args:
         daemon (Daemon): the Mirage daemon the workspaces live on.
@@ -76,11 +93,21 @@ class VFSEnvironment(AgentEnvEnvironment):
         services: Sequence[str] = (),
     ) -> None:
         self.daemon = daemon
+        self.gateway_url = gateway_url
         self.clock = GatewayClock()
         self.workspace = MirageWorkspace(
             gateway_url, daemon, self.clock, services
         )
         self.acting_user: str | None = None
+        self.logging: asyncio.Task[None] | None = None
+
+    def create_app(self) -> FastMCP:
+        """The MCP server of the env's tools, ``code_execute`` where a
+        workspace can run it."""
+        app = super().create_app()
+        if not os.environ.get("MIRAGE_QUICKJS_HOME"):
+            app.remove_tool("code_execute")
+        return app
 
     def user(self, role: str | None = None) -> str:
         """Who the tools are called as for a caller: the acting user,
@@ -104,6 +131,10 @@ class VFSEnvironment(AgentEnvEnvironment):
         async def login(request: Request) -> JSONResponse:
             user = self.user()
             workspace_id = await self.workspace.get(user)
+            if self.workspace.services and (
+                self.logging is None or self.logging.done()
+            ):
+                self.logging = asyncio.create_task(self.log_commands(user))
             return JSONResponse(
                 {"workspace": workspace_id, "ssh_port": ssh_port, "user": user}
             )
@@ -111,6 +142,37 @@ class VFSEnvironment(AgentEnvEnvironment):
         if self.mcp is None:
             self.create_app()
         self.mcp.custom_route(LOGIN, methods=["GET"])(login)
+
+    async def log_commands(self, user: str) -> None:
+        """Leave a call of ``user``'s in the gateway's log after the lines
+        they run over SSH, one for those since the last look. The judges
+        take a message that came after the last call in it as one the agent
+        never saw, and a line that reads a mount or runs a service's CLI
+        makes none.
+
+        Args:
+            user (str): who the lines run as.
+        """
+        logged = 0
+        while True:
+            try:
+                ran = await self.daemon.ran(self.workspace.held[user])
+                if ran != logged:
+                    async with connected(self.gateway_url, user) as session:
+                        answer = await session.call_tool("get_time", {})
+                    if answer.isError:
+                        logger.warning("a line of %s's was not logged", user)
+                    else:
+                        logged = ran
+            except (httpx.HTTPError, McpError, OSError) as exc:
+                logger.warning("a line of %s's was not logged (%r)", user, exc)
+            await asyncio.sleep(LOG_SECONDS)
+
+    def stop_logging(self) -> None:
+        """End ``log_commands``."""
+        if self.logging is not None:
+            self.logging.cancel()
+            self.logging = None
 
     @extension(
         uri=ACTING_USER, description="Set the user the tools are called as."
@@ -152,9 +214,53 @@ class VFSEnvironment(AgentEnvEnvironment):
         text = done["stdout"]
         if done["stderr"]:
             text = f"{text}\n{done['stderr']}" if text else done["stderr"]
+        if done["decision"]:
+            reason = f"policy denied: {done['decision']['reason']}"
+            text = f"{text.rstrip()}\n{reason}"
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
             isError=done["exit_code"] != 0,
+        )
+
+    @tool()
+    async def code_execute(
+        self, code: str, context: ToolContext
+    ) -> CallToolResult:
+        """Run JavaScript code to orchestrate/compose tool calls
+        - Each call evaluates an async module in a fresh QuickJS context.
+        - Call nested tools with `await tools.mcp__server__tool(args)`.
+        - Use `Promise.all` for independent calls.
+        - MCP results include `content`, optional `structuredContent`, and `isError`.
+
+        Global helpers
+        - `text(value)` appends output. `exit()` ends the script.
+        - `store(key, value)` saves a serializable value for later calls in this session.
+        - `load(key)` returns the saved value or `undefined` for a missing key.
+        - `ALL_TOOLS` lists the enabled tools as `{ name, description }` entries.
+
+        Filter `ALL_TOOLS` by name or description to find deferred tools.
+
+        ### `tool_search`
+        Use `await tools.tool_search({query: "..."})` to rank tools.
+        Inspect the TypeScript declaration before calling `tools[match.name](args)`.
+
+        exec tool declaration:
+        ```ts
+        declare const tools: { tool_search(args: {
+          // Maximum number of tools to return. Defaults to 8.
+          limit?: number;
+          // Search query for deferred tools.
+          query: string;
+        }): Promise<{ tools: Array<{ description: string; name: string; }>; }>; };
+        ```
+
+        Searchable sources
+        - gateway"""  # noqa: E501
+        workspace_id = await self.workspace.get(self.user(context.caller.role))
+        done = await self.daemon.code_execute(workspace_id, code)
+        return CallToolResult(
+            content=[TextContent(type="text", text=done["text"])],
+            isError=done["is_error"],
         )
 
     @agent_skill
@@ -228,4 +334,5 @@ class VFSEnvironment(AgentEnvEnvironment):
     @reset_data
     async def close(self) -> None:
         """Delete every workspace."""
+        self.stop_logging()
         await self.workspace.close()

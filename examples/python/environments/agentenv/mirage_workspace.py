@@ -14,15 +14,26 @@
 
 import asyncio
 import logging
+import os
 from collections.abc import Sequence
 from urllib.parse import urlparse
 
 import httpx
 from agentenv_protocol import ROLE_HEADER
 from clock import GatewayClock
-from constants import GATEWAY, READ_TTL
+from constants import GATEWAY, HTTP_CLIENTS, READ_TTL
 from daemon import Daemon
-from services import CLIS, GATEWAY_TOOLS, MOUNTED, NOT_OURS, account
+from services import (
+    CLIS,
+    GATEWAY_KEPT,
+    GATEWAY_TOOLS,
+    MOUNTED,
+    MOUNTED_READS,
+    MOUNTED_TOOLS,
+    NOT_OURS,
+    WALK_LIMITS,
+    account,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +104,8 @@ class MirageWorkspace:
         return tools
 
     def mounts(self, user: str) -> dict:
-        """The mounts of the services that have one, read as ``user``.
+        """The mounts of the services that have one, read as ``user`` and
+        written through their CLIs alone.
         Each keeps what it read for a second at most: the colleagues, the
         scripted events and the judges write to the same mocks through the
         gateway, past this workspace, so a file or listing kept longer
@@ -107,8 +119,14 @@ class MirageWorkspace:
             f"/{name}": {
                 "vfs": name,
                 "config": account(name, user),
+                "mode": "read",
                 "read": "bounded",
                 "ttl": READ_TTL,
+                **(
+                    {"command_limits": {"@all": {"walk_limit": limit}}}
+                    if (limit := WALK_LIMITS.get(name))
+                    else {}
+                ),
             }
             for name in self.services
             if name in MOUNTED
@@ -125,6 +143,7 @@ class MirageWorkspace:
         config: dict = {
             "mounts": {
                 "/": {"vfs": "ram", "mode": "write"},
+                "/tmp": {"vfs": "ram", "mode": "write"},
                 **mounts,
             },
             "tools": self.tools(user),
@@ -137,16 +156,36 @@ class MirageWorkspace:
         }
         if mounts:
             config["cache"] = {"type": "ram"}
+        if os.environ.get("MIRAGE_QUICKJS_HOME"):
+            config["machines"] = {
+                "js": {"provider": "in_process", "runtime": "quickjs"}
+            }
+            # Mirage offers code_execute only where a mount may execute.
+            config["mounts"]["/"]["mode"] = "exec"
         gateway = {
-            command_word(name): "deny"
+            command_word(name): {
+                "decision": "deny",
+                "reason": f"use the {CLIS.get(service, service)} command",
+            }
             for service in self.services
             for name in GATEWAY_TOOLS.get(service, ())
+            if name not in GATEWAY_KEPT
         }
-        refused: dict = {GATEWAY: gateway} if gateway else {}
+        for service in self.services:
+            for name, refusal in MOUNTED_TOOLS.get(service, {}).items():
+                gateway[command_word(name)] = refusal
+        # The gateway and the mocks take any caller at its word.
+        refused: dict = dict.fromkeys(HTTP_CLIENTS, "deny")
+        if gateway:
+            refused[GATEWAY] = gateway
+        for name in self.services:
+            if name in MOUNTED_READS:
+                refused.setdefault(CLIS.get(name, name), {}).update(
+                    MOUNTED_READS[name]
+                )
         if "gdrive" in self.services:
-            refused["gws"] = dict.fromkeys(NOT_OURS, "deny")
-        if refused:
-            config["profiles"] = {"default": {"commands": refused}}
+            refused["gws"].update(dict.fromkeys(NOT_OURS, "deny"))
+        config["profiles"] = {"default": {"commands": refused}}
         if now is not None:
             config["system_time"] = now
         if self.clock.timezone is not None:
@@ -168,7 +207,9 @@ class MirageWorkspace:
 
     async def get(self, user: str) -> str:
         """The id of ``user``'s workspace, created at its first call and
-        cloned onto the gateway's clock when it drifted off it.
+        cloned onto the gateway's clock when it drifted off it. In Code
+        Mode it is kept, its clock behind a gateway's that moved: a clone
+        has no machines, so it would lose ``code_execute``.
 
         Args:
             user (str): who its CLI calls as.
@@ -180,8 +221,10 @@ class MirageWorkspace:
                 created = await self.daemon.create(self.config(user, now))
                 return self.hold(user, created, now)
             mark = self.marks.get(user)
-            if now is None or (
-                mark is not None and not self.clock.drifted(mark, now)
+            if (
+                now is None
+                or os.environ.get("MIRAGE_QUICKJS_HOME")
+                or (mark is not None and not self.clock.drifted(mark, now))
             ):
                 return held
             # Mounts of its own: the workspace it is cloned from is deleted.
@@ -214,7 +257,14 @@ class MirageWorkspace:
         Args:
             user (str): who its CLI calls as.
             tar (bytes): the snapshot.
+
+        Raises:
+            ValueError: in Code Mode, whose machine a snapshot leaves out.
         """
+        if os.environ.get("MIRAGE_QUICKJS_HOME"):
+            raise ValueError(
+                "a snapshot has no machines, so it would lose code_execute"
+            )
         async with self.lock:
             now = await self.clock.now()
             override: dict = {
