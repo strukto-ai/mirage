@@ -907,6 +907,7 @@ class IndexedRAMVFS(RAMVFS):
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
         self.search_in_walk_order = spec.get("search_in_walk_order", False)
+        self.read_many_complete = spec.get("read_many_complete", False)
         self.inline_cap: int | None = spec.get("inline_cap")
         self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)
         self.refuse_search: str | None = spec.get("refuse_search")
@@ -953,6 +954,11 @@ class IndexedRAMVFS(RAMVFS):
         for path in reversed(paths):
             data = self._store.files.get(path.mount_path)
             if data is None:
+                if (
+                    self.read_many_complete
+                    and path.mount_path in self._store.dirs
+                ):
+                    yield FileRead(path, b"", await super().stat(path))
                 continue
             if first_lines is not None:
                 data = b"".join(data.splitlines(keepends=True)[:first_lines])

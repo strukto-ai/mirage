@@ -404,6 +404,53 @@ async def test_missing_batch_needs_no_followup(with_file: bool) -> None:
     assert not vfs.reads and not vfs.stats and not vfs.listings
 
 
+class CompleteVFS(GroupedVFS):
+    read_many_complete = True
+
+
+@pytest.mark.parametrize(
+    ("command", "output", "error", "first"),
+    [
+        ("wc -c", "8 /db/a\n0 /db/empty\n8 total\n", "wc: /db/m", 0),
+        ("head -qn 1", "one\n", "head: cannot open '/db/m' for reading", 1),
+    ],
+)
+async def test_complete_batch_keeps_empty_files_beside_a_miss(
+    command: str, output: str, error: str, first: int
+) -> None:
+    vfs = CompleteVFS()
+    assert await _run(vfs, f"{command} /db/a /db/m /db/empty") == (
+        output,
+        f"{error}: No such file or directory\n",
+        1,
+    )
+    assert vfs.groups == [(["a", "m", "empty"], first, None)]
+    assert not vfs.stats and not vfs.reads and not vfs.listings
+
+
+@pytest.mark.parametrize("issue", ["decline", "fail", "oversize"])
+async def test_complete_batch_only_confirms_actual_omissions(
+    issue: str,
+) -> None:
+    vfs = CompleteVFS(issue)
+    assert await _run(vfs, "cat /db/a /db/b /db/empty") == (
+        "one\ntwo\nthree\nfour",
+        "",
+        0,
+    )
+    assert "b" in vfs.reads
+
+
+async def test_duplicate_rows_do_not_prove_other_paths_missing() -> None:
+    vfs = CompleteVFS("duplicate")
+    assert await _run(vfs, "cat /db/b /db/m") == (
+        "three\nfour",
+        "cat: /db/m: No such file or directory\n",
+        1,
+    )
+    assert "m" in vfs.stats
+
+
 class StatsTogetherVFS(GroupedVFS):
     """A mount whose batch leaves missing files out, as ``read_many``
     may, and whose stat of one waits, a bounded number of scheduler

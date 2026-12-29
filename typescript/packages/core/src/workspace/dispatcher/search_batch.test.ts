@@ -1328,9 +1328,12 @@ it('skips staged files before requesting a batch from the root mount', async () 
   }
 })
 
-it('keeps the namespace and drops a missing batch answer after a change', async () => {
+it.each([false, true])('rechecks batch misses after writes (complete=%s)', async (complete) => {
   class MissingRAM extends RAMVFS {
+    override readonly readManyComplete = complete
+
     override async *readMany(paths: readonly PathSpec[]): AsyncIterable<MissingPathError> {
+      if (this.readManyComplete) return
       for (const path of paths) {
         await Promise.resolve()
         yield new MissingPathError(path)

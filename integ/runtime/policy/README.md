@@ -22,6 +22,8 @@ metadata is checked before and after unlink, hide and stat-hook refusal.
 `indexed.json` runs the built-in commands over a custom VFS with grouped search
 and batched reads. It checks mixed and nested mounts, backend calls, candidate
 limits, access checks, line windows, filtered walks and archive contents.
+Set `read_many_complete` on an indexed mount to return rows for directories
+as well as files. A completed batch then skips only missing paths.
 
 `search_outcomes.json` pins every way the search of one folder can end. Each
 command searches `/db/a /db/b /db/c`, and `/db/b` is the one that goes wrong:

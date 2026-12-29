@@ -1459,11 +1459,18 @@ async def test_root_batch_skips_staged_files_before_backend_io() -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_batch_rechecks_namespace_and_changes() -> None:
+@pytest.mark.parametrize("complete", [False, True])
+async def test_missing_batch_rechecks_namespace_and_changes(
+    complete: bool,
+) -> None:
     class MissingRAM(RAMVFS):
+        read_many_complete = complete
+
         async def read_many(
             self, paths: Sequence[PathSpec], **kwargs: Any
         ) -> AsyncIterator[MissingPathError]:
+            if self.read_many_complete:
+                return
             for path in paths:
                 yield MissingPathError(path)
 

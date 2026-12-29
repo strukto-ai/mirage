@@ -26,12 +26,12 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
 | `tail -n 5` | `last_lines=5` | The last 5 lines |
 | `wc -c`, `stat`, `ls` | `first_lines=0` | Nothing, only `stat` |
 
-| For a path that is | Do this |
+| For a path that is | Default behavior |
 | --- | --- |
 | A file | `yield FileRead(path, data, stat)` |
 | Known to be missing | `yield MissingPathError(path)` |
 | A folder, or you're unsure | Skip it. Mirage calls `stat` for the paths you skip, as many at once as your mount's `concurrent_reads` (`concurrentReads` in TypeScript), then `read` for any file it finds. |
-| Any path, when you can't batch this call | `return` before the first `yield` |
+| Any path, when you can't batch this call | Return `None` or `null` from the hook, or end the default stream before the first `yield`. |
 
 - `stat` describes the whole file, even when `data` is only some lines.
   It's required when `first_lines=0`.
@@ -143,12 +143,14 @@ An eligible `rg -c needle a b c` or `rg --count-matches needle a b c`
 can then use a single batch for both the stats and the data.
 
 Accept `inline_bytes` (`inlineBytes`) and keep the **sum** of the returned
-data lengths within that allowance. Skip directories and uncertain paths.
+data lengths within that allowance. By default, skip directories and
+uncertain paths. [Complete batches](#skip-extra-calls-for-missing-paths)
+must include directory rows.
 For a whole file larger than the remaining allowance, return its stat
 with the full byte length and empty data (`FileRead(path, b"", stat)` or
 `{ path, data: new Uint8Array(), stat }`). Mirage can then stream the file
 on demand without a separate stat. Avoid downloading it during the batch.
-Mirage probes omitted paths and walks directories normally. If the mount
+By default Mirage probes omitted paths and walks directories normally. If the mount
 leaves out every path, the search can cost one extra batch.
 
 The flag defaults to false. Leave it off when discovering a file's size
@@ -162,6 +164,30 @@ search read small files in parallel. Only set it when the files fit in
 the read-ahead window together. With eight concurrent reads and a 1 MiB
 window, that means at most 128 KiB per file. Leave it off for mixed or
 unknown sizes so the search can use listing metadata.
+
+### Skip extra calls for missing paths
+
+If one query finds **every existing path** in the request, set
+`read_many_complete = True` in Python or
+`override readonly readManyComplete = true` in TypeScript on your VFS.
+Then omit missing paths from the results. For example, if
+`cat a b c` gets rows for `a` and `c`, Mirage prints both files and
+reports `b` missing without another backend call. The same applies to
+metadata requests such as `wc -c` and line windows such as `head -n 1`.
+
+- Return a row for each existing path, including empty files. For a
+  directory, even one implied by nested keys, return its directory stat
+  and empty data. Mirage handles the directory normally.
+- Include files that exceed the byte budget. For a whole file, you can
+  return empty data and its stat with the full size so Mirage can read
+  it separately.
+- A completed empty stream means **all paths are missing**. To decline a
+  request, return `None` or `null` from a function that returns the stream.
+  A bare `return` inside a generator ends it successfully. A failed stream,
+  including one that raises `ENOENT`, proves nothing about the other paths.
+
+Leave the setting off if a query can skip an existing path or miss a
+directory. You can still confirm individual misses as shown below.
 
 ### Confirm a missing path
 

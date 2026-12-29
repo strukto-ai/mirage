@@ -214,6 +214,10 @@ class VFS:
     # files that fit the parallel window. See docs/home/integration/lines.mdx.
     bounded_read_ahead: bool = False
 
+    # A completed read_many stream includes every existing path. Only
+    # missing paths may be omitted, even for metadata and line windows.
+    read_many_complete: bool = False
+
     # True when read_many(first_lines=0) makes one separate request for
     # each operand. A names-only listing can then avoid speculative stats.
     individual_stat_requests: bool = False
@@ -694,10 +698,12 @@ class VFS:
     ) -> BatchStream[FileRead | MissingPathError]:
         """Read regular files together, in any order.
 
-        Return None to decline. Omit uncertain paths so ordinary reads
-        can report their errors. Yield MissingPathError(path) for a key
-        that holds no file or explicit or implicit directory. Only return
-        a line window when requested.
+        Return None to decline. By default, omit uncertain paths and
+        yield MissingPathError(path) for a key that holds no file or
+        explicit or implicit directory. With ``read_many_complete``, omit
+        only those missing keys. Include directories with empty data and
+        their stat. An empty stream then means every path is missing.
+        Only return a line window when requested.
         Preserve line endings and count a final unterminated line.
         ``first_lines=0`` asks for each file's stat alone: a row without
         a stat answers nothing. An opted-in provider can declare a

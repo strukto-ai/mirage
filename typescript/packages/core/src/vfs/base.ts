@@ -284,6 +284,10 @@ export class VFS<A extends BackendClient = BackendClient> {
    * files that fit the parallel window. See docs/home/integration/lines.mdx. */
   readonly boundedReadAhead: boolean = false
 
+  /** A completed readMany stream includes every existing path. Only
+   * missing paths may be omitted, even for metadata and line windows. */
+  readonly readManyComplete: boolean = false
+
   /** A stat-only readMany sends one request per operand. Names-only
    * listings can then avoid speculative stats. */
   readonly individualStatRequests: boolean = false
@@ -661,9 +665,11 @@ export class VFS<A extends BackendClient = BackendClient> {
 
   /**
    * Read regular files together, in any order. Return null to decline.
-   * Omit uncertain paths so ordinary reads can report their errors. Yield
-   * `new MissingPathError(path)` for a key that holds no file or explicit or
-   * implicit directory.
+   * By default, omit uncertain paths and yield `new MissingPathError(path)`
+   * for a key that holds no file or explicit or implicit directory. With
+   * `readManyComplete`, omit only those missing keys. Include directories
+   * with empty data and their stat. An empty stream then means every path
+   * is missing.
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line. `firstLines: 0`
    * asks for each file's stat alone. An opted-in provider can inspect

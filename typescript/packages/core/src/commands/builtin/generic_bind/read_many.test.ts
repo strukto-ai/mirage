@@ -633,6 +633,10 @@ describe('MountEntry.readMany and the stored listings', () => {
   })
 })
 
+class CompleteVFS extends GroupedVFS {
+  override readonly readManyComplete = true
+}
+
 // A mount whose batch leaves missing files out, as readMany may, and whose
 // stat of one waits, a bounded number of scheduler turns, until the stats of
 // all three have been in flight at once.
@@ -711,6 +715,44 @@ class GrownVFS extends BoundedVFS {
 }
 
 describe('confirmed absence through Workspace.shell', () => {
+  it.each([
+    ['wc -c', '8 /db/a\n0 /db/empty\n8 total\n', 'wc: /db/m', 0],
+    ['head -qn 1', 'one\n', "head: cannot open '/db/m' for reading", 1],
+  ] as const)(
+    'keeps empty files beside a miss in a complete %s batch',
+    async (command, output, error, first) => {
+      const vfs = new CompleteVFS()
+      expect(await run(vfs, `${command} /db/a /db/m /db/empty`)).toEqual([
+        output,
+        `${error}: No such file or directory\n`,
+        1,
+      ])
+      expect(vfs.groups).toEqual([[['a', 'm', 'empty'], first, undefined]])
+      expect(vfs.stats).toEqual([])
+      expect(vfs.reads).toEqual([])
+      expect(vfs.listings).toEqual([])
+    },
+  )
+
+  it.each(['decline', 'fail', 'oversize'])(
+    'only confirms actual omissions from a complete batch (%s)',
+    async (issue) => {
+      const vfs = new CompleteVFS(issue)
+      expect(await run(vfs, 'cat /db/a /db/b /db/empty')).toEqual(['one\ntwo\nthree\nfour', '', 0])
+      expect(vfs.reads).toContain('b')
+    },
+  )
+
+  it('does not infer other misses from a batch with duplicate rows', async () => {
+    const vfs = new CompleteVFS('duplicate')
+    expect(await run(vfs, 'cat /db/b /db/m')).toEqual([
+      'three\nfour',
+      'cat: /db/m: No such file or directory\n',
+      1,
+    ])
+    expect(vfs.stats).toContain('m')
+  })
+
   it('reports a failed listing beside the counts of batched files', async () => {
     const vfs = new GrownVFS()
     expect(await run(vfs, 'rg -c one /db/dir /db/a /db/b')).toEqual([

@@ -917,6 +917,67 @@
       ]
     },
     {
+      "id": "complete_batches_skip_extra_probes_for_missing_files",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {"vfs": "indexed", "read_many_complete": true, "files": {"dir/a": "one\n", "b": "two\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "cat /db/missing",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "cat: /db/missing: No such file or directory\n",
+            "native_calls": ["read_many /db/missing"],
+            "backend_counts": {"read_many": 1, "batch_files": 0, "stat": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/dir/a /db/dir/missing /db/b",
+          "expect": {
+            "exit": 1,
+            "stdout": "one\ntwo\n",
+            "stderr": "cat: /db/dir/missing: No such file or directory\n",
+            "native_calls": ["read_many /db/dir/a /db/dir/missing /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "stat": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "wc -c /db/x /db/y /db/z",
+          "expect": {
+            "exit": 1,
+            "stdout": "0 total\n",
+            "stderr": "wc: /db/x: No such file or directory\nwc: /db/y: No such file or directory\nwc: /db/z: No such file or directory\n",
+            "native_calls": ["read_many first_lines=0 /db/x /db/y /db/z"],
+            "backend_counts": {"read_many": 1, "batch_files": 0, "stat": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "jq . /db/x.json /db/y.json /db/z.json",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "jq: error: Could not open file /db/x.json: No such file or directory\njq: error: Could not open file /db/y.json: No such file or directory\njq: error: Could not open file /db/z.json: No such file or directory\n",
+            "native_calls": ["read_many /db/x.json /db/y.json /db/z.json"],
+            "backend_counts": {"read_many": 1, "batch_files": 0, "stat": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/dir /db/absent",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "cat: /db/dir: Is a directory\ncat: /db/absent: No such file or directory\n",
+            "native_calls": ["read_many /db/dir /db/absent", "stat /db/dir"],
+            "backend_counts": {"read_many": 1, "batch_files": 0, "stat": 1, "readdir": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_walks_only_siblings_that_decline",
       "world": {
         "track_reads": true,

@@ -3578,11 +3578,9 @@ class MountEntry:
         not sent when they answer every one. A whole read skips listed
         folders and files sized past the remaining budget. The VFS gets
         that budget as ``inline_bytes`` if its ``read_many`` accepts it.
-        An explicit request for bytes names a command's own operands,
-        which it opens one by one: each one the VFS was asked for and left
-        out is stat'ed (``_with_misses``). A request for stats alone
-        leaves them to the command, which may list a folder rather than
-        stat it.
+        A complete batch confirms any omitted operands as missing.
+        Otherwise we stat omitted operands for byte requests and leave
+        metadata probes to the command, which may list a folder instead.
 
         Args:
             paths (list[str]): admitted virtual files.
@@ -3605,7 +3603,7 @@ class MountEntry:
                 first_lines,
                 last_lines,
                 inline_bytes,
-                explicit=explicit and not rows_only,
+                explicit=explicit,
                 metadata_fields=metadata_fields,
             )
 
@@ -3655,8 +3653,7 @@ class MountEntry:
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
             metadata_fields (MetadataFields): fields for metadata-only reads.
-            explicit (bool): whether to add a row for each of ``scopes``
-                the VFS left out and a stat finds missing.
+            explicit (bool): whether to confirm missing command operands.
         """
         asked = [scope for path, scope in scopes.items() if self.spells(path)]
         if not asked:
@@ -3671,6 +3668,7 @@ class MountEntry:
             and "metadata_fields" in names
         ):
             hints["metadata_fields"] = metadata_fields
+        complete = self.vfs.read_many_complete
         answer = hook(
             asked,
             first_lines=first_lines,
@@ -3680,8 +3678,10 @@ class MountEntry:
         stream = await answer if inspect.isawaitable(answer) else answer
         if stream is None:
             return None
+        if explicit and (complete or first_lines != 0):
+            stream = self._with_misses(stream, asked, complete)
         return await BatchCollector().reads(
-            self._with_misses(stream, scopes) if explicit else stream,
+            stream,
             scopes,
             limit,
             first_lines is None and last_lines is None,
@@ -3693,33 +3693,36 @@ class MountEntry:
     async def _with_misses(
         self,
         stream: AsyncIterator[FileRead | MissingPathError],
-        scopes: Mapping[str, PathSpec],
+        asked: Sequence[PathSpec],
+        complete: bool,
     ) -> AsyncIterator[FileRead | MissingPathError]:
-        """``stream``'s rows, then a miss for each of ``scopes`` they left
-        out that a stat finds nothing at. The stats are asked as many at
-        once as the VFS reads, so the operands a batch did not answer
-        (missing ones) cost one round between them, and the misses count
-        toward the batch's memory like the VFS's own. A path a stat finds
-        stays out, for its own read, which takes the stat from the
-        running command's probe (``call``); so does a path whose stat
-        fails.
+        """Confirm omitted operands only after the stream ends normally.
+
+        Count rows before the collector drops directories or oversized
+        files. Inferred misses go through the same memory and namespace
+        checks as explicit ones. For a partial batch, probe in parallel
+        and leave any path a stat finds or fails on to its ordinary read.
 
         Args:
             stream (AsyncIterator[FileRead | MissingPathError]): the VFS's
                 rows.
-            scopes (Mapping[str, PathSpec]): the requested files by
-                virtual path, keyed below the mount.
+            asked (Sequence[PathSpec]): paths sent to the VFS.
+            complete (bool): whether omissions prove absence.
         """
-        seen: set[str] = set()
+        pending = {scope.virtual: scope for scope in asked}
         try:
             async for row in stream:
-                seen.add(row.path.virtual)
+                if pending.pop(row.path.virtual, None) is None and complete:
+                    # A duplicate or unexpected row makes omissions ambiguous.
+                    pending.clear()
                 yield row
         finally:
             await close_quietly(stream)
-        left = [
-            scope for virtual, scope in scopes.items() if virtual not in seen
-        ]
+        if complete:
+            for scope in pending.values():
+                yield MissingPathError(scope)
+            return
+        left = list(pending.values())
 
         async def missing(scope: PathSpec) -> bool:
             try:

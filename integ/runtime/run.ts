@@ -205,6 +205,7 @@ interface MountSpecJson {
   walk_limit?: number
   search_limit?: number
   search_in_walk_order?: boolean
+  read_many_complete?: boolean
   decline_search?: string
   inline_cap?: number
   // An index written for literals alone: with no texts it answers from them,
@@ -931,6 +932,7 @@ class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
   override readonly searchInWalkOrder: boolean
+  override readonly readManyComplete: boolean
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
   private readonly refuseSearch: string | undefined
@@ -944,6 +946,7 @@ class IndexedRAMVFS extends RAMVFS {
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
     this.searchInWalkOrder = spec.search_in_walk_order ?? false
+    this.readManyComplete = spec.read_many_complete ?? false
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
     this.refuseSearch = spec.refuse_search
@@ -984,7 +987,12 @@ class IndexedRAMVFS extends RAMVFS {
     this.asked.push(`read_many${window} ${names}`)
     for (const path of [...paths].reverse()) {
       let data = this.store.files.get(path.mountPath)
-      if (data === undefined) continue
+      if (data === undefined) {
+        if (this.readManyComplete && this.store.dirs.has(path.mountPath)) {
+          yield { path, data: new Uint8Array(), stat: await super.stat(path) }
+        }
+        continue
+      }
       if (firstLines !== undefined || lastLines !== undefined) {
         const lines = DEC.decode(data).split(/(?<=\n)/)
         data = ENC.encode(

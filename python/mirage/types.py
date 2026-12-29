@@ -1441,12 +1441,12 @@ class FileEntry:
 
 @dataclass(frozen=True, slots=True)
 class FileRead:
-    """One regular file answered by a batch read.
+    """One path answered by a batch read.
 
     Args:
         path (PathSpec): one of the requested paths.
-        data (bytes): the requested lines, or the complete file by default.
-        stat (FileStat | None): metadata for the complete file.
+        data (bytes): the requested lines or whole file, empty for a directory.
+        stat (FileStat | None): metadata for the whole file or directory.
     """
 
     path: PathSpec

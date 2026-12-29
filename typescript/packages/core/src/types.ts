@@ -1374,12 +1374,12 @@ export interface ReadRange {
   size?: number
 }
 
-/** One regular file answered by a batch read. Mirrors Python's FileRead. */
+/** One path answered by a batch read. Mirrors Python's FileRead. */
 export interface FileRead {
   readonly path: PathSpec
-  /** The requested lines, or the complete file by default. */
+  /** The requested lines or whole file, empty for a directory. */
   readonly data: Uint8Array
-  /** Metadata for the complete file. */
+  /** Metadata for the whole file or directory. */
   readonly stat?: FileStat
 }
 

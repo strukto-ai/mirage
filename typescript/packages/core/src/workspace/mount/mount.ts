@@ -2960,11 +2960,10 @@ export class MountEntry {
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
    * whole read skips listed folders and files sized past the remaining budget.
-   * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
-   * names a command's own operands, which it opens one by one: each one the
-   * VFS was asked for and left out is stat'ed (`withMisses`). A request for
-   * stats alone leaves them to the command, which may list a folder rather
-   * than stat it.
+   * The VFS gets that budget as `inlineBytes`. A complete batch confirms any
+   * omitted operands as missing. Otherwise we stat omitted operands for byte
+   * requests and leave metadata probes to the command, which may list a
+   * folder instead.
    */
   async readMany(
     paths: readonly string[],
@@ -2996,10 +2995,11 @@ export class MountEntry {
       const asked = [...scopes].flatMap(([path, scope]) => (this.spells(path) ? [scope] : []))
       if (asked.length === 0) return null
       return this.framed(async () => {
+        const complete = this.vfs.readManyComplete
         const stream = await this.vfs.readMany(asked, { ...options, inlineBytes })
         if (stream === null) return null
         return new BatchCollector().reads(
-          explicit && !rowsOnly ? this.withMisses(stream, scopes) : stream,
+          explicit && (complete || !rowsOnly) ? this.withMisses(stream, asked, complete) : stream,
           scopes,
           limit,
           whole,
@@ -3012,28 +3012,34 @@ export class MountEntry {
   }
 
   /**
-   * `stream`'s rows, then a miss for each of `scopes` they left out that a
-   * stat finds nothing at. The stats are asked as many at once as the VFS
-   * reads, so the operands a batch did not answer (missing ones) cost one
-   * round between them, and the misses count toward the batch's memory like
-   * the VFS's own. A path a stat finds stays out, for its own read, which
-   * takes the stat from the running command's probe (`call`); so does a path
-   * whose stat fails. Mirrors Python's `_with_misses`.
+   * Confirm omitted operands only after the stream ends normally. Count rows
+   * before the collector drops directories or oversized files. Inferred
+   * misses go through the same memory and namespace checks as explicit ones.
+   * For a partial batch, probe in parallel and leave any path a stat finds
+   * or fails on to its ordinary read. Mirrors Python's `_with_misses`.
    */
   private async *withMisses(
     stream: AsyncIterable<FileRead | MissingPathError>,
-    scopes: ReadonlyMap<string, PathSpec>,
+    asked: readonly PathSpec[],
+    complete: boolean,
   ): AsyncIterable<FileRead | MissingPathError> {
-    const seen = new Set<string>()
+    const pending = new Map(asked.map((scope) => [scope.virtual, scope]))
     try {
       for await (const row of stream) {
-        seen.add(row.path.virtual)
+        if (!pending.delete(row.path.virtual) && complete) {
+          // A duplicate or unexpected row makes omissions ambiguous.
+          pending.clear()
+        }
         yield row
       }
     } finally {
       await closeQuietly(stream)
     }
-    const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
+    if (complete) {
+      for (const scope of pending.values()) yield new MissingPathError(scope)
+      return
+    }
+    const left = [...pending.values()]
     const missing = async (scope: PathSpec): Promise<boolean> => {
       try {
         await this.call('stat', scope.virtual)
