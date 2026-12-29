@@ -60,6 +60,12 @@ describe('normalizeFields', () => {
     expect(out).toEqual({ accessKeyId: 'AKIA', endpoint: 'https://x' })
   })
 
+  it("an alias lands on its field, beside the field's own name", () => {
+    const spec = { aliases: { developer_token: 'accessToken' } }
+    expect(normalizeFields({ developer_token: 't' }, spec)).toEqual({ accessToken: 't' })
+    expect(normalizeFields({ access_token: 't' }, spec)).toEqual({ accessToken: 't' })
+  })
+
   it('drops listed keys', () => {
     const out = normalizeFields({ bucket: 'b', proxy: 'http://p' }, { drop: ['proxy'] })
     expect(out).toEqual({ bucket: 'b' })

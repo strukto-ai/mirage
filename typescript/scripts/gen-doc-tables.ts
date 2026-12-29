@@ -647,6 +647,18 @@ function selftest(): void {
     factsOfSchema(statement.expression, schema, new Map(), PACKAGES, 'selftest').rename,
     { b: 'a' },
   )
+  const aliased = ts.createSourceFile(
+    'aliased.ts',
+    "z.object({ a: z.string() }).register(FIELD_NORMALIZERS, { aliases: { b: 'a' } })",
+    ts.ScriptTarget.ESNext,
+    true,
+  )
+  const [second] = aliased.statements
+  assert.ok(second !== undefined && ts.isExpressionStatement(second))
+  assert.deepEqual(
+    factsOfSchema(second.expression, aliased, new Map(), PACKAGES, 'aliased').rename,
+    {},
+  )
   const decorated = ts.createSourceFile(
     'decorated.ts',
     `function decorate(options) {

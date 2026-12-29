@@ -75,6 +75,7 @@ it.each<[JsonObject, JsonObject]>([
     configured('s3', { bucket: 'b', endpoint: 'http://h', forcePathStyle: true, profile: 'p' }),
     configured('s3', { bucket: 'b', endpoint_url: 'http://h', path_style: true, aws_profile: 'p' }),
   ],
+  [configured('box', { developer_token: 't' }), configured('box', { access_token: 't' })],
   [
     configured('redis', { url: 'redis://h', keyPrefix: 'k' }),
     configured('redis', { url: 'redis://h', key_prefix: 'k' }),
