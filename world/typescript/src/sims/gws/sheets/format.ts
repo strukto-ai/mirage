@@ -20,7 +20,7 @@ import { isReply } from '../wire/reply.ts'
 import { bandStyle } from './banding.ts'
 import { ruleFormat } from './conditional.ts'
 import { CELL_DATA, CELL_FORMAT, canonical, merged, ordered } from './fields.ts'
-import { storedFormula } from './formula.ts'
+import { formulaWriter } from './formula.ts'
 import type { FormulaEvaluator } from './formula.ts'
 import { cellText, growTo } from './grid.ts'
 import { applyMask, isWhole } from './mask.ts'
@@ -120,33 +120,34 @@ const DERIVED = [
 // One masked write of `source` into the cell at `key`. The value moves only
 // when the mask names it, so an untouched cell keeps the text it was typed
 // as; every other field the mask names lands in the cell's props.
-export function writeCell(
+export function cellWriter(
   tabs: readonly SheetTab[],
   tab: SheetTab,
-  key: string,
-  source: JsonObj,
   paths: readonly MaskPath[],
-): void {
-  const next = canonical(applyMask(tab.props.get(key) ?? {}, source, paths, CELL_DATA), CELL_DATA)
-  if (isWhole(paths) || paths.some((p) => p[0] === 'userEnteredValue')) {
-    const { formulaValue } = asObj(next.userEnteredValue)
-    if (typeof formulaValue === 'string')
-      next.userEnteredValue = { formulaValue: storedFormula(tabs, tab, formulaValue) }
-    const text = cellText(next)
-    if (text === null) {
-      tab.cells.delete(key)
-      delete next.userEnteredValue
-    } else tab.cells.set(key, text)
-  }
-  for (const field of DERIVED) delete next[field]
-  // An empty pattern is none.
-  const { numberFormat } = asObj(next.userEnteredFormat)
-  if (isObj(numberFormat) && numberFormat.pattern === '') delete numberFormat.pattern
-  if (Object.keys(next).length === 0) tab.props.delete(key)
-  else {
-    const [row = 0, col = 0] = key.split(',').map(Number)
-    tab.props.set(key, next)
-    growTo(tab, row, col)
+): (key: string, source: JsonObj) => void {
+  const store = formulaWriter(tabs, tab)
+  return (key, source) => {
+    const next = canonical(applyMask(tab.props.get(key) ?? {}, source, paths, CELL_DATA), CELL_DATA)
+    if (isWhole(paths) || paths.some((p) => p[0] === 'userEnteredValue')) {
+      const { formulaValue } = asObj(next.userEnteredValue)
+      if (typeof formulaValue === 'string')
+        next.userEnteredValue = { formulaValue: store(key, formulaValue) }
+      const text = cellText(next)
+      if (text === null) {
+        tab.cells.delete(key)
+        delete next.userEnteredValue
+      } else tab.cells.set(key, text)
+    }
+    for (const field of DERIVED) delete next[field]
+    // An empty pattern is none.
+    const { numberFormat } = asObj(next.userEnteredFormat)
+    if (isObj(numberFormat) && numberFormat.pattern === '') delete numberFormat.pattern
+    if (Object.keys(next).length === 0) tab.props.delete(key)
+    else {
+      const [row = 0, col = 0] = key.split(',').map(Number)
+      tab.props.set(key, next)
+      growTo(tab, row, col)
+    }
   }
 }
 
@@ -169,9 +170,10 @@ export function repeatCell(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
             formulaValue: copiedFormula(formulaValue, row - rect.top, col - rect.left),
           },
         }
+  const writeCell = cellWriter(sheet.tabs, rect.tab, paths)
   for (let row = rect.top; row < rect.bottom; row += 1) {
     for (let col = rect.left; col < rect.right; col += 1) {
-      writeCell(sheet.tabs, rect.tab, `${String(row)},${String(col)}`, copied(row, col), paths)
+      writeCell(`${String(row)},${String(col)}`, copied(row, col))
     }
   }
   return {}
@@ -183,6 +185,7 @@ export function repeatCell(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj |
 export function updateBorders(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj | Reply {
   const rect = rectOf(sheet, asObj(body.range), at)
   if (isReply(rect)) return rect
+  const writeCell = cellWriter(sheet.tabs, rect.tab, [['userEnteredFormat']])
   for (let row = rect.top; row < rect.bottom; row += 1) {
     for (let col = rect.left; col < rect.right; col += 1) {
       const sides: [string, JsonValue | undefined][] = [
@@ -195,9 +198,7 @@ export function updateBorders(sheet: Spreadsheet, body: JsonObj, at: At): JsonOb
       const format = asObj(rect.tab.props.get(key)?.userEnteredFormat)
       const borders = { ...asObj(format.borders) }
       for (const [side, border] of sides) if (isObj(border)) borders[side] = border
-      writeCell(sheet.tabs, rect.tab, key, { userEnteredFormat: { ...format, borders } }, [
-        ['userEnteredFormat'],
-      ])
+      writeCell(key, { userEnteredFormat: { ...format, borders } })
     }
   }
   return {}

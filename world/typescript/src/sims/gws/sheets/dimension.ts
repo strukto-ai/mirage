@@ -18,7 +18,7 @@ import { asArr, asNum, asObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { isReply } from '../wire/reply.ts'
 import { CELL_DATA, DIMENSION_PROPERTIES, canonical, ordered } from './fields.ts'
-import { writeCell } from './format.ts'
+import { cellWriter } from './format.ts'
 import { showUnfiltered } from './filter.ts'
 import { ROW_PIXELS, COLUMN_PIXELS } from './grid.ts'
 import { applyMask } from './mask.ts'
@@ -152,12 +152,13 @@ export function updateCells(sheet: Spreadsheet, body: JsonObj, at: At): JsonObj 
   const width = rows.reduce((most, values) => Math.max(most, values.length), 0)
   if (left + width > right) return beyond('column', right, right)
   if (top + rows.length > bottom) return beyond('row', bottom, bottom)
+  const writeCell = cellWriter(sheet.tabs, tab, paths)
   const height = hasRange ? bottom - top : rows.length
   for (let i = 0; i < height; i += 1) {
     const across = hasRange ? right - left : (rows[i]?.length ?? 0)
     for (let j = 0; j < across; j += 1) {
       const cell = canonical(rows[i]?.[j] ?? {}, CELL_DATA)
-      writeCell(sheet.tabs, tab, `${String(top + i)},${String(left + j)}`, cell, paths)
+      writeCell(`${String(top + i)},${String(left + j)}`, cell)
     }
   }
   return {}

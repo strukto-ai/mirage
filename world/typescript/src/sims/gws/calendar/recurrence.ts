@@ -87,8 +87,12 @@ interface Series {
   recurrence: Recurrence
 }
 
+function integer(text: string): number {
+  return /^[+-]?\d+$/.test(text) ? Number(text) : NaN
+}
+
 function wholes(text: string, most: number, signed = false): number[] | null {
-  const out = text.split(',').map((part) => (/^[+-]?\d+$/.test(part) ? Number(part) : 0))
+  const out = text.split(',').map(integer)
   return out.every((n) => n !== 0 && Math.abs(n) <= most && (signed || n > 0)) ? out : null
 }
 
@@ -120,9 +124,27 @@ function wallOf(text: string, zone: string, readIn = zone): { at: number; day: b
   return { at: instant + zoneOffsetMs(instant, zone), day: false }
 }
 
+// Part names and weekdays ignore case. Frequency values are case-sensitive.
+function ruleParts(text: string): Map<string, string> | null {
+  const parts = new Map<string, string>()
+  for (const part of text.split(';')) {
+    if (part === '') continue
+    const [, key, value] = /^([a-z]+)=([^=]+)$/i.exec(part) ?? []
+    if (key === undefined || value === undefined) return null
+    const name = key.toUpperCase()
+    if (parts.has(name)) return null
+    parts.set(name, name === 'WKST' || name === 'BYDAY' ? value.toUpperCase() : value)
+  }
+  return parts
+}
+
 function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
+  const parts = ruleParts(text)
+  if (parts === null || (parts.has('COUNT') && parts.has('UNTIL'))) return null
+  const freq = FREQS.find((name) => name === parts.get('FREQ'))
+  if (freq === undefined) return null
   const rule: Rule = {
-    freq: 'DAILY',
+    freq,
     interval: 1,
     count: null,
     until: null,
@@ -134,11 +156,7 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
     weeks: [],
     positions: [],
   }
-  const parts = new Map(text.split(';').map((part) => part.split('=', 2) as [string, string]))
-  const freq = FREQS.find((name) => name === parts.get('FREQ'))
-  if (freq === undefined || (parts.has('COUNT') && parts.has('UNTIL'))) return null
-  rule.freq = freq
-  for (const [name, value = ''] of parts) {
+  for (const [name, value] of parts) {
     if (name === 'FREQ') continue
     if (name === 'UNTIL') {
       const until = wallOf(value, zone)
@@ -153,14 +171,20 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
       if (days === null || (!counted && days.some(({ nth }) => nth !== 0))) return null
       rule.days = days
     } else if (name === 'INTERVAL' || name === 'COUNT') {
-      if (value === '0') continue
-      const [n, ...more] = wholes(value, Number.MAX_SAFE_INTEGER) ?? []
-      if (n === undefined || more.length > 0) return null
+      const n = integer(value)
+      if (!(n >= -2147483648 && n <= 2147483647)) return null
+      if (n === 0) continue
       if (name === 'COUNT') rule.count = n
-      else rule.interval = n
+      else rule.interval = Math.max(1, n)
     } else if (name in CLOCK_PARTS) {
       const most = CLOCK_PARTS[name] ?? 0
-      if (!value.split(',').every((part) => /^\d+$/.test(part) && Number(part) <= most)) return null
+      if (
+        !value
+          .split(',')
+          .map(integer)
+          .every((n) => n >= 0 && n <= most)
+      )
+        return null
     } else {
       const yearly = freq === 'YEARLY'
       const list =
@@ -188,17 +212,18 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
 
 // A rule's text as Calendar holds it.
 function heldRule(text: string): string {
-  const rank = (part: string): number => RULE_PARTS.indexOf(part.split('=')[0] ?? '')
-  return text
-    .split(';')
-    .filter((part) => part !== 'COUNT=0' && part !== 'INTERVAL=0')
-    .sort((a, b) => rank(a) - rank(b))
-    .map((part) =>
-      part.startsWith('UNTIL=')
-        ? part
-        : part.replace(/[+-]?\d+/g, (value) => String(Number(value))),
-    )
-    .join(';')
+  const parts = ruleParts(text)
+  if (parts === null) return text
+  const held: string[] = []
+  for (const name of RULE_PARTS) {
+    const value = parts.get(name)
+    if (value === undefined) continue
+    if ((name === 'COUNT' || name === 'INTERVAL') && Number(value) === 0) continue
+    const normalized =
+      name === 'UNTIL' ? value : value.replace(/[+-]?\d+/g, (n) => String(Number(n)))
+    held.push(`${name}=${normalized}`)
+  }
+  return held.join(';')
 }
 
 /**

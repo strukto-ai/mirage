@@ -2114,9 +2114,11 @@ async function rangesHttp(at: string): Promise<void> {
     ['A$02', 'Sheet1!A2'],
     ['$01:$02', 'Sheet1!A1:Z2'],
     ['A:B2', 'Sheet1!A2:B1000'],
+    ['B02:$A', 'Sheet1!A2:B1000'],
     ['C:B2', 'Sheet1!B2:C1000'],
     ['2:B4', 'Sheet1!B2:Z4'],
     ['3:B2', 'Sheet1!B2:Z3'],
+    ['B02:03', 'Sheet1!B2:Z3'],
     ['2:B', cannot('2:B')],
     ['B:2', cannot('B:2')],
     ['A$:$B', cannot('A$:$B')],
@@ -4224,6 +4226,21 @@ async function calendarLiveHttp(at: string): Promise<void> {
     ],
     [['RRULE:FREQ=DAILY;INTERVAL=0;COUNT=2'], ['RRULE:FREQ=DAILY;COUNT=2'], ['06-02', '06-03']],
     [
+      ['RRULE:freq=DAILY;interval=+00;count=02;BYHOUR=+03;'],
+      ['RRULE:FREQ=DAILY;COUNT=2;BYHOUR=3'],
+      ['06-02', '06-03'],
+    ],
+    [
+      ['RRULE:FREQ=WEEKLY;byday=fr;wkst=su;INTERVAL=-2;COUNT=2'],
+      ['RRULE:FREQ=WEEKLY;WKST=SU;COUNT=2;INTERVAL=-2;BYDAY=FR'],
+      ['06-02', '06-05', '06-12'],
+    ],
+    [
+      [three, 'EXRULE:FREQ=MONTHLY;byday=+01tu;COUNT=1'],
+      ['EXRULE:FREQ=MONTHLY;COUNT=1;BYDAY=1TU', three],
+      ['06-03', '06-04'],
+    ],
+    [
       ['RRULE:FREQ=WEEKLY;COUNT=2;BYDAY=FR'],
       ['RRULE:FREQ=WEEKLY;COUNT=2;BYDAY=FR'],
       ['06-02', '06-05', '06-12'],
@@ -4781,6 +4798,17 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     'RRULE:FREQ=YEARLY;COUNT=4;BYWEEKNO=1;BYDAY=MO',
   ])
   await change(String(weeks.id), {}, 'DELETE')
+  const mixed = await made({
+    start: { date: '2026-06-01' },
+    end: { date: '2026-06-02' },
+    recurrence: ['RRULE:FREQ=YEARLY;BYWEEKNO=1,-1;BYDAY=FR;COUNT=5;WKST=SA'],
+  })
+  eq(
+    'series: signed weeks use the specified week start across leap years',
+    starts(await single()),
+    ['2026-06-01', '2027-01-08', '2027-12-31', '2028-01-07', '2028-12-29', '2029-01-05'],
+  )
+  await change(String(mixed.id), {}, 'DELETE')
   const night = await made({
     start: { dateTime: '2026-10-31T01:30:00', timeZone: zone },
     end: { dateTime: '2026-10-31T02:00:00', timeZone: zone },
@@ -4809,6 +4837,10 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     ['RRULE:FREQ=DAILY;BYYEARDAY=9'],
     ['EXDATE;TZID=Not/AZone:20260307T090000'],
     ['RRULE:FREQ=DAILY;COUNT=2;UNTIL=20270101'],
+    ['RRULE:FREQ=DAILY;COUNT=2;count=3'],
+    ['RRULE:FREQ=DAILY;BYDAY=TU;BYDAY=WE'],
+    ['RRULE:FREQ=DAILY;COUNT=2147483648'],
+    ['RRULE:FREQ=daily;COUNT=2'],
     ['RRULE:FREQ=DAILY;BYDAY=1MO'],
     ['RRULE:FREQ=WEEKLY;BYDAY=0MO'],
     ['RRULE:FREQ=MONTHLY;BYDAY=+0MO'],
