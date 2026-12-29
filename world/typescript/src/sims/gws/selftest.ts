@@ -6416,7 +6416,7 @@ async function testDocsPositions(): Promise<void> {
       ['a cut that ends in the emoji', [cut(1, 4)], splits],
       ['a cut that starts in the emoji', [cut(4, 6)], splits],
       ['the last newline cut', [cut(8, 11)], newline],
-      ['a cut past the end', [cut(8, 12)], outside(12)],
+      ['a cut past the end', [cut(8, 12)], `s[0].deleteContentRange: ${outside(12)}`],
       ['a cut that starts past the end', [cut(50, 60)], outside(60)],
       ['an empty cut', [cut(3, 3)], empty],
       ['a cut that ends before it starts', [cut(5, 3)], empty],
@@ -6428,9 +6428,12 @@ async function testDocsPositions(): Promise<void> {
         [into(1), into(500)],
         `s[1].insertText: ${outside(500, 12)}`,
       ],
+      ['an index sent as text', [insert({ location: { index: '3' } })], { text: 'abX😀cd\nef' }],
+      ['a null field', [{ ...into(1), deleteContentRange: null }], { text: 'Xab😀cd\nef' }],
       ['two kinds in one request', [{ ...into(1), ...cut(1, 2) }], 'exactly one kind'],
-      ['a request that is no object', [into(1), 'x'], 'exactly one kind'],
-      ['a request of no kind', [{}], 'exactly one kind'],
+      ['a request that is no object', [into(1), 'x'], 's[1]: No request set.'],
+      ['a request of no kind', [{}], 'No request set.'],
+      ['a null request', [null], 'No request set.'],
     ]
     for (const [where, requests, want] of cases) {
       const made = await post(`${at}/v1/documents`, 'default', { title: 'Positions' })
@@ -6456,6 +6459,27 @@ async function testDocsPositions(): Promise<void> {
         assert.equal(held, `${want.text}\n`, where)
       }
     }
+
+    // A place in another tab is judged by that tab's text.
+    const made = await post(`${at}/v1/documents`, 'default', { title: 'Tabs' })
+    const documentId = String(obj(made.body).documentId)
+    const tab = { documentId, tabId: 't.1', title: 'Two', text: 'abcdef', seq: 1 }
+    const loaded = await post(`${at}/_world/rows`, 'default', { docTabs: [tab] })
+    assert.equal(loaded.status, 200, JSON.stringify(loaded.body))
+    const url = `${at}/v1/documents/${documentId}`
+    const within = (index: number, tabId: string): Obj => insert({ location: { index, tabId } })
+    const both = [
+      within(7, 't.1'),
+      { deleteContentRange: { range: { startIndex: 4, endIndex: 8, tabId: 't.1' } } },
+    ]
+    assert.equal((await post(`${url}:batchUpdate`, 'default', { requests: both })).status, 200)
+    const past = await post(`${url}:batchUpdate`, 'default', { requests: [within(5, 't.1')] })
+    assert.ok(String(obj(obj(past.body).error).message).endsWith(outside(5, 5)))
+    const tabs = arr(obj((await api(`${url}?includeTabsContent=true`, 'default')).body).tabs)
+    assert.deepEqual(
+      tabs.map((one) => JSON.stringify(one).includes('"content":"abc\\n"')),
+      [false, true],
+    )
     process.stdout.write('  ok   docs positions: bounds, emoji, ranges, whole batches\n')
   } finally {
     await home.close()

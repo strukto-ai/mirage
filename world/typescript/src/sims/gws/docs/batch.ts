@@ -70,9 +70,10 @@ function tabFor(doc: DocBody, location: JsonObj): DocTab | null {
 const UNKNOWN_TAB = 'Invalid requests: tabId not found in the document'
 const SPLITS_PAIR = 'splits a surrogate pair; indices count UTF-16 code units.'
 
-// An index a request left out or misspelled is 0, as in the API's own messages.
+// An index left out is 0, and one may come as text, as in any Google request.
 function indexOf(value: JsonValue | undefined): number {
-  return typeof value === 'number' && Number.isInteger(value) ? value : 0
+  const index = Number(value ?? 0)
+  return Number.isInteger(index) ? index : 0
 }
 
 // Whether an index falls between the two units of one character. A tab's text
@@ -144,9 +145,14 @@ export function docsBatchUpdate(
     revision: live.revision,
   }
   const replies: JsonValue[] = []
-  for (const [i, request] of requests.entries()) {
-    if (!isObj(request) || Object.keys(request).length !== 1)
-      return invalidArgument(`Invalid requests[${String(i)}]: a request takes exactly one kind`)
+  for (const [i, sent] of requests.entries()) {
+    // A null field is an absent one.
+    const set = Object.entries(asObj(sent)).filter(([, value]) => value !== null)
+    if (set.length !== 1) {
+      const why = set.length === 0 ? 'No request set.' : 'A request takes exactly one kind.'
+      return invalidArgument(`Invalid requests[${String(i)}]: ${why}`)
+    }
+    const request = Object.fromEntries(set)
     if ('insertText' in request) {
       const r = asObj(request.insertText)
       const text = asStr(r.text) ?? ''
