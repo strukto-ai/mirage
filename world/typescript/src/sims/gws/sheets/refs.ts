@@ -17,12 +17,9 @@ import type { JsonValue } from '../../../engine/index.ts'
 import type { SheetTab } from '../store/types.ts'
 import { asNum, asObj, asObjArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { colIndexToLetter, parseCell, titleLabel } from './a1.ts'
+import { CELL, COLUMN, ROW, colIndexToLetter, orderedEnds, parseCell, titleLabel } from './a1.ts'
 import { enteredValue } from './value.ts'
 
-const CELL = String.raw`\$?[A-Za-z]{1,3}\$?[1-9]\d*`
-const COLUMN = String.raw`\$?[A-Za-z]{1,3}`
-const ROW = String.raw`\$?[1-9]\d*`
 const TO = String.raw`\s*:\s*`
 
 /** A tab's name before the cells of a formula. */
@@ -73,9 +70,8 @@ const endLabel = ({ row, col, fixedRow, fixedCol }: End): string =>
 // its own `$`, and an open side last.
 function cornersOf([start, end = start]: readonly End[]): End[] {
   if (start === undefined || end === undefined) return []
-  const after = (a: number | null, b: number | null): boolean => b !== null && (a === null || a > b)
-  const [top, bottom] = after(start.row, end.row) ? [end, start] : [start, end]
-  const [left, right] = after(start.col, end.col) ? [end, start] : [start, end]
+  const [top, bottom] = orderedEnds(start, end, 'row')
+  const [left, right] = orderedEnds(start, end, 'col')
   const corner = (row: End, col: End): End => ({
     row: row.row,
     fixedRow: row.fixedRow,

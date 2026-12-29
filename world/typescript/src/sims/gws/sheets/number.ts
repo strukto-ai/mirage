@@ -307,11 +307,29 @@ function scientific(digits: string, power: number): string {
   return `${digits.charAt(0)}${rest}E${power < 0 ? '-' : '+'}${String(Math.abs(power))}`
 }
 
-/** A number as a formula writes it or `&` joins it: 15 digits, plain up to 1e20 and down to 1e-10. */
+/** A number as a formula writes it: 15 digits, plain up to 1e20 and down to 1e-10. */
 export function plainNumber(value: number): string {
   const [digits, power] = shortDigits(value, 15)
   const plain = power >= -10 && power <= 20
   return (value < 0 ? '-' : '') + (plain ? plainDigits : scientific)(digits, power)
+}
+
+/** Sheets compares at 15 significant digits, rounding ties up. Arithmetic keeps full precision. */
+export function formulaNumber(value: number): number {
+  if (value === 0) return 0
+  const scale = 10 ** (14 - Math.floor(Math.log10(Math.abs(value))))
+  if (!Number.isFinite(scale)) return Number(value.toPrecision(15))
+  const rounded = Math.round(value * scale) / scale
+  return Number.isFinite(rounded) ? rounded : value
+}
+
+/** A text join rounds the magnitude first, so a tie goes away from zero. */
+export function joinedNumber(value: number): string {
+  const rounded = Math.sign(value) * formulaNumber(Math.abs(value))
+  // A fraction rounded away leaves its point if there was room for a decimal place.
+  const point =
+    Math.abs(value) < 1e14 && Number.isInteger(rounded) && !Number.isInteger(value) ? '.' : ''
+  return plainNumber(rounded) + point
 }
 
 /** A number as a cell with no format shows it: 10 digits, and every one before the point. */

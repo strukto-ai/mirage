@@ -27,7 +27,7 @@ import {
   SPREADSHEET_PROPERTIES,
   canonical,
 } from './fields.ts'
-import { writeCell } from './format.ts'
+import { cellWriter } from './format.ts'
 import { SPREADSHEET_THEME } from './theme.ts'
 import { cellsIn, growTo, newTab, tabProperties, tooManyCells } from './grid.ts'
 import { applyMask, isWhole } from './mask.ts'
@@ -295,10 +295,11 @@ function writeGridData(tabs: readonly SheetTab[], tab: SheetTab, grid: JsonObj):
   const cells = asObjArr(grid.rowData).flatMap((row) => asObjArr(row.values))
   const refused = cellRefused(cells)
   if (refused !== null) return refused
+  const writeCell = cellWriter(tabs, tab, WHOLE)
   for (const [i, row] of asObjArr(grid.rowData).entries()) {
     for (const [j, cell] of asObjArr(row.values).entries()) {
       const key = `${String(top + i)},${String(left + j)}`
-      writeCell(tabs, tab, key, canonical(cell, CELL_DATA), WHOLE)
+      writeCell(key, canonical(cell, CELL_DATA))
     }
   }
   for (const [list, start, meta] of [

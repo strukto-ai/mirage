@@ -3099,7 +3099,7 @@
       "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Parity\"}}' | jq -r .spreadsheetId); w() { gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json \"{\\\"values\\\":$2}\" > /dev/null; }; r() { gws sheets spreadsheets values get --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$1\\\",\\\"valueRenderOption\\\":\\\"$2\\\"}\" | jq -c .values; }; w B1 '[[1],[2],[3]]'; w C1 '[[\"=sum( b1:b2 , 1.0 )\"],[\"=SUM(B2:A3)\"],[\"=$B$1:B1\"],[\"=b1&\\\"b1\\\"\"],[\"=Sheet1!b1\"],[\"=1E3\"],[\"+b1\"],[\"+5\"],[\"+a\"],[\"=SUM(B1:B2\"]]'; r C1:C10 FORMULA; r C1:C10 FORMATTED_VALUE",
       "expect": {
         "exit": 0,
-        "stdout": "[[\"=sum( B1:B2 , 1 )\"],[\"=SUM(A2:B3)\"],[\"=$B$1:B1\"],[\"=B1&\\\"b1\\\"\"],[\"=Sheet1!B1\"],[\"=1000\"],[\"+B1\"],[\"+5\"],[\"=a\"],[\"=SUM(B1:B2\"]]\n[[\"4\"],[\"5\"],[\"1\"],[\"1b1\"],[\"1\"],[\"1000\"],[\"1\"],[\"5\"],[\"#NAME?\"],[\"#ERROR!\"]]\n",
+        "stdout": "[[\"=sum( B1:B2 , 1 )\"],[\"=SUM(A2:B3)\"],[\"=$B$1:B1\"],[\"=B1&\\\"b1\\\"\"],[\"=Sheet1!B1\"],[\"=1000\"],[\"=B1\"],[\"+5\"],[\"+a\"],[\"=SUM(B1:B2\"]]\n[[\"4\"],[\"5\"],[\"1\"],[\"1b1\"],[\"1\"],[\"1000\"],[\"1\"],[\"5\"],[\"#NAME?\"],[\"#ERROR!\"]]\n",
         "stderr": ""
       }
     },

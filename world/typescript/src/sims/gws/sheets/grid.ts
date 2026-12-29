@@ -19,7 +19,7 @@ import type { JsonObj } from '../wire/json.ts'
 import { askedLabel, spanLabel, wholeTab } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { SHEET_PROPERTIES, ordered } from './fields.ts'
-import { FormulaEvaluator, storedFormula } from './formula.ts'
+import { FormulaEvaluator, formulaWriter } from './formula.ts'
 import { typedValue } from './typed.ts'
 import { enteredValue, formattedValue, inputValue } from './value.ts'
 
@@ -188,6 +188,7 @@ export function writeValues(
   tabs: readonly SheetTab[] = [range.tab],
 ): [row: number, col: number][] {
   const updated: [number, number][] = []
+  const store = formulaWriter(tabs, range.tab)
   for (let i = 0; i < values.length; i += 1) {
     const row = values[i] as JsonValue[]
     for (let j = 0; j < row.length; j += 1) {
@@ -202,7 +203,7 @@ export function writeValues(
       if (value === '') delete props.userEnteredValue
       else if (option === 'RAW' || typeof value !== 'string') {
         props.userEnteredValue = inputValue(value, option)
-      } else typeInto(props, value, thisYear, (text) => storedFormula(tabs, range.tab, text))
+      } else typeInto(props, value, thisYear, (text) => store(key, text))
       // An apostrophe alone says that the cell is text, and leaves none in it.
       const { formulaValue, stringValue } = asObj(props.userEnteredValue)
       if (stringValue === '') delete props.userEnteredValue

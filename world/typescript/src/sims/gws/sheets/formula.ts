@@ -1,8 +1,8 @@
 import type { SheetTab } from '../store/types.ts'
 import { asBool, asNum, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { cellsOf } from './a1.ts'
-import { plainNumber, roundHalfUp } from './number.ts'
+import { CELL_LIKE, cellsOf } from './a1.ts'
+import { formulaNumber, joinedNumber, plainNumber, roundHalfUp } from './number.ts'
 import { CELLS, QUALIFIER, tidyReferences, titleOf } from './refs.ts'
 import type { Bounds } from './request.ts'
 import { ERRORS, decimalOf, errorNamed, keptNumber, typedValue } from './typed.ts'
@@ -53,16 +53,6 @@ export const plainOf = (value: JsonObj): Scalar =>
 // shortcut: a date that names no year is no number here, whatever year it is.
 const spoken = (text: string): number | undefined =>
   decimalOf(text) ?? asNum(typedValue(text, NaN).value.numberValue)
-
-// Sheets scales to 15 digits before rounding for comparisons and `&`.
-// Arithmetic keeps the underlying value, including the residue of 0.1+0.2-0.3.
-function formulaNumber(value: number): number {
-  if (value === 0) return 0
-  const scale = 10 ** (14 - Math.floor(Math.log10(Math.abs(value))))
-  if (!Number.isFinite(scale)) return Number(value.toPrecision(15))
-  const rounded = (Math.sign(value) * Math.round(Math.abs(value) * scale)) / scale
-  return Number.isFinite(rounded) ? rounded : value
-}
 
 // Numbers come before text and text before booleans; a blank is the empty one
 // of whatever it is compared with, and case never counts.
@@ -381,12 +371,7 @@ class Parser {
   private textOf(value: Value): string {
     const v = this.scalar(value)
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-    if (typeof v !== 'number') return v ?? ''
-    const rounded = formulaNumber(v)
-    // A fraction rounded away leaves its point only if there was room
-    // for a decimal place in the 15 digits.
-    const point = Math.abs(v) < 1e14 && Number.isInteger(rounded) && !Number.isInteger(v) ? '.' : ''
-    return plainNumber(rounded) + point
+    return typeof v === 'number' ? joinedNumber(v) : (v ?? '')
   }
 
   // The operators found of one precedence, each with what it applies to.
@@ -555,6 +540,7 @@ class Parser {
         throw new FormulaError('N_A', 'Invalid call to non-function.')
       }
     }
+    if (CELL_LIKE.test(name)) throw new FormulaError('ERROR', UNPARSED)
     if (upper === 'TRUE' || upper === 'FALSE') return plain(upper === 'TRUE')
     return () => {
       throw new FormulaError('NAME', `Unknown range name: '${upper}'.`)
@@ -686,17 +672,82 @@ export function isReadable(tab: SheetTab, formula: string): boolean {
   }
 }
 
-/** A formula as Sheets keeps the one it is given, which it leaves alone when it cannot read it. */
-export function storedFormula(tabs: readonly SheetTab[], tab: SheetTab, formula: string): string {
-  if (!isReadable(tab, formula)) return formula
+function storedFormula(tabs: readonly SheetTab[], formula: string): string {
   const kept = formula
     .trimEnd()
     .replace(/^=\n/, '= ')
-    // A `+` before a lone name that is no cell is dropped.
-    .replace(/^\+(?![A-Za-z]{1,3}[1-9]\d*$)(?=[A-Za-z_][\w.]*$)/, '=')
     .replace(NUMBERS, (text: string, number: string | undefined) => {
       const kept = keptNumber(number ?? '')
       return number === undefined || !Number.isFinite(kept) ? text : plainNumber(kept)
     })
   return tidyReferences(tabs, kept)
+}
+
+// A column can reuse an expression's spelling with either the same cells or
+// the same relative references. Keep the new references, including qualifiers.
+// Whitespace matters when it changes where a reference starts.
+const TOKENS = new RegExp(
+  String.raw`"(?:[^"]|"")*"|(?<![\w.$!'])(${QUALIFIER})?(${CELLS})|[A-Za-z_][\w.]*(?=\s*\()|([A-Za-z_][\w.]*)|\s+`,
+  'g',
+)
+
+/** Index existing formulas once per write, for both values and grid updates. */
+export function formulaWriter(
+  tabs: readonly SheetTab[],
+  tab: SheetTab,
+): (key: string, formula: string) => string {
+  const exact = new Map<string, string[]>()
+  const relative = new Map<string, string[]>()
+  function remember(key: string, formula: string): string {
+    const [row = 0, col = 0] = key.split(',').map(Number)
+    const refs: string[] = []
+    const fixed: string[] = []
+    const offsets: string[] = []
+    const pieces: string[] = []
+    let from = 0
+    const body = formula
+      .slice(1)
+      .replace(
+        TOKENS,
+        (
+          text: string,
+          qualifier: string | undefined,
+          cells: string | undefined,
+          name: string | undefined,
+          at: number,
+        ) => {
+          if (cells === undefined) return name?.toUpperCase() ?? text.trim()
+          pieces.push(formula.slice(from, at + 1))
+          from = at + 1 + text.length
+          refs.push(text)
+          fixed.push(cells)
+          offsets.push(
+            cells.replace(/\$?\d+/g, (n) => (n.startsWith('$') ? n : String(Number(n) - row))),
+          )
+          return JSON.stringify([at, qualifier === undefined ? tab.title : titleOf(qualifier)])
+        },
+      )
+    pieces.push(formula.slice(from))
+    const id = JSON.stringify([col, body, fixed])
+    const pattern = JSON.stringify([col, body, offsets])
+    const prior = exact.get(id) ?? relative.get(pattern)
+    const kept = prior ?? pieces
+    exact.set(id, kept)
+    relative.set(pattern, kept)
+    return prior === undefined ? formula : prior.map((part, i) => part + (refs[i] ?? '')).join('')
+  }
+  let ready = false
+  return (key, formula) => {
+    if (!isReadable(tab, formula)) return formula
+    if (!ready) {
+      for (const [at, text] of tab.cells) {
+        if (!text.startsWith('=') && !text.startsWith('+')) continue
+        const { formulaValue } = enteredValue(tab, at)
+        if (typeof formulaValue === 'string' && isReadable(tab, formulaValue))
+          remember(at, formulaValue)
+      }
+      ready = true
+    }
+    return remember(key, storedFormula(tabs, formula))
+  }
 }

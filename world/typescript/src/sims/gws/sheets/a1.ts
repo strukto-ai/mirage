@@ -51,8 +51,13 @@ export function parseCell(ref: string): { row: number | null; col: number | null
   return { row, col }
 }
 
-const CELL = /^(?:\$?[A-Z]{1,3}(?:\$?0*[1-9]\d*)?|\$?0*[1-9]\d*)$/i
-const R1C1 = /^R(0*[1-9]\d*|\[\d+\])C(0*[1-9]\d*|\[\d+\])$/i
+const INDEX = String.raw`0*[1-9]\d*`
+export const COLUMN = String.raw`\$?[A-Za-z]{1,3}`
+export const ROW = String.raw`\$?${INDEX}`
+export const CELL = COLUMN + ROW
+const END = new RegExp(`^(?:${CELL}|${COLUMN}|${ROW})$`)
+const AXIS = String.raw`(${INDEX}|\[\d+\])`
+const R1C1 = new RegExp(`^R${AXIS}C${AXIS}$`, 'i')
 
 function refOf(ref: string): { row: number | null; col: number | null } | null {
   const [, down, across] = R1C1.exec(ref) ?? []
@@ -62,8 +67,17 @@ function refOf(ref: string): { row: number | null; col: number | null } | null {
     const [row, col] = [at(down), at(across)]
     return Number.isFinite(row) && Number.isFinite(col) ? { row, col } : null
   }
-  const cell = CELL.test(ref) ? parseCell(ref.replaceAll('$', '')) : { row: null, col: null }
-  return cell.row === null && cell.col === null ? null : cell
+  return END.test(ref) ? parseCell(ref.replaceAll('$', '')) : null
+}
+
+/** Order the two ends on one axis, keeping an omitted coordinate at the far edge. */
+export function orderedEnds<T extends { row: number | null; col: number | null }>(
+  start: T,
+  end: T,
+  axis: 'row' | 'col',
+): [T, T] {
+  const [a, b] = [start[axis], end[axis]]
+  return b !== null && (a === null || b < a) ? [end, start] : [start, end]
 }
 
 function refLabel(row: number | null, col: number | null): string {
@@ -81,11 +95,8 @@ export function cellsOf(text: string): Omit<A1Range, 'tab'> | null {
   const [start, end = start] = refs
   if (refs.length > 2 || !start || !end) return null
   if (new Set(ends.map((one) => R1C1.test(one))).size > 1) return null
-  // An omitted coordinate is the far edge, even on the left of the colon.
-  const ordered = (a: number | null, b: number | null): [number | null, number | null] =>
-    b !== null && (a === null || b < a) ? [b, a] : [a, b]
-  const [top, bottom] = ordered(start.row, end.row)
-  const [left, right] = ordered(start.col, end.col)
+  const [{ row: top }, { row: bottom }] = orderedEnds(start, end, 'row')
+  const [{ col: left }, { col: right }] = orderedEnds(start, end, 'col')
   if (refs.length === 1 && (top === null || left === null)) return null
   if (bottom === null && right === null) return null
   const [first, last] = [refLabel(top, left), refLabel(bottom, right)]
@@ -138,7 +149,7 @@ export function parseA1(sheet: Spreadsheet, range: string): A1Range | null {
 }
 
 // A title that reads as a cell, in either notation, whatever the grid holds.
-const CELL_LIKE = /^(?:[A-Z]{1,3}\d+|(?:R\d*)?(?:C(?:\d+C?)?)?)$/i
+export const CELL_LIKE = /^(?:[A-Z]{1,3}\d+|(?:R\d*)?(?:C(?:\d+C?)?)?)$/i
 
 /** A tab's title the way a range names it: quoted unless it is a plain word that is no cell. */
 export function titleLabel(title: string): string {

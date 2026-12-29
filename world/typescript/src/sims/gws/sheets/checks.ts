@@ -98,6 +98,7 @@ export function sheetsDirect(): void {
   for (const [from, want] of [
     ['=A1*$B$1+C$2+$D3', '=B3*$B$1+D$2+$D5'],
     ['=SUM(A1:B2)&"A1"', '=SUM(B3:C4)&"A1"'],
+    ['=SUM(B:$A$003)&"A01"', '=SUM($A$3:C)&"A01"'],
     ["='My A1 Tab'!A1+Other!$A1", "='My A1 Tab'!B3+Other!$A3"],
     ['=SUM(A:A)+SUM(1:1)+SUM(A2:A)', '=SUM(B:B)+SUM(3:3)+SUM(B4:B)'],
     ['=LOG10(A1)+Q1_total', '=LOG10(B3)+Q1_total'],
@@ -790,6 +791,8 @@ async function formulas(client: Client): Promise<void> {
     ['=1=1+1e-15', 'TRUE'],
     ['=1=1-1e-15', 'FALSE'],
     ['=1.5+4.9e-15=1.5', 'FALSE'],
+    ['=-1.5-4.9e-15=-1.5', 'TRUE'],
+    ['=(-1.5-4.9e-15)&""', '-1.50000000000001'],
     ['=(1.5+4.9e-15)&""', '1.50000000000001'],
     ['=(1+4.9e-15)&""', '1.'],
     ['=(1e14+0.5)&""', '100000000000001'],
@@ -804,6 +807,8 @@ async function formulas(client: Client): Promise<void> {
     ['=ROUND(1,1000000000)', '1'],
     ['=#REF!+1', '#REF!'],
     ['=Q', '#NAME?'],
+    ['=A000', '#ERROR!'],
+    ['=R01C01', '#ERROR!'],
     ['=A9=""', 'TRUE'],
     ['=A9=0', 'TRUE'],
     ['="a">9', 'TRUE'],
@@ -829,10 +834,22 @@ async function formulas(client: Client): Promise<void> {
   await book.write('G!B1', [['+1,234', '+A1', '+5', '+1 555 0100']])
   assert.deepEqual(await book.formulas('G!B1:E1'), [['+1,234', '+A1', '+5', '+1 555 0100']])
   assert.deepEqual((arr(await book.read('G!B1:E1'))[0] as JsonValue[])[0], '#ERROR!')
+  await book.write('G!B2', [['+F!A01', '=F!$A$02', '=SUM(F!B:A002)', '=SUM(F!02:03)']])
+  assert.deepEqual(await book.formulas('G!B2:E2'), [
+    ['+F!A1', '=F!$A$2', '=SUM(F!A2:B)', '=SUM(F!2:3)'],
+  ])
+  assert.deepEqual(await book.read('G!B2:D2'), [['$5', '7', '7.5']])
+  // Sheets reuses a spelling down a column, even across separate writes.
+  await book.write('G!H1', [['+name', '=NAME', '=F!A1+ 1', '="One"', '= A1']])
+  await book.write('G!H2', [['=NAME', '+name', '+F!A02+1', '="one"', '+A1']])
+  assert.deepEqual(await book.formulas('G!H2:L2'), [
+    ['+name', '=NAME', '=F!A2+ 1', '="one"', '+A1'],
+  ])
+  assert.deepEqual(await book.read('G!J2:K2'), [['8', 'one']])
 
   const edit = await client.made('Data', 'Sum')
   await edit.write('Data!A1', [['1', '=A1*2'], ['2', '=A2*2'], ['3', '=A3*2'], ['=SUM(A1:A3)']])
-  await edit.write('Sum!A1', [['=SUM(Data!A1:A3)', '=Data!$A$2&"A2"', '=A5']])
+  await edit.write('Sum!A1', [['=SUM(Data!A01:A3)', '=Data!$A$02&"A2"', '=A5']])
   const rows = (startIndex: number, endIndex: number): Obj => ({
     range: { sheetId: 0, dimension: 'ROWS', startIndex, endIndex },
   })
