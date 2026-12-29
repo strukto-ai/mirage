@@ -6468,6 +6468,7 @@ async function testDocsReplace(): Promise<void> {
       ['wait…', '.', false, 'wait…', 0],
       ['a\u00a0b a b', 'a b', false, 'a\u00a0b #', 1],
       ['a–b a-b', 'a-b', false, 'a–b #', 1],
+      ['Hawaiʻi', 'hawaii', false, '#', 1],
       ['aaaa', 'aa', false, '##', 2],
       ['a+b (c) $', '+b (c) $', false, 'a#', 1],
       ['ab\ncd\nef', 'b\nc', false, 'a#d\nef', 1],

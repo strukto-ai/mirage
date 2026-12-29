@@ -24,7 +24,7 @@ const LETTERS = new Map(
     .map((pair) => [pair.charAt(0), pair.slice(1)]),
 )
 const LATIN = /[\u00c0-\u024f\u1e00-\u1eff]/
-const MARK = /[\u0300-\u036f\u0591-\u05bd\u064b-\u065f\u0670\u20d0-\u20f0]/
+const MARK = /[\u02b0-\u036f\u0591-\u05bd\u064b-\u065f\u0670\u20d0-\u20f0]/
 
 // Text folded, and for each unit of it where in the text it came from. Three
 // dots are looked for in an ellipsis too, but one or two are not.
@@ -74,5 +74,5 @@ export function replaceAllText(
     cursor = Math.max(from[match.index + match[0].length] ?? 0, start + 1)
     count += 1
   }
-  return [cursor === text.length ? out : out + text.slice(cursor, -1), count]
+  return [out + text.slice(cursor, -1), count]
 }
