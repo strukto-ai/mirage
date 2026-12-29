@@ -6389,6 +6389,7 @@ async function testDocsRevisions(): Promise<void> {
       ],
       [{ targetRevisionId: 'junk' }, insert('x'), 'Invalid revision ID: junk'],
       [{ targetRevisionId: '' }, insert('x'), 'Invalid revision ID: '],
+      [{ targetRevisionId: 'rev-9' }, insert('x'), 'Invalid revision ID: rev-9'],
       [
         { revision: 'rev-1' },
         insert('x'),
@@ -6810,6 +6811,20 @@ async function testDocsPositions(): Promise<void> {
         'half an emoji',
         [insert({ text: '\ud83d', location: { index: 1 } })],
         { text: '\ufffdab😀cd\nef' },
+      ],
+      // Live Docs answers this one 500, `Internal error encountered.`
+      [
+        'a replacement in a tab the document has not',
+        [
+          {
+            replaceAllText: {
+              containsText: { text: 'a' },
+              replaceText: 'X',
+              tabsCriteria: { tabIds: ['t.0', 'nope'] },
+            },
+          },
+        ],
+        `Invalid requests[0].replaceAllText: ${badTab}`,
       ],
       // These two Google takes, and this sim says it does not.
       ['a kind not kept', [{ insertPageBreak: {} }], 'Unsupported request: insertPageBreak'],
