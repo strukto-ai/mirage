@@ -18,7 +18,7 @@ import enum
 import logging
 import types
 import typing
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
@@ -64,13 +64,22 @@ LISTS = (list, tuple, set, frozenset)
 
 
 def members(annotation: Any) -> list[Any]:
-    """An annotation's members without None: ``str | None`` is ``[str]``.
+    """An annotation's members without None, each without its checks:
+    ``Annotated[str, ...] | None`` is ``[str]``.
 
     Args:
         annotation (Any): the annotation.
     """
-    if get_origin(annotation) in (Union, types.UnionType):
-        return [a for a in get_args(annotation) if a is not type(None)]
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return members(get_args(annotation)[0])
+    if origin in (Union, types.UnionType):
+        return [
+            member
+            for one in get_args(annotation)
+            if one is not type(None)
+            for member in members(one)
+        ]
     return [annotation]
 
 

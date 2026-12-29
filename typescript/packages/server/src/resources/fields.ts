@@ -55,7 +55,11 @@ function def(s: Schema): Record<string, unknown> {
   )
 }
 
-/** The schema under its optional, nullable and default wrappers, and the default they give. */
+/**
+ * The schema under its optional, nullable and default wrappers, and the
+ * default they give. A transform has no type of its own, so a pipe into one
+ * is read as what goes in, and any other pipe as what comes out.
+ */
 function unwrap(s: Schema): { inner: Schema; fallback: unknown } {
   let fallback: unknown
   let at = s
@@ -69,8 +73,9 @@ function unwrap(s: Schema): { inner: Schema; fallback: unknown } {
       fallback = typeof d === 'function' ? (d as () => unknown)() : d
     }
     const pipe = def(at)
-    if (pipe.type === 'pipe' && pipe.out !== undefined) {
-      at = pipe.out as Schema
+    if (pipe.type === 'pipe') {
+      const out = pipe.out as Schema
+      at = def(out).type === 'transform' ? (pipe.in as Schema) : out
       continue
     }
     const inner = def(at).innerType as Schema | undefined

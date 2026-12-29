@@ -14,9 +14,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
 from mirage.server.resources.fields import config_fields, model_fields
 
@@ -33,6 +33,19 @@ class Config(BaseModel):
     mode: Literal[1, 2] = 1
     auth: Auth | None = None
     hook: Callable[[], None] | None = None
+
+
+def trimmed(value: str) -> str:
+    return value.strip()
+
+
+Trimmed = Annotated[str, AfterValidator(trimmed)]
+
+
+class Checked(BaseModel):
+    since: Trimmed | None = None
+    teams: list[Trimmed]
+    key: Annotated[SecretStr, Field(min_length=1)] | None = None
 
 
 @dataclass
@@ -60,6 +73,15 @@ def test_a_model_is_read_as_a_config_writes_it():
     assert fields["auth.type"]["options"] == ["bearer", "header"]
     assert fields["auth.token"]["secret"] is True
     assert "hook" not in fields
+
+
+def test_a_checked_type_is_listed_as_the_type_it_checks():
+    plain = {"type": "string", "secret": False, "required": False}
+    assert model_fields(Checked) == [
+        {**plain, "name": "since"},
+        {**plain, "name": "teams", "type": "list", "required": True},
+        {**plain, "name": "key", "secret": True},
+    ]
 
 
 def test_a_runtime_config_marks_its_credentials_secret():

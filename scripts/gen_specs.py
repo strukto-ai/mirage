@@ -41,6 +41,8 @@ from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPAuth, MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.server.app import build_app
+from mirage.server.resources.fields import types_of
+from mirage.server.routers.entries import ROUTES, TYPES_ROUTE
 from mirage.types import LineFacts
 from mirage.vfs.base import VFS
 from mirage.vfs.registry import REGISTRY, resolve_class
@@ -544,6 +546,18 @@ def _emit_http_api() -> None:
     print(f"emitted the daemon's OpenAPI document to {path}")
 
 
+def _emit_entry_types() -> None:
+    """Dump what each ``/types`` route answers: the settings a saved entry
+    of each type takes, so the parity gate sees one a host does not list."""
+    answers = {
+        f"{route}/{TYPES_ROUTE}": types_of(kind)
+        for kind, route in ROUTES.items()
+    }
+    path = OUT.parent / "entry_types.json"
+    path.write_text(json.dumps(answers, indent=2, sort_keys=True) + "\n")
+    print(f"emitted the saved entry types to {path}")
+
+
 def main() -> None:
     failed = _walk_pkg(mirage.commands.builtin)
     if failed:
@@ -564,6 +578,7 @@ def main() -> None:
     _emit_vfs_commands(registry)
     _emit_vfs_names(registry)
     _emit_http_api()
+    _emit_entry_types()
 
 
 if __name__ == "__main__":
