@@ -20,14 +20,8 @@ import { asBool, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, invalidArgument, NO_ENTITY, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
-import {
-  allDocTabs,
-  copyDocTabs,
-  findDocTab,
-  firstTabOf,
-  replaceAllText,
-  revisionIdOf,
-} from './body.ts'
+import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
+import { replaceAllText } from './replace.ts'
 
 // Why a batch's writeControl refuses it, or null. A document keeps no revision
 // but its latest, so an older target is taken for that one.

@@ -6445,6 +6445,57 @@ async function testDocsRevisions(): Promise<void> {
   }
 }
 
+// What replaceAllText finds and leaves, as live Docs did on 2026-12-28.
+async function testDocsReplace(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = `${home.endpoint}/v1/documents`
+    const cases: [string, string, boolean, string, number][] = [
+      ['café cafe\u0301 cafe CAFÉ', 'cafe', false, '# # # #', 4],
+      ['café cafe\u0301 cafe CAFÉ', 'café', true, '# # # CAFÉ', 3],
+      ['Straße STRASSE', 'strasse', false, '# #', 2],
+      ['Straße', 's', false, '#tra#e', 2],
+      ['Ærø Łódź', 'aero lodz', false, '#', 1],
+      ['İstanbul ı', 'i', true, 'İstanbul #', 1],
+      ['й ば ﬁ １ ½', 'и', false, 'й ば ﬁ １ ½', 0],
+      ['שָׁלוֹם 1\u20e3', '1', false, 'שָׁלוֹם #', 1],
+      ["it’s it's", "it's", false, '# #', 2],
+      ["it’s it's", 'it’s', false, "# it's", 1],
+      ['“q” "q"', '"q"', false, '# #', 2],
+      ['“q” "q"', '“q”', false, '# "q"', 1],
+      ['wait… wait...', 'wait...', false, '# #', 2],
+      ['wait… wait...', 'wait…', false, '# #', 2],
+      ['wait…', '.', false, 'wait…', 0],
+      ['a\u00a0b a b', 'a b', false, 'a\u00a0b #', 1],
+      ['a–b a-b', 'a-b', false, 'a–b #', 1],
+      ['aaaa', 'aa', false, '##', 2],
+      ['a+b (c) $', '+b (c) $', false, 'a#', 1],
+      ['ab\ncd\nef', 'b\nc', false, 'a#d\nef', 1],
+      ['a\nb\n\nc', '\n', false, 'a#b##c#', 4],
+      ['ab\ncd', 'd\n', false, 'ab\nc#', 1],
+      ['👍🏽', '👍', false, '#🏽', 1],
+    ]
+    for (const [text, needle, matchCase, want, count] of cases) {
+      const made = await post(at, 'default', { title: 'Replace' })
+      const url = `${at}/${String(obj(made.body).documentId)}`
+      const replaceAllText = { containsText: { text: needle, matchCase }, replaceText: '#' }
+      const answer = await post(`${url}:batchUpdate`, 'default', {
+        requests: [{ insertText: { text, location: { index: 1 } } }, { replaceAllText }],
+      })
+      const reply = count === 0 ? {} : { occurrencesChanged: count }
+      assert.deepEqual(obj(answer.body).replies, [{}, { replaceAllText: reply }], text)
+      const read = obj((await api(`${url}?fields=body`, 'default')).body)
+      const kept = arr(obj(read.body).content).flatMap((one) =>
+        arr(obj(obj(one).paragraph).elements).map((run) => obj(obj(run).textRun).content),
+      )
+      assert.equal(kept.join(''), `${want}\n`, `${needle} in ${text}`)
+    }
+    process.stdout.write('  ok   docs replacements: accents, quotes, dots, newlines\n')
+  } finally {
+    await home.close()
+  }
+}
+
 // What a document answers, however it is asked for: as live Docs did on 2026-12-28.
 async function testDocsReads(): Promise<void> {
   const home = await start(gwsSim, { fixtureRoot: FIXTURES })
@@ -7543,5 +7594,6 @@ await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
 await testDocsReads()
+await testDocsReplace()
 await testDocsPositions()
 passed('gws')

@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
-import { replaceAllText } from '../docs/body.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
 import type { SlidePage } from '../store/types.ts'
@@ -24,6 +23,38 @@ import { newSlide } from './page.ts'
 
 function renamedId(map: JsonObj, key: string): string | undefined {
   return asStr(map[key])
+}
+
+// SubstringMatchCriteria.matchCase defaults to false, i.e. the search is
+// case-INSENSITIVE unless the caller opts in. Accents are not folded, as
+// Docs folds them: Slides has not been measured.
+//
+// Windows are compared at equal length rather than by lowercasing the whole
+// haystack: a lowercase mapping can change a string's length, which would
+// misalign every index after it.
+function replaceAllText(
+  haystack: string,
+  needle: string,
+  replacement: string,
+  matchCase: boolean,
+): [string, number] {
+  if (needle === '') return [haystack, 0]
+  const find = matchCase ? needle : needle.toLowerCase()
+  let out = ''
+  let cursor = 0
+  let count = 0
+  while (cursor + needle.length <= haystack.length) {
+    const window = haystack.slice(cursor, cursor + needle.length)
+    if ((matchCase ? window : window.toLowerCase()) === find) {
+      out += replacement
+      cursor += needle.length
+      count += 1
+    } else {
+      out += haystack[cursor] as string
+      cursor += 1
+    }
+  }
+  return [out + haystack.slice(cursor), count]
 }
 
 export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[]): Reply {

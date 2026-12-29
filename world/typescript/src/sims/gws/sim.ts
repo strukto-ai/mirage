@@ -160,7 +160,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Docs requests that need document structure beyond a text body
 //     (insertTable, insertInlineImage, updateTextStyle, bullets), and
 //     replaceAllText's searchByRegex; each is refused by name
-//   - Docs keeps the control characters live Docs drops or reads as newlines
+//   - documents.get answers no `documentStyle` or `namedStyles`, and a target
+//     revision merges nothing: the batch applies to the latest text
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType
@@ -178,7 +179,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // map so an insert or append grows rowCount, object ids are unique across a
 // whole presentation so duplicating a slide re-keys its elements, and
 // replaceAllText is case-INSENSITIVE unless matchCase is set, in both Docs and
-// Slides.
+// Slides, and in Docs accent-insensitive even then.
 //
 // One list: the API-prefixed surfaces first, then Drive, then the editors.
 // Order only matters inside a surface, and each module states its own.

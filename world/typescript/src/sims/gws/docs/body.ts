@@ -151,35 +151,3 @@ export function fmtDocument(st: GwsState, id: string, includeTabsContent: boolea
     commentsViewMode: 'COMMENTS_VIEW_MODE_OMITTED',
   }
 }
-
-// SubstringMatchCriteria.matchCase defaults to false, i.e. the search is
-// case-INSENSITIVE unless the caller opts in. Shared by the Docs and Slides
-// replaceAllText requests.
-//
-// Windows are compared at equal length rather than by lowercasing the whole
-// haystack: a lowercase mapping can change a string's length, which would
-// misalign every index after it.
-export function replaceAllText(
-  haystack: string,
-  needle: string,
-  replacement: string,
-  matchCase: boolean,
-): [string, number] {
-  if (needle === '') return [haystack, 0]
-  const find = matchCase ? needle : needle.toLowerCase()
-  let out = ''
-  let cursor = 0
-  let count = 0
-  while (cursor + needle.length <= haystack.length) {
-    const window = haystack.slice(cursor, cursor + needle.length)
-    if ((matchCase ? window : window.toLowerCase()) === find) {
-      out += replacement
-      cursor += needle.length
-      count += 1
-    } else {
-      out += haystack[cursor] as string
-      cursor += 1
-    }
-  }
-  return [out + haystack.slice(cursor), count]
-}
