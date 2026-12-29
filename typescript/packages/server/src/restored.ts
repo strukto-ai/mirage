@@ -14,9 +14,6 @@
 
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
 import type { CLI } from '@struktoai/mirage-core/commands/cli/types'
-import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
-import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
-import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { statedProcesses } from '@struktoai/mirage-core/execution/process/config'
 import { IOConfig } from '@struktoai/mirage-core/io/config'
 import { MAX_BODY_BYTES, MAX_MEMORY } from '@struktoai/mirage-core/io/memory'
@@ -29,7 +26,6 @@ import {
   type JsonObject,
   type JsonValue,
   type MountMode,
-  VFSName,
   WritePolicy,
   underCeiling,
   weakerMode,
@@ -60,10 +56,7 @@ import type {
   MountSnapshot,
   WorkspaceStateDict,
 } from '@struktoai/mirage-core/workspace/snapshot/types'
-import * as z from '@struktoai/mirage-core/zod'
 import { type OverrideShape, overrideTools } from './clone.ts'
-import { writtenConfig } from './resources/fields.ts'
-import type { ServerHost } from './routes.ts'
 
 // The settings a snapshot records, at the values a config that leaves them
 // out gets: the config shown names the others only.
@@ -111,16 +104,6 @@ function stated(block: JsonObject): JsonObject {
   )
 }
 
-/** A config no schema reads under the keys a config file writes, where a snapshot here holds its options' own. */
-function snakeKeys(config: JsonObject): JsonObject {
-  return Object.fromEntries(
-    Object.entries(config).map(([key, value]) => [
-      key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`),
-      value,
-    ]),
-  )
-}
-
 /**
  * The config a load builds, shaped as a create's, for the server's
  * `preWorkspace` policies: everything the snapshot brings back, with the
@@ -129,16 +112,15 @@ function snakeKeys(config: JsonObject): JsonObject {
  * A snapshot is the caller's own file, so what it holds is judged as a
  * config they wrote. Anything a restore builds from the state has to show
  * here. The server's `ceilings` hold the defaults too. Throws when the
- * state holds what no workspace saves, or the override is malformed. The
- * `host` knows the names its backends write their settings under. Mirrors
- * Python's `restored_config`.
+ * state holds what no workspace saves, or the override is malformed. A
+ * setting goes by the name the snapshot or the override gives it
+ * (`documentedConfig`). Mirrors Python's `restored_config`.
  */
-export async function restoredConfig(
+export function restoredConfig(
   state: WorkspaceStateDict,
   override: OverrideShape | undefined,
   ceilings: Ceilings,
-  host: Pick<ServerHost, 'vfsSchemas'>,
-): Promise<Record<string, JsonValue>> {
+): Record<string, JsonValue> {
   checkFormatVersion(state)
   checkSavedEntries(state)
   const written = { ...override } as JsonObject
@@ -165,14 +147,13 @@ export async function restoredConfig(
   if (limit > 0) {
     view.cache = { type: 'ram', limit, ...(drain == null ? {} : { max_drain_bytes: drain }) }
   }
-  view.mounts = await mountsOf(state, view.mounts, host)
+  view.mounts = mountsOf(state, view.mounts)
   const configs = overrideTools(override)
   const known = new Set(knownCliNames())
   const tools = state.tools.map((entry) => {
-    const kept = savedToolConfig(entry) ?? {}
-    const schema = toolSchema(entry, known)
-    const own = schema === null ? kept : writtenConfig(schema, kept)
-    const config = Object.hasOwn(configs, entry.name) ? configs[entry.name] : own
+    const config = Object.hasOwn(configs, entry.name)
+      ? configs[entry.name]
+      : (savedToolConfig(entry) ?? {})
     return [entry.name, toolOf(entry, config as JsonObject)] as const
   })
   if (tools.length > 0) view.tools = Object.fromEntries(tools)
@@ -208,11 +189,7 @@ export async function restoredConfig(
 }
 
 /** The mounts a load builds, by prefix. */
-async function mountsOf(
-  state: WorkspaceStateDict,
-  blocks: unknown = {},
-  host: Pick<ServerHost, 'vfsSchemas'>,
-): Promise<JsonObject> {
+function mountsOf(state: WorkspaceStateDict, blocks: unknown = {}): JsonObject {
   if (!isPlainObject(blocks)) throw new Error('override mounts must be a mapping')
   const placed = new Map<string, JsonObject>()
   for (const [prefix, block] of Object.entries(blocks)) {
@@ -223,27 +200,13 @@ async function mountsOf(
   const view: JsonObject = {}
   for (const saved of state.mounts) {
     const prefix = normDir(saved.prefix)
-    view[prefix.slice(0, -1) || '/'] = await mountOf(saved, placed.get(prefix), state, host)
+    view[prefix.slice(0, -1) || '/'] = mountOf(saved, placed.get(prefix), state)
     placed.delete(prefix)
   }
   // A block at a prefix the snapshot lacks mounts nothing, but its VFS is
   // built all the same.
   for (const [prefix, block] of placed) view[prefix.slice(0, -1) || '/'] = block
   return view
-}
-
-/**
- * A saved backend's config as a config file writes it. One this host does
- * not ship, a plugin's or a class's, takes its config as written.
- */
-async function writtenBackend(
-  name: string,
-  config: JsonObject,
-  { vfsSchemas }: Pick<ServerHost, 'vfsSchemas'>,
-): Promise<JsonObject> {
-  const schema = Object.hasOwn(vfsSchemas, name) ? await vfsSchemas[name]?.() : undefined
-  if (schema !== undefined) return writtenConfig(schema, config)
-  return (Object.values(VFSName) as string[]).includes(name) ? snakeKeys(config) : { ...config }
 }
 
 /**
@@ -254,18 +217,17 @@ async function writtenBackend(
  * the command limits where it states any. The rest comes back as saved,
  * whatever the override says (`buildMountArgs`).
  */
-async function mountOf(
+function mountOf(
   saved: MountSnapshot,
   placed: JsonObject | undefined,
   state: WorkspaceStateDict,
-  host: Pick<ServerHost, 'vfsSchemas'>,
-): Promise<JsonObject> {
+): JsonObject {
   let backend = placed
   let read: JsonObject = {}
   if (backend === undefined) {
     const name = savedVfs(saved)
     const held = (saved.vfs_state as { config?: unknown }).config
-    const config = await writtenBackend(name, isPlainObject(held) ? held : {}, host)
+    const config = isPlainObject(held) ? { ...held } : {}
     // A disk comes back in RAM, never at the saved root.
     if (restoresAsFreshRAM(saved)) delete config.root
     backend = { vfs: name, config }
@@ -354,15 +316,6 @@ function givenRules({ mount_modes: modes, ...rest }: JsonObject): GivenRules {
 function namedCli(entry: CLISnapshot, known: ReadonlySet<string>): CLI | null {
   const sourced = TOOL_SOURCES.some(([key]) => entry[key] !== undefined)
   return sourced || !known.has(entry.spec) ? null : cliSpecFor(entry.spec)
-}
-
-/** The schema a saved tool's config is read with, or null for a config of its own keys. */
-function toolSchema(entry: CLISnapshot, known: ReadonlySet<string>): z.ZodObject | null {
-  if (entry.mcp !== undefined) return MCPConfig
-  if (entry.openapi !== undefined) return OpenAPIConfig
-  if (entry.graphql !== undefined) return GraphQLConfig
-  const model = namedCli(entry, known)?.configModel
-  return model instanceof z.ZodObject ? model : null
 }
 
 /**
@@ -502,7 +455,7 @@ function samePointer(entry: unknown, pointer: JsonObject): boolean {
 /** A policy program as a profile states it, from a session's record. */
 function programOf(entry: JsonObject): JsonObject {
   const { runtime: name } = entry
-  const config = snakeKeys((entry.config ?? {}) as JsonObject)
+  const config = (entry.config ?? {}) as JsonObject
   return {
     script: { source: entry.source, language: entry.language },
     runtime: Object.keys(config).length > 0 ? { name, config } : name,

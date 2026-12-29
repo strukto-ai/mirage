@@ -541,8 +541,7 @@ class WorkspaceRegistry:
         built, every answer included, without building it.
 
         Args:
-            config (dict[str, JsonValue]): the config as the caller wrote
-                it.
+            config (dict[str, JsonValue]): what ``refusal`` takes.
             account (str | None): the account the request signed in as.
         """
         answers = await self._admission.answers(
@@ -1266,7 +1265,7 @@ def _workspace_context(
     """A workspace about to be built, as pre_workspace methods read it.
 
     Args:
-        config (dict[str, JsonValue]): the config as the caller wrote it.
+        config (dict[str, JsonValue]): the config as a method reads it.
         account (str | None): the account the request signed in as.
     """
     return WorkspaceContext(config, PolicyCaller(account=account))

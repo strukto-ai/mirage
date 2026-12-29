@@ -716,6 +716,27 @@ def folder_mount_key(
     return None
 
 
+def program_to_dict(program: ProfilePolicy) -> dict[str, Any]:
+    """One policy program as the document that parses back to it: a script
+    as its source, language and module flag, and its env, a pointer under
+    the names the document gives one, left out when empty.
+
+    Args:
+        program (ProfilePolicy): the program.
+    """
+    doc = program.model_dump(mode="json", exclude_none=True, exclude={"env"})
+    if program.env:
+        doc["env"] = {
+            name: (
+                value
+                if isinstance(value, str)
+                else value.model_dump(by_alias=True)
+            )
+            for name, value in program.env.items()
+        }
+    return doc
+
+
 def profile_to_dict(profile: SessionProfile) -> dict[str, Any]:
     """A profile as the document that parses back to it: the shape a
     ``profiles:`` entry has in YAML, which either host reads.
@@ -725,10 +746,9 @@ def profile_to_dict(profile: SessionProfile) -> dict[str, Any]:
     command tree dumps as its typed nodes (``tree_doc`` writes it back).
     Those blocks are spelled here,
     the limits and process scopes keep their unset fields, as the
-    session record writes them on both hosts, and an env entry is
+    session record writes them on both hosts, an env entry is
     written with the fields its author set, a managed one as its
-    pointer. A policy program's ``env`` is written the same way, and
-    left out when empty.
+    pointer, and a policy program as ``program_to_dict`` writes it.
 
     Args:
         profile (SessionProfile): the profile.
@@ -742,6 +762,7 @@ def profile_to_dict(profile: SessionProfile) -> dict[str, Any]:
             "paths",
             "commands",
             "command_limits",
+            "policy",
             "processes",
         },
     )
@@ -759,20 +780,11 @@ def profile_to_dict(profile: SessionProfile) -> dict[str, Any]:
             )
             for name, entry in profile.env.items()
         }
-    for method, programs in (profile.policy or {}).items():
-        for program, written in zip(
-            programs, doc["policy"][method], strict=True
-        ):
-            written.pop("env")
-            if program.env:
-                written["env"] = {
-                    name: (
-                        value
-                        if isinstance(value, str)
-                        else value.model_dump(by_alias=True)
-                    )
-                    for name, value in program.env.items()
-                }
+    if profile.policy is not None:
+        doc["policy"] = {
+            method: [program_to_dict(program) for program in programs]
+            for method, programs in profile.policy.items()
+        }
     if profile.command_limits is not None:
         doc["command_limits"] = command_limits_to_json(profile.command_limits)
     if profile.processes is not None:

@@ -25,7 +25,7 @@ import { openedSnapshot } from '@struktoai/mirage-core/workspace/snapshot/api'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { readSnapshotTar, writeSnapshotTar } from '@struktoai/mirage-core/workspace/snapshot/tar_io'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { MountMode, type JsonValue } from '@struktoai/mirage-core/types'
+import { MountMode, type JsonObject, type JsonValue } from '@struktoai/mirage-core/types'
 import { pipeLine } from '@struktoai/mirage-core/machine/constants'
 import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { PIPE_TRANSPORT, type PipeTransport } from '@struktoai/mirage-core/machine/mixin'
@@ -661,6 +661,69 @@ describe('workspaces router', () => {
     } finally {
       await app.close()
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  /** Rules written against the names and words the docs use. */
+  class Documented implements Policy {
+    preWorkspace(ctx: WorkspaceContext): Deny | null {
+      const mounts = (ctx.config.mounts ?? {}) as Record<string, JsonObject>
+      const tools = (ctx.config.tools ?? {}) as Record<string, JsonObject>
+      if ((mounts['/lab']?.mode ?? 'read') !== 'read') {
+        return { kind: 'deny', reason: '/lab is read-only' }
+      }
+      const elsewhere = [...Object.values(mounts), ...Object.values(tools)].some((block) => {
+        const config = (block.config ?? {}) as JsonObject
+        return config.endpoint_url !== undefined || config.base_url !== undefined
+      })
+      return elsewhere ? { kind: 'deny', reason: 'no other endpoint' } : null
+    }
+  }
+
+  it('reads one way to write a setting, whichever the caller used', async () => {
+    const app = buildApp({ policies: [new Documented()] })
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
+    const s3 = { vfs: 's3', config: { bucket: 'b', region: 'r', endpoint: 'http://h:1' } }
+    const gh = (config: object) => ({ source: { cli: 'gh' }, config: { token: 't', ...config } })
+    try {
+      for (const [block, reason] of [
+        [{ vfs: 'ram', mode: 'RW' }, '/lab is read-only'],
+        [s3, 'no other endpoint'],
+      ] as const) {
+        const config = { mounts: { 'lab/': block } }
+        const refused = await post('/v1/workspaces', { config })
+        expect([refused.statusCode, refused.json()]).toEqual([
+          403,
+          { error: { code: 'policy_refused', message: reason } },
+        ])
+        const said = await post('/v1/workspaces?explain=true', { config })
+        expect(said.json()).toMatchObject({ outcome: 'deny', reason })
+      }
+      const made = await post('/v1/workspaces', { config: { ...RAM, tools: { gh: gh({}) } } })
+      expect(made.statusCode, made.body).toBe(201)
+      const { id } = made.json<{ id: string }>()
+      const tar = await download(app, id)
+      const settings = { token: 't', baseUrl: 'http://h:1' }
+      for (const override of [
+        { mounts: { 'lab/': s3 } },
+        { tools: { gh: { config: settings } } },
+        { tools: { gh: { source: { script: 'x.py' }, config: settings } } },
+      ]) {
+        const cloned = await post(`/v1/workspaces/${id}/clone`, { override })
+        expect(cloned.statusCode, JSON.stringify(override)).toBe(403)
+        const loaded = await upload(app, tar, { override })
+        expect(loaded.statusCode, JSON.stringify(override)).toBe(403)
+      }
+      const added = await post(`/v1/workspaces/${id}/tools`, { tools: { other: gh(settings) } })
+      expect(added.statusCode).toBe(403)
+      const named = { ...s3, config: { ...s3.config, endpoint_url: 'http://h:1' } }
+      const twice = await post('/v1/workspaces', { config: { mounts: { '/lab': named } } })
+      expect([twice.statusCode, twice.json()]).toMatchObject([
+        400,
+        { error: { message: "'endpoint' and 'endpoint_url' name the same setting" } },
+      ])
+    } finally {
+      await app.close()
     }
   })
 

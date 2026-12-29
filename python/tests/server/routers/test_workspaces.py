@@ -479,6 +479,67 @@ async def test_the_server_policies_refuse_a_workspace_before_it_is_built(
         assert r.status_code == 403
 
 
+class ReadOnlyLab(Policy):
+    """A rule written against the names and words the docs use."""
+
+    async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
+        mounts = ctx.config.get("mounts")
+        lab = mounts.get("/lab") if isinstance(mounts, dict) else None
+        if isinstance(lab, dict):
+            config = lab.get("config")
+            if isinstance(config, dict) and config.get("schema") == "private":
+                return Deny("the private schema is not offered")
+            if lab.get("mode", "read") != "read":
+                return Deny("/lab is read-only")
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_server_policy_reads_one_way_to_write_a_setting():
+    volume = {"host": "https://h", "token": "t", "catalog": "c", "volume": "v"}
+    lab = {
+        "vfs": "databricks_volume",
+        "config": {**volume, "schema_name": "private"},
+    }
+    app = build_app(idle_grace_seconds=10.0, policies=[ReadOnlyLab()])
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for block, reason in (
+            ({"vfs": "ram", "mode": "RW"}, "/lab is read-only"),
+            (lab, "the private schema is not offered"),
+        ):
+            config = {"mounts": {"lab/": block}}
+            r = await client.post("/v1/workspaces", json={"config": config})
+            assert (r.status_code, r.json()["error"]["message"]) == (
+                403,
+                reason,
+            )
+            r = await client.post(
+                "/v1/workspaces?explain=true", json={"config": config}
+            )
+            assert r.json()["reason"] == reason
+        r = await client.post("/v1/workspaces", json=_minimal_config())
+        wid = r.json()["id"]
+        override = {"mounts": {"lab/": lab}}
+        r = await client.post(
+            f"/v1/workspaces/{wid}/clone", json={"override": override}
+        )
+        assert r.status_code == 403
+        r = await _upload(
+            client, await _download(client, wid), {"override": override}
+        )
+        assert r.status_code == 403
+        twice = {"/lab": {"vfs": "ram", "mode": "exec"}, "lab": {"vfs": "ram"}}
+        r = await client.post(
+            "/v1/workspaces", json={"config": {"mounts": twice}}
+        )
+        assert (r.status_code, r.json()["error"]["message"]) == (
+            400,
+            "duplicate mount prefix: '/lab/'",
+        )
+
+
 _NO_MACHINES = """
 def pre_workspace(ctx):
     if "machines" in ctx["config"]:

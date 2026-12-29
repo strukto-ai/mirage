@@ -37,7 +37,7 @@ import {
   runtimeClass,
 } from '@struktoai/mirage-core/runtime/table'
 import type { JsonObject } from '@struktoai/mirage-core/types'
-import { normalizedKey } from '@struktoai/mirage-core/utils/normalize'
+import { normalizedKey, snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import * as z from '@struktoai/mirage-core/zod'
@@ -83,33 +83,54 @@ function meta(s: Schema): Record<string, unknown> {
   return s.meta() ?? {}
 }
 
+/** A key as a config file spells it: `mount_type` for `mountType`, and for itself. */
+export function snakeName(key: string): string {
+  return snakeToCamel(key).replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+}
+
 /** `baseUrl` as a config writes it: `base_url`, or the schema's own rename. */
 function configName(camel: string, schema: Schema): string {
   const rename: Record<string, string> = FIELD_NORMALIZERS.get(schema)?.rename ?? {}
-  const renamed = Object.entries(rename).find(([, to]) => to === camel)?.[0]
-  const snake = renamed ?? camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+  const given = Object.entries(rename).find(([, to]) => to === camel)?.[0]
+  const snake = given ?? snakeName(camel)
   return normalizedKey(snake, { rename }) === camel ? snake : camel
 }
 
 /**
- * A saved config as a config file writes it: each key, and those of its
- * blocks, under the name `typesOf` lists, whichever spelling was saved. A
- * key the schema lacks stays.
+ * A block with each entry as `written` gives it. Throws when two entries come
+ * out under one name: a loader would take whichever is last.
+ */
+export function rewritten(
+  block: JsonObject,
+  written: (key: string, value: unknown) => [name: string, value: unknown],
+): JsonObject {
+  const from = new Map<string, string>()
+  return Object.fromEntries(
+    Object.entries(block).map(([key, value]) => {
+      const entry = written(key, value)
+      const first = from.get(entry[0])
+      if (first !== undefined) throw new Error(`'${first}' and '${key}' name the same setting`)
+      from.set(entry[0], key)
+      return entry
+    }),
+  )
+}
+
+/**
+ * A config as a config file writes it: each key, and those of its blocks,
+ * under the name `typesOf` lists, whichever of its names it came under. A
+ * key the schema lacks stays. Mirrors Python's `written_config`.
  */
 export function writtenConfig(schema: Schema, config: JsonObject): JsonObject {
   const object = unwrap(schema).inner
   if (!(object instanceof z.ZodObject)) return config
   const shape = object.shape as Record<string, Schema>
-  return Object.fromEntries(
-    Object.entries(config).map(([key, value]) => {
-      const name = Object.hasOwn(shape, key)
-        ? key
-        : normalizedKey(key, FIELD_NORMALIZERS.get(object))
-      const field = Object.hasOwn(shape, name) ? shape[name] : undefined
-      if (field === undefined) return [key, value]
-      return [configName(name, object), isPlainObject(value) ? writtenConfig(field, value) : value]
-    }),
-  )
+  return rewritten(config, (key, value) => {
+    const name = Object.hasOwn(shape, key) ? key : normalizedKey(key, FIELD_NORMALIZERS.get(object))
+    const field = Object.hasOwn(shape, name) ? shape[name] : undefined
+    if (field === undefined) return [key, value]
+    return [configName(name, object), isPlainObject(value) ? writtenConfig(field, value) : value]
+  })
 }
 
 /** The field type a config writes for a schema, with its options, or null for one it cannot write. */
@@ -265,7 +286,7 @@ function configFields(config: ConfigFields): Field[] {
   const fields: Field[] = []
   for (const [camel, field] of Object.entries(config)) {
     if (field.type === 'map') continue
-    const snake = camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+    const snake = snakeName(camel)
     fields.push(
       described(
         snake,

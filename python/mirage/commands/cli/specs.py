@@ -16,7 +16,7 @@ import importlib.metadata
 import logging
 from functools import cache
 
-from mirage.commands.cli.constants import SOURCE_CLIS
+from mirage.commands.cli.constants import CLI_ALIASES, SOURCE_CLIS
 from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
@@ -120,6 +120,15 @@ def known_cli_names() -> list[str]:
     return sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_load_entry_point_clis()})
 
 
+def cli_name(name: str) -> str:
+    """The name the docs give the CLI that ``name`` resolves to.
+
+    Args:
+        name (str): a ``cli:`` value.
+    """
+    return name if name in CLI_SPECS else CLI_ALIASES.get(name, name)
+
+
 def cli_spec_for(name: str) -> CLI:
     """Resolve a YAML ``cli:`` value to its program tree, fail loud.
 
@@ -145,10 +154,9 @@ def cli_spec_for(name: str) -> CLI:
             f"cli {OPENAPI_CLI!r} is built from its spec: await "
             "openapi_cli(config)"
         )
+    name = cli_name(name)
     if name in CLI_SPECS:
         return CLI_SPECS[name]
-    if name == "office":
-        name = "officecli"
     if name in BUILTIN_CLI_SPECS:
         return _load_ref(BUILTIN_CLI_SPECS[name])
     if ":" in name:

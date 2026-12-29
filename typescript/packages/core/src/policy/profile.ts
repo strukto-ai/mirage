@@ -727,6 +727,42 @@ export function folderMountKey(profile: SessionProfile, mounts: Iterable<string>
 }
 
 /**
+ * One policy program as the document that parses back to it: a script as its
+ * source, language and module flag, its runtime's settings as the document
+ * spells them, and its env left out when empty. Mirrors Python
+ * `program_to_dict`.
+ */
+export function programToDict({
+  script,
+  runtime = PROGRAM_RUNTIME,
+  env = {},
+}: ProfilePolicy): Record<string, unknown> {
+  return {
+    script:
+      typeof script === 'string'
+        ? script
+        : { source: script.source, language: script.language, module: script.module },
+    runtime:
+      typeof runtime === 'string'
+        ? runtime
+        : {
+            name: runtime.name,
+            ...(runtime.config === undefined
+              ? {}
+              : {
+                  config: Object.fromEntries(
+                    Object.entries(runtime.config).map(([key, value]) => [
+                      key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`),
+                      value,
+                    ]),
+                  ),
+                }),
+          },
+    ...(Object.keys(env).length > 0 ? { env: { ...env } } : {}),
+  }
+}
+
+/**
  * A profile as the document that parses back to it: the shape a
  * `profiles:` entry has in YAML, which either host reads. Every block is
  * spelled as the document spells it, a program's runtime settings
@@ -742,29 +778,7 @@ export function profileToDict(profile: SessionProfile): Record<string, unknown> 
     doc.policy = Object.fromEntries(
       Object.entries(profile.policy).map(([method, programs]) => [
         METHODS[method as ScriptMethod],
-        programs.map(({ script, runtime = PROGRAM_RUNTIME, env }) => ({
-          script:
-            typeof script === 'string'
-              ? script
-              : { source: script.source, language: script.language, module: script.module },
-          runtime:
-            typeof runtime === 'string'
-              ? runtime
-              : {
-                  name: runtime.name,
-                  ...(runtime.config !== undefined
-                    ? {
-                        config: Object.fromEntries(
-                          Object.entries(runtime.config).map(([key, value]) => [
-                            key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`),
-                            value,
-                          ]),
-                        ),
-                      }
-                    : {}),
-                },
-          ...(env !== undefined && Object.keys(env).length > 0 ? { env: { ...env } } : {}),
-        })),
+        programs.map(programToDict),
       ]),
     )
   }

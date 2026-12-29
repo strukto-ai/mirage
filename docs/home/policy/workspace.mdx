@@ -20,10 +20,28 @@ config before any mount is built or any secret is read. `ctx` carries
 
 | Request | `config` holds |
 | --- | --- |
-| create | the whole config, as the caller wrote it |
+| create | the whole config |
 | add tools | the `tools` to add |
 | clone | the `override`; the source workspace was judged when it was made |
 | load | everything the snapshot brings back, with the `override` in place of what it replaces |
+
+A caller can write some settings in more than one way. `config` shows each
+of them the way these docs write it, so a rule needs to check one name and
+one word:
+
+| The caller writes | `config` shows |
+| --- | --- |
+| a mount at `data/` or `//data` | a mount at `/data` |
+| `mode: rw` or `mode: WRITE` | `mode: write` |
+| a mount as `"@gpu"` at `/tmp` | `vfs: machine` with `config: {root: /tmp, machines: [gpu]}` |
+| a setting by another name, such as `endpoint` for an S3 mount's `endpoint_url` | `endpoint_url` |
+| a tool's `cli: office` | `cli: officecli` |
+| a mount's or a tool's true/false or number as text, such as `verify_ssl: "off"` | `verify_ssl: false` |
+| `/data: read` under a profile's `mounts` | `/data: {mode: read}` |
+| `processes: workspace` | `processes: {list: workspace, kill: workspace}` |
+
+Other values stay as written, so a rule that compares one should expect each
+form it can take: `max_memory` can be `1G` or a number of bytes.
 
 A snapshot is a file the caller uploads, so a load is judged as if they had
 written its contents as a config: its mounts, tools, env, profiles and

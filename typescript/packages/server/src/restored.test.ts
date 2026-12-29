@@ -27,6 +27,7 @@ import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapsh
 import { Workspace, type WorkspaceOptions } from '@struktoai/mirage-node'
 import { CONFIG_SCHEMAS, buildVfs } from '@struktoai/mirage-node/vfs/registry'
 import type { OverrideShape } from './clone.ts'
+import { documentedConfig } from './documented.ts'
 import { restoredConfig } from './restored.ts'
 
 // What a snapshot saves that sets nothing up: what ran, what was read, and
@@ -106,8 +107,10 @@ async function view(
   override?: OverrideShape,
   ceilings = {},
 ): Promise<Record<string, JsonObject>> {
-  const host = { vfsSchemas: CONFIG_SCHEMAS }
-  return (await restoredConfig(state, override, ceilings, host)) as Record<string, JsonObject>
+  const shown = await documentedConfig(restoredConfig(state, override, ceilings), {
+    vfsSchemas: CONFIG_SCHEMAS,
+  })
+  return shown as Record<string, JsonObject>
 }
 
 function record(state: WorkspaceStateDict, id: string): JsonObject {

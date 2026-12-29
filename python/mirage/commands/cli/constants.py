@@ -30,6 +30,9 @@ CLAP_VERSION_OPTION = Argument(
 # These names require a source document or a server to build their CLI.
 SOURCE_CLIS = frozenset({GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI})
 
+# A CLI's earlier name, which a config may still give.
+CLI_ALIASES = {"office": "officecli"}
+
 # git prints usage errors at tree levels with exit 129; leaf spec errors
 # keep the GNU exit-2 machinery they already ride.
 USAGE_EXIT = 129
