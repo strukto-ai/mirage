@@ -51,8 +51,8 @@ export function parseCell(ref: string): { row: number | null; col: number | null
   return { row, col }
 }
 
-const CELL = /^\$?([A-Z]{1,3})?\$?([1-9]\d*)?$/i
-const R1C1 = /^R([1-9]\d*|\[\d+\])C([1-9]\d*|\[\d+\])$/i
+const CELL = /^(?:\$?[A-Z]{1,3}(?:\$?0*[1-9]\d*)?|\$?0*[1-9]\d*)$/i
+const R1C1 = /^R(0*[1-9]\d*|\[\d+\])C(0*[1-9]\d*|\[\d+\])$/i
 
 function refOf(ref: string): { row: number | null; col: number | null } | null {
   const [, down, across] = R1C1.exec(ref) ?? []
@@ -81,11 +81,13 @@ export function cellsOf(text: string): Omit<A1Range, 'tab'> | null {
   const [start, end = start] = refs
   if (refs.length > 2 || !start || !end) return null
   if (new Set(ends.map((one) => R1C1.test(one))).size > 1) return null
-  if (refs.length === 1 && (start.row === null || start.col === null)) return null
+  // An omitted coordinate is the far edge, even on the left of the colon.
   const ordered = (a: number | null, b: number | null): [number | null, number | null] =>
-    a !== null && b !== null && b < a ? [b, a] : [a, b]
+    b !== null && (a === null || b < a) ? [b, a] : [a, b]
   const [top, bottom] = ordered(start.row, end.row)
   const [left, right] = ordered(start.col, end.col)
+  if (refs.length === 1 && (top === null || left === null)) return null
+  if (bottom === null && right === null) return null
   const [first, last] = [refLabel(top, left), refLabel(bottom, right)]
   return {
     startRow: top ?? 0,

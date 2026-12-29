@@ -54,6 +54,16 @@ export const plainOf = (value: JsonObj): Scalar =>
 const spoken = (text: string): number | undefined =>
   decimalOf(text) ?? asNum(typedValue(text, NaN).value.numberValue)
 
+// Sheets scales to 15 digits before rounding for comparisons and `&`.
+// Arithmetic keeps the underlying value, including the residue of 0.1+0.2-0.3.
+function formulaNumber(value: number): number {
+  if (value === 0) return 0
+  const scale = 10 ** (14 - Math.floor(Math.log10(Math.abs(value))))
+  if (!Number.isFinite(scale)) return Number(value.toPrecision(15))
+  const rounded = (Math.sign(value) * Math.round(Math.abs(value) * scale)) / scale
+  return Number.isFinite(rounded) ? rounded : value
+}
+
 // Numbers come before text and text before booleans; a blank is the empty one
 // of whatever it is compared with, and case never counts.
 export function compared(left: Scalar, right: Scalar): number {
@@ -64,6 +74,8 @@ export function compared(left: Scalar, right: Scalar): number {
   if (rank(a) !== rank(b)) return rank(a) - rank(b)
   if (typeof a === 'string' && typeof b === 'string')
     return a.toLowerCase() < b.toLowerCase() ? -1 : Number(a.toLowerCase() > b.toLowerCase())
+  if (typeof a === 'number' && typeof b === 'number' && formulaNumber(a) === formulaNumber(b))
+    return 0
   return Number(a) - Number(b)
 }
 
@@ -369,7 +381,12 @@ class Parser {
   private textOf(value: Value): string {
     const v = this.scalar(value)
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-    return typeof v === 'number' ? plainNumber(v) : (v ?? '')
+    if (typeof v !== 'number') return v ?? ''
+    const rounded = formulaNumber(v)
+    // A fraction rounded away leaves its point only if there was room
+    // for a decimal place in the 15 digits.
+    const point = Math.abs(v) < 1e14 && Number.isInteger(rounded) && !Number.isInteger(v) ? '.' : ''
+    return plainNumber(rounded) + point
   }
 
   // The operators found of one precedence, each with what it applies to.

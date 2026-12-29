@@ -38,7 +38,22 @@ const VALUE = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/
 // Live, a rule is held with its end before its interval, and a count or an
 // interval of none left out. The parts that name an hour, a minute or a second
 // are held and change nothing.
-const FIRST_PARTS = ['FREQ', 'UNTIL', 'COUNT', 'INTERVAL']
+const RULE_PARTS = [
+  'FREQ',
+  'WKST',
+  'UNTIL',
+  'COUNT',
+  'INTERVAL',
+  'BYYEARDAY',
+  'BYMONTH',
+  'BYMONTHDAY',
+  'BYWEEKNO',
+  'BYDAY',
+  'BYHOUR',
+  'BYMINUTE',
+  'BYSECOND',
+  'BYSETPOS',
+]
 const CLOCK_PARTS: Record<string, number> = { BYHOUR: 23, BYMINUTE: 59, BYSECOND: 59 }
 // The end of an instance's id, a form Google's docs do not give (live).
 const INSTANCE = /^(.+)_(\d{8}(?:T\d{6}Z)?)$/
@@ -78,11 +93,15 @@ function wholes(text: string, most: number, signed = false): number[] | null {
 }
 
 function weekdays(text: string): Rule['days'] | null {
-  const out = text.split(',').map((part) => {
-    const [, nth = '', name = ''] = /^([+-]?\d{0,2})([A-Z]{2})$/.exec(part) ?? []
-    return { nth: Number(nth), weekday: WEEKDAYS.indexOf(name) }
-  })
-  return out.every(({ nth, weekday }) => weekday >= 0 && Number.isInteger(nth)) ? out : null
+  const out: Rule['days'] = []
+  for (const part of text.split(',')) {
+    const [, prefix, name = ''] = /^([+-]?\d{1,2})?([A-Z]{2})$/.exec(part) ?? []
+    const weekday = WEEKDAYS.indexOf(name)
+    const nth = Number(prefix ?? 0)
+    if (weekday < 0 || (prefix !== undefined && nth === 0) || Math.abs(nth) > 53) return null
+    out.push({ nth, weekday })
+  }
+  return out
 }
 
 // An RFC 5545 date or date-time as a wall clock in `zone`, null when it is neither.
@@ -134,6 +153,7 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
       if (days === null || (!counted && days.some(({ nth }) => nth !== 0))) return null
       rule.days = days
     } else if (name === 'INTERVAL' || name === 'COUNT') {
+      if (value === '0') continue
       const [n, ...more] = wholes(value, Number.MAX_SAFE_INTEGER) ?? []
       if (n === undefined || more.length > 0) return null
       if (name === 'COUNT') rule.count = n
@@ -153,7 +173,7 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
               : name === 'BYYEARDAY' && yearly
                 ? wholes(value, 366, true)
                 : name === 'BYWEEKNO' && yearly
-                  ? wholes(value, 53)
+                  ? wholes(value, 53, true)
                   : null
       if (list === null) return null
       if (name === 'BYMONTH') rule.months = list
@@ -168,14 +188,16 @@ function parseRule(text: string, zone: string, allDay: boolean): Rule | null {
 
 // A rule's text as Calendar holds it.
 function heldRule(text: string): string {
-  const rank = (part: string): number => {
-    const at = FIRST_PARTS.indexOf(part.split('=')[0] ?? '')
-    return at < 0 ? FIRST_PARTS.length : at
-  }
+  const rank = (part: string): number => RULE_PARTS.indexOf(part.split('=')[0] ?? '')
   return text
     .split(';')
     .filter((part) => part !== 'COUNT=0' && part !== 'INTERVAL=0')
     .sort((a, b) => rank(a) - rank(b))
+    .map((part) =>
+      part.startsWith('UNTIL=')
+        ? part
+        : part.replace(/[+-]?\d+/g, (value) => String(Number(value))),
+    )
     .join(';')
 }
 
@@ -212,7 +234,7 @@ function parseRecurrence(
     const [, name, params = '', value = ''] = LINE.exec(asStr(line) ?? '') ?? []
     if (name === undefined) return null
     if (name === 'RRULE' || name === 'EXRULE') {
-      const rule = parseRule(heldRule(value), zone, allDay)
+      const rule = parseRule(value, zone, allDay)
       if (rule === null) return null
       ;(name === 'RRULE' ? out.rules : out.excluded).push(rule)
       continue
@@ -271,13 +293,6 @@ function filled(rule: Rule, first: number): Rule {
   }
 }
 
-// The number of the week a day is in, the first of a year being the one with
-// four of its days.
-function weekOf(at: number, weekStart: number): number {
-  const middle = at + (3 - ((new Date(at).getUTCDay() - weekStart + 7) % 7)) * DAY_MS
-  return Math.floor((middle - utcDay(new Date(middle).getUTCFullYear(), 0, 1)) / DAY_MS / 7) + 1
-}
-
 function falls(rule: Rule, at: number): boolean {
   const day = new Date(at)
   const [year, month] = [day.getUTCFullYear(), day.getUTCMonth()]
@@ -286,7 +301,14 @@ function falls(rule: Rule, at: number): boolean {
   const [newYear, nextYear] = [utcDay(year, 0, 1), utcDay(year + 1, 0, 1)]
   const inYear = [(at - newYear) / DAY_MS + 1, (at - nextYear) / DAY_MS]
   if (rule.yearDays.length > 0 && !rule.yearDays.some((n) => inYear.includes(n))) return false
-  if (rule.weeks.length > 0 && !rule.weeks.includes(weekOf(at, rule.weekStart))) return false
+  if (rule.weeks.length > 0) {
+    // Calendar counts from the first and last weeks with four days in
+    // this year. A partial week never wraps into the adjacent year's count.
+    const middle = at + (3 - ((day.getUTCDay() - rule.weekStart + 7) % 7)) * DAY_MS
+    const forward = Math.floor((middle - newYear) / (7 * DAY_MS)) + 1
+    const backward = Math.floor((middle - nextYear) / (7 * DAY_MS))
+    if (!rule.weeks.includes(forward) && !rule.weeks.includes(backward)) return false
+  }
   const fromEnd = (at - close) / DAY_MS
   if (
     rule.monthDays.length > 0 &&
