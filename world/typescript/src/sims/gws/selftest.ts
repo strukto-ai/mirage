@@ -6657,9 +6657,23 @@ async function testDocsConversions(): Promise<void> {
     assert.deepEqual(await now(target), after)
     assert.deepEqual(await dated(target), stamp)
     // A boundary is one only on a line of its own.
-    const inner = 'al--bo\n--bo\n --b\n--b-\nend\n'
-    await multipart({}, 'text/plain', inner, target)
+    const inner = 'alpha--bomega\nalpha--b\n--bo\n --b\n--b-\n--b--omega\nend\n'
+    const kept = await multipart({ name: 'a--b' }, 'text/plain', inner, target)
+    assert.equal(kept.status, 200)
+    assert.equal(obj(kept.body).name, 'a--b')
     assert.equal((await now(target)).text, inner)
+    const patchLf = (end: string) =>
+      send(
+        `${upload}/${target}?uploadType=multipart`,
+        'multipart/related; boundary="b"',
+        '--b\nContent-Type: application/json\n\n{}\n--b\nContent-Type: text/plain\n\n' +
+          `alpha--bomega\r\n\r\nbeta\n${end}\n`,
+      )
+    assert.equal((await patchLf('--b--omega')).status, 400)
+    assert.equal((await patchLf('--b')).status, 400)
+    assert.equal((await now(target)).text, inner)
+    assert.equal((await patchLf('--b--')).status, 200)
+    assert.equal((await now(target)).text, 'alpha--bomega\n\nbeta')
     const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
     assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
     const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
@@ -6737,8 +6751,10 @@ async function testDocsReplace(): Promise<void> {
       ['Straße STRASSE', 'strasse', false, '# #', 2],
       // Live Docs counts the ß twice and eats a letter beside it.
       ['Straße', 's', false, '#tra#e', 2],
-      ['Straße', 'stras', false, '#e', 1],
-      ['aÆe\u0301', 'aa', false, '#e\u0301', 1],
+      ['Straße', 'stras', false, '#ße', 1],
+      ['aÆe\u0301', 'aa', false, '#Æe\u0301', 1],
+      ['aÆ', 'aA', false, '#Æ', 1],
+      ['Æ', 'A', false, '#', 1],
       ['Ærø Łódź', 'aero lodz', false, '#', 1],
       ['İstanbul ı', 'i', true, 'İstanbul #', 1],
       ['й ば ﬁ １ ½', 'и', false, 'й ば ﬁ １ ½', 0],

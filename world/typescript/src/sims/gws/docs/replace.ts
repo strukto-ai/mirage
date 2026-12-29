@@ -83,11 +83,11 @@ export function replaceAllText(
     const found = at
     const start = from[found] ?? 0
     const hit = curly.every((k) => folded[found + k] === wanted[k])
-    // A letter found in part, the `s` of a `ß`, is replaced whole and once.
+    // Docs stops before a partially matched final letter (stras in Straße
+    // leaves ße), but always consumes at least the first letter (A in Æ).
     if (hit && start >= cursor) {
       out += text.slice(cursor, start) + replacement
-      const end = found + target.length
-      cursor = Math.max(from[end] ?? 0, (from[end - 1] ?? 0) + 1)
+      cursor = Math.max(from[found + target.length] ?? 0, start + 1)
       count += 1
     }
     at = body.indexOf(target, found + (hit ? target.length : 1))
