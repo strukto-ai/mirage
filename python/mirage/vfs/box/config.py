@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.box.constants import ALL_FILES_FOLDER_ID
 
 
 class BoxConfig(TimeoutConfig):
@@ -43,10 +44,10 @@ class BoxConfig(TimeoutConfig):
     access_token: SecretStr | None = None
     """Box developer token, used as is with no refresh flow; it expires
     after about 60 minutes. It wins over every other credential."""
-    root_folder_id: str | None = None
+    root_folder_id: str | None = ALL_FILES_FOLDER_ID
     """Box folder ID the mount uses as its root, from the folder's web URL
     (`box.com/folder/<id>`); unlike a path it survives renames and moves.
-    Unset mounts the account root, folder `0`."""
+    `0` is the account root."""
     refresh_fn: Callable[[str], Awaitable[tuple[str, str, int]]] | None = None
     """Async callable that takes the current refresh token and returns
     `(access_token, refresh_token, expires_in)`, called instead of Box's

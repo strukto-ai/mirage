@@ -50,8 +50,8 @@ await ws.close()
 <ResponseField name="token" type={"str"} required post={["secret"]}>
   Discord bot token, sent as `Authorization: Bot <token>`.
 </ResponseField>
-<ResponseField name="base_url" type={"str"}>
-  Discord API root. Unset uses `https://discord.com/api/v10`; set it to point at a fake or proxy.
+<ResponseField name="base_url" type={"str"} default={"'https://discord.com/api/v10'"}>
+  Discord API root; override to point at a fake or proxy.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.

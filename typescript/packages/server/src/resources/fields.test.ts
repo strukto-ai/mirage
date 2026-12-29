@@ -14,6 +14,7 @@
 
 import { secretStr } from '@struktoai/mirage-core/vfs/secrets'
 import * as z from '@struktoai/mirage-core/zod'
+import { CONFIG_SCHEMAS } from '@struktoai/mirage-node/vfs/registry'
 import { describe, expect, it } from 'vitest'
 import { typesOf } from './fields.ts'
 import type { Field } from './types.ts'
@@ -66,6 +67,25 @@ describe('typesOf', () => {
       { name: 'app.app_id', type: 'number', secret: false, required: true, group: 'app' },
       { name: 'host', type: 'string', secret: false, required: true },
     ])
+  })
+
+  // What a client does with the setting left out; none for a secret.
+  it.each([
+    ['box', 'root_folder_id', '0'],
+    ['discord', 'base_url', 'https://discord.com/api/v10'],
+    ['dropbox', 'root_path', '/'],
+    ['minio', 'path_style', true],
+    ['nextcloud', 'verify_ssl', true],
+    ['notion', 'api_version', '2025-09-03'],
+    ['r2', 'path_style', false],
+    ['s3', 'path_style', false],
+    ['sharepoint', 'site_filter', '*'],
+    ['wandb', 'api_key', undefined],
+  ])('shows the text and default of a %s %s', async (type, name, fallback) => {
+    const listed = await typesOf('vfs', { vfsSchemas: CONFIG_SCHEMAS })
+    const field = listed[type]?.find((f) => f.name === name)
+    expect(field?.default).toBe(fallback)
+    expect(field?.description).toBeTruthy()
   })
 
   it('leaves out what a config file cannot write', async () => {

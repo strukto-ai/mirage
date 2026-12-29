@@ -1359,6 +1359,8 @@
     "members": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "nested_model": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
     "vfs_model": "Python reads pydantic models and runtime config dataclasses, so it walks annotations (members, nested_model, kind_of) and runs one table of builders; TypeScript reads zod schemas through their defs (def, meta, unwrap, configName) and a runtime's static configKeys.",
+    "attribute_docs": "Python keeps a setting's text as the string under its field, which only the source holds; a zod schema carries its own.",
+    "description_of": "Python keeps a setting's text as the string under its field, which only the source holds; a zod schema carries its own.",
     "_written_scalar": "Pydantic reads a true/false or number from text; TypeScript's schemas refuse one."
    },
    "typescript_only": {

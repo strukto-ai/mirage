@@ -220,7 +220,7 @@ function configTable(shape: ConfigShape, omit: ReadonlySet<string>): Rendered {
       `name="${name}"`,
       ...(kind !== '' ? [`type={${JSON.stringify(kind)}}`] : []),
       ...(field.required ? ['required'] : []),
-      ...(!field.required && doc.default !== undefined
+      ...(!field.required && !doc.secret && doc.default !== undefined
         ? [`default={${JSON.stringify(defaultText(doc.default))}}`]
         : []),
       ...(doc.secret ? ['post={["secret"]}'] : []),

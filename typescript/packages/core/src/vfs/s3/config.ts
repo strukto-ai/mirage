@@ -61,12 +61,11 @@ export const S3Config = z.object({
   sessionToken: secretStr()
     .optional()
     .describe('Session token for temporary credentials, sent with the access key pair.'),
-  forcePathStyle: z
-    .boolean()
-    .optional()
-    .describe(
+  forcePathStyle: z.boolean().optional().meta({
+    description:
       'Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.',
-    ),
+    default: false,
+  }),
   ...TimeoutConfig.shape,
   presignedUrlProvider: secretSchema(
     z.custom<S3BrowserPresignedUrlProvider>((value) => typeof value === 'function'),

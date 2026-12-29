@@ -49,8 +49,8 @@ await ws.close()
 <ResponseField name="base_url" type={"str"} default={"'https://api.notion.com/v1'"}>
   Notion API root; override to point at a fake or proxy.
 </ResponseField>
-<ResponseField name="api_version" type={"str"}>
-  `Notion-Version` header sent with every request. Unset sends `2025-09-03`; `ntn --notion-version` overrides it per line.
+<ResponseField name="api_version" type={"str"} default={"'2025-09-03'"}>
+  `Notion-Version` header sent with every request; `ntn --notion-version` overrides it per line.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.

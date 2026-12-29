@@ -6,9 +6,9 @@ from mirage.utils import key_prefix as kp
 
 
 class SharePointConfig(MsGraphConfig):
-    site_filter: str | None = None
+    site_filter: str | None = "*"
     """Search term passed to Graph's `/sites?search=` to choose which sites
-    the mount lists. Unset searches `*`."""
+    the mount lists."""
     site: str | None = None
     """Site, by display name or internal name, that scopes the mount to one
     document library together with `drive`. With either unset the mount

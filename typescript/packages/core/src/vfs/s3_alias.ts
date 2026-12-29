@@ -69,12 +69,11 @@ export const ALIAS_SHAPE = {
     .describe(
       'Named profile in the shared AWS config and credentials files that supplies credentials when no access key pair is given.',
     ),
-  forcePathStyle: z
-    .boolean()
-    .optional()
-    .describe(
+  forcePathStyle: z.boolean().optional().meta({
+    description:
       'Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.',
-    ),
+    default: false,
+  }),
   keyPrefix: z
     .string()
     .optional()
@@ -115,7 +114,11 @@ export const RegionEndpointConfig = aliasSchema({
 })
 
 export const FixedEndpointConfig = aliasSchema({
-  forcePathStyle: z.boolean().optional().meta({ default: true }),
+  forcePathStyle: z.boolean().optional().meta({
+    description:
+      'Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.',
+    default: true,
+  }),
   region: z.string().optional().meta({
     description: "Region requests are signed for; the gateway's endpoint does not depend on it.",
     default: 'us-east-1',

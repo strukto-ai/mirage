@@ -58,8 +58,8 @@ together mount one library as the root, and `key_prefix` one folder inside it.
 <ResponseField name="max_retries" type={"int"} default={"5"}>
   Times a request is retried after a `429`, `503` or `504` response. Each retry waits what `Retry-After` asks or an exponential backoff, at most 30 seconds.
 </ResponseField>
-<ResponseField name="site_filter" type={"str"}>
-  Search term passed to Graph's `/sites?search=` to choose which sites the mount lists. Unset searches `*`.
+<ResponseField name="site_filter" type={"str"} default={"'*'"}>
+  Search term passed to Graph's `/sites?search=` to choose which sites the mount lists.
 </ResponseField>
 <ResponseField name="site" type={"str"}>
   Site, by display name or internal name, that scopes the mount to one document library together with `drive`. With either unset the mount lists every site as `/<site>/<library>/...`.

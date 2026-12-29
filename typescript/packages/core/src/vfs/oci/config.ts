@@ -22,7 +22,11 @@ export interface OCIConfig extends S3AliasConfig {
 
 export const OCIConfig = makeS3Alias({
   schema: aliasSchema({
-    forcePathStyle: z.boolean().optional().meta({ default: true }),
+    forcePathStyle: z.boolean().optional().meta({
+      description:
+        'Address the bucket in the URL path (`<endpoint>/<bucket>/<key>`) instead of as a subdomain of the endpoint.',
+      default: true,
+    }),
     region: z
       .string()
       .describe(

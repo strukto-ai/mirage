@@ -64,8 +64,8 @@ mount quickly, pass only `access_token` with a developer token.
 <ResponseField name="access_token" type={"str"} post={["secret"]}>
   Box developer token, used as is with no refresh flow; it expires after about 60 minutes. It wins over every other credential.
 </ResponseField>
-<ResponseField name="root_folder_id" type={"str"}>
-  Box folder ID the mount uses as its root, from the folder's web URL (`box.com/folder/<id>`); unlike a path it survives renames and moves. Unset mounts the account root, folder `0`.
+<ResponseField name="root_folder_id" type={"str"} default={"'0'"}>
+  Box folder ID the mount uses as its root, from the folder's web URL (`box.com/folder/<id>`); unlike a path it survives renames and moves. `0` is the account root.
 </ResponseField>
 <ResponseField name="refresh_fn" type={"callable"} post={["secret"]}>
   Async callable that takes the current refresh token and returns `(access_token, refresh_token, expires_in)`, called instead of Box's token endpoint. Needs `client_id` and `refresh_token`.

@@ -41,9 +41,15 @@ ENTRY_TYPES = [
     SPEC / "python" / "entry_types.json",
     SPEC / "typescript" / "node" / "entry_types.json",
 ]
-# What decides how a server takes and keeps a setting. Its description and
-# default are only shown, and the two hosts state different ones.
-ENTRY_FIELD_KEYS = ("type", "options", "required", "secret", "group")
+# How a server takes and keeps a setting, and the default it shows for one.
+ENTRY_FIELD_KEYS = (
+    "type",
+    "options",
+    "required",
+    "secret",
+    "group",
+    "default",
+)
 HTTP_METHODS = (
     "get",
     "put",
@@ -984,7 +990,8 @@ def check_http_typescript() -> list[str]:
 def entry_fields(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
     """The settings one server lists for a saved entry, by ``/types`` route,
     then as ``type.setting``. A type also has a row of its own, so one that
-    takes no setting still counts.
+    takes no setting still counts. Of a description only whether there is
+    one counts: each host's names other settings in its own spelling.
 
     Args:
         path (Path): what the server's ``/types`` routes answered.
@@ -1002,7 +1009,7 @@ def entry_fields(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
             for field in fields:
                 listed[f"{name}.{field['name']}"] = {
                     key: field[key] for key in ENTRY_FIELD_KEYS if key in field
-                }
+                } | {"described": "description" in field}
     return rows
 
 

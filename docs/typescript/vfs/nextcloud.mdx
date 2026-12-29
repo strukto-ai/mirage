@@ -56,7 +56,7 @@ accepted but not applied: every request verifies the server's certificate.
 <ResponseField name="password" type={"string"} post={["secret"]}>
   Basic Auth password; use an app password (Settings → Security) rather than the account password.
 </ResponseField>
-<ResponseField name="verifySsl" type={"boolean"}>
+<ResponseField name="verifySsl" type={"boolean"} default={"true"}>
   Accepted but not applied: every request verifies the server's TLS certificate.
 </ResponseField>
 <ResponseField name="timeout" type={"number"} default={"30"}>
