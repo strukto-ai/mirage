@@ -98,8 +98,19 @@ interface Extent {
 
 // Thrown to work out first a cell that is too far down a chain of formulas.
 class TooDeep extends Error {
-  constructor(readonly at: readonly [tab: SheetTab, row: number, col: number]) {
+  constructor(
+    readonly at: readonly [tab: SheetTab, row: number, col: number],
+    readonly parents: string[],
+  ) {
     super('Formula chain is worked out from its far end.')
+  }
+}
+
+// Unwind only as far as the cell that closed the loop. Its callers can
+// still handle the resulting #REF! like any other cell error.
+class CircularReference extends Error {
+  constructor(readonly start: string) {
+    super('Circular dependency detected.')
   }
 }
 
@@ -117,6 +128,8 @@ const NESTING = 256
 /** Read-scoped grid bounds and memo; each root cell gets its own work budget. */
 export class FormulaEvaluator {
   private readonly active = new Set<string>()
+  // A deep chain is evaluated in pieces. Earlier pieces still belong to the same path.
+  private readonly suspended = new Set<string>()
   private readonly memo = new Map<string, JsonObj>()
   // The number format each formula takes from what it reads.
   private readonly formats = new Map<string, JsonObj>()
@@ -166,20 +179,23 @@ export class FormulaEvaluator {
       this.formats.clear()
       this.stale = false
     }
-    const waiting: (readonly [SheetTab, number, number])[] = []
-    const names = new Set<string>()
+    const waiting: TooDeep[] = []
     for (;;) {
       const next = waiting.at(-1)
       try {
-        const value = next === undefined ? work() : this.worked(...next)
-        if (waiting.pop() === undefined) return value
+        const value = next === undefined ? work() : this.worked(...next.at)
+        if (next === undefined) return value
+        waiting.pop()
+        for (const id of next.parents) this.suspended.delete(id)
       } catch (error) {
+        if (error instanceof CircularReference && this.suspended.has(error.start)) {
+          const path = [...this.suspended]
+          for (const id of path.slice(path.indexOf(error.start))) this.memo.set(id, CIRCULAR)
+          continue
+        }
         if (!(error instanceof TooDeep)) throw error
-        const [deep, r, c] = error.at
-        const id = `${String(deep.sheetId)}:${String(r)},${String(c)}`
-        if (names.has(id)) this.memo.set(id, CIRCULAR)
-        else waiting.push(error.at)
-        names.add(id)
+        for (const id of error.parents) this.suspended.add(id)
+        waiting.push(error)
       }
     }
   }
@@ -191,9 +207,9 @@ export class FormulaEvaluator {
     if (typeof entered.formulaValue !== 'string') return entered
     const cached = this.memo.get(id)
     if (cached !== undefined) return cached
-    if (this.active.has(id)) return CIRCULAR
+    if (this.active.has(id) || this.suspended.has(id)) throw new CircularReference(id)
     if (this.active.size >= DEPTH || (this.active.size > 0 && this.nesting > NESTING))
-      throw new TooDeep([tab, row, col])
+      throw new TooDeep([tab, row, col], [...this.active])
     const value = this.result(entered.formulaValue, { tab, row, col }, id)
     this.memo.set(id, value)
     return value
@@ -208,6 +224,11 @@ export class FormulaEvaluator {
       if (parser.format !== undefined) this.formats.set(id, parser.format)
       return value
     } catch (error) {
+      if (error instanceof CircularReference) {
+        this.memo.set(id, CIRCULAR)
+        if (id !== error.start) throw error
+        return CIRCULAR
+      }
       if (!(error instanceof FormulaError)) throw error
       const { kind, message } = error
       return { errorValue: { type: kind, ...(message === '' ? {} : { message }) } }
@@ -598,7 +619,11 @@ class Parser {
   private totalled(name: string, args: readonly (Work | null)[]): number {
     const numbers: number[] = []
     let first: JsonObj | undefined
-    for (const [i, arg] of args.entries()) {
+    // For overlapping cycles the first loop found determines which cells
+    // report #REF!. Sheets visits COUNT arguments right to left, but reads
+    // a single range in grid order.
+    const ordered = name === 'COUNT' ? [...args].reverse() : args
+    for (const [i, arg] of ordered.entries()) {
       this.format = undefined
       try {
         const value = arg === null ? 0 : arg()

@@ -134,8 +134,15 @@ function eventTime(
   }
 }
 
-/** Refuses rows holding a series the calendar could not list. */
-export function refuseUnreadable(db: Db, tenant: string): void {
+/** Reject unreadable rows before the engine commits the write. */
+export function refuseUnreadable(db: Db, tenant: string, counts: Record<string, number>): void {
+  for (const table of ['Person', 'ContactGroup']) {
+    if (!counts[table]) continue
+    const where = 'tenant = ? AND owner IS NOT NULL'
+    for (const row of select<Model.Person | Model.ContactGroup>(db, table, where, tenant)) {
+      personIn(row)
+    }
+  }
   for (const row of select<Model.Event>(db, 'Event', 'tenant = ?', tenant)) {
     const { recurrence = null } = obj(row.details)
     const start = eventTime(row.startDate, row.startDateTime, row.startTimeZone)

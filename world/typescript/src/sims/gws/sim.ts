@@ -275,7 +275,7 @@ export const gwsSim: Sim = {
   requestToken: refreshToken,
   requestTokenReadsBody: refreshTokenReadsBody,
   afterRows: async (sql, tenant, written) => {
-    refuseUnreadable(sql, tenant)
+    refuseUnreadable(sql, tenant, written.counts)
     // Rows a rows call wrote leave the cached world stale, as a reset does.
     if (!written.reset) {
       dropTenants(sql, [tenant])

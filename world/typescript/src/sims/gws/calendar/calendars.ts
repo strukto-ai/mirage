@@ -22,7 +22,15 @@ import { asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { noContent, ok } from '../wire/reply.ts'
 import type { GwsCtx } from '../wire/route.ts'
-import { ROLES, calendarIn, calendarOr404, isPersonal, newCalendar, ownRow } from './access.ts'
+import {
+  ROLES,
+  calendarIn,
+  calendarOr404,
+  calendarRow,
+  isPersonal,
+  newCalendar,
+  ownRow,
+} from './access.ts'
 import type { SeenCalendar } from './access.ts'
 import { asSent, readBells } from './details.ts'
 import type { Kind } from './details.ts'
@@ -132,8 +140,17 @@ export function insertCalendar(ctx: GwsCtx): Reply {
   const cal = newCalendar({ id: '', summary: '', timeZone: 'UTC' })
   change(cal, asObj(ctx.json()), true)
   if (st.viewer !== undefined) cal.owner = st.viewer
-  const digest = createHash('sha256').update(`calendar ${String(st.next('calendar'))}`)
-  cal.id = `${digest.digest('hex')}@group.calendar.google.com`
+  // A fixture can contain calendars without the counter that minted their ids.
+  do {
+    let n = st.next('calendar')
+    // Beyond the safe integer range, adding one can keep returning the same id.
+    if (!Number.isSafeInteger(n)) {
+      st.counters.delete('calendar')
+      n = st.next('calendar')
+    }
+    const digest = createHash('sha256').update(`calendar ${String(n)}`)
+    cal.id = `${digest.digest('hex')}@group.calendar.google.com`
+  } while (calendarRow(st, cal.id) !== undefined)
   st.calendars.set(cal.id, cal)
   st.events.set(cal.id, new Map())
   return getCalendar({ ...ctx, params: { calendarId: cal.id } })

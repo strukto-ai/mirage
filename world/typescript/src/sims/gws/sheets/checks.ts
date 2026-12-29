@@ -744,6 +744,25 @@ async function dimensions(client: Client): Promise<void> {
   const shape = { sheetId: 0, gridProperties: { rowCount: 3, frozenRowCount: 2 } }
   const fields = 'gridProperties(rowCount,frozenRowCount)'
   await brief.batch({ updateSheetProperties: { properties: shape, fields } })
+  // Inserting inside the frozen area moves its edge. Deleting the new cells puts it back.
+  for (const [target, dimension, field] of [
+    [brief, 'ROWS', 'frozenRowCount'],
+    [across, 'COLUMNS', 'frozenColumnCount'],
+  ] as const) {
+    const frozenCount = async () => obj((await target.properties())[0]?.gridProperties ?? {})[field]
+    const inside = range(1, 2, dimension)
+    await target.batch(insert(range(2, 3, dimension), true))
+    assert.equal(await frozenCount(), 2)
+    await target.batch({ deleteDimension: { range: range(2, 3, dimension) } })
+    await target.batch(insert(inside))
+    assert.equal(await frozenCount(), 3)
+    await target.batch({ deleteDimension: { range: inside } })
+    assert.equal(await frozenCount(), 2)
+    await target.batch(insert(range(0, 2, dimension)))
+    assert.equal(await frozenCount(), 4)
+    await target.batch({ deleteDimension: { range: range(0, 2, dimension) } })
+    assert.equal(await frozenCount(), 2)
+  }
   await brief.batch({ deleteDimension: { range: range(1, 2) } })
   const left = obj((await brief.properties())[0]?.gridProperties ?? {})
   assert.deepEqual([left.rowCount, left.frozenRowCount], [2, 1])
@@ -860,6 +879,42 @@ async function formulas(client: Client): Promise<void> {
     ['+name', '=NAME', '=F!A2+ 1', '="one"', '+A1'],
   ])
   assert.deepEqual(await book.read('G!J2:K2'), [['8', 'one']])
+
+  // COUNT skips ordinary errors, but cannot count a cell that depends on its own result.
+  const cycles = await client.made('Loops')
+  await cycles.write('Loops!A1', [
+    ['=COUNT(A1)', '=COUNT(B1,42)'],
+    ['=COUNT(B2)', '=A2', '=COUNT(A2:B2)'],
+    ['=COUNT(1,B3:B4)', '=A3'],
+    ['=COUNT(B4)', '=1/0'],
+    ['=COUNT(B5+1)', '=A5'],
+    ['=COUNT(B6)', '=COUNT(A6)', '=COUNT(A6:B6,7)'],
+    ['=A7', '=COUNT(A7)', '=COUNT(A7,42)', '=COUNT(A7+1)'],
+    ['=COUNT(B8,C8)', '=COUNT(A8)', '=COUNT(B8)', '=COUNT(A8,B8,C8)'],
+    ['=COUNT(B9,C9)', '=COUNT(A9)', '=COUNT(A9)', '=COUNT(C9)'],
+    ['=COUNT(B10:C10)', '=COUNT(A10)', '=COUNT(B10)', '=COUNT(C10)'],
+    ['=COUNT(C11,B11)', '=COUNT(A11)', '=COUNT(A11)'],
+  ])
+  const refs = ['#REF!', '#REF!']
+  assert.deepEqual(await cycles.read('Loops!A1:D11'), [
+    refs,
+    [...refs, '0'],
+    refs,
+    ['0', '#DIV/0!'],
+    refs,
+    [...refs, '1'],
+    ['#REF!', '0', '1', '0'],
+    [...refs, '#REF!', '0'],
+    ['#REF!', '0', '#REF!', '0'],
+    [...refs, '0', '1'],
+    [...refs, '0'],
+  ])
+  assert.deepEqual(await cycles.read('Loops!B2'), [['#REF!']])
+  assert.deepEqual(await cycles.read('Loops!B5'), [['#REF!']])
+  assert.deepEqual(await cycles.read('Loops!C6'), [['1']])
+  assert.deepEqual(await cycles.read('Loops!C8'), [['#REF!']])
+  assert.deepEqual(await cycles.read('Loops!B9'), [['0']])
+  assert.deepEqual(await cycles.read('Loops!C10'), [['0']])
 
   const edit = await client.made('Data', 'Sum')
   await edit.write('Data!A1', [['1', '=A1*2'], ['2', '=A2*2'], ['3', '=A3*2'], ['=SUM(A1:A3)']])
@@ -1189,6 +1244,9 @@ async function edges(client: Client): Promise<void> {
   assert.deepEqual(await chain.read('C!B1'), [['1']])
   await chain.write('C!A1000', [['=A1']])
   assert.deepEqual(await chain.read('C!A1:A2'), [['#REF!'], ['#REF!']])
+  await chain.write('C!A1000', [['=COUNT(A1)']])
+  assert.deepEqual(await chain.read('C!A1'), [['#REF!']])
+  assert.deepEqual(await chain.read('C!A1000'), [['#REF!']])
   await chain.write('C!A1', [['=IF(TRUE,1,A2)'], ['=A1']])
   assert.deepEqual(await chain.read('C!A1:A2'), [['1'], ['1']])
 
