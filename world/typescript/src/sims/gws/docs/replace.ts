@@ -19,7 +19,7 @@
 // The Latin letters whose stroke or join Unicode does not call an accent.
 // shortcut: those of living European languages; Docs folds some 60 rarer ones as well.
 const LETTERS = new Map(
-  'ÆAE æae ŒOE œoe ßss ØO øo ŁL łl ĐD đd ĦH ħh ŦT ŧt ĲIJ ĳij ıi ŉn'
+  'ÆAE æae ŒOE œoe ßss ØO øo ŁL łl ĐD đd ĦH ħh ŦT ŧt ĲIJ ĳij ıi ŉn ǄDZ ǅDz ǆdz'
     .split(' ')
     .map((pair) => [pair.charAt(0), pair.slice(1)]),
 )
@@ -45,6 +45,15 @@ function fold(text: string, dots: boolean): { folded: string; from: number[] } {
   return { folded, from }
 }
 
+// Text without its case, a unit for a unit.
+const caseless = (text: string): string =>
+  Array.from(text, (letter) => {
+    const lower = letter.toUpperCase().toLowerCase()
+    return lower.length === letter.length ? lower : letter
+  }).join('')
+
+const straight = (text: string): string => text.replace(/[“”„‟]/g, '"').replace(/[‘’‚‛]/g, "'")
+
 /**
  * A tab's text with every occurrence of `needle` replaced, and how many there
  * were. The newline that ends a tab is found as any other, but stays.
@@ -55,24 +64,32 @@ export function replaceAllText(
   replacement: string,
   matchCase: boolean,
 ): [string, number] {
+  // Half an emoji is never found.
+  if (Buffer.from(needle).toString() !== needle) return [stored, 0]
   const text = `${stored}\n`
-  const spelled = needle.replaceAll('…', '...')
+  // Live Docs spells out the first ellipsis alone, so a needle of two finds nothing.
+  const spelled = needle.replace('…', '...')
   const { folded, from } = fold(text, spelled.includes('...'))
+  const wanted = fold(spelled, false).folded
+  const plain = (one: string): string => straight(matchCase ? one : caseless(one))
+  const [body, target] = [plain(folded), plain(wanted)]
   // A straight quote finds a curly one, never the other way round.
-  const source = fold(spelled, false)
-    .folded.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
-    .replaceAll('"', '["“”„‟]')
-    .replaceAll("'", "['‘’‚‛]")
+  const curly = Array.from(wanted.matchAll(/[“”„‟‘’‚‛]/g), (quote) => quote.index)
   let out = ''
   let cursor = 0
   let count = 0
-  for (const match of folded.matchAll(new RegExp(source, matchCase ? 'gu' : 'giu'))) {
-    const start = from[match.index] ?? 0
+  let at = body.indexOf(target)
+  while (at !== -1) {
+    const found = at
+    const start = from[found] ?? 0
+    const hit = curly.every((k) => folded[found + k] === wanted[k])
     // A letter found in part, the `s` of a `ß`, is replaced whole and once.
-    if (start < cursor) continue
-    out += text.slice(cursor, start) + replacement
-    cursor = Math.max(from[match.index + match[0].length] ?? 0, start + 1)
-    count += 1
+    if (hit && start >= cursor) {
+      out += text.slice(cursor, start) + replacement
+      cursor = Math.max(from[found + target.length] ?? 0, start + 1)
+      count += 1
+    }
+    at = body.indexOf(target, found + (hit ? target.length : 1))
   }
   return [out + text.slice(cursor, -1), count]
 }

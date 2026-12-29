@@ -152,10 +152,10 @@ export function noDocument(st: GwsState, id: string): Reply {
  */
 export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply {
   const live = st.docs.get(id)
-  if (live === undefined) return noDocument(st, id)
   const item = st.files.get(id)
-  if (item !== undefined && !may(st, item, 'commenter'))
+  if (item !== undefined && !may(st, item, live === undefined ? 'reader' : 'commenter'))
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
+  if (live === undefined) return noDocument(st, id)
   const requests = asObjArr(body.requests)
   if (requests.length === 0) return invalidArgument('Must specify at least one request.')
   // Every request says what it is, and text where it goes, before any is applied.

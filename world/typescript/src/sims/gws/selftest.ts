@@ -6153,6 +6153,8 @@ async function testSharedWorld(): Promise<void> {
       [true, false],
       'a reader sees no revision',
     )
+    const other = await as(ben, 'POST', '/v1/documents/own:batchUpdate', insert)
+    assert.equal(other.status, 403, 'what kind of file he may not see is not told')
     // What a reader may see of a document, and in which order he is refused.
     const seen = await as(ben, 'GET', '/v1/documents/doc')
     assert.equal(seen.body.suggestionsViewMode, 'PREVIEW_WITHOUT_SUGGESTIONS')
@@ -6514,6 +6516,11 @@ async function testDocsConversions(): Promise<void> {
     }
 
     const id = await doc('In')
+    const row = { documentId: id, tabId: 't.1', title: 'Two', text: 'rent\r\ndue\n', seq: 1 }
+    const loaded = await post(`${home.endpoint}/_world/rows`, 'default', { docTabs: [row] })
+    assert.equal(loaded.status, 200)
+    assert.equal(await exported(id, 'text/plain'), '\ufeffrent\r\ndue', 'a loaded line end')
+    assert.equal(await exported(id, 'text/markdown'), '  \nrent  \ndue  \n')
     const now = async (one: string): Promise<{ text: string; revision: JsonValue }> => {
       const read = obj((await api(`${home.endpoint}/v1/documents/${one}`, 'default')).body)
       const runs = arr(obj(read.body).content).flatMap((part) =>
@@ -6525,6 +6532,7 @@ async function testDocsConversions(): Promise<void> {
       ['text/plain', 'new\r\ntext\n', 'new\ntext\n'],
       ['text/plain', 'one\rtwo', 'one\ntwo'],
       ['text/plain', '\ufeffone', '\ufeffone'],
+      ['Text/Plain', 'a\u000bb\u000cc\u0000d', 'a\u000bb c d'],
       ['application/octet-stream', '# H\n\n- a', '# H\n\n- a'],
       ['text/csv', 'a,b\n1,2', 'a,b\n1,2'],
       ['application/json; charset=utf-8', '{"a":1}', '{"a":1}'],
@@ -6572,6 +6580,8 @@ async function testDocsConversions(): Promise<void> {
     const files = await count()
     for (const [to, type] of [
       [DOC_MIME, 'text/html'],
+      [DOC_MIME, 'text/csv'],
+      [DOC_MIME, 'application/json'],
       [SHEET_MIME, 'text/csv'],
     ] as const) {
       const answer = await make('up', to, type, 'a,b')
@@ -6581,6 +6591,14 @@ async function testDocsConversions(): Promise<void> {
       )
     }
     assert.equal(await count(), files, 'a refused upload makes no file')
+    // A plain file retyped to a document has none yet, and its next text makes one.
+    const blob = String(obj((await make('b.txt', 'text/plain', 'text/plain', 'b')).body).id)
+    for (const [type, text] of [
+      [DOC_MIME, ''],
+      ['text/plain', 'again'],
+    ] as const)
+      assert.equal((await send(`${upload}/${blob}?uploadType=media`, type, text)).status, 200)
+    assert.equal((await now(blob)).text, 'again')
     assert.equal((await make('up', SHEET_MIME, 'text/csv', '')).status, 200)
 
     const folder = obj((await post(drive, 'default', { name: 'F', mimeType: FOLDER_MIME })).body)
@@ -6643,6 +6661,13 @@ async function testDocsReplace(): Promise<void> {
       ['wait… wait...', 'wait...', false, '# #', 2],
       ['wait… wait...', 'wait…', false, '# #', 2],
       ['wait…', '.', false, 'wait…', 0],
+      // Live Docs spells out a needle's first ellipsis alone, so two are never found.
+      ['a…b…', 'a…b…', false, 'a…b…', 0],
+      ['“q" ”', '"q" ”', false, '#', 1],
+      ['“q” “', '"q" ”', false, '“q” “', 0],
+      ['ǆ ǅ ς ſ K', 'dz dz σ s k', false, '#', 1],
+      ['😀', '\ud83d', false, '😀', 0],
+      [`${'"it\'s" '.repeat(8_000)}.`, `${'"it\'s" '.repeat(8_000)}.`, false, '#', 1],
       ['a\u00a0b a b', 'a b', false, 'a\u00a0b #', 1],
       ['a–b a-b', 'a-b', false, 'a–b #', 1],
       ['Hawaiʻi', 'hawaii', false, '#', 1],

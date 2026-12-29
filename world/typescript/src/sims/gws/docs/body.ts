@@ -92,7 +92,7 @@ export function findDocTab(doc: DocBody, tabId: string): DocTab | undefined {
 // about one of its tabs.
 export function docPlainText(doc: DocBody): string {
   return allDocTabs(doc)
-    .map((t) => t.text)
+    .map((t) => t.text.replaceAll('\r\n', '\n'))
     .join('\n')
 }
 

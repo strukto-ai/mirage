@@ -36,20 +36,20 @@ export function markdownExport(text: string): string {
     .replace(/\n+/g, (breaks) => (breaks === '\n' ? '  \n' : '\n\n'))
 }
 
-/** The types whose bytes Drive reads as text; the last is no type at all. */
-export const UPLOADED_TEXT = [
-  'text/plain',
-  'text/csv',
-  'application/json',
-  'application/octet-stream',
-]
+/** The types a new document takes its text from; the last is no type at all. */
+export const CREATED_TEXT = ['text/plain', 'application/octet-stream']
+/** The types a document's text may be replaced from: created from these, a CSV
+ * is a sheet and JSON is refused. */
+export const UPLOADED_TEXT = [...CREATED_TEXT, 'text/csv', 'application/json']
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** Bytes as the text of a document, or null where they are no text. */
 export function textOfUpload(bytes: Buffer): string | null {
   if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') return null
   try {
-    return UTF8.decode(bytes).replace(/\r\n?/g, '\n')
+    return UTF8.decode(bytes)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\f\0]/g, ' ')
   } catch {
     return null
   }

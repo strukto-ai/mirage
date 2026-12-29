@@ -17,7 +17,7 @@ import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
 import { copyDocTabs, firstTabOf, initialDocTab } from '../docs/body.ts'
-import { UPLOADED_TEXT, textOfUpload } from '../docs/convert.ts'
+import { CREATED_TEXT, UPLOADED_TEXT, textOfUpload } from '../docs/convert.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
 import { asObj, asStr, asStrArr, asBool } from '../wire/json.ts'
@@ -188,10 +188,15 @@ function bodyParents(raw: JsonValue | undefined): string[] | undefined {
 // Uploaded bytes as the text of the editor file they are to become, or why
 // they cannot be. Live Drive converts Office files, Markdown and HTML too, and
 // a CSV to a sheet; refused here, where an empty file would hide the loss.
-function converted(to: string, bytes: Buffer, mediaType: string | undefined): string | Reply {
+function converted(
+  to: string,
+  bytes: Buffer,
+  mediaType: string | undefined,
+  readable: readonly string[],
+): string | Reply {
   if (bytes.length === 0) return ''
-  const type = (mediaType ?? '').split(';')[0]?.trim() || 'application/octet-stream'
-  if (to !== DOC_MIME || !UPLOADED_TEXT.includes(type))
+  const type = (mediaType ?? '').split(';')[0]?.trim().toLowerCase() || 'application/octet-stream'
+  if (to !== DOC_MIME || !readable.includes(type))
     return invalidArgument(`This mock of Drive does not convert ${type} to ${to}.`)
   return textOfUpload(bytes) ?? driveError(400, 'Bad Request', 'badRequest')
 }
@@ -210,7 +215,7 @@ function createUploaded(
   const name = String(meta.name ?? 'Untitled')
   const type = uploadType(asStr(meta.mimeType), mediaType, name)
   const editor = isEditorMime(type)
-  const text = editor ? converted(type, bytes, mediaType) : ''
+  const text = editor ? converted(type, bytes, mediaType, CREATED_TEXT) : ''
   if (typeof text !== 'string') return text
   const item = createDriveItem(
     ctx.db,
@@ -253,12 +258,11 @@ function uploadCreate(ctx: GwsCtx): Reply {
 function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: string): Reply {
   const editor = isEditorMime(item.mimeType)
   if (editor) {
-    const text = converted(item.mimeType, bytes, mediaType)
+    const text = converted(item.mimeType, bytes, mediaType, UPLOADED_TEXT)
     if (typeof text !== 'string') return text
-    const doc = ctx.db.docs.get(item.id)
-    if (doc !== undefined) {
-      doc.tabs = [initialDocTab(text)]
-      doc.revision += 1
+    if (item.mimeType === DOC_MIME) {
+      const revision = (ctx.db.docs.get(item.id)?.revision ?? 0) + 1
+      ctx.db.docs.set(item.id, { title: item.name, tabs: [initialDocTab(text)], revision })
     }
   } else {
     item.content = bytes
