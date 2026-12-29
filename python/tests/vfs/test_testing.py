@@ -41,6 +41,7 @@ from mirage.vfs.testing import (
     check_mutation_contract,
     check_read_contract,
 )
+from mirage.workspace import Workspace
 
 FILE = PathSpec(virtual="/data/a.txt", directory="/data", vfs_path="a.txt")
 DIRECTORY = PathSpec(virtual="/data", directory="/", vfs_path="")
@@ -239,6 +240,36 @@ async def test_a_rendered_filetype_meets_the_contract_through_its_renderer():
         RenderedOnly(client=client),
         ReadFixture(DOC, DIRECTORY, DOC_MISSING, CONTENT),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count,length", [(10, 8), (1048577, 1048578)])
+async def test_head_renders_a_file_once(count, length):
+    shown = b"r" * length
+
+    class Document(RenderedOnly):
+        reads_ranges = True
+        calls = 0
+
+        async def read_doc(
+            self, path: PathSpec, offset: int = 0, size: int | None = None
+        ) -> bytes:
+            self.calls += 1
+            if self.calls == 1:
+                await ram_write(self.client, path, shown)
+            return await super().read_doc(path, offset, size)
+
+    client = RAMState(RAMStore())
+    await ram_write(client, DOC, b"x" * (count + 1))
+    vfs = Document(client=client)
+    ws = Workspace({"/data": vfs})
+    try:
+        result = await ws.shell(f"head -c {count} {DOC.virtual}")
+        assert await result.materialize_stdout() == shown[:count]
+        assert (result.exit_code, await result.stderr_str()) == (0, "")
+        assert vfs.calls == 1
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

@@ -17,8 +17,10 @@ import { eacces, efbig } from '../../../errors/fs.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
+import { readers } from '../../../test-utils.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 import { resolveSource } from '../utils/stream.ts'
@@ -130,8 +132,9 @@ it.each([
   [{ bytes: '12' }, null, 'a\nb\nc\n', 12],
   [{ bytes: '6' }, 6, 'a\nb\nc\n', null],
   [{ bytes: '-2' }, 6, 'a\nb\n', null],
-  [{ bytes: '2M' }, 3 << 20, 'a\nb\nc\n', null],
+  [{ bytes: '10' }, 16, 'a\nb\nc\n', 10],
   [{ bytes: '2M' }, null, 'a\nb\nc\n', null],
+  [{ bytes: '2M' }, 3 << 20, 'a\nb\nc\n', null],
 ] as const)(
   'uses a range for a bounded prefix with %j and size %s',
   async (flags, size, expected, window) => {
@@ -165,6 +168,58 @@ it.each([
     expect(reads).toEqual(window === null ? ['/t'] : [])
   },
 )
+
+it.each([2, 8])('resumes capped ranges within a %i-byte budget', async (room) => {
+  const data = ENC.encode('abcdef')
+  const windows: [number, number | null][] = []
+  const vfs = new Files(
+    () => Promise.reject(new Error('unexpected dispatch')),
+    readers([
+      {
+        prefix: '/',
+        kind: 's3',
+        mode: MountMode.READ,
+        calls: new Set(['read', 'read_range', 'read_versioned_range']),
+      },
+    ]),
+  ).servedBy(['/', MountMode.READ])
+  async function preview(): Promise<string> {
+    const [stdout] = await headGeneric(
+      [PathSpec.fromStrPath('/t')],
+      { ...ctx({ bytes: '5' }), vfs },
+      (p) =>
+        Promise.resolve(
+          new FileStat({
+            name: p.virtual,
+            type: FileType.FILE,
+            size: data.length,
+            fingerprint: 'v1',
+          }),
+        ),
+      () => resolveSource(data),
+      undefined,
+      async function* (_p, offset, size) {
+        windows.push([offset, size])
+        await Promise.resolve()
+        for (const byte of data.subarray(offset, offset + Math.min(size ?? data.length, 2)))
+          yield Uint8Array.of(byte)
+      },
+    )
+    let text = ''
+    for await (const chunk of resolveSource(stdout)) text += DEC.decode(chunk)
+    return text
+  }
+  await expect(runWithMemory(new MemoryBudget(4, () => 4), preview)).rejects.toThrow(
+    MemoryExhausted,
+  )
+  expect(windows).toEqual([])
+  expect(await runWithMemory(new MemoryBudget(room, () => 0), preview)).toBe('abcde')
+  expect(windows).toEqual([
+    [0, Math.min(5, room)],
+    [2, Math.min(3, room)],
+    [4, 1],
+  ])
+})
 
 describe('headGeneric over chunks', () => {
   async function headOf(parts: string[], lines: string, flag = 'lines'): Promise<string[]> {

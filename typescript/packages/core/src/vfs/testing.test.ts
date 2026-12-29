@@ -23,6 +23,7 @@ import { eacces, enoent } from '../errors/fs.ts'
 import { FileStat, FileType, PathSpec } from '../types.ts'
 import type { Handed } from './types.ts'
 import { sliceWindow } from '../utils/ranges.ts'
+import { Workspace } from '../workspace/workspace/workspace.ts'
 import { VFS } from './base.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
@@ -231,6 +232,42 @@ describe('the read contract', () => {
       missing: DOC_MISSING,
       content: CONTENT,
     })
+  })
+
+  it.each([
+    [10, 8],
+    [1048577, 1048578],
+  ])('head -c %i renders a file once', async (count, length) => {
+    const rendered = 'r'.repeat(length)
+    const shown = new TextEncoder().encode(rendered)
+    class Document extends RenderedOnly {
+      override readonly readsRanges = true
+      calls = 0
+
+      override async readDoc(
+        path: PathSpec,
+        handed?: Handed,
+        offset = 0,
+        size: number | null = null,
+      ): Promise<Uint8Array> {
+        this.calls++
+        if (this.calls === 1) await ramWrite(this.client, path, shown)
+        return super.readDoc(path, handed, offset, size)
+      }
+    }
+
+    const client = new RAMState(new RAMStore())
+    await ramWrite(client, DOC, new Uint8Array(count + 1))
+    const vfs = new Document({ name: 'custom', client })
+    const ws = new Workspace({ '/data': vfs })
+    try {
+      const result = await ws.shell(`head -c ${String(count)} ${DOC.virtual}`)
+      expect(result.stdoutText).toBe(rendered.slice(0, count))
+      expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+      expect(vfs.calls).toBe(1)
+    } finally {
+      await ws.close()
+    }
   })
 
   it('checks a render apart from the stored stream', async () => {

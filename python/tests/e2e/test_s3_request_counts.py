@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import redis as redis_index
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.cache.index.redis import RedisIndexCacheStore
@@ -467,6 +468,141 @@ async def test_s3_head_requests_only_the_selected_prefix(
             # A partial read must never become the file in the read cache.
             whole = await ws.shell("cat /s3/log")
             assert await whole.materialize_stdout() == data
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "command,expected,windows",
+    [
+        ("head -c 0", slice(0), []),
+        ("head -c 4096", slice(4096), ["bytes=0-4095"]),
+        (
+            "head -c 1048577",
+            slice(1048577),
+            ["bytes=0-1048575", "bytes=1048576-1048576"],
+        ),
+        ("tail -c 4096", slice(-4096, None), ["bytes=1048577-1052672"]),
+    ],
+)
+async def test_s3_reads_only_the_requested_bytes(
+    cached, command, expected, windows
+):
+    data = b"x" * (1 << 20) + b"!" + b"z" * 4096
+    session = MultiBucketSession({"bucket": {"log": data}})
+    client = session._client
+    with (
+        _counted(session) as counts,
+        patch.object(client, "get_object", wraps=client.get_object) as get,
+    ):
+        ws = Workspace(
+            {"/s3": _s3_vfs()}, cache=CacheConfig() if cached else None
+        )
+        try:
+            result = await ws.shell(f"{command} /s3/log")
+            assert await result.materialize_stdout() == data[expected]
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert counts == {"head": 1}
+            ranges = [c.kwargs.get("Range") for c in get.await_args_list]
+            assert ranges == windows
+            assert not await ws.cache.exists("/s3/log")
+            whole = await ws.shell("cat /s3/log")
+            assert await whole.materialize_stdout() == data
+            assert await ws.cache.exists("/s3/log") is cached
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [ReadPolicy.BOUNDED, ReadPolicy.FRESH])
+async def test_s3_head_does_not_pin_a_warm_read_to_an_older_listing(policy):
+    objects = {"log": b"listed"}
+    session = MultiBucketSession({"bucket": objects})
+    with patch_s3_session(session):
+        mount = Mount(
+            vfs=_s3_vfs(), mode=MountMode.READ, read=ReadSpec(policy=policy)
+        )
+        ws = Workspace({"/s3": mount}, cache=CacheConfig())
+        try:
+            assert (await ws.shell("ls -l /s3")).exit_code == 0
+            objects["log"] = b"cached"
+            assert (
+                await (await ws.shell("cat /s3/log")).materialize_stdout()
+                == b"cached"
+            )
+            assert await ws.cache.exists("/s3/log")
+            objects["log"] = b"latest"
+            calls = session._client.calls
+            calls.clear()
+            result = await ws.shell("head -c 3 /s3/log")
+            fresh = policy is ReadPolicy.FRESH
+            assert await result.materialize_stdout() == (
+                b"lat" if fresh else b"cac"
+            )
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert calls["head_object"] == int(fresh)
+            assert calls["get_object"] == int(fresh)
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["/s3/log", "/s3/./log"])
+async def test_s3_head_reuses_one_probe_for_repeated_operands(second):
+    objects = {"log": b"a" * 100}
+    session = MultiBucketSession({"bucket": objects})
+    client = session._client
+
+    def replace():
+        objects["log"] = b"b" * 25
+
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()})
+        try:
+            assert (await ws.shell("ls -l /s3")).exit_code == 0
+            client.calls.clear()
+            client.before("head_object", lambda: None)
+            client.before("head_object", replace)
+            result = await ws.shell(f"head -q -c 50 /s3/log {second}")
+            assert await result.materialize_stdout() == b"a" * 100
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert client.calls["head_object"] == 1
+            assert client.calls["get_object"] == 2
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale_listing", [False, True])
+async def test_s3_head_never_combines_windows_from_different_versions(
+    stale_listing,
+):
+    first = b"a" * (1 << 20)
+    objects: dict[str, bytes] = {}
+    session = MultiBucketSession({"bucket": objects})
+
+    def replace():
+        objects["log"] = b"z" * (len(first) + 2)
+
+    client = session._client
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, cache=CacheConfig())
+        try:
+            if stale_listing:
+                objects["log"] = b"old"
+                assert (await ws.shell("ls -l /s3")).exit_code == 0
+            objects["log"] = first + b"bb"
+            client.before("get_object", lambda: None)
+            client.before("get_object", replace)
+            result = await ws.shell("head -c 1048577 /s3/log")
+            assert await result.materialize_stdout() == first
+            assert result.exit_code == 1
+            assert "/s3/log" in await result.stderr_str()
+            assert client.calls["head_object"] == 1
+            assert client.calls["get_object"] == 2
+            assert not await ws.cache.exists("/s3/log")
         finally:
             await ws.close()
 
