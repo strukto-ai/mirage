@@ -15,6 +15,8 @@
 import { headerAggregate } from '../../aggregators.ts'
 import { headGeneric, parseFlags } from '../../generic/head.ts'
 import { IOResult } from '../../../../io/types.ts'
+import { revisionFor } from '../../../../observe/context.ts'
+import { FileStat, FileType, type PathSpec } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
@@ -27,11 +29,37 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
   if (parsed.bytesMode === null && !parsed.zeroTerminated && parsed.lines > 0) {
     await files.readMany(resolved, { firstLines: parsed.lines })
   }
+  const count = parsed.bytesMode
+  const opening = dirAwareStat(files, ctx)
+  const stat = async (path: PathSpec): Promise<FileStat> => {
+    let info = await opening(path)
+    if (
+      count === null ||
+      count <= 0 ||
+      info.type !== FileType.FILE ||
+      ctx.vfs === undefined ||
+      !files.answers('read_versioned_range') ||
+      revisionFor(path.virtual) !== null
+    )
+      return info
+    // A past listing can have both an old size and an old ETag.
+    // Use one live probe to choose the prefix and pin all its windows.
+    if (!(await files.isWarm(path))) {
+      const [live] = await ctx.vfs.dispatch('stat', path, [], {
+        fresh: true,
+        reuse_probe: true,
+        reuse_listing: true,
+      })
+      if (live instanceof FileStat) info = live
+    }
+    if (info.fingerprint !== null) files.versions.set(path.virtual, info.fingerprint)
+    return info
+  }
   return headGeneric(
     parsed,
     resolved,
     ctx,
-    dirAwareStat(files, ctx),
+    stat,
     files.read,
     files.answers('first_lines') ? files.firstLines : undefined,
     files.answers('read_range') ? files.read : undefined,

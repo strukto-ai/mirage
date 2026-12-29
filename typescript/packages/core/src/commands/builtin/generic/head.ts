@@ -15,7 +15,7 @@
 import { isStdin, operandHeader, showsHeaders } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
-import { isFsError, isReadFailure } from '../../../errors/fs.ts'
+import { fsError, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import {
   type FileStat,
   FileType,
@@ -28,6 +28,7 @@ import type { Context } from '../../config.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
@@ -217,8 +218,9 @@ async function* headMulti(
  * the default 10) is asked of `firstLines` first, so a mount that can fetch
  * the start of a file on its own (a `LIMIT` on a table) does not send the
  * rest. The opening stat selects byte prefixes even when the length is
- * unknown. A range may be buffered whole, so large requests stream and
- * known whole reads can fill the cache. Mirrors Python's
+ * unknown. A backend may buffer each range, so cap its size and resume
+ * a capped response from the first unread byte. Known whole reads can fill
+ * the cache. Mirrors Python's
  * `head_generic`; `parsed` holds the options, read before the operands were.
  */
 export async function headGeneric(
@@ -236,7 +238,7 @@ export async function headGeneric(
     const showHeaders = showsHeaders(parsed.verbose, parsed.quiet, paths.length)
     const count = parsed.bytesMode
     const devices = new Set<PathSpec>()
-    const prefixes = new Set<PathSpec>()
+    const prefixes = new Map<PathSpec, number | null>()
     const rememberStat = async (p: PathSpec): Promise<FileStat> => {
       const info = await stat(p)
       if (count === null && info.type === FileType.CHAR_DEVICE) {
@@ -245,11 +247,10 @@ export async function headGeneric(
         readRange !== undefined &&
         count !== null &&
         count > 0 &&
-        count <= 1 << 20 &&
         info.type === FileType.FILE &&
         (info.size === null || count < info.size)
       ) {
-        prefixes.add(p)
+        prefixes.set(p, info.size)
       }
       return info
     }
@@ -278,10 +279,20 @@ export async function headGeneric(
           readRange !== undefined &&
           count !== null &&
           prefixes.has(p) &&
-          count <= (memoryRoom() ?? Infinity) &&
           revisionFor(p.virtual) === null
         ) {
-          yield* readRange(p, 0, count)
+          let offset = 0
+          while (offset < count) {
+            const width = Math.min(1 << 20, count - offset, memoryRoom() ?? Infinity)
+            if (width === 0) throw new MemoryExhausted()
+            const start = offset
+            for await (const chunk of readRange(p, offset, width)) {
+              offset += chunk.byteLength
+              yield chunk
+            }
+            if (prefixes.get(p) === null && offset - start < width) return
+            if (offset === start) throw fsError(p, 'EIO')
+          }
           return
         }
         yield* stream(p)

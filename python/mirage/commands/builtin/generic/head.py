@@ -34,8 +34,11 @@ from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
+from mirage.errors.fs import fs_error
+from mirage.errors.types import FsCondition
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.stream import async_chain, close_quietly, ensure_stream
 from mirage.io.types import CommandOutput, IOResult
@@ -283,8 +286,9 @@ async def head_generic(
     10) is asked of ``first_lines`` first, so a mount that can fetch the
     start of a file on its own (a ``LIMIT`` on a table) does not send
     the rest. The opening stat selects byte prefixes even when the length
-    is unknown. A range may be buffered whole, so large requests stream
-    and known whole reads can fill the cache.
+    is unknown. A backend may buffer each range, so cap its size and
+    resume a capped response from the first unread byte. Known whole
+    reads can fill the cache.
 
     Args:
         parsed (HeadFlags): the options, read before the operands were.
@@ -298,7 +302,7 @@ async def head_generic(
             ``first_lines(path, n)``; None, or an answer of None, reads
             the file.
         read_range (ReadStreamFn | None): a seekable mount's byte reader,
-            called as ``read_range(path, offset=0, size=count)``.
+            called as ``read_range(path, offset=offset, size=width)``.
     """
     stat = stdin_stat(stat)
     stream = stdin_stream(stream, ctx.stdin)
@@ -306,7 +310,7 @@ async def head_generic(
         show_headers = shows_headers(parsed.verbose, parsed.quiet, len(paths))
         count = parsed.bytes_
         devices: set[PathSpec] = set()
-        prefixes: set[PathSpec] = set()
+        prefixes: dict[PathSpec, int | None] = {}
 
         async def remember_stat(p: PathSpec) -> FileStat:
             info = await stat(p)
@@ -315,11 +319,11 @@ async def head_generic(
             elif (
                 read_range is not None
                 and count is not None
-                and 0 < count <= 1 << 20
+                and count > 0
                 and info.type is FileType.FILE
                 and (info.size is None or count < info.size)
             ):
-                prefixes.add(p)
+                prefixes[p] = info.size
             return info
 
         order, unread = await split_opened(paths, remember_stat, "head")
@@ -376,17 +380,31 @@ async def head_generic(
                         if lines is not None:
                             yield lines
                             return
-                    room = memory_room() if count is not None else None
                     if (
                         read_range is not None
                         and count is not None
                         and p in prefixes
-                        and (room is None or count <= room)
                         and revision_for(p.virtual) is None
                     ):
-                        source = read_range(p, offset=0, size=count)
-                    else:
-                        source = read(p)
+                        offset = 0
+                        while offset < count:
+                            width = min(1 << 20, count - offset)
+                            room = memory_room()
+                            if room is not None:
+                                width = min(width, room)
+                            if width == 0:
+                                raise MemoryExhausted()
+                            source = read_range(p, offset=offset, size=width)
+                            start = offset
+                            async for chunk in source:
+                                offset += len(chunk)
+                                yield chunk
+                            if prefixes[p] is None and offset - start < width:
+                                return
+                            if offset == start:
+                                raise fs_error(p, FsCondition.EIO)
+                        return
+                    source = read(p)
                     async for chunk in source:
                         yield chunk
                 except FS_ERRORS as exc:

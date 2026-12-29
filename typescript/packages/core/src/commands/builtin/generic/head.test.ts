@@ -130,8 +130,7 @@ it.each([
   [{ bytes: '12' }, null, 'a\nb\nc\n', 12],
   [{ bytes: '6' }, 6, 'a\nb\nc\n', null],
   [{ bytes: '-2' }, 6, 'a\nb\n', null],
-  [{ bytes: '2M' }, 3 << 20, 'a\nb\nc\n', null],
-  [{ bytes: '2M' }, null, 'a\nb\nc\n', null],
+  [{ bytes: '2M' }, null, 'a\nb\nc\n', 1 << 20],
 ] as const)(
   'uses a range for a bounded prefix with %j and size %s',
   async (flags, size, expected, window) => {
@@ -165,6 +164,40 @@ it.each([
     expect(reads).toEqual(window === null ? ['/t'] : [])
   },
 )
+
+it.each([2, 8])('resumes capped ranges within a %i-byte budget', async (room) => {
+  const data = ENC.encode('abcdef')
+  const windows: [number, number | null][] = []
+  async function preview(): Promise<string> {
+    const [stdout] = await headGeneric(
+      [PathSpec.fromStrPath('/t')],
+      ctx({ bytes: '5' }),
+      (p) =>
+        Promise.resolve(new FileStat({ name: p.virtual, type: FileType.FILE, size: data.length })),
+      () => resolveSource(data),
+      undefined,
+      async function* (_p, offset, size) {
+        windows.push([offset, size])
+        await Promise.resolve()
+        for (const byte of data.subarray(offset, offset + Math.min(size ?? data.length, 2)))
+          yield Uint8Array.of(byte)
+      },
+    )
+    let text = ''
+    for await (const chunk of resolveSource(stdout)) text += DEC.decode(chunk)
+    return text
+  }
+  await expect(runWithMemory(new MemoryBudget(4, () => 4), preview)).rejects.toThrow(
+    MemoryExhausted,
+  )
+  expect(windows).toEqual([])
+  expect(await runWithMemory(new MemoryBudget(room, () => 0), preview)).toBe('abcde')
+  expect(windows).toEqual([
+    [0, Math.min(5, room)],
+    [2, Math.min(3, room)],
+    [4, 1],
+  ])
+})
 
 describe('headGeneric over chunks', () => {
   async function headOf(parts: string[], lines: string, flag = 'lines'): Promise<string[]> {

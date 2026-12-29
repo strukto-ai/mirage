@@ -23,7 +23,8 @@ from mirage.commands.builtin.generic_bind.files import (
 from mirage.commands.config import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.observe.context import revision_for
+from mirage.types import FileStat, FileType, PathSpec
 
 
 async def head(
@@ -40,11 +41,37 @@ async def head(
     n = parsed.lines if parsed.lines is not None else 10
     if parsed.bytes_ is None and not parsed.zero_terminated and n > 0:
         await files.read_many(resolved, first_lines=n)
+    count = parsed.bytes_
+    opening = dir_aware_stat(files, ctx)
+
+    async def stat(path: PathSpec) -> FileStat:
+        info = await opening(path)
+        if (
+            count is None
+            or count <= 0
+            or info.type is not FileType.FILE
+            or ctx.vfs is None
+            or not files.answers("read_versioned_range")
+            or revision_for(path.virtual) is not None
+        ):
+            return info
+        # A past listing can have both an old size and an old ETag.
+        # Use one live probe to choose the prefix and pin all its windows.
+        if not await files.is_warm(path):
+            live, _ = await ctx.vfs.dispatch(
+                "stat", path, fresh=True, reuse_probe=True, reuse_listing=True
+            )
+            if isinstance(live, FileStat):
+                info = live
+        if info.fingerprint is not None:
+            files.versions[path.virtual] = info.fingerprint
+        return info
+
     return await head_generic(
         parsed,
         resolved,
         ctx,
-        dir_aware_stat(files, ctx),
+        stat,
         files.read,
         (files.first_lines if files.answers("first_lines") else None),
         (files.read if files.answers("read_range") else None),

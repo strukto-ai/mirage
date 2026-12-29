@@ -182,8 +182,7 @@ def _counted_reads(body: bytes, reads: list[str]):
         ({"bytes": "12"}, None, b"a\nb\nc\n", 12),
         ({"bytes": "6"}, 6, b"a\nb\nc\n", None),
         ({"bytes": "-2"}, 6, b"a\nb\n", None),
-        ({"bytes": "2M"}, 3 << 20, b"a\nb\nc\n", None),
-        ({"bytes": "2M"}, None, b"a\nb\nc\n", None),
+        ({"bytes": "2M"}, None, b"a\nb\nc\n", 1 << 20),
     ],
 )
 async def test_head_uses_a_range_for_a_bounded_prefix(
@@ -214,6 +213,45 @@ async def test_head_uses_a_range_for_a_bounded_prefix(
     assert stats == ["/t"]
     assert windows == ([] if window is None else [("/t", 0, window)])
     assert reads == (["/t"] if window is None else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "room,expected",
+    [(2, [(0, 2), (2, 2), (4, 1)]), (8, [(0, 5), (2, 3), (4, 1)])],
+)
+async def test_head_resumes_capped_ranges_within_the_memory_budget(
+    room, expected
+):
+    data = b"abcdef"
+    windows = []
+
+    async def stat(p: PathSpec) -> FileStat:
+        return FileStat(name=p.virtual, type=FileType.FILE, size=len(data))
+
+    async def read_range(p: PathSpec, offset: int, size: int):
+        windows.append((offset, size))
+        for byte in data[offset : offset + min(size, 2)]:
+            yield bytes([byte])
+
+    async def preview():
+        out, _ = await _head_generic(
+            [PathSpec.from_str_path("/t")],
+            Context(flags={"bytes": "5"}),
+            stat,
+            _counted_reads(data, []),
+            read_range=read_range,
+        )
+        return await _drain(out)
+
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(MemoryBudget(4, lambda: 4), preview())
+    assert not windows
+    assert (
+        await run_with_memory(MemoryBudget(room, lambda: 0), preview())
+        == b"abcde"
+    )
+    assert windows == expected
 
 
 async def _first_lines_or_fail(p: PathSpec, n: int) -> bytes:
