@@ -279,7 +279,7 @@ class Daemon:
                 done = await self.call(
                     workspace_id, "code_wait", {"cell_id": cell}
                 )
-            except (asyncio.CancelledError, httpx.HTTPError):
+            except (asyncio.CancelledError, httpx.HTTPError, ValueError):
                 await self.stop(workspace_id, cell)
                 raise
         if said:
@@ -301,7 +301,7 @@ class Daemon:
                     "code_wait",
                     {"cell_id": cell, "terminate": True},
                 )
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, ValueError) as exc:
                 logger.debug("program %s was not stopped (%s)", cell, exc)
 
     async def call(

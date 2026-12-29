@@ -1597,7 +1597,7 @@ async def test_hubspots_owners_are_read_page_by_page(monkeypatch):
     assert asked == [{"limit": 100}, {"limit": 100, "after": "2"}]
 
 
-def test_hubspots_owners_are_kept_in_the_order_their_pages_go_by(monkeypatch):
+async def test_every_page_of_many_owners_is_read(monkeypatch):
     owners = [
         {
             "id": f"owner_{n}",
@@ -1606,13 +1606,28 @@ def test_hubspots_owners_are_kept_in_the_order_their_pages_go_by(monkeypatch):
             "last_name": str(n),
             "is_active": True,
         }
-        for n in range(9)
+        for n in range(250)
     ]
     monkeypatch.setattr("mocks.hubspot.standard_settings", lambda: "")
-    fixture = HubSpot(Mock("http://hubspot:8090")).fixture({"owners": owners})
-    ids = [int(s["id"]) for s in fixture["settings"] if s["kind"] == "owners"]
-    assert len(ids) == 9
-    assert ids == sorted(ids)
+    hubspot = HubSpot(Mock("http://hubspot:8090"))
+    settings = hubspot.fixture({"owners": owners})["settings"]
+    held = [s["data"] for s in settings if s["kind"] == "owners"]
+    asked = []
+
+    async def call(method, path, params):
+        """A page as the mock cuts it: the rows from an ID on, as seeded."""
+        asked.append(params)
+        assert len(asked) <= 3
+        left = [o for o in held if int(o["id"]) >= int(params.get("after", 0))]
+        page, rest = left[: params["limit"]], left[params["limit"] :]
+        more = {"paging": {"next": {"after": rest[0]["id"]}}} if rest else {}
+        return {"results": page, **more}
+
+    monkeypatch.setattr(hubspot, "call", call)
+
+    found = [o["email"] for o in await hubspot.owners()]
+    assert sorted(found) == sorted(o["email"] for o in owners)
+    assert len(asked) == 3
 
 
 async def test_a_share_that_names_no_one_is_refused_before_it_is_made():

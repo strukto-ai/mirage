@@ -512,7 +512,12 @@ async def test_a_program_its_caller_gave_up_on_is_stopped() -> None:
     ]
 
 
-async def test_a_program_whose_wait_fails_is_stopped() -> None:
+@pytest.mark.parametrize(
+    "stopped", [httpx.ConnectError("lost too"), httpx.Response(200, text="?")]
+)
+async def test_a_program_whose_wait_fails_is_stopped(
+    stopped: httpx.Response | httpx.ConnectError,
+) -> None:
     asked = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -520,7 +525,9 @@ async def test_a_program_whose_wait_fails_is_stopped() -> None:
         if len(asked) == 2:
             raise httpx.ReadError("the wait was lost")
         if len(asked) == 3:
-            raise httpx.ConnectError("and so was the stop")
+            if isinstance(stopped, httpx.ConnectError):
+                raise stopped
+            return stopped
         said = {"text": "", "is_error": False, "cell_id": "c1"}
         return httpx.Response(200, json=said)
 
