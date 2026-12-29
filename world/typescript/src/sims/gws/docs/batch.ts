@@ -67,19 +67,33 @@ function tabFor(doc: DocBody, location: JsonObj): DocTab | null {
   return findDocTab(doc, tabId) ?? null
 }
 
-const UNKNOWN_TAB = 'Invalid requests: tabId not found in the document'
-const SPLITS_PAIR = 'splits a surrogate pair; indices count UTF-16 code units.'
+const UNKNOWN_TAB = 'Cannot apply request to an invalid tab ID.'
+const NEGATIVE = 'Index must be greater than or equal to 0.'
+const CLUSTERS = new Intl.Segmenter()
 
-// An index left out is 0, and one may come as text, as in any Google request.
-function indexOf(value: JsonValue | undefined): number {
-  const index = Number(value ?? 0)
-  return Number.isInteger(index) ? index : 0
+// The refusals below are Google's, word for word and in its order, as live
+// Docs gave them on 2026-12-28. A tab's text starts at index 1.
+
+// Why a place or a range names no segment kept here, or null: a tab's body is
+// the only one.
+function segmentRefusal(at: JsonObj): string | null {
+  const id = asStr(at.segmentId) ?? ''
+  return id === ''
+    ? null
+    : `Segment with ID ${id} was not found. If a segment ID is provided, it must be a header, ` +
+        'footer or footnote ID. Use an empty segment ID to reference the body.'
 }
 
-// Whether an index falls between the two units of one character. A tab's text
-// starts at index 1.
+// Whether an index falls between the two units of one character.
 function splitsPair(text: string, index: number): boolean {
   return (text.codePointAt(index - 2) ?? 0) > 0xffff
+}
+
+// Whether an index falls inside what a reader sees as one character: a flag, a
+// joined emoji, a letter and its accent.
+function splitsCluster(text: string, index: number): boolean {
+  const cluster = CLUSTERS.segment(text).containing(index - 1)
+  return cluster !== undefined && cluster.index !== index - 1
 }
 
 // A tab's body ends after the last newline, which its stored text leaves out.
@@ -91,30 +105,34 @@ function pastEnd(index: number, end: number): string {
   return `Index ${String(index)} must be less than the end index of the referenced segment, ${String(end)}.`
 }
 
-// Why text cannot go in at an index, or null. The words are Google's, from
-// errors callers have posted, except SPLITS_PAIR: its docs refuse half a pair
-// for a delete only, and no measured insert says what happens there.
+// Why text cannot go in at an index, or null.
 function insertRefusal(text: string, index: number): string | null {
-  if (index < 1)
+  if (index < 0) return NEGATIVE
+  if (index === 0)
     return (
       'The insertion index must be inside the bounds of an existing paragraph. ' +
       'You can still create new paragraphs by inserting newlines.'
     )
   const end = endIndexOf(text)
   if (index >= end) return pastEnd(index, end)
-  return splitsPair(text, index) ? `Index ${String(index)} ${SPLITS_PAIR}` : null
+  return splitsCluster(text, index)
+    ? 'The insertion index cannot be within a grapheme cluster.'
+    : null
 }
 
 // Why a range cannot be deleted, or null.
 function deleteRefusal(text: string, start: number, stop: number): string | null {
-  if (stop <= start) return 'The range should not be empty.'
-  if (start < 1) return 'Cannot delete the requested range.'
+  if (stop < start) return 'Invalid range: end index cannot be less than start index'
+  if (start < 0) return NEGATIVE
   const end = endIndexOf(text)
-  if (stop > end) return pastEnd(stop, end)
+  if (start >= end) return pastEnd(start, end)
+  if (stop > end) return pastEnd(stop - 1, end)
+  if (stop === start) return 'The range should not be empty.'
+  if (start === 0) return 'Cannot operate on the first section break in the document.'
   if (stop === end)
     return 'The range cannot include the newline character at the end of the segment.'
   return splitsPair(text, start) || splitsPair(text, stop)
-    ? `The range ${String(start)}-${String(stop)} ${SPLITS_PAIR}`
+    ? 'Invalid deletion range. Cannot delete the requested range.'
     : null
 }
 
@@ -145,47 +163,51 @@ export function docsBatchUpdate(
     revision: live.revision,
   }
   const replies: JsonValue[] = []
+  if (requests.length === 0) return invalidArgument('Must specify at least one request.')
   for (const [i, sent] of requests.entries()) {
-    // A null field is an absent one.
-    const set = Object.entries(asObj(sent)).filter(([, value]) => value !== null)
-    if (set.length !== 1) {
-      const why = set.length === 0 ? 'No request set.' : 'A request takes exactly one kind.'
-      return invalidArgument(`Invalid requests[${String(i)}]: ${why}`)
-    }
-    const request = Object.fromEntries(set)
+    const request = asObj(sent)
+    const [kind] = Object.keys(request)
+    if (kind === undefined)
+      return invalidArgument(`Invalid requests[${String(i)}]: No request set.`)
+    const refuse = (why: string): Reply =>
+      invalidArgument(`Invalid requests[${String(i)}].${kind}: ${why}`)
     if ('insertText' in request) {
       const r = asObj(request.insertText)
-      const text = asStr(r.text) ?? ''
-      const location = asObj(r.location)
-      const endOfSegment = asObj(r.endOfSegmentLocation)
-      const placed = isObj(r.location)
-      if (placed === isObj(r.endOfSegmentLocation))
-        return invalidArgument(
-          `Invalid requests[${String(i)}].insertText: takes exactly one of location and endOfSegmentLocation`,
-        )
       // Whichever of the two location shapes the request used carries the
       // tabId, so both are consulted rather than only the indexed one.
-      const tab = tabFor(doc, placed ? location : endOfSegment)
-      if (tab === null) return invalidArgument(UNKNOWN_TAB)
-      const index = placed ? indexOf(location.index) : endIndexOf(tab.text) - 1
-      const refused = insertRefusal(tab.text, index)
-      if (refused !== null)
-        return invalidArgument(`Invalid requests[${String(i)}].insertText: ${refused}`)
+      const place = r.location ?? r.endOfSegmentLocation
+      if (place === undefined) return refuse('No insertion location set.')
+      const text = asStr(r.text) ?? ''
+      if (text === '') return refuse('Insert text requests must specify text to insert.')
+      const at = asObj(place)
+      const tab = tabFor(doc, at)
+      if (tab === null) return refuse(UNKNOWN_TAB)
+      const index = r.location === undefined ? endIndexOf(tab.text) - 1 : Number(at.index ?? 0)
+      const refused = segmentRefusal(at) ?? insertRefusal(tab.text, index)
+      if (refused !== null) return refuse(refused)
       tab.text = tab.text.slice(0, index - 1) + text + tab.text.slice(index - 1)
       replies.push({})
     } else if ('deleteContentRange' in request) {
-      const range = asObj(asObj(request.deleteContentRange).range)
+      const { range: sentRange } = asObj(request.deleteContentRange)
+      if (sentRange === undefined)
+        return refuse('Delete content range requests must include a range to delete.')
+      const range = asObj(sentRange)
+      if (range.startIndex === undefined || range.endIndex === undefined)
+        return refuse('Invalid range: must contain a start and end index')
       const tab = tabFor(doc, range)
-      if (tab === null) return invalidArgument(UNKNOWN_TAB)
-      const [start, stop] = [indexOf(range.startIndex), indexOf(range.endIndex)]
-      const refused = deleteRefusal(tab.text, start, stop)
-      if (refused !== null)
-        return invalidArgument(`Invalid requests[${String(i)}].deleteContentRange: ${refused}`)
+      if (tab === null) return refuse(UNKNOWN_TAB)
+      const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
+      const refused = segmentRefusal(range) ?? deleteRefusal(tab.text, start, stop)
+      if (refused !== null) return refuse(refused)
       tab.text = tab.text.slice(0, start - 1) + tab.text.slice(stop - 1)
       replies.push({})
     } else if ('replaceAllText' in request) {
       const r = asObj(request.replaceAllText)
       const contains = asObj(r.containsText)
+      const needle = asStr(contains.text) ?? ''
+      if (needle === '') return refuse('The substring match text should not be empty')
+      if (contains.searchByRegex === true)
+        return invalidArgument('Unsupported request: replaceAllText with searchByRegex')
       // One of the three requests that default to ALL tabs rather than to
       // the first, so an absent tabsCriteria means every tab and the
       // reply counts the occurrences across all of them.
@@ -197,7 +219,7 @@ export function docsBatchUpdate(
         targets = []
         for (const tabId of named) {
           const tab = findDocTab(doc, tabId)
-          if (tab === undefined) return invalidArgument(UNKNOWN_TAB)
+          if (tab === undefined) return refuse(UNKNOWN_TAB)
           targets.push(tab)
         }
       }
@@ -205,7 +227,7 @@ export function docsBatchUpdate(
       for (const tab of targets) {
         const [text, changed] = replaceAllText(
           tab.text,
-          asStr(contains.text) ?? '',
+          needle,
           asStr(r.replaceText) ?? '',
           asBool(contains.matchCase) ?? false,
         )
@@ -214,7 +236,7 @@ export function docsBatchUpdate(
       }
       replies.push({ replaceAllText: { occurrencesChanged: occurrences } })
     } else {
-      return invalidArgument(`Unsupported request: ${Object.keys(request).join(',')}`)
+      return invalidArgument(`Unsupported request: ${kind}`)
     }
   }
   // Every request succeeded, so the copy becomes the document, a revision on.

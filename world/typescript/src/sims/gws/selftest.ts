@@ -6391,49 +6391,156 @@ async function testDocsPositions(): Promise<void> {
     })
     const outside = (n: number, end = 11): string =>
       `Index ${String(n)} must be less than the end index of the referenced segment, ${String(end)}.`
-    const noParagraph = 'The insertion index must be inside the bounds of an existing paragraph.'
-    const splits = 'splits a surrogate pair'
-    const newline = 'The range cannot include the newline character at the end of the segment.'
-    const onePlace = 'exactly one of location and endOfSegmentLocation'
-    const empty = 'The range should not be empty.'
-    const cases: [string, JsonValue[], string | { text: string }][] = [
+    const place = (location: JsonValue): Obj => insert({ location })
+    const range = (more: Obj): Obj => ({ deleteContentRange: { range: more } })
+    const put = 'Invalid requests[0].insertText: '
+    const drop = 'Invalid requests[0].deleteContentRange: '
+    const noParagraph =
+      `${put}The insertion index must be inside the bounds of an existing paragraph. ` +
+      'You can still create new paragraphs by inserting newlines.'
+    const inCluster = `${put}The insertion index cannot be within a grapheme cluster.`
+    const negative = 'Index must be greater than or equal to 0.'
+    const noPlace = `${put}No insertion location set.`
+    const noText = `${put}Insert text requests must specify text to insert.`
+    const empty = `${drop}The range should not be empty.`
+    const reversed = `${drop}Invalid range: end index cannot be less than start index`
+    const bounds = `${drop}Invalid range: must contain a start and end index`
+    const splits = `${drop}Invalid deletion range. Cannot delete the requested range.`
+    const section = `${drop}Cannot operate on the first section break in the document.`
+    const badTab = 'Cannot apply request to an invalid tab ID.'
+    const badSegment =
+      'Segment with ID nope was not found. If a segment ID is provided, it must be a header, ' +
+      'footer or footnote ID. Use an empty segment ID to reference the body.'
+    const none = 'Must specify at least one request.'
+    const noInt = (sent: string): string =>
+      `Invalid value at 'requests[0].insert_text.location.index' (TYPE_INT32), ${sent}`
+    const already = (at: string, name: string, second: string): string =>
+      `Invalid value at '${at}' (oneof), oneof field '${name}' is already set. Cannot set '${second}'`
+    const unknownName = (name: string, at: string): string =>
+      `Invalid JSON payload received. Unknown name "${name}" at '${at}': Cannot find field.`
+    // What Google Docs answered each of these on 2026-12-28.
+    const cases: [string, JsonValue, string | { text: string }][] = [
       ['the start', [into(1)], { text: 'Xab😀cd\nef' }],
       ['before the emoji', [into(3)], { text: 'abX😀cd\nef' }],
       ['after the emoji', [into(5)], { text: 'ab😀Xcd\nef' }],
       ['before the last newline', [into(10)], { text: 'ab😀cd\nefX' }],
       ['the end', [insert({ endOfSegmentLocation: {} })], { text: 'ab😀cd\nefX' }],
       ['before the first paragraph', [into(0)], noParagraph],
-      ['a location with no index', [insert({ location: {} })], noParagraph],
-      ['a negative index', [into(-1)], noParagraph],
-      ['a fraction', [into(1.5)], noParagraph],
-      ['past the last newline', [into(11)], outside(11)],
-      ['far past the end', [into(500)], outside(500)],
-      ['inside the emoji', [into(4)], splits],
-      ['nowhere', [insert({})], onePlace],
-      ['two places', [insert({ location: { index: 1 }, endOfSegmentLocation: {} })], onePlace],
+      ['a location with no index', [place({})], noParagraph],
+      ['a null index', [place({ index: null })], noParagraph],
+      ['a negative index', [into(-1)], `${put}${negative}`],
+      ['past the last newline', [into(11)], `${put}${outside(11)}`],
+      ['far past the end', [into(500)], `${put}${outside(500)}`],
+      ['inside the emoji', [into(4)], inCluster],
+      ['nowhere', [insert({})], noPlace],
+      ['a null place', [insert({ location: null })], noPlace],
+      ['neither place nor text', [{ insertText: {} }], noPlace],
+      [
+        'two places',
+        [insert({ location: { index: 1 }, endOfSegmentLocation: {} })],
+        already('requests[0].insert_text', 'insertion_location', 'endOfSegmentLocation'),
+      ],
+      ['no text', [{ insertText: { location: { index: 1 } } }], noText],
+      ['empty text', [{ insertText: { text: '', location: { index: 1 } } }], noText],
+      [
+        'text that is a number',
+        [{ insertText: { text: 5, location: { index: 1 } } }],
+        "Invalid value at 'requests[0].insert_text.text' (TYPE_STRING), 5",
+      ],
+      ['a tab the document has not', [place({ index: 500, tabId: 'nope' })], `${put}${badTab}`],
+      ['a segment it has not', [place({ index: 1, segmentId: 'nope' })], `${put}${badSegment}`],
+      [
+        'the end of a segment it has not',
+        [insert({ endOfSegmentLocation: { segmentId: 'nope' } })],
+        `${put}${badSegment}`,
+      ],
+      ['no segment by name', [place({ index: 1, segmentId: '' })], { text: 'Xab😀cd\nef' }],
       ['a whole emoji cut', [cut(3, 5)], { text: 'abcd\nef' }],
+      ['a newline cut', [cut(6, 8)], { text: 'ab😀cef' }],
       ['all the text cut', [cut(1, 10)], { text: '' }],
       ['a cut that ends in the emoji', [cut(1, 4)], splits],
       ['a cut that starts in the emoji', [cut(4, 6)], splits],
-      ['the last newline cut', [cut(8, 11)], newline],
-      ['a cut past the end', [cut(8, 12)], `s[0].deleteContentRange: ${outside(12)}`],
-      ['a cut that starts past the end', [cut(50, 60)], outside(60)],
+      [
+        'the last newline cut',
+        [cut(8, 11)],
+        `${drop}The range cannot include the newline character at the end of the segment.`,
+      ],
+      ['a cut past the end', [cut(8, 12)], `${drop}${outside(11)}`],
+      ['a cut that starts past the end', [cut(50, 60)], `${drop}${outside(50)}`],
+      ['an empty cut past the end', [cut(50, 50)], `${drop}${outside(50)}`],
+      ['a cut of more than there is', [cut(0, 500)], `${drop}${outside(499)}`],
       ['an empty cut', [cut(3, 3)], empty],
-      ['a cut that ends before it starts', [cut(5, 3)], empty],
-      ['a cut from before the text', [cut(0, 3)], 'Cannot delete the requested range.'],
-      ['a cut with no range', [{ deleteContentRange: {} }], empty],
+      ['an empty cut before the text', [cut(0, 0)], empty],
+      ['a cut that ends before it starts', [cut(5, 3)], reversed],
+      ['a cut from the end to a negative index', [cut(500, -1)], reversed],
+      ['a cut from a negative index', [cut(-1, 2)], `${drop}${negative}`],
+      ['a cut from before the text', [cut(0, 3)], section],
+      [
+        'a cut with no range',
+        [{ deleteContentRange: {} }],
+        `${drop}Delete content range requests must include a range to delete.`,
+      ],
+      ['a cut with no start', [range({ endIndex: 3 })], bounds],
+      ['a cut with a null end', [range({ startIndex: 1, endIndex: null })], bounds],
+      [
+        'a cut in a tab the document has not',
+        [range({ startIndex: 1, endIndex: 2, tabId: 'nope' })],
+        `${drop}${badTab}`,
+      ],
+      [
+        'a cut in a segment it has not',
+        [range({ startIndex: 1, endIndex: 2, segmentId: 'nope' })],
+        `${drop}${badSegment}`,
+      ],
+      [
+        'a replacement of nothing',
+        [{ replaceAllText: { containsText: { text: '' }, replaceText: 'X' } }],
+        'Invalid requests[0].replaceAllText: The substring match text should not be empty',
+      ],
       ['a second request, by what the first wrote', [into(1), into(11)], { text: 'Xab😀cd\nefX' }],
       [
         'a bad request after a good one',
         [into(1), into(500)],
-        `s[1].insertText: ${outside(500, 12)}`,
+        `Invalid requests[1].insertText: ${outside(500, 12)}`,
       ],
-      ['an index sent as text', [insert({ location: { index: '3' } })], { text: 'abX😀cd\nef' }],
+      ['an index sent as text', [place({ index: '3' })], { text: 'abX😀cd\nef' }],
+      ['an index with a leading zero', [place({ index: '01' })], { text: 'Xab😀cd\nef' }],
+      ['an index with a space', [place({ index: ' 1' })], noInt('" 1"')],
+      ['an index with a point', [place({ index: '1.0' })], noInt('"1.0"')],
+      ['a fraction', [into(1.5)], noInt('1.5')],
+      ['an index that is a flag', [place({ index: true })], noInt('true')],
       ['a null field', [{ ...into(1), deleteContentRange: null }], { text: 'Xab😀cd\nef' }],
-      ['two kinds in one request', [{ ...into(1), ...cut(1, 2) }], 'exactly one kind'],
-      ['a request that is no object', [into(1), 'x'], 's[1]: No request set.'],
-      ['a request of no kind', [{}], 'No request set.'],
-      ['a null request', [null], 'No request set.'],
+      [
+        'names in snake case',
+        [
+          { insert_text: { text: 'X', end_of_segment_location: {} } },
+          { delete_content_range: { range: { start_index: 1, end_index: 2 } } },
+        ],
+        { text: 'b😀cd\nefX' },
+      ],
+      [
+        'a field Google has not',
+        [{ insertText: { text: 'X', location: { index: 1 }, nope: 1 } }],
+        unknownName('nope', 'requests[0].insert_text'),
+      ],
+      ['a kind Google has not', [{ nonsense: {} }], unknownName('nonsense', 'requests[0]')],
+      [
+        'two kinds in one request',
+        [{ ...into(1), ...cut(1, 2) }],
+        already('requests[0]', 'request', 'deleteContentRange'),
+      ],
+      ['one request that is no list', into(1), { text: 'Xab😀cd\nef' }],
+      ['a request of no kind', [{}], 'Invalid requests[0]: No request set.'],
+      ['a null request', [null], none],
+      ['an empty batch', [], none],
+      ['no batch', null, none],
+      // These two Google takes, and this sim says it does not.
+      ['a kind not kept', [{ insertPageBreak: {} }], 'Unsupported request: insertPageBreak'],
+      [
+        'a search by pattern',
+        [{ replaceAllText: { containsText: { text: 'a', searchByRegex: true } } }],
+        'Unsupported request: replaceAllText with searchByRegex',
+      ],
     ]
     for (const [where, requests, want] of cases) {
       const made = await post(`${at}/v1/documents`, 'default', { title: 'Positions' })
@@ -6450,14 +6557,75 @@ async function testDocsPositions(): Promise<void> {
         .join('')
       if (typeof want === 'string') {
         assert.equal(answer.status, 400, where)
-        const message = String(obj(obj(answer.body).error).message)
-        assert.ok(message.startsWith('Invalid requests[') && message.includes(want), message)
+        assert.equal(obj(obj(answer.body).error).message, want, where)
         assert.equal(held, `${text}\n`, `${where}: writes nothing`)
         assert.equal(doc.revisionId, 'rev-1', where)
       } else {
         assert.equal(answer.status, 200, `${where}: ${JSON.stringify(answer.body)}`)
         assert.equal(held, `${want.text}\n`, where)
       }
+    }
+
+    // Sheets reads a whole number sent as text by the same rule.
+    const book = await post(`${at}/v4/spreadsheets`, 'default', {})
+    const sheet = `${at}/v4/spreadsheets/${String(obj(book.body).spreadsheetId)}:batchUpdate`
+    for (const [rowCount, status] of [
+      ['50', 200],
+      ['050', 200],
+      ['50.0', 400],
+      [' 50', 400],
+    ]) {
+      const properties = { sheetId: 0, gridProperties: { rowCount: rowCount ?? null } }
+      const requests = [
+        { updateSheetProperties: { properties, fields: 'gridProperties.rowCount' } },
+      ]
+      const answer = await post(sheet, 'default', { requests })
+      assert.equal(answer.status, status, `rowCount ${JSON.stringify(rowCount)}`)
+    }
+
+    // Text goes in between characters as a reader sees them; a cut may split all but an emoji's pair.
+    const clusters = 'e\u0301x 👨\u200d👩y 🇻🇳z👍🏽w'
+    const joined = await post(`${at}/v1/documents`, 'default', { title: 'Clusters' })
+    const batch = `${at}/v1/documents/${String(obj(joined.body).documentId)}:batchUpdate`
+    assert.equal(
+      (
+        await post(batch, 'default', {
+          requests: [insert({ text: clusters, location: { index: 1 } })],
+        })
+      ).status,
+      200,
+    )
+    const refused: number[] = []
+    for (let index = 1; index <= clusters.length + 1; index += 1) {
+      const undo = { deleteContentRange: { range: { startIndex: index, endIndex: index + 1 } } }
+      const { status } = await post(batch, 'default', { requests: [into(index), undo] })
+      if (status === 400) refused.push(index)
+    }
+    assert.deepEqual(refused, [2, 6, 7, 8, 9, 13, 14, 15, 18, 19, 20])
+    for (const [from, to, status] of [
+      [1, 2, 200],
+      [2, 3, 200],
+      [5, 8, 200],
+      [12, 14, 200],
+      [17, 19, 200],
+      [6, 10, 400],
+    ] as const) {
+      const answer = await post(batch, 'default', { requests: [cut(from, to)] })
+      assert.equal(answer.status, status, `a cut from ${String(from)} to ${String(to)}`)
+      if (status === 400) continue
+      const all = {
+        deleteContentRange: {
+          range: { startIndex: 1, endIndex: clusters.length + 1 - (to - from) },
+        },
+      }
+      assert.equal(
+        (
+          await post(batch, 'default', {
+            requests: [all, insert({ text: clusters, location: { index: 1 } })],
+          })
+        ).status,
+        200,
+      )
     }
 
     // A place in another tab is judged by that tab's text.

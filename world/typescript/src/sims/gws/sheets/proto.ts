@@ -214,6 +214,8 @@ function readField(value: JsonValue, child: Field, at: string, bad: Violation[])
 function readScalar(value: JsonValue, child: Exclude<Scalar, 'row'>): JsonValue | undefined {
   if (child === 'string') return typeof value === 'string' ? value : undefined
   if (child === 'bool') return typeof value === 'boolean' ? value : undefined
+  // An int32 as text is digits alone, as live Docs and Sheets read one: no space and no point.
+  if (child === 'int32' && typeof value === 'string' && !/^-?\d+$/.test(value)) return undefined
   const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
   if (typeof number !== 'number' || !Number.isFinite(number)) return undefined
   return child !== 'int32' || (number | 0) === number ? number : undefined

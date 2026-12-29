@@ -18,8 +18,10 @@ import type { Route } from '../../../engine/index.ts'
 import { createDriveItem } from '../drive/item.ts'
 import { asArr, asObj } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
-import { NOT_FOUND, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
+import { NOT_FOUND, idVerbOf, isReply, ok, unknownRoute } from '../wire/reply.ts'
+import { bodyOf } from '../sheets/proto.ts'
 import { docsBatchUpdate } from './batch.ts'
+import { BATCH_UPDATE } from './fields.ts'
 import { fmtDocument } from './body.ts'
 
 // Only the literal "true" turns it on, which is how a Discovery boolean
@@ -59,7 +61,8 @@ export function docsRoutes(): Route[] {
       (ctx) => {
         const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate')
         if (id === null) return unknownRoute('POST', ctx.url.pathname)
-        const body = asObj(ctx.json())
+        const body = bodyOf(ctx, BATCH_UPDATE)
+        if (isReply(body)) return body
         return docsBatchUpdate(ctx.db, id, asArr(body.requests), body.writeControl)
       },
       { write: true },
