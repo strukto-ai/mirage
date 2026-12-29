@@ -6686,8 +6686,10 @@ async function testDocsConversions(): Promise<void> {
           `${upload}?uploadType=multipart`,
           'multipart/related; boundary=b',
           Buffer.concat([
-            Buffer.from(`--b${line}Content-Type: application/json${head}${head}{}${line}--b${line}`),
-            Buffer.from(`Content-Type: application/zip${head}${head}`),
+            Buffer.from(
+              `--b${line}Content-Type: application/json${head}${head}{}${line}--b${line}`,
+            ),
+            Buffer.from(`Content-Type: application/zip${head}Content-Description: é${head}${head}`),
             bytes,
             Buffer.from(`${line}--b--${line}`),
           ]),
