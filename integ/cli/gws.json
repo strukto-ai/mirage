@@ -3206,6 +3206,32 @@
         "stdout": "ok\nok\n[[2,4],[\"10\",\"20\"]]\n[[2,4],[\"50\",\"10\",\"20\"]]\nok\n[[1,6],[0,5]]\nok\n[[4],[\"50\",\"10\",\"20\"]]\n[[\"-1:30:00\",\"-2\",\"#NUM!\",\"#NULL!\"]]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_sheets_open_range_compares_calculated_numbers",
+      "seq": 110001708,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Ranges\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"A01\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"header\"],[\"=0.1+0.2=0.3\"],[\"=0.1+0.2-0.3=0\"]]}' > /dev/null; gws sheets spreadsheets values get --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"A:B2\\\"}\" | jq -c '[.range,.values]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Sheet1!A2:B1000\",[[\"TRUE\"],[\"FALSE\"]]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_week_one_stays_in_its_year",
+      "seq": 110001709,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"id\":\"abbcd0\",\"summary\":\"WeekBoundary\",\"recurrence\":[\"RRULE:FREQ=YEARLY;BYDAY=MO;BYWEEKNO=01;COUNT=4\"],\"start\":{\"date\":\"2027-01-31\"},\"end\":{\"date\":\"2027-02-01\"}}' | jq -r '.recurrence[]'; gws calendar events list --params '{\"calendarId\":\"primary\",\"q\":\"WeekBoundary\",\"singleEvents\":true,\"orderBy\":\"startTime\"}' | jq -c '[.items[].start.date]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "RRULE:FREQ=YEARLY;COUNT=4;BYWEEKNO=1;BYDAY=MO\n[\"2027-01-31\",\"2028-01-03\",\"2029-01-01\",\"2033-01-03\",\"2034-01-02\"]\n",
+        "stderr": ""
+      }
     }
   ]
 }

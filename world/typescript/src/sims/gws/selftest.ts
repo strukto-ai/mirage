@@ -2110,6 +2110,18 @@ async function rangesHttp(at: string): Promise<void> {
     ['Sheet1!B2:A1', 'Sheet1!A1:B2'],
     ['Sheet1!$A$1', 'Sheet1!A1'],
     ['Sheet1!R1C1:R2C2', 'Sheet1!A1:B2'],
+    ['R01C01', 'Sheet1!A1'],
+    ['A$02', 'Sheet1!A2'],
+    ['$01:$02', 'Sheet1!A1:Z2'],
+    ['A:B2', 'Sheet1!A2:B1000'],
+    ['C:B2', 'Sheet1!B2:C1000'],
+    ['2:B4', 'Sheet1!B2:Z4'],
+    ['3:B2', 'Sheet1!B2:Z3'],
+    ['2:B', cannot('2:B')],
+    ['B:2', cannot('B:2')],
+    ['A$:$B', cannot('A$:$B')],
+    ['$$1:2', cannot('$$1:2')],
+    ['A0000', cannot('A0000')],
     ['Sheet1!', cannot('Sheet1!')],
     ['Sheet1!A1:', cannot('Sheet1!A1:')],
     ['Sheet1!foo', cannot('Sheet1!foo')],
@@ -4736,6 +4748,7 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     ['RDATE;VALUE=DATE:20260309,20260311', ['03-04', '03-09', '03-11']],
     ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,WE;WKST=SU;COUNT=3', ['03-04', '03-15', '03-18']],
     ['RRULE:FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3', ['03-04', '03-31', '04-30', '05-31']],
+    ['RRULE:FREQ=YEARLY;BYWEEKNO=-1;COUNT=4', ['03-04', '12-28', '12-29', '12-30', '12-31']],
   ]
   for (const [rule, days] of rules) {
     const day = { start: { date: '2026-03-04' }, end: { date: '2026-03-05' } }
@@ -4752,6 +4765,22 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     )
     await change(String(id), {}, 'DELETE')
   }
+  const weeks = await made({
+    start: { date: '2027-01-31' },
+    end: { date: '2027-02-01' },
+    recurrence: ['RRULE:FREQ=YEARLY;BYDAY=MO;BYWEEKNO=01;COUNT=4'],
+  })
+  eq('series: week one stays in its year', starts(await single()), [
+    '2027-01-31',
+    '2028-01-03',
+    '2029-01-01',
+    '2033-01-03',
+    '2034-01-02',
+  ])
+  eq('series: the stored rule normalizes week numbers and part order', weeks.recurrence ?? null, [
+    'RRULE:FREQ=YEARLY;COUNT=4;BYWEEKNO=1;BYDAY=MO',
+  ])
+  await change(String(weeks.id), {}, 'DELETE')
   const night = await made({
     start: { dateTime: '2026-10-31T01:30:00', timeZone: zone },
     end: { dateTime: '2026-10-31T02:00:00', timeZone: zone },
@@ -4781,6 +4810,10 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     ['EXDATE;TZID=Not/AZone:20260307T090000'],
     ['RRULE:FREQ=DAILY;COUNT=2;UNTIL=20270101'],
     ['RRULE:FREQ=DAILY;BYDAY=1MO'],
+    ['RRULE:FREQ=WEEKLY;BYDAY=0MO'],
+    ['RRULE:FREQ=MONTHLY;BYDAY=+0MO'],
+    ['RRULE:FREQ=YEARLY;BYDAY=-54TU'],
+    ['RRULE:FREQ=YEARLY;BYDAY=001MO'],
     ['DTSTART:20260301T000000Z'],
     ['RDATE;VALUE=DATE:20260307'],
   ]) {
