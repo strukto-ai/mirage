@@ -196,8 +196,10 @@ async function filtered(
   const viewerId = ((await holderOf(ctx)) ?? (await everyone(ctx))[0])?.id
   return rows.filter((row) => {
     const { assigneeId } = row
-    const labels = labelsOf(links, row.id).map((id): Subject => {
-      return { id, name: refs.labels.get(id)?.name ?? null }
+    // An id no label has is left out, as when an issue is rendered.
+    const labels = labelsOf(links, row.id).flatMap((id): Subject[] => {
+      const label = refs.labels.get(id)
+      return label === undefined ? [] : [{ id, name: label.name }]
     })
     return matches(filter, {
       number: row.number,

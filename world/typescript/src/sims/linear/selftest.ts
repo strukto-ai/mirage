@@ -113,6 +113,13 @@ function errorOf(reply: Obj): string {
   return typeof message === 'string' ? message : ''
 }
 
+// The rows of a page, which a reply that failed has none of.
+function nodesOf(page: JsonValue | undefined, reply: RawReply): JsonValue[] {
+  const { nodes } = obj(page)
+  if (!Array.isArray(nodes)) throw new Error(`no rows in ${String(reply.status)} ${reply.text}`)
+  return nodes
+}
+
 async function comments(at: string, issueId: string): Promise<Obj[]> {
   const found = data(await ask(at, 'IssueComments', { issueId, first: 250 }))
   return arr(obj(obj(found.issue).comments).nodes).map(obj)
@@ -1587,6 +1594,8 @@ async function filters(at: string): Promise<void> {
         { issueId: 'iss_fil_1', labelId: 'flb_report' },
         { issueId: 'iss_fil_1', labelId: 'flb_bug' },
         { issueId: 'iss_fil_2', labelId: 'flb_bug' },
+        // No label has this id.
+        { issueId: 'iss_fil_3', labelId: 'flb_gone' },
       ],
     }),
   })
@@ -1598,11 +1607,10 @@ async function filters(at: string): Promise<void> {
   }`
   const find = async (asked: Obj): Promise<JsonValue> => {
     const filter = { ...asked, team: { id: { eq: 'team_fil' }, ...obj(asked.team) } }
-    const { body } = await rawGraphql(at, { query, variables: { filter, team: asked } })
-    if (errorOf(body) !== '') return errorOf(body)
-    const { root, team, searchIssues } = data(body)
+    const reply = await rawGraphql(at, { query, variables: { filter, team: asked } })
+    const { root, team, searchIssues } = data(reply.body)
     const found = [root, obj(team).issues, searchIssues].map((page) =>
-      arr(obj(page).nodes)
+      nodesOf(page, reply)
         .map((node) => String(obj(node).identifier).replace('FIL-', ''))
         .join(' '),
     )
@@ -1617,6 +1625,7 @@ async function filters(at: string): Promise<void> {
     [{ labels: { name: { in: ['Owner Report', 'Bug'] } } }, '1 2'],
     [{ labels: { name: { in: [] } } }, ''],
     [{ labels: { some: { id: { eq: 'flb_bug' } } } }, '1 2'],
+    [{ labels: { id: { eq: 'flb_gone' } } }, ''],
     // One label must be all that a filter says of it.
     [{ labels: { some: { id: { eq: 'flb_report' }, name: { eq: 'Bug' } } } }, ''],
     [{ labels: { id: { eq: 'flb_report' }, name: { eq: 'Bug' } } }, ''],
@@ -1686,7 +1695,8 @@ async function filters(at: string): Promise<void> {
       if (value === undefined) throw new Error(`no value for a filter's ${named.name}`)
       return [value]
     }
-    if (seen.includes(named.name)) return []
+    // A type that holds itself, as `or` and `and` do, is walked once more.
+    if (seen.filter((name) => name === named.name).length > 1) return []
     return Object.values(named.getFields()).flatMap((one) =>
       unmatched(one.type, flag, [...seen, named.name]).map((value) => ({ [one.name]: value })),
     )
@@ -1705,9 +1715,8 @@ async function filters(at: string): Promise<void> {
     if (taken === undefined) throw new Error(`${name} takes no filter`)
     const asked = `query($filter: ${String(taken.type)}) { list: ${selection} }`
     const count = async (filter: JsonValue): Promise<number> => {
-      const { body } = await rawGraphql(at, { query: asked, variables: { filter } })
-      if (errorOf(body) !== '') throw new Error(errorOf(body))
-      return arr(obj(data(body).list).nodes).length
+      const reply = await rawGraphql(at, { query: asked, variables: { filter } })
+      return nodesOf(data(reply.body).list, reply).length
     }
     const unread: JsonValue[] = []
     const all = unmatched(taken.type, true)
