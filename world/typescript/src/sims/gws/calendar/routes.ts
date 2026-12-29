@@ -400,6 +400,7 @@ function moveEvent(ctx: GwsCtx): Reply {
     ...familyOf(st, to, ev),
     ...[...there].filter(([id]) => family.some((one) => one.id === id)),
   ])
+  for (const one of family) checkWriter(cal, one)
   for (const one of left.values()) checkWriter(to, one)
   const moved = (one: CalendarEvent): CalendarEvent => ({
     ...one,

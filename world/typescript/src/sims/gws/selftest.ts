@@ -7192,7 +7192,26 @@ async function testCalendarClashes(): Promise<void> {
     await as(BEN, 'PATCH', `${mine}/day1`, { visibility: 'default' })
     assert.equal((await as(ANA, 'POST', run)).status, 200)
     const days = arr((await as(BEN, 'GET', `${mine}/run1/instances`)).body.items).map(obj)
-    assert.ok(days.length === 2 && days.every((one) => one.summary !== 'Stale'))
+    assert.deepEqual(
+      days.map((one) => [
+        one.id,
+        one.summary,
+        ...[one.originalStartTime, one.start].map((time) => Date.parse(String(obj(time).dateTime))),
+      ]),
+      [
+        ['run1_20270302T100000Z', undefined, Date.UTC(2027, 2, 2, 10), Date.UTC(2027, 2, 2, 10)],
+        ['day1', undefined, Date.UTC(2027, 2, 3, 10), Date.UTC(2027, 2, 2, 10)],
+      ],
+    )
+
+    // Nor does a move take a private day of a series to where its mover may read it.
+    const open = await make({ summary: 'Open', ...at(10), ...rule2 }, '', mine, BEN)
+    const closed = `${open}_20270303T100000Z`
+    await patch(BEN, closed, { summary: 'Closed', visibility: 'private' })
+    const taken = await as(ANA, 'POST', `${bens}/${open}/move?destination=${ANA}`)
+    assert.deepEqual(why(taken), needs('writer'))
+    assert.equal((await as(ANA, 'GET', `${mine}/${open}`)).status, 404)
+    assert.equal((await get(BEN, open)).status, 'confirmed')
     // Lone surrogates are written as one character.
     const half = (iCalUID: string, summary: string): Obj => ({ iCalUID, summary, ...at(15) })
     const load = async (body: Obj): Promise<number> =>
