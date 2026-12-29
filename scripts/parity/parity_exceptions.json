@@ -15,6 +15,20 @@
       "presignedUrlProvider": "The browser's authentication model: a signer callable in place of credentials. Python has no browser runtime."
     }
   },
+  "entry_fields": {
+    "/v1/machines/types": {
+      "in_process.auto_load_from_imports": "A setting of Pyodide, which Python does not run.",
+      "in_process.bootstrap_code": "A setting of Pyodide, which Python does not run.",
+      "in_process.deny_packages": "A setting of Pyodide, which Python does not run.",
+      "in_process.init_module": "A setting of Pyodide, which Python does not run.",
+      "in_process.lock_file_url": "A setting of Pyodide, which Python does not run.",
+      "in_process.max_concurrency": "A setting of Pyodide, which Python does not run.",
+      "in_process.package_base_url": "A setting of Pyodide, which Python does not run.",
+      "in_process.packages": "A setting of Pyodide, which Python does not run.",
+      "in_process.runtime": "Each host names the engines it runs in process: wasi is Python's alone, pyodide TypeScript's.",
+      "in_process.sys_path": "A setting of Pyodide, which Python does not run."
+    }
+  },
   "language_only_vfs_names": {
     "opfs": "Browser-only OPFS backend. Python has no browser runtime, so there is nothing to mirror."
   },

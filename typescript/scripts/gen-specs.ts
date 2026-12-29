@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import * as Browser from '@struktoai/mirage-browser'
 import * as Node from '@struktoai/mirage-node'
+import { CONFIG_SCHEMAS } from '@struktoai/mirage-node/vfs/registry'
 
 import { Argument as ArgumentClass, SPECS } from '@struktoai/mirage-core/commands/spec/index'
 
@@ -538,18 +539,23 @@ function emitVariant(
 
 /**
  * The `METHOD /path` of every route the server API registers, written to
- * `node/http_routes.json`. `registerApi` runs against a recorder instead of
+ * `node/http_routes.json`, and what each `/types` route answers, to
+ * `node/entry_types.json`. `registerApi` runs against a recorder instead of
  * a server, so nothing listens and no dependency is called.
  */
-function emitHttpRoutes(): void {
+async function emitHttpRoutes(): Promise<void> {
   const routes: string[] = []
+  const lists = new Map<string, () => Promise<unknown>>()
   const record =
     (method: string) =>
     (path: string): void => {
       routes.push(`${method} ${path}`)
     }
   const recorder = {
-    get: record('GET'),
+    get: (path: string, answer: () => Promise<unknown>): void => {
+      record('GET')(path)
+      if (path.endsWith('/types')) lists.set(path, answer)
+    },
     post: record('POST'),
     put: record('PUT'),
     patch: record('PATCH'),
@@ -560,7 +566,7 @@ function emitHttpRoutes(): void {
   }
   const deps = {
     registry: { jobs: {} },
-    host: {},
+    host: { vfsSchemas: CONFIG_SCHEMAS },
     auth: { mode: 'local' },
     startedAt: 0,
     exit: () => undefined,
@@ -574,10 +580,13 @@ function emitHttpRoutes(): void {
     resolve(out, 'http_routes.json'),
     JSON.stringify(routes.sort(compareCodePoints), null, 2) + '\n',
   )
+  const types: Record<string, unknown> = {}
+  for (const [path, answer] of lists) types[path] = await answer()
+  writeFileSync(resolve(out, 'entry_types.json'), sortedStringify(types) + '\n')
 }
 
 async function main(): Promise<void> {
-  emitHttpRoutes()
+  await emitHttpRoutes()
   const core = await coreCommandGroups()
   emitVariant('node', ['core', 'node'], [core, Node as unknown as ModuleBag], Node.knownVfsNames())
   const browser = { ...Browser, ...(await browserClis()) }

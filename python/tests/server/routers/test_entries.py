@@ -35,6 +35,10 @@ DATASET = {
 # A GitHub App's fields as an entry writes them, its block's as
 # `app.<field>`.
 APP = {"app.app_id": "7", "app.private_key": "k", "app.installation_id": 42}
+SCOPE = {
+    "start_time": "2026-01-01T00:00:00Z",
+    "end_time": "2026-02-01T00:00:00Z",
+}
 
 
 @pytest.fixture
@@ -634,6 +638,68 @@ async def test_types_are_read_off_the_config_schemas(client):
     e2b = {f["name"]: f for f in machines["e2b"]}
     assert e2b["on_pause"]["options"] == ["pause"]
     assert e2b["on_pause"]["required"] is False
+
+
+# Settings a model checks or rewrites as it reads them.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "secret", "fields", "built"),
+    [
+        (
+            "databricks_volume",
+            "token",
+            {
+                "catalog": "main",
+                "schema": "raw",
+                "volume": "files",
+                "host": "https://dbc.example.com/",
+                "root_path": "/team/",
+            },
+            {"host": "https://dbc.example.com", "root_path": "/team"},
+        ),
+        (
+            "tidb_filesystem",
+            "token",
+            {"host": "https://fs.example.com/", "root_path": "team"},
+            {"host": "https://fs.example.com", "root_path": "/team"},
+        ),
+        (
+            "hf_buckets",
+            "token",
+            {"bucket": "acme/files", "key_prefix": "/team"},
+            {"key_prefix": "team/"},
+        ),
+        (
+            "hf_datasets",
+            "token",
+            {"repo_id": "acme/data", "key_prefix": "/team"},
+            {"key_prefix": "team/"},
+        ),
+        ("slack", "token", SCOPE, SCOPE),
+        ("discord", "token", SCOPE, SCOPE),
+        ("wandb", "api_key", {"entities": ["acme"]}, {"entities": ["acme"]}),
+    ],
+)
+async def test_a_workspace_mounts_with_what_an_entry_saves(
+    app, client, kind, secret, fields, built
+):
+    given = {**fields, secret: "x-1"}
+    saved = await client.post(
+        "/v1/vfs", json={"name": "data", "type": kind, "fields": given}
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["config"] == fields
+    config = {
+        key: {"from": "strukto", "ref": "data", "key": key} for key in given
+    }
+    mounts = {"/data": {"vfs": kind, "config": config}}
+    created = await client.post(
+        "/v1/workspaces", json={"config": {"mounts": mounts}}
+    )
+    assert created.status_code == 201, created.text
+    ws = app.state.registry.get(created.json()["id"]).runner.ws
+    mounted = ws.mount("/data").vfs.config
+    assert {name: getattr(mounted, name) for name in built} == built
 
 
 @pytest.mark.asyncio

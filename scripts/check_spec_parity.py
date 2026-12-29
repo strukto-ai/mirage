@@ -37,6 +37,13 @@ EXCEPTIONS = ROOT / "scripts" / "parity" / "parity_exceptions.json"
 HTTP_SPEC = ROOT / "docs" / "openapi.yaml"
 HTTP_DAEMON = SPEC / "python" / "openapi.json"
 HTTP_TYPESCRIPT = SPEC / "typescript" / "node" / "http_routes.json"
+ENTRY_TYPES = [
+    SPEC / "python" / "entry_types.json",
+    SPEC / "typescript" / "node" / "entry_types.json",
+]
+# What decides how a server takes and keeps a setting. Its description and
+# default are only shown, and the two hosts state different ones.
+ENTRY_FIELD_KEYS = ("type", "options", "required", "secret", "group")
 HTTP_METHODS = (
     "get",
     "put",
@@ -974,6 +981,60 @@ def check_http_typescript() -> list[str]:
     return failures
 
 
+def entry_fields(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """The settings one server lists for a saved entry, by ``/types`` route,
+    then as ``type.setting``. A type also has a row of its own, so one that
+    takes no setting still counts.
+
+    Args:
+        path (Path): what the server's ``/types`` routes answered.
+    """
+    if not path.is_file():
+        raise SystemExit(
+            f"missing {path}\nrun scripts/gen_specs.py and "
+            "typescript/scripts/gen-specs.ts first"
+        )
+    rows: dict[str, dict[str, dict[str, Any]]] = {}
+    for route, types in json.loads(path.read_text()).items():
+        listed = rows.setdefault(route, {})
+        for name, fields in types.items():
+            listed[name] = {}
+            for field in fields:
+                listed[f"{name}.{field['name']}"] = {
+                    key: field[key] for key in ENTRY_FIELD_KEYS if key in field
+                }
+    return rows
+
+
+def check_entry_fields(
+    allowed: dict[str, dict[str, str]], used: set[str]
+) -> list[str]:
+    """The settings both servers list for a saved entry. A server saves
+    only what it lists, so a setting one host cannot read off its schema is
+    one it refuses.
+
+    Args:
+        allowed (dict[str, dict[str, str]]): per ``/types`` route, each
+            ``type.setting`` whose divergence is documented, with its reason.
+        used (set[str]): collects the exemptions that fired.
+    """
+    py, ts = (entry_fields(path) for path in ENTRY_TYPES)
+    failures: list[str] = []
+    for route in sorted(py.keys() | ts.keys()):
+        a, b = py.get(route, {}), ts.get(route, {})
+        for name in sorted(a.keys() | b.keys()):
+            if a.get(name) == b.get(name):
+                continue
+            if name in allowed.get(route, {}):
+                used.add(f"entry_fields:{route}:{name}")
+                continue
+            failures.append(
+                f"GET {route} {name}: python={a.get(name)!r} "
+                f"typescript={b.get(name)!r}"
+            )
+    return failures
+
+
 def main() -> int:
     exceptions = json.loads(EXCEPTIONS.read_text())
     expansions: dict[str, list[str]] = exceptions["vfs_expansions"]["python"]
@@ -989,6 +1050,7 @@ def main() -> int:
         "variant_vfs_facts"
     ]
     config_exempt: dict[str, dict[str, str]] = exceptions["config_fields"]
+    entry_exempt: dict[str, dict[str, str]] = exceptions["entry_fields"]
 
     # A backend verb carries its spec inline rather than in SPECS, so the
     # generators dump it beside the general specs; one comparison covers
@@ -1048,6 +1110,7 @@ def main() -> int:
             trees, expansions, language_only, config_exempt, used_facts
         )
     )
+    failures.extend(check_entry_fields(entry_exempt, used_facts))
     declared = {
         f"{name}:{key}"
         for name, keys in capability_exempt.items()
@@ -1057,6 +1120,11 @@ def main() -> int:
         f"configs:{name}:{key}"
         for name, keys in config_exempt.items()
         for key in keys
+    }
+    declared |= {
+        f"entry_fields:{route}:{name}"
+        for route, names in entry_exempt.items()
+        for name in names
     }
     declared |= {
         f"{table}:{name}:{key}"

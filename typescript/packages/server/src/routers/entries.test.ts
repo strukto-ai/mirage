@@ -35,6 +35,9 @@ const DATASET = {
 // A GitHub App's fields as an entry writes them, its block's as `app.<field>`.
 const APP = { 'app.app_id': '7', 'app.private_key': 'k', 'app.installation_id': 42 }
 
+const START = '2026-01-01T00:00:00Z'
+const END = '2026-02-01T00:00:00Z'
+
 type App = ReturnType<typeof buildApp>
 let open: App | null = null
 
@@ -537,6 +540,48 @@ describe('entries router', () => {
     expect(ssh.on_pause).toBeUndefined()
     const e2b = Object.fromEntries((machines.e2b ?? []).map((f) => [f.name, f]))
     expect(e2b.on_pause).toMatchObject({ options: ['pause'], required: false })
+  })
+
+  // Settings a schema checks or rewrites as it reads them.
+  it.each([
+    [
+      'databricks_volume',
+      'token',
+      {
+        catalog: 'main',
+        schema: 'raw',
+        volume: 'files',
+        host: 'https://dbc.example.com/',
+        root_path: '/team/',
+      },
+      { host: 'https://dbc.example.com', rootPath: '/team' },
+    ],
+    [
+      'tidb_filesystem',
+      'token',
+      { host: 'https://fs.example.com/', root_path: 'team' },
+      { host: 'https://fs.example.com', rootPath: '/team' },
+    ],
+    ['hf_buckets', 'token', { bucket: 'acme/files', key_prefix: '/team' }, { keyPrefix: 'team/' }],
+    ['hf_datasets', 'token', { repo_id: 'acme/data', key_prefix: '/team' }, { keyPrefix: 'team/' }],
+    ['slack', 'token', { start_time: START, end_time: END }, { startTime: START, endTime: END }],
+    ['discord', 'token', { start_time: START, end_time: END }, { startTime: START, endTime: END }],
+    ['wandb', 'api_key', { entities: ['acme'] }, { entities: ['acme'] }],
+  ])('saves a %s entry, which a workspace mounts with', async (type, secret, fields, built) => {
+    const { app } = setup()
+    const given = { ...fields, [secret]: 'x-1' }
+    const saved = await call(app, 'POST', '/v1/vfs', { name: 'data', type, fields: given })
+    expect(saved.status, saved.text).toBe(201)
+    expect(saved.body.config).toEqual(fields)
+    const config = Object.fromEntries(
+      Object.keys(given).map((key) => [key, { from: 'strukto', ref: 'data', key }]),
+    )
+    const created = await call(app, 'POST', '/v1/workspaces', {
+      config: { mounts: { '/data': { vfs: type, config } } },
+    })
+    expect(created.status, created.text).toBe(201)
+    const { ws } = app.registry.get(created.body.id ?? '').runner
+    expect(ws.mount('/data').vfs).toMatchObject({ config: built })
   })
 
   it('takes a url for a remote monty and seals its key', async () => {
