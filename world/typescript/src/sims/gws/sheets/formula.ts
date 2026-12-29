@@ -2,7 +2,7 @@ import type { SheetTab } from '../store/types.ts'
 import { asBool, asNum, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { CELL_LIKE, cellsOf } from './a1.ts'
-import { formulaNumber, joinedNumber, plainNumber, roundHalfUp } from './number.ts'
+import { formulaNumber, joinedNumber, plainNumber, roundHalfUp, subnormalText } from './number.ts'
 import { CELLS, QUALIFIER, tidyReferences, titleOf } from './refs.ts'
 import type { Bounds } from './request.ts'
 import { ERRORS, decimalOf, errorNamed, keptNumber, typedValue } from './typed.ts'
@@ -528,7 +528,11 @@ class Parser {
       }
     }
     const number = this.take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/)
-    if (number !== undefined) return plain(keptNumber(number))
+    if (number !== undefined) {
+      const literal = keptNumber(number)
+      if (!Number.isFinite(literal)) throw new FormulaError('ERROR', UNPARSED)
+      return plain(literal)
+    }
     const name = this.take(/^[A-Za-z_][A-Za-z0-9_.]*/)
     if (name === undefined || qualifier !== undefined) throw new FormulaError('ERROR', UNPARSED)
     const upper = name.toUpperCase()
@@ -670,6 +674,14 @@ export function isReadable(tab: SheetTab, formula: string): boolean {
     if (error instanceof FormulaError) return false
     throw error
   }
+}
+
+/** Render very small literals only on read, so their displayed zeros never enter arithmetic. */
+export function displayedFormula(formula: string): string {
+  if (!formula.includes('E-')) return formula
+  return formula.replace(NUMBERS, (text: string, number?: string) =>
+    number === undefined ? text : (subnormalText(Number(number)) ?? text),
+  )
 }
 
 function storedFormula(tabs: readonly SheetTab[], formula: string): string {

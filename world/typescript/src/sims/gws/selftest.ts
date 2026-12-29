@@ -4809,6 +4809,18 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     ['2026-06-01', '2027-01-08', '2027-12-31', '2028-01-07', '2028-12-29', '2029-01-05'],
   )
   await change(String(mixed.id), {}, 'DELETE')
+  for (const [year, week, days] of [
+    [2029, 53, ['2029-01-01', '2029-12-31']],
+    [2027, -53, ['2027-01-01', '2027-01-02', '2027-01-03', '2028-01-01', '2028-01-02']],
+  ] as const) {
+    const event = await made({
+      start: { date: `${String(year)}-01-01` },
+      end: { date: `${String(year)}-01-02` },
+      recurrence: [`RRULE:FREQ=YEARLY;BYWEEKNO=${String(week)};UNTIL=${String(year + 1)}0109`],
+    })
+    eq(`series: a partial week can be week ${String(week)}`, starts(await single()), [...days])
+    await change(String(event.id), {}, 'DELETE')
+  }
   const night = await made({
     start: { dateTime: '2026-10-31T01:30:00', timeZone: zone },
     end: { dateTime: '2026-10-31T02:00:00', timeZone: zone },

@@ -19,7 +19,7 @@ import type { JsonObj } from '../wire/json.ts'
 import { askedLabel, spanLabel, wholeTab } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { SHEET_PROPERTIES, ordered } from './fields.ts'
-import { FormulaEvaluator, formulaWriter } from './formula.ts'
+import { FormulaEvaluator, displayedFormula, formulaWriter } from './formula.ts'
 import { typedValue } from './typed.ts'
 import { enteredValue, formattedValue, inputValue } from './value.ts'
 
@@ -104,7 +104,7 @@ export function rangeValues(
       const key = `${String(r)},${String(c)}`
       const entered = enteredValue(range.tab, key)
       if (option === 'FORMULA' && typeof entered.formulaValue === 'string') {
-        row.push(entered.formulaValue)
+        row.push(displayedFormula(entered.formulaValue))
       } else {
         const data = evaluatedCell(range.tab, r, c, evaluator)
         const value = asObj(data.effectiveValue)
@@ -287,7 +287,10 @@ export function evaluatedCell(
   const effective = evaluator.cell(tab, row, col)
   const shown = formattedValue(effective, evaluator.format(tab, row, col))
   return {
-    userEnteredValue: entered,
+    userEnteredValue:
+      typeof entered.formulaValue === 'string'
+        ? { formulaValue: displayedFormula(entered.formulaValue) }
+        : entered,
     // What is worked out to nothing has no value, and what shows nothing no text.
     ...(Object.keys(effective).length === 0 ? {} : { effectiveValue: effective }),
     ...(shown === '' ? {} : { formattedValue: shown }),
