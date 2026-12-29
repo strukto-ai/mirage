@@ -7066,6 +7066,18 @@
           "name": "ls",
           "arguments": [
             {
+              "name": "-l",
+              "action": "store_true"
+            },
+            {
+              "name": "-s",
+              "action": "store_true"
+            },
+            {
+              "name": "-i",
+              "action": "store_true"
+            },
+            {
               "name": "-R",
               "action": "store_true"
             },
@@ -7207,6 +7219,25 @@
               "stdout": "",
               "stderr": "ls: incompatible command grammar for /own\n"
             }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "mkdir /ram/empty; echo x > /own/b; ls -lsi /own/b /ram/empty /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls args_l i s /own/a\nls args_l i s /own/b\n\n/ram/empty:\ntotal 0\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "ls",
+                "flags": {"args_l": true, "s": true, "i": true},
+                "order": ["args_l", "s", "i"],
+                "paths": ["/own/a", "/own/b"]
+              }
+            ]
           }
         },
         {
