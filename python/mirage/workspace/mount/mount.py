@@ -2140,8 +2140,7 @@ class MountEntry:
                 if refusal is not None:
                     return None, refusal
                 if self._is_user_command(root):
-                    named = [p for p in paths if p.raw_path != "-"]
-                    unseen = self._unseen([*named, *_named_by(flags)], ctx)
+                    unseen = self._unseen([*paths, *_named_by(flags)], ctx)
                     if unseen:
                         return _missing(cli_voice(prog), unseen[0])
                 token = bind_caller(

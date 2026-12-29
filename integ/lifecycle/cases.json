@@ -9372,6 +9372,201 @@
           }
         }
       ]
+    },
+    {
+      "id": "a-hidden-file-is-not-handed-to-its-mounts-own-command",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/own": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "mkdir /own/k && echo x | tee /own/a /own/h > /own/k/x && ln -s /own/h /own/l",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "wc",
+          "arguments": [
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "register_command",
+          "path": "/own",
+          "name": "meter",
+          "arguments": [
+            {
+              "name": "--from",
+              "type": "path"
+            },
+            {
+              "name": "paths",
+              "type": "path",
+              "nargs": "*"
+            }
+          ]
+        },
+        {
+          "op": "session",
+          "id": "limited",
+          "profile": {
+            "paths": {
+              "hide": [
+                "/own/h",
+                "/own/k"
+              ]
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/a /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/k/x",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/k/x: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/l",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "wc: /own/l: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "meter --from /own/h /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "meter: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cd /own && meter h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "meter: h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "xargs meter <<< /own/h",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 123,
+              "stdout": "",
+              "stderr": "meter: /own/h: No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/a",
+          "session": "limited",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "wc /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "wc",
+                "paths": [
+                  "/own/a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "wc /own/h",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "wc /own/h\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "wc",
+                "paths": [
+                  "/own/h"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

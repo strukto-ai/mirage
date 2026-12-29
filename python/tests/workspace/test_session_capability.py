@@ -350,11 +350,6 @@ async def test_a_hidden_file_answers_as_the_builtin_says_under_its_options():
                 "ls /own/h",
                 (2, "ls: cannot access '/own/h': No such file or directory\n"),
             ),
-            # The command's own rm would have to take the file it does see.
-            (
-                "rm -f /own/h /own/a",
-                (1, "rm: cannot remove '/own/h': No such file or directory\n"),
-            ),
         ):
             io = await ws.shell(line, session_id="agent")
             assert (io.exit_code, await io.stderr_str()) == answer
@@ -362,6 +357,62 @@ async def test_a_hidden_file_answers_as_the_builtin_says_under_its_options():
         assert called == []
         assert own._store.files["/h"] == b"hidden\n"
         await ws.shell("rm -f /own/a", session_id="agent")
+        assert called == [["/own/a"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("rm -f /own/h /own/a", (0, "own\n", "")),
+        (
+            "rm /own/a /own/h",
+            (
+                1,
+                "own\n",
+                "rm: cannot remove '/own/h': No such file or directory\n",
+            ),
+        ),
+        (
+            "md5sum /own/h /own/a",
+            (1, "own\n", "md5sum: /own/h: No such file or directory\n"),
+        ),
+        (
+            "cat /own/a /own/h",
+            (1, "own\n", "cat: /own/h: No such file or directory\n"),
+        ),
+        (
+            "grep x /own/a /own/h",
+            (2, "own\n", "grep: /own/h: No such file or directory\n"),
+        ),
+    ],
+)
+async def test_a_mounts_own_command_takes_the_files_beside_a_hidden_one(
+    line, answer
+):
+    called = []
+
+    async def handler(client, paths, texts, ctx):
+        called.append([path.virtual for path in paths])
+        return b"own\n", IOResult()
+
+    own = _seed("h", b"hidden\n")
+    own._store.files["/a"] = b"x\n"
+    ws = Workspace({"/own": own}, mode=MountMode.WRITE)
+    name = line.split()[0]
+    ws.mount("/own").register_commands(
+        [command(name, vfs="ram", spec=SPECS[name])(handler)]
+    )
+    ws.create_session("agent", profile={"paths": {"hide": ["/own/h"]}})
+    try:
+        io = await ws.shell(line, session_id="agent")
+        assert (
+            io.exit_code,
+            await io.stdout_str(),
+            await io.stderr_str(),
+        ) == answer
         assert called == [["/own/a"]]
     finally:
         await ws.close()
@@ -407,8 +458,17 @@ async def test_a_dash_is_standard_input_only_where_the_command_reads_it():
             io = await ws.shell(line, session_id="agent")
             assert (io.exit_code, await io.stderr_str()) == answer
             assert (io.stdout or b"") == (b"" if answer[0] else b"own\n")
-        io = await ws.shell("cd /own; cp -t - a", session_id="agent")
-        assert (io.exit_code, io.stdout or b"") == (1, b"")
+        tree = CLI(
+            spec=CommandSpec(
+                name="tool",
+                subcommands=(CommandSpec(name="get", arguments=(files,)),),
+            ),
+            handlers={"get": CLIHandler(handler)},
+        )
+        ws.mount("/own").register_commands([tree])
+        for line in ("cp -t - a", "tool get -"):
+            io = await ws.shell(f"cd /own; {line}", session_id="agent")
+            assert (io.exit_code, io.stdout or b"") == (1, b"")
     finally:
         await ws.close()
 

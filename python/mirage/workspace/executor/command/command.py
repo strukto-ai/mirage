@@ -23,6 +23,7 @@ from mirage.commands.builtin.generic.crossmount import (
     is_cross_mount,
 )
 from mirage.commands.builtin.generic.crossmount.constants import (
+    FANOUT_COMMANDS,
     RELAY_COMMANDS,
 )
 from mirage.commands.builtin.generic.crossmount.detect import aggregate_for
@@ -1220,6 +1221,33 @@ def _spanning(
     )
 
 
+def _hides_beside(
+    registry: MountRegistry,
+    reader: NamespaceReader,
+    cmd_name: str,
+    operands: list[PathSpec],
+) -> bool:
+    """Whether a line names a file the session does not see beside one it
+    does, on a mount with its own version of the command. That one takes the
+    files it may be handed, and the line reports the others as missing.
+
+    Args:
+        registry (MountRegistry): the workspace's mounts.
+        reader (NamespaceReader): the session's view of the namespace.
+        cmd_name (str): the line's command.
+        operands (list[PathSpec]): the files it names.
+    """
+    hidden = [
+        path
+        for path in operands
+        if path.walk_error is None and not reader.visible(path)
+    ]
+    owners = [registry.try_mount_for(path.virtual) for path in hidden]
+    return len(hidden) < len(operands) and any(
+        owner is not None and owner.overrides(cmd_name) for owner in owners
+    )
+
+
 def _failed_before_run(
     name: str, cmd_str: str, paths: list[PathSpec], exc: Exception
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
@@ -1260,6 +1288,8 @@ def _failed_to_mount(
 # The commands a line runs over mounts that register their own: each reads
 # only its operands, and the parts of one add up to what a single run prints.
 _COMPOSES_OWN = frozenset({"cat", "stat", "ls", "grep", "rg"})
+# Commands whose mount's own version keeps its files where a line is split.
+_RUNS_EACH = FANOUT_COMMANDS | {"cat", "grep", "rg"}
 
 
 def _composed_reading(
@@ -1679,7 +1709,16 @@ async def handle_command(
             and not reader.visible(path)
             for path in composed.paths
         )
-        mixed_search |= hidden_operand and is_search_command(cmd_name)
+    elif not overrides_builtin_grammar and cmd_name in _RUNS_EACH:
+        hidden_operand = _hides_beside(
+            registry,
+            reader,
+            cmd_name,
+            routable_scopes(
+                cmd_name, operand_paths(cmd_name, parts[1:], session.cwd)
+            ),
+        )
+    mixed_search |= hidden_operand and is_search_command(cmd_name)
     if not overrides_builtin_grammar:
         parts = implied
 

@@ -2826,8 +2826,7 @@ export class MountEntry {
         const refusal = this.commandRefusal(prog, leaf, {}, access, root)
         if (refusal !== null) return [null, refusal]
         if (this.isUserCommand(root)) {
-          const named = paths.filter((path) => path.rawPath !== '-')
-          const first = this.unseen([...named, ...namedBy(flags)], ctx)[0]
+          const first = this.unseen([...paths, ...namedBy(flags)], ctx)[0]
           if (first !== undefined) return missing(cliVoice(prog), first)
         }
         const client = this.viewFor(access).client
