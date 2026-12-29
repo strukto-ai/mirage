@@ -163,7 +163,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/xrl/d/sub && cd /data/xrl && printf 'x\\n' > d/f && setfattr -n user.k -v 1 d d/f d/sub && ln -s .. d/sub/up && getfattr -RL d | grep '^#' | sort)",
+      "command": "(set -o pipefail; mkdir -p /data/xrl/d/sub && printf 'x\\n' > /data/xrl/d/f && printf 'x\\n' > /data/xrl/d/sub/g && cd /data/xrl && setfattr -n user.k -v 1 d d/f d/sub && ln -s .. d/sub/up && getfattr -RL d | grep '^#' | sort)",
       "expect": {
         "exit": 0,
         "stdout": "# file: d\n# file: d/f\n# file: d/sub\n# file: d/sub/up\n",
