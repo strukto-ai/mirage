@@ -157,10 +157,10 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     list/get/create/update/delete/send
 //   - spreadsheets.getByDataFilter; the Sheets requests `UNMODELED` lists
 //     (copyPaste, mergeCells, charts, ...) are refused as unsupported
-//   - Docs requests that need document structure beyond a text body, and
-//     replaceAllText's searchByRegex; each is refused by name. Control
-//     characters Docs drops or turns into newlines are kept as sent
-//     (insertTable, insertInlineImage, updateTextStyle, bullets)
+//   - Docs requests that need document structure beyond a text body
+//     (insertTable, insertInlineImage, updateTextStyle, bullets), and
+//     replaceAllText's searchByRegex; each is refused by name
+//   - Docs keeps the control characters live Docs drops or reads as newlines
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType
