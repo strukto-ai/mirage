@@ -33,6 +33,7 @@ import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { truncateStream } from '../utils/limit.ts'
+import { mountsOf } from '../utils/links.ts'
 import { operandLines, operandsIo, reportFsError, say, splitOpened } from '../utils/operands.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -218,9 +219,9 @@ async function* headMulti(
  * the default 10) is asked of `firstLines` first, so a mount that can fetch
  * the start of a file on its own (a `LIMIT` on a table) does not send the
  * rest. The opening stat selects byte prefixes even when the length is
- * unknown. A backend may buffer each range, so cap its size and resume
- * a capped response from the first unread byte. Known whole reads can fill
- * the cache. Mirrors Python's
+ * unknown. Only resume a range when the mount can hold every window to
+ * the same version and the length is known. Otherwise use one bounded
+ * request or a single stream through EOF. Mirrors Python's
  * `head_generic`; `parsed` holds the options, read before the operands were.
  */
 export async function headGeneric(
@@ -238,7 +239,8 @@ export async function headGeneric(
     const showHeaders = showsHeaders(parsed.verbose, parsed.quiet, paths.length)
     const count = parsed.bytesMode
     const devices = new Set<PathSpec>()
-    const prefixes = new Map<PathSpec, number | null>()
+    const prefixes = new Map<PathSpec, boolean>()
+    const mounts = readRange === undefined ? undefined : mountsOf(ctx)
     const rememberStat = async (p: PathSpec): Promise<FileStat> => {
       const info = await stat(p)
       if (count === null && info.type === FileType.CHAR_DEVICE) {
@@ -250,7 +252,12 @@ export async function headGeneric(
         info.type === FileType.FILE &&
         (info.size === null || count < info.size)
       ) {
-        prefixes.set(p, info.size)
+        prefixes.set(
+          p,
+          info.size !== null &&
+            !!info.fingerprint &&
+            mounts?.answers(p.virtual, 'read_versioned_range') === true,
+        )
       }
       return info
     }
@@ -281,16 +288,21 @@ export async function headGeneric(
           prefixes.has(p) &&
           revisionFor(p.virtual) === null
         ) {
+          const pinned = prefixes.get(p)
           let offset = 0
           while (offset < count) {
             const width = Math.min(1 << 20, count - offset, memoryRoom() ?? Infinity)
+            if (!pinned && width < count) {
+              yield* stream(p)
+              return
+            }
             if (width === 0) throw new MemoryExhausted()
             const start = offset
             for await (const chunk of readRange(p, offset, width)) {
               offset += chunk.byteLength
               yield chunk
             }
-            if (prefixes.get(p) === null && offset - start < width) return
+            if (!pinned) return
             if (offset === start) throw fsError(p, 'EIO')
           }
           return

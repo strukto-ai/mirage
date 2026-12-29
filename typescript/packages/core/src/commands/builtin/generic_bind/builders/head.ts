@@ -31,6 +31,8 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
   }
   const count = parsed.bytesMode
   const opening = dirAwareStat(files, ctx)
+  // A renderer-only mount has no stored byte stream to seek in.
+  const ranged = files.answers('read') && files.answers('read_range')
   const stat = async (path: PathSpec): Promise<FileStat> => {
     let info = await opening(path)
     if (
@@ -38,6 +40,7 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
       count <= 0 ||
       info.type !== FileType.FILE ||
       ctx.vfs === undefined ||
+      !ranged ||
       !files.answers('read_versioned_range') ||
       revisionFor(path.virtual) !== null
     )
@@ -52,7 +55,7 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
       })
       if (live instanceof FileStat) info = live
     }
-    if (info.fingerprint !== null) files.versions.set(path.virtual, info.fingerprint)
+    if (info.fingerprint) files.versions.set(path.virtual, info.fingerprint)
     return info
   }
   return headGeneric(
@@ -62,7 +65,7 @@ const head: CommandFn = async (_client, paths, _texts, ctx) => {
     stat,
     files.read,
     files.answers('first_lines') ? files.firstLines : undefined,
-    files.answers('read_range') ? files.read : undefined,
+    ranged ? files.read : undefined,
   )
 }
 

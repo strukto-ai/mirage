@@ -12,6 +12,7 @@ from typing import Any
 
 from mirage.commands.builtin.utils.constants import CHAR_DEVICE_MAX_BYTES
 from mirage.commands.builtin.utils.limit import truncate_stream
+from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.builtin.utils.operands import (
     normalized_read,
     operand_lines,
@@ -286,9 +287,9 @@ async def head_generic(
     10) is asked of ``first_lines`` first, so a mount that can fetch the
     start of a file on its own (a ``LIMIT`` on a table) does not send
     the rest. The opening stat selects byte prefixes even when the length
-    is unknown. A backend may buffer each range, so cap its size and
-    resume a capped response from the first unread byte. Known whole
-    reads can fill the cache.
+    is unknown. Only resume a range when the mount can hold every
+    window to the same version and the length is known. Otherwise
+    use one bounded request or a single stream through EOF.
 
     Args:
         parsed (HeadFlags): the options, read before the operands were.
@@ -310,7 +311,8 @@ async def head_generic(
         show_headers = shows_headers(parsed.verbose, parsed.quiet, len(paths))
         count = parsed.bytes_
         devices: set[PathSpec] = set()
-        prefixes: dict[PathSpec, int | None] = {}
+        prefixes: dict[PathSpec, bool] = {}
+        mounts = mounts_of(ctx) if read_range is not None else None
 
         async def remember_stat(p: PathSpec) -> FileStat:
             info = await stat(p)
@@ -323,7 +325,13 @@ async def head_generic(
                 and info.type is FileType.FILE
                 and (info.size is None or count < info.size)
             ):
-                prefixes[p] = info.size
+                prefixes[p] = (
+                    info.size is not None
+                    and bool(info.fingerprint)
+                    and mounts is not None
+                    and mounts.answers is not None
+                    and mounts.answers(p.virtual, "read_versioned_range")
+                )
             return info
 
         order, unread = await split_opened(paths, remember_stat, "head")
@@ -386,20 +394,26 @@ async def head_generic(
                         and p in prefixes
                         and revision_for(p.virtual) is None
                     ):
+                        pinned = prefixes[p]
                         offset = 0
                         while offset < count:
                             width = min(1 << 20, count - offset)
                             room = memory_room()
                             if room is not None:
                                 width = min(width, room)
-                            if width == 0:
-                                raise MemoryExhausted()
-                            source = read_range(p, offset=offset, size=width)
+                            if not pinned and width < count:
+                                source = read(p)
+                            else:
+                                if width == 0:
+                                    raise MemoryExhausted()
+                                source = read_range(
+                                    p, offset=offset, size=width
+                                )
                             start = offset
                             async for chunk in source:
                                 offset += len(chunk)
                                 yield chunk
-                            if prefixes[p] is None and offset - start < width:
+                            if not pinned:
                                 return
                             if offset == start:
                                 raise fs_error(p, FsCondition.EIO)

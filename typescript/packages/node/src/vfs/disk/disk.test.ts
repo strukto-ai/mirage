@@ -13,7 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chmodSync, existsSync, realpathSync, statSync, symlinkSync } from 'node:fs'
-import { chmod, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  symlink,
+  truncate,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IndexType } from '@struktoai/mirage-core/cache/index/config'
@@ -44,6 +53,7 @@ import { stat as statCore } from '../../core/disk/fs/stat.ts'
 import { rmR as rmRCore } from '../../core/disk/fs/rm.ts'
 import { readStream as streamCore } from '../../core/disk/fs/stream.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
+import { ensureStream, primeStream } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { Workspace } from '../../workspace.ts'
@@ -262,6 +272,37 @@ describe('DiskVFS — fs methods', () => {
     expect(new TextDecoder().decode(chunks[0])).toBe('chunk')
   })
 })
+
+it.each(['replace', 'truncate'])(
+  'head reads one open file across a disk change (%s)',
+  async (change) => {
+    const count = change === 'replace' ? 1048577 : 5
+    const original = 'abc' + 'x'.repeat(count - 2)
+    const host = join(root, 'file')
+    await writeFile(host, original)
+    const read = res.read.bind(res)
+    vi.spyOn(res, 'read').mockImplementationOnce(async (...args) => {
+      if (change === 'truncate') await truncate(host, 3)
+      const data = await read(...args)
+      if (change === 'truncate') return data
+      const opened = await primeStream(ensureStream(data))
+      const other = join(root, 'other')
+      await writeFile(other, 'z'.repeat(original.length))
+      await rename(other, host)
+      return opened
+    })
+    const ws = new Workspace({ '/d': res })
+    try {
+      const result = await ws.shell(`head -c ${String(count)} /d/file`)
+      expect(DEC.decode(result.stdout)).toBe(
+        change === 'replace' ? original.slice(0, count) : 'abc',
+      )
+      expect(result.exitCode, DEC.decode(result.stderr)).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 // A disk mount that counts its whole reads and its batches.
 class CountedDisk extends DiskVFS {

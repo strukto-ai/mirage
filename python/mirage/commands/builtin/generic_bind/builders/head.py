@@ -43,6 +43,8 @@ async def head(
         await files.read_many(resolved, first_lines=n)
     count = parsed.bytes_
     opening = dir_aware_stat(files, ctx)
+    # A renderer-only mount has no stored byte stream to seek in.
+    ranged = files.answers("read") and files.answers("read_range")
 
     async def stat(path: PathSpec) -> FileStat:
         info = await opening(path)
@@ -51,6 +53,7 @@ async def head(
             or count <= 0
             or info.type is not FileType.FILE
             or ctx.vfs is None
+            or not ranged
             or not files.answers("read_versioned_range")
             or revision_for(path.virtual) is not None
         ):
@@ -63,7 +66,7 @@ async def head(
             )
             if isinstance(live, FileStat):
                 info = live
-        if info.fingerprint is not None:
+        if info.fingerprint:
             files.versions[path.virtual] = info.fingerprint
         return info
 
@@ -74,7 +77,7 @@ async def head(
         stat,
         files.read,
         (files.first_lines if files.answers("first_lines") else None),
-        (files.read if files.answers("read_range") else None),
+        files.read if ranged else None,
     )
 
 
