@@ -39,6 +39,56 @@ describe('S3 metadata timestamps', () => {
 })
 
 describe('an S3 listing', () => {
+  it.each(['listChildren', 'listSubtree'] as const)(
+    'stops %s before the next page when the consumer cancels',
+    async (method) => {
+      const controller = new AbortController()
+      const send = vi
+        .fn<S3Conn['send']>()
+        .mockResolvedValueOnce({
+          Contents: [{ Key: 'a.txt' }],
+          IsTruncated: true,
+          NextContinuationToken: 'next',
+        })
+        .mockResolvedValueOnce({ Contents: [{ Key: 'b.txt' }] })
+      const conn: S3Conn = {
+        config: { bucket: 'b' } as S3Config,
+        mod: { ListObjectsV2Command: Command } as unknown as S3Module,
+        send,
+      }
+      const seen: string[] = []
+      const listing = bindCaller(
+        { ...currentCaller(), fileSignal: controller.signal },
+        async () => {
+          for await (const entry of DRIVER[method](conn, '')) {
+            seen.push(entry.key)
+            controller.abort('stop')
+          }
+        },
+      )
+      await expect(listing).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+      expect(seen).toEqual(['a.txt'])
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send.mock.calls[0]?.[1]?.abortSignal).toBe(controller.signal)
+    },
+  )
+
+  it('discards a listing page that resolves after cancellation', async () => {
+    const controller = new AbortController()
+    const conn: S3Conn = {
+      config: { bucket: 'b' } as S3Config,
+      mod: { ListObjectsV2Command: Command } as unknown as S3Module,
+      send: () => {
+        controller.abort()
+        return Promise.resolve({ Contents: [{ Key: 'late.txt' }] })
+      },
+    }
+    const first = bindCaller({ ...currentCaller(), fileSignal: controller.signal }, () =>
+      DRIVER.listChildren(conn, '')[Symbol.asyncIterator]().next(),
+    )
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('merges files and prefixes in raw key order', async () => {
     const send = vi
       .fn()

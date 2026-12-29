@@ -76,13 +76,22 @@ function isoOf(modified: Date | string | undefined): string {
   return typeof modified === 'string' ? modified : ''
 }
 
-async function* listPages(conn: S3Conn, input: Record<string, unknown>): AsyncIterable<Listing> {
+async function* listPages(
+  conn: S3Conn,
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+): AsyncIterable<Listing> {
   const seen = new Set<string>()
   let continuationToken: string | undefined
   do {
     const page: Record<string, unknown> = { ...input }
     if (continuationToken !== undefined) page.ContinuationToken = continuationToken
-    const resp = (await conn.send(new conn.mod.ListObjectsV2Command(page))) as Listing
+    if (hasAborted(signal)) throw makeAbortError(signal)
+    const resp = (await conn.send(
+      new conn.mod.ListObjectsV2Command(page),
+      signal === undefined ? undefined : { abortSignal: signal },
+    )) as Listing
+    if (hasAborted(signal)) throw makeAbortError(signal)
     continuationToken = resp.IsTruncated === true ? resp.NextContinuationToken : undefined
     if (resp.IsTruncated === true) {
       if (typeof continuationToken !== 'string' || continuationToken === '') {
@@ -138,7 +147,7 @@ function prefixEntry(
 
 async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntry> {
   const input = { Bucket: conn.config.bucket, Prefix: pfx, Delimiter: '/' }
-  for await (const page of listPages(conn, input)) {
+  for await (const page of listPages(conn, input, callerSignal())) {
     // A capped readdir can stop mid-page. Compare raw keys, including the
     // slash, so a-1 still precedes a/.
     const prefixes = page.CommonPrefixes ?? []
@@ -176,7 +185,11 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
 }
 
 async function* listSubtree(conn: S3Conn, pfx: string): AsyncIterable<TreeEntry> {
-  for await (const page of listPages(conn, { Bucket: conn.config.bucket, Prefix: pfx })) {
+  for await (const page of listPages(
+    conn,
+    { Bucket: conn.config.bucket, Prefix: pfx },
+    callerSignal(),
+  )) {
     for (const obj of page.Contents ?? []) {
       const okey = obj.Key
       if (okey === undefined) continue
