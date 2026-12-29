@@ -87,6 +87,10 @@ it.each<[JsonObject, JsonObject]>([
     tool({ graphql: 'query Q { a }' }, { baseUrl: 'https://h', schemaSdl: SDL }),
     tool({ graphql: 'query Q { a }' }, { base_url: 'https://h', schema_sdl: SDL }),
   ],
+  [
+    tool({ openapi: 'https://h/api.json' }, { baseUrl: 'https://h' }),
+    tool({ openapi: 'https://h/api.json' }, { base_url: 'https://h' }),
+  ],
   [tool({ cli: 'office' }, {}), tool({ cli: 'officecli' }, {})],
   [
     machine({ mountType: 'ssh', readAhead: '1M', env: { camelCase: 'x' } }),
@@ -130,6 +134,7 @@ it.each<[JsonObject, JsonObject]>([
 it.each<JsonObject>([
   { network: false, max_memory: '1G', env: { A: POINTER, camelCase: 'x' } },
   { mounts: 'x', tools: { t: 'x' }, machines: { m: 'x' }, secrets: { s: 'x' } },
+  tool({ mcp: 'https://h/mcp' }, { auth: { type: 'bearer', token: 't' } }),
   tool({ script: 'x.py' }, { teamId: 'T', team_name: 'n' }),
   tool({ cli: './x.mjs:TREE' }, { teamId: 'T' }),
   { secrets: { own: { source: 'mine', config: { apiKey: 'k' } } } },
@@ -178,6 +183,16 @@ it("an installed tool's settings show under its own names, whatever source is wr
   expect(await shown(written, installed)).toEqual(documented)
   const bare = { tools: { t: { config: { baseUrl: 'https://h' } } } }
   expect(await shown(bare, installed)).toEqual({
+    tools: { t: { config: { base_url: 'https://h' } } },
+  })
+})
+
+it.each([
+  ['an OpenAPI', { operations: [] }],
+  ['a GraphQL', { document: 'query Q { a }' }],
+])("%s tool's override shows under its own names", async (_kind, source) => {
+  const installed = [{ name: 't', source }] as unknown as ToolInstall[]
+  expect(await shown({ tools: { t: { config: { baseUrl: 'https://h' } } } }, installed)).toEqual({
     tools: { t: { config: { base_url: 'https://h' } } },
   })
 })
