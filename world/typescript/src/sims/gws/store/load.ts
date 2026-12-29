@@ -14,15 +14,28 @@
 
 import { SeedError, select } from '../../../engine/index.ts'
 import type { JsonValue } from '../../../engine/index.ts'
+import {
+  ROLES,
+  SCOPES,
+  calendarRow,
+  holderOf,
+  isPersonal,
+  newCalendar,
+  ruleId,
+  same,
+} from '../calendar/access.ts'
+import { guestNamed } from '../calendar/guests.ts'
 import { isRecurrence } from '../calendar/recurrence.ts'
-import { asObj, isObj } from '../wire/json.ts'
+import { asObj, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
 import { SYSTEM_LABELS } from './constants.ts'
 import type * as Model from './rows.ts'
+import { addressKey } from './mailbox.ts'
 import type { Mailbox } from './mailbox.ts'
 import { DEFAULT_CALENDAR_TZ, GwsState } from './state.ts'
 import type {
+  CalendarEntry,
   CalendarEvent,
   DocTab,
   DriveItem,
@@ -179,6 +192,8 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
   const attachments = rowsOf<Model.Attachment>(db, 'Attachment', tenant, true)
   const drafts = rowsOf<Model.Draft>(db, 'Draft', tenant, true)
   const calendars = rowsOf<Model.Calendar>(db, 'Calendar', tenant, true)
+  const calendarRules = rowsOf<Model.CalendarRule>(db, 'CalendarRule', tenant, true)
+  const calendarListings = rowsOf<Model.CalendarListing>(db, 'CalendarListing', tenant, true)
   const events = rowsOf<Model.Event>(db, 'Event', tenant, true)
   const forms = rowsOf<Model.Form>(db, 'Form', tenant, false)
   const formItems = rowsOf<Model.FormItem>(db, 'FormItem', tenant, true)
@@ -319,10 +334,35 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     } satisfies Presentation)
   }
 
+  const rulesOf = groupBy(calendarRules, (r) => addressKey(r.calendarId))
+  const listingsOf = groupBy(calendarListings, (r) => addressKey(r.calendarId))
+  const sharedAs = (id: string): Pick<CalendarEntry, 'listings' | 'rules'> => ({
+    rules: new Map(
+      (rulesOf.get(addressKey(id)) ?? []).map(({ scope, value, role }) => {
+        if (!SCOPES.includes(scope))
+          throw new SeedError(`${id} has a rule of no such scope: ${scope}`)
+        if (role !== 'none' && !ROLES.includes(role)) {
+          throw new SeedError(`${id} has a rule of no such role: ${role}`)
+        }
+        const rule = { scope, value, role }
+        return [ruleId(rule), rule]
+      }),
+    ),
+    listings: new Map(
+      (listingsOf.get(addressKey(id)) ?? []).map(({ person, listed, settings }) => [
+        addressKey(person),
+        { listed, settings: obj(settings) },
+      ]),
+    ),
+  })
   for (const row of calendars) {
     st.calendars.set(row.id, {
       id: row.id,
       summary: row.summary,
+      ...(row.description === null ? {} : { description: row.description }),
+      ...(row.location === null ? {} : { location: row.location }),
+      ...(row.owner === null ? {} : { owner: row.owner }),
+      ...sharedAs(row.id),
       timeZone: row.timeZone === '' ? DEFAULT_CALENDAR_TZ : row.timeZone,
       accessRole: row.accessRole,
       ...(row.primary ? { primary: true } : {}),
@@ -330,13 +370,26 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     })
     st.events.set(row.id, new Map())
   }
+  // After the calendars, which name the world's own account.
+  const own = st.calendars.get(st.defaultAccount().emailAddress)
+  for (const { email } of gmailUsers) {
+    st.declareMailbox(email)
+    if (calendarRow(st, email) !== undefined) continue
+    const timeZone = own?.timeZone ?? DEFAULT_CALENDAR_TZ
+    st.calendars.set(
+      email,
+      newCalendar({ id: email, summary: email, timeZone, ...sharedAs(email) }),
+    )
+    st.events.set(email, new Map())
+  }
   for (const row of events) {
-    const bucket = st.events.get(row.calendarId)
+    const cal = calendarRow(st, row.calendarId)
+    const bucket = st.events.get(cal?.id ?? '')
     // An event whose calendar the tenant no longer has is not reachable by any
     // route, so it is dropped rather than given a bucket of its own: a bucket
     // keyed by a calendar nobody can name would be flushed straight back and
     // would keep the row alive forever.
-    if (bucket === undefined) continue
+    if (cal === undefined || bucket === undefined) continue
     const ev: CalendarEvent = {
       id: row.id,
       status: row.status,
@@ -350,11 +403,20 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       created: row.created,
       updated: row.updated,
     }
+    // What a person organizes on a calendar they made is that calendar's.
+    const organizer = asStr(asObj(ev.details.organizer).email)
+    if (
+      organizer !== undefined &&
+      !isPersonal(cal) &&
+      same(organizer, holderOf(st, cal)) &&
+      guestNamed(ev, cal.id) === undefined
+    ) {
+      const { organizer: _, ...details } = ev.details
+      ev.details = details
+    }
     bucket.set(ev.id, ev)
   }
 
-  // After the calendars, which name the world's own account.
-  for (const row of gmailUsers) st.declareMailbox(row.email)
   for (const row of gmailChanges) {
     ownerOf(st, row.mailbox).changes.push({
       seq: row.seq,

@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `0ac216c26c853cb23d20c5985f4900d284ff178548122221ec8dba6333183681`. A world that holds another digest in a
+Schema sha256: `95f21286fe37994a403c1b3f7b3872afb906363ec443e60faf460bf2d1c8cdd9`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -46,7 +46,9 @@ Schema sha256: `0ac216c26c853cb23d20c5985f4900d284ff178548122221ec8dba6333183681
 | `attachments.jsonl` | `Attachment` | `messageId`, `attachmentId` |
 | `drafts.jsonl` | `Draft` | `id` |
 | `calendars.jsonl` | `Calendar` | `id` |
-| `events.jsonl` | `Event` | `id` |
+| `calendarRules.jsonl` | `CalendarRule` | `calendarId`, `scope`, `value` |
+| `calendarListings.jsonl` | `CalendarListing` | `calendarId`, `person` |
+| `events.jsonl` | `Event` | `calendarId`, `id` |
 | `forms.jsonl` | `Form` | `id` |
 | `formItems.jsonl` | `FormItem` | `formId`, `itemId` |
 | `formResponses.jsonl` | `FormResponse` | `pk` |
@@ -393,17 +395,44 @@ Table `Calendar`; key `id`.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
 | `summary` | string | yes |  |  |
+| `description` | string | no |  |  |
+| `location` | string | no |  |  |
 | `timeZone` | string | yes |  |  |
+| `owner` | string | no |  |  |
 | `accessRole` | string | no | `"owner"` |  |
 | `primary` | bool | no | `false` |  |
 | `hidden` | bool | no | `false` |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
-A row may nest `events` (`events.jsonl`).
+A row may nest `rules` (`calendarRules.jsonl`), `listings` (`calendarListings.jsonl`), `events` (`events.jsonl`).
+
+## `calendarRules.jsonl`
+
+Table `CalendarRule`; key `calendarId`, `scope`, `value`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `calendarId` | string | yes |  | `calendars.jsonl` `id` |
+| `scope` | string | yes |  |  |
+| `value` | string | no | `""` |  |
+| `role` | string | yes |  |  |
+| `seq` | int64 | no | `0` | its line number unless stated |
+
+## `calendarListings.jsonl`
+
+Table `CalendarListing`; key `calendarId`, `person`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `calendarId` | string | yes |  | `calendars.jsonl` `id` |
+| `person` | string | yes |  |  |
+| `listed` | bool | no | `true` |  |
+| `settings` | string | no | `"{}"` |  |
+| `seq` | int64 | no | `0` | its line number unless stated |
 
 ## `events.jsonl`
 
-Table `Event`; key `id`.
+Table `Event`; key `calendarId`, `id`.
 
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
@@ -546,6 +575,10 @@ configs:
     data_files: drafts.jsonl
   - config_name: calendars
     data_files: calendars.jsonl
+  - config_name: calendarRules
+    data_files: calendarRules.jsonl
+  - config_name: calendarListings
+    data_files: calendarListings.jsonl
   - config_name: events
     data_files: events.jsonl
   - config_name: forms
@@ -881,7 +914,13 @@ dataset_info:
         dtype: string
       - name: summary
         dtype: string
+      - name: description
+        dtype: string
+      - name: location
+        dtype: string
       - name: timeZone
+        dtype: string
+      - name: owner
         dtype: string
       - name: accessRole
         dtype: string
@@ -889,6 +928,30 @@ dataset_info:
         dtype: bool
       - name: hidden
         dtype: bool
+      - name: seq
+        dtype: int64
+  - config_name: calendarRules
+    features:
+      - name: calendarId
+        dtype: string
+      - name: scope
+        dtype: string
+      - name: value
+        dtype: string
+      - name: role
+        dtype: string
+      - name: seq
+        dtype: int64
+  - config_name: calendarListings
+    features:
+      - name: calendarId
+        dtype: string
+      - name: person
+        dtype: string
+      - name: listed
+        dtype: bool
+      - name: settings
+        dtype: string
       - name: seq
         dtype: int64
   - config_name: events

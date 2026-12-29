@@ -29,6 +29,7 @@ import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
 import { DOC_MIME, FOLDER_MIME, SHEET_MIME, SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
+import { calendarOr404, isPersonal, newCalendar } from './calendar/access.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
 import type { CalendarEvent } from './store/types.ts'
@@ -136,7 +137,9 @@ function searchesAsGoogle(): void {
   const file = createDriveItem(st, 'a.txt', 'text/plain', [])
   file.content = Buffer.from(text)
   const event = { summary: text, details: {} } as CalendarEvent
-  const calendar = { id: 'team', summary: 'Team', timeZone: 'UTC', accessRole: 'owner' }
+  st.calendars.set('team', newCalendar({ id: 'team', summary: 'Team', timeZone: 'UTC' }))
+  const calendar = calendarOr404(st, 'team')
+  if (calendar === null) throw new Error('no calendar')
   const message = {
     id: 'm1',
     threadId: 'm1',
@@ -749,7 +752,7 @@ async function compatibilityHttp(at: string): Promise<void> {
     'Asia/Hong_Kong',
   )
   eq('HTTP Calendar list renders its items in that zone', startsOf(inUtc.body), [
-    '2026-09-25T11:59:00+00:00',
+    '2026-09-25T11:59:00Z',
   ])
   const perCal = await api(`${events}?q=zoneless request`, 't1')
   eq('and falls back to the calendar zone when none was asked for', startsOf(perCal.body), [
@@ -2959,7 +2962,7 @@ async function calendarEditsHttp(at: string): Promise<void> {
     id: of('07'),
     status: 'cancelled',
     recurringEventId: s1,
-    originalStartTime: { dateTime: '2026-05-07T09:00:00+00:00', timeZone: 'UTC' },
+    originalStartTime: { dateTime: '2026-05-07T09:00:00Z', timeZone: 'UTC' },
   })
   assert.match(String(stub?.etag), /^"\d+"$/)
   const [, whole] = await listed(`showDeleted=true&${day('07T00:00', '08T00:00')}`)
@@ -4064,7 +4067,7 @@ async function calendarLiveHttp(at: string): Promise<void> {
     null,
   ])
 
-  // A time that names no zone is in the other end's, or in UTC.
+  // A time that names no zone is in the other end's, or in that of who writes it.
   const offset = (time: string, more: Obj = {}): Obj => ({
     dateTime: `2026-06-03T${time}+02:00`,
     ...more,
@@ -4072,9 +4075,9 @@ async function calendarLiveHttp(at: string): Promise<void> {
   const zones = (ev: Obj): JsonValue => [ev.start, ev.end].map((one) => obj(one).timeZone ?? null)
   const bare = await make({ start: offset('09:00:00'), end: offset('10:00:00') })
   eq(
-    'live: a time with only an offset is in UTC',
+    "live: a time with only an offset is in the writer's zone",
     [zones(bare), obj(bare.start).dateTime ?? null],
-    [['UTC', 'UTC'], '2026-06-03T03:00:00-04:00'],
+    [['Asia/Hong_Kong', 'Asia/Hong_Kong'], '2026-06-03T03:00:00-04:00'],
   )
   const paris = offset('09:00:00', { timeZone: 'Europe/Paris' })
   eq(
@@ -4126,8 +4129,8 @@ async function calendarLiveHttp(at: string): Promise<void> {
   )
   const plain = `${events}/${String(bare.id)}`
   eq('live: an unknown zone is not read', zones(await send('GET', `${plain}?timeZone=Mars/Base`)), [
-    'UTC',
-    'UTC',
+    'Asia/Hong_Kong',
+    'Asia/Hong_Kong',
   ])
   eq(
     "live: a listing names the calendar's own zone",
@@ -4618,10 +4621,10 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     'series: singleEvents lists each instance at its own wall clock, across a DST change',
     starts(each),
     [
-      '2026-03-06T14:00:00+00:00',
-      '2026-03-08T13:00:00+00:00',
-      '2026-03-09T13:00:00+00:00',
-      '2026-03-10T13:00:00+00:00',
+      '2026-03-06T14:00:00Z',
+      '2026-03-08T13:00:00Z',
+      '2026-03-09T13:00:00Z',
+      '2026-03-10T13:00:00Z',
     ],
   )
   eq(
@@ -4632,7 +4635,7 @@ async function calendarSeriesHttp(at: string): Promise<void> {
     [
       'standup_20260308T130000Z',
       'standup',
-      { dateTime: '2026-03-08T13:00:00+00:00', timeZone: zone },
+      { dateTime: '2026-03-08T13:00:00Z', timeZone: zone },
       standup.iCalUID ?? null,
       'Standup',
       null,
@@ -4696,7 +4699,7 @@ async function calendarSeriesHttp(at: string): Promise<void> {
   eq(
     'series: the listing has the moved one once and not the cancelled one',
     starts(await single('&orderBy=startTime')),
-    ['2026-03-06T14:00:00+00:00', '2026-03-06T21:00:00+00:00', '2026-03-10T13:00:00+00:00'],
+    ['2026-03-06T14:00:00Z', '2026-03-06T21:00:00Z', '2026-03-10T13:00:00Z'],
   )
   eq('series: showDeleted lists it', (await single('&showDeleted=true')).length, 4)
   eq('series: whole series list with their changed and cancelled instances', ids(await items('')), [
@@ -4836,7 +4839,7 @@ async function calendarSeriesHttp(at: string): Promise<void> {
   eq(
     'series: none goes past 2099',
     starts(await single('&maxResults=2500')).at(-1) ?? null,
-    '2099-03-06T14:00:00+00:00',
+    '2099-03-06T14:00:00Z',
   )
   eq(
     'series: and a window closes it sooner',
@@ -4884,7 +4887,7 @@ async function calendarSeriesHttp(at: string): Promise<void> {
       'EXDATE;TZID=Europe/London:20260307T010000',
     ],
   })
-  const morning = (day: string): string => `2026-03-${day}T01:00:00+00:00`
+  const morning = (day: string): string => `2026-03-${day}T01:00:00Z`
   eq('series: UNTIL is inclusive, and a line may name its own zone', starts(await single()), [
     morning('06'),
     morning('08'),
@@ -4901,9 +4904,9 @@ async function calendarSeriesHttp(at: string): Promise<void> {
 
   await made({ ...daily('02'), id: 'gap01', recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
   eq('series: an hour the clocks skip is read by the offset before it', starts(await single()), [
-    '2026-03-06T07:00:00+00:00',
-    '2026-03-07T07:00:00+00:00',
-    '2026-03-08T07:00:00+00:00',
+    '2026-03-06T07:00:00Z',
+    '2026-03-07T07:00:00Z',
+    '2026-03-08T07:00:00Z',
   ])
   const late = 'gap01_20260308T070000Z'
   for (const [body, left] of [
@@ -6075,6 +6078,2078 @@ async function keyedSim(): Promise<{
   return { home, as }
 }
 
+// Two people and the world's own account, each with a calendar of their own.
+async function sharedCalendars(): Promise<{
+  home: Awaited<ReturnType<typeof start>>
+  as: Awaited<ReturnType<typeof keyedSim>>['as']
+  add: (rows: JsonValue) => Promise<void>
+}> {
+  const { home, as } = await keyedSim()
+  const add = async (rows: JsonValue): Promise<void> => {
+    const body = JSON.stringify(rows)
+    const loaded = await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
+    assert.equal(loaded.status, 200, await loaded.text())
+  }
+  await add({ gmailUsers: [ANA, BEN, CLEO].map((email) => ({ email })) })
+  for (const who of [ANA, BEN, CLEO, OUTSIDER, OWN]) {
+    const body = new URLSearchParams({ refresh_token: `default:${who}` })
+    assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
+  }
+  return { home, as, add }
+}
+
+const [ANA, BEN, CLEO] = ['ana.ruiz@acme.test', 'ben.low@acme.test', 'cleo@acme.test']
+const [OUTSIDER, OWN, NAMELESS] = ['zoe@else.test', 'integ@example.com', 'gws-integ-token']
+const CALENDARS = '/calendar/v3/calendars'
+const CALENDAR_LIST = '/calendar/v3/users/me/calendarList'
+
+function why(answer: Answer): (JsonValue | undefined)[] {
+  const error = obj(answer.body.error)
+  return [answer.status, obj(arr(error.errors)[0]).reason, error.message]
+}
+
+const NOT_FOUND = [404, 'notFound', 'Not Found']
+const needs = (role: string): JsonValue[] => [
+  403,
+  'requiredAccessLevel',
+  `You need to have ${role} access to this calendar.`,
+]
+
+// Who holds a calendar, who may do what on it, and what each person's list
+// shows. The answers are live Calendar's between two accounts (2026-12-28), but for
+// the guesses `sim.ts` lists.
+async function testCalendarSharing(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const listed = async (who: string, query = ''): Promise<Obj[]> =>
+    arr((await as(who, 'GET', `${CALENDAR_LIST}${query}`)).body.items).map(obj)
+  const ids = async (who: string, query?: string): Promise<JsonValue[]> =>
+    (await listed(who, query)).map((one) => one.id ?? null)
+  const role = async (who: string, id: string): Promise<JsonValue | undefined> => {
+    const answer = await as(who, 'GET', `${CALENDARS}/${id}/events`)
+    return answer.status === 200 ? answer.body.accessRole : answer.status
+  }
+  const event = {
+    summary: 'Standup',
+    start: { dateTime: '2026-03-02T10:00:00Z' },
+    end: { dateTime: '2026-03-02T10:30:00Z' },
+  }
+  const busy = async (who: string, id: string): Promise<JsonValue | undefined> => {
+    const asked = {
+      timeMin: '2026-03-01T00:00:00Z',
+      timeMax: '2026-03-05T00:00:00Z',
+      items: [{ id }],
+    }
+    const answer = await as(who, 'POST', '/calendar/v3/freeBusy', asked)
+    return obj(answer.body.calendars)[id]
+  }
+  try {
+    for (const who of [ANA, BEN, OWN, NAMELESS]) {
+      const own = who === NAMELESS ? OWN : who
+      const [entry = {}, ...rest] = await listed(who)
+      assert.deepEqual([entry.id, entry.primary, entry.accessRole, rest], [own, true, 'owner', []])
+      const primary = await as(who, 'GET', `${CALENDARS}/primary`)
+      assert.equal(primary.body.id, own)
+    }
+    assert.equal((await as(OUTSIDER, 'GET', `${CALENDARS}/primary`)).status, 404)
+
+    // Somebody else's calendar is missing until they share it.
+    const made = await as(ANA, 'POST', `${CALENDARS}/primary/events`, event)
+    assert.deepEqual(obj(made.body.creator), { email: ANA, self: true })
+    for (const who of [BEN, OWN, NAMELESS]) {
+      assert.equal(await role(who, ANA), 404)
+      assert.deepEqual(why(await as(who, 'GET', `${CALENDARS}/${ANA}`)), NOT_FOUND)
+      assert.deepEqual(why(await as(who, 'PATCH', `${CALENDARS}/${ANA}`, {})), NOT_FOUND)
+      assert.deepEqual(why(await as(who, 'POST', CALENDAR_LIST, { id: ANA })), NOT_FOUND)
+      const none = { errors: [{ domain: 'global', reason: 'notFound' }], busy: [] }
+      assert.deepEqual(await busy(who, ANA), none)
+    }
+
+    // A calendar somebody makes is theirs.
+    const asked = { summary: 'Crew', description: 'd', timeZone: 'America/Chicago' }
+    const crew = (await as(ANA, 'POST', CALENDARS, asked)).body
+    const cid = String(crew.id)
+    assert.match(cid, /^[0-9a-f]{64}@group\.calendar\.google\.com$/)
+    assert.deepEqual(
+      [crew.summary, crew.description, crew.timeZone, crew.dataOwner],
+      ['Crew', 'd', 'America/Chicago', ANA],
+    )
+    const bare = await as(ANA, 'POST', CALENDARS, { summary: 'Bare' })
+    assert.equal(bare.body.timeZone, 'UTC')
+    assert.deepEqual(why(await as(ANA, 'POST', CALENDARS, {})), [
+      400,
+      'required',
+      'Missing summary.',
+    ])
+    const lost = { summary: 'x', timeZone: 'Nowhere/None' }
+    assert.deepEqual(why(await as(ANA, 'POST', CALENDARS, lost)), [400, 'invalid', 'Invalid Value'])
+    assert.deepEqual(await ids(ANA), [ANA, cid, bare.body.id])
+    assert.deepEqual(await ids(BEN), [BEN])
+
+    const acl = `${CALENDARS}/${cid}/acl`
+    const rules = async (query = ''): Promise<JsonValue[][]> =>
+      arr((await as(ANA, 'GET', `${acl}${query}`)).body.items)
+        .map(obj)
+        .map((rule) => [rule.id ?? null, rule.role ?? null])
+    const kept = [
+      [`user:${cid}`, 'owner'],
+      [`user:${ANA}`, 'owner'],
+    ]
+    assert.deepEqual(await rules(), kept)
+    const primary = await as(ANA, 'GET', `${CALENDARS}/primary/acl`)
+    assert.deepEqual(field(primary.body.items, 'id'), [`user:${ANA}`])
+
+    const scope = { type: 'user', value: BEN }
+    const share = (body: JsonValue): Promise<Answer> => as(ANA, 'POST', acl, body)
+    const bens = `${acl}/user:${BEN}`
+    const { etag: _, ...rule } = (await share({ role: 'reader', scope })).body
+    assert.deepEqual(rule, { kind: 'calendar#aclRule', id: `user:${BEN}`, scope, role: 'reader' })
+    assert.deepEqual(why(await share({ role: 'boss', scope })), [400, 'badRequest', 'Bad Request'])
+    assert.deepEqual(why(await share({ role: 'reader' })), [400, 'required', 'Missing scope type.'])
+    assert.deepEqual(why(await as(ANA, 'GET', `${acl}/user:nobody@acme.test`)), NOT_FOUND)
+    const read = { role: 'reader' }
+    const nobody = await as(ANA, 'PATCH', `${acl}/user:nobody@acme.test`, read)
+    assert.deepEqual(why(nobody), NOT_FOUND)
+
+    // Sharing with a person puts the calendar in their list.
+    assert.deepEqual(await ids(BEN), [BEN, cid])
+    assert.equal((await listed(BEN))[1]?.dataOwner, undefined, 'only an owner sees whose it is')
+    assert.equal(await role(BEN, cid), 'reader')
+    const events = `${CALENDARS}/${cid}/events`
+    assert.deepEqual(why(await as(BEN, 'POST', events, event)), needs('writer'))
+    assert.deepEqual(why(await as(BEN, 'GET', acl)), [403, 'forbidden', 'Forbidden'])
+    const entry = `${CALENDAR_LIST}/${cid}`
+    assert.equal((await as(BEN, 'DELETE', entry)).status, 204)
+    assert.deepEqual(why(await as(BEN, 'GET', entry)), NOT_FOUND)
+    assert.deepEqual(await ids(BEN), [BEN])
+    assert.equal(await role(BEN, cid), 'reader', 'it is out of the list, not out of reach')
+    for (const _again of [1, 2]) {
+      assert.equal((await as(BEN, 'POST', CALENDAR_LIST, { id: cid })).body.accessRole, 'reader')
+    }
+
+    // Each person's list is dressed as they like, for them alone.
+    const dressed = { summaryOverride: 'mine', colorId: '5', selected: false, hidden: true }
+    const { body: mine } = await as(BEN, 'PATCH', entry, dressed)
+    assert.deepEqual(
+      [mine.summary, mine.summaryOverride, mine.backgroundColor, mine.selected, mine.hidden],
+      ['Crew', 'mine', '#ff7537', undefined, true],
+    )
+    assert.deepEqual(await ids(BEN), [BEN])
+    assert.deepEqual(await ids(BEN, '?showHidden=true'), [BEN, cid])
+    assert.deepEqual(await ids(ANA), [ANA, cid, bare.body.id])
+    const { body: plain } = await as(BEN, 'PUT', entry, { colorId: '7' })
+    assert.deepEqual(
+      [plain.colorId, plain.summaryOverride, plain.hidden],
+      ['7', undefined, undefined],
+    )
+    const bad = await as(BEN, 'PATCH', entry, { colorId: '99' })
+    assert.deepEqual(why(bad), [400, 'invalid', 'Invalid color.'])
+    const colors = (await as(BEN, 'GET', '/calendar/v3/colors')).body
+    assert.deepEqual(obj(obj(colors.calendar)['5']), {
+      background: '#ff7537',
+      foreground: '#1d1d1d',
+    })
+    assert.equal(Object.keys(obj(colors.event)).length, 11)
+
+    await as(ANA, 'PATCH', bens, { role: 'writer' })
+    const byBen = await as(BEN, 'POST', events, event)
+    const byAna = await as(ANA, 'GET', `${events}/${String(byBen.body.id)}`)
+    for (const { body } of [byBen, byAna]) assert.deepEqual(body.creator, { email: BEN })
+    assert.deepEqual(byBen.body.organizer, { email: cid, displayName: 'Crew', self: true })
+    assert.equal((await as(BEN, 'GET', acl)).status, 200)
+    for (const [method, path, body] of [
+      ['PATCH', `${CALENDARS}/${cid}`, { summary: 'no' }],
+      ['PUT', `${CALENDARS}/${cid}`, { summary: 'no' }],
+      ['DELETE', `${CALENDARS}/${cid}`],
+      ['POST', acl, { role: 'owner', scope }],
+      ['DELETE', `${acl}/user:${ANA}`],
+    ] as [string, string, JsonValue?][]) {
+      assert.deepEqual(why(await as(BEN, method, path, body)), needs('owner'), `${method} ${path}`)
+    }
+
+    // Who may see only when it is busy sees nothing else.
+    await as(ANA, 'PUT', bens, { role: 'freeBusyReader', scope })
+    const [seen = {}] = arr((await as(BEN, 'GET', events)).body.items).map(obj)
+    assert.deepEqual(Object.keys(seen).sort(), [
+      'end',
+      'etag',
+      'htmlLink',
+      'iCalUID',
+      'id',
+      'kind',
+      'start',
+      'status',
+      'updated',
+      'visibility',
+    ])
+    assert.equal(seen.visibility, 'private')
+    const when = { start: '2026-03-02T10:00:00Z', end: '2026-03-02T10:30:00Z' }
+    assert.deepEqual(await busy(BEN, cid), { busy: [when] })
+
+    // A rule that gives nothing, and one that is gone.
+    await share({ role: 'none', scope })
+    assert.deepEqual(await rules(), kept)
+    assert.deepEqual(await rules('?showDeleted=true'), [...kept, [`user:${BEN}`, 'none']])
+    assert.equal(await role(BEN, cid), 404)
+    await share({ role: 'reader', scope })
+    assert.deepEqual(await ids(BEN), [BEN, cid])
+    for (const _again of [1, 2]) assert.equal((await as(ANA, 'DELETE', bens)).status, 204)
+    assert.equal((await as(BEN, 'DELETE', `${CALENDAR_LIST}/${BEN}`)).status, 400)
+    assert.deepEqual(why(await as(ANA, 'GET', bens)), NOT_FOUND)
+    assert.deepEqual(await ids(BEN), [BEN])
+    const left = (await listed(BEN, '?showDeleted=true'))[1] ?? {}
+    assert.deepEqual([left.id, left.deleted, left.accessRole], [cid, true, undefined])
+    const locked = [403, 'cannotChangeOwnAcl', 'Cannot change your own access level.']
+    assert.deepEqual(why(await as(ANA, 'DELETE', `${acl}/user:${ANA}`)), locked)
+    assert.deepEqual(why(await as(ANA, 'PATCH', `${acl}/user:${ANA}`, read)), locked)
+
+    // A rule for a company or for everybody opens a calendar and lists it nowhere.
+    const primaryAcl = `${CALENDARS}/primary/acl`
+    const company = { role: 'freeBusyReader', scope: { type: 'domain', value: 'acme.test' } }
+    await as(ANA, 'POST', primaryAcl, company)
+    assert.deepEqual([await role(BEN, ANA), await role(OWN, ANA)], ['freeBusyReader', 404])
+    assert.deepEqual(await busy(BEN, ANA), { busy: [when] })
+    assert.deepEqual(await ids(BEN), [BEN])
+    await as(ANA, 'POST', primaryAcl, { role: 'reader', scope: { type: 'default' } })
+    assert.deepEqual([await role(OUTSIDER, ANA), await role(NAMELESS, ANA)], ['reader', 'reader'])
+    assert.equal(await role(BEN, ANA), 'reader', 'the most a rule gives is what one has')
+
+    // Changing, clearing and deleting a calendar.
+    const put = (await as(ANA, 'PUT', `${CALENDARS}/${cid}`, { summary: 'Team' })).body
+    assert.deepEqual(
+      [put.summary, put.description, put.timeZone],
+      ['Team', undefined, 'America/Chicago'],
+    )
+    assert.deepEqual(why(await as(ANA, 'POST', `${CALENDARS}/${cid}/clear`)), [
+      400,
+      'invalid',
+      'Invalid Value',
+    ])
+    const all = `${CALENDARS}/primary/events`
+    const token = String((await as(ANA, 'GET', all)).body.nextSyncToken)
+    assert.equal((await as(ANA, 'POST', `${CALENDARS}/primary/clear`)).status, 204)
+    assert.deepEqual((await as(ANA, 'GET', all)).body.items, [])
+    const cleared = await as(ANA, 'GET', `${all}?syncToken=${token}`)
+    assert.deepEqual(field(cleared.body.items, 'status'), ['cancelled'])
+    assert.equal((await as(ANA, 'DELETE', `${CALENDARS}/primary`)).status, 400)
+    assert.equal((await as(ANA, 'DELETE', `${CALENDARS}/${cid}`)).status, 204)
+    assert.equal(await role(ANA, cid), 404)
+    assert.deepEqual(await ids(ANA), [ANA, bare.body.id])
+
+    // The rows say all of it, a calendar shared from the start included.
+    const bares = `${CALENDAR_LIST}/${String(bare.body.id)}`
+    await as(ANA, 'PATCH', bares, { summaryOverride: 'kept' })
+    await add({
+      calendars: [
+        {
+          id: 'ops@group.calendar.google.com',
+          summary: 'Ops',
+          description: 'On call',
+          location: 'Oslo',
+          timeZone: 'UTC',
+          owner: BEN,
+        },
+      ],
+      calendarRules: [
+        { calendarId: BEN, scope: 'user', value: CLEO.toUpperCase(), role: 'writer' },
+        {
+          calendarId: 'ops@group.calendar.google.com',
+          scope: 'domain',
+          value: 'acme.test',
+          role: 'reader',
+        },
+      ],
+    })
+    assert.deepEqual(await ids(CLEO), [CLEO, BEN].sort())
+    assert.equal(await role(CLEO, BEN), 'writer')
+    assert.equal(await role(ANA, 'ops@group.calendar.google.com'), 'reader')
+    assert.deepEqual(await ids(BEN), [BEN, 'ops@group.calendar.google.com'])
+    const ops = (await as(BEN, 'GET', `${CALENDARS}/ops@group.calendar.google.com`)).body
+    assert.deepEqual([ops.description, ops.location], ['On call', 'Oslo'])
+    assert.equal(await role(OUTSIDER, ANA), 'reader', 'a rule made by a call is a row too')
+    assert.equal((await as(ANA, 'GET', bares)).body.summaryOverride, 'kept')
+    await as(BEN, 'DELETE', `${CALENDARS}/primary/acl/user:${CLEO}`)
+    const unlisted = (await listed(CLEO, '?showDeleted=true')).find((one) => one.id === BEN)
+    assert.equal(unlisted?.deleted, true)
+    process.stdout.write('gws calendar sharing passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+const answers = (ev: Obj): JsonValue[] =>
+  arr(ev.attendees ?? [])
+    .map(obj)
+    .map((guest) => guest.responseStatus ?? null)
+
+const at = (hour: number, day = 2): Obj => ({
+  start: {
+    dateTime: `2027-03-0${String(day)}T${String(hour)}:00:00Z`,
+    timeZone: 'America/Chicago',
+  },
+  end: {
+    dateTime: `2027-03-0${String(day)}T${String(hour + 1)}:00:00Z`,
+    timeZone: 'America/Chicago',
+  },
+})
+
+const guests = (...who: string[]): Obj => ({ attendees: who.map((email) => ({ email })) })
+
+const answer = (responseStatus: string, comment?: string): Obj => ({
+  attendees: [{ email: BEN, responseStatus, ...(comment === undefined ? {} : { comment }) }],
+})
+
+// Calls on events, as one of the people of `sharedCalendars`.
+function eventCalls(as: Awaited<ReturnType<typeof keyedSim>>['as']) {
+  const mine = `${CALENDARS}/primary/events`
+  const get = async (who: string, id: string, at = mine): Promise<Obj> =>
+    (await as(who, 'GET', `${at}/${id}`)).body
+  const make = async (body: Obj, query = '', at = mine, who = ANA): Promise<string> => {
+    const made = await as(who, 'POST', `${at}${query}`, body)
+    assert.equal(made.status, 200, JSON.stringify(made.body))
+    return String(made.body.id)
+  }
+  const patch = async (who: string, id: string, body: Obj, query = '', at = mine): Promise<Obj> => {
+    const done = await as(who, 'PATCH', `${at}/${id}${query}`, body)
+    assert.equal(done.status, 200, JSON.stringify(done.body))
+    return done.body
+  }
+  const drop = async (who: string, id: string, query = '', at = mine): Promise<void> => {
+    assert.equal((await as(who, 'DELETE', `${at}/${id}${query}`)).status, 204)
+  }
+  const box = '/gmail/v1/users/me/messages'
+  // The newest mail of somebody: its subject, its text and its `invite.ics` in lines.
+  const last = async (who: string): Promise<{ subject: string; text: string; ics: string[] }> => {
+    const [newest] = arr((await as(who, 'GET', box)).body.messages ?? []).map(obj)
+    const { payload } = (await as(who, 'GET', `${box}/${String(newest?.id)}`)).body
+    const { headers, parts } = obj(payload)
+    const [words, file] = arr(parts).map((part) => obj(obj(part).body))
+    const from = `${box}/${String(newest?.id)}/attachments/${String(file?.attachmentId)}`
+    const read = (data?: JsonValue): string => Buffer.from(String(data), 'base64url').toString()
+    const ics = read((await as(who, 'GET', from)).body.data).split('\r\n')
+    const subject = arr(headers)
+      .map(obj)
+      .find(({ name }) => name === 'Subject')?.value
+    return { subject: String(subject), text: read(words?.data), ics }
+  }
+  return { mine, get, make, patch, drop, last }
+}
+
+// What an invitation does to the calendars and mail of the people on it. The
+// answers are live Calendar's between two accounts (2026-12-28).
+async function testInvitations(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { mine, get, make, patch, drop } = eventCalls(as)
+  // The mails that came since the last look, the newest first.
+  const seen = new Set<JsonValue | undefined>()
+  const mail = async (who: string): Promise<Obj[]> => {
+    const box = '/gmail/v1/users/me/messages'
+    const all = arr((await as(who, 'GET', box)).body.messages ?? []).map(obj)
+    const fresh = all.filter(({ id }) => !seen.has(id))
+    for (const { id } of fresh) seen.add(id)
+    return Promise.all(
+      fresh.map(async ({ id }) => (await as(who, 'GET', `${box}/${String(id)}`)).body),
+    )
+  }
+  const subjects = async (who: string): Promise<JsonValue[]> =>
+    (await mail(who)).map((message) => head(message ?? {}, 'subject') ?? null)
+  const ALL = '?sendUpdates=all'
+  try {
+    for (const [who, timeZone] of [
+      [ANA, 'UTC'],
+      [BEN, 'Asia/Ho_Chi_Minh'],
+      [CLEO, 'UTC'],
+    ] as const) {
+      await as(who, 'PATCH', `${CALENDARS}/primary`, { timeZone })
+    }
+
+    // An invited colleague has the event at once, mail or no mail.
+    const extra = {
+      reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 5 }] },
+      colorId: '3',
+      extendedProperties: { private: { a: '1' }, shared: { b: '2' } },
+    }
+    const id = await make({ summary: 'Sync', ...at(16), ...guests(BEN, CLEO), ...extra })
+    const copy = await get(BEN, id)
+    assert.deepEqual(copy.organizer, { email: ANA })
+    assert.deepEqual(copy.creator, { email: ANA })
+    assert.deepEqual(copy.attendees, [
+      { email: BEN, self: true, responseStatus: 'needsAction' },
+      { email: CLEO, responseStatus: 'needsAction' },
+    ])
+    assert.deepEqual(copy.start, {
+      dateTime: '2027-03-02T23:00:00+07:00',
+      timeZone: 'America/Chicago',
+    })
+    assert.deepEqual(
+      [copy.iCalUID, copy.sequence, copy.reminders, copy.colorId, copy.extendedProperties],
+      [`${id}@google.com`, 0, { useDefault: true }, undefined, { shared: { b: '2' } }],
+    )
+    assert.equal((await as(OWN, 'GET', `${mine}/${id}`)).status, 404)
+    for (const who of [ANA, BEN, CLEO]) assert.deepEqual(await mail(who), [])
+
+    // Their answer reaches the organizer and, by it, the other guests.
+    await patch(BEN, id, answer('accepted', 'yes'))
+    const answered = obj(arr((await get(ANA, id)).attendees)[0])
+    assert.deepEqual(answered, { email: BEN, responseStatus: 'accepted', comment: 'yes' })
+    assert.deepEqual(answers(await get(CLEO, id)), ['accepted', 'needsAction'])
+    assert.equal((await get(ANA, id)).sequence, 0)
+
+    // What else they change is on their copy alone, and the organizer's next change leaves it.
+    const others = { attendees: [{ email: BEN, optional: true }, { email: OWN }] }
+    const theirs = await patch(BEN, id, { summary: 'My sync', ...at(18), ...others })
+    assert.deepEqual([theirs.sequence, answers(theirs)], [0, ['accepted', 'needsAction']])
+    assert.equal(obj(arr(theirs.attendees)[0]).optional, undefined, 'a guest only answers')
+    assert.equal((await get(CLEO, id)).summary, 'Sync')
+    const kept = await get(ANA, id)
+    assert.deepEqual([kept.summary, obj(kept.start).dateTime], ['Sync', '2027-03-02T16:00:00Z'])
+    await patch(ANA, id, { location: 'Room 1' })
+    const told = await get(BEN, id)
+    assert.deepEqual([told.summary, told.location, told.sequence], ['My sync', 'Room 1', 0])
+    assert.deepEqual(answers(told), ['accepted', 'needsAction'])
+    // A new time is asked again.
+    const moved = await patch(ANA, id, at(20))
+    assert.equal(obj(arr(moved.attendees)[0]).comment, undefined)
+    assert.deepEqual([moved.sequence, answers(moved)], [1, ['needsAction', 'needsAction']])
+    const after = await get(BEN, id)
+    assert.deepEqual(
+      [after.summary, after.sequence, obj(after.start).dateTime, answers(after)],
+      ['My sync', 1, '2027-03-03T03:00:00+07:00', ['needsAction', 'needsAction']],
+    )
+
+    // Off the list the copy is a cancelled one that says nothing, and back on it returns.
+    assert.equal((await patch(ANA, id, guests())).attendees, undefined)
+    await patch(ANA, id, guests(CLEO))
+    const gone = await get(BEN, id)
+    assert.deepEqual(Object.keys(gone).sort(), [
+      'end',
+      'etag',
+      'htmlLink',
+      'iCalUID',
+      'id',
+      'kind',
+      'start',
+      'status',
+      'transparency',
+      'updated',
+    ])
+    assert.deepEqual(
+      [gone.status, obj(gone.start).dateTime],
+      ['cancelled', '2000-01-01T07:00:00+07:00'],
+    )
+    await patch(ANA, id, guests(BEN, CLEO))
+    const back = await get(BEN, id)
+    assert.deepEqual([back.status, back.summary, back.location], ['confirmed', 'My sync', 'Room 1'])
+
+    // Deleting one's copy declines; deleting the event cancels every copy.
+    await drop(BEN, id)
+    const left = await get(BEN, id)
+    assert.deepEqual([left.status, left.sequence, answers(left)[0]], ['cancelled', 1, 'declined'])
+    const still = await get(ANA, id)
+    assert.deepEqual([still.status, answers(still)], ['confirmed', ['declined', 'needsAction']])
+    const maybe = await patch(ANA, id, { summary: 'Sync 2', status: 'tentative' })
+    assert.deepEqual([maybe.sequence, answers(maybe)], [2, ['declined', 'needsAction']])
+    assert.equal((await get(BEN, id)).status, 'cancelled', 'what a guest deleted stays so')
+    await drop(ANA, id)
+    const over = await get(CLEO, id)
+    assert.deepEqual([over.status, over.sequence, over.summary], ['cancelled', 3, 'Sync 2'])
+
+    // On a series, and on one instance of it.
+    const rule = { recurrence: ['RRULE:FREQ=DAILY;COUNT=4'] }
+    const run = await make({ summary: 'Daily', ...at(16), ...guests(ANA, BEN), ...rule })
+    const days = async (who: string, query = ''): Promise<JsonValue[][]> =>
+      arr((await as(who, 'GET', `${mine}/${run}/instances${query}`)).body.items)
+        .map(obj)
+        .map((one) => [
+          String(one.id).slice(run.length + 1, -8),
+          one.status ?? null,
+          answers(one)[1] ?? null,
+        ])
+    assert.equal((await days(BEN)).length, 4)
+    await patch(BEN, `${run}_20270303T160000Z`, answer('declined'))
+    await drop(ANA, `${run}_20270304T160000Z`)
+    for (const who of [ANA, BEN]) {
+      assert.deepEqual((await days(who)).sort(), [
+        ['20270302', 'confirmed', 'needsAction'],
+        ['20270303', 'confirmed', 'declined'],
+        ['20270305', 'confirmed', 'needsAction'],
+      ])
+      assert.equal((await days(who, '?showDeleted=true')).length, 4)
+      assert.deepEqual(answers(await get(who, run)), ['needsAction', 'needsAction'])
+    }
+    assert.deepEqual(obj(arr((await get(BEN, run)).attendees)[0]), {
+      email: ANA,
+      organizer: true,
+      responseStatus: 'needsAction',
+    })
+    await patch(ANA, run, { ...guests(ANA, BEN, CLEO) })
+    assert.equal((await days(CLEO)).length, 3, 'a guest added later lacks what is cancelled')
+    const alone = `${run}_20270305T160000Z`
+    await patch(ANA, alone, { summary: 'Last', attendees: [{ email: ANA }] })
+    assert.equal((await days(BEN)).length, 2)
+    await patch(ANA, run, { summary: 'Every day' })
+    assert.equal((await get(BEN, `${run}_20270302T160000Z`)).summary, 'Every day')
+    // The instances calls: bounds, and an event that is no series.
+    const bounds = '?timeMin=2027-03-03T00:00:00Z&timeMax=2027-03-04T00:00:00Z'
+    assert.deepEqual(
+      (await days(ANA, bounds)).map(([day]) => day),
+      ['20270303'],
+    )
+    const none = await as(ANA, 'GET', `${mine}/nosuchevent12345/instances`)
+    assert.deepEqual([none.status, none.body.items], [200, []])
+    const one = await make({ summary: 'One', ...at(16) })
+    const only = await as(ANA, 'GET', `${mine}/${one}/instances`)
+    assert.deepEqual(field(only.body.items, 'id'), [one])
+
+    // Mail goes out where a write asks for it, to the people it is about.
+    for (const who of [ANA, BEN, CLEO]) assert.deepEqual(await mail(who), [])
+    const sent = await make(
+      {
+        summary: 'Plan',
+        description: 'Bring notes',
+        location: 'Hall',
+        ...at(16),
+        ...guests(ANA, BEN),
+      },
+      ALL,
+    )
+    assert.deepEqual(await mail(ANA), [])
+    const [invitation, ...more] = await mail(BEN)
+    assert.deepEqual(more, [])
+    const long = 'Plan @ Tue Mar 2 11pm - Wed Mar 3, 2027 12am (GMT+7)'
+    assert.deepEqual(
+      ['From', 'Reply-To', 'Sender', 'To', 'Subject'].map((name) =>
+        head(invitation ?? {}, name.toLowerCase()),
+      ),
+      [
+        `Ana Ruiz <${ANA}>`,
+        `Ana Ruiz <${ANA}>`,
+        'Google Calendar <calendar-notification@google.com>',
+        BEN,
+        `Invitation: ${long} (${BEN})`,
+      ],
+    )
+    assert.deepEqual(invitation?.labelIds, ['INBOX', 'UNREAD', 'CATEGORY_PERSONAL'])
+    const parts = arr(obj(invitation?.payload).parts).map(obj)
+    assert.deepEqual(field(parts, 'filename'), ['', 'invite.ics'])
+    const text = Buffer.from(String(obj(parts[0]?.body).data), 'base64url').toString()
+    for (const word of ['Plan', 'Hall', 'Bring notes', ANA, BEN])
+      assert.ok(text.includes(word), word)
+    const said = async (who: string, message: Obj | undefined, lines: string[]): Promise<void> => {
+      const part = obj(arr(obj(message?.payload).parts)[1])
+      const attachment = String(obj(part.body).attachmentId)
+      const file = `/gmail/v1/users/me/messages/${String(message?.id)}/attachments/${attachment}`
+      const { data } = (await as(who, 'GET', file)).body
+      const ics = Buffer.from(String(data), 'base64url').toString()
+      for (const line of lines) assert.ok(ics.split('\r\n').includes(line), `${line} in ${ics}`)
+    }
+    await said(BEN, invitation, [
+      'METHOD:REQUEST',
+      `UID:${sent}@google.com`,
+      'DTSTART:20270302T160000Z',
+      'SUMMARY:Plan',
+      `ORGANIZER;CN=Ana Ruiz:mailto:${ANA}`,
+    ])
+
+    await patch(BEN, sent, answer('accepted', 'yes'), ALL)
+    // It is in the zone of who answers.
+    const [accepted, ...rest] = await mail(ANA)
+    assert.deepEqual(rest, [])
+    assert.equal(head(accepted ?? {}, 'subject'), `Accepted: ${long} (${ANA})`)
+    const noted = Buffer.from(
+      String(obj(obj(arr(obj(accepted?.payload).parts)[0]).body).data),
+      'base64url',
+    ).toString()
+    assert.ok(noted.includes('Ben Low has accepted this invitation with a note: "yes"\n'), noted)
+    await said(ANA, accepted, ['METHOD:REPLY', `ATTENDEE;PARTSTAT=ACCEPTED:mailto:${BEN}`])
+    await patch(BEN, sent, { colorId: '2' }, ALL)
+    assert.deepEqual(await mail(ANA), [], 'only an answer is told')
+    await patch(ANA, sent, at(18, 3), '?sendNotifications=true')
+    const again = 'Plan @ Thu Mar 4, 2027 1am - 2am (GMT+7)'
+    assert.deepEqual(await subjects(BEN), [`Updated invitation: ${again} (${BEN})`])
+    for (const query of [
+      '',
+      '?sendUpdates=none&sendNotifications=true',
+      '?sendUpdates=externalOnly',
+    ])
+      await patch(ANA, sent, { location: `Hall${query}` }, query)
+    assert.deepEqual(await mail(BEN), [])
+    const extraGuest = { email: CLEO, optional: true }
+    await patch(ANA, sent, { attendees: [{ email: ANA }, { email: BEN }, extraGuest] }, ALL)
+    const third = 'Plan @ Wed Mar 3, 2027 6pm - 7pm (UTC)'
+    const [optional] = await mail(CLEO)
+    assert.deepEqual(
+      ['Subject', 'Cc', 'To'].map((name) => head(optional ?? {}, name.toLowerCase())),
+      [`Invitation: ${third} (${CLEO})`, CLEO, undefined],
+    )
+    await patch(ANA, sent, guests(ANA, BEN), ALL)
+    assert.deepEqual(await subjects(CLEO), [`Canceled event: ${third} (${CLEO})`])
+    await mail(BEN)
+    await drop(BEN, sent, ALL)
+    assert.deepEqual(await subjects(ANA), [`Declined: ${again} (${ANA})`])
+    const day = { start: { date: '2027-03-02' }, end: { date: '2027-03-04' } }
+    const weekly = 'RRULE:FREQ=WEEKLY;COUNT=2'
+    const series = { description: 'Sun, sea', recurrence: [weekly], ...guests(BEN) }
+    const whole = await make({ summary: 'Trip', ...day, ...series }, ALL)
+    await drop(ANA, whole, ALL)
+    await patch(ANA, whole, { location: 'Pier' }, ALL)
+    const trip = `Trip @ Tue Mar 2 - Wed Mar 3, 2027 (${BEN})`
+    const [canceled, invited, ...surplus] = await mail(BEN)
+    assert.deepEqual(
+      [head(canceled ?? {}, 'subject'), head(invited ?? {}, 'subject'), surplus],
+      [`Canceled event: ${trip}`, `Invitation: ${trip}`, []],
+    )
+    await said(BEN, canceled, [
+      'METHOD:CANCEL',
+      'DTSTART;VALUE=DATE:20270302',
+      'DTEND;VALUE=DATE:20270304',
+      weekly,
+      `ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:${BEN}`,
+      'DESCRIPTION:Sun\\, sea',
+      'SEQUENCE:1',
+      'STATUS:CANCELLED',
+    ])
+    for (const who of [ANA, BEN, CLEO]) {
+      const own = await as(who, 'GET', '/gmail/v1/users/me/messages?labelIds=SENT')
+      assert.deepEqual(own.body.messages ?? [], [], 'Calendar sends it, not they')
+    }
+
+    // An event on a calendar somebody made names that calendar as its organizer.
+    const team = String((await as(ANA, 'POST', CALENDARS, { summary: 'Team' })).body.id)
+    const teams = `${CALENDARS}/${team}/events`
+    const shared = await make({ summary: 'Offsite', ...at(16), ...guests(BEN) }, '', teams)
+    assert.deepEqual((await get(BEN, shared)).organizer, { email: team, displayName: 'Team' })
+    assert.deepEqual((await get(BEN, shared)).creator, { email: ANA })
+    await patch(BEN, shared, answer('tentative'), ALL)
+    const offsite = long.replace('Plan', 'Offsite')
+    assert.deepEqual(await subjects(ANA), [`Tentatively Accepted: ${offsite} (${ANA})`])
+    assert.deepEqual(answers(await get(ANA, shared, teams)), ['tentative'])
+
+    // Moving an event to another calendar.
+    const move = (who: string, one: string, from: string, query: string): Promise<Answer> =>
+      as(who, 'POST', `${from}/${one}/move${query}`)
+    const there = `?destination=${ANA}`
+    const old = (await move(ANA, shared, teams, there)).body
+    assert.deepEqual(
+      [old.status, old.summary, old.organizer],
+      ['cancelled', 'Offsite', { email: ANA }],
+    )
+    const place = await get(ANA, shared, teams)
+    assert.deepEqual([place.status, place.summary], ['cancelled', undefined])
+    const now = await get(ANA, shared)
+    assert.deepEqual([now.status, now.organizer], ['confirmed', { email: ANA, self: true }])
+    assert.deepEqual((await get(BEN, shared)).organizer, { email: ANA })
+    assert.equal((await move(ANA, shared, mine, there)).body.status, 'confirmed')
+    assert.deepEqual(why(await move(ANA, shared, mine, '')), [
+      400,
+      'required',
+      'Required parameter: destination',
+    ])
+    assert.deepEqual(why(await move(ANA, shared, mine, '?destination=nobody@acme.test')), NOT_FOUND)
+    assert.deepEqual(why(await move(BEN, shared, mine, `?destination=${team}`)), NOT_FOUND)
+    const reader = { role: 'reader', scope: { type: 'user', value: ANA } }
+    await as(CLEO, 'POST', `${CALENDARS}/primary/acl`, reader)
+    const cleo = `?destination=${CLEO}`
+    assert.deepEqual(why(await move(ANA, shared, mine, cleo)), needs('writer'))
+    const bens = String((await as(BEN, 'POST', CALENDARS, { summary: 'Ben' })).body.id)
+    assert.equal((await move(BEN, shared, mine, `?destination=${bens}`)).status, 400)
+    const single = await move(ANA, `${run}_20270302T160000Z`, mine, `?destination=${team}`)
+    assert.equal(single.status, 400)
+
+    // An event of one's own that has the id of an invitation is not that one, and a time that
+    // names no zone is in the organizer's.
+    const plain = {
+      start: { dateTime: '2027-03-08T16:00:00Z' },
+      end: { dateTime: '2027-03-08T17:00:00Z' },
+    }
+    await make({ id: 'sameid1', summary: 'Mine', ...plain }, '', mine, CLEO)
+    await make({ id: 'sameid1', summary: 'Ours', ...plain, ...guests(BEN, CLEO) })
+    const { summary, organizer } = await get(CLEO, 'sameid1')
+    assert.deepEqual([summary, organizer], ['Mine', { email: CLEO, self: true }])
+    assert.deepEqual((await get(BEN, 'sameid1')).start, {
+      dateTime: '2027-03-08T23:00:00+07:00',
+      timeZone: 'UTC',
+    })
+
+    // Elsewhere than on their own calendar, a time that names no zone is in the writer's.
+    const letIn = { role: 'writer', scope: { type: 'user', value: BEN } }
+    await as(ANA, 'POST', `${CALENDARS}/${team}/acl`, letIn)
+    const bys = await make({ summary: 'By Ben', ...plain }, '', teams, BEN)
+    assert.equal(obj((await get(ANA, bys, teams)).start).timeZone, 'Asia/Ho_Chi_Minh')
+
+    // An event from another calendar program.
+    const load = (body: Obj, to = teams): Promise<Answer> => as(ANA, 'POST', `${to}/import`, body)
+    const outside = { iCalUID: 'simfix-2@example.com', ...at(16), summary: 'imp' }
+    const first = (await load({ ...outside, ...guests(BEN) })).body
+    assert.equal(first.id, '_edkmqpj9f0mj4g35f1gmqs3cckn66rrd')
+    assert.equal((await as(BEN, 'GET', `${mine}/${String(first.id)}`)).status, 404)
+    const second = (await load({ ...outside, summary: 'imp2', sequence: 3 })).body
+    assert.deepEqual(
+      [second.id, second.summary, second.sequence, second.attendees],
+      [first.id, 'imp2', 3, undefined],
+    )
+    const named = { ...outside, iCalUID: 'y@example.com' }
+    const byS = (await load({ ...named, organizer: { email: team, displayName: 'S' } })).body
+    assert.deepEqual(byS.organizer, { email: team, displayName: 'S', self: true })
+    const asGuest = { ...named, iCalUID: 'z@example.com', organizer: { email: OUTSIDER } }
+    assert.deepEqual((await load({ ...asGuest, ...guests(team) })).body.attendees, [
+      { email: team, displayName: 'Team', self: true, responseStatus: 'needsAction' },
+    ])
+    const { iCalUID: _, ...nameless } = outside
+    assert.deepEqual(why(await load(nameless)), [400, 'required', 'Missing iCalUID.'])
+    const abroad = {
+      ...outside,
+      iCalUID: 'x@example.com',
+      organizer: { email: 'someone@example.com' },
+    }
+    assert.deepEqual(why(await load(abroad)), [
+      400,
+      'participantIsNeitherOrganizerNorAttendee',
+      'The owner of the calendar must either be the organizer or an attendee of an event that is imported.',
+    ])
+    const theirsNow = (await load({ ...abroad, ...guests(ANA) }, mine)).body
+    assert.deepEqual(theirsNow.organizer, { email: 'someone@example.com' })
+    const claimed = await make({ ...at(16), organizer: { email: BEN } })
+    assert.deepEqual((await get(ANA, claimed)).organizer, { email: ANA, self: true })
+
+    // A world may seed the copies itself, under ids of their own, or leave them out.
+    const seeded = {
+      status: 'confirmed',
+      startDateTime: '2027-03-05T10:00:00Z',
+      endDateTime: '2027-03-05T11:00:00Z',
+      created: '2026-01-01T00:00:00Z',
+      updated: '2026-01-01T00:00:00Z',
+      attendees: JSON.stringify([{ email: BEN }, { email: CLEO }]),
+    }
+    const uid = { iCalUID: 'seeded@acme.test' }
+    await add({
+      events: [
+        {
+          ...seeded,
+          id: 'seedana1',
+          calendarId: ANA,
+          summary: 'Board',
+          details: JSON.stringify(uid),
+        },
+        {
+          ...seeded,
+          id: 'seedben1',
+          calendarId: BEN,
+          summary: 'Board',
+          details: JSON.stringify({ ...uid, organizer: { email: ANA } }),
+        },
+      ],
+    })
+    await patch(ANA, 'seedana1', { summary: 'Board 2' })
+    assert.equal((await get(BEN, 'seedben1')).summary, 'Board 2')
+    assert.equal((await as(BEN, 'GET', `${mine}/seedana1`)).status, 404)
+    await patch(BEN, 'seedben1', answer('accepted'))
+    assert.deepEqual(answers(await get(ANA, 'seedana1')), ['accepted', 'needsAction'])
+    const cleos = `${mine}?iCalUID=seeded@acme.test`
+    assert.deepEqual((await as(CLEO, 'GET', cleos)).body.items, [], 'a write to it makes no copy')
+
+    // Time somebody declined is free.
+    const asked = {
+      timeMin: '2027-03-02T00:00:00Z',
+      timeMax: '2027-03-03T00:00:00Z',
+      items: [{ id: CLEO }],
+    }
+    const free = async (): Promise<number> => {
+      const { calendars } = (await as(CLEO, 'POST', '/calendar/v3/freeBusy', asked)).body
+      return arr(obj(obj(calendars)[CLEO]).busy).length
+    }
+    assert.equal(await free(), 1)
+    await patch(CLEO, run, { attendees: [{ email: CLEO, responseStatus: 'declined' }] })
+    assert.equal(await free(), 0)
+    process.stdout.write('gws invitations passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// A repeating event with many guests writes more rows than one call takes arguments.
+async function testManyGuests(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  try {
+    const attendees = Array.from({ length: 200 }, (_, n) => ({ email: `p${String(n)}@acme.test` }))
+    await add({ gmailUsers: attendees })
+    const at = (hour: number): Obj => ({
+      dateTime: `2027-03-02T${String(hour)}:00:00`,
+      timeZone: 'America/Chicago',
+    })
+    const daily = { start: at(10), end: at(11), recurrence: ['RRULE:FREQ=DAILY'], attendees }
+    const events = `${CALENDARS}/primary/events`
+    // The first write saves everything, the next ones what changed.
+    await as(BEN, 'POST', events, { start: at(10), end: at(11) })
+    const made = await as(ANA, 'POST', events, daily)
+    assert.equal(made.status, 200, JSON.stringify(made.body))
+    const file = await as(ANA, 'POST', '/drive/v3/files', { name: 'after.txt' })
+    assert.equal(file.status, 200, JSON.stringify(file.body))
+    // Loaded again, it is all written anew with the next write.
+    await add({ gmailUsers: [{ email: 'late@acme.test' }] })
+    const next = await as(BEN, 'POST', events, { start: at(10), end: at(11) })
+    assert.equal(next.status, 200, JSON.stringify(next.body))
+
+    // A new mail writes the headers of every mail anew, here as many as those of 16,000.
+    const long = { id: 'long', threadId: 'long', internalDate: 1, bodyText: '', mailbox: ANA }
+    const messageHeaders = Array.from({ length: 130_000 }, (_, seq) => ({
+      messageId: 'long',
+      name: 'Received',
+      value: 'x',
+      seq,
+    }))
+    await add({ messages: [long], messageHeaders })
+    const asked = { start: at(12), end: at(13), attendees: [{ email: ANA }] }
+    for (const query of ['', '?sendUpdates=all']) {
+      const mailed = await as(BEN, 'POST', `${events}${query}`, asked)
+      assert.equal(mailed.status, 200, JSON.stringify(mailed.body))
+    }
+    process.stdout.write('gws many guests passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// Two people's events may have one id, and so one default iCalUID: each stays its own.
+async function testSharedIds(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { mine, get, make, patch, drop, last } = eventCalls(as)
+  const held = async (who: string): Promise<Obj[]> =>
+    arr((await as(who, 'GET', mine)).body.items).map(obj)
+  const titles = async (who: string): Promise<JsonValue[]> =>
+    (await held(who)).map((ev) => `${String(ev.summary)} by ${String(obj(ev.organizer).email)}`)
+  try {
+    const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }
+    const invite = (id: string, summary: string): Obj => ({
+      id,
+      summary,
+      ...at(10),
+      ...daily,
+      ...guests(BEN),
+    })
+    await make(invite('shared1', 'Ana'), '', mine, ANA)
+    await make(invite('shared1', 'Cleo'), '', mine, CLEO)
+    // Live, a guest whose calendar has an event of that id gets no copy of another.
+    assert.deepEqual(await titles(BEN), [`Ana by ${ANA}`])
+    await patch(CLEO, 'shared1_20270303T100000Z', { summary: 'Cleo late' })
+    assert.equal((await get(BEN, 'shared1_20270303T100000Z')).summary, 'Ana')
+    await patch(BEN, 'shared1', answer('accepted'))
+    assert.deepEqual(answers(await get(CLEO, 'shared1')), ['needsAction'])
+    assert.deepEqual(answers(await get(ANA, 'shared1')), ['accepted'])
+    await drop(CLEO, 'shared1')
+    assert.deepEqual(await titles(BEN), [`Ana by ${ANA}`])
+    await make({ id: 'shared2', summary: 'Own', ...at(12) }, '', mine, BEN)
+    await make({ id: 'shared2', summary: 'Asked', ...at(12), ...guests(BEN) })
+    assert.deepEqual((await titles(BEN)).sort(), [`Ana by ${ANA}`, `Own by ${BEN}`])
+
+    // Asked by one day of a series, its instances are all of them (live).
+    const days = (await as(ANA, 'GET', `${mine}/shared1_20270303T100000Z/instances`)).body.items
+    const each3 = ['02', '03', '04'].map((day) => `shared1_202703${day}T100000Z`)
+    assert.deepEqual(field(days, 'id'), each3)
+
+    // An event moved over another one takes its place (live), and comes back over what it left.
+    await add({ calendars: [{ id: 'team-cal', summary: 'Crew', timeZone: 'UTC', owner: ANA }] })
+    const crew = `${CALENDARS}/team-cal/events`
+    await make({ id: 'shared2', summary: 'Crew', ...at(14) }, '', crew)
+    const move = async (from: string, id: string, to: string): Promise<Answer> =>
+      as(ANA, 'POST', `${from}/${id}/move?destination=${to}`)
+    assert.equal((await move(mine, 'shared2', 'team-cal')).status, 200)
+    assert.equal((await get(ANA, 'shared2', crew)).summary, 'Asked')
+    assert.equal((await get(ANA, 'shared2')).status, 'cancelled')
+    await patch(ANA, 'shared1_20270304T100000Z', { summary: 'Ana late' })
+    assert.equal((await move(mine, 'shared1', 'team-cal')).status, 200)
+    assert.ok((await titles(BEN)).includes('Ana by team-cal'))
+    assert.equal((await get(BEN, 'shared1_20270304T100000Z')).summary, 'Ana late')
+    assert.equal((await move(crew, 'shared1', 'primary')).status, 200)
+    assert.ok((await titles(BEN)).includes(`Ana by ${ANA}`))
+    assert.equal((await get(BEN, 'shared1_20270304T100000Z')).summary, 'Ana late')
+
+    // One taken off before a move and asked again after it has their color back, not their title.
+    const roving = await make({ summary: 'Roving', ...at(15), ...guests(BEN) })
+    await patch(BEN, roving, { summary: 'My roving', colorId: '5' })
+    await patch(ANA, roving, guests())
+    assert.equal((await move(mine, roving, 'team-cal')).status, 200)
+    await patch(ANA, roving, guests(BEN), '', crew)
+    const back = await get(BEN, roving)
+    assert.deepEqual([back.summary, back.colorId, back.status], ['Roving', '5', 'confirmed'])
+
+    // An organizer who takes themselves off their own list keeps the event.
+    const hosted = await make({ summary: 'Hosted', ...at(20), ...guests(ANA, BEN) })
+    await patch(ANA, hosted, guests(BEN))
+    const kept = await get(ANA, hosted)
+    assert.deepEqual([kept.summary, kept.status], ['Hosted', 'confirmed'])
+
+    // An event moved onto a guest's calendar takes the place of their copy, which a sync tells.
+    const bens = `${CALENDARS}/${BEN}/events`
+    const rule = { role: 'writer', scope: { type: 'user', value: ANA } }
+    await as(BEN, 'POST', `${CALENDARS}/primary/acl`, rule)
+    const handing = await make({ summary: 'Handed', ...at(21), ...guests(BEN) })
+    const token = String((await as(BEN, 'GET', bens)).body.nextSyncToken)
+    assert.equal((await move(mine, handing, BEN)).status, 200)
+    const handed = arr((await as(BEN, 'GET', `${bens}?syncToken=${token}`)).body.items).map(obj)
+    assert.deepEqual(
+      handed.map((ev) => [ev.id, ev.status]),
+      [[handing, 'confirmed']],
+    )
+
+    // So it does of a loaded copy with an id of its own, and of a whole series with its id.
+    const times = { startDateTime: '2027-03-02T10:00:00Z', endDateTime: '2027-03-02T11:00:00Z' }
+    const stamps = { created: '2026-01-01T00:00:00Z', updated: '2026-01-01T00:00:00Z' }
+    const loaded = (id: string, calendarId: string, organizer?: string): JsonValue => ({
+      ...times,
+      ...stamps,
+      id,
+      calendarId,
+      status: 'confirmed',
+      summary: 'Loaded',
+      attendees: JSON.stringify([{ email: BEN }]),
+      details: JSON.stringify({
+        iCalUID: 'loaded@acme.test',
+        ...(organizer === undefined ? {} : { organizer: { email: organizer } }),
+      }),
+    })
+    await add({ events: [loaded('loadedana1', ANA), loaded('loadedben1', BEN, ANA)] })
+    assert.equal((await move(mine, 'loadedana1', BEN)).status, 200)
+    const held = arr((await as(BEN, 'GET', `${bens}?iCalUID=loaded@acme.test`)).body.items)
+    assert.deepEqual(field(held, 'id'), ['loadedana1'])
+    await make({ id: 'shared9', summary: 'Old', ...at(10), ...daily }, '', crew)
+    await patch(ANA, 'shared9_20270303T100000Z', { summary: 'Older' }, '', crew)
+    await make({ id: 'shared9', summary: 'New', ...at(12) })
+    assert.equal((await move(mine, 'shared9', 'team-cal')).status, 200)
+    const there = arr((await as(ANA, 'GET', `${crew}?singleEvents=true`)).body.items).map(obj)
+    const nine = there.filter((ev) => String(ev.id).startsWith('shared9'))
+    assert.deepEqual(field(nine, 'summary'), ['New'])
+
+    // An answer is told to whose event it is, not to another's with its id.
+    await make({ id: 'shared8', summary: 'Anas', ...at(10), ...guests(BEN) })
+    assert.equal((await as(ANA, 'POST', `${CALENDARS}/primary/clear`)).status, 204)
+    await make({ id: 'shared8', summary: 'Cleos', ...at(10), ...guests(ANA, BEN) }, '', mine, CLEO)
+    await patch(BEN, 'shared8', answer('accepted'))
+    for (const who of [ANA, CLEO]) {
+      assert.deepEqual(answers(await get(who, 'shared8')), ['needsAction', 'needsAction'], who)
+    }
+
+    // So does a sync of single events, of each day of a series and of nothing else.
+    const daily3 = await make({ summary: 'Daily', ...at(10), ...daily, ...guests(BEN) })
+    await patch(BEN, daily3, at(14))
+    const single = `${bens}?singleEvents=true`
+    const synced = async (id: string, token: string): Promise<JsonValue[][]> =>
+      arr((await as(BEN, 'GET', `${single}&syncToken=${token}`)).body.items)
+        .map(obj)
+        .filter((ev) => String(ev.id).startsWith(id))
+        .map((ev) => [ev.id ?? null, ev.status ?? null])
+        .sort()
+    const [one, two, three] = ['20270302', '20270303', '20270304'].map((d) => `${daily3}_${d}T`)
+    const since = String((await as(BEN, 'GET', single)).body.nextSyncToken)
+    assert.equal((await move(mine, daily3, BEN)).status, 200)
+    assert.deepEqual(await synced(daily3, since), [
+      [`${one}100000Z`, 'confirmed'],
+      [`${one}140000Z`, 'cancelled'],
+      [`${two}100000Z`, 'confirmed'],
+      [`${two}140000Z`, 'cancelled'],
+      [`${three}100000Z`, 'confirmed'],
+      [`${three}140000Z`, 'cancelled'],
+    ])
+    // Nor of the series where its guest had changed every day of it.
+    const twice = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+    const each = await make({ summary: 'Twice', ...at(10), ...twice, ...guests(BEN) })
+    const both2 = ['20270302', '20270303'].map((d) => `${each}_${d}T100000Z`)
+    for (const id of both2) await patch(BEN, id, { colorId: '5' })
+    const then = String((await as(BEN, 'GET', single)).body.nextSyncToken)
+    assert.equal((await move(mine, each, BEN)).status, 200)
+    assert.deepEqual(
+      await synced(each, then),
+      both2.map((id) => [id, 'confirmed']),
+    )
+
+    // A guest who may not see the others sees themselves alone, in the mail too, and finds none.
+    const closed = {
+      summary: 'Closed',
+      guestsCanSeeOtherGuests: false,
+      source: { url: 'https://x.test' },
+    }
+    const hush = await make({ ...at(18), ...closed, ...guests(BEN, CLEO) }, '?sendUpdates=all')
+    assert.equal(arr((await get(ANA, hush)).attendees).length, 2)
+    const seen = await get(BEN, hush)
+    const people = arr(seen.attendees).map((guest) => obj(guest).email)
+    assert.deepEqual([people, seen.attendeesOmitted, seen.source], [[BEN], undefined, undefined])
+    const found = async (who: string): Promise<number> =>
+      arr((await as(who, 'GET', `${mine}?q=cleo&iCalUID=${hush}@google.com`)).body.items).length
+    assert.deepEqual([await found(ANA), await found(BEN)], [1, 0])
+    // It stays so whatever they write on their copy.
+    const wide = { guestsCanSeeOtherGuests: true, guestsCanModify: true }
+    assert.equal((await as(BEN, 'PATCH', `${mine}/${hush}`, wide)).status, 403)
+    const whole = { ...at(18), ...answer('needsAction') }
+    assert.equal((await as(BEN, 'PUT', `${mine}/${hush}`, whole)).status, 200)
+    const still = arr((await get(BEN, hush)).attendees).map((guest) => obj(guest).email)
+    assert.deepEqual([still, await found(BEN)], [[BEN], 0])
+    const { text, ics } = await last(BEN)
+    for (const part of [text, ics.join('\n')]) assert.ok(part.includes(BEN) && !part.includes(CLEO))
+    await patch(BEN, hush, answer('accepted'))
+    assert.deepEqual(answers(await get(ANA, hush)), ['accepted', 'needsAction'])
+    // Nor do they once taken off.
+    await patch(ANA, hush, guests(CLEO))
+    assert.equal((await get(BEN, hush)).attendees, undefined)
+    process.stdout.write('gws shared event ids passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// A move or an import writes over a private event no more than an edit does, a guest's own event
+// outlives one of its id, and the instances of a series are its own.
+async function testCalendarClashes(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { mine, get, make, patch } = eventCalls(as)
+  try {
+    const rule = { role: 'writerWithoutPrivateAccess', scope: { type: 'user', value: ANA } }
+    await as(BEN, 'POST', `${CALENDARS}/primary/acl`, rule)
+    const bens = `${CALENDARS}/${BEN}/events`
+    const secret = { summary: 'Secret', visibility: 'private', ...at(10) }
+    for (const who of [ANA, BEN])
+      await make({ id: 'same1', ...secret, summary: who }, '', mine, who)
+    const uid = { iCalUID: 'secret@ext' }
+    const own = await make({ ...uid, ...secret }, '', mine, BEN)
+    for (const [path, body] of [
+      [`${mine}/same1/move?destination=${BEN}`],
+      [`${bens}/import`, { ...uid, ...at(12), summary: 'Taken' }],
+    ] as [string, JsonValue?][]) {
+      assert.deepEqual(why(await as(ANA, 'POST', path, body)), needs('writer'), path)
+    }
+    assert.deepEqual(
+      [(await get(BEN, 'same1')).summary, (await get(BEN, own)).summary],
+      [BEN, 'Secret'],
+    )
+    assert.equal((await get(ANA, 'same1')).status, 'confirmed')
+
+    // A loaded instance that does not say which one it is.
+    const row = {
+      id: 'clash1',
+      status: 'confirmed',
+      startDateTime: '2027-03-02T10:00:00Z',
+      endDateTime: '2027-03-02T11:00:00Z',
+      created: '2026-01-01T00:00:00Z',
+      updated: '2026-01-01T00:00:00Z',
+    }
+    const details = JSON.stringify({ recurringEventId: 'weekly1' })
+    await add({
+      events: [
+        { ...row, calendarId: ANA, summary: 'Weekly', details },
+        { ...row, calendarId: BEN, summary: 'Dentist', created: '2026-01-02T00:00:00Z' },
+      ],
+    })
+    await patch(ANA, 'clash1', guests(BEN))
+    const dentist = await get(BEN, 'clash1')
+    assert.deepEqual([dentist.summary, dentist.attendees], ['Dentist', undefined])
+
+    // Nor does a copy under another id hide what a move writes over, or an import's id whose it is.
+    const theirs = JSON.stringify({ iCalUID: 'moves@ext', organizer: { email: ANA } })
+    const [mineToo, hidden] = [
+      { iCalUID: 'moves@ext' },
+      { iCalUID: 'x@ext', visibility: 'private' },
+    ]
+    await add({
+      events: [
+        { ...row, id: 'moves1', calendarId: ANA, details: JSON.stringify(mineToo) },
+        { ...row, id: 'copy1', calendarId: BEN, details: theirs },
+        { ...row, id: 'moves1', calendarId: BEN, summary: 'Own', details: JSON.stringify(hidden) },
+      ],
+    })
+    const moved = await as(ANA, 'POST', `${mine}/moves1/move?destination=${BEN}`)
+    assert.deepEqual(why(moved), needs('writer'))
+    assert.deepEqual(
+      [(await get(BEN, 'moves1')).summary, (await get(BEN, 'copy1')).status],
+      ['Own', 'confirmed'],
+    )
+    // Where it may, the copy and the event with its id both go.
+    await as(BEN, 'PATCH', `${mine}/moves1`, { visibility: 'default' })
+    assert.equal((await as(ANA, 'POST', `${mine}/moves1/move?destination=${BEN}`)).status, 200)
+    const ofIt = arr((await as(BEN, 'GET', `${mine}?iCalUID=moves@ext`)).body.items).map(obj)
+    assert.deepEqual(field(ofIt, 'id'), ['moves1'])
+    // So for the days of a series, by the ids they are written with and those left of what was there.
+    const ofSeries = (id: string, more: Obj = {}): string =>
+      JSON.stringify({ iCalUID: `${id}@ext`, ...more })
+    const rule2 = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+    const slot2 = { dateTime: '2027-03-03T10:00:00Z' }
+    const aDay = { recurringEventId: 'run1', originalStartTime: slot2 }
+    await add({
+      events: [
+        { ...row, id: 'run1', calendarId: ANA, details: ofSeries('run', rule2) },
+        { ...row, id: 'day1', calendarId: ANA, details: ofSeries('run', aDay) },
+        {
+          ...row,
+          id: 'copy2',
+          calendarId: BEN,
+          details: ofSeries('run', { organizer: { email: ANA } }),
+        },
+        { ...row, id: 'run1', calendarId: BEN, details: ofSeries('old', rule2) },
+        { ...row, id: 'run1_20270302T100000Z', calendarId: BEN, summary: 'Stale' },
+        { ...row, id: 'day1', calendarId: BEN, summary: 'Own', details: JSON.stringify(hidden) },
+      ],
+    })
+    const run = `${mine}/run1/move?destination=${BEN}`
+    assert.deepEqual(why(await as(ANA, 'POST', run)), needs('writer'))
+    assert.equal((await get(BEN, 'day1')).summary, 'Own')
+    await as(BEN, 'PATCH', `${mine}/day1`, { visibility: 'default' })
+    assert.equal((await as(ANA, 'POST', run)).status, 200)
+    const days = arr((await as(BEN, 'GET', `${mine}/run1/instances`)).body.items).map(obj)
+    assert.deepEqual(
+      days.map((one) => [
+        one.id,
+        one.summary,
+        ...[one.originalStartTime, one.start].map((time) => Date.parse(String(obj(time).dateTime))),
+      ]),
+      [
+        ['run1_20270302T100000Z', undefined, Date.UTC(2027, 2, 2, 10), Date.UTC(2027, 2, 2, 10)],
+        ['day1', undefined, Date.UTC(2027, 2, 3, 10), Date.UTC(2027, 2, 2, 10)],
+      ],
+    )
+
+    // Nor does a move take a private day of a series to where its mover may read it.
+    const open = 'open1'
+    const shut = { recurringEventId: open, originalStartTime: slot2, visibility: 'private' }
+    await add({
+      events: [
+        { ...row, id: open, calendarId: BEN, details: ofSeries('open', rule2) },
+        { ...row, id: 'shut1', calendarId: BEN, details: ofSeries('open', shut) },
+      ],
+    })
+    assert.equal((await as(ANA, 'GET', `${bens}/${open}`)).body.visibility, undefined)
+    const taken = await as(ANA, 'POST', `${bens}/${open}/move?destination=${ANA}`)
+    assert.deepEqual(why(taken), needs('writer'))
+    assert.equal((await as(ANA, 'GET', `${mine}/${open}`)).status, 404)
+    assert.equal((await get(BEN, open)).status, 'confirmed')
+    // Lone surrogates are written as one character.
+    const half = (iCalUID: string, summary: string): Obj => ({ iCalUID, summary, ...at(15) })
+    const load = async (body: Obj): Promise<number> =>
+      (await as(BEN, 'POST', `${mine}/import`, body)).status
+    const loads = [await load(half('\ud800', 'One')), await load(half('\ud801', 'Two'))]
+    assert.deepEqual(loads, [200, 409])
+
+    // Their own event of one iCalUID, deleted, is not a copy taken off.
+    const both = { ...row, id: 'gone1', details: JSON.stringify({ iCalUID: 'both@ext' }) }
+    await add({
+      events: [
+        { ...both, calendarId: ANA, summary: 'Asked' },
+        { ...both, id: 'gone2', calendarId: BEN, summary: 'Gone', status: 'cancelled' },
+      ],
+    })
+    await patch(ANA, 'gone1', guests(BEN))
+    const gone = await get(BEN, 'gone2')
+    assert.deepEqual([gone.summary, gone.status], ['Gone', 'cancelled'])
+
+    const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=2'] }
+    const series = await make({ summary: 'Daily', ...at(10), ...daily })
+    const token = String((await as(ANA, 'GET', mine)).body.nextSyncToken)
+    await make({ summary: 'Other', ...at(14) })
+    const { body } = await as(ANA, 'GET', `${mine}/${series}/instances?syncToken=${token}`)
+    assert.deepEqual(field(body.items, 'summary'), ['Daily', 'Daily'])
+
+    // A calendar's end is that of its events for their guests, whom nobody mails (live).
+    const team = String((await as(ANA, 'POST', CALENDARS, { summary: 'Team' })).body.id)
+    const crew = `${CALENDARS}/${team}/events`
+    const box = '/gmail/v1/users/me/messages'
+    for (const [events, end] of [
+      [crew, ['DELETE', `${CALENDARS}/${team}`]],
+      [mine, ['POST', `${CALENDARS}/primary/clear`]],
+    ] as [string, [string, string]][]) {
+      const once = await make({ summary: 'Once', ...at(16), ...guests(BEN) }, '', events)
+      const often = await make(
+        { summary: 'Often', ...at(17), ...daily, ...guests(BEN) },
+        '',
+        events,
+      )
+      const [, second] = arr((await as(BEN, 'GET', `${mine}/${often}/instances`)).body.items)
+      const day = String(obj(second).id)
+      await patch(ANA, day, { summary: 'Other day' }, '', events)
+      await patch(BEN, once, answer('accepted'))
+      const mails = (await as(BEN, 'GET', box)).body
+      assert.equal((await as(ANA, ...end)).status, 204)
+      const [one, all, changed] = [await get(BEN, once), await get(BEN, often), await get(BEN, day)]
+      assert.deepEqual(
+        [one, all, changed].map((ev) => ev.status),
+        ['cancelled', 'cancelled', 'cancelled'],
+        end[1],
+      )
+      assert.deepEqual([one.sequence, all.sequence, answers(one)], [1, 1, ['accepted']])
+      assert.deepEqual((await as(BEN, 'GET', box)).body, mails)
+      const late = await patch(BEN, once, answer('declined'))
+      assert.deepEqual([late.status, answers(late)], ['cancelled', ['declined']])
+    }
+    process.stdout.write('gws calendar clashes passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What Calendar's mail says of a repeating event, an odd title and an answer given for somebody.
+async function testInvitationMail(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { get, make, patch, drop, last } = eventCalls(as)
+  const ALL = '?sendUpdates=all'
+  const box = '/gmail/v1/users/me/messages'
+  const mails = async (who: string): Promise<number> =>
+    arr((await as(who, 'GET', box)).body.messages ?? []).length
+  try {
+    // Mondays at 23:00 in Chicago are Tuesdays in UTC.
+    const zone = 'America/Chicago'
+    const late = {
+      start: { dateTime: '2027-03-01T23:00:00', timeZone: zone },
+      end: { dateTime: '2027-03-02T00:30:00', timeZone: zone },
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3'],
+    }
+    const title = 'Late\r\nBcc: x@y.test\r\n\r\nshift'
+    const shift = await make({ summary: title, ...late, ...guests(BEN) }, ALL)
+    const { subject, ics } = await last(BEN)
+    assert.match(subject, /^Invitation: Late Bcc: x@y\.test shift @ Tue Mar 2/)
+    for (const line of [
+      `DTSTART;TZID=${zone}:20270301T230000`,
+      `DTEND;TZID=${zone}:20270302T003000`,
+      'RRULE:FREQ=WEEKLY;COUNT=3;BYDAY=MO',
+    ])
+      assert.ok(ics.includes(line), `${line} in ${ics.join('\n')}`)
+    await patch(ANA, `${shift}_20270309T050000Z`, { location: 'Dock' }, ALL)
+    const one = (await last(BEN)).ics
+    for (const line of [`UID:${shift}@google.com`, 'RECURRENCE-ID:20270309T050000Z'])
+      assert.ok(one.includes(line), `${line} in ${one.join('\n')}`)
+
+    // A write that changes nothing for a guest mails nobody.
+    const before = await mails(BEN)
+    await patch(ANA, shift, {}, ALL)
+    await patch(ANA, shift, { reminders: { useDefault: false } }, ALL)
+    assert.equal(await mails(BEN), before)
+
+    // A quoted name in the file has no quote of its own.
+    const team = { id: 'team-cal', summary: 'Team "A", Oslo', timeZone: 'UTC', owner: ANA }
+    await add({ calendars: [team] })
+    await make({ summary: 'Named', ...at(19), ...guests(BEN) }, ALL, `${CALENDARS}/team-cal/events`)
+    const named = (await last(BEN)).ics.find((line) => line.startsWith('ORGANIZER'))
+    assert.equal(named, `ORGANIZER;CN="Team 'A', Oslo":mailto:team-cal`)
+
+    // An id of its own is text there, whatever it holds, and a rule has no line break.
+    const broken = { summary: 'Id', iCalUID: 'a;b\r\nX-A:1\rX-B:1', ...at(11) }
+    await make({ ...broken, ...guests(BEN) }, ALL)
+    const uids = (await last(BEN)).ics.filter((line) => /UID|X-/.test(line))
+    assert.deepEqual(uids, ['UID:a\\;b\\nX-A:1\\nX-B:1'])
+    const split = { ...at(11), recurrence: ['RRULE;X=a\r\nY:FREQ=DAILY'] }
+    assert.equal((await as(ANA, 'POST', `${CALENDARS}/primary/events`, split)).status, 400)
+
+    // A whole day that ends where it starts is in the year it starts in.
+    const eve = { start: { date: '2027-01-01' }, end: { date: '2027-01-01' } }
+    await make({ summary: 'Eve', ...eve, ...guests(BEN) }, ALL)
+    assert.match((await last(BEN)).subject, /Eve @ Fri Jan 1, 2027 \(/)
+
+    // Another zone moves the later days of a series, if not its first.
+    const phoenix = (time: Obj): Obj => ({ ...time, timeZone: 'America/Phoenix' })
+    const weekly = await make({ summary: 'Weekly', ...late, ...guests(BEN) })
+    await patch(BEN, weekly, answer('accepted'))
+    const { start: opens, end: closes } = await get(ANA, weekly)
+    await patch(ANA, weekly, { start: phoenix(obj(opens)), end: phoenix(obj(closes)) }, ALL)
+    assert.match((await last(BEN)).text, /Changed: time/)
+    // So they are asked again (live).
+    const rezoned = await get(BEN, weekly)
+    assert.deepEqual([answers(rezoned), rezoned.sequence], [['needsAction'], 1])
+
+    // Who answers is whose copy it is, whoever wrote it there.
+    const rule = { role: 'writer', scope: { type: 'user', value: CLEO } }
+    await as(BEN, 'POST', `${CALENDARS}/primary/acl`, rule)
+    const plan = await make({ summary: 'Plan', ...at(16), ...guests(BEN) })
+    await patch(CLEO, plan, answer('accepted'), ALL, `${CALENDARS}/${BEN}/events`)
+    const { text } = await last(ANA)
+    assert.ok(text.includes('Ben Low has accepted this invitation'), text)
+
+    // What mail says first, whom it names, and that a color or a reminder is not worth one (live).
+    for (const who of [ANA, BEN]) {
+      await as(who, 'PATCH', `${CALENDARS}/primary`, { timeZone: 'UTC' })
+    }
+    const start = async (who: string): Promise<string> => (await last(who)).text.split('\n\n')[0]!
+    const lunch = await make({ summary: 'Lunch', ...at(12), ...guests(BEN) }, ALL)
+    assert.equal(await start(BEN), 'Lunch\nTue Mar 2, 2027 12pm - 1pm (UTC)')
+    const quiet = await mails(BEN)
+    const lone = { colorId: '4', transparency: 'transparent', visibility: 'private' }
+    await patch(ANA, lunch, { ...lone, ...guests(BEN, CLEO) }, ALL)
+    const slot = (hour: number): Obj => ({
+      dateTime: `2027-03-02T${String(hour)}:00:00+01:00`,
+      timeZone: 'Europe/Oslo',
+    })
+    await patch(ANA, lunch, { start: slot(13), end: slot(14) }, ALL)
+    assert.equal(await mails(BEN), quiet)
+    await patch(ANA, lunch, { ...at(13), location: 'Dock', description: 'New', summary: 'L' }, ALL)
+    const changed = 'This event has been updated\nChanged: title, time, location, description'
+    assert.equal(await start(BEN), changed)
+    // A whole day in place of its 24 hours is another time.
+    const whole = {
+      start: { dateTime: '2027-03-02T00:00:00Z' },
+      end: { dateTime: '2027-03-03T00:00:00Z' },
+    }
+    const span = await make({ summary: 'Span', ...whole, ...guests(BEN) }, ALL)
+    const dates = {
+      start: { date: '2027-03-02', dateTime: null },
+      end: { date: '2027-03-03', dateTime: null },
+    }
+    await patch(ANA, span, dates, ALL)
+    assert.equal(await start(BEN), 'This event has been updated\nChanged: time')
+    await as(ANA, 'DELETE', `${CALENDARS}/primary/events/${lunch}${ALL}`)
+    assert.equal(await start(BEN), 'This event has been canceled and removed from your calendar.')
+    assert.ok(!(await last(BEN)).text.includes('- optional'))
+    const maybe = { attendees: [{ email: BEN, optional: true }] }
+    await make({ summary: 'Maybe', ...at(11), ...maybe }, ALL, `${CALENDARS}/team-cal/events`)
+    const asked = (await last(BEN)).text
+    assert.ok(asked.endsWith(`Guests\n${BEN} - optional`) && !asked.includes('Organizer'), asked)
+
+    // The reader's zone, but for a calendar in UTC that of who writes (live).
+    await as(BEN, 'PATCH', `${CALENDARS}/primary`, { timeZone: 'Asia/Ho_Chi_Minh' })
+    const seven = async (who: string, to: string): Promise<string> => {
+      await make({ summary: 'Zone', ...at(10), ...guests(to) }, ALL, undefined, who)
+      return (await last(to)).subject
+    }
+    for (const [who, to] of [
+      [ANA, BEN],
+      [BEN, ANA],
+    ] as const) {
+      assert.match(await seven(who, to), /5pm - 6pm \(GMT\+7\)/)
+    }
+
+    // A guest who sets their copy to cancelled declines, as one who deletes it does.
+    await patch(BEN, plan, { status: 'cancelled' }, ALL)
+    assert.deepEqual(answers(await get(ANA, plan)), ['declined'])
+    assert.match((await last(ANA)).subject, /^Declined: Plan/)
+    // Live, it stays so whatever they send, until a new time asks them again.
+    assert.equal((await patch(BEN, plan, { status: 'confirmed' })).status, 'cancelled')
+    await patch(ANA, plan, { summary: 'Plan B' })
+    // Named again without an answer, they are asked again on both calendars.
+    const renamed = await make({ summary: 'Named', ...at(11), ...guests(BEN) })
+    await drop(BEN, renamed)
+    await patch(ANA, renamed, guests(BEN, CLEO))
+    assert.equal((await get(BEN, renamed)).status, 'confirmed')
+    // An end alone, or the same time said in another zone, does not ask again.
+    await patch(ANA, plan, { end: at(20).end ?? null })
+    const oslo = { timeZone: 'Europe/Oslo' }
+    await patch(ANA, plan, { start: oslo, end: oslo })
+    assert.equal((await get(BEN, plan)).status, 'cancelled')
+    await patch(ANA, plan, at(18))
+    const again = await get(BEN, plan)
+    assert.deepEqual([again.status, answers(again)], ['confirmed', ['needsAction']])
+
+    // Nor for good: an answer brings a copy back, of one day of a series too (live).
+    await drop(BEN, plan)
+    assert.equal((await patch(BEN, plan, answer('tentative'), ALL)).status, 'confirmed')
+    assert.ok((await last(ANA)).ics.includes('STATUS:CONFIRMED'))
+    assert.deepEqual(answers(await get(ANA, plan)), ['tentative'])
+    const daily = (count: number): Obj => ({
+      recurrence: [`RRULE:FREQ=DAILY;COUNT=${String(count)}`],
+    })
+    const run = await make({ summary: 'Run', ...at(10), ...daily(3), ...guests(BEN) }, ALL)
+    const day = (n: number): string => `${run}_2027030${String(n)}T100000Z`
+    const second = day(3)
+    await drop(BEN, second)
+    assert.equal((await patch(BEN, second, answer('accepted'))).status, 'confirmed')
+    // More days ask again, with a mail, and a day that had changed is back as it was.
+    await patch(ANA, second, { summary: 'Special' })
+    await drop(BEN, run)
+    await patch(ANA, run, daily(4), ALL)
+    assert.equal(await start(BEN), 'This event has been updated\nChanged: time')
+    const names = await Promise.all([2, 3, 4, 5].map(async (n) => (await get(BEN, day(n))).summary))
+    assert.deepEqual(names, ['Run', 'Special', 'Run', 'Run'])
+
+    // A day with a color of the organizer's alone goes with the guest's series, keeps what is the
+    // guest's, and is taken from them as any other.
+    const shown = async (series: string): Promise<JsonValue[][]> => {
+      const all = `${CALENDARS}/primary/events?singleEvents=true&iCalUID=${series}@google.com`
+      return arr((await as(BEN, 'GET', all)).body.items)
+        .map(obj)
+        .map((ev) => [ev.summary ?? null, ev.location ?? null, ev.colorId ?? null])
+    }
+    const tinted = await make({ summary: 'Tint', ...at(10), ...daily(3), ...guests(BEN) })
+    const tint = `${tinted}_20270304T100000Z`
+    await patch(ANA, tint, { colorId: '3' })
+    await patch(BEN, tinted, { summary: 'Mine', colorId: '9' })
+    await patch(BEN, tinted, answer('accepted'))
+    await patch(ANA, tint, { location: 'Dock' })
+    const plain = ['Mine', null, '9']
+    assert.deepEqual(await shown(tinted), [plain, plain, ['Mine', 'Dock', '9']])
+    await patch(ANA, tint, guests())
+    assert.deepEqual(await shown(tinted), [plain, plain])
+    const tinted2 = await make({ summary: 'Tint', ...at(10), ...daily(3), ...guests(BEN) })
+    await patch(ANA, `${tinted2}_20270304T100000Z`, { colorId: '3' })
+    await drop(BEN, tinted2)
+    assert.deepEqual(await shown(tinted2), [])
+
+    // What is left to one taken off takes no write (live).
+    await patch(ANA, plan, guests())
+    const off = await as(BEN, 'PATCH', `${CALENDARS}/primary/events/${plan}`, { colorId: '1' })
+    assert.deepEqual(why(off), [403, 'forbidden', 'Forbidden'])
+
+    // A guest is asked once, a blank title is none, and a copy is free where the event is (live).
+    const twice = { attendees: [{ email: BEN }, { email: BEN.toUpperCase() }] }
+    const free = await make({ summary: '', transparency: 'transparent', ...at(11), ...twice })
+    const [anas, bens] = [await get(ANA, free), await get(BEN, free)]
+    assert.deepEqual([answers(anas), 'summary' in anas], [['needsAction'], false])
+    assert.equal(bens.transparency, 'transparent')
+    // The organizer's change of it reaches the copy, and the guest's own outlives being taken off.
+    const busy = async (): Promise<JsonValue> => (await get(BEN, free)).transparency ?? null
+    await patch(ANA, free, { transparency: 'opaque' })
+    assert.equal(await busy(), null)
+    await patch(BEN, free, { transparency: 'transparent' })
+    await patch(ANA, free, { location: 'Dock' })
+    await patch(ANA, free, guests())
+    await patch(ANA, free, guests(BEN))
+    assert.equal(await busy(), 'transparent')
+    // Busy where the event is free is theirs as well.
+    await patch(ANA, free, { transparency: 'transparent' })
+    await patch(BEN, free, { transparency: 'opaque' })
+    await patch(ANA, free, guests())
+    await patch(ANA, free, guests(BEN))
+    assert.equal(await busy(), null)
+
+    // Neither a copy nor one day of a series moves, and what guests may do is the organizer's (live).
+    const to = `move?destination=team-cal`
+    const move = (who: string, id: string): Promise<Answer> =>
+      as(who, 'POST', `${CALENDARS}/primary/events/${id}/${to}`)
+    await as(ANA, 'POST', `${CALENDARS}/team-cal/acl`, {
+      role: 'writer',
+      scope: { type: 'user', value: BEN },
+    })
+    const cannot = 'Cannot change the organizer of'
+    assert.deepEqual(why(await move(BEN, free)), [
+      400,
+      'cannotChangeOrganizer',
+      `${cannot} attendees copy of the event.`,
+    ])
+    assert.deepEqual(why(await move(ANA, `${shift}_20270316T040000Z`)), [
+      400,
+      'cannotChangeOrganizerOfInstance',
+      `${cannot} an instance.`,
+    ])
+    const right = { guestsCanModify: true }
+    assert.deepEqual(why(await as(BEN, 'PATCH', `${CALENDARS}/primary/events/${free}`, right)), [
+      403,
+      'forbiddenForNonOrganizer',
+      'Shared properties can only be changed by the organizer of the event.',
+    ])
+    process.stdout.write('gws invitation mail passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// A value of the wrong kind is made to fit or left out, on a calendar and in a list as on an event.
+async function testCalendarKinds(): Promise<void> {
+  const { home, as } = await sharedCalendars()
+  try {
+    const made = await as(ANA, 'POST', CALENDARS, {
+      summary: 5,
+      description: 'Plans',
+      location: 'Oslo',
+      timeZone: 'Europe/Oslo',
+    })
+    const id = String(made.body.id)
+    const crew = `${CALENDARS}/${id}`
+    const wrong = { summary: {}, description: 7, location: {}, timeZone: {} }
+    const kept = (await as(ANA, 'PATCH', crew, wrong)).body
+    assert.deepEqual(
+      [made.body.summary, kept.summary, kept.description, kept.location, kept.timeZone],
+      ['5', '5', '7', 'Oslo', 'Europe/Oslo'],
+    )
+    const entry = `${CALENDAR_LIST}/${id}`
+    const reminders = [{ method: 'popup', minutes: 5 }]
+    const set = { colorId: 7, summaryOverride: 5, hidden: 'true', defaultReminders: reminders }
+    const first = (await as(ANA, 'PATCH', entry, set)).body
+    assert.deepEqual([first.colorId, first.summaryOverride, first.hidden], ['7', '5', true])
+    const bad = {
+      colorId: {},
+      summaryOverride: {},
+      hidden: {},
+      defaultReminders: 'x',
+      notificationSettings: 5,
+    }
+    const { etag: _, ...still } = (await as(ANA, 'PATCH', entry, bad)).body
+    const { etag: __, ...before } = first
+    assert.deepEqual(still, before)
+    process.stdout.write('gws calendar kinds passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What a write leaves as it was, and what sharing a calendar does not let somebody do.
+async function testCalendarUpkeep(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { get, make, patch } = eventCalls(as)
+  const acl = `${CALENDARS}/primary/acl`
+  const share = (role: string, value: string, id = 'primary'): Promise<Answer> =>
+    as(ANA, 'POST', `${CALENDARS}/${id}/acl`, { role, scope: { type: 'user', value } })
+  try {
+    // A reader reads no rule, and a writer changes none and clears nothing.
+    await share('reader', CLEO)
+    await share('reader', BEN)
+    const anas = `${CALENDARS}/${ANA}`
+    assert.equal((await as(BEN, 'GET', `${anas}/acl/user:${ANA}`)).status, 403)
+    await share('writer', BEN)
+    for (const [method, path, body] of [
+      ['PATCH', `${anas}/acl/user:${CLEO}`, { role: 'owner' }],
+      ['POST', `${anas}/clear`],
+    ] as [string, string, JsonValue?][]) {
+      assert.deepEqual(why(await as(BEN, method, path, body)), needs('owner'), path)
+    }
+    assert.equal((await as(BEN, 'GET', `${CALENDAR_LIST}/${ANA}`)).body.primary, undefined)
+    for (const scope of [{ type: 'users', value: BEN }, { type: 'user' }]) {
+      assert.equal((await as(ANA, 'POST', acl, { role: 'reader', scope })).status, 400)
+    }
+
+    // An address is one, a role is said, and a rule stays whose it is (live).
+    const named = [400, 'invalid', 'Invalid scope value.']
+    for (const value of [undefined, '', 'nope']) {
+      const scope = { type: 'user', ...(value === undefined ? {} : { value }) }
+      assert.deepEqual(why(await as(ANA, 'POST', acl, { role: 'reader', scope })), named, value)
+    }
+    const cleos = `${acl}/user:${CLEO}`
+    const unsaid = await as(ANA, 'PATCH', cleos, { role: null })
+    assert.deepEqual(why(unsaid), [400, 'required', 'Missing role.'])
+    const other = await as(ANA, 'PATCH', cleos, { scope: { type: 'user', value: BEN } })
+    assert.deepEqual(why(other), [403, 'invalidAclId', 'Provided acl id is invalid.'])
+    const same = { role: 'writer', scope: { type: 'user', value: CLEO } }
+    assert.equal((await as(ANA, 'PATCH', cleos, same)).body.role, 'writer')
+
+    // A change to one field leaves the others, and a calendar has a name.
+    const said = { summary: 'Crew', description: 'd', location: 'Oslo' }
+    const id = String((await as(ANA, 'POST', CALENDARS, said)).body.id)
+    const crew = `${CALENDARS}/${id}`
+    const moved = (await as(ANA, 'PATCH', crew, { timeZone: 'Europe/Oslo' })).body
+    assert.deepEqual([moved.summary, moved.description, moved.location], ['Crew', 'd', 'Oslo'])
+    for (const summary of ['', null]) {
+      const blank = await as(ANA, 'PATCH', crew, { summary })
+      assert.deepEqual(why(blank), [400, 'required', 'Missing summary.'])
+    }
+    const small = await as(ANA, 'PATCH', crew, { timeZone: 'europe/oslo' })
+    assert.deepEqual(why(small), [400, 'invalid', 'Invalid Value'])
+
+    // Each person's settings outlive a change of role.
+    const entry = `${CALENDAR_LIST}/${id}`
+    await share('reader', BEN, id)
+    const bad = await as(BEN, 'POST', CALENDAR_LIST, { id, colorId: '99' })
+    assert.deepEqual(why(bad), [400, 'invalid', 'Invalid color.'])
+    const nothing = await as(BEN, 'POST', CALENDAR_LIST, {})
+    assert.deepEqual(why(nothing), [400, 'required', 'Missing resource.'])
+    await as(BEN, 'POST', CALENDAR_LIST, { id, summaryOverride: 'mine' })
+    const bell = async (method: string): Promise<Answer> =>
+      as(BEN, 'PATCH', entry, { defaultReminders: [{ method, minutes: -5 }] })
+    assert.deepEqual((await bell('popup')).body.defaultReminders, [{ method: 'popup', minutes: 0 }])
+    assert.equal((await bell('fax')).status, 400)
+    const set = {
+      defaultReminders: [{ method: 'popup', minutes: 5 }],
+      notificationSettings: { notifications: [{ type: 'eventCreation', method: 'email' }] },
+    }
+    await as(BEN, 'PATCH', entry, set)
+    await share('writer', BEN, id)
+    const listed = (await as(BEN, 'GET', entry)).body
+    const { defaultReminders, notificationSettings, summaryOverride } = listed
+    assert.deepEqual([{ defaultReminders, notificationSettings }, summaryOverride], [set, 'mine'])
+
+    // The other's copy has a new time of change where it changed, and only there.
+    const one = await make({ summary: 'S', ...at(16), ...guests(BEN) })
+    const times = async (): Promise<(JsonValue | undefined)[]> => [
+      (await get(ANA, one)).updated,
+      (await get(BEN, one)).updated,
+    ]
+    const [made] = await times()
+    await patch(BEN, one, { colorId: '2' })
+    assert.equal((await times())[0], made)
+    await patch(BEN, one, answer('accepted'))
+    const [answered, asked] = await times()
+    assert.notEqual(answered, made)
+    await patch(ANA, one, { location: 'Pier' })
+    assert.notEqual((await times())[1], asked)
+
+    // All of it is in the rows, and a rule that came as one is taken back like any other.
+    await as(BEN, 'DELETE', entry)
+    const loud = { calendarId: BEN, scope: 'user', value: CLEO.toUpperCase(), role: 'writer' }
+    await add({ calendarRules: [loud] })
+    const again = (await as(ANA, 'GET', crew)).body
+    assert.deepEqual([again.description, again.location], ['d', 'Oslo'])
+    assert.equal((await as(BEN, 'GET', entry)).status, 404)
+    const bens = `${CALENDARS}/${BEN}/events`
+    assert.equal((await as(CLEO, 'GET', bens)).status, 200)
+    await as(BEN, 'DELETE', `${acl}/user:${CLEO}`)
+    assert.equal((await as(CLEO, 'GET', bens)).status, 404)
+    process.stdout.write('gws calendar upkeep passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What a world loads for a calendar reaches it however its address is written, or is refused.
+async function testCalendarRows(): Promise<void> {
+  const made = ['x@group.calendar.google.com', 'x@import.calendar.google.com', 'x']
+  const own = ['x@acme.test', 'x@notcalendar.google.com']
+  assert.deepEqual(
+    [...made, ...own].filter((id) => isPersonal({ id })),
+    own,
+  )
+  const { home, as, add } = await sharedCalendars()
+  try {
+    const row = {
+      id: 'loudrow1',
+      status: 'confirmed',
+      summary: 'Board',
+      startDateTime: '2027-03-02T10:00:00Z',
+      endDateTime: '2027-03-02T11:00:00Z',
+      created: '2026-01-01T00:00:00Z',
+      updated: '2026-01-01T00:00:00Z',
+    }
+    const calendarId = BEN.toUpperCase()
+    const rule = { calendarId, scope: 'user', value: ANA, role: 'reader' }
+    const listing = { calendarId, person: ANA, listed: true, settings: '{"summaryOverride":"B"}' }
+    await add({
+      events: [{ ...row, calendarId }],
+      calendarRules: [rule],
+      calendarListings: [listing],
+    })
+    assert.equal(
+      (await as(ANA, 'GET', `${CALENDARS}/${BEN}/events/loudrow1`)).body.summary,
+      'Board',
+    )
+    assert.equal((await as(ANA, 'GET', `${CALENDAR_LIST}/${BEN}`)).body.summaryOverride, 'B')
+
+    // An event may be loaded with an organizer from elsewhere, and its owner still asks guests to it.
+    const outer = {
+      ...row,
+      id: 'outer1',
+      details: JSON.stringify({ organizer: { email: OUTSIDER } }),
+    }
+    const jos = ['Jo.Doe@gmail.com', 'jodoe@gmail.com']
+    await add({
+      gmailUsers: [{ email: jos[0]! }],
+      calendars: [
+        { id: 'team-cal', summary: 'Crew', timeZone: 'UTC', owner: ANA },
+        { id: jos[1]!, summary: 'Jo', timeZone: 'Europe/Oslo' },
+      ],
+      events: [
+        { ...outer, calendarId: 'team-cal' },
+        { ...outer, calendarId: ANA },
+      ],
+    })
+    const team = (await as(ANA, 'GET', `${CALENDARS}/team-cal/events/outer1`)).body
+    assert.equal(obj(team.organizer).email, OUTSIDER)
+    const asked = { attendees: [{ email: BEN }] }
+    const changed = await as(ANA, 'PATCH', `${CALENDARS}/primary/events/outer1`, asked)
+    assert.deepEqual(field(changed.body.attendees, 'email'), [BEN])
+
+    // What guests may do is the import's to say, and on an owner's calendar theirs.
+    const rights = { guestsCanModify: true, guestsCanSeeOtherGuests: false }
+    const { attendees: _, ...rest } = changed.body
+    const opened = { ...rest, attendees: [], ...rights }
+    const put = await as(ANA, 'PUT', `${CALENDARS}/primary/events/outer1`, opened)
+    const brought = {
+      iCalUID: 'x@ext',
+      start: { dateTime: '2027-03-02T10:00:00Z' },
+      end: { dateTime: '2027-03-02T11:00:00Z' },
+      organizer: { email: OUTSIDER },
+      attendees: [{ email: ANA }],
+    }
+    const imports = `${CALENDARS}/primary/events/import`
+    assert.equal((await as(ANA, 'POST', imports, brought)).status, 200)
+    const twice = await as(ANA, 'POST', imports, { ...brought, ...rights })
+    for (const { body } of [put, twice]) {
+      const { guestsCanModify, guestsCanSeeOtherGuests } = body
+      assert.deepEqual({ guestsCanModify, guestsCanSeeOtherGuests }, rights)
+    }
+
+    // One address, however it is written, has one calendar.
+    const body = new URLSearchParams({ refresh_token: `default:${jos[0]!}` })
+    await fetch(`${home.endpoint}/token`, { method: 'POST', body })
+    const list = (await as(jos[0]!, 'GET', CALENDAR_LIST)).body.items
+    assert.deepEqual(field(list, 'timeZone'), ['Europe/Oslo'])
+
+    for (const wrong of [{ role: 'boss' }, { scope: 'team' }]) {
+      assert.equal((await fetch(`${home.endpoint}/reset`, { method: 'POST' })).status, 200)
+      const calendarRules = [{ ...rule, value: CLEO, ...wrong }]
+      await add({ gmailUsers: [{ email: BEN }], calendarRules })
+      const { status, body } = await as(BEN, 'GET', CALENDAR_LIST)
+      assert.equal(status, 500)
+      assert.match(JSON.stringify(body), /has a rule of no such (role|scope)/)
+    }
+    process.stdout.write('gws calendar rows passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
+// What reaches a guest's copy where the simple case would hide a mistake.
+async function testGuestCopies(): Promise<void> {
+  const { home, as, add } = await sharedCalendars()
+  const { mine, get, make, patch, drop } = eventCalls(as)
+  const instant = (time?: JsonValue): string =>
+    new Date(String(obj(time).dateTime)).toISOString().slice(0, 16)
+  const days = async (who: string, series: string, query = ''): Promise<JsonValue[][]> =>
+    arr((await as(who, 'GET', `${mine}/${series}/instances${query}`)).body.items)
+      .map(obj)
+      .map((one) => [
+        instant(one.originalStartTime).slice(5, 10),
+        one.status ?? null,
+        one.summary ?? null,
+        ...answers(one),
+      ])
+  const daily = { recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] }
+  try {
+    // A series whose copy has ids of its own, and a changed instance with one too.
+    const row = {
+      status: 'confirmed',
+      summary: 'Board',
+      startDateTime: '2027-03-02T10:00:00Z',
+      endDateTime: '2027-03-02T11:00:00Z',
+      created: '2026-01-01T00:00:00Z',
+      updated: '2026-01-01T00:00:00Z',
+      attendees: JSON.stringify([{ email: BEN }, { email: CLEO }]),
+    }
+    const third = { startDateTime: '2027-03-03T10:00:00Z', endDateTime: '2027-03-03T11:00:00Z' }
+    const originalStartTime = { dateTime: '2027-03-03T10:00:00Z' }
+    const seeded = (owner: string, person: string, organizer?: string): JsonValue[] => {
+      const uid = {
+        iCalUID: 'board@acme.test',
+        ...(organizer ? { organizer: { email: organizer } } : {}),
+      }
+      const change = { ...uid, recurringEventId: `series${owner}1`, originalStartTime }
+      return [
+        {
+          ...row,
+          id: `series${owner}1`,
+          calendarId: person,
+          details: JSON.stringify({ ...uid, ...daily }),
+        },
+        {
+          ...row,
+          ...third,
+          id: `exc${owner}1`,
+          calendarId: person,
+          details: JSON.stringify(change),
+        },
+      ]
+    }
+    await add({ events: [...seeded('ana', ANA), ...seeded('ben', BEN, ANA)] })
+    // One its guest deletes and then answers is back, with the day that has an id of its own.
+    const text = JSON.stringify([...seeded('eva', ANA), ...seeded('eve', BEN, ANA)])
+    await add({ events: arr(JSON.parse(text.replaceAll('board@', 'evening@')) as JsonValue) })
+    await patch(ANA, 'exceva1', { summary: 'Off site' })
+    await drop(BEN, 'serieseve1')
+    await patch(BEN, 'serieseve1', answer('accepted'))
+    const evening = (await days(BEN, 'serieseve1')).map(([day, status, name]) => [
+      day,
+      status,
+      name,
+    ])
+    assert.deepEqual(evening.sort(), [
+      ['03-02', 'confirmed', 'Board'],
+      ['03-03', 'confirmed', 'Off site'],
+      ['03-04', 'confirmed', 'Board'],
+    ])
+    await patch(ANA, 'excana1', { summary: 'Off site' })
+    const [one, other] = [
+      ['03-02', 'confirmed', 'Board'],
+      ['03-04', 'confirmed', 'Board'],
+    ]
+    const open = ['needsAction', 'needsAction']
+    assert.deepEqual((await days(BEN, 'seriesben1')).sort(), [
+      [...one, ...open],
+      ['03-03', 'confirmed', 'Off site', ...open],
+      [...other, ...open],
+    ])
+    await patch(BEN, 'excben1', answer('accepted'))
+    assert.deepEqual((await days(ANA, 'seriesana1')).sort(), [
+      [...one, ...open],
+      ['03-03', 'confirmed', 'Off site', 'accepted', 'needsAction'],
+      [...other, ...open],
+    ])
+    await patch(ANA, 'excana1', guests(CLEO))
+    await patch(ANA, 'excana1', guests(BEN, CLEO))
+    const single = `${mine}?singleEvents=true&iCalUID=board@acme.test`
+    assert.equal(arr((await as(BEN, 'GET', single)).body.items).length, 3)
+    await patch(ANA, 'seriesana1_20270304T100000Z', { summary: 'Late' })
+    await patch(ANA, 'seriesana1', { recurrence: ['RRULE:FREQ=WEEKLY;COUNT=2'] })
+    assert.deepEqual(
+      (await days(BEN, 'seriesben1')).map(([day, status]) => [day, status]),
+      [
+        ['03-02', 'confirmed'],
+        ['03-09', 'confirmed'],
+      ],
+    )
+
+    // A changed instance that does not say which it is reaches nobody's, and never a whole series.
+    const vague = JSON.stringify({ iCalUID: 'board@acme.test', recurringEventId: 'seriesana1' })
+    await add({ events: [{ ...row, ...third, id: 'vague1', calendarId: ANA, details: vague }] })
+    await patch(ANA, 'vague1', { summary: 'Vague' })
+    await drop(ANA, 'vague1')
+    assert.deepEqual(
+      [(await get(BEN, 'seriesben1')).summary, (await get(BEN, 'seriesben1')).status],
+      ['Board', 'confirmed'],
+    )
+
+    // Of two events with one iCalUID, a guest's copy is the one that follows its organizer.
+    const lunch = (
+      id: string,
+      calendarId: string,
+      details: Record<string, JsonValue> = {},
+    ): JsonValue => ({
+      ...row,
+      id,
+      calendarId,
+      details: JSON.stringify({ iCalUID: 'lunch@acme.test', ...details }),
+    })
+    const anas = { organizer: { email: ANA } }
+    await add({
+      events: [lunch('a1ben', BEN), lunch('b2ben', BEN, anas), lunch('c3ana', ANA)],
+    })
+    await patch(ANA, 'c3ana', { summary: 'Lunch' })
+    const lunches = [await get(BEN, 'a1ben'), await get(BEN, 'b2ben')].map((one) => one.summary)
+    assert.deepEqual(lunches, ['Board', 'Lunch'])
+
+    // One asked to a single loaded instance hears when its series goes.
+    const uid = { iCalUID: 'lone@acme.test' }
+    const only = { ...uid, recurringEventId: 'lone1', originalStartTime }
+    await add({
+      events: [
+        { ...obj(lunch('lone1', ANA, { ...uid, ...daily })), attendees: '[]' },
+        { ...obj(lunch('lonexc1', ANA, only)), ...third },
+        { ...obj(lunch('lonben1', BEN, { ...only, ...anas })), ...third },
+      ],
+    })
+    await drop(ANA, 'lone1')
+    assert.equal((await get(BEN, 'lonben1')).status, 'cancelled')
+
+    // Loaded instances that do not say which they are, of a series that is not there: each is
+    // found by an iCalUID of its own, or by its time where they share one.
+    const gone = (id: string, calendarId: string, iCalUID: string, day: string): JsonValue => ({
+      ...obj(
+        lunch(id, calendarId, {
+          iCalUID,
+          recurringEventId: 'gone1',
+          ...(calendarId === ANA ? {} : anas),
+        }),
+      ),
+      startDateTime: `2027-03-${day}T10:00:00Z`,
+      endDateTime: `2027-03-${day}T11:00:00Z`,
+    })
+    const [shared, lone] = ['gone@acme.test', 'gone9@acme.test']
+    await add({
+      events: [
+        gone('gone4', ANA, shared, '04'),
+        gone('gone5', ANA, shared, '05'),
+        gone('gone9', ANA, lone, '09'),
+        gone('gone4_ben', BEN, shared, '04'),
+        gone('gone5_ben', BEN, shared, '05'),
+        gone('gone9_ben', BEN, lone, '09'),
+      ],
+    })
+    await patch(BEN, 'gone9_ben', { ...at(18), ...answer('declined') })
+    assert.deepEqual(answers(await get(ANA, 'gone9')), ['declined', 'needsAction'])
+    await patch(ANA, 'gone9', { ...at(20) })
+    assert.equal(instant((await get(BEN, 'gone9_ben')).start), '2027-03-02T20:00')
+    await patch(ANA, 'gone5', { summary: 'Fifth' })
+    await drop(ANA, 'gone4')
+    const [fourth, fifth] = [await get(BEN, 'gone4_ben'), await get(BEN, 'gone5_ben')]
+    assert.deepEqual(
+      [fourth.status, fifth.status, fifth.summary],
+      ['cancelled', 'confirmed', 'Fifth'],
+    )
+
+    // Off one instance and back on it, a guest has it once, in their own series.
+    const back = '20270309T100000Z'
+    await patch(ANA, `seriesana1_${back}`, guests(CLEO))
+    await patch(ANA, `seriesana1_${back}`, guests(BEN, CLEO))
+    assert.equal((await days(BEN, 'seriesben1')).length, 2)
+    assert.equal((await get(BEN, `seriesben1_${back}`)).recurringEventId, 'seriesben1')
+
+    // An answer to a whole series leaves what another guest said of one instance.
+    const run = await make({ summary: 'Run', ...at(16), ...guests(BEN, CLEO), ...daily })
+    const declined = { attendees: [{ email: CLEO, responseStatus: 'declined' }] }
+    await patch(CLEO, `${run}_20270303T160000Z`, declined)
+    await patch(BEN, run, answer('accepted'))
+    for (const who of [ANA, BEN, CLEO]) {
+      assert.deepEqual((await days(who, run)).map(([day, , , ...said]) => [day, ...said]).sort(), [
+        ['03-02', 'accepted', 'needsAction'],
+        ['03-03', 'accepted', 'declined'],
+        ['03-04', 'accepted', 'needsAction'],
+      ])
+    }
+
+    await patch(ANA, run, guests(CLEO))
+    assert.deepEqual(answers(await get(ANA, `${run}_20270303T160000Z`)), ['declined'])
+
+    // A copy its guest moved takes both ends of a new time.
+    const id = await make({ summary: 'Sync', ...at(10), ...guests(BEN) })
+    await patch(BEN, id, at(18))
+    await patch(ANA, id, { end: { dateTime: '2027-03-02T12:00:00Z', timeZone: 'UTC' } })
+    const { start, end } = await get(BEN, id)
+    assert.deepEqual([instant(start), instant(end)], ['2027-03-02T10:00', '2027-03-02T12:00'])
+
+    // Asked again, a guest has the event as it is now, with what is their own.
+    const turn = { summary: 'Turn', description: 'Old', ...at(16), ...guests(BEN), ...daily }
+    const again = await make({ ...turn, extendedProperties: { shared: { a: '1' } } })
+    await patch(BEN, again, { description: 'Mine', colorId: '5' })
+    await patch(ANA, again, guests(CLEO))
+    const now = { summary: 'New', location: 'Hall', recurrence: ['RRULE:FREQ=WEEKLY;COUNT=2'] }
+    await patch(ANA, again, { ...now, extendedProperties: null })
+    await patch(ANA, again, guests(BEN, CLEO))
+    const copy = await get(BEN, again)
+    assert.deepEqual(
+      [copy.summary, copy.description, copy.location, copy.colorId, copy.extendedProperties],
+      ['New', 'Mine', 'Hall', '5', undefined],
+    )
+    assert.equal((await days(BEN, again)).length, 2)
+    assert.equal((await get(CLEO, again)).extendedProperties, undefined)
+    await patch(ANA, again, guests(CLEO))
+    assert.equal((await get(BEN, again)).recurrence, undefined, 'one taken off says nothing')
+
+    // A guest's PUT is of their copy, and what they keep to themselves outlives a change to it.
+    const both = { attendees: [{ email: ANA, responseStatus: 'accepted' }, { email: BEN }] }
+    const sync = await make({ summary: 'Sync', ...at(10), ...both })
+    const put = await as(BEN, 'PUT', `${mine}/${sync}`, { summary: 'My sync', ...at(10) })
+    assert.deepEqual([put.status, obj(put.body.organizer).email], [200, ANA])
+    await patch(BEN, sync, { extendedProperties: { private: { mine: '1' } } })
+    const told = { ...at(12), extendedProperties: { shared: { all: '1' } } }
+    assert.deepEqual(answers(await patch(ANA, sync, told)), ['accepted', 'needsAction'])
+    const props = { private: { mine: '1' }, shared: { all: '1' } }
+    assert.deepEqual((await get(BEN, sync)).extendedProperties, props)
+
+    // A guest who joins a series late has its changed instances, one taken off an instance stays
+    // off it, and each sees themselves alone as themselves.
+    const club = await make({ summary: 'Club', ...at(16), ...daily })
+    const [first, second] = ['20270302T160000Z', '20270303T160000Z']
+    await patch(ANA, `${club}_${second}`, { summary: 'Pier' })
+    await patch(ANA, club, guests(ANA, BEN, CLEO))
+    const clubs = async (who: string): Promise<JsonValue[][]> =>
+      (await days(who, club)).map(([day, , name]) => [day ?? null, name ?? null]).sort()
+    const all = [
+      ['03-02', 'Club'],
+      ['03-03', 'Pier'],
+      ['03-04', 'Club'],
+    ]
+    assert.deepEqual([await clubs(BEN), await clubs(CLEO)], [all, all])
+    const selves = arr((await get(BEN, `${club}_${second}`)).attendees).map((one) => obj(one).self)
+    assert.deepEqual(selves, [undefined, true, undefined])
+    await patch(ANA, `${club}_${second}`, guests(ANA, CLEO))
+    await patch(BEN, club, answer('accepted'))
+    assert.deepEqual(await clubs(BEN), [all[0], all[2]])
+    // Put back as it was read, an event keeps what a guest moved.
+    await patch(BEN, `${club}_${first}`, at(18))
+    const read = await get(ANA, `${club}_${first}`)
+    const put2 = await as(ANA, 'PUT', `${mine}/${club}_${first}`, { ...read, summary: 'Quiz' })
+    assert.equal(put2.status, 200)
+    const quiz = await get(BEN, `${club}_${first}`)
+    assert.deepEqual([quiz.summary, instant(quiz.start)], ['Quiz', '2027-03-02T18:00'])
+    const themselves = arr(quiz.attendees).flatMap((one) => (obj(one).self ? obj(one).email : []))
+    assert.deepEqual(themselves, [BEN])
+    // One asked to a single instance hears when its series goes.
+    const solo = await make({ summary: 'Solo', ...at(16), ...daily })
+    await patch(ANA, `${solo}_${second}`, guests(BEN))
+    await drop(ANA, solo)
+    assert.equal((await get(BEN, `${solo}_${second}`)).status, 'cancelled')
+
+    // An event that moves to another calendar stays as its guests have it.
+    const trip = await make({ summary: 'Trip', ...at(16), ...guests(BEN, CLEO), ...daily })
+    await drop(BEN, trip)
+    await drop(CLEO, `${trip}_20270303T160000Z`)
+    await patch(CLEO, `${trip}_20270304T160000Z`, { summary: 'My trip' })
+    await patch(ANA, `${trip}_20270302T160000Z`, { location: 'Pier' })
+    const team = String((await as(ANA, 'POST', CALENDARS, { summary: 'Team' })).body.id)
+    const move = await as(ANA, 'POST', `${mine}/${trip}/move?destination=${team}`)
+    assert.equal(move.status, 200)
+    assert.equal((await get(BEN, trip)).status, 'cancelled')
+    assert.deepEqual((await get(CLEO, trip)).organizer, { email: team, displayName: 'Team' })
+    assert.deepEqual((await days(CLEO, trip)).map(([day, , name]) => [day, name]).sort(), [
+      ['03-02', 'Trip'],
+      ['03-04', 'My trip'],
+    ])
+
+    const events = `${CALENDARS}/${team}/events`
+    const pier = await get(ANA, `${trip}_20270302T160000Z`, events)
+    assert.equal(pier.location, 'Pier', 'a changed instance moves with its series')
+
+    // Moved back, it is one's own again, with every instance its series has.
+    for (const FREQ of ['WEEKLY', 'DAILY'])
+      await patch(ANA, trip, { recurrence: [`RRULE:FREQ=${FREQ};COUNT=3`] }, '', events)
+    await as(ANA, 'POST', `${events}/${trip}/move?destination=primary`)
+    assert.deepEqual((await get(ANA, trip)).organizer, { email: ANA, self: true })
+    assert.equal((await days(ANA, trip)).length, 3)
+    await patch(ANA, trip, { location: 'Home' })
+    assert.equal((await get(CLEO, trip)).location, 'Home')
+    await as(ANA, 'POST', `${mine}/${trip}/move?destination=${team}`)
+
+    // One who may only read a calendar puts nothing on it and takes nothing from it.
+    const share = (role: string, value: string): Promise<Answer> =>
+      as(ANA, 'POST', `${CALENDARS}/${team}/acl`, { role, scope: { type: 'user', value } })
+    await share('reader', CLEO)
+    const hers = await make({ summary: 'Hers', ...at(10) }, '', mine, CLEO)
+    const outside = { iCalUID: 'x@y.test', organizer: { email: CLEO }, ...at(10) }
+    for (const [call, body] of [
+      [`${mine}/${hers}/move?destination=${team}`, undefined],
+      [`${events}/${trip}/move?destination=primary`, undefined],
+      [`${events}/import`, outside],
+    ] as const)
+      assert.deepEqual(why(await as(CLEO, 'POST', call, body)), needs('writer'), call)
+
+    // One with no mailbox here still invites, on a calendar they may write.
+    await share('writer', OUTSIDER)
+    await make(
+      { summary: 'From afar', ...at(10), ...guests(BEN) },
+      '?sendUpdates=all',
+      events,
+      OUTSIDER,
+    )
+    const box = '/gmail/v1/users/me/messages'
+    assert.equal(arr((await as(BEN, 'GET', `${box}?q=afar`)).body.messages).length, 1)
+
+    // The guests of an event on one's own second calendar are one's to change, whoever a row
+    // says organizes it.
+    const byAna = JSON.stringify({ organizer: { email: ANA } })
+    await add({
+      events: [{ ...row, id: 'teamrow1', calendarId: team, attendees: null, details: byAna }],
+    })
+    const asked = await patch(ANA, 'teamrow1', guests(CLEO), '?sendUpdates=all', events)
+    assert.deepEqual(answers(asked), ['needsAction'])
+    assert.equal(arr((await as(CLEO, 'GET', `${box}?q=Board`)).body.messages).length, 1)
+    const accepts = { attendees: [{ email: CLEO, responseStatus: 'accepted' }] }
+    assert.equal(obj((await patch(CLEO, 'teamrow1', accepts)).organizer).email, team)
+    assert.deepEqual(answers(await get(ANA, 'teamrow1', events)), ['accepted'])
+
+    // So is an event whose organizer is them in capitals, and a calendar of any name has its own.
+    const loud = { iCalUID: 'loud@y.test', organizer: { email: ANA.toUpperCase() }, ...at(10) }
+    const { id: imported, organizer } = (await as(ANA, 'POST', `${mine}/import`, loud)).body
+    assert.equal(obj(organizer).self, true)
+    await drop(ANA, String(imported))
+    assert.ok((await get(ANA, String(imported))).organizer, 'their own stays whole')
+    await add({ calendars: [{ id: 'team-cal', summary: 'Crew', timeZone: 'UTC', owner: ANA }] })
+    const crew = await make({ ...at(10), ...guests(BEN) }, '', `${CALENDARS}/team-cal/events`)
+    const from = { email: 'team-cal', displayName: 'Crew' }
+    assert.deepEqual((await get(BEN, crew)).organizer, from)
+
+    // An address is one however it is written, and a calendar need not be loaded with its person.
+    const dotted = 'Jo.Doe@gmail.com'
+    const events2 = [{ ...row, id: 'early1', calendarId: dotted }]
+    const rule = { calendarId: dotted, scope: 'user', value: ANA, role: 'reader' }
+    const wide = { calendarId: CLEO, scope: 'domain', value: 'Acme.Test', role: 'reader' }
+    await add({ gmailUsers: [{ email: dotted }], events: events2, calendarRules: [rule, wide] })
+    assert.equal((await as(BEN, 'GET', `${CALENDARS}/${CLEO}/events`)).status, 200)
+    assert.equal((await get(ANA, 'early1', `${CALENDARS}/jodoe@gmail.com/events`)).summary, 'Board')
+    const invited = await make({ summary: 'Jo', ...at(16), ...guests('jodoe@gmail.com') })
+    const jos = `/token`
+    const body = new URLSearchParams({ refresh_token: `default:${dotted}` })
+    await fetch(`${home.endpoint}${jos}`, { method: 'POST', body })
+    assert.equal(obj(arr((await get(dotted, invited)).attendees)[0]).self, true)
+    const own = `${CALENDARS}/primary/acl/user:JO.DOE@gmail.com`
+    assert.equal((await as(dotted, 'GET', own)).status, 200)
+    assert.equal((await as(dotted, 'DELETE', own)).status, 403)
+
+    // Whose calendar it is cannot be taken off it.
+    await share('owner', BEN)
+    assert.equal((await as(BEN, 'DELETE', `${CALENDARS}/${team}/acl/user:${ANA}`)).status, 403)
+    const listed = arr((await as(ANA, 'GET', CALENDAR_LIST)).body.items).map(obj)
+    assert.ok(listed.some((entry) => entry.id === team))
+    process.stdout.write("gws guests' copies passed\n")
+  } finally {
+    await home.close()
+  }
+}
+
 // A key that ends in an address makes its request that person's: they see what
 // is theirs or shared with them, and change only what they may.
 async function testSharedWorld(): Promise<void> {
@@ -6120,12 +8195,6 @@ async function testSharedWorld(): Promise<void> {
       const body = new URLSearchParams({ refresh_token: `default:${who}` })
       assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
     }
-
-    const day = { start: { date: '2026-03-02' }, end: { date: '2026-03-03' } }
-    const team = `/calendar/v3/calendars/${integ}/events`
-    const { id } = (await as(ana, 'POST', team, day)).body
-    const { creator } = (await as(ben, 'GET', `${team}/${String(id)}`)).body
-    assert.deepEqual(creator, { email: ana }, 'an event says who made it, whoever reads it')
 
     assert.deepEqual(await names(ana), ['Budget', 'Diary', 'Plans'])
     assert.deepEqual(await names(ben), ['Budget', 'Plans'], 'a folder shares what is in it')
@@ -8077,6 +10146,16 @@ await main()
 await testCredentialRuns()
 await testSharedWorld()
 await testMailboxes()
+await testCalendarSharing()
+await testInvitations()
+await testGuestCopies()
+await testManyGuests()
+await testSharedIds()
+await testCalendarClashes()
+await testInvitationMail()
+await testCalendarKinds()
+await testCalendarUpkeep()
+await testCalendarRows()
 await testAuthentication()
 await testDocsRevisions()
 await testDocsReads()

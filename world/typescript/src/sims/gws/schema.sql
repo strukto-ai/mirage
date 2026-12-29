@@ -434,23 +434,63 @@ CREATE TABLE "Draft" (
 );
 CREATE INDEX "Draft_tenant_messageId_idx" ON "Draft" ("tenant", "messageId");
 
+-- A calendar named by a gmailUsers address is that person's own, and one with
+-- an `owner` is that person's; any other is the world's own account's. A
+-- gmailUsers person with no calendar here has an empty one.
 CREATE TABLE "Calendar" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
   "summary" TEXT NOT NULL,
+  "description" TEXT,
+  "location" TEXT,
   "timeZone" TEXT NOT NULL,
+  -- The address of the person who made it: null for the world's own account,
+  -- and for a calendar that is a person's own, whose id is their address.
+  "owner" TEXT,
+  -- What the world's own account may do on it, unless it is somebody's: there
+  -- the rules say.
   "accessRole" TEXT NOT NULL DEFAULT 'owner',
+  -- The world's own account's own calendar, which names it: one at most.
   "primary" BOOLEAN NOT NULL DEFAULT false,
+  -- Whether that account's list hides it.
   "hidden" BOOLEAN NOT NULL DEFAULT false,
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "id")
+);
+
+-- Who else may do what on a calendar. `scope` is user, group, domain or
+-- default, which is everybody and has no `value`; no address is in a group
+-- here. A user rule also puts the calendar in that person's list.
+CREATE TABLE "CalendarRule" (
+  "tenant" TEXT NOT NULL,
+  "calendarId" TEXT NOT NULL,
+  "scope" TEXT NOT NULL,
+  "value" TEXT NOT NULL DEFAULT '',
+  "role" TEXT NOT NULL,
+  "seq" INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY ("tenant", "calendarId", "scope", "value"),
+  CONSTRAINT "rules" FOREIGN KEY ("tenant", "calendarId") REFERENCES "Calendar" ("tenant", "id")
+);
+
+-- What a person did to a calendar in their list: put it in, took it out, or
+-- set its color and the like (`settings`, JSON).
+CREATE TABLE "CalendarListing" (
+  "tenant" TEXT NOT NULL,
+  "calendarId" TEXT NOT NULL,
+  "person" TEXT NOT NULL,
+  "listed" BOOLEAN NOT NULL DEFAULT true,
+  "settings" TEXT NOT NULL DEFAULT '{}',
+  "seq" INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY ("tenant", "calendarId", "person"),
+  CONSTRAINT "listings" FOREIGN KEY ("tenant", "calendarId") REFERENCES "Calendar" ("tenant", "id")
 );
 
 -- start/end are stored as the three EventTime fields rather than as an
 -- instant: an all-day event carries a floating `date` with no zone, and a
 -- timed one may name its own zone, so collapsing them to a timestamp loses
 -- exactly what the day-bucketing tests exercise. `attendees` is the
--- guests as they came, in JSON.
+-- guests as they came, in JSON. A guest's copy is a row on their calendar whose
+-- `details` name the `organizer`, with the id or the `iCalUID` of the event it is of.
 CREATE TABLE "Event" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
@@ -471,7 +511,7 @@ CREATE TABLE "Event" (
   "created" TEXT NOT NULL,
   "updated" TEXT NOT NULL,
   "seq" INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY ("tenant", "id"),
+  PRIMARY KEY ("tenant", "calendarId", "id"),
   CONSTRAINT "events" FOREIGN KEY ("tenant", "calendarId") REFERENCES "Calendar" ("tenant", "id")
 );
 CREATE INDEX "Event_tenant_calendarId_idx" ON "Event" ("tenant", "calendarId");

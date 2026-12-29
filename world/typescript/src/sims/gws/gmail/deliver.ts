@@ -16,7 +16,7 @@ import type { Reply } from '../../../engine/index.ts'
 import { GMAIL_DOMAIN } from '../store/constants.ts'
 import { addressKey, domainOf, mailboxKey } from '../store/mailbox.ts'
 import type { Mailbox } from '../store/mailbox.ts'
-import type { GwsState } from '../store/state.ts'
+import type { Account, GwsState } from '../store/state.ts'
 import type { GmailHeader, GmailMessage } from '../store/types.ts'
 import { invalidArgument } from '../wire/reply.ts'
 import { newestFirst } from './list.ts'
@@ -24,7 +24,7 @@ import { addMessage, gmailHeader, gmailHeaders } from './message.ts'
 import type { ParsedMessage } from './mime.ts'
 import { refuseThread } from './threads.ts'
 
-const ARRIVED = ['INBOX', 'UNREAD']
+export const ARRIVED = ['INBOX', 'UNREAD']
 const REPLACED = ['from', 'message-id', 'date']
 const ANSWERING = ['In-Reply-To', 'References']
 
@@ -92,7 +92,7 @@ export function namesAsker(st: GwsState, mail: ParsedMessage): boolean {
   return sendersOf(mail).some((address) => st.mailboxOf(address) === st.mailbox)
 }
 
-function dateHeader(ms: number): string {
+export function dateHeader(ms: number): string {
   return new Date(ms).toUTCString().replace('GMT', '+0000')
 }
 
@@ -183,14 +183,18 @@ function bounce(st: GwsState, address: string, sent: GmailMessage): void {
   addMessage(st, mail, [...ARRIVED, 'CATEGORY_UPDATES'], sent.threadId, at)
 }
 
+/** A person as a mail's `From` names them. */
+export function mailboxOf({ emailAddress, displayName }: Account): string {
+  const named = /^[\w -]+$/.test(displayName) ? displayName : JSON.stringify(displayName)
+  return `${named} <${emailAddress}>`
+}
+
 /** Set what Gmail's server sets on a person's own mail: a From that is theirs, Date, Message-Id. */
 export function stampHeaders(st: GwsState, msg: GmailMessage): void {
-  const { emailAddress, displayName } = st.account()
-  const named = /^[\w -]+$/.test(displayName) ? displayName : JSON.stringify(displayName)
   const from = sendersOf(msg)
   const theirs = from.length > 0 && from.every((one) => st.mailboxOf(one) === st.mailbox)
   msg.headers = [
-    { name: 'From', value: theirs ? gmailHeader(msg, 'From') : `${named} <${emailAddress}>` },
+    { name: 'From', value: theirs ? gmailHeader(msg, 'From') : mailboxOf(st.account()) },
     ...msg.headers.filter((h) => !REPLACED.includes(h.name.toLowerCase())),
     { name: 'Date', value: dateHeader(msg.internalDate) },
     { name: 'Message-Id', value: `<${msg.id}@mail.gmail.com>` },

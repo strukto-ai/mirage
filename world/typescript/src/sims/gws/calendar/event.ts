@@ -16,11 +16,13 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
+import { addressKey } from '../store/mailbox.ts'
 import type { CalendarEntry, CalendarEvent, EventTime } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
 import { holdsPhrase, termsOf } from '../wire/words.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { ok } from '../wire/reply.ts'
+import type { SeenCalendar } from './access.ts'
 import { EVENT_TYPES, seededDetails } from './details.ts'
 import {
   instanceNamed,
@@ -55,6 +57,7 @@ import {
   fmtEvent,
   isVisible,
   organizerOf,
+  seenBy,
   strictness,
   uidOf,
   withVisibility,
@@ -86,11 +89,6 @@ const NOT_WITH_SYNC = [
   'updatedMin',
 ]
 
-export function calendarOr404(st: GwsState, id: string): CalendarEntry | null {
-  const key = id === 'primary' ? st.account().emailAddress : id
-  return st.calendars.get(key) ?? null
-}
-
 export function eventsOf(st: GwsState, calendarId: string): Map<string, CalendarEvent> {
   let bucket = st.events.get(calendarId)
   if (bucket === undefined) {
@@ -100,19 +98,29 @@ export function eventsOf(st: GwsState, calendarId: string): Map<string, Calendar
   return bucket
 }
 
+function isPartOf(ev: CalendarEvent, series: string): boolean {
+  return [ev.id, instanceOf(ev), seriesIdIn(ev.id)].includes(series)
+}
+
 // The ids of the instances that are rows of their own, as one somebody changed
 // or cancelled is.
 function slotsHeld(events: Iterable<CalendarEvent>, cal: CalendarEntry): Set<string> {
   return new Set([...events].map((ev) => slotIdOf(ev, cal.timeZone) ?? ev.id))
 }
 
-/** A calendar's events with each series as its instances, up to `before` when it is not null. */
+/**
+ * A calendar's events with each series as its instances, up to `before` when it is not null, or
+ * those of the one `series` names, or an instance of it does.
+ */
 export function singleEventsOf(
   st: GwsState,
   cal: CalendarEntry,
   before: number | null,
+  series?: string,
 ): CalendarEvent[] {
-  const events = [...eventsOf(st, cal.id).values()]
+  const all = [...eventsOf(st, cal.id).values()]
+  const base = seriesIdIn(series ?? '') ?? series
+  const events = base === undefined ? all : all.filter((ev) => isPartOf(ev, base))
   const held = slotsHeld(events, cal)
   return events.flatMap((ev) =>
     isSeries(ev) ? instancesOf(ev, cal.timeZone, before).filter(({ id }) => !held.has(id)) : [ev],
@@ -130,7 +138,9 @@ function lostInstancesOf(st: GwsState, cal: CalendarEntry): CalendarEvent[] {
   const lost = [...named].filter((id) => !bucket.has(id) && bucket.has(seriesIdIn(id) ?? ''))
   if (lost.length === 0) return []
   const has = slotsHeld(bucket.values(), cal)
-  for (const { id } of singleEventsOf(st, cal, null)) has.add(id)
+  for (const series of new Set(lost.map((id) => seriesIdIn(id)))) {
+    for (const { id } of singleEventsOf(st, cal, null, series)) has.add(id)
+  }
   return lost.flatMap((id) => {
     const series = bucket.get(seriesIdIn(id) ?? '')
     return series === undefined || has.has(id) ? [] : [lostInstance(series, id)]
@@ -177,7 +187,7 @@ export function noteEventChange(
 }
 
 // `one` with each of these fields that differs between `was` and `is`.
-function withChanges<T extends object>(one: T, was: T, is: T, names: (keyof T)[]): T {
+export function withChanges<T extends object>(one: T, was: T, is: T, names: (keyof T)[]): T {
   const out = { ...one }
   for (const name of names) if (!isDeepStrictEqual(was[name], is[name])) out[name] = is[name]
   return out
@@ -191,11 +201,29 @@ function endAfter(start: EventTime, length: number, end: EventTime): EventTime {
   return start.date === undefined ? { ...end, dateTime } : { date: dateTime.slice(0, 10) }
 }
 
+const guestsByKey = (ev: CalendarEvent): Map<string, JsonObj> =>
+  new Map(asObjArr(ev.attendees).map((guest) => [addressKey(asStr(guest.email) ?? ''), guest]))
+
+// The guests of a changed instance after a write to its series: those the write added, took
+// off or changed, and the rest as the instance has them.
+function guestsAfter(one: CalendarEvent, was: CalendarEvent, is: CalendarEvent): JsonObj[] {
+  const [own, had, has] = [guestsByKey(one), guestsByKey(was), guestsByKey(is)]
+  for (const key of had.keys()) if (!has.has(key)) own.delete(key)
+  for (const [key, guest] of has) {
+    // One taken off this instance alone stays off.
+    if (isDeepStrictEqual(had.get(key), guest) || (had.has(key) && !own.has(key))) continue
+    const { organizer: _, self: __, ...stored } = guest
+    own.set(key, stored)
+  }
+  return [...own.values()]
+}
+
 // A changed instance after a write to its series: it takes what the write
 // really changed, a new length too, and keeps its own start and the rest. One
 // somebody deleted stays so.
 function followed(one: CalendarEvent, was: CalendarEvent, is: CalendarEvent): CalendarEvent {
-  const next = withChanges(one, was, is, ['summary', 'description', 'location', 'attendees'])
+  const next = withChanges(one, was, is, ['summary', 'description', 'location'])
+  if (!isDeepStrictEqual(was.attendees, is.attendees)) next.attendees = guestsAfter(one, was, is)
   if (one.status !== 'cancelled' && was.status !== is.status) next.status = is.status
   const names = new Set([...Object.keys(was.details), ...Object.keys(is.details)])
   names.delete('recurrence')
@@ -228,17 +256,19 @@ function lostFrom(one: CalendarEvent, is: CalendarEvent): CalendarEvent {
  * longer has stays as a cancelled event of its own (live), until the series has
  * one there again.
  */
-export function followSeries(
+function followSeries(
   st: GwsState,
   cal: CalendarEntry,
   was: CalendarEvent,
   is: CalendarEvent,
 ): void {
   const bucket = eventsOf(st, cal.id)
+  const changed = [...bucket.values()].filter((one) => one.id !== is.id && isPartOf(one, is.id))
+  if (changed.length === 0) return
   const runs = isSeries(is) && is.status !== 'cancelled'
   const [before, after] = [asRead(cal, was), asRead(cal, is)]
   const slots = new Set(runs ? instancesOf(is, cal.timeZone, null).map(({ id }) => id) : [])
-  for (const one of [...bucket.values()]) {
+  for (const one of changed) {
     if (instanceOf(one) === is.id) {
       // A loaded row need not say which instance it is.
       const slot = slotIdOf(one, cal.timeZone)
@@ -262,6 +292,18 @@ export function followSeries(
   }
 }
 
+/** Puts an event as a write left it on its calendar, its series' instances in line. */
+export function keep(
+  st: GwsState,
+  cal: CalendarEntry,
+  was: CalendarEvent | undefined,
+  is: CalendarEvent,
+): void {
+  eventsOf(st, cal.id).set(is.id, is)
+  if (was !== undefined) followSeries(st, cal, was, is)
+  noteEventChange(st, cal, was, is)
+}
+
 // Where a working location event says it is.
 function placesIn(ev: CalendarEvent): JsonValue[] {
   const { customLocation, officeLocation } = asObj(ev.details.workingLocationProperties)
@@ -271,8 +313,8 @@ function placesIn(ev: CalendarEvent): JsonValue[] {
 
 // Each word is looked for on its own and whole, among the event's text and the
 // people on it.
-export function matchesQ(cal: CalendarEntry, ev: CalendarEvent, q: string): boolean {
-  const people = [organizerOf(cal), ...asObjArr(ev.attendees)]
+export function matchesQ(cal: SeenCalendar, ev: CalendarEvent, q: string): boolean {
+  const people = [organizerOf(cal, ev), ...asObjArr(seenBy(cal.id, cal, ev).attendees)]
   const names = people.flatMap(({ displayName, email }) => [displayName, email])
   const text = [ev.summary, ev.description, ev.location, ...names, ...placesIn(ev)].join(' ')
   return termsOf(q).every((term) => holdsPhrase(text, term))
@@ -306,7 +348,7 @@ function propertiesAsked(query: URLSearchParams, scope: string): [string, string
 }
 
 // Whether an event is one the filters of a listing ask for.
-function filterOf(cal: CalendarEntry, query: URLSearchParams): (ev: CalendarEvent) => boolean {
+function filterOf(cal: SeenCalendar, query: URLSearchParams): (ev: CalendarEvent) => boolean {
   const q = query.get('q')
   const uid = query.get('iCalUID')
   const types = choicesIn(query, 'eventTypes', EVENT_TYPES, true)
@@ -333,7 +375,7 @@ export function viewOf(query: URLSearchParams, tz: string): View {
   return { tz, maxAttendees: wholeIn(query, 'maxAttendees') }
 }
 
-function pageOfEvents(st: GwsState, cal: CalendarEntry, items: JsonValue[], next: JsonObj): Reply {
+function pageOfEvents(st: GwsState, cal: SeenCalendar, items: JsonValue[], next: JsonObj): Reply {
   const updated = [...eventsOf(st, cal.id).values()].map((ev) => Date.parse(ev.updated))
   return ok(
     tagged({
@@ -350,15 +392,18 @@ function pageOfEvents(st: GwsState, cal: CalendarEntry, items: JsonValue[], next
   )
 }
 
+/** A calendar's events a query asks for, or the instances of the one `series` names. */
 export function listCalendarEvents(
   st: GwsState,
-  cal: CalendarEntry,
+  cal: SeenCalendar,
   query: URLSearchParams,
+  series?: string,
 ): Reply {
   const view = viewOf(query, zoneIn(query.get('timeZone'), cal.timeZone))
   const max = Math.min(wholeIn(query, 'maxResults') ?? DEFAULT_MAX_RESULTS, MOST_RESULTS)
   // Who may read only when a calendar is busy gets each instance on its own.
-  const single = flagIn(query, 'singleEvents') || cal.accessRole === 'freeBusyReader'
+  const single =
+    flagIn(query, 'singleEvents') || series !== undefined || cal.accessRole === 'freeBusyReader'
   const showDeleted = flagIn(query, 'showDeleted')
   for (const name of ['alwaysIncludeEmail', 'showHiddenInvitations']) flagIn(query, name)
   const [orderBy] = choicesIn(query, 'orderBy', ['startTime', 'updated'])
@@ -369,7 +414,8 @@ export function listCalendarEvents(
       'invalid',
     )
   }
-  const syncToken = query.get('syncToken')
+  // The instances of one series take no token.
+  const syncToken = series === undefined ? query.get('syncToken') : null
   if (syncToken !== null && syncToken !== '')
     return syncedEvents(st, cal, query, syncToken, view, max, single)
   // The bounds are read to the second, whatever part of one they name.
@@ -391,7 +437,7 @@ export function listCalendarEvents(
   const horizon = new Date(st.current())
   horizon.setUTCFullYear(horizon.getUTCFullYear() + 30)
   const before = to ?? (single && from !== null ? horizon.getTime() : null)
-  let rows = single ? singleEventsOf(st, cal, before) : [...eventsOf(st, cal.id).values()]
+  let rows = single ? singleEventsOf(st, cal, before, series) : [...eventsOf(st, cal.id).values()]
   if (updatedMin !== null || showDeleted) {
     if (single) rows.push(...lostInstancesOf(st, cal))
     rows = rows.filter((ev) => Date.parse(ev.updated) >= (updatedMin ?? -Infinity))
@@ -422,6 +468,11 @@ export function listCalendarEvents(
   }
   if (from !== null && to !== null && to <= from) rows = []
   rows = rows.filter(filterOf(cal, query))
+  if (series !== undefined) {
+    // Live, one day of a series gives them all.
+    const base = seriesIdIn(series) ?? series
+    rows = rows.filter((ev) => isPartOf(ev, base))
+  }
   if (orderBy === 'startTime') {
     rows.sort((a, b) => eventStartMs(a, cal.timeZone) - eventStartMs(b, cal.timeZone))
   } else if (orderBy === 'updated') {
@@ -435,7 +486,7 @@ export function listCalendarEvents(
   const [, bound = '0', offset = '0'] = paging
   const start = Number(offset)
   const page = rows.slice(start, start + max)
-  const items = page.map((ev) => shownIn(st, cal, ev, view, showDeleted))
+  const items = page.map((ev) => shownIn(cal, ev, view, showDeleted))
   return pageOfEvents(
     st,
     cal,
@@ -448,16 +499,10 @@ export function listCalendarEvents(
 
 // An event in a listing: a cancelled one is whole only for a reader who asks
 // for deleted ones.
-function shownIn(
-  st: GwsState,
-  cal: CalendarEntry,
-  ev: CalendarEvent,
-  view: View,
-  showDeleted: boolean,
-): JsonObj {
+function shownIn(cal: SeenCalendar, ev: CalendarEvent, view: View, showDeleted: boolean): JsonObj {
   return ev.status === 'cancelled' && !showDeleted
     ? cancelledStub(ev, view.tz)
-    : fmtEvent(st, cal, ev, view)
+    : fmtEvent(cal, ev, view)
 }
 
 export interface EventTimes {
@@ -577,7 +622,7 @@ export function isEventId(id: string): boolean {
   return /^[a-v0-9]{5,1024}$/.test(id)
 }
 
-// Whether any calendar of the account already holds an event of this id.
+// Whether any calendar of the world holds an event of this id.
 export function eventIdTaken(st: GwsState, id: string): boolean {
   return [...st.events.values()].some((bucket) => bucket.has(id))
 }
@@ -605,7 +650,7 @@ function syncTokenOf(st: GwsState): string {
 // is refused as one of a plain listing is.
 function syncedEvents(
   st: GwsState,
-  cal: CalendarEntry,
+  cal: SeenCalendar,
   query: URLSearchParams,
   token: string,
   view: View,
@@ -656,7 +701,7 @@ function syncedEvents(
   const items = shown.map(([id]): JsonValue => {
     const ev = held.get(id)
     if (ev === undefined) return { kind: 'calendar#event', id, status: 'cancelled' }
-    return shownIn(st, cal, ev, view, flagIn(query, 'showDeleted'))
+    return shownIn(cal, ev, view, flagIn(query, 'showDeleted'))
   })
   const last = shown.at(-1)
   return pageOfEvents(

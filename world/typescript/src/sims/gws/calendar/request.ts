@@ -67,6 +67,11 @@ export function notFound(): Refused {
   return new Refused(404, 'notFound', 'Not Found')
 }
 
+/** An id another event of the calendar has. */
+export function taken(): Refused {
+  return new Refused(409, 'duplicate', 'The requested identifier already exists.')
+}
+
 export function emptyRange(): Refused {
   return new Refused(400, 'timeRangeEmpty', 'The specified time range is empty.', {
     domain: 'calendar',
