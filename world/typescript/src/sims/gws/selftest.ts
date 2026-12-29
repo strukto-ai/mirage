@@ -6538,6 +6538,7 @@ async function testDocsConversions(): Promise<void> {
       ['\n\na\n\n', 'a', '\n\na\n\n'],
       ['a\tb\n\tc', 'a        b\r\n        c', 'a\tb  \n\tc'],
       ['a\u000bb', 'a\r\nb', 'a  \nb'],
+      ['a\u000b1. b', 'a\r\n1. b', 'a  \n1\\. b'],
       [' a \n  b', 'a \r\n  b', ' a   \n  b'],
       ['é 😀\u2028z\u00a0w', 'é 😀 z w', 'é 😀\u2028z\u00a0w'],
       ['# h\n1. z\n1.z\n2) w', '# h\r\n1. z\r\n1.z\r\n2) w', '\\# h  \n1\\. z  \n1.z  \n2\\) w'],
@@ -6655,6 +6656,10 @@ async function testDocsConversions(): Promise<void> {
     assert.equal(badMeta.status, 403)
     assert.deepEqual(await now(target), after)
     assert.deepEqual(await dated(target), stamp)
+    // A boundary is one only on a line of its own.
+    const inner = 'al--bo\n--bo\n --b\n--b-\nend\n'
+    await multipart({}, 'text/plain', inner, target)
+    assert.equal((await now(target)).text, inner)
     const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
     assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
     const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
@@ -6732,6 +6737,8 @@ async function testDocsReplace(): Promise<void> {
       ['Straße STRASSE', 'strasse', false, '# #', 2],
       // Live Docs counts the ß twice and eats a letter beside it.
       ['Straße', 's', false, '#tra#e', 2],
+      ['Straße', 'stras', false, '#e', 1],
+      ['aÆe\u0301', 'aa', false, '#e\u0301', 1],
       ['Ærø Łódź', 'aero lodz', false, '#', 1],
       ['İstanbul ı', 'i', true, 'İstanbul #', 1],
       ['й ば ﬁ １ ½', 'и', false, 'й ば ﬁ １ ½', 0],

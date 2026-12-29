@@ -150,15 +150,14 @@ export function parseMultipartRelated(
 ): { metadata: string; media: Buffer; mediaType: string | null } {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType)
   if (m === null) throw new Error('missing multipart boundary')
-  const boundary = Buffer.from('--' + ((m[1] ?? m[2]) as string).trim())
+  const boundary = ((m[1] ?? m[2]) as string).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // One on a line of its own. Read as latin1, a character is a byte.
+  const line = new RegExp(`(?<=^|\\n)--${boundary}(?:--)?[ \\t]*(?=\\r?\\n|$)`, 'g')
   const parts: Buffer[] = []
-  let from = body.indexOf(boundary)
-  while (from !== -1) {
-    const start = from + boundary.length
-    const next = body.indexOf(boundary, start)
-    if (next === -1) break
-    parts.push(body.subarray(start, next))
-    from = next
+  let start = -1
+  for (const { 0: found, index } of body.toString('latin1').matchAll(line)) {
+    if (start !== -1) parts.push(body.subarray(start, index))
+    start = index + found.length
   }
   if (parts.length < 2) throw new Error('expected two multipart parts')
   return {

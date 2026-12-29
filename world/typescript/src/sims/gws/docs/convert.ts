@@ -31,8 +31,8 @@ const MARKS =
 /** A document's text as Drive exports it to `text/markdown`. */
 export function markdownExport(text: string): string {
   return text
-    .replace(MARKS, '\\$&')
     .replaceAll('\v', '\n')
+    .replace(MARKS, '\\$&')
     .replace(/\n+/g, (breaks) => (breaks === '\n' ? '  \n' : '\n\n'))
 }
 
