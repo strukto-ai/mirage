@@ -289,11 +289,11 @@ export function setGroups(person: Person, groups: readonly string[]): void {
 }
 
 // An id nobody's contact has yet: a world may bring its own in the same shape.
-function freeId(st: GwsState, source: PersonSource): string {
+function freeId(st: GwsState, source: PersonSource, reserved?: ReadonlySet<string>): string {
   const kind = source === 'OTHER_CONTACT' ? 'otherContacts' : 'people'
   const next = (): string => `${kind}/c${st.nextId('contact').slice('contact'.length)}`
   let id = next()
-  while (st.people.has(id)) id = next()
+  while (st.people.has(id) || reserved?.has(id)) id = next()
   return id
 }
 
@@ -301,9 +301,11 @@ export function addPerson(
   st: GwsState,
   source: PersonSource,
   fields: JsonObj,
-  id = freeId(st, source),
+  id?: string,
   owner = st.viewer ?? null,
+  reserved?: ReadonlySet<string>,
 ): Person {
+  id ??= freeId(st, source, reserved)
   const person: Person = { id, source, owner, fields, updated: st.now() }
   if (source === 'CONTACT') setGroups(person, [MY_CONTACTS, ...groupsOf(person)])
   st.people.set(id, person)

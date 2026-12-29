@@ -381,15 +381,51 @@ function pageOfEvents(st: GwsState, cal: SeenCalendar, items: JsonValue[], next:
     tagged({
       kind: 'calendar#events',
       summary: cal.summary,
-      description: '',
+      description: cal.description ?? '',
       updated: new Date(updated.reduce((a, b) => Math.max(a, b), st.epochMs)).toISOString(),
       timeZone: cal.timeZone,
       accessRole: cal.accessRole,
-      defaultReminders: [],
+      defaultReminders: cal.settings.defaultReminders ?? [],
       items,
       ...next,
     }),
   )
+}
+
+function eventPage(
+  rows: CalendarEvent[],
+  cursor: string | undefined,
+  max: number,
+  timeOf?: (ev: CalendarEvent) => number,
+): [CalendarEvent[], string | undefined] {
+  if (timeOf === undefined) {
+    if (cursor !== undefined && !/^\d+$/.test(cursor)) throw badPage()
+    const start = Number(cursor ?? 0)
+    const end = start + max
+    return [rows.slice(start, end), end < rows.length ? String(end) : undefined]
+  }
+  // An edit can move the last event to the end of an ordered listing, and
+  // a deletion can remove it. Resume past its old time, breaking ties by id.
+  let after = -Infinity
+  let id = ''
+  if (cursor !== undefined) {
+    const [, time, encoded] = /^(-?\d+)\.([\w-]+)$/.exec(cursor) ?? []
+    after = Number(time)
+    if (!Number.isSafeInteger(after) || encoded === undefined) throw badPage()
+    id = Buffer.from(encoded, 'base64url').toString()
+    if (Buffer.from(id).toString('base64url') !== encoded) throw badPage()
+  }
+  const ordered = rows
+    .map((ev) => ({ ev, time: timeOf(ev) }))
+    .filter(({ time, ev }) => time > after || (time === after && ev.id > id))
+    .sort((a, b) => a.time - b.time || (a.ev.id < b.ev.id ? -1 : Number(a.ev.id > b.ev.id)))
+  const page = ordered.slice(0, max)
+  const last = page.at(-1)
+  const next =
+    ordered.length > max && last !== undefined
+      ? `${String(last.time)}.${Buffer.from(last.ev.id).toString('base64url')}`
+      : undefined
+  return [page.map(({ ev }) => ev), next]
 }
 
 /** A calendar's events a query asks for, or the instances of the one `series` names. */
@@ -473,27 +509,29 @@ export function listCalendarEvents(
     const base = seriesIdIn(series) ?? series
     rows = rows.filter((ev) => isPartOf(ev, base))
   }
-  if (orderBy === 'startTime') {
-    rows.sort((a, b) => eventStartMs(a, cal.timeZone) - eventStartMs(b, cal.timeZone))
-  } else if (orderBy === 'updated') {
-    rows.sort((a, b) => Date.parse(a.updated) - Date.parse(b.updated))
-  }
-  // The first page fixes the sync token the listing ends with, and each page
-  // token carries it beside the next row's index, so an event edited between
-  // pages stays after that token and reaches the next pull.
-  const paging = /^(\d+)\.(\d+)$/.exec(query.get('pageToken') ?? `${syncTokenOf(st)}.0`)
+  const token = query.get('pageToken')
+  const paging = token === null ? undefined : /^(\d+)\.(.+)$/.exec(token)
   if (paging === null) throw badPage()
-  const [, bound = '0', offset = '0'] = paging
-  const start = Number(offset)
-  const page = rows.slice(start, start + max)
+  const timeOf = (ev: CalendarEvent): number =>
+    orderBy === 'startTime' ? eventStartMs(ev, cal.timeZone) : Date.parse(ev.updated)
+  const [page, next] = eventPage(rows, paging?.[2], max, orderBy === undefined ? undefined : timeOf)
+  // An update-ordered listing can show a new edit again at the end. Advance
+  // the sync bound past changes already shown, never past an unseen deletion.
+  let bound = paging?.[1] ?? syncTokenOf(st)
+  if (orderBy === 'updated' && bound !== syncTokenOf(st)) {
+    const shown = new Set(page.map((ev) => ev.id))
+    for (const [seq, calendarId, id] of st.calendarChanges) {
+      if (seq <= Number(bound) || calendarId !== cal.id) continue
+      if (!shown.has(id)) break
+      bound = String(seq)
+    }
+  }
   const items = page.map((ev) => shownIn(cal, ev, view, showDeleted))
   return pageOfEvents(
     st,
     cal,
     items,
-    start + max < rows.length
-      ? { nextPageToken: `${bound}.${start + max}` }
-      : { nextSyncToken: bound },
+    next === undefined ? { nextSyncToken: bound } : { nextPageToken: `${bound}.${next}` },
   )
 }
 

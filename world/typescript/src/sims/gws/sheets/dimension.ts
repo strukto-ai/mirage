@@ -216,6 +216,17 @@ const removed =
     return end < start ? null : [start, end]
   }
 
+const FROZEN = { ROWS: 'frozenRowCount', COLUMNS: 'frozenColumnCount' } as const
+
+const frozenIn = (tab: SheetTab, dimension: Dimension): number =>
+  asNum(asObj(tab.properties.gridProperties)[FROZEN[dimension]]) ?? 0
+
+function setFrozen(tab: SheetTab, dimension: Dimension, count: number): void {
+  const grid = asObj(tab.properties.gridProperties)
+  if (count === 0) delete grid[FROZEN[dimension]]
+  else grid[FROZEN[dimension]] = count
+}
+
 /** Puts empty rows or columns before `startIndex`, with the properties and formats of a neighbour. */
 export function insertDimension(range: DimensionRange, neighbour?: number): void {
   const { tab, dimension, startIndex, endIndex } = range
@@ -232,6 +243,8 @@ export function insertDimension(range: DimensionRange, neighbour?: number): void
   const joined = neighbour === undefined ? undefined : { count, neighbour }
   remapCells(range, { moved: inserted(startIndex, count), joined })
   growGrid(tab, dimension, count)
+  const frozen = frozenIn(tab, dimension)
+  if (startIndex < frozen) setFrozen(tab, dimension, frozen + count)
   for (let i = startIndex; i < endIndex; i += 1) {
     if (Object.keys(meta).length > 0) (rows ? tab.rowMeta : tab.columnMeta)[String(i)] = { ...meta }
     for (const { across, userEnteredFormat } of formats) {
@@ -257,11 +270,6 @@ export function insertRefused(range: DimensionRange, inheritFromBefore: boolean)
 export const allDeleted = (dimension: Dimension): string =>
   `You can't delete all the ${dimension.toLowerCase()} on the sheet.`
 
-const FROZEN = { ROWS: 'frozenRowCount', COLUMNS: 'frozenColumnCount' } as const
-
-const frozenIn = (tab: SheetTab, dimension: Dimension): number =>
-  asNum(asObj(tab.properties.gridProperties)[FROZEN[dimension]]) ?? 0
-
 /** Sheets' refusal to delete every row or column that is not frozen, null when one is left. */
 export function frozenLeft({ tab, dimension, startIndex, endIndex }: DimensionRange): Refused {
   const frozen = frozenIn(tab, dimension)
@@ -280,11 +288,7 @@ export function deleteDimension(range: DimensionRange): Refused {
   growGrid(range.tab, range.dimension, range.startIndex - endIndex)
   const frozen = frozenIn(range.tab, range.dimension)
   const thawed = Math.min(endIndex, frozen) - range.startIndex
-  if (thawed > 0) {
-    const { [FROZEN[range.dimension]]: _, ...grid } = asObj(range.tab.properties.gridProperties)
-    const kept = frozen === thawed ? {} : { [FROZEN[range.dimension]]: frozen - thawed }
-    range.tab.properties.gridProperties = { ...grid, ...kept }
-  }
+  if (thawed > 0) setFrozen(range.tab, range.dimension, frozen - thawed)
   return null
 }
 

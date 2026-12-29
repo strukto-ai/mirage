@@ -17,10 +17,20 @@
 
 /** A document's text as Drive exports it to `text/plain`. */
 export function plainExport(text: string): string {
-  const spaced = text.replaceAll('\t', ' '.repeat(8)).replace(/[\u2028\u00a0]/g, ' ')
+  // Drive renders Unicode separators as spaces, except figure and narrow no-break spaces.
+  const spaced = text.replaceAll('\t', ' '.repeat(8)).replace(/(?![\u2007\u202f])\p{Z}/gu, ' ')
   // An empty paragraph takes two lines, and none is left at either end.
   const lines = spaced.split(/[\n\v]/).map((line) => (line === '' ? '\r\n' : line))
-  return `\ufeff${lines.join('\r\n').trim()}`
+  // Drive trims whitespace but keeps U+FEFF, counting an initial one as
+  // the export's byte order mark. String.trim() would strip it at both ends.
+  const body = lines.join('\r\n')
+  const keep = /[^ \r\n]/
+  const start = body.search(keep)
+  if (start < 0) return '\ufeff'
+  let end = body.length
+  while (!keep.test(body.charAt(end - 1))) end -= 1
+  const plain = body.slice(start, end)
+  return plain.startsWith('\ufeff') ? plain : `\ufeff${plain}`
 }
 
 // Where Markdown would read a character as its own: some marks anywhere, the

@@ -177,6 +177,7 @@ function listField(name: string, value: JsonValue | undefined): JsonObj[] {
 // A contact could be created through the API, but not the profile people/me
 // is, a directory profile or an Other contact, so people seed here together.
 function seedPeople(st: GwsState, entries: JsonObj[]): void {
+  const reserved = new Set(entries.flatMap((entry) => asStr(entry.resourceName) ?? []))
   for (const entry of entries) {
     const source = entry.source ?? 'CONTACT'
     if (!hasSource(source)) {
@@ -186,7 +187,7 @@ function seedPeople(st: GwsState, entries: JsonObj[]): void {
     if (owner !== null && asStr(owner)?.includes('@') !== true) {
       throw new ResetBodyError(`seed person owner is no address: ${JSON.stringify(owner)}`)
     }
-    addPerson(st, source, writable(entry), asStr(entry.resourceName), asStr(owner))
+    addPerson(st, source, writable(entry), asStr(entry.resourceName), asStr(owner), reserved)
   }
 }
 

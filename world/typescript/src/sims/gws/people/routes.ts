@@ -171,12 +171,26 @@ function tooMany(fields: JsonObj): Reply | null {
     : invalidArgument(`Cannot have more than one person.${field} per source.`)
 }
 
-// Refuses to put a contact in a group its owner does not have.
-function joinsStrange(st: GwsState, fields: JsonObj, held: string[] = []): Reply | null {
-  const joined = groupsOf({ fields }).filter((group) => !held.includes(group))
-  return joined.some((group) => groupRow(st, group.split('/')[1] ?? '')?.resourceName !== group)
-    ? NO_ENTITY
+// Other system groups allow removals only.
+function refuseAddition(id: string): Reply | null {
+  if (id === 'myContacts' || id === 'starred') return null
+  return SYSTEM_GROUPS.some(([name]) => name === id)
+    ? invalidArgument('Cannot add members to this system group.')
     : null
+}
+
+function checkMemberships(st: GwsState, fields: JsonObj, held?: string[]): Reply | null {
+  const groups = groupsOf({ fields })
+  if (held !== undefined && groups.length === 0)
+    return invalidArgument('A contact must have at least one contact group membership.')
+  for (const group of groups) {
+    if (held?.includes(group)) continue
+    const id = group.split('/')[1] ?? ''
+    if (groupRow(st, id)?.resourceName !== group) return NO_ENTITY
+    const refused = refuseAddition(id)
+    if (refused !== null) return refused
+  }
+  return null
 }
 
 function createContact(ctx: GwsCtx): Reply {
@@ -184,7 +198,9 @@ function createContact(ctx: GwsCtx): Reply {
   if (Object.keys(body).length === 0) return invalidArgument('Request must contain a person.')
   const fields = writable(body)
   const add = (): Person => addPerson(ctx.db, 'CONTACT', fields)
-  return tooMany(fields) ?? joinsStrange(ctx.db, fields) ?? written(ctx.query, 'personFields', add)
+  return (
+    tooMany(fields) ?? checkMemberships(ctx.db, fields) ?? written(ctx.query, 'personFields', add)
+  )
 }
 
 function updateContact(ctx: GwsCtx, person: Person): Reply {
@@ -205,8 +221,9 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
     )
   }
   const fields = writable(body)
-  const strange = mask.has('memberships') ? joinsStrange(ctx.db, fields, groupsOf(person)) : null
-  const refused = tooMany(fields) ?? strange
+  const refused =
+    tooMany(fields) ??
+    (mask.has('memberships') ? checkMemberships(ctx.db, fields, groupsOf(person)) : null)
   if (refused !== null) return refused
   return written(ctx.query, 'personFields', () => {
     for (const field of mask) {
@@ -334,7 +351,8 @@ function deleteGroup(ctx: GwsCtx, id: string): Reply {
 }
 
 function modifyMembers(ctx: GwsCtx): Reply {
-  const resourceName = `contactGroups/${ctx.params.id ?? ''}`
+  const id = ctx.params.id ?? ''
+  const resourceName = `contactGroups/${id}`
   const body = asObj(ctx.json())
   const [added, removed] = [body.resourceNamesToAdd, body.resourceNamesToRemove].map(
     (names) => asStrArr(names) ?? [],
@@ -346,11 +364,13 @@ function modifyMembers(ctx: GwsCtx): Reply {
     )
   }
   // Live, the contacts are looked for first, and only then the group.
-  if (groupRow(ctx.db, ctx.params.id ?? '') === null) {
+  if (groupRow(ctx.db, id) === null) {
     return named.every((name) => personAt(ctx.db, name)?.source !== 'CONTACT')
       ? ok({ notFoundResourceNames: named })
       : googleError(404, `Contact group resource name ${resourceName} was not found.`, 'NOT_FOUND')
   }
+  const refused = added.length > 0 ? refuseAddition(id) : null
+  if (refused !== null) return refused
   const missing: string[] = []
   const last: string[] = []
   const edit = (names: string[], change: (groups: string[]) => string[]): void => {

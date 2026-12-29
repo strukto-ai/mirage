@@ -279,7 +279,10 @@ export function sharing(
     const guests = [...asObjArr(was?.attendees), ...asObjArr(is.attendees)]
     const theirs = guests.map(({ email }) => calendarRow(st, asStr(email) ?? ''))
     for (const to of new Set(theirs)) {
-      if (to !== undefined && to.id !== cal.id) share(st, cal, to, was, is, whose)
+      // A move writes both the new organizer's row and the old one's.
+      if (to !== undefined && to.id !== cal.id && to.id !== from.id) {
+        share(st, cal, to, was, is, whose)
+      }
     }
   }
 }

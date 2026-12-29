@@ -413,7 +413,13 @@ function moveEvent(ctx: GwsCtx): Reply {
     for (const one of family) keep(st, to, undefined, moved(one))
   }
   sharing(st, to, ev, move, cal)
-  for (const one of family) keep(st, cal, one, { ...moved(one), status: 'cancelled' })
+  // The old organizer keeps a guest copy on each day it still attends.
+  for (const one of family) {
+    const copy = moved(one)
+    keep(st, cal, one, isInvited(cal, copy) ? copy : { ...copy, status: 'cancelled' })
+  }
+  const copy = moved(ev)
+  if (isInvited(cal, copy)) return ok(fmtEvent(cal, copy, view))
   return ok({ ...fmtEvent(cal, ev, view), status: 'cancelled', organizer })
 }
 

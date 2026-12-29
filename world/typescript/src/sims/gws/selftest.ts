@@ -2882,6 +2882,69 @@ async function calendarSyncHttp(at: string): Promise<void> {
   )
 }
 
+// Live Calendar resumes an ordered listing past the last event shown, even when
+// it moved or disappeared between pages.
+async function calendarPagesHttp(at: string): Promise<void> {
+  const base = `${at}/_run/pages`
+  await reset(base, { tenants: ['t1'], epoch: EPOCH })
+  const v3 = `${base}/calendar/v3`
+  const cal = `${v3}/calendars/primary`
+  const events = `${cal}/events`
+  const get = async (url: string): Promise<Obj> => obj((await api(url, 't1')).body)
+  const patch = async (url: string, body: Obj): Promise<void> => {
+    const edited = await api(url, 't1', { method: 'PATCH', body: JSON.stringify(body) })
+    assert.equal(edited.status, 200)
+  }
+  const slot = { start: { date: '2027-04-01' }, end: { date: '2027-04-02' } }
+  for (const id of ['aaaa1', 'bbbb2', 'cccc3']) {
+    assert.equal((await post(events, 't1', { ...slot, id, summary: id })).status, 200)
+  }
+  const ordered = `${events}?orderBy=updated&maxResults=1`
+  let page = await get(ordered)
+  const seen = field(page.items, 'summary')
+  await patch(`${events}/aaaa1`, { summary: 'Edited' })
+  while (page.nextPageToken !== undefined) {
+    page = await get(`${ordered}&pageToken=${String(page.nextPageToken)}`)
+    seen.push(...field(page.items, 'summary'))
+    assert.ok(seen.length <= 4)
+  }
+  eq('pages: editing the first event leaves the second in the listing', seen, [
+    'aaaa1',
+    'bbbb2',
+    'cccc3',
+    'Edited',
+  ])
+  const synced = await get(`${events}?syncToken=${String(page.nextSyncToken)}`)
+  assert.deepEqual(synced.items, [])
+
+  const byStart = `${events}?orderBy=startTime&singleEvents=true&maxResults=1`
+  const first = await get(byStart)
+  const [removed] = field(first.items, 'id')
+  assert.equal((await api(`${events}/${removed}`, 't1', { method: 'DELETE' })).status, 204)
+  const second = await get(`${byStart}&pageToken=${String(first.nextPageToken)}`)
+  const third = await get(`${byStart}&pageToken=${String(second.nextPageToken)}`)
+  eq(
+    'pages: deleting one of three events at the same time leaves both others',
+    [removed ?? null, ...field(second.items, 'id'), ...field(third.items, 'id')],
+    ['aaaa1', 'bbbb2', 'cccc3'],
+  )
+  assert.equal(third.nextPageToken, undefined)
+  const delta = await get(`${events}?syncToken=${String(third.nextSyncToken)}`)
+  assert.deepEqual(field(delta.items, 'id'), [removed])
+  assert.equal((await api(`${byStart}&pageToken=invalid`, 't1')).status, 400)
+
+  const description = 'Team calendar'
+  const defaultReminders = [{ method: 'popup', minutes: 9 }]
+  await patch(cal, { description })
+  await patch(`${v3}/users/me/calendarList/primary`, { defaultReminders })
+  await post(events, 't1', { ...slot, id: 'daily1', recurrence: ['RRULE:FREQ=DAILY;COUNT=3'] })
+  for (const url of [events, `${events}/daily1/instances`]) {
+    const list = await get(url)
+    assert.equal(list.description, description)
+    assert.deepEqual(list.defaultReminders, defaultReminders)
+  }
+}
+
 // Every answer here is one live Calendar gave to the same requests on 2026-12-22.
 async function calendarEditsHttp(at: string): Promise<void> {
   const base = `${at}/_run/edits`
@@ -5089,6 +5152,7 @@ async function main(): Promise<void> {
     await draftsHttp(at)
     await gmailHistoryHttp(at)
     await calendarSyncHttp(at)
+    await calendarPagesHttp(at)
     await calendarSeriesHttp(at)
     await calendarEditsHttp(at)
     await calendarAsksHttp(at)
@@ -6273,6 +6337,19 @@ async function testAddressBooks(): Promise<void> {
     // A contact joins no group its owner does not have.
     const roofer = (await as(ben, 'GET', `/v1/people/b1?${mask}`)).body
     const joins = '/v1/people/b1:updateContact?updatePersonFields=memberships'
+    for (const fields of [{}, { memberships: [] }]) {
+      const cleared = await as(ben, 'PATCH', joins, { etag: roofer.etag ?? null, ...fields })
+      assert.equal(cleared.status, 400)
+      assert.equal(obj(cleared.body.error).status, 'INVALID_ARGUMENT')
+    }
+    for (const id of ['friends', 'all']) {
+      const create = await as(ben, 'POST', '/v1/people:createContact', inGroup(id))
+      const edit = await as(ben, 'PATCH', joins, inGroup(id, roofer.etag))
+      const add = await as(ben, 'POST', `/v1/contactGroups/${id}/members:modify`, {
+        resourceNamesToAdd: ['people/b1'],
+      })
+      assert.deepEqual([create.status, edit.status, add.status], [400, 400, 400], id)
+    }
     for (const id of ['vend', 'nope']) {
       const add = await as(ben, 'POST', '/v1/people:createContact', inGroup(id))
       const edit = await as(ben, 'PATCH', joins, inGroup(id, roofer.etag))
@@ -6298,6 +6375,15 @@ async function testAddressBooks(): Promise<void> {
     // Everybody's are in its own system groups, and go with a group of theirs only.
     const every = (await as(ben, 'GET', '/v1/contactGroups/all?maxMembers=10')).body
     assert.deepEqual(every.memberResourceNames, ['people/b1'])
+    for (const id of ['myContacts', 'starred']) {
+      const path = `/v1/contactGroups/${id}`
+      const add = await as(ben, 'POST', `${path}/members:modify`, {
+        resourceNamesToAdd: ['people/b1'],
+      })
+      assert.equal(add.status, 200)
+      const read = await as(ben, 'GET', `${path}?maxMembers=10`)
+      assert.deepEqual(read.body.memberResourceNames, ['people/b1'])
+    }
     const spare = { id: 'spare', name: 'Spare', updated, owner: ana }
     const spared = {
       ...obj(person('people/b2', 'CONTACT', 'Mason', ben)),
@@ -6305,13 +6391,19 @@ async function testAddressBooks(): Promise<void> {
         names: [{ givenName: 'Mason' }],
         memberships: [
           { contactGroupMembership: { contactGroupResourceName: 'contactGroups/spare' } },
+          { contactGroupMembership: { contactGroupResourceName: 'contactGroups/friends' } },
         ],
       },
     }
     const seeded = JSON.stringify({ contactGroups: [spare], persons: [spared] })
     await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body: seeded })
+    const removed = await as(ben, 'POST', '/v1/contactGroups/friends/members:modify', {
+      resourceNamesToRemove: ['people/b2'],
+    })
+    assert.equal(removed.status, 200)
     // One loaded in such a group may stay there.
     const mason = (await as(ben, 'GET', `/v1/people/b2?${mask}`)).body
+    assert.equal(arr(mason.memberships).length, 1)
     const stays = '/v1/people/b2:updateContact?updatePersonFields=memberships'
     assert.equal((await as(ben, 'PATCH', stays, inGroup('spare', mason.etag))).status, 200)
     const cleared = await as(ana, 'DELETE', '/v1/contactGroups/spare?deleteContacts=true')
@@ -6355,30 +6447,38 @@ async function testAddressBooks(): Promise<void> {
     })
     assert.equal(obj(arr((await me(nameless)).names)[0]).displayName, 'World')
 
-    const extras = { people: [{ names: [{ givenName: 'Seeded' }], owner: ana }] }
-    const reset = await fetch(`${home.endpoint}/reset`, {
-      method: 'POST',
-      body: JSON.stringify({ extras }),
-    })
-    assert.equal(reset.status, 200, await reset.text())
-    assert.ok((await people(ana)).includes('Seeded'))
-    assert.ok(!(await people(integ)).includes('Seeded'))
-    // Whose somebody is has to be an address: nobody could reach them otherwise.
     for (const owner of ['', 'Ana', 5, [ana]]) {
       const body = JSON.stringify({ extras: { people: [{ owner }] } })
       const refused = await fetch(`${home.endpoint}/reset`, { method: 'POST', body })
       assert.equal(refused.status, 400, `reset owner ${JSON.stringify(owner)}`)
     }
+    const extras = {
+      people: [
+        { names: [{ givenName: 'Seeded' }], owner: ana },
+        { names: [{ givenName: 'Pinned' }], resourceName: 'people/c0001', owner: ben },
+      ],
+    }
+    const reset = await fetch(`${home.endpoint}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ extras }),
+    })
+    assert.equal(reset.status, 200, await reset.text())
+    assert.deepEqual(await people(ana), ['Seeded'])
+    assert.deepEqual(await people(ben), ['Pinned'])
+    assert.deepEqual(await people(integ), [])
+    // An invalid owner rolls back the whole write, leaving the tenant readable.
+    const valid = person('people/s0', 'CONTACT', 'New', ana)
     const stray = { id: 'stray', name: 'Stray', updated, owner: '' }
     for (const bad of [
-      { persons: [person('people/s1', 'CONTACT', 'Stray', 'Ana')] },
-      { contactGroups: [stray] },
+      { persons: [valid, person('people/s1', 'CONTACT', 'Stray', 'Ana')] },
+      { persons: [valid], contactGroups: [stray] },
     ]) {
       const body = JSON.stringify(bad)
-      await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
-      const next = await as(integ, 'GET', '/v1/contactGroups')
-      assert.match(String(next.body.message), /has an owner that is no address/, body)
-      await fetch(`${home.endpoint}/reset`, { method: 'POST', body: '{}' })
+      const refused = await fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body })
+      assert.equal(refused.status, 400, body)
+      assert.match(await refused.text(), /has an owner that is no address/, body)
+      assert.deepEqual(await people(ana), ['Seeded'])
+      assert.equal((await as(integ, 'GET', '/drive/v3/files')).status, 200)
     }
     // With no row for either, both have the profile their address gives.
     const plain = async (who: string): Promise<Obj> =>
@@ -7071,6 +7171,26 @@ async function testInvitations(): Promise<void> {
     const single = await move(ANA, `${run}_20270302T160000Z`, mine, `?destination=${team}`)
     assert.equal(single.status, 400)
 
+    // Live, an organizer on the guest list keeps a copy when the event moves.
+    const peer = String((await as(ANA, 'POST', CALENDARS, { summary: 'Peer' })).body.id)
+    const peers = `${CALENDARS}/${peer}/events`
+    const attending = { attendees: [{ email: team, responseStatus: 'accepted' }] }
+    const meeting = await make({ summary: 'Meet', ...at(12), ...attending }, '', teams)
+    const sentToPeer = await move(ANA, meeting, teams, `?destination=${peer}&sendUpdates=none`)
+    assert.equal(sentToPeer.status, 200)
+    for (const copy of [
+      sentToPeer.body,
+      await get(ANA, meeting, teams),
+      await get(ANA, meeting, peers),
+    ]) {
+      assert.deepEqual(
+        [copy.status, obj(copy.organizer).email, answers(copy)],
+        ['confirmed', peer, ['accepted']],
+      )
+    }
+    await patch(ANA, meeting, { location: 'Pier' }, '', peers)
+    assert.equal((await get(ANA, meeting, teams)).location, 'Pier')
+
     // An event of one's own that has the id of an invitation is not that one, and a time that
     // names no zone is in the organizer's.
     const plain = {
@@ -7560,9 +7680,19 @@ async function testCalendarClashes(): Promise<void> {
     const { body } = await as(ANA, 'GET', `${mine}/${series}/instances?syncToken=${token}`)
     assert.deepEqual(field(body.items, 'summary'), ['Daily', 'Daily'])
 
-    // A calendar's end is that of its events for their guests, whom nobody mails (live).
+    // A world loaded without its counter still owns its calendar and its events.
     const team = String((await as(ANA, 'POST', CALENDARS, { summary: 'Team' })).body.id)
     const crew = `${CALENDARS}/${team}/events`
+    const original = await make({ summary: 'Original', ...at(12) }, '', crew)
+    const counter = `${home.endpoint}/_world/rows/counters?kind=calendar`
+    assert.deepEqual(await (await fetch(counter, { method: 'DELETE' })).json(), { removed: 1 })
+    const fresh = await as(BEN, 'POST', CALENDARS, { summary: 'Fresh' })
+    assert.equal(fresh.status, 200)
+    assert.notEqual(fresh.body.id, team)
+    assert.equal((await get(ANA, original, crew)).summary, 'Original')
+    assert.equal((await as(BEN, 'GET', crew)).status, 404)
+
+    // A calendar's end is that of its events for their guests, whom nobody mails (live).
     const box = '/gmail/v1/users/me/messages'
     for (const [events, end] of [
       [crew, ['DELETE', `${CALENDARS}/${team}`]],
@@ -8990,6 +9120,18 @@ async function testDocsConversions(): Promise<void> {
       const after = await now(id)
       assert.equal(after.text, text, type)
       assert.notEqual(after.revision, before.revision, 'a new revision')
+    }
+    for (const [text, plain] of [
+      ['four\ufeff', '\ufefffour\ufeff'],
+      ['\ufeff\ufefftwo\ufeff\ufeff  ', '\ufeff\ufefftwo\ufeff\ufeff'],
+      ['  \ufeffthree  \ufeff \u2003', '\ufeffthree  \ufeff'],
+      ['\ufeff one ', '\ufeff one'],
+      ['\ufeff\u2003\ufeffa', '\ufeff \ufeffa'],
+      ['a\u2007b\u202fc\u3000d\ufeff', '\ufeffa\u2007b\u202fc d\ufeff'],
+      ['\ufeff', '\ufeff'],
+    ] as const) {
+      await send(`${upload}/${id}?uploadType=media`, 'text/plain', text)
+      assert.equal(await exported(id, 'text/plain'), plain)
     }
     await send(`${upload}/${id}?uploadType=media`, 'text/plain', 'kept')
     // Live Drive converts Markdown and HTML, styles and all.
