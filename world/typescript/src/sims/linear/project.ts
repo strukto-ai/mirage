@@ -83,7 +83,7 @@ import {
   userLookup,
   viewer,
 } from './ops.ts'
-import { pyDictOr, pyKey } from './pyval.ts'
+import { pyDictOr, pyKey, pyTruthy } from './pyval.ts'
 
 const MAX_DEPTH = 32
 const MAX_PREFLIGHT_VISITS = 4_096
@@ -907,9 +907,9 @@ function coerceVariables(
   varDefs: readonly VariableDefinitionNode[],
   rawVariables: JsonValue | undefined,
 ): Result<CoercedVariables> {
-  // `variables` that is not an object reaches the operation as it is, which
+  // `variables` that is something but not an object reaches the operation as it is, which
   // answers it by the rules in pyval.ts.
-  if (rawVariables !== undefined && rawVariables !== null && !isPlainObject(rawVariables)) {
+  if (pyTruthy(rawVariables) && !isPlainObject(rawVariables)) {
     return ok({ coerced: nullRecord<JsonValue>(), rawVars: rawVariables })
   }
   const provided = isPlainObject(rawVariables) ? rawVariables : null
