@@ -336,14 +336,26 @@ describe('background job at the line limit', () => {
   }
 
   it('the line timing out leaves a job started late in it alone', async () => {
-    const ws = jobWs(0.6)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const ram = new GatedRAM()
+    ram.store.files.set('/gate', new TextEncoder().encode('bg-done\n'))
+    const ws = new Workspace(
+      { '/': ram },
+      { commandLimits: { '@line': new Limit({ timeoutSeconds: 6 }) } },
+    )
     try {
-      const r = await ws.shell('sleep 0.4; { sleep 0.4; echo bg-done; } & sleep 2')
-      expect(r.exitCode).toBe(124)
+      const line = ws.shell('sleep 4; cat /gate & sleep 30')
+      await vi.advanceTimersByTimeAsync(4000)
+      await ram.reached
+      await vi.advanceTimersByTimeAsync(4000)
+      expect((await line).exitCode).toBe(124)
+      ram.open()
       const job = await ws.jobTable.wait(1, ws.defaultSessionId)
       expect(job.exitCode).toBe(0)
       expect(DEC.decode(await job.console.snapshot(Channel.STDOUT))).toBe('bg-done\n')
     } finally {
+      vi.useRealTimers()
+      ram.open()
       await ws.close()
     }
   })
