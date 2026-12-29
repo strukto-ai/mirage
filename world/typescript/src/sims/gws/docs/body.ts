@@ -15,7 +15,7 @@
 import type { JsonValue } from '../../../engine/index.ts'
 import { may } from '../drive/access.ts'
 import type { GwsState } from '../store/state.ts'
-import type { DocBody, DocTab } from '../store/types.ts'
+import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 
 // The flat text string is authoritative; the Document body JSON is rebuilt
@@ -120,7 +120,7 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
   return out
 }
 
-// A document's revisionId: it moves on with each batch that changes it.
+// A document's revisionId: it moves on with each batch and each upload.
 export function revisionIdOf(doc: DocBody): string {
   return `rev-${String(doc.revision)}`
 }
@@ -143,9 +143,8 @@ export function fmtDocument(
   suggestionsViewMode?: string,
 ): JsonObj {
   const doc = st.docs.get(id) as DocBody
-  const item = st.files.get(id)
   // Whoever may only read a document is told neither its revision nor its suggestions.
-  const commenter = item === undefined || may(st, item, 'commenter')
+  const commenter = may(st, st.files.get(id) as DriveItem, 'commenter')
   return {
     title: doc.title,
     ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc).text) }),

@@ -42,7 +42,10 @@ export interface Enumerated {
   values: readonly string[]
 }
 
-const oneOf = (type: string, values: string): Enumerated => ({ type, values: values.split(' ') })
+export const oneOf = (type: string, values: string): Enumerated => ({
+  type,
+  values: values.split(' '),
+})
 export const DIMENSION = oneOf('Dimension', 'DIMENSION_UNSPECIFIED ROWS COLUMNS')
 export const INPUT_OPTION = oneOf(
   'ValueInputOption',

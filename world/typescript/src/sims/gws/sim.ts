@@ -159,8 +159,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Docs requests that need document structure beyond a text body
 //     (insertTable, insertInlineImage, updateTextStyle, bullets), and
 //     replaceAllText's searchByRegex; each is refused by name
-//   - Drive turns only plain text into a document, and refuses Markdown, HTML and
-//     Office files it would convert
+//   - Drive makes a document only of text, and refuses the Markdown, HTML and Office
+//     files, and the CSV for a sheet, that live Drive converts
 //   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
 //     and lists no revisions
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target
@@ -176,7 +176,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // simplifications to "fix": Drive allows duplicate sibling names, folder
 // deletes are recursive, creating a file with a google-apps MIME type
 // auto-creates the linked Docs/Sheets/Slides resource (and vice versa), every
-// content write records a revision that /revisions can list and serve, Gmail
+// content write of a file that is no Google document records a revision that
+// /revisions can list and serve, Gmail
 // messages.insert honors internalDateSource=dateHeader, messages.trash swaps
 // INBOX for TRASH, Sheets keeps a declared grid per tab beside the sparse cell
 // map so an insert or append grows rowCount, object ids are unique across a

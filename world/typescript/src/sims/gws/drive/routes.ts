@@ -257,21 +257,20 @@ function uploadCreate(ctx: GwsCtx): Reply {
 // An editor file stays one, holding what the bytes convert to.
 function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: string): Reply {
   const editor = isEditorMime(item.mimeType)
-  if (editor) {
-    const text = converted(item.mimeType, bytes, mediaType, UPLOADED_TEXT)
-    if (typeof text !== 'string') return text
-    if (item.mimeType === DOC_MIME) {
-      const revision = (ctx.db.docs.get(item.id)?.revision ?? 0) + 1
-      ctx.db.docs.set(item.id, { title: item.name, tabs: [initialDocTab(text)], revision })
-    }
-  } else {
+  const text = editor ? converted(item.mimeType, bytes, mediaType, UPLOADED_TEXT) : ''
+  if (typeof text !== 'string') return text
+  item.modifiedTime = ctx.db.now()
+  item.version += 2
+  if (item.mimeType === DOC_MIME) {
+    const revision = (ctx.db.docs.get(item.id)?.revision ?? 0) + 1
+    ctx.db.docs.set(item.id, { title: item.name, tabs: [initialDocTab(text)], revision })
+  }
+  if (!editor) {
     item.content = bytes
     item.mimeType = updatedType(item.mimeType, mediaType)
     item.originalFilename = item.name
+    pushRevision(ctx.db, item)
   }
-  item.modifiedTime = ctx.db.now()
-  item.version += 2
-  if (!editor) pushRevision(ctx.db, item)
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }

@@ -6158,11 +6158,15 @@ async function testSharedWorld(): Promise<void> {
     // What a reader may see of a document, and in which order he is refused.
     const seen = await as(ben, 'GET', '/v1/documents/doc')
     assert.equal(seen.body.suggestionsViewMode, 'PREVIEW_WITHOUT_SUGGESTIONS')
-    const inline = await as(ben, 'GET', '/v1/documents/doc?suggestionsViewMode=SUGGESTIONS_INLINE')
-    assert.deepEqual(
-      [inline.status, obj(inline.body.error).message],
-      [403, 'You do not have permission to access the document suggestions.'],
-    )
+    const view = (mode: string) => as(ben, 'GET', `/v1/documents/doc?suggestionsViewMode=${mode}`)
+    assert.equal((await view('PREVIEW_WITHOUT_SUGGESTIONS')).status, 200)
+    for (const mode of ['SUGGESTIONS_INLINE', 'PREVIEW_SUGGESTIONS_ACCEPTED']) {
+      const denied = await view(mode)
+      assert.deepEqual(
+        [denied.status, obj(denied.body.error).message],
+        [403, 'You do not have permission to access the document suggestions.'],
+      )
+    }
     for (const who of [ben, eve]) {
       const unread = await as(who, 'POST', edit, { requests: [{ x: 1 }] })
       assert.equal(unread.status, 400, 'a body no one could send, before who sent it')
@@ -6175,14 +6179,20 @@ async function testSharedWorld(): Promise<void> {
     const comments = { role: 'commenter', type: 'user', emailAddress: eve }
     const lent = await as(ana, 'POST', '/drive/v3/files/doc/permissions', comments)
     assert.equal(await reads(eve), true, 'a commenter does')
-    const held = await as(eve, 'POST', edit, insert)
-    assert.deepEqual(
-      [held.status, obj(held.body.error).message],
-      [
-        403,
-        'Forbidden requests[0].insertText: Write access is required, comment-only access is not sufficient.',
-      ],
-    )
+    const rename = { replaceAllText: { containsText: { text: 'rent' }, replaceText: 'x' } }
+    for (const [kind, sent] of [
+      ['insertText', insert],
+      ['replaceAllText', { requests: [rename] }],
+    ] as [string, Obj][]) {
+      const held = await as(eve, 'POST', edit, sent)
+      assert.deepEqual(
+        [held.status, obj(held.body.error).message],
+        [
+          403,
+          `Forbidden requests[0].${kind}: Write access is required, comment-only access is not sufficient.`,
+        ],
+      )
+    }
     await as(ana, 'DELETE', `/drive/v3/files/doc/permissions/${String(lent.body.id)}`)
     assert.equal((await as(ben, 'POST', '/drive/v3/files/doc/copy', {})).status, 200)
     const share = { role: 'writer', type: 'user', emailAddress: ben }
@@ -6443,16 +6453,26 @@ async function testDocsRevisions(): Promise<void> {
     )
     const snake = { required_revision_id: 'rev-3', write_mode: 'EDIT' }
     const spelled = await post(batch, 'default', {
-      requests: insert('five '),
+      requests: [...insert('six '), ...insert('five ')],
       write_control: snake,
     })
     assert.deepEqual(spelled.body, {
-      replies: [{}],
+      replies: [{}, {}],
       writeControl: { requiredRevisionId: 'rev-4' },
       documentId: id,
-      suggestionResponses: [{}],
+      suggestionResponses: [{}, {}],
       commentUpdateState: 'NO_UPDATES_REQUESTED',
     })
+    // A batch that changes no text is a new revision of a file no newer.
+    const dated = async (): Promise<Obj> =>
+      obj((await api(`${at}/drive/v3/files/${id}?fields=version,modifiedTime`, 'default')).body)
+    const before = await dated()
+    const none = { replaceAllText: { containsText: { text: 'nowhere' }, replaceText: 'x' } }
+    const idle = await post(batch, 'default', { requests: [none] })
+    assert.deepEqual(obj(idle.body).writeControl, { requiredRevisionId: 'rev-5' })
+    const after = await dated()
+    assert.equal(after.modifiedTime, before.modifiedTime)
+    assert.ok(Number(after.version) > Number(before.version))
     const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
     const copy = obj(
       (await api(`${at}/v1/documents/${String(obj(copied.body).id)}`, 'default')).body,
@@ -6503,6 +6523,12 @@ async function testDocsConversions(): Promise<void> {
       ['# h\n1. z\n1.z\n2) w', '# h\r\n1. z\r\n1.z\r\n2) w', '\\# h  \n1\\. z  \n1.z  \n2\\) w'],
       ['a-b a - b -- +1 a=b', 'a-b a - b -- +1 a=b', 'a-b a \\- b \\-- \\+1 a=b'],
       ['a_b *c* $5 & &d', 'a_b *c* $5 & &d', 'a\\_b \\*c\\* \\$5 & \\&d'],
+      [
+        'a*b* _c_ __d__ [l](u) `x` <t> & ~s~ | p \\ ! $ {} = ^ @',
+        'a*b* _c_ __d__ [l](u) `x` <t> & ~s~ | p \\ ! $ {} = ^ @',
+        'a\\*b\\* \\_c\\_ \\_\\_d\\_\\_ \\[l\\](u) \\`x\\` \\<t\\> & \\~s\\~ \\| p \\\\ \\! \\$ {} \\= ^ @',
+      ],
+      ['http://a.b\n===', 'http://a.b\r\n===', 'http\\://a.b  \n\\==='],
       ['https://a.b www.a.b 10:30', 'https://a.b www.a.b 10:30', 'https\\://a.b www\\.a.b 10:30'],
     ]
     for (const [text, plain, markdown] of texts) {
@@ -6528,6 +6554,8 @@ async function testDocsConversions(): Promise<void> {
       )
       return { text: runs.join('').slice(0, -1), revision: read.revisionId ?? null }
     }
+    const dated = async (one: string): Promise<Obj> =>
+      obj((await api(`${drive}/${one}?fields=version,modifiedTime`, 'default')).body)
     for (const [type, body, text] of [
       ['text/plain', 'new\r\ntext\n', 'new\ntext\n'],
       ['text/plain', 'one\rtwo', 'one\ntwo'],
@@ -6539,7 +6567,11 @@ async function testDocsConversions(): Promise<void> {
       ['text/plain', '', ''],
     ] as const) {
       const before = await now(id)
+      const old = await dated(id)
       const answer = await send(`${upload}/${id}?uploadType=media&fields=name,mimeType`, type, body)
+      const { version, modifiedTime } = await dated(id)
+      assert.ok(Number(version) > Number(old.version), 'a new version')
+      assert.ok(String(modifiedTime) > String(old.modifiedTime), 'a new time')
       assert.deepEqual(
         [answer.status, answer.body],
         [200, { name: 'In', mimeType: DOC_MIME }],
@@ -6576,6 +6608,8 @@ async function testDocsConversions(): Promise<void> {
     const made = obj((await make('up.txt', DOC_MIME, 'text/plain', 'one\ntwo')).body)
     assert.deepEqual([made.name, made.mimeType], ['up', DOC_MIME])
     assert.equal((await now(String(made.id))).text, 'one\ntwo')
+    const report = obj((await make('up.report', DOC_MIME, 'text/plain', 'x')).body)
+    assert.equal(report.name, 'up.report', 'no ending but .txt is dropped')
     const count = async (): Promise<number> => (await fileNames(home.endpoint, 'default')).length
     const files = await count()
     for (const [to, type] of [
@@ -6649,11 +6683,15 @@ async function testDocsReplace(): Promise<void> {
       ['café cafe\u0301 cafe CAFÉ', 'cafe', false, '# # # #', 4],
       ['café cafe\u0301 cafe CAFÉ', 'café', true, '# # # CAFÉ', 3],
       ['Straße STRASSE', 'strasse', false, '# #', 2],
+      // Live Docs counts the ß twice and eats a letter beside it.
       ['Straße', 's', false, '#tra#e', 2],
       ['Ærø Łódź', 'aero lodz', false, '#', 1],
       ['İstanbul ı', 'i', true, 'İstanbul #', 1],
       ['й ば ﬁ １ ½', 'и', false, 'й ば ﬁ １ ½', 0],
-      ['שָׁלוֹם 1\u20e3', '1', false, 'שָׁלוֹם #', 1],
+      ['q\u05e9\u05b8z 1\u20e3', 'q\u05e9z 1', false, '#', 1],
+      ['q\u0628\u064ez', 'q\u0628z', false, '#', 1],
+      ['a‚b a‛b', "a'b", false, '# #', 2],
+      ['a„b a‟b', 'a"b', false, '# #', 2],
       ["it’s it's", "it's", false, '# #', 2],
       ["it’s it's", 'it’s', false, "# it's", 1],
       ['“q” "q"', '"q"', false, '# #', 2],
@@ -6771,6 +6809,7 @@ async function testDocsReads(): Promise<void> {
       ['includeTabsContent=false', false],
       ['suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS', false],
       ['commentsViewMode=COMMENTS_VIEW_MODE_UNSPECIFIED', false],
+      ['includeTabsContent=true&commentsViewMode=COMMENTS_VIEW_MODE_OMITTED', true],
     ] as [string, boolean][]) {
       const { body } = await read(`?${query}`)
       assert.deepEqual(['tabs' in body, 'body' in body], [tabs, !tabs], query)
@@ -6823,6 +6862,7 @@ async function testDocsReads(): Promise<void> {
       ['suggestionsViewMode=bogus', `${mode}, "bogus"`],
       ['fields=title,body&includeTabsContent=true', legacy],
       ['fields=body.content,tabs', legacy],
+      ['fields=documentStyle&includeTabsContent=true', legacy],
       [
         'commentsViewMode=COMMENTS_VIEW_MODE_OMITTED',
         'Comments view mode may only be specified if tabs content is also requested.',
@@ -6837,15 +6877,13 @@ async function testDocsReads(): Promise<void> {
       String(obj((await post(drive, 'default', { name: 'Other', mimeType })).body).id)
     for (const [id, want] of [
       ['nosuchdocument12345', [404, 'Requested entity was not found.']],
+      [await kind(SHEET_MIME), [404, 'Requested entity was not found.']],
       [
-        await kind('application/vnd.google-apps.spreadsheet'),
+        await kind('application/vnd.google-apps.presentation'),
         [404, 'Requested entity was not found.'],
       ],
       [await kind('text/plain'), [400, 'Request contains an invalid argument.']],
-      [
-        await kind('application/vnd.google-apps.folder'),
-        [400, 'Request contains an invalid argument.'],
-      ],
+      [await kind(FOLDER_MIME), [400, 'Request contains an invalid argument.']],
     ] as [string, [number, string]][]) {
       const got = await api(`${at}/${id}`, 'default')
       assert.deepEqual([got.status, said(got)], want)
@@ -6861,7 +6899,7 @@ async function testDocsReads(): Promise<void> {
 }
 
 // A Docs request must point inside the text: Google refuses any other, by the
-// messages callers have reported, and then writes none of the batch.
+// messages live Docs gave, and then writes none of the batch.
 async function testDocsPositions(): Promise<void> {
   const home = await start(gwsSim, { fixtureRoot: FIXTURES })
   try {
@@ -7059,6 +7097,16 @@ async function testDocsPositions(): Promise<void> {
       ],
       ['an empty cut at a negative index', [cut(-1, -1)], `${drop}${negative}`],
       ['a cut of the whole document', [cut(0, 11)], section],
+      [
+        'a cut from inside the emoji to the end',
+        [cut(4, 11)],
+        `${drop}The range cannot include the newline character at the end of the segment.`,
+      ],
+      [
+        'a replacement of nothing in a bad tab',
+        [{ replaceAllText: { containsText: { text: '' }, tabsCriteria: { tabIds: ['nope'] } } }],
+        'Invalid requests[0].replaceAllText: The substring match text should not be empty',
+      ],
       // Every request says what it is and where before the first is applied.
       ['a bad index, then no kind', [into(500), {}], 'Invalid requests[1]: No request set.'],
       [
@@ -7082,6 +7130,11 @@ async function testDocsPositions(): Promise<void> {
           }),
         ],
         { text: '123\t4\u000b567\n89\u007fABab😀cd\nef' },
+      ],
+      [
+        'a replacement with characters Docs drops',
+        [{ replaceAllText: { containsText: { text: 'cd' }, replaceText: 'x\u0000\r\ny\u000b' } }],
+        { text: 'ab😀x\ny\u000b\nef' },
       ],
       [
         'nothing but those',
@@ -7279,6 +7332,21 @@ async function testDocsPositions(): Promise<void> {
     assert.deepEqual(
       tabs.map((one) => JSON.stringify(one).includes('"content":"abc\\n"')),
       [false, true],
+    )
+    // A replacement that names no tab is made in all of them.
+    const all = [
+      insert({ text: 'abc', location: { index: 1 } }),
+      { replaceAllText: { containsText: { text: 'b' }, replaceText: '#' } },
+    ]
+    const everywhere = await post(`${url}:batchUpdate`, 'default', { requests: all })
+    assert.deepEqual(obj(everywhere.body).replies, [
+      {},
+      { replaceAllText: { occurrencesChanged: 2 } },
+    ])
+    const changed = arr(obj((await api(`${url}?includeTabsContent=true`, 'default')).body).tabs)
+    assert.deepEqual(
+      changed.map((one) => JSON.stringify(one).includes('"content":"a#c\\n"')),
+      [true, true],
     )
     process.stdout.write('  ok   docs positions: bounds, emoji, ranges, whole batches\n')
   } finally {

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isDeepStrictEqual } from 'node:util'
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from '../drive/access.ts'
 import { isEditorMime, touchNative } from '../drive/item.ts'
@@ -19,7 +20,7 @@ import type { GwsState } from '../store/state.ts'
 import { asBool, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, invalidArgument, NO_ENTITY, ok } from '../wire/reply.ts'
-import type { DocBody, DocTab } from '../store/types.ts'
+import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
 import { replaceAllText } from './replace.ts'
 
@@ -131,10 +132,9 @@ function kept(text: string): string {
   return Buffer.from(text).toString().replace(DROPPED, '')
 }
 
-/** What Docs answers for an id that is no document's. */
-export function noDocument(st: GwsState, id: string): Reply {
-  const other = st.files.get(id)
-  return other === undefined || isEditorMime(other.mimeType)
+/** What Docs answers for the id of a file that is no document. */
+export function noDocument(file: DriveItem): Reply {
+  return isEditorMime(file.mimeType)
     ? NO_ENTITY
     : invalidArgument('Request contains an invalid argument.')
 }
@@ -153,9 +153,10 @@ export function noDocument(st: GwsState, id: string): Reply {
 export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply {
   const live = st.docs.get(id)
   const item = st.files.get(id)
-  if (item !== undefined && !may(st, item, 'commenter'))
+  if (item === undefined) return NO_ENTITY
+  if (!may(st, item, 'commenter'))
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
-  if (live === undefined) return noDocument(st, id)
+  if (live === undefined) return noDocument(item)
   const requests = asObjArr(body.requests)
   if (requests.length === 0) return invalidArgument('Must specify at least one request.')
   // Every request says what it is, and text where it goes, before any is applied.
@@ -169,7 +170,7 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
         `Invalid requests[${String(i)}].insertText: No insertion location set.`,
       )
   }
-  if (item !== undefined && !may(st, item, 'writer')) {
+  if (!may(st, item, 'writer')) {
     const [kind = ''] = Object.keys(requests[0] ?? {})
     return googleError(
       403,
@@ -254,9 +255,11 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
     }
   }
   // Every request succeeded, so the copy becomes the document, a revision on.
+  // A batch that changed no text leaves the file's time as it was.
+  if (isDeepStrictEqual(live.tabs, doc.tabs)) item.version += 1
+  else touchNative(st, id)
   live.tabs = doc.tabs
   live.revision += 1
-  touchNative(st, id)
   return ok({
     replies,
     writeControl: { requiredRevisionId: revisionIdOf(live) },

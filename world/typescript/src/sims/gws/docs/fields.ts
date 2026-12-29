@@ -12,14 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { unionOf } from '../sheets/fields.ts'
+import { oneOf as enumOf, unionOf } from '../sheets/fields.ts'
 import type { Enumerated, Fields } from '../sheets/fields.ts'
 
 const oneOf = (type: string, values: string): Enumerated => ({
+  ...enumOf(type, values),
   service: 'docs.v1',
-  type,
-  values: values.split(' '),
 })
+
+// Fields a request or a mask may name and this sim does not read.
+const unread = (names: string): Fields => names.split(' ').map((name) => [name, null] as const)
 
 const LOCATION: Fields = [
   ['segmentId', 'string'],
@@ -79,7 +81,7 @@ const REQUEST: Fields = unionOf('request', [
   ['insertText', INSERT_TEXT],
   ['deleteContentRange', [['range', RANGE]]],
   ['replaceAllText', REPLACE_ALL_TEXT],
-  ...UNSUPPORTED.split(' ').map((kind) => [kind, null] as const),
+  ...unread(UNSUPPORTED),
 ])
 
 const WRITE_CONTROL: Fields = unionOf(
@@ -126,8 +128,6 @@ export const GET: Fields = [
     ),
   ],
 ]
-
-const unread = (names: string): Fields => names.split(' ').map((name) => [name, null] as const)
 
 const PARAGRAPH_ELEMENT: Fields = [
   ['startIndex', 'int32'],

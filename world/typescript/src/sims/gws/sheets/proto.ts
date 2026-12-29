@@ -219,9 +219,10 @@ function readField(
 
 function readScalar(value: JsonValue, child: Exclude<Scalar, 'row'>): JsonValue | undefined {
   if (child === 'string') return typeof value === 'string' ? value : undefined
-  // As live Docs and Sheets read them: a bool may be text or a number, an int32 as text is digits alone.
+  // As live Docs and Sheets do: a bool may come as text or as a number.
   if (child === 'bool')
     return YES.test(String(value)) || (NO.test(String(value)) ? false : undefined)
+  // An int32 sent as text is digits and a sign.
   if (child === 'int32' && typeof value === 'string' && !/^[+-]?\d+$/.test(value)) return undefined
   const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
   if (typeof number !== 'number' || !Number.isFinite(number)) return undefined

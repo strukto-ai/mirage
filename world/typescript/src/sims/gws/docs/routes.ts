@@ -19,7 +19,15 @@ import { may } from '../drive/access.ts'
 import { createDriveItem } from '../drive/item.ts'
 import { asStr } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
-import { googleError, idVerbOf, invalidArgument, isReply, ok, unknownRoute } from '../wire/reply.ts'
+import {
+  googleError,
+  idVerbOf,
+  NO_ENTITY,
+  invalidArgument,
+  isReply,
+  ok,
+  unknownRoute,
+} from '../wire/reply.ts'
 import { bodyOf, method } from '../sheets/proto.ts'
 import { docsBatchUpdate, noDocument } from './batch.ts'
 import { BATCH_REPLY, BATCH_UPDATE, DOCUMENT, DOCUMENT_TAB, GET } from './fields.ts'
@@ -43,7 +51,9 @@ const createDocument = method([], DOCUMENT, (ctx) => {
 
 const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
   const id = ctx.params.id ?? ''
-  if (!ctx.db.docs.has(id)) return noDocument(ctx.db, id)
+  const item = ctx.db.files.get(id)
+  if (item === undefined) return NO_ENTITY
+  if (!ctx.db.docs.has(id)) return noDocument(item)
   // A mask that names the tabs asks for them.
   const tabs = asked.includeTabsContent === true || paths.some(([head]) => head === 'tabs')
   if (tabs && paths.some(([head]) => LEGACY.includes(head ?? '')))
@@ -56,9 +66,11 @@ const getDocument = method(GET, DOCUMENT, (ctx, asked, paths) => {
       'Comments view mode may only be specified if tabs content is also requested.',
     )
   const view = mode === 'DEFAULT_FOR_CURRENT_ACCESS' ? undefined : asStr(mode)
-  const item = ctx.db.files.get(id)
-  const reader = item !== undefined && !may(ctx.db, item, 'commenter')
-  if (reader && view !== undefined && view !== 'PREVIEW_WITHOUT_SUGGESTIONS')
+  if (
+    !may(ctx.db, item, 'commenter') &&
+    view !== undefined &&
+    view !== 'PREVIEW_WITHOUT_SUGGESTIONS'
+  )
     return googleError(
       403,
       'You do not have permission to access the document suggestions.',
