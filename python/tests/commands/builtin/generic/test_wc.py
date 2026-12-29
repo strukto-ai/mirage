@@ -864,6 +864,41 @@ async def test_wc_reads_the_files_a_stat_gives_no_size_together() -> None:
         await ws.close()
 
 
+class FailedBatch(RAMVFS):
+    bounded_read_ahead = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.batches: list[list[str]] = []
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead] | None:
+        self.batches.append([p.virtual for p in paths])
+        raise enoent(paths[0])
+
+
+@pytest.mark.asyncio
+async def test_listed_line_counts_retry_files_after_a_batch_failure():
+    vfs = FailedBatch()
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "cd /data; echo a > f; printf 'b\\nc\\n' > g;"
+            " printf 'f\\0g\\0' > list; wc -l --files0-from=list"
+        )
+        assert ["/data/f", "/data/g"] in vfs.batches
+        assert io.exit_code == 0
+        assert await io.stdout_str() == "1 f\n2 g\n3 total\n"
+        assert not io.stderr
+    finally:
+        await ws.close()
+
+
 class Unsized(RAMVFS):
     """A mount that gives no sizes, and notes how many reads of one file it
     served at once."""

@@ -9,6 +9,7 @@ from mirage.commands.builtin.generic.crossmount.types import (
 from mirage.commands.builtin.generic.ls import (
     heading,
     link_mode,
+    lists_name,
     parse_flags,
 )
 from mirage.commands.builtin.utils.links import link_view, mount_view
@@ -24,7 +25,7 @@ from mirage.io.types import materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import FileType, LsLinkMode, PathSpec
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 
 logger = logging.getLogger(__name__)
 
@@ -101,8 +102,8 @@ async def run_listings(
     above its listing where there is more than one operand. Names in a row on
     one mount are listed together, so their columns line up.
 
-    Under ``-R`` the mounts below a directory follow it, each listed by its
-    own ls.
+    Under ``-R`` a mount below a directory follows it only if ls would
+    enter each directory on the way down from the operand.
 
     Args:
         paths (Sequence[PathSpec]): the operands, in command-line order.
@@ -121,6 +122,7 @@ async def run_listings(
         link_mode(FlagView(flags, spec=SPECS["ls"])) is not LsLinkMode.NONE
     )
     mounts = mount_view(vfs)
+    reader = reader_of(vfs) if vfs is not None else None
     links = link_view(vfs)
     names: list[PathSpec] = []
     folders: list[PathSpec] = []
@@ -135,14 +137,26 @@ async def run_listings(
     for group in (names, folders):
         group.sort(key=lambda path: path.raw_path, reverse=parsed.reverse)
     if parsed.recursive and starts is not None:
-        folders = [each for path in folders for each in starts(path)]
+        folders = [
+            each
+            for path in folders
+            for each in starts(path)
+            if all(
+                lists_name(parsed, name)
+                for name in each.virtual[len(path.virtual) :].split("/")
+                if name
+            )
+        ]
     headed = len(paths) > 1 and not parsed.recursive
     parts = [
         (list(together), False)
         for _, together in groupby(
             names,
             key=lambda path: (
-                None if mounts is None else mounts.root_of(path.virtual)
+                None
+                if mounts is None
+                or (reader is not None and not reader.visible(path))
+                else mounts.root_of(path.virtual)
             ),
         )
     ] + [([folder], True) for folder in folders]

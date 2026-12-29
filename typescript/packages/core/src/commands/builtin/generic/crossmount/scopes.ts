@@ -102,18 +102,51 @@ export function crossesOwners(
   )
 }
 
-/** Whether a walk enters every directory between one it searches (`top`) and a
- * mount root below it. Mirrors Python's `_way_admitted`. */
-function wayAdmitted(
-  admit: (path: PathSpec, stat: FileStat) => boolean,
-  top: string,
-  start: PathSpec,
-): boolean {
-  for (let name = parent(start.virtual); name !== top; name = parent(name)) {
+type Admit = (path: PathSpec, stat: FileStat) => boolean | Promise<boolean>
+
+/** Check parents in walk order, so a pruned directory is never listed. */
+async function wayAdmitted(admit: Admit, top: string, start: PathSpec): Promise<boolean> {
+  const trail: string[] = []
+  for (let name = parent(start.virtual); name !== top; name = parent(name)) trail.push(name)
+  for (const name of trail.reverse()) {
     const folder = new FileStat({ name, type: FileType.DIRECTORY })
-    if (!admit(PathSpec.fromStrPath(name), folder)) return false
+    if (!(await admit(PathSpec.fromStrPath(name), folder))) return false
   }
   return true
+}
+
+/** The boundaries left for the dispatcher after one owner searches. */
+function* wholeStarts(
+  held: PathSpec,
+  vfs: Files | undefined,
+  linkNames: LinkNames | undefined,
+): Iterable<PathSpec> {
+  const mounts = mountView(vfs)
+  if (mounts === undefined) return
+  const owner = mounts.rootOf(held.virtual)
+  for (const start of mountStarts(held, vfs).slice(1)) {
+    if (mounts.rootOf(parent(start.virtual)) === owner) yield start
+  }
+  const links = linkView(vfs)
+  if (links === undefined || linkNames === undefined) return
+  for (const link of linkNames(held.virtual)) {
+    if (mounts.rootOf(parent(link)) !== owner) continue
+    let target: string
+    try {
+      target = links.resolve(link)
+    } catch (error) {
+      if (!(error instanceof CycleError)) throw error
+      logger.debug?.(`cannot determine search owner for ${link}: ${error.message}`)
+      continue
+    }
+    if (mounts.rootOf(target) !== owner)
+      yield new PathSpec({
+        virtual: link,
+        directory: link,
+        vfsPath: stripSlash(link),
+        rawPath: respellOne(link, held.virtual, held.rawPath),
+      })
+  }
 }
 
 /** Lazily partition an operand into maximal scopes with one owner.
@@ -129,7 +162,7 @@ export async function* ownedScopes(
   path: PathSpec,
   dispatch: DispatchFn,
   vfs: Files | undefined,
-  admit: (path: PathSpec, stat: FileStat) => boolean,
+  admit: Admit,
   walked = false,
   followLinks = false,
   ancestors: readonly string[] = [],
@@ -166,7 +199,7 @@ export async function* ownedScopes(
       stat = info as FileStat
     }
     if (resolver !== null && stat.type === FileType.SYMLINK) stat = await resolver.stat(target)
-    if (walked && !admit(path, stat)) return
+    if (walked && !(await admit(path, stat))) return
     if (target !== path.virtual) {
       // Registered handlers can read directly by backend key.
       await dispatch('stat', path, [], { admit_only: true })
@@ -202,17 +235,15 @@ export async function* ownedScopes(
         stat,
         ...(target === path.virtual ? {} : { resolveHint: PathSpec.fromStrPath(target) }),
       }
-      const mounts = mountView(vfs)
       const held = new PathSpec({
         virtual: target,
         directory: target,
         vfsPath: stripSlash(target),
         rawPath: path.rawPath,
       })
-      for (const start of mountStarts(held, vfs).slice(1)) {
-        // One inside another of them is that one's to lead to.
-        if (mounts?.rootOf(parent(start.virtual)) !== mounts?.rootOf(target)) continue
-        if (!wayAdmitted(admit, target, start)) continue
+      if (followLinks) ancestors = [...ancestors, target]
+      for (const start of wholeStarts(held, vfs, followLinks ? linkNames : undefined)) {
+        if (!(await wayAdmitted(admit, target, start))) continue
         yield* ownedScopes(
           start,
           dispatch,

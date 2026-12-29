@@ -38,7 +38,7 @@ from mirage.context import reset_caller, set_current_session
 from mirage.errors import classify
 from mirage.execution.process.types import SpawnRequest
 from mirage.io.cooperative import chunks
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy import Policy, PolicyDenied
 from mirage.policy.match import Outcome
 from mirage.policy.types import (
@@ -389,7 +389,7 @@ def profile_document(raw: dict[str, Any]) -> dict[str, Any]:
 def flag_value(value: FlagValue) -> Any:
     """Keep a path distinguishable from text with the same spelling."""
     if isinstance(value, PathSpec):
-        return {"path": value.virtual}
+        return {"path": value.virtual, "raw": value.raw_path}
     if isinstance(value, list):
         return [flag_value(item) for item in value]
     return value
@@ -541,6 +541,11 @@ async def action(
                     "order": [k for k, _ in flag_occurrences(ctx.flags)],
                     "paths": [path.virtual for path in paths],
                     "texts": texts,
+                    **(
+                        {"stdin": (await materialize(ctx.stdin)).decode()}
+                        if step.get("read_stdin")
+                        else {}
+                    ),
                 }
             )
             words = [

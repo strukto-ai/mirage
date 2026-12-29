@@ -17,6 +17,7 @@ from collections import deque
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -81,8 +82,12 @@ from mirage.commands.builtin.grep_pattern import (
     pattern_arguments,
 )
 from mirage.commands.builtin.grep_select import dir_admitted, excluded_by
+from mirage.commands.builtin.rg_glob import IgnoreStack
 from mirage.commands.builtin.rg_scan import (
     Haystack,
+    WalkFilter,
+    listed_rules,
+    root_stack,
     walk_error_line,
     walk_haystacks,
 )
@@ -119,6 +124,7 @@ from mirage.shell.bytes import byte_view, encode_text
 from mirage.shell.console import Channel
 from mirage.shell.console.utils import interleaved
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.path import parent
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import WalkBudget
 
@@ -208,6 +214,38 @@ def _admit_grep(
         and search_target_admitted(flags, path, info)
         and (excluded is None or not excluded(path.virtual))
     )
+
+
+def _admit_rg(
+    root: str, vfs: Files | None, rg: RgFlags, walk: WalkFilter
+) -> Callable[[PathSpec, FileStat], Awaitable[bool]]:
+    """Filter the way to each nested mount as one walk from the operand.
+
+    Args:
+        root (str): the operand searched by a registered command.
+        vfs (Files | None): the session's files.
+        rg (RgFlags): the walk's ignore settings.
+        walk (WalkFilter): ripgrep's filter for walked directories.
+    """
+    reader = ignore_reader(vfs, root)
+    sources = rg.ignore_sources
+    stacks: dict[str, IgnoreStack] = {}
+
+    async def admit(path: PathSpec, _info: FileStat) -> bool:
+        directory = parent(path.virtual)
+        name = path.virtual.rpartition("/")[2]
+        if reader is None or not (sources.vcs or sources.dot):
+            return walk.admits(path.virtual, name, True)
+        if directory not in stacks:
+            stack = stacks.get(parent(directory))
+            if stack is None:
+                stack = await root_stack(directory, sources, reader)
+            own = await listed_rules(directory, sources, reader)
+            stacks[directory] = stack if own is None else stack.within(own)
+        verdict = stacks[directory].verdict(path.virtual, True)
+        return walk.admits(path.virtual, name, True, verdict)
+
+    return admit
 
 
 def _operand_stats(
@@ -412,13 +450,6 @@ async def run_search(
             return None, IOResult(exit_code=1)
 
     def admit(path: PathSpec, info: FileStat) -> bool:
-        if walk is not None:
-            # rg's own walker filters the rest of what lies below its
-            # operands: only a mount below one that searches for itself, and
-            # the folders on the way to it, come here.
-            return walk.admits(
-                path.virtual, path.virtual.rpartition("/")[2], True
-            )
         assert grep is not None
         return _admit_grep(grep, path, info, excluded)
 
@@ -685,7 +716,9 @@ async def run_search(
                         original or path,
                         dispatch,
                         vfs,
-                        admit,
+                        _admit_rg(path.virtual, vfs, rg, walk)
+                        if rg is not None and walk is not None
+                        else admit,
                         follow_links=bool(grep and grep.dereference),
                         split_directory=requires_files,
                         budget=budget,

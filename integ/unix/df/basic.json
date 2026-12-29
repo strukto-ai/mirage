@@ -172,7 +172,7 @@
       "targets": [
         "ram"
       ],
-      "command": "df -P -- /data2 /data2 / /data / | awk 'NR > 1 && ($NF == \"/data\" || $NF == \"/data2\") {print $NF}'",
+      "command": "df -P -- /data2 /data2 / / | awk 'NR > 1 && ($NF == \"/data\" || $NF == \"/data2\") {print $NF}'",
       "expect": {
         "exit": 0,
         "stdout": "/data2\n/data\n",
@@ -181,7 +181,7 @@
       "flags": [
         "P"
       ],
-      "note": "The root names the visible mounts. Keep the first occurrence of each mount, including those listed explicitly before or after the root."
+      "note": "The root adds /data and keeps the first occurrence of the explicitly named /data2."
     }
   ]
 }

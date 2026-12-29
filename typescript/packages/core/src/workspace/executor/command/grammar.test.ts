@@ -17,12 +17,12 @@ import { command } from '../../../commands/config.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { FlagView, flagBag, flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../../commands/spec/types.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, materialize } from '../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import { parseFlags } from './flags.ts'
-import { respelled } from './grammar.ts'
+import { readAlike, respelled } from './grammar.ts'
 
 const ENC = new TextEncoder()
 const switches = (...names: string[]): Argument[] =>
@@ -80,6 +80,7 @@ describe('a mount with its own command', () => {
       '/own': [new RAMVFS(), MountMode.WRITE],
       '/own/in': [new RAMVFS(), MountMode.WRITE],
       '/other': [new RAMVFS(), MountMode.WRITE],
+      '/last': [new RAMVFS(), MountMode.WRITE],
     })
     const seeded = await ws.shell(
       "printf 'one\\nNEEDLE own\\n' | tee /own/a /own/b /other/a > /ram/a;" +
@@ -274,6 +275,51 @@ describe('a mount with its own command', () => {
     expect(flags.asPaths('f')).toEqual([PathSpec.fromStrPath('/own/in/rules', 'rules')])
   })
 
+  it.each([
+    ['grep', '-f -', 'f'],
+    ['grep', '-f - -f -', 'f'],
+    ['rg', '-f -', 'f'],
+    ['grep', '--exclude-from - -e NEEDLE', 'exclude_from'],
+  ])('each handler can read the stdin patterns for %s %s', async (name, options, key) => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('-f', { type: 'path', action: 'append' }),
+        new Argument('--exclude-from', { type: 'path', action: 'append' }),
+        new Argument('-e', { action: 'append' }),
+        FILES,
+      ],
+    })
+    const inputs: [string | undefined, PathSpec[], Uint8Array][] = []
+    const handler = command({
+      name,
+      vfs: 'ram',
+      spec,
+      fn: async (_client, paths, _texts, ctx) => {
+        const data = await materialize(ctx.stdin)
+        inputs.push([paths[0]?.virtual, new FlagView(ctx.flags, spec).asPaths(key), data.slice()])
+        data.fill(0)
+        return [new Uint8Array(), new IOResult()]
+      },
+    })
+    await ws.shell('echo needle > /last/a')
+    for (const prefix of ['/own/in/', '/last/']) ws.mount(prefix).registerCommands(handler)
+    const result = await ws.shell(
+      `printf 'NEEDLE\\nmissing\\n' | ${name} ${options} /own/in/c /ram/a /last/a`,
+    )
+    expect([result.stdoutText, result.stderrText, result.exitCode]).toEqual([
+      '/ram/a:NEEDLE own\n',
+      '',
+      0,
+    ])
+    const dash = options
+      .split(' ')
+      .filter((arg) => arg === '-')
+      .map(() => PathSpec.fromStrPath('-', undefined, key === 'exclude_from' ? '/' : undefined))
+    expect(inputs).toEqual(
+      ['/own/in/c', '/last/a'].map((path) => [path, dash, ENC.encode('NEEDLE\nmissing\n')]),
+    )
+  })
+
   it('never turns the globs of an exclusion file into paths', async () => {
     const spec = new CommandSpec({
       arguments: [
@@ -334,6 +380,33 @@ describe('a mount with its own command', () => {
     expect(calls.map(([, , , paths]) => paths)).toEqual([['/own/a']])
   })
 
+  it.each<[string, string, string, number, Call[]]>([
+    [
+      'stat -c %n /own/a /own/b',
+      'own /own/a\n',
+      "stat: cannot statx '/own/b'",
+      1,
+      [['stat', { c: '%n' }, [], ['/own/a']]],
+    ],
+    ['ls /own/a /own/b', '/own/a\n', "ls: cannot access '/own/b'", 2, [['ls', {}, [], ['/own/a']]]],
+    ['stat -c %n /own/b', '', "stat: cannot statx '/own/b'", 1, []],
+    ['ls /own/b', '', "ls: cannot access '/own/b'", 2, []],
+    ['ls -t /own/a /own/b', '', "ls: cannot access '/own/b'", 2, []],
+    ['cat /own/b /own/b', '', 'cat: /own/b', 1, []],
+  ])(
+    'dispatches hidden operands separately on the same mount: %s',
+    async (line, printed, error, status, expected) => {
+      ws.createSession('s', { profile: { paths: { hide: ['/own/b'] } } })
+      const result = await ws.shell(line, { sessionId: 's' })
+      expect(result.stdoutText).toBe(printed)
+      expect(result.stderrText).toBe(
+        `${error}: No such file or directory\n`.repeat(line.split('/own/b').length - 1),
+      )
+      expect(result.exitCode).toBe(status)
+      expect(calls).toEqual(expected)
+    },
+  )
+
   it('is not spoken for by a handler for one file type', () => {
     const log = (): ReturnType<typeof command> => own('cat', CAT, () => 'log\n', '.log')
     ws.mount('/own/').registerCommands(log())
@@ -345,6 +418,12 @@ describe('a mount with its own command', () => {
 })
 
 describe('respelled', () => {
+  it.each(['-', './-', '/-'])('does not turn %s from text into an admitted path', (word) => {
+    const parts = ['grep', '-f', word, PathSpec.fromStrPath('/ram/a')]
+    const parsed = parseFlags(parts.slice(1), SPECS.grep ?? null, 'grep', '/')
+    expect(readAlike('grep', parts, parsed, [], '/')).toBe(false)
+  })
+
   it.each<
     [string, CommandSpec, Record<string, FlagValue>, string[], Record<string, FlagValue> | null]
   >([

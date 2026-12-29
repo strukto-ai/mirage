@@ -128,6 +128,7 @@ async function lowerExcludeFrom(
   bag: Record<string, FlagValue>,
   source: ByteSource,
   dispatch: DispatchFn,
+  captureStdin?: (data: Uint8Array) => void,
 ): Promise<[Record<string, FlagValue>, boolean, IOResult | null]> {
   const groups: string[][] = []
   let consumed = false
@@ -137,6 +138,7 @@ async function lowerExcludeFrom(
     try {
       if (isStdin(path)) {
         data = reader === 'file' ? new Uint8Array() : await materialize(source)
+        if (reader !== 'file' && !consumed) captureStdin?.(data)
         consumed = reader !== 'file'
       } else {
         data = await readProgramFile('grep', path, dispatch)
@@ -191,7 +193,8 @@ export function valueRefusal(name: string, bag: Record<string, FlagValue>): IORe
  * including when reading it consumed stdin. Pinned against debian:stable-slim
  * (grep 3.11, sed 4.9, ripgrep 14.1.1).
  * `operands` are the path operands, which rg checks for a `-` once `-f -` has
- * read stdin.
+ * read stdin. `captureStdin` retains stdin read as a program for handlers
+ * that receive the original options.
  */
 export async function prepareProgram(
   name: string,
@@ -200,12 +203,13 @@ export async function prepareProgram(
   stdin: ByteSource | null,
   dispatch: DispatchFn,
   operands: readonly PathSpec[] = [],
+  captureStdin?: (data: Uint8Array) => void,
 ): Promise<[string[], Record<string, FlagValue>, ByteSource | null, IOResult | null]> {
   let fl = new FlagView(bag, specOf(name))
   const source = resolveSource(stdin)
   let consumed = false
   if (name === 'grep' && fl.asPaths('exclude_from').length > 0) {
-    const [lowered, read, refusal] = await lowerExcludeFrom(fl, bag, source, dispatch)
+    const [lowered, read, refusal] = await lowerExcludeFrom(fl, bag, source, dispatch, captureStdin)
     if (refusal !== null) return [texts, bag, stdin, refusal]
     bag = lowered
     consumed = read
@@ -232,7 +236,9 @@ export async function prepareProgram(
           }
           taken = true
         }
-        pieces.push(await materialize(source))
+        const data = await materialize(source)
+        if (!consumed) captureStdin?.(data)
+        pieces.push(data)
         consumed = true
       } else {
         pieces.push(await readProgramFile(name, path, dispatch))

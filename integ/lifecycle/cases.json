@@ -7243,7 +7243,7 @@
         {
           "op": "session",
           "id": "restricted",
-          "profile": {"paths": {"hide": ["/ram"]}}
+          "profile": {"paths": {"hide": ["/ram", "/own/b"]}}
         },
         {
           "op": "exec",
@@ -7261,6 +7261,84 @@
                 "flags": {"i": true},
                 "texts": ["hit"],
                 "paths": ["/own/a"]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "ls /own/b /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "ls /own/a\n",
+              "stderr": "ls: cannot access '/own/b': No such file or directory\n"
+            },
+            "command_calls": [{"name": "ls", "paths": ["/own/a"]}]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "ls -t /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "ls: cannot access '/own/b': No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "cat /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "cat /own/a\n",
+              "stderr": "cat: /own/b: No such file or directory\n"
+            },
+            "command_calls": [{"name": "cat", "paths": ["/own/a"]}]
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "stat -c %n /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "stat: cannot statx '/own/b': No such file or directory\n"
+            },
+            "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "session": "restricted",
+          "command": "stat -c %n /own/a /own/b",
+          "expect": {
+            "value": {
+              "exit_code": 1,
+              "stdout": "stat c /own/a\n",
+              "stderr": "stat: cannot statx '/own/b': No such file or directory\n"
+            },
+            "command_calls": [
+              {
+                "name": "stat",
+                "flags": {
+                  "c": "%n"
+                },
+                "order": [
+                  "c"
+                ],
+                "paths": [
+                  "/own/a"
+                ]
               }
             ]
           }
@@ -7312,6 +7390,10 @@
               "action": "store_true"
             },
             {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
               "name": "--exclude-dir"
             },
             {
@@ -7348,6 +7430,14 @@
           "path": "/own",
           "name": "ls",
           "arguments": [
+            {
+              "name": "-R",
+              "action": "store_true"
+            },
+            {
+              "name": "--hide",
+              "action": "append"
+            },
             {
               "name": "-Q",
               "action": "store_true"
@@ -7441,6 +7531,80 @@
               "stderr": "stat: incompatible command grammar for /own/a\n"
             },
             "command_calls": []
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R --hide=skip /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R hide /own\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "ls",
+                "paths": [
+                  "/own"
+                ],
+                "flags": {
+                  "R": true,
+                  "hide": [
+                    "skip"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ls -R --hide=skip /own /own/.dot/in",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "ls R hide /own\n\n/own/.dot/in:\nc\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "echo 'skip/' > /own/.ignore && rg hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg hit /own\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "paths": [
+                  "/own"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "ln -s /ram /own/l && grep -R --exclude-dir=skip hit /own",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep R exclude_dir hit /own\n/own/.dot/in/c:hit\n/own/l/a:hit\n/own/l/a b:hit\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "paths": [
+                  "/own"
+                ]
+              }
+            ]
           }
         }
       ]
@@ -7544,6 +7708,7 @@
           "op": "register_command",
           "path": "/own",
           "name": "grep",
+          "read_stdin": true,
           "arguments": [
             {
               "name": "-e",
@@ -7574,6 +7739,7 @@
           "op": "register_command",
           "path": "/own",
           "name": "rg",
+          "read_stdin": true,
           "arguments": [
             {
               "name": "-i",
@@ -7731,6 +7897,86 @@
                 "paths": [
                   "/own/a"
                 ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf 'HIT\\nmissing\\n' | grep -f - /ram/a /own/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "/ram/a:HIT two\ngrep f /own/a\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "-"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ],
+                "stdin": "HIT\nmissing\n"
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf '*.bak\\n' | grep --exclude-from - -e HIT /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "grep e exclude_from /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "grep",
+                "flags": {"exclude_from": [{"raw": "-"}], "e": ["HIT"]},
+                "order": ["exclude_from", "e"],
+                "paths": ["/own/a"],
+                "stdin": "*.bak\n"
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "printf HIT | rg -f - /own/a /ram/a",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rg f /own/a\n/ram/a:HIT two\n",
+              "stderr": ""
+            },
+            "command_calls": [
+              {
+                "name": "rg",
+                "flags": {
+                  "f": [
+                    {
+                      "path": "-"
+                    }
+                  ]
+                },
+                "order": [
+                  "f"
+                ],
+                "paths": [
+                  "/own/a"
+                ],
+                "stdin": "HIT"
               }
             ]
           }

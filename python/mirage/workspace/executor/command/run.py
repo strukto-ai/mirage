@@ -73,6 +73,7 @@ from mirage.workspace.code_mode.limits import ProgramBudget
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.executor.command.grammar import respelled
+from mirage.workspace.executor.command.types import ProgramInput
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files
 from mirage.workspace.mount import (
@@ -269,7 +270,7 @@ async def run_on_mount(
     builtin_search: bool = False,
     env: dict[str, str] | None = None,
     builtin_flags: bool = False,
-    before_program: dict[str, FlagValue] | None = None,
+    before_program: ProgramInput | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
 
@@ -317,8 +318,8 @@ async def run_on_mount(
             of a line over several mounts do; a mount whose own command
             declares them otherwise is handed them by its names
             (``respelled``).
-        before_program (dict[str, FlagValue] | None): search options before
-            the builtin read its pattern files.
+        before_program (ProgramInput | None): options and stdin before the
+            builtin read its pattern files.
     """
     session = context.session
     stdin_search = builtin_search and bool(paths) and is_stdin(paths[0])
@@ -408,15 +409,21 @@ async def run_on_mount(
             if builtin_search or builtin_flags
             else None
         )
-        if (
-            own is not None
-            and stdin is not None
-            and (not paths or is_stdin(paths[0]))
+        # Neither a merged input nor a hidden path belongs to this handler.
+        merged = stdin is not None and (not paths or is_stdin(paths[0]))
+        if own is not None and (
+            merged
+            or (
+                namespace is not None
+                and any(
+                    not namespace.session_links(session).visible(path)
+                    for path in paths
+                )
+            )
         ):
-            # The files of several mounts read as one input are no mount's to
-            # number or squeeze.
+            builder = DISPATCH_BUILDERS[cmd_name]
             return await run_dispatch(
-                replace(DISPATCH_BUILDERS[cmd_name], streams=True),
+                replace(builder, streams=True) if merged else builder,
                 paths,
                 texts,
                 flag_kwargs,
@@ -442,7 +449,7 @@ async def run_on_mount(
                 texts,
                 paths,
                 session.cwd,
-                before_program,
+                before_program.flags if before_program is not None else None,
             )
             if said is None:
                 operand = paths[0].raw_path if paths else mount.prefix
@@ -454,6 +461,8 @@ async def run_on_mount(
                     stderr=encode_text(f"{refused}\n"),
                 )
             texts, flag_kwargs = said.texts, said.flag_kwargs
+            if before_program is not None and before_program.stdin is not None:
+                stdin = before_program.stdin
         owner_limit = (
             configured_walk_bound(
                 mount,

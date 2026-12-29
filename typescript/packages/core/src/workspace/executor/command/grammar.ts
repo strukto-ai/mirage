@@ -149,14 +149,22 @@ function sameOperands(
 }
 
 /**
- * The words a parse read as paths, an option's value among them, each by
- * identity. Mirrors Python's `_named_paths`.
+ * Classified paths by identity. The parser replaces each literal dash with
+ * its stdin sentinel, so count those words. Mirrors Python's `_named_paths`.
  */
-function namedPaths(parsed: ParsedCommand): Set<PathSpec> {
-  const values = Object.values(parsed.flagKwargs).flat() as FlagValue[]
-  return new Set(
-    [...parsed.paths, ...values].filter((each): each is PathSpec => each instanceof PathSpec),
-  )
+function namedPaths(
+  paths: readonly (string | PathSpec)[],
+  flags: Record<string, FlagValue>,
+): [Set<PathSpec>, number] {
+  const values = Object.values(flags).flat() as FlagValue[]
+  const named = new Set<PathSpec>()
+  let dashes = 0
+  for (const path of [...paths, ...values]) {
+    if (!(path instanceof PathSpec)) continue
+    if (path.rawPath === '-') dashes++
+    else named.add(path)
+  }
+  return [named, dashes]
 }
 
 /**
@@ -173,10 +181,14 @@ export function readAlike(
   mounts: Iterable<MountEntry>,
   cwd: string,
 ): [Uint8Array, number] | boolean {
-  const admitted = new Set(parts.slice(1).filter((part) => part instanceof PathSpec))
+  const [admitted, dashes] = namedPaths(parts.slice(1), {})
   const opensAdmitted = (parsed: ParsedCommand): boolean => {
-    const named = namedPaths(parsed)
-    return named.size === admitted.size && [...named].every((path) => admitted.has(path))
+    const [named, count] = namedPaths(parsed.paths, parsed.flagKwargs)
+    return (
+      count === dashes &&
+      named.size === admitted.size &&
+      [...named].every((path) => admitted.has(path))
+    )
   }
   if (!opensAdmitted(shared)) return false
   for (const mount of mounts) {

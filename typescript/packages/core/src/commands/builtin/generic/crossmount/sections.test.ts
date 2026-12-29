@@ -25,7 +25,8 @@ import type { RunSingle } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
-const FOLDERS = new Set(['/a', '/b', '/empty', '/b/in'])
+const NESTED = ['/b/.hidden', '/b/.hidden/deep', '/b/skip', '/b/skip/in', '/b/in']
+const FOLDERS = new Set(['/a', '/b', '/empty', ...NESTED])
 
 const dispatch: DispatchFn = (op, path, _args, options) => {
   expect(op).toBe('stat')
@@ -47,6 +48,11 @@ const run: RunSingle = (_name, paths) => {
 const startsBelow = (path: PathSpec): PathSpec[] =>
   path.virtual === '/b' ? [path, PathSpec.fromStrPath('/b/in')] : [path]
 
+const nested = (path: PathSpec): PathSpec[] => [
+  path,
+  ...NESTED.filter((p) => p.startsWith(path.virtual + '/')).map((p) => PathSpec.fromStrPath(p)),
+]
+
 function bag(...names: string[]): Record<string, FlagValue> {
   const flags = flagBag(Object.fromEntries(names.map((name) => [name, true])))
   for (const name of names) flagOccurrences(flags).push([name, true])
@@ -55,13 +61,13 @@ function bag(...names: string[]): Record<string, FlagValue> {
 
 async function listed(
   names: string[],
-  flags: string[] = [],
+  flags: string[] | Record<string, FlagValue> = [],
   starts?: (path: PathSpec) => PathSpec[],
 ): Promise<[string, string, number]> {
   const paths = names.map((name) => PathSpec.fromStrPath(name))
   const [out, io] = await runListings(
     paths,
-    bag(...flags),
+    Array.isArray(flags) ? bag(...flags) : flags,
     dispatch,
     run,
     undefined,
@@ -107,6 +113,25 @@ describe('runListings', () => {
       0,
     ])
     expect(await listed(['/b'], [], startsBelow)).toEqual(['</b>\n', '', 0])
+  })
+
+  it.each<[string[], Record<string, FlagValue>, string[]]>([
+    [['/b'], {}, ['/b', '/b/skip', '/b/skip/in', '/b/in']],
+    [['/b'], { all: true }, ['/b', ...NESTED]],
+    [['/b'], { hide: ['skip'] }, ['/b', '/b/in']],
+    [
+      ['/b'],
+      { almost_all: true, hide: ['skip'], ignore: ['.hidden'] },
+      ['/b', '/b/skip', '/b/skip/in', '/b/in'],
+    ],
+    [
+      ['/b/.hidden', '/b/skip'],
+      { hide: ['skip'] },
+      ['/b/.hidden', '/b/.hidden/deep', '/b/skip', '/b/skip/in'],
+    ],
+  ])('applies recursive filters only below operands %j %j', async (names, flags, expected) => {
+    const found = await listed(names, { recursive: true, ...flags }, nested)
+    expect(found).toEqual([expected.map((path) => `<${path}>\n`).join('\n'), '', 0])
   })
 })
 

@@ -24,10 +24,10 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { Files } from '../../../../workspace/files.ts'
+import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { linkView, mountView } from '../../utils/links.ts'
 import { isStdin } from '../../utils/stream.ts'
-import { heading, linkMode, parseFlags } from '../ls.ts'
+import { heading, linkMode, listsName, parseFlags } from '../ls.ts'
 import type { CrossResult, RunSingle } from './types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.crossmount.sections')
@@ -85,7 +85,8 @@ async function lists(dispatch: DispatchFn, path: PathSpec, follows: boolean): Pr
  * listing where there is more than one operand. Names in a row on one mount are
  * listed together, so their columns line up.
  *
- * Under `-R` the mounts below a directory follow it, each listed by its own ls:
+ * Under `-R` a mount below a directory follows it only if ls would enter each
+ * directory on the way down from the operand.
  * `starts` gives an operand and the roots of the mounts below it
  * (`mountStarts`), left off where each run lists those itself. `env` can name
  * the quoting style. Mirrors Python's `run_listings`.
@@ -103,6 +104,7 @@ export async function runListings(
   const parsed = parseFlags(view, env)
   const follows = linkMode(view) !== 'none'
   const mounts = mountView(vfs)
+  const reader = vfs == null ? null : readerOf(vfs)
   const links = linkView(vfs) ?? null
   const names: PathSpec[] = []
   let folders: PathSpec[] = []
@@ -117,12 +119,20 @@ export async function runListings(
   const turn = parsed.reverse ? -1 : 1
   for (const group of [names, folders])
     group.sort((a, b) => turn * compareCodePoints(a.rawPath, b.rawPath))
-  if (parsed.recursive && starts !== undefined) folders = folders.flatMap(starts)
+  if (parsed.recursive && starts !== undefined)
+    folders = folders.flatMap((path) =>
+      starts(path).filter((each) =>
+        each.virtual
+          .slice(path.virtual.length)
+          .split('/')
+          .every((name) => name === '' || listsName(parsed, name)),
+      ),
+    )
   const headed = paths.length > 1 && !parsed.recursive
   const parts: [PathSpec[], string | null][] = []
   let mount: string | null | undefined
   for (const path of names) {
-    const root = mounts?.rootOf(path.virtual)
+    const root = reader?.visible(path) === false ? null : mounts?.rootOf(path.virtual)
     const last = parts.at(-1)
     if (last === undefined || root !== mount) parts.push([[path], null])
     else last[0].push(path)

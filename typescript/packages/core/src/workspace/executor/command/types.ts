@@ -25,14 +25,18 @@ import type { EvaluationContext } from '../../evaluation.ts'
 import type { LineHandle } from '../../../execution/line/handle.ts'
 import type { ExecutionNode } from '../../types.ts'
 
+/** Options and stdin as a custom search reads them before lowering. */
+export interface ProgramInput {
+  readonly flags: Record<string, FlagValue>
+  stdin: Uint8Array | null
+}
+
 /** Classified operands, resolved flags and option errors in scan order. */
 export interface ParsedCommand {
   readonly paths: PathSpec[]
   readonly texts: string[]
   readonly flagKwargs: Record<string, FlagValue>
-  // A custom search takes the options before the builtin turns pattern
-  // files into pattern text and diagnostic locations.
-  readonly beforeProgram?: Record<string, FlagValue>
+  readonly beforeProgram?: ProgramInput
   readonly invalidOptions: string[]
   readonly ambiguousOptions: [string, readonly string[]][]
   readonly optionErrorKinds: string[]

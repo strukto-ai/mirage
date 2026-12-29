@@ -8,14 +8,14 @@ import pytest_asyncio
 from mirage import MountMode, Workspace
 from mirage.commands.config import CommandFn, Context, command
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
 from mirage.core.api.base import BackendClient
-from mirage.io.types import IOResult
+from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.executor.command.flags import parse_flags
-from mirage.workspace.executor.command.grammar import respelled
+from mirage.workspace.executor.command.grammar import read_alike, respelled
 
 
 def _switches(*names: str) -> tuple[Argument, ...]:
@@ -79,6 +79,7 @@ async def own() -> AsyncIterator[tuple[Workspace, _Own]]:
             "/own": (RAMVFS(), MountMode.WRITE),
             "/own/in": (RAMVFS(), MountMode.WRITE),
             "/other": (RAMVFS(), MountMode.WRITE),
+            "/last": (RAMVFS(), MountMode.WRITE),
         }
     )
     seeded = await ws.shell(
@@ -325,6 +326,70 @@ async def test_pattern_file_contents_stay_with_the_builtin(own, name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,options,key",
+    [
+        ("grep", "-f -", "f"),
+        ("grep", "-f - -f -", "f"),
+        ("rg", "-f -", "f"),
+        ("grep", "--exclude-from - -e NEEDLE", "exclude_from"),
+    ],
+)
+async def test_each_handler_can_read_the_stdin_patterns(
+    own: tuple[Workspace, _Own], name: str, options: str, key: str
+) -> None:
+    ws, _ = own
+    spec = CommandSpec(
+        arguments=(
+            Argument("-f", type="path", action="append"),
+            Argument("--exclude-from", type="path", action="append"),
+            Argument("-e", action="append"),
+            FILES,
+        )
+    )
+    inputs: list[tuple[str, list[PathSpec], bytes]] = []
+
+    @command(name, vfs="ram", spec=spec)
+    async def handler(
+        client: BackendClient,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[bytes, IOResult]:
+        flags = FlagView(ctx.flags, spec=spec)
+        inputs.append(
+            (
+                paths[0].virtual,
+                flags.as_paths(key),
+                await materialize(ctx.stdin),
+            )
+        )
+        return b"", IOResult()
+
+    await ws.shell("echo needle > /last/a")
+    for prefix in ("/own/in/", "/last/"):
+        ws.mount(prefix).register_commands([handler])
+    result = await ws.shell(
+        f"printf 'NEEDLE\\nmissing\\n' | {name} {options} /own/in/c /ram/a /last/a"
+    )
+    assert (
+        await result.stdout_str(),
+        await result.stderr_str(),
+        result.exit_code,
+    ) == (
+        "/ram/a:NEEDLE own\n",
+        "",
+        0,
+    )
+    dash = [
+        PathSpec.from_str_path("-", cwd="/" if key == "exclude_from" else None)
+    ] * options.split().count("-")
+    assert inputs == [
+        (path, dash, b"NEEDLE\nmissing\n") for path in ("/own/in/c", "/last/a")
+    ]
+
+
+@pytest.mark.asyncio
 async def test_exclusion_file_globs_never_become_paths(own):
     ws, said = own
     spec = CommandSpec(
@@ -430,6 +495,62 @@ async def test_a_hidden_path_beside_an_own_command_is_a_missing_one(
         f"{line.split()[0]}: /ram/a: No such file or directory\n"
     )
     assert [paths for _, _, _, paths in said.calls] == [called]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,printed,error,status,expected",
+    [
+        (
+            "stat -c %n /own/a /own/b",
+            "own /own/a\n",
+            "stat: cannot statx '/own/b'",
+            1,
+            [("stat", {"c": "%n"}, [], ["/own/a"])],
+        ),
+        (
+            "ls /own/a /own/b",
+            "/own/a\n",
+            "ls: cannot access '/own/b'",
+            2,
+            [("ls", {}, [], ["/own/a"])],
+        ),
+        ("stat -c %n /own/b", "", "stat: cannot statx '/own/b'", 1, []),
+        ("ls /own/b", "", "ls: cannot access '/own/b'", 2, []),
+        ("ls -t /own/a /own/b", "", "ls: cannot access '/own/b'", 2, []),
+        ("cat /own/b /own/b", "", "cat: /own/b", 1, []),
+    ],
+)
+async def test_a_hidden_operand_on_the_same_mount(
+    own: tuple[Workspace, _Own],
+    line: str,
+    printed: str,
+    error: str,
+    status: int,
+    expected: list[tuple[str, dict[str, FlagValue], list[str], list[str]]],
+) -> None:
+    ws, said = own
+    ws.create_session("s", profile={"paths": {"hide": ["/own/b"]}})
+    result = await ws.shell(line, session_id="s")
+    assert await result.stdout_str() == printed
+    assert (
+        await result.stderr_str()
+        == f"{error}: No such file or directory\n" * line.count("/own/b")
+    )
+    assert result.exit_code == status
+    assert said.calls == expected
+
+
+@pytest.mark.parametrize("word", ["-", "./-", "/-"])
+def test_a_dash_cannot_turn_text_into_an_admitted_path(word: str) -> None:
+    parts: list[str | PathSpec] = [
+        "grep",
+        "-f",
+        word,
+        PathSpec.from_str_path("/ram/a"),
+    ]
+    parsed = parse_flags(parts[1:], SPECS["grep"], "grep", "/")
+    assert not read_alike("grep", parts, parsed, [], "/")
 
 
 @pytest.mark.asyncio

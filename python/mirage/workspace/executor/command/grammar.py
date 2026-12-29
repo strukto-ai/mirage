@@ -175,23 +175,30 @@ def _same_operands(
     ] == [path.virtual for path in paths]
 
 
-def _named_paths(parsed: ParsedCommand) -> set[int]:
-    """The words a parse read as paths, an option's value among them, each by
-    identity.
+def _named_paths(
+    paths: Sequence[str | PathSpec], flags: Mapping[str, FlagValue]
+) -> tuple[set[int], int]:
+    """Classified paths by identity. The parser replaces each literal dash
+    with its stdin sentinel, so account for those words by count instead.
 
     Args:
-        parsed (ParsedCommand): the parse.
+        paths (Sequence[str | PathSpec]): the input words or parsed operands.
+        flags (Mapping[str, FlagValue]): the parsed options, if any.
     """
     values = [
         item
-        for value in parsed.flag_kwargs.values()
+        for value in flags.values()
         for item in (value if isinstance(value, list) else [value])
     ]
-    return {
-        id(path)
-        for path in (*parsed.paths, *values)
-        if isinstance(path, PathSpec)
-    }
+    named = set()
+    dashes = 0
+    for path in (*paths, *values):
+        if isinstance(path, PathSpec):
+            if path.raw_path == "-":
+                dashes += 1
+            else:
+                named.add(id(path))
+    return named, dashes
 
 
 def read_alike(
@@ -213,8 +220,8 @@ def read_alike(
         mounts (Iterable[MountEntry]): the mounts it reaches.
         cwd (str): the working directory.
     """
-    admitted = {id(part) for part in parts[1:] if isinstance(part, PathSpec)}
-    if _named_paths(shared) != admitted:
+    admitted = _named_paths(parts[1:], {})
+    if _named_paths(shared.paths, shared.flag_kwargs) != admitted:
         return False
     for mount in mounts:
         spec = mount.own_grammar(cmd_name)
@@ -224,9 +231,9 @@ def read_alike(
         refusal = option_error(cmd_name, own)
         if refusal is not None:
             return refusal
-        if _named_paths(own) != admitted or not _same_operands(
-            own, shared.texts, shared.paths
-        ):
+        if _named_paths(
+            own.paths, own.flag_kwargs
+        ) != admitted or not _same_operands(own, shared.texts, shared.paths):
             return False
     return True
 

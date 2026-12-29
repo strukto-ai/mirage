@@ -144,6 +144,7 @@ type Step = (
       op: 'register_command'
       path: string
       name: string
+      read_stdin?: boolean
       write?: boolean
       stdout?: string
       // What the command declares; its answer then names what it was handed.
@@ -541,7 +542,7 @@ interface Held {
 
 /** Keep a path distinguishable from text with the same spelling. */
 function flagValue(value: FlagValue): unknown {
-  if (value instanceof PathSpec) return { path: value.virtual }
+  if (value instanceof PathSpec) return { path: value.virtual, raw: value.rawPath }
   return Array.isArray(value) ? value.map(flagValue) : value
 }
 
@@ -669,13 +670,14 @@ async function action(
         break
       }
       // A line for each path, with the options and texts beside it.
-      const handed: CommandFn = (_client, paths, texts, ctx) => {
+      const handed: CommandFn = async (_client, paths, texts, ctx) => {
         held.commandCalls.push({
           name: step.name,
           flags: Object.fromEntries(Object.entries(ctx.flags).map(([k, v]) => [k, flagValue(v)])),
           order: flagOccurrences(ctx.flags).map(([name]) => name),
           paths: paths.map((path) => path.virtual),
           texts,
+          ...(step.read_stdin ? { stdin: DEC.decode(await materialize(ctx.stdin)) } : {}),
         })
         const flags = Object.keys(ctx.flags).filter((name) => Boolean(ctx.flags[name]))
         const words = [step.name, ...flags.sort(), ...texts]

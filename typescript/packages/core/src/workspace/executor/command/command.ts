@@ -61,6 +61,8 @@ import {
   sessionAccess,
   type CallerDispatchFn,
 } from '../../../context/session_context.ts'
+import { enoent } from '../../../errors/fs.ts'
+import { fsErrorLine } from '../../../errors/render.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { framed, mountVoice } from './handler.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -149,7 +151,7 @@ import {
   walkedStdin,
 } from './routing.ts'
 import { execNode, findStartPoints, nestedShell, runOnMount, type RunOnMountCtx } from './run.ts'
-import { type ExecuteNodeFn, type ParsedCommand } from './types.ts'
+import { type ExecuteNodeFn, type ParsedCommand, type ProgramInput } from './types.ts'
 
 const logger = getLogger('mirage.workspace.executor.command.command')
 
@@ -816,6 +818,17 @@ async function runSingleMount(
     const [msg, code] = refusal
     return failed(cmdStr, code, msg)
   }
+  if (overridesBuiltinGrammar && COMPOSES_OWN.has(cmdName)) {
+    // A joint command cannot split off a hidden operand or pass its
+    // private options to the builtin. Refuse before calling the mount.
+    const reader = readerOf(files)
+    const missing = parsedPaths
+      .filter((path) => !isStdin(path) && !reader.visible(path))
+      .map((path) => fsErrorLine(cmdName, path, enoent(path)))
+      .join('')
+    if (missing !== '')
+      return failed(cmdStr, cmdName === 'ls' ? 2 : failureExitCode(cmdName), encodeText(missing))
+  }
   const texts = findExpr !== null ? rawArgv.slice(findExpr.start) : textsRaw
   // The start points are the path words before the expression; the
   // spec's rest slot would otherwise read an -exec word as one.
@@ -862,6 +875,8 @@ async function runSingleMount(
       mount,
       resolveHint: routingScopes[0] ?? null,
       argv,
+      builtinFlags: parsedLine.builtin && COMPOSES_OWN.has(cmdName),
+      beforeProgram: parsedLine.beforeProgram,
       ...(findExpr !== null ? { find: findExpr } : {}),
     })
   }
@@ -1246,6 +1261,7 @@ export async function handleCommand(
   let overridesBuiltinGrammar =
     SPECS[cmdName] !== undefined && ownSpec !== null && !isBuiltinGrammar(cmdName, ownSpec)
   let composed: ParsedCommand | null = null
+  let hiddenOperand = false
   let implied = parts
   if (cmdName in CWD_DEFAULT_RAW) {
     const operand = defaultCwdOperand(parts, cmdName, registry, session.cwd, stdin)
@@ -1269,14 +1285,13 @@ export async function handleCommand(
     if (Array.isArray(reading)) return failed(cmdStr, reading[1], reading[0])
     composed = reading
     overridesBuiltinGrammar &&= composed === null
-    // Admission only sees visible owners. A composed search must
-    // still dispatch each operand, including a missing one.
-    mixedSearch ||=
-      composed !== null &&
-      isSearchCommand(cmdName) &&
-      composed.paths.some(
+    // Dispatch a hidden operand separately even when all operands
+    // belong to one mount. Its handler must only see visible paths.
+    hiddenOperand =
+      composed?.paths.some(
         (path) => path.walkError === null && !isStdin(path) && !reader.visible(path),
-      )
+      ) ?? false
+    mixedSearch ||= hiddenOperand && isSearchCommand(cmdName)
   }
   if (!overridesBuiltinGrammar) parts = implied
 
@@ -1384,11 +1399,16 @@ export async function handleCommand(
         prepared ??
         parseFlags(parts.slice(1), registeredSpec(cmdName, programSpec), cmdName, session.cwd)
       if (programFiles(cmdName, candidate.flagKwargs).length > 0) {
+        const composedSearch = prepared !== null && isSearchCommand(cmdName)
         prepared = candidate
         const refusal = optionError(cmdName, prepared)
         if (refusal !== null) {
           const [msg, code] = refusal
           return failed(cmdStr, code, msg)
+        }
+        const original: ProgramInput = { flags: prepared.flagKwargs, stdin: null }
+        const captureStdin = (data: Uint8Array): void => {
+          original.stdin = data
         }
         let program: Awaited<ReturnType<typeof prepareProgram>>
         try {
@@ -1399,6 +1419,7 @@ export async function handleCommand(
             stdin,
             dispatch,
             prepared.paths,
+            composedSearch ? captureStdin : undefined,
           )
         } catch (err) {
           return failedBeforeRun(cmdName, cmdStr, prepared.paths, err)
@@ -1416,7 +1437,7 @@ export async function handleCommand(
           ]
         }
         stdin = remaining
-        prepared = { ...prepared, texts, flagKwargs: flags, beforeProgram: prepared.flagKwargs }
+        prepared = { ...prepared, texts, flagKwargs: flags, beforeProgram: original }
         pathScopes.splice(0, pathScopes.length, ...prepared.paths)
       }
     }
@@ -1448,7 +1469,8 @@ export async function handleCommand(
   // exactly like a positional destination would.
   if (
     !overridesBuiltinGrammar &&
-    (mixedSearch ||
+    (hiddenOperand ||
+      mixedSearch ||
       (!isSearchCommand(cmdName) &&
         isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)))
   ) {

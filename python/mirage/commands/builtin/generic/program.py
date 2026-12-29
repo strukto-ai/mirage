@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
@@ -151,6 +151,7 @@ async def lower_exclude_from(
     flags: dict[str, FlagValue],
     source: ByteSource,
     dispatch: DispatchFn,
+    capture_stdin: Callable[[bytes], None] | None,
 ) -> tuple[dict[str, FlagValue], bool, IOResult | None]:
     """grep's --exclude-from files read into the globs they hold.
 
@@ -165,6 +166,7 @@ async def lower_exclude_from(
         flags (dict[str, FlagValue]): grep's spec-bound flags.
         source (ByteSource): the invocation's stdin, shared with -f.
         dispatch (DispatchFn): the policy-gated workspace reader.
+        capture_stdin (Callable[[bytes], None] | None): save the first read.
 
     Returns:
         tuple[dict[str, FlagValue], bool, IOResult | None]: the flags,
@@ -177,6 +179,12 @@ async def lower_exclude_from(
         try:
             if is_stdin(path):
                 data = b"" if reader == "file" else await materialize(source)
+                if (
+                    reader != "file"
+                    and not consumed
+                    and capture_stdin is not None
+                ):
+                    capture_stdin(data)
                 consumed = reader != "file"
             else:
                 data = await read_program_file("grep", path, dispatch)
@@ -238,6 +246,7 @@ async def prepare_program(
     stdin: ByteSource | None,
     dispatch: DispatchFn,
     operands: Sequence[PathSpec] = (),
+    capture_stdin: Callable[[bytes], None] | None = None,
 ) -> tuple[
     list[str], dict[str, FlagValue], ByteSource | None, IOResult | None
 ]:
@@ -257,13 +266,15 @@ async def prepare_program(
         dispatch (DispatchFn): the policy-gated workspace reader.
         operands (Sequence[PathSpec]): the path operands, which rg
             checks for a `-` once `-f -` has read stdin.
+        capture_stdin (Callable[[bytes], None] | None): retain stdin read
+            as a program for handlers that receive the original options.
     """
     fl = FlagView(flags, spec=SPECS[name])
     source = resolve_source(stdin)
     consumed = False
     if name == "grep" and fl.as_paths("exclude_from"):
         flags, consumed, refusal = await lower_exclude_from(
-            fl, flags, source, dispatch
+            fl, flags, source, dispatch, capture_stdin
         )
         if refusal is not None:
             return texts, flags, stdin, refusal
@@ -291,6 +302,8 @@ async def prepare_program(
                         )
                     taken = True
                 pieces.append(await materialize(source))
+                if not consumed and capture_stdin is not None:
+                    capture_stdin(pieces[-1])
                 consumed = True
             else:
                 pieces.append(await read_program_file(name, path, dispatch))

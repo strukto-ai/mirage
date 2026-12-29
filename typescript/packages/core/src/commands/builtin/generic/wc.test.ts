@@ -488,6 +488,33 @@ it('reads the files a stat gives no size together', async () => {
   }
 })
 
+class FailedBatch extends RAMVFS {
+  override readonly boundedReadAhead = true
+  readonly batches: string[][] = []
+
+  override readMany(paths: readonly PathSpec[]): Promise<AsyncIterable<FileRead> | null> {
+    this.batches.push(paths.map((path) => path.virtual))
+    return Promise.reject(enoent(paths[0] ?? '/data'))
+  }
+}
+
+it('retries files individually for listed line counts after a batch failure', async () => {
+  const vfs = new FailedBatch()
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      "cd /data; echo a > f; printf 'b\\nc\\n' > g; printf 'f\\0g\\0' > list;" +
+        ' wc -l --files0-from=list',
+    )
+    expect(vfs.batches).toContainEqual(['/data/f', '/data/g'])
+    expect(io.exitCode).toBe(0)
+    expect(io.stdoutText).toBe('1 f\n2 g\n3 total\n')
+    expect(io.stderrText).toBe('')
+  } finally {
+    await ws.close()
+  }
+})
+
 /** A mount that gives no sizes, and notes how many reads of one file it served
  * at once. */
 class Unsized extends RAMVFS {

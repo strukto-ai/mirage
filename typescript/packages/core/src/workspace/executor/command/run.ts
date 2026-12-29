@@ -67,6 +67,7 @@ import { envSnapshot, sessionView } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { parseFlags } from './flags.ts'
 import { respelled } from './grammar.ts'
+import type { ProgramInput } from './types.ts'
 
 export interface RunOnMountCtx {
   admission: EntryGate | null
@@ -259,7 +260,7 @@ export async function runOnMount(
     // mounts do; a mount whose own command declares them otherwise is handed
     // them by its names (`respelled`).
     builtinFlags?: boolean
-    beforeProgram?: Record<string, FlagValue> | undefined
+    beforeProgram?: ProgramInput | undefined
     env?: Record<string, string>
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
@@ -338,14 +339,15 @@ export async function runOnMount(
       opts.builtinSearch === true || opts.builtinFlags === true
         ? (mount?.ownGrammar(cmdName) ?? null)
         : null
-    // The files of several mounts read as one input are no mount's to number or
-    // squeeze.
+    // Neither a merged input nor a hidden path belongs to this handler.
     const merged = own !== null && opts.stdin != null && (first === undefined || isStdin(first))
-    if (stdinSearch || merged) {
+    const hidden =
+      own !== null && paths.some((path) => namespace?.sessionLinks(session).visible(path) === false)
+    if (stdinSearch || merged || hidden) {
       const builder = DISPATCH_BUILDERS.get(cmdName)
       if (builder === undefined) throw new Error(`No dispatch builder for ${cmdName}`)
       return await runDispatch(
-        { ...builder, streams: true },
+        stdinSearch || merged ? { ...builder, streams: true } : builder,
         paths,
         texts,
         flagKwargs,
@@ -385,7 +387,7 @@ export async function runOnMount(
         texts,
         paths,
         session.cwd,
-        opts.beforeProgram,
+        opts.beforeProgram?.flags,
       )
       if (said === null) {
         const refused = new IncompatibleSearchGrammar(cmdName, paths[0]?.rawPath ?? mount.prefix)
@@ -419,7 +421,7 @@ export async function runOnMount(
       {
         admission: ctx.admission,
         ids: registry.ids,
-        stdin: opts.stdin ?? null,
+        stdin: (own === null ? null : opts.beforeProgram?.stdin?.slice()) ?? opts.stdin ?? null,
         cwd: PathSpec.fromStrPath(session.cwd),
         vfs,
         env: opts.env === undefined ? envSnapshot(session) : ownRecord(opts.env),

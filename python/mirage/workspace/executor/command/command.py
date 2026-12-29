@@ -74,6 +74,8 @@ from mirage.context.session_context import (
     missing_program,
     session_access,
 )
+from mirage.errors.fs import enoent
+from mirage.errors.render import fs_error_line
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
@@ -160,6 +162,7 @@ from mirage.workspace.executor.command.run import (
 from mirage.workspace.executor.command.types import (
     ExecuteNodeFn,
     ParsedCommand,
+    ProgramInput,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.fanout import (
@@ -939,6 +942,19 @@ async def _run_single_mount(
         refusal_msg, code = refusal
         return _failed(cmd_str, code, refusal_msg)
 
+    if overrides_builtin_grammar and cmd_name in _COMPOSES_OWN:
+        # A joint command cannot split off a hidden operand or pass its
+        # private options to the builtin. Refuse before calling the mount.
+        reader = reader_of(files)
+        missing = "".join(
+            fs_error_line(cmd_name, path, enoent(path))
+            for path in paths
+            if not is_stdin(path) and not reader.visible(path)
+        )
+        if missing:
+            code = 2 if cmd_name == "ls" else failure_exit_code(cmd_name)
+            return _failed(cmd_str, code, encode_text(missing))
+
     if find_expr is not None:
         texts = raw_argv[find_expr.start :]
         # The start points are the path words before the expression;
@@ -1003,6 +1019,8 @@ async def _run_single_mount(
             execute_fn=execute_fn,
             follow=follow,
             find=find_expr,
+            builtin_flags=single_parsed.builtin and cmd_name in _COMPOSES_OWN,
+            before_program=single_parsed.before_program,
         )
     if find_expr is not None:
         stdout = await _finish_find(
@@ -1603,6 +1621,7 @@ async def handle_command(
         and not is_builtin_grammar(cmd_name, own_spec)
     )
     composed: ParsedCommand | None = None
+    hidden_operand = False
     implied = parts
     if cmd_name in CWD_DEFAULT_RAW:
         operand = default_cwd_operand(
@@ -1630,20 +1649,15 @@ async def handle_command(
             return _failed(cmd_str, code, refusal_msg)
         composed = reading
         overrides_builtin_grammar &= composed is None
-        # Admission only sees visible owners. A composed search must
-        # still dispatch each operand, including a missing one.
-        if (
-            not mixed_search
-            and composed is not None
-            and is_search_command(cmd_name)
-            and any(
-                path.walk_error is None
-                and not is_stdin(path)
-                and not reader.visible(path)
-                for path in composed.paths
-            )
-        ):
-            mixed_search = True
+        # Dispatch a hidden operand separately even when all operands
+        # belong to one mount. Its handler must only see visible paths.
+        hidden_operand = composed is not None and any(
+            path.walk_error is None
+            and not is_stdin(path)
+            and not reader.visible(path)
+            for path in composed.paths
+        )
+        mixed_search |= hidden_operand and is_search_command(cmd_name)
     if not overrides_builtin_grammar:
         parts = implied
 
@@ -1780,6 +1794,11 @@ async def handle_command(
                 return _failed(cmd_str, 2, encode_text(f"{exc}\n"))
         if has_program_files:
             assert prepared is not None
+            original = ProgramInput(prepared.flag_kwargs)
+
+            def capture_stdin(data: bytes) -> None:
+                original.stdin = data
+
             try:
                 result = await prepare_program(
                     cmd_name,
@@ -1788,6 +1807,7 @@ async def handle_command(
                     stdin,
                     dispatch,
                     prepared.paths,
+                    capture_stdin if composed_search else None,
                 )
             except Exception as exc:
                 return _failed_before_run(
@@ -1804,7 +1824,7 @@ async def handle_command(
                 prepared,
                 texts=program_texts,
                 flag_kwargs=program_flags,
-                before_program=prepared.flag_kwargs,
+                before_program=original,
             )
 
     routing_scopes, flag_scopes = (
@@ -1843,13 +1863,17 @@ async def handle_command(
 
     # Path-valued flags count: `cp -t /other/mount/dir src` spans mounts
     # exactly like a positional destination would.
-    if mixed_search or (
-        not is_search_command(cmd_name)
-        and not overrides_builtin_grammar
-        and is_cross_mount(
-            cmd_name,
-            _operand_mounts(registry, cmd_name, routing_scopes),
-            flag_scopes,
+    if (
+        hidden_operand
+        or mixed_search
+        or (
+            not is_search_command(cmd_name)
+            and not overrides_builtin_grammar
+            and is_cross_mount(
+                cmd_name,
+                _operand_mounts(registry, cmd_name, routing_scopes),
+                flag_scopes,
+            )
         )
     ):
         return await _run_cross_mount(

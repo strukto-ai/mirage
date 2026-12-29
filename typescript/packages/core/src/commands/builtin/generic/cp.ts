@@ -2359,7 +2359,10 @@ class SourceTrees {
     }
     return walk(
       listed,
-      stat,
+      (path) => {
+        stop?.throwIfAborted()
+        return stat(path)
+      },
       src,
       'cp',
       errors,

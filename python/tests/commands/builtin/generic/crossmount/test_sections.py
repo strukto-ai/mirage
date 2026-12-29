@@ -12,7 +12,8 @@ from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec
 
-FOLDERS = {"/a", "/b", "/empty", "/b/in"}
+NESTED = ("/b/.hidden", "/b/.hidden/deep", "/b/skip", "/b/skip/in", "/b/in")
+FOLDERS = {"/a", "/b", "/empty", *NESTED}
 
 
 async def _dispatch(op: str, path: PathSpec, **options: bool):
@@ -38,6 +39,11 @@ async def _run(name, paths, texts, flags, **options):
 
 def _starts(path: PathSpec) -> list[PathSpec]:
     below = ["/b/in"] if path.virtual == "/b" else []
+    return [path, *map(PathSpec.from_str_path, below)]
+
+
+def _nested(path: PathSpec) -> list[PathSpec]:
+    below = (p for p in NESTED if p.startswith(path.virtual + "/"))
     return [path, *map(PathSpec.from_str_path, below)]
 
 
@@ -110,6 +116,32 @@ async def test_a_recursive_listing_goes_on_into_the_starts_below():
     found = await _listed(["/b", "/a"], _starts, recursive=True)
     assert found == ("</a>\n\n</b>\n\n</b/in>\n", "", 0)
     assert await _listed(["/b"], _starts) == ("</b>\n", "", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("names", "flags", "expected"),
+    [
+        (["/b"], {}, ["/b", "/b/skip", "/b/skip/in", "/b/in"]),
+        (["/b"], {"all": True}, ["/b", *NESTED]),
+        (["/b"], {"hide": ["skip"]}, ["/b", "/b/in"]),
+        (
+            ["/b"],
+            {"almost_all": True, "hide": ["skip"], "ignore": [".hidden"]},
+            ["/b", "/b/skip", "/b/skip/in", "/b/in"],
+        ),
+        (
+            ["/b/.hidden", "/b/skip"],
+            {"hide": ["skip"]},
+            ["/b/.hidden", "/b/.hidden/deep", "/b/skip", "/b/skip/in"],
+        ),
+    ],
+)
+async def test_recursive_filters_apply_only_below_operands(
+    names, flags, expected
+):
+    found = await _listed(names, _nested, recursive=True, **flags)
+    assert found == ("\n".join(f"<{path}>\n" for path in expected), "", 0)
 
 
 @pytest.mark.parametrize(
