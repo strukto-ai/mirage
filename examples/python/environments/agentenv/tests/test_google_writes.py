@@ -524,3 +524,60 @@ async def test_a_picture_in_the_body_and_a_mail_that_is_one_mail_are_carried():
         ["message/rfc822"],
     ]
     assert "<img" in sent[0]["html_body"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "status", "calls"), [("t2", 200, 1), ("t9", 400, 0)]
+)
+async def test_a_draft_is_not_moved_to_another_conversation(
+    asked, status, calls
+):
+    gateway = Gateway(GmailTools, gmail_update_draft=DRAFT)
+    upstream = Upstream(r1={"id": "r1", "message": {"threadId": "t2"}})
+    message = {"raw": raw(MIMEText("x"), To="ben@x.com"), "threadId": asked}
+
+    answer = await gmail(gateway, upstream).put(
+        f"{MAIL}/drafts/r1", json={"message": message}, headers=KEY
+    )
+
+    assert answer.status_code == status
+    assert len(gateway.calls) == calls
+
+
+async def test_a_delivery_report_keeps_every_block():
+    report = (
+        b"To: ben@x.com\nMIME-Version: 1.0\n"
+        b"Content-Type: multipart/report; report-type=delivery-status;"
+        b' boundary="b"\n\n--b\nContent-Type: text/plain\n\nfailed\n'
+        b"--b\nContent-Type: message/delivery-status\n\n"
+        b"Reporting-MTA: dns; x.com\n\n"
+        b"Final-Recipient: rfc822; eve@y.com\nAction: failed\n"
+        b"Status: 5.1.1\n\n--b--\n"
+    )
+    gateway = Gateway(GmailTools, gmail_send_message=ROW)
+
+    await gmail(gateway, Upstream()).post(
+        f"{MAIL}/messages/send",
+        json={"raw": base64.urlsafe_b64encode(report).decode()},
+        headers=KEY,
+    )
+
+    [(_, _, args)] = gateway.calls
+    [file] = args["attachments"]
+    held = base64.b64decode(file["data_b64"]).decode()
+    assert held.startswith("Reporting-MTA: dns; x.com\n\nFinal-Recipient:")
+    assert "Status: 5.1.1" in held
+
+
+async def test_a_write_that_cannot_be_read_back_is_still_made():
+    made = {"id": "t2", "labelIds": []}
+    gateway = Gateway(GmailTools, gmail_trash_thread=made)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    answer = await gmail(gateway, down).post(
+        f"{MAIL}/threads/t2/trash", headers=KEY
+    )
+
+    assert (answer.status_code, answer.json()) == (200, made)

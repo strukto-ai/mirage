@@ -234,10 +234,18 @@ class GmailWrites(GoogleWrites):
 
         Args:
             write (Write): the write.
+
+        Raises:
+            Refused: it names another conversation.
         """
         body = known(write.sent(), "id", "message")
         args = letter(body.get("message", {}))
-        args.pop("thread_id", None)
+        asked = args.pop("thread_id", None)
+        if asked:
+            at = f"{write.path}?format=minimal"
+            held = (await self.shown(write.user, at, {})).get("message", {})
+            if held.get("threadId", asked) != asked:
+                raise bad("a draft can't move to another conversation")
         args["draft_id"] = write.parts["id"]
         return draft_row(await self.made(write, "gmail_update_draft", args))
 
@@ -375,8 +383,9 @@ def attachment(part: EmailMessage, number: int) -> Row:
         part (EmailMessage): its part.
         number (int): which of the email's files it is, for one with no name.
     """
+    # A delivery report is several messages in one part.
     data = (
-        part.get_payload(0).as_bytes()
+        part.as_bytes().partition(b"\n\n")[2]
         if part.get_content_maintype() == "message"
         else part.get_payload(decode=True)
     )

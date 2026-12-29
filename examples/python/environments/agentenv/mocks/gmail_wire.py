@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import base64
-import binascii
 import json
 import re
 import uuid
@@ -548,7 +547,7 @@ def attached(given: Iterable[Row] | None) -> list[File]:
             data = base64.b64decode(
                 text + "=" * (-len(text) % 4), validate=True
             )
-        except binascii.Error as exc:
+        except ValueError as exc:
             raise GmailError(
                 400, f"attachment {name!r}: data_b64 is not base64url"
             ) from exc

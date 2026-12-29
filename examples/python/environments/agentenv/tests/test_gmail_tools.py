@@ -16,8 +16,10 @@ import asyncio
 import email
 import json
 from base64 import urlsafe_b64decode
+from datetime import datetime
 from email.message import Message
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -229,6 +231,7 @@ def test_a_mail_is_read_back_as_it_was_written():
     [
         ([{"data_b64": "aGk="}], "needs a filename"),
         ([{"filename": "a", "data_b64": "!!"}], "not base64url"),
+        ([{"filename": "a", "data_b64": "é"}], "not base64url"),
         ([{"filename": "a"}], "is empty"),
         ([{"filename": "a", "data_b64": "aGk"}] * 2, "listed twice"),
     ],
@@ -386,6 +389,7 @@ async def test_a_new_mailbox_is_of_the_address_without_its_tag():
         (["read", "archive", "trash", "untrash"], []),
         (["trash", "archive", "untrash"], ["UNREAD"]),
         (["trash", "out", "trash", "untrash"], ["UNREAD"]),
+        (["trash", "out", "untrash"], ["UNREAD"]),
         (["trash", "untrash", "archive", "trash", "untrash"], ["UNREAD"]),
     ],
 )
@@ -403,12 +407,13 @@ async def test_a_mail_leaves_the_trash_for_where_it_was(what, steps, left):
     assert sorted(api.labels) == left
 
 
-async def test_a_batch_archives_a_mail_in_the_trash():
+@pytest.mark.parametrize("label", [INBOX, "TRASH"])
+async def test_a_batch_archives_a_mail_in_the_trash(label):
     api = Api()
     env = gmail(api)
     await env.gmail_trash_message("m1")
     await env.gmail_batch_modify_message_labels(
-        ["m1"], remove_label_ids=[INBOX]
+        ["m1"], remove_label_ids=[label]
     )
     await env.gmail_untrash_message("m1")
     assert api.labels == {UNREAD}
@@ -439,13 +444,13 @@ async def test_a_send_says_and_notes_everyone_it_went_to():
     class Noting(Shared):
         """Tables that note who a mail reaches."""
 
-        async def reached(self, sender: str, to: list, at: object) -> list:
+        async def reached(self, sender: str, to: list, at: datetime) -> list:
             """Note a mail.
 
             Args:
                 sender (str): whose it is.
                 to (list): who it goes to.
-                at (object): when.
+                at (datetime): when.
             """
             noted.append((sender, to))
             return []
@@ -622,7 +627,7 @@ async def test_a_call_given_up_on_does_not_bring_a_mail_in_twice():
     env.landing = Shared([landed("n1", "INBOX")])
     taken, answered = asyncio.Event(), asyncio.Event()
 
-    async def slow(*args: object) -> dict:
+    async def slow(*args: Any) -> dict:
         api.calls.append(("POST", "messages", {}))
         taken.set()
         await answered.wait()
@@ -647,6 +652,15 @@ async def test_a_conversation_is_joined_by_its_mailboxs_id_of_it(draft):
     path = "drafts" if draft else "messages/send"
     [sent] = [b for _, p, b in api.calls if p == path]
     assert sent.get("message", sent)["threadId"] == "t1"
+
+
+async def test_message_ids_that_differ_by_case_are_two():
+    api = Api()
+    await gmail(api).gmail_batch_modify_message_labels(
+        ["M1", "m1", "m1"], remove_label_ids=[UNREAD]
+    )
+    changed = [p for _, p, _ in api.calls if p.endswith("/modify")]
+    assert changed == ["messages/M1/modify", "messages/m1/modify"]
 
 
 async def test_a_message_named_twice_is_deleted_once():

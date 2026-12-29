@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 import re
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable
@@ -23,6 +24,8 @@ import httpx
 from mocks.errors import Refused, ToolRefusal
 from mocks.gateway import CallTool
 from mocks.personal import signed_in
+
+logger = logging.getLogger(__name__)
 
 # What any Google API takes in a query and no write turns on.
 SYSTEM = frozenset({"alt", "fields", "key", "prettyPrint", "quotaUser"})
@@ -154,9 +157,13 @@ class GoogleWrites:
             path (str): where it is.
             made (Row): the tool's answer.
         """
-        answer = await self.mock.get(
-            path, headers={"authorization": f"Bearer default:{user}"}
-        )
+        try:
+            answer = await self.mock.get(
+                path, headers={"authorization": f"Bearer default:{user}"}
+            )
+        except httpx.HTTPError as exc:
+            logger.debug("%s was written and not read back (%s)", path, exc)
+            return made
         return answer.json() if answer.is_success else made
 
 

@@ -60,6 +60,8 @@ PEOPLE = "users/me"
 
 logger = logging.getLogger(__name__)
 
+# A trashed message that loses either no longer goes back to the inbox.
+LEFT = frozenset({INBOX, "TRASH"})
 Row = dict[str, Any]
 Shown = Literal["show", "hide"]
 Listed = Literal["labelShow", "labelShowIfUnread", "labelHide"]
@@ -970,7 +972,7 @@ class GmailTools(Proxied, Service, Jobs):
             await self.known(owner, *body.values(), changing=True)
         await self.named(owner, what, given, verb, body)
         held = await self.named(owner, what, given)
-        if INBOX in (body or {}).get("removeLabelIds", ()):
+        if LEFT & {*(body or {}).get("removeLabelIds", ())}:
             self.binned -= {
                 (owner, m["id"]) for m in held.get("messages", [held])
             }
@@ -1066,10 +1068,10 @@ class GmailTools(Proxied, Service, Jobs):
         body = edit(add_label_ids, remove_label_ids)
         await self.known(owner, *body.values(), changing=True)
         found = await self.each(
-            wire.distinct(message_ids),
+            list(dict.fromkeys(message_ids)),
             lambda i: self.named(owner, "Message", i, "/modify", body),
         )
-        if INBOX in body.get("removeLabelIds", ()):
+        if LEFT & {*body.get("removeLabelIds", ())}:
             self.binned -= {(owner, m["id"]) for m in found if m}
         return {"modified_count": sum(m is not None for m in found)}
 
