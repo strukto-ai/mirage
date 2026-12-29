@@ -990,15 +990,17 @@ def snapshot_store() -> Iterator[S3Config]:
     server.start()
     host, port = server.get_host_and_port()
     endpoint = f"http://{host}:{port}"
+    # moto keeps its buckets for the whole process, past the server.
+    bucket = f"snaps-{uuid.uuid4().hex}"
     boto3.client(
         "s3",
         endpoint_url=endpoint,
         aws_access_key_id="testing",
         aws_secret_access_key="testing",
         region_name="us-east-1",
-    ).create_bucket(Bucket="snaps")
+    ).create_bucket(Bucket=bucket)
     yield S3Config(
-        bucket="snaps",
+        bucket=bucket,
         region="us-east-1",
         endpoint_url=endpoint,
         aws_access_key_id="testing",
@@ -1075,7 +1077,7 @@ async def test_snapshot_store_round_trip(snapshot_store):
         aws_access_key_id="testing",
         aws_secret_access_key="testing",
         region_name="us-east-1",
-    ).list_objects_v2(Bucket="snaps")["Contents"]
+    ).list_objects_v2(Bucket=snapshot_store.bucket)["Contents"]
     assert [k["Key"] for k in keys] == ["team/a.tar"]
 
 
@@ -1126,10 +1128,8 @@ async def test_an_account_keeps_its_snapshots_under_its_own_prefix(
         aws_access_key_id="testing",
         aws_secret_access_key="testing",
         region_name="us-east-1",
-    ).list_objects_v2(Bucket="snaps")["Contents"]
-    assert [k["Key"] for k in keys if k["Key"].endswith("/s.tar")] == [
-        "team/accounts/alice/s.tar"
-    ]
+    ).list_objects_v2(Bucket=snapshot_store.bucket)["Contents"]
+    assert [k["Key"] for k in keys] == ["team/accounts/alice/s.tar"]
 
 
 def _jwt_app(secret: str, state_root, **kwargs):
