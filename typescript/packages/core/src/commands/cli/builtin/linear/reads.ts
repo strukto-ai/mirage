@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { LinearClient } from '../../../../core/linear/client.ts'
+import { LinearApiError } from '../../../../core/linear/errors.ts'
 import {
   issueDetails,
   listFilteredIssues,
@@ -289,13 +290,18 @@ export async function issueView(
       'Could not determine issue ID\n  Pass an issue ID like ENG-123, or run from a git branch whose name contains one.',
     )
   }
+  let issue: Record<string, unknown> | null
   try {
     await checkIssueScope(client, key)
+    issue = await issueDetails(client.transport, key, !fl.asBool('no_comments'))
   } catch (error) {
-    if (!isMissingPath(error)) throw error
+    const missing =
+      error instanceof LinearApiError &&
+      error.status === null &&
+      error.message === 'Entity not found: Issue'
+    if (!missing && !isMissingPath(error)) throw error
     return viewError(`Issue not found: ${key}`, 3)
   }
-  const issue = await issueDetails(client.transport, key, !fl.asBool('no_comments'))
   if (issue === null) return viewError(`Issue not found: ${key}`, 3)
   await scopeLinks(client, [issue])
   if (fl.asBool('json')) {

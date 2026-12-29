@@ -204,8 +204,8 @@ describe('issue relations on the Linear fake', () => {
 
   it('does not mutate for an issue Linear does not find', async () => {
     const result = add(linear.client(), [], ['ENG-404', 'blocks', 'ENG-2'], context())
-    await expect(result).rejects.toMatchObject({ exitCode: 1 })
-    await expect(result).rejects.toThrow('expected struct IssueId')
+    await expect(result).rejects.toMatchObject({ exitCode: 3 })
+    await expect(result).rejects.toThrow('Issue not found: ENG-404')
     expect((await linear.asked()).map(([name]) => name)).toEqual(['GetIssueId'])
   })
 })

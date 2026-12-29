@@ -46,8 +46,10 @@ import type {
   ValueNode,
   VariableDefinitionNode,
 } from 'graphql'
+import { obj } from '../../engine/json.ts'
 import type { Ctx } from '../../engine/route.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
+import { dateBound } from './filter.ts'
 import { connection, cycleNode } from './nodes.ts'
 import {
   activeCycle,
@@ -83,7 +85,7 @@ import {
   userLookup,
   viewer,
 } from './ops.ts'
-import { pyDictOr, pyKey, pyTruthy } from './pyval.ts'
+import { pyKey } from './pyval.ts'
 
 const MAX_DEPTH = 32
 const MAX_PREFLIGHT_VISITS = 4_096
@@ -416,8 +418,10 @@ export const SCHEMA = buildSchema(`
     team: TeamFilter
   }
 
+  scalar DateTimeOrDuration
+
   input DateComparator {
-    gte: String
+    gte: DateTimeOrDuration
   }
 
   input WorkflowStateFilter {
@@ -762,6 +766,7 @@ function coerceRuntimeValue(
         return typeof value === 'number' && Number.isFinite(value)
           ? ok(value)
           : fail(`Variable "${path}" got invalid value; Float cannot represent non-numeric value.`)
+      case 'DateTimeOrDuration':
       case 'String':
         return typeof value === 'string'
           ? ok(value)
@@ -898,21 +903,24 @@ function evalArgumentsChecked(
   return ok(out)
 }
 
-interface CoercedVariables {
-  readonly coerced: Record<string, JsonValue>
-  readonly rawVars: JsonValue | undefined
-}
-
 function coerceVariables(
   varDefs: readonly VariableDefinitionNode[],
   rawVariables: JsonValue | undefined,
-): Result<CoercedVariables> {
-  // `variables` that is something but not an object reaches the operation as it is, which
-  // answers it by the rules in pyval.ts.
-  if (pyTruthy(rawVariables) && !isPlainObject(rawVariables)) {
-    return ok({ coerced: nullRecord<JsonValue>(), rawVars: rawVariables })
+): Result<Record<string, JsonValue>> {
+  let provided = rawVariables
+  if (typeof provided === 'string') {
+    try {
+      provided = JSON.parse(provided) as JsonValue
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return fail(
+        '`variables` in a POST body should be provided as an object, not a recursively JSON-encoded string.',
+      )
+    }
   }
-  const provided = isPlainObject(rawVariables) ? rawVariables : null
+  if (provided != null && !isPlainObject(provided)) {
+    return fail('`variables` in a POST body must be an object if provided.')
+  }
   const coerced = nullRecord<JsonValue>()
   const emptyVars = nullRecord<JsonValue>()
   for (const def of varDefs) {
@@ -920,8 +928,7 @@ function coerceVariables(
     const resolvedType = typeFromAST(SCHEMA, def.type)
     const varType =
       resolvedType !== undefined && isInputType(resolvedType) ? resolvedType : undefined
-    const hasValue =
-      provided !== null && Object.hasOwn(provided, name) && provided[name] !== undefined
+    const hasValue = provided != null && Object.hasOwn(provided, name)
     if (!hasValue) {
       if (def.defaultValue !== undefined) {
         const value = evalValueNode(def.defaultValue, emptyVars, varType)
@@ -931,7 +938,7 @@ function coerceVariables(
       }
       continue
     }
-    const value = provided[name]!
+    const value = provided![name]!
     if (varType !== undefined) {
       const checked = coerceRuntimeValue(value, varType, `$${name}`)
       if (!checked.ok) return checked
@@ -943,7 +950,7 @@ function coerceVariables(
       coerced[name] = value
     }
   }
-  return ok({ coerced, rawVars: undefined })
+  return ok(coerced)
 }
 
 function shouldInclude(
@@ -979,7 +986,6 @@ function preflightSelections(
   visitedActiveFragments: Set<string>,
   visitedInactiveFragments: Set<string>,
   atQueryRoot: boolean,
-  checkArgs: boolean,
   active: boolean,
   boundArgs: Map<FieldNode, Record<string, JsonValue>>,
   budget: { visits: number },
@@ -1004,7 +1010,7 @@ function preflightSelections(
       }
       const schemaField = fields?.[sel.name.value]
       if (schemaField !== undefined) {
-        if (checkArgs && selActive) {
+        if (selActive) {
           const checked = evalArgumentsChecked(sel, schemaField.args, coercedVars)
           if (!checked.ok) return checked
           boundArgs.set(sel, checked.value)
@@ -1020,7 +1026,6 @@ function preflightSelections(
               new Set<string>(),
               new Set<string>(),
               false,
-              checkArgs,
               selActive,
               boundArgs,
               budget,
@@ -1043,7 +1048,6 @@ function preflightSelections(
         visitedActiveFragments,
         visitedInactiveFragments,
         atQueryRoot,
-        checkArgs,
         selActive,
         boundArgs,
         budget,
@@ -1067,7 +1071,6 @@ function preflightSelections(
       visitedActiveFragments,
       visitedInactiveFragments,
       atQueryRoot,
-      checkArgs,
       selActive,
       boundArgs,
       budget,
@@ -1149,19 +1152,14 @@ async function resolveRootField(
   ctx: Ctx,
   typeName: 'Query' | 'Mutation',
   fieldName: string,
-  args: Record<string, JsonValue>,
-  rawVars: JsonValue | undefined,
+  vars: Record<string, JsonValue>,
 ): Promise<ResolveOutcome> {
-  const vars: JsonValue = rawVars !== undefined ? rawVars : args
   if (typeName === 'Query') {
     switch (fieldName) {
       case 'teams':
         return unwrapDataField(await teams(ctx, vars), 'teams')
       case 'team': {
-        const lookupId =
-          rawVars !== undefined
-            ? idOf(pyDictOr(rawVars).teamId ?? pyDictOr(rawVars).id)
-            : idOf(args.id)
+        const lookupId = idOf(vars.id)
         const loaded = await loadTeamNode(ctx, lookupId)
         if (loaded === null) return { ok: true, value: null }
         const source: SourceRecord = Object.assign(nullRecord<JsonValue>(), loaded, {
@@ -1173,10 +1171,7 @@ async function resolveRootField(
       case 'documents':
         return unwrapDataField(await teamDocuments(ctx, vars), 'documents')
       case 'issue': {
-        const lookupId =
-          rawVars !== undefined
-            ? idOf(pyDictOr(rawVars).issueId ?? pyDictOr(rawVars).id)
-            : idOf(args.id)
+        const lookupId = idOf(vars.id)
         const summary = await resolveIssueSummary(ctx, lookupId)
         if (summary === null) return { ok: true, value: null }
         const source: SourceRecord = Object.assign(nullRecord<JsonValue>(), {
@@ -1222,15 +1217,14 @@ async function resolveObjectField(
   fieldName: string,
   source: SourceRecord,
   args: Record<string, JsonValue>,
-  rawVars: JsonValue | undefined,
 ): Promise<ResolveOutcome> {
   if (objectType.name === 'Query' || objectType.name === 'Mutation') {
-    return resolveRootField(ctx, objectType.name, fieldName, args, rawVars)
+    return resolveRootField(ctx, objectType.name, fieldName, args)
   }
 
   if (objectType.name === 'Team') {
     const teamId = source[TEAM_REF_ID] ?? (typeof source.id === 'string' ? source.id : '')
-    const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, teamId }
+    const connVars: JsonValue = { ...args, teamId }
     switch (fieldName) {
       case 'cyclesEnabled':
         return { ok: true, value: true }
@@ -1256,7 +1250,7 @@ async function resolveObjectField(
     }
   } else if (objectType.name === 'Issue') {
     const issueId = typeof source.id === 'string' ? source.id : ''
-    const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, issueId }
+    const connVars: JsonValue = { ...args, issueId }
     switch (fieldName) {
       case 'children':
         return unwrapDataField(await issueChildren(ctx, { ...args, issueId }), 'issue', 'children')
@@ -1313,6 +1307,26 @@ type SelectionOutcome =
   | { readonly ok: true; readonly value: Record<string, JsonValue> }
   | { readonly ok: false; readonly reply: Reply }
 
+// Linear distinguishes execution failures (HTTP 200, null data, a response
+// path) from malformed documents and variables (HTTP 400).
+function queryError(
+  path: (string | number)[],
+  message: string,
+  code: string,
+  userPresentableMessage?: string,
+): SelectionOutcome {
+  const extensions = {
+    code,
+    type: 'invalid input',
+    userError: true,
+    ...(userPresentableMessage === undefined ? {} : { userPresentableMessage }),
+  }
+  return {
+    ok: false,
+    reply: { status: 200, body: { data: null, errors: [{ message, path, extensions }] } },
+  }
+}
+
 async function executeSelectionSet(
   ctx: Ctx,
   objectType: GraphQLObjectType,
@@ -1320,8 +1334,8 @@ async function executeSelectionSet(
   selections: readonly SelectionNode[],
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   coercedVars: Readonly<Record<string, JsonValue>>,
-  rawVars: JsonValue | undefined,
   boundArgs: ReadonlyMap<FieldNode, Record<string, JsonValue>>,
+  path: (string | number)[] = [],
 ): Promise<SelectionOutcome> {
   const grouped = new Map<string, FieldNode[]>()
   const collected = collectFields(
@@ -1353,10 +1367,42 @@ async function executeSelectionSet(
     }
 
     const args = boundArgs.get(firstNode) ?? nullRecord<JsonValue>()
-    const resolved = await resolveObjectField(ctx, objectType, fieldName, source, args, rawVars)
+    if (fieldName === 'issues' || fieldName === 'searchIssues') {
+      const filter = obj(args.filter)
+      for (const field of ['createdAt', 'updatedAt']) {
+        const comparison = obj(filter[field])
+        if (typeof comparison.gte !== 'string') continue
+        const bound = dateBound(comparison.gte, ctx.clock.lastIso())
+        if (bound === null) {
+          return { ok: false, reply: errorsReply('Unable to parse value into a valid date') }
+        }
+        comparison.gte = bound
+      }
+      const number = obj(filter.number).eq
+      if (
+        typeof number === 'number' &&
+        (!Number.isInteger(number) || number <= 0 || number > 2_147_483_647)
+      ) {
+        return queryError(
+          [...path, responseKey],
+          'Argument Validation Error',
+          'INVALID_INPUT',
+          number > 2_147_483_647 ? undefined : 'number comparisons must use positive integers.',
+        )
+      }
+    }
+    const resolved = await resolveObjectField(ctx, objectType, fieldName, source, args)
     if (!resolved.ok) return resolved
 
     const raw = resolved.value
+    if (objectType.name === 'Query' && fieldName === 'issue' && raw === null) {
+      return queryError(
+        [...path, responseKey],
+        'Entity not found: Issue',
+        'INPUT_ERROR',
+        'Could not find referenced Issue.',
+      )
+    }
     const unwrapped = isNonNullType(schemaField.type) ? schemaField.type.ofType : schemaField.type
     const namedType = getNamedType(schemaField.type)
 
@@ -1393,8 +1439,8 @@ async function executeSelectionSet(
             subSelections,
             fragments,
             coercedVars,
-            rawVars,
             boundArgs,
+            [...path, responseKey, items.length],
           )
           if (!projected.ok) return projected
           items.push((projected.value as JsonValue | undefined) ?? null)
@@ -1417,8 +1463,8 @@ async function executeSelectionSet(
       subSelections,
       fragments,
       coercedVars,
-      rawVars,
       boundArgs,
+      [...path, responseKey],
     )
     if (!projected.ok) return projected
     out[responseKey] = (projected.value as JsonValue | undefined) ?? null
@@ -1491,11 +1537,10 @@ export async function executeGraphql(
     rootType,
     operation.selectionSet.selections,
     fragments,
-    coerced.value.coerced,
+    coerced.value,
     new Set<string>(),
     new Set<string>(),
     operation.operation === 'query',
-    coerced.value.rawVars === undefined,
     true,
     boundArgs,
     { visits: 0 },
@@ -1508,8 +1553,7 @@ export async function executeGraphql(
     nullRecord<JsonValue>(),
     operation.selectionSet.selections,
     fragments,
-    coerced.value.coerced,
-    coerced.value.rawVars,
+    coerced.value,
     boundArgs,
   )
   if (!result.ok) return result.reply

@@ -12,13 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import moment from 'moment'
 import { arr, obj } from '../../engine/json.ts'
 import type { JsonValue } from '../../engine/types.ts'
-
-// What a list filter finds, by the rules live Linear showed on 2026-12-28:
-// everything a filter states must hold, one that states nothing, or null for a
-// field, holds for every row, and an `eq` of null or an empty `in` finds nothing. The schema refuses a field it
-// does not name, and a field no subject holds throws, so no filter goes unread.
 
 type Held = string | number | boolean | null
 
@@ -27,20 +23,50 @@ export interface Subject {
   readonly [field: string]: Held | Subject | readonly Subject[]
 }
 
-function compares(how: string, asked: JsonValue, held: Held): boolean {
-  if (held === null || asked === null) return false
+export function isUuid(id: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+}
+
+// DateTimeOrDuration accepts absolute dates and intervals relative to the
+// simulated clock. Resolve the interval once per query, before scanning rows.
+const DURATION =
+  /^-?P(?=\d|T\d)(?:\d+Y)?(?:\d+M)?(?:\d+W)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/
+
+export function dateBound(value: string, now: string): string | null {
+  const date = DURATION.test(value)
+    ? moment.utc(now).add(moment.duration(value))
+    : moment.utc(value, moment.ISO_8601, true)
+  return date.isValid() ? date.toISOString() : null
+}
+
+function compares(field: string, how: string, asked: JsonValue, held: Held): boolean {
+  if (held === null) return false
+  const equal = (one: JsonValue): boolean =>
+    one === held ||
+    (field === 'id' &&
+      typeof held === 'string' &&
+      typeof one === 'string' &&
+      isUuid(held) &&
+      held.toLowerCase() === one.toLowerCase())
   switch (how) {
     case 'eq':
-      return held === asked
+      return equal(asked)
     case 'in':
-      return arr(asked).some((one) => one === held)
+      return asked === null || arr(asked).some(equal)
     case 'eqIgnoreCase':
-      return String(held).toLowerCase() === String(asked).toLowerCase()
+      return asked === null || String(held).toLowerCase() === String(asked).toLowerCase()
     case 'gte':
-      return Date.parse(String(held)) >= Date.parse(String(asked))
+      return asked !== null && Date.parse(String(held)) >= Date.parse(String(asked))
     default:
       throw new Error(`linear sim: no filter compares by ${how}`)
   }
+}
+
+// Linear drops empty alternatives before combining the remaining terms.
+function hasTerms(filter: JsonValue): boolean {
+  return Object.entries(obj(filter)).some(
+    ([key, value]) => value !== null && (key !== 'or' || arr(value).length > 0),
+  )
 }
 
 /** Whether a row, or a collection by any of its rows, is one a filter finds. */
@@ -48,24 +74,31 @@ export function matches(
   filter: JsonValue | undefined,
   subject: Subject | readonly Subject[],
 ): boolean {
+  const fields = obj(filter)
   if (Array.isArray(subject)) {
     const rows = subject as readonly Subject[]
-    const { and = null, some = null, ...one } = obj(filter)
-    return (
-      arr(and).every((part) => matches(part, rows)) &&
-      [some, one].every((asked) => rows.some((row) => matches(asked, row)))
-    )
+    const { and, some } = fields
+    // Direct fields are shorthand for some only when neither operator is supplied.
+    if (and != null || some != null) {
+      return (
+        arr(and).every((part) => matches(part, rows)) &&
+        (some == null || rows.some((row) => matches(some, row)))
+      )
+    }
+    return rows.some((row) => matches(fields, row))
   }
-  return Object.entries(obj(filter)).every(([field, asked]) => {
+  const row = subject as Subject
+  if (fields.null === true) return row.null === true
+  return Object.entries(fields).every(([field, asked]) => {
     if (asked === null) return true
     if (field === 'or') {
-      const parts = arr(asked)
-      return parts.length === 0 || parts.some((part) => matches(part, subject))
+      const parts = arr(asked).filter(hasTerms)
+      return parts.length === 0 || parts.some((part) => matches(part, row))
     }
-    const held = (subject as Subject)[field]
+    const held = row[field]
     if (held === undefined) throw new Error(`linear sim: no row holds the filter field ${field}`)
     if (held !== null && typeof held === 'object') return matches(asked, held)
     if (typeof asked === 'boolean') return held === asked
-    return Object.entries(obj(asked)).every(([how, value]) => compares(how, value, held))
+    return Object.entries(obj(asked)).every(([how, value]) => compares(field, how, value, held))
   })
 }

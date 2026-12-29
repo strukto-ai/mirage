@@ -19,7 +19,7 @@ import { stem } from '../../engine/words.ts'
 import type { Ctx } from '../../engine/route.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
 import { URL_KEY, WRITE_STAMP } from './config.ts'
-import { matches } from './filter.ts'
+import { isUuid, matches } from './filter.ts'
 import type { Subject } from './filter.ts'
 import { slugOf } from './slug.ts'
 import {
@@ -78,9 +78,6 @@ import type {
   WorkflowState,
 } from './rows.ts'
 
-// The raw `variables` value, not a parsed dict. `op_teams` ignored it, so a
-// variables of `[1]` answered 200 there and 500 in every other op; opening the
-// dict inside each op that reads one keeps that.
 export type Op = (ctx: Ctx, vars: JsonValue | undefined) => Promise<Reply>
 
 export function dataReply(payload: Record<string, JsonValue>): Reply {
@@ -194,17 +191,22 @@ async function filtered(
   refs: Refs,
   links: Map<string, string[]>,
 ): Promise<Issue[]> {
-  const viewerId = ((await holderOf(ctx)) ?? (await everyone(ctx))[0])?.id
+  if (filter == null) return rows
+  const viewerId =
+    obj(obj(filter).assignee).isMe != null
+      ? ((await holderOf(ctx)) ?? (await everyone(ctx))[0])?.id
+      : undefined
   return rows.filter((row) => {
-    const { assigneeId } = row
+    const assigneeId = refs.users.get(row.assigneeId ?? '')?.id ?? null
+    const state = refs.states.get(row.stateId ?? '')
     return matches(filter, {
       number: row.number,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       team: teamSubject(refs.teams.get(row.teamId)),
-      project: { id: row.projectId },
-      state: { id: row.stateId, type: refs.states.get(row.stateId ?? '')?.type ?? null },
-      cycle: { id: row.cycleId },
+      project: { id: refs.projects.get(row.projectId ?? '')?.id ?? null },
+      state: { id: state?.id ?? null, type: state?.type ?? null },
+      cycle: { id: refs.cycles.get(row.cycleId ?? '')?.id ?? null },
       assignee: {
         id: assigneeId,
         null: assigneeId === null,
@@ -337,6 +339,7 @@ async function issueById(ctx: Ctx, id: string | null): Promise<Issue | null> {
   if (id === null) return null
   return (
     issuesWhere(ctx, 'id = ? LIMIT 1', id)[0] ??
+    (isUuid(id) ? issuesWhere(ctx, 'id = ? COLLATE NOCASE LIMIT 1', id)[0] : undefined) ??
     issuesWhere(ctx, 'identifier = ? COLLATE NOCASE LIMIT 1', id)[0] ??
     null
   )
