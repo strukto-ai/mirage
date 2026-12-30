@@ -147,6 +147,17 @@ class GoogleWrites:
             return httpx.Response(200, json=row)
         return None
 
+    async def read(self, user: str, path: str) -> httpx.Response:
+        """What the API answers someone's read.
+
+        Args:
+            user (str): who reads.
+            path (str): what they read.
+        """
+        return await self.mock.get(
+            path, headers={"authorization": f"Bearer default:{user}"}
+        )
+
     async def shown(self, user: str, path: str, made: Row) -> Row:
         """What a write made as the API answers it, which the tools don't.
         The write is made, so one that can't be read is as the tool
@@ -158,9 +169,7 @@ class GoogleWrites:
             made (Row): the tool's answer.
         """
         try:
-            answer = await self.mock.get(
-                path, headers={"authorization": f"Bearer default:{user}"}
-            )
+            answer = await self.read(user, path)
         except httpx.HTTPError as exc:
             logger.debug("%s was written and not read back (%s)", path, exc)
             return made

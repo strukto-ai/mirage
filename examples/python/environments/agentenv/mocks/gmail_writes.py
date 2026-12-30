@@ -242,10 +242,12 @@ class GmailWrites(GoogleWrites):
         args = letter(body.get("message", {}))
         asked = args.pop("thread_id", None)
         if asked:
-            at = f"{write.path}?format=minimal"
-            held = (await self.shown(write.user, at, {})).get("message", {})
-            if held.get("threadId", asked) != asked:
-                raise bad("a draft can't move to another conversation")
+            held = await self.read(write.user, f"{write.path}?format=minimal")
+            # The tool says itself that there is no such draft.
+            if held.status_code != 404:
+                held.raise_for_status()
+                if held.json()["message"]["threadId"] != asked:
+                    raise bad("a draft can't move to another conversation")
         args["draft_id"] = write.parts["id"]
         return draft_row(await self.made(write, "gmail_update_draft", args))
 

@@ -405,7 +405,10 @@ async def test_each_gmail_write_is_its_tools_call(
     verb, path, body, tool, args, said, answered
 ):
     gateway = Gateway(GmailTools, **{tool: said})
-    upstream = Upstream(t2={"id": "t2", "messages": []})
+    upstream = Upstream(
+        t2={"id": "t2", "messages": []},
+        r1={"id": "r1", "message": {"threadId": "t2"}},
+    )
 
     answer = await gmail(gateway, upstream).request(
         verb, f"{MAIL}{path}", json=body, headers=KEY
@@ -537,6 +540,23 @@ async def test_a_draft_is_not_moved_to_another_conversation(
     message = {"raw": raw(MIMEText("x"), To="ben@x.com"), "threadId": asked}
 
     answer = await gmail(gateway, upstream).put(
+        f"{MAIL}/drafts/r1", json={"message": message}, headers=KEY
+    )
+
+    assert answer.status_code == status
+    assert len(gateway.calls) == calls
+
+
+@pytest.mark.parametrize(
+    ("held", "status", "calls"), [(503, 503, 0), (404, 200, 1)]
+)
+async def test_a_draft_that_cannot_be_read_is_left_to_no_guess(
+    held, status, calls
+):
+    gateway = Gateway(GmailTools, gmail_update_draft=DRAFT)
+    message = {"raw": raw(MIMEText("x"), To="ben@x.com"), "threadId": "t9"}
+
+    answer = await gmail(gateway, lambda _: httpx.Response(held)).put(
         f"{MAIL}/drafts/r1", json={"message": message}, headers=KEY
     )
 
