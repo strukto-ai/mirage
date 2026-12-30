@@ -62,7 +62,7 @@ interface Problem {
 /** A number in plain digits. */
 export const NUMBER = /^-?\d+(\.\d+)?$/
 /** A number as a value may spell it, its exponent in a capital. */
-export const WRITTEN = /^-?(\d+\.?\d*|\.\d+)(E-?\d+)?$/
+export const WRITTEN = /^-?(\d+(\.\d*)?|\.\d+)(E-?\d+)?$/
 /** A day, or a time with its zone. */
 export const MOMENT = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}:\d{2}(\.\d*)?(Z|[+-]\d{2}:\d{2}))?$/i
 const DAY = 24 * 60 * 60 * 1000
@@ -379,6 +379,12 @@ function keptValue(name: string, value: string, before: string, rules: Rules): s
   return choices ? [...new Set(partsOf(value))].join(';') : value
 }
 
+function isClosed(pipeline: Pipeline | undefined, stage: string): boolean {
+  const { isClosed: flag, ticketState } = (pipeline?.stages.find(({ id }) => id === stage)
+    ?.metadata ?? {}) as Record<string, JsonValue>
+  return String(flag) === 'true' || ticketState === 'CLOSED'
+}
+
 // Where a stage puts its record: in the pipeline that has it, closed from the time
 // it moves to a closed stage.
 function staged(kept: Record<string, string>, rules: Rules, now: string, held?: Values): void {
@@ -393,20 +399,18 @@ function staged(kept: Record<string, string>, rules: Rules, now: string, held?: 
     return
   }
   // Two pipelines may name a stage alike: the one sent or held comes first.
-  const chosen = kept[pipelineName] || held?.[pipelineName]
-  const having = rules.pipelines.filter((row) => holds(row, stage))
-  const pipeline = having.find(({ id }) => id === chosen) ?? having[0]
+  const pipelineOf = (id: string, chosen?: string | null): Pipeline | undefined => {
+    const having = rules.pipelines.filter((row) => holds(row, id))
+    return having.find((row) => row.id === chosen) ?? having[0]
+  }
+  const pipeline = pipelineOf(stage, kept[pipelineName] || held?.[pipelineName])
   if (pipeline !== undefined) kept[pipelineName] = pipeline.id
   if (closed !== undefined || stage === before) return
-  const isClosed = (id: string | null): boolean =>
-    rules.pipelines.some(({ stages }) =>
-      stages.some((row) => {
-        const { isClosed: flag, ticketState } = (row.metadata ?? {}) as Record<string, JsonValue>
-        return row.id === id && (String(flag) === 'true' || ticketState === 'CLOSED')
-      }),
-    )
-  if (isClosed(stage)) kept[closedName] = now
-  else if (rules.kind === 'tickets' && isClosed(before)) kept[closedName] = ''
+  if (isClosed(pipeline, stage)) kept[closedName] = now
+  else if (rules.kind === 'tickets' && before !== null) {
+    const left = pipelineOf(before, held?.[pipelineName])
+    if (isClosed(left, before)) kept[closedName] = ''
+  }
 }
 
 const hostOf = (website: string): string => {

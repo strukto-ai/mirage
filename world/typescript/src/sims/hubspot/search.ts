@@ -252,7 +252,7 @@ function tokens(text: string): string[] {
 }
 
 // Numbers compare as numbers and dates as moments; any other text as text.
-export function compare(a: string, b: string): number {
+function compare(a: string, b: string): number {
   if (NUMBER.test(a) && NUMBER.test(b)) return Number(a) - Number(b)
   const [x, y] = [a, b].map((text) => (MOMENT.test(text) ? momentOf(text) : NaN)) as [
     number,
@@ -399,11 +399,30 @@ const READERS = new Map<string, (text: string) => string | number>([
   ['enumeration', (text) => text],
 ])
 
+/** How a type of property sorts: a number or a date by what it is, however it is written. */
+export function orderOf(type = ''): (a: string, b: string) => number {
+  const read = READERS.get(type)
+  if (read === undefined || !/^(number|date)/.test(type)) return compare
+  const size = (text: string): number => {
+    const n = text === '' ? -Infinity : Number(read(text))
+    return Number.isNaN(n) ? Infinity : n
+  }
+  return (a, b) => size(a) - size(b)
+}
+
+const RANGES = new Set(['LT', 'LTE', 'GT', 'GTE', 'BETWEEN'])
+
 /** Whether each value of a filter is one its property's type can read. */
-export const readsValues = ({ value, values = [], highValue }: Filter, type: string): boolean =>
+export const readsValues = (
+  { operator, value, values = [], highValue }: Filter,
+  type: string,
+): boolean =>
   [value, highValue, ...values].every((sent) => {
     const read = sent === undefined ? '' : (READERS.get(type)?.(sent) ?? '')
-    if (typeof read === 'string' || !type.startsWith('date')) return !Number.isNaN(read)
+    if (typeof read === 'string') return true
+    // A number too large to hold is only the end of a range.
+    if (!type.startsWith('date'))
+      return RANGES.has(operator) ? !Number.isNaN(read) : Number.isFinite(read)
     return read >= FIRST && read <= LAST
   })
 
@@ -426,8 +445,11 @@ function matches(values: Values, filter: Filter, properties: Types): boolean {
       : read(value) === held
   const holds = reader === undefined ? textFinds([String(held)], value, false) : same
   // The ends of a range of text keep the case they are typed in.
-  const past = (end: string): number =>
-    typeof held === 'number' ? held - Number(read(end)) : compare(held, end)
+  const past = (end: string): number => {
+    if (typeof held !== 'number') return compare(held, end)
+    const other = Number(read(end))
+    return held === other ? 0 : held - other
+  }
   switch (filter.operator) {
     case 'NEQ':
       return !same

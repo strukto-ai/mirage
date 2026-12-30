@@ -2307,6 +2307,19 @@ async function writes(at: string): Promise<void> {
     ],
     ['zz', ['zz'], ['default'], ['zz']],
   )
+  const alike = [true, false].map((isClosed, i) => ({
+    ...{ kind: 'pipelines/deals', id: `zz-${i}` },
+    data: { id: `zz-${i}`, label: 'Zz', stages: [{ id: 'zz-alike', metadata: { isClosed } }] },
+  }))
+  await ask(at, '/_world/rows', { settings: alike })
+  eq(
+    'a stage two pipelines have closes a deal only where it is a closed one',
+    await each(['zz-0', 'zz-1'], async (pipeline) => {
+      const row = (await create(at, 'deals', { pipeline, dealstage: 'zz-alike' })) as Row
+      return row.properties.closedate !== undefined
+    }),
+    [true, false],
+  )
   const ticket = (await create(at, 'tickets', { subject: 'Zz', hs_pipeline_stage: '4' })) as Row
   const handled = async (sent: Obj): Promise<JsonValue> =>
     after('tickets', ticket.id, sent, 'hs_pipeline', 'hs_pipeline_stage', 'closed_date')
@@ -2861,6 +2874,18 @@ async function stated(at: string): Promise<void> {
       { kind: 'deals', id: '7001', properties: { amount: 7100, dealname: 7 }, ...when },
       ...full.map(([kind, id, properties]) => ({ kind, id, properties, ...when })),
       {
+        ...{ kind: 'contacts', id: '7031', ...when },
+        properties: { company: 'Zzhuge', zz_size: '7' },
+      },
+      {
+        ...{ kind: 'contacts', id: '7032', ...when },
+        properties: { company: 'Zzvast', zz_size: '1E400' },
+      },
+      ...['1782864000000', '2026-06-01T00:00:00Z', '2026-06-15', null].map((closed, i) => ({
+        ...{ kind: 'contacts', id: `${7041 + i}`, ...when },
+        properties: { company: 'Zzdays', closedate: closed },
+      })),
+      {
         ...{ kind: 'contacts', id: '7002', ...when },
         properties: {
           ...{ firstname: 7200, lastname: null, zz_opted_in: true, company: true },
@@ -2939,6 +2964,41 @@ async function stated(at: string): Promise<void> {
       ['7015', '7012', '7013', '7010', '7016', '7011'],
       ['7011', '7016', '7010', '7013', '7012', '7015'],
     ],
+  )
+  const huge = async (operator: string, more: Obj, query = 'Zzhuge'): Promise<JsonValue> => {
+    const answer = await ask(at, `${contacts}/search`, {
+      ...{ query, filters: [{ propertyName: 'zz_size', operator, ...more }] },
+    })
+    return answer.status === 200 ? idsOf(answer).join() : answer.status!
+  }
+  const big = { value: '1E400' }
+  eq(
+    'a number too large to hold is only the end of a range',
+    [
+      await Promise.all(['EQ', 'NEQ', 'CONTAINS_TOKEN'].map(async (name) => huge(name, big))),
+      await huge('IN', { values: ['5', '1E400'] }),
+      await Promise.all(['LT', 'LTE', 'GT', 'GTE'].map(async (name) => huge(name, big))),
+      await huge('BETWEEN', { value: '-1E400', highValue: '1E400' }),
+      await huge('EQ', { value: '1E308' }),
+      await huge('GTE', big, 'Zzvast'),
+    ],
+    [[400, 400, 400], 400, ['7031', '7031', '', ''], '7031', '', '7032'],
+  )
+  eq(
+    'days sort by when they are, however a world writes them',
+    await found(at, 'contacts', 'Zzdays', { sorts: ['closedate'] }),
+    ['7044', '7042', '7043', '7041'],
+  )
+  const long = `${'1'.repeat(300_000)}x`
+  const start = performance.now()
+  const slow = await ask(at, `${contacts}/batch/update`, {
+    inputs: [{ id: '7031', properties: { zz_size: long } }],
+  })
+  // Read once it takes milliseconds, and half a minute if each digit is tried again.
+  eq(
+    'a long value that is no number is refused at once',
+    [slow.status!, performance.now() - start < 5000],
+    [400, true],
   )
 }
 

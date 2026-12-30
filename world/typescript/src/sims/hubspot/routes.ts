@@ -37,13 +37,13 @@ import {
 import type { Account, LinkType } from './kinds.ts'
 import {
   BOTH,
-  compare,
   elementsOf,
   found,
   groupsOf,
   limitsBroken,
   LINKED,
   listOf,
+  orderOf,
   readSearch,
   readsLinks,
   readsValues,
@@ -429,16 +429,11 @@ function search(ctx: Ctx): Reply {
   const way = sort?.direction === 'DESCENDING' ? -1 : 1
   const name = sort?.propertyName ?? createdName(kind)
   const keys = new Map(hits.map((row) => [row, valuesOf(kind, row)[name] ?? '']))
-  // A number is kept as it was written, `1E3` too, and sorts by what it is.
-  const size = (row: Stored): number => {
-    const n = Number(keys.get(row) || -Infinity)
-    return Number.isNaN(n) ? Infinity : n
-  }
-  const order =
-    rules.properties.get(name)?.type === 'number'
-      ? (a: Stored, b: Stored): number => size(a) - size(b)
-      : (a: Stored, b: Stored): number => compare(keys.get(a) ?? '', keys.get(b) ?? '')
-  hits.sort((a, b) => way * order(a, b) || (sort === undefined ? 0 : byId(a, b)))
+  const order = orderOf(rules.properties.get(name)?.type)
+  hits.sort(
+    (a, b) =>
+      way * order(keys.get(a) ?? '', keys.get(b) ?? '') || (sort === undefined ? 0 : byId(a, b)),
+  )
   const end = start + limit
   const page = hits.slice(start, end).map((row) => shown(rules, row, asked.properties))
   return paged(page, end < hits.length ? { after: String(end) } : null, hits.length)
@@ -830,10 +825,11 @@ function linked(ctx: Ctx): Reply {
   return paged(page, ids.length < left.length ? nextPage(ctx, ids.at(-1) ?? token) : null)
 }
 
+const word = (kind: string): string => KINDS[kind]?.legacy.toLowerCase() ?? ''
+
 // A record's links as a list of its type shows them, each under a name of its own:
 // the primary ones, then every one by its ID.
 function associations(ctx: Ctx, kind: string, id: string, kinds: string[]): Fields {
-  const word = (of: string): string => KINDS[of]?.legacy.toLowerCase() ?? ''
   const held = kinds.flatMap((to) => {
     const links = linkedIds(ctx, kind, id, to)
       .sort((a, b) => Number(a) - Number(b))
