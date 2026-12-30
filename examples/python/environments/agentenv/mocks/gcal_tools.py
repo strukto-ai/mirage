@@ -1529,12 +1529,18 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         slot = wire.as_row(theirs.get("originalStartTime"))
         original = slot.get("dateTime") or slot.get("date")
         series = [event for event in held if event.get("recurrence")]
+        whole = [event for event in held if not event.get("recurringEventId")]
         if original:
             if series:
                 _, held = await self.listing(me, series[0]["id"], "instances")
             held = wire.planned(held, original)
-        elif theirs and not theirs.get("recurringEventId"):
-            held = [e for e in held if not e.get("recurringEventId")]
+        elif theirs.get("recurrence"):
+            held = series
+        elif wire.host_of(theirs):
+            held = [event for event in whole if event not in series]
+        elif theirs or whole:
+            # Seen only as busy, or not at all, it may be either.
+            held = whole
         return next(iter(held), None)
 
     async def found(self, calendar: str, event_id: str) -> Row | None:

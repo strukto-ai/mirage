@@ -515,6 +515,56 @@ async def test_an_answer_is_for_the_instance_or_the_series_named(
     assert path == f"calendars/{PAT}/events/{answered}"
 
 
+DAILY = {"recurrence": ["RRULE:FREQ=DAILY"]}
+
+
+@pytest.mark.parametrize(
+    ("theirs", "mine", "role", "answered"),
+    [
+        (DAILY, [{}], "reader", None),
+        (DAILY, [{}, DAILY], "reader", "c1"),
+        ({}, [DAILY], "reader", None),
+        ({}, [DAILY, {}], "reader", "c1"),
+        # Busy times alone don't say whether an event repeats.
+        (DAILY, [DAILY], "freeBusyReader", "c0"),
+        ({}, [{}], "freeBusyReader", "c0"),
+    ],
+)
+async def test_a_series_is_answered_only_on_a_series(
+    theirs, mine, role, answered
+):
+    said_by = {
+        "organizer": {"email": VAL},
+        "attendees": [{"email": PAT}],
+        "iCalUID": "s1@google.com",
+    }
+    source = event("s1", **said_by, **theirs)
+    if role == "freeBusyReader":
+        for hidden in ("organizer", "attendees", "recurrence"):
+            source.pop(hidden, None)
+    held = [event(f"c{n}", **said_by, **kind) for n, kind in enumerate(mine)]
+    api = Api({PAT: held, SAM: [source]}, role)
+    done = await calendar(api).gcal_respond_to_event(
+        SAM, "s1", PAT, "accepted"
+    )
+    if answered is None:
+        assert said(done)["code"] == 403
+        assert not [
+            c for c in api.calls if c[1].startswith(f"calendars/{PAT}")
+        ]
+        return
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/{answered}"
+
+
+async def test_an_answer_to_an_unseen_series_is_not_for_one_day():
+    mine = repeated("c1", "08", "09")
+    api = Api({PAT: mine})
+    await calendar(api).gcal_respond_to_event(SAM, "s1", PAT, "accepted")
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/c1"
+
+
 async def test_a_guest_answers_from_another_guests_calendar():
     held = {"organizer": {"email": VAL}, "iCalUID": "o1@google.com"}
     mine = event("p1", attendees=[{"email": PAT}], **held)
