@@ -28,6 +28,7 @@ GOOGLE = (
     "gmail",
     "gcal",
     "gcalendar",
+    "contacts",
 )
 # A person's key there, as its ``SIMWORLD_RUN_TOKEN_PATTERN``.
 GOOGLE_KEY = r"^(?<run>default):\S+@\S+$"

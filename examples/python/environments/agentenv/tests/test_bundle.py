@@ -103,7 +103,7 @@ def test_each_mocked_server_gives_its_place_to_its_mock(
         QUICKBOOKS,
         "mirage-vfs",
     ]
-    assert {"slack", "gmail", "gcalendar"} < set(OURS.values())
+    assert {"slack", "gmail", "gcalendar", "contacts"} < set(OURS.values())
 
 
 def test_a_bundle_has_an_env_for_each_mock(tmp_path: Path) -> None:
@@ -125,7 +125,7 @@ def test_a_bundle_has_an_env_for_each_mock(tmp_path: Path) -> None:
         "ARG MIRAGE_REF=r\n"
         in (envs / "mirage-vfs" / "Dockerfile").read_text()
     )
-    for name in ("gdrive", "gmail", "gcalendar"):
+    for name in ("gdrive", "gmail", "gcalendar", "contacts"):
         mocks = envs / f"mirage-{name}" / "mocks"
         assert "ARG MIRAGE_REF=m\n" in (mocks / "Dockerfile").read_text()
         assert (mocks / "benchmark" / "gsuite" / "contacts.py").exists()
