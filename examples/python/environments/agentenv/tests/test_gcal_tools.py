@@ -1267,7 +1267,7 @@ def test_an_argument_no_read_can_use_is_refused(call, words):
 
 async def test_the_proxy_lets_a_person_read_their_calendar_and_not_write():
     env = calendar(Api({PAT: []}))
-    gate = OwnReads("/calendar/", env.admit)
+    gate = OwnReads("/calendar/", env.enter)
     own = [("Authorization", f"Bearer t:{PAT}")]
     path = "/calendar/v3/calendars/primary/events"
     assert await gate("GET", path, own) == own
@@ -1281,6 +1281,35 @@ async def test_the_proxy_lets_a_person_read_their_calendar_and_not_write():
         with pytest.raises(Refused) as refused:
             await gate(method, where, headers)
         assert refused.value.status == code
+
+
+async def test_a_reader_who_signed_in_at_drive_is_signed_in_here_once():
+    issued: list[str] = []
+
+    def mock(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            asked = httpx.QueryParams(request.content.decode())
+            issued.append(asked["refresh_token"])
+            return httpx.Response(200, json={"access_token": issued[-1]})
+        token = request.headers["authorization"].removeprefix("Bearer ")
+        return httpx.Response(200 if token in issued else 401, json={})
+
+    env = calendar(mock)
+    asked = httpx.AsyncClient(
+        base_url="http://gcalendar",
+        transport=httpx.ASGITransport(app=env.proxy(env.mock.http)),
+    )
+    path = "/calendar/v3/calendars/primary/events"
+    for _ in range(2):
+        read = await asked.get(
+            path, headers={"authorization": f"Bearer default:{PAT}"}
+        )
+        assert read.status_code == 200
+    stranger = await asked.get(
+        path, headers={"authorization": "Bearer default:eve@y.com"}
+    )
+    assert stranger.status_code == 401
+    assert issued == [f"default:{PAT}"]
 
 
 async def test_a_calendar_seen_only_as_busy_is_not_found():
