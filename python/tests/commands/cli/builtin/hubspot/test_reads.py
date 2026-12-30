@@ -17,7 +17,10 @@ import pytest
 from mirage.commands.cli.builtin.hubspot import HUBSPOT
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.hubspot.constants import OBJECT_TYPES
 from mirage.io.types import materialize
+
+SEARCH = "/crm/v3/objects/:kind/search"
 
 
 async def run(account, leaf, *texts, stdin=None, **flags):
@@ -53,6 +56,32 @@ async def test_a_search_combines_its_filters(account):
     assert page == '{"object_type":"contacts","total":0}\n'
     with pytest.raises(UsageError, match="invalid filter"):
         await run(account, "objects search", type="contacts", filter=["a b"])
+
+
+@pytest.mark.asyncio
+async def test_a_search_sorts_by_the_creation_date_its_type_has(faulted):
+    account, fake = faulted
+    none = {"total": 0, "results": []}
+    await fake.answer_next("POST", SEARCH, 200, none, len(OBJECT_TYPES))
+    await fake.record_requests()
+    for kind in OBJECT_TYPES:
+        await run(account, "objects search", type=kind)
+    sent = await fake.bodies("POST", SEARCH)
+    sorts = [body["sorts"][0]["propertyName"] for body in sent]
+    assert dict(zip(OBJECT_TYPES, sorts, strict=True)) == {
+        "contacts": "createdate",
+        "companies": "createdate",
+        "deals": "createdate",
+        "tickets": "createdate",
+        "products": "createdate",
+        "line_items": "createdate",
+        "quotes": "hs_createdate",
+        "notes": "hs_createdate",
+        "meetings": "hs_createdate",
+        "calls": "hs_createdate",
+        "emails": "hs_createdate",
+        "tasks": "hs_createdate",
+    }
 
 
 @pytest.mark.asyncio

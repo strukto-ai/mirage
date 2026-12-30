@@ -1183,6 +1183,19 @@
         "stdout": "amount,createdate,dealstage,description,hs_lastmodifieddate,hs_object_id,pipeline\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "hs_search_products_newest_first",
+      "seq": 110000499,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "for t in products line_items; do for n in 1 2 3 4 5 6; do echo '{\"properties\":{}}' | hubspot objects create --type $t | jq -r .ok; done; hubspot objects search --type $t --format json | jq -c '.data | map(.createdAt) | [length, . == (sort | reverse)]'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\n[6,true]\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n[6,true]\n",
+        "stderr": ""
+      }
     }
   ]
 }

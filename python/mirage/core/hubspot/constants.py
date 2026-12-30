@@ -34,7 +34,16 @@ OBJECT_TYPES = {
 
 # The types whose creation date is `createdate`; the rest use
 # `hs_createdate`.
-CREATEDATE_TYPES = frozenset({"contacts", "companies", "deals", "tickets"})
+CREATEDATE_TYPES = frozenset(
+    {
+        "contacts",
+        "companies",
+        "deals",
+        "tickets",
+        "products",
+        "line_items",
+    }
+)
 
 # Each activity's object type, and the properties its row is made of:
 # title, body and status. A note has only a body.

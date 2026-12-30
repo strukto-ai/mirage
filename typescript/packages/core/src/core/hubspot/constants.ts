@@ -39,6 +39,8 @@ export const CREATEDATE_TYPES: ReadonlySet<string> = new Set([
   'companies',
   'deals',
   'tickets',
+  'products',
+  'line_items',
 ])
 
 // Each activity's object type, and the properties its row is made of:
