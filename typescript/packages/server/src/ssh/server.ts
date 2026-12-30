@@ -155,9 +155,9 @@ function authorizedKey(line: string, utils: typeof Ssh2Mod.utils): AuthorizedKey
 }
 
 /**
- * Admit a public key in the authorized keys, and nothing else: no
- * passwords, no keyboard-interactive. A key the client only offers is
- * accepted as usable; a signed attempt must verify.
+ * Admit a public key in the authorized keys, matched by type and data, and
+ * nothing else: no passwords, no keyboard-interactive. A key the client
+ * only offers is accepted as usable; a signed attempt must verify.
  */
 async function authenticate(
   ctx: AuthContext,
@@ -168,21 +168,20 @@ async function authenticate(
     ctx.reject(['publickey'])
     return null
   }
-  const offered = ctx.key.data
-  const match = (await readAuthorizedKeys(keysFile, utils)).find((k) =>
-    k.key.getPublicSSH().equals(offered),
+  const { algo, data } = ctx.key
+  const match = (await readAuthorizedKeys(keysFile, utils)).find(
+    (k) => k.key.type === algo && k.key.getPublicSSH().equals(data),
   )
   if (match === undefined) {
     ctx.reject(['publickey'])
     return null
   }
-  if (ctx.signature !== undefined && ctx.blob !== undefined) {
-    if (!match.key.verify(ctx.blob, ctx.signature, ctx.hashAlgo)) {
-      ctx.reject(['publickey'])
-      return null
-    }
-  }
-  return match
+  if (ctx.signature === undefined) return match
+  const verified: unknown =
+    ctx.blob !== undefined && match.key.verify(ctx.blob, ctx.signature, ctx.hashAlgo)
+  if (verified === true) return match
+  ctx.reject(['publickey'])
+  return null
 }
 
 /** Decides a login: the profile and account it runs as, or null once refused. */

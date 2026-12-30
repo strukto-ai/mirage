@@ -18,7 +18,14 @@ import { join } from 'node:path'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '@struktoai/mirage-node'
-import ssh2, { type Client, type ConnectConfig } from 'ssh2'
+import ssh2, {
+  type Client,
+  type ConnectConfig,
+  type IdentityCallback,
+  type ParsedKey,
+  type SignCallback,
+  type SigningRequestOptions,
+} from 'ssh2'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceRegistry } from '../registry.ts'
 import type { SSHConfig } from './config.ts'
@@ -56,6 +63,30 @@ function login(listener: SSHListener, auth: Partial<ConnectConfig>): Promise<Cli
     client.on('error', reject)
     client.connect({ host: '127.0.0.1', port: listener.port, username: 'demo', ...auth })
   })
+}
+
+/** An SSH agent that offers `offered` and signs with `signer`. */
+class SigningAgent extends ssh2.BaseAgent<ParsedKey> {
+  constructor(
+    private readonly offered: ParsedKey,
+    private readonly signer: ParsedKey,
+  ) {
+    super()
+  }
+
+  getIdentities(cb: IdentityCallback<ParsedKey>): void {
+    cb(undefined, [this.offered])
+  }
+
+  sign(
+    _key: ParsedKey,
+    data: Buffer,
+    options: SigningRequestOptions | SignCallback,
+    cb?: SignCallback,
+  ): void {
+    const done = typeof options === 'function' ? options : cb
+    done?.(undefined, this.signer.sign(data))
+  }
 }
 
 function echo(client: Client, text: string): Promise<string> {
@@ -120,6 +151,34 @@ describe('startSSHServer', () => {
     await expect(
       login(await start(configIn(dir)), { privateKey: stranger.private }),
     ).rejects.toThrow(/authentication methods failed/)
+  })
+
+  it.each([
+    ['Ed25519', () => mintKeyPair(ssh2.utils)],
+    ['ECDSA P-256', () => ssh2.utils.generateKeyPairSync('ecdsa', { bits: 256 })],
+    ['ECDSA P-384', () => ssh2.utils.generateKeyPairSync('ecdsa', { bits: 384 })],
+    ['ECDSA P-521', () => ssh2.utils.generateKeyPairSync('ecdsa', { bits: 521 })],
+    ['RSA', () => ssh2.utils.generateKeyPairSync('rsa', { bits: 2048 })],
+  ])('admits an authorized %s key', async (_type, mint) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-ssh-server-'))
+    const pair = mint()
+    writeFileSync(join(dir, 'authorized_keys'), `${pair.public}\n`)
+    const client = await login(await start(configIn(dir)), { privateKey: pair.private })
+    expect(await echo(client, 'in')).toBe('in\n')
+  })
+
+  it('refuses a wrong signature', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-ssh-server-'))
+    const pair = mintKeyPair(ssh2.utils)
+    writeFileSync(join(dir, 'authorized_keys'), `${pair.public}\n`)
+    const listener = await start(configIn(dir))
+    const offered = ssh2.utils.parseKey(pair.public) as ParsedKey
+    const own = ssh2.utils.parseKey(pair.private) as ParsedKey
+    const other = ssh2.utils.parseKey(mintKeyPair(ssh2.utils).private) as ParsedKey
+    await login(listener, { agent: new SigningAgent(offered, own) })
+    await expect(login(listener, { agent: new SigningAgent(offered, other) })).rejects.toThrow(
+      /authentication methods failed/,
+    )
   })
 
   it('admits a key added later without a restart', async () => {
