@@ -304,8 +304,8 @@ jobs:
               - 'rust/{python,wasm}/src/**'
               - 'python/mirage/rs/{policy,approvals}.py'
               - 'typescript/packages/core/src/rs/{policy,approvals}.ts'
-              - 'python/mirage/{utils/hidden,utils/path,context/session_context}.py'
-              - 'typescript/packages/core/src/{utils/hidden,utils/path,context/session_context}.ts'
+              - 'python/mirage/{utils/hidden,utils/path,utils/errors,context/session_context,context/types,context/constants}.py'
+              - 'typescript/packages/core/src/{utils/hidden,utils/path,utils/errors,context/session_context,context/types,context/constants}.ts'
               # The store capacity and the RAM code that counts it: the
               # TypeScript FUSE probe checks that a kernel write is refused
               # and counted with the shell's on one store.

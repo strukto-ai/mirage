@@ -18,15 +18,13 @@ import { type ByteSource, IOResult, materialize } from '../../../io/types.ts'
 import { type Limit, OnExceed } from '../../../types.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { TRUNCATION_NOTICE } from './constants.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.limit')
 
 const ENC = new TextEncoder()
 
 const TIMED_OUT = Symbol('timed-out')
-
-/** The start of the notice a command's capped output ends its stderr with. */
-export const TRUNCATION_NOTICE = 'output truncated at limit'
 
 /**
  * Wait for `promise` until its deadline, then throw a timeout error. The call

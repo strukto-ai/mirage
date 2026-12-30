@@ -25,7 +25,8 @@ import {
 } from '../../../../tests/core/google/account.ts'
 import { iterTree } from '../search.ts'
 import { readdir, readTree } from './readdir.ts'
-import { PARENTS_PER_QUERY, listLevel } from './tree.ts'
+import { listLevel } from './tree.ts'
+import { PARENTS_PER_QUERY } from '../constants.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'
 const EARLY = '2026-01-05T09:00:00.000Z'

@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.execution.job import JobTable
 from mirage.io import IOResult

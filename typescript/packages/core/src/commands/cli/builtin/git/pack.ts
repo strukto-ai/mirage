@@ -30,13 +30,12 @@ import {
   KINDS,
   LARGE,
   OFS_DELTA,
-  openBlocks,
-  readBlocks,
   SHA_BYTES,
   V2_HEADER,
   wrapped,
-} from './fs.ts'
+} from './objects.ts'
 import { ensureDir, exists, removeFile } from './io.ts'
+import { openBlocks, readBlocks } from './lazyfile.ts'
 
 const DEC = new TextDecoder()
 

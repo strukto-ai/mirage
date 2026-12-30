@@ -18,8 +18,8 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
 )
 from mirage.commands.builtin.generic.unzip import unzip_generic
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec
 

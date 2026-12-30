@@ -17,16 +17,14 @@ from typing import BinaryIO, cast
 
 from dulwich.config import ConfigFile
 
+from mirage.commands.cli.builtin.git.constants import PEELED, UNREACHABLE
 from mirage.commands.cli.builtin.git.dates import date_clock
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     MissingRepositoryError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.fetch import (
-    UNREACHABLE,
-    configured_headers,
-)
+from mirage.commands.cli.builtin.git.fetch import configured_headers
 from mirage.commands.cli.builtin.git.inspect import rewrite_url, url_rules
 from mirage.commands.cli.builtin.git.ref_fields import needs_object
 from mirage.commands.cli.builtin.git.ref_format import ValueTable, sort_refs
@@ -39,12 +37,11 @@ from mirage.commands.cli.builtin.git.refs import read_head
 from mirage.commands.cli.builtin.git.repo import overrides_text, read_config
 from mirage.commands.cli.builtin.git.session import inside, opened
 from mirage.commands.cli.builtin.git.transport import (
-    PEELED,
-    Advertisement,
     display_url,
     open_transport,
 )
 from mirage.commands.cli.builtin.git.types import (
+    Advertisement,
     RefContext,
     RefItem,
     RefKind,
@@ -59,8 +56,8 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text

@@ -105,10 +105,11 @@ const FLAG_BAG_SELECTORS = [
 // Python's `EXEMPT` set in tests/commands/test_no_raw_flag_reads.py.
 const FLAG_BAG_EXEMPT = [
   'packages/*/src/commands/spec/parser.ts',
+  'packages/*/src/commands/spec/scan.ts',
   'packages/*/src/commands/spec/shell.ts',
   'packages/*/src/commands/spec/flag_view.ts',
   'packages/*/src/commands/cli/walk.ts',
-  'packages/*/src/commands/config.ts',
+  'packages/*/src/commands/registry.ts',
 ]
 
 export default tseslint.config(

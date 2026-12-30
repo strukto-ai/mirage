@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
-import { CycleError } from '../../../utils/path.ts'
+import { CycleError } from '../../../utils/errors.ts'
 import { MountMode } from '../../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import { MountEntry } from '../mount.ts'

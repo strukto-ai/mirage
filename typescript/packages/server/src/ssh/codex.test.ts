@@ -15,7 +15,7 @@
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
+import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/constants'
 import { Limit, MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { SessionProfile, Workspace } from '@struktoai/mirage-node'

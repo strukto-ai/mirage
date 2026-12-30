@@ -15,7 +15,7 @@
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { getFileUpload } from '../../../../../core/notion/file_uploads.ts'
 import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { firstText, notionTransport, uploadOutput, usageError, type NtnClient } from '../util.ts'
 

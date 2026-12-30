@@ -20,7 +20,7 @@ import pytest
 
 from mirage.core.api.base import BackendClient
 from mirage.core.api.responses import FoundPaths
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.types import (
     ChildEntry,
     ObjectMeta,
     ObjectStoreDriver,

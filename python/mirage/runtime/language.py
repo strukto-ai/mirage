@@ -15,7 +15,7 @@
 from abc import abstractmethod
 from typing import ClassVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import E
 from mirage.runtime.source import Argv0Rules, resolve_program

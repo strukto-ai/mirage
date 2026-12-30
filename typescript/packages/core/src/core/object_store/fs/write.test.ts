@@ -20,7 +20,7 @@ import { enoent, errorVirtualPath } from '../../../errors/fs.ts'
 import { materialize } from '../../../io/types.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 import { FileChangeKind, FileType } from '../../../types.ts'
-import type { ObjectStoreDriver } from '../driver.ts'
+import type { ObjectStoreDriver } from '../types.ts'
 import type { FakeStore as Store } from '../../../../tests/core/object_store/fakes.ts'
 import {
   FakeClient,

@@ -26,7 +26,7 @@ from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
-from mirage.core.google.drive import FOLDER_MIME
+from mirage.core.google.constants import FOLDER_MIME
 from mirage.utils.clock import Clock
 from mirage.vfs.gmail.config import GmailConfig
 from tests.fixtures.simworld_server import FIXTURES, Run

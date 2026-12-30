@@ -20,7 +20,7 @@ import { OpenStream } from '../../../rs/stream.ts'
 import { FileStat, FileType, MountMode, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { checksumGeneric, parseCksum, parseFlags, parseSum, type StoredDigest } from './checksum.ts'
 
 function aFile(path: PathSpec): Promise<FileStat> {

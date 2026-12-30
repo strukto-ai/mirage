@@ -76,13 +76,6 @@ from mirage.workspace.store.base import WorkspaceStateStore
 
 logger = logging.getLogger(__name__)
 
-# Under the daemon's state root: one record per workspace id naming the
-# account that owns it.
-OWNERS_PREFIX = "owners"
-# Beside it: one record per workspace id holding the config it was created
-# from, as written, which ``start`` builds again.
-CONFIGS_PREFIX = "configs"
-
 
 class Claim(StrEnum):
     """What a create's claim on an id found."""

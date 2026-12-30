@@ -1368,6 +1368,18 @@ async def test_delete_keeps_a_directory_with_an_unmatched_link():
             "No such file or directory\n",
             1,
         ),
+        (
+            "find -files0-from d/a.txt/",
+            "",
+            "find: cannot open 'd/a.txt/' for reading: Not a directory\n",
+            1,
+        ),
+        (
+            "find d -fls ''",
+            "",
+            "find: '': No such file or directory\n",
+            1,
+        ),
     ],
 )
 async def test_execdir_fprint_quit_and_files0_from(line, stdout, stderr, code):

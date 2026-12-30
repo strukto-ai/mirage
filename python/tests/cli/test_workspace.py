@@ -27,7 +27,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 from mirage.cli import workspace as workspace_cli
-from mirage.cli.credentials import LoginError
+from mirage.cli.errors import LoginError
 from mirage.cli.settings import DaemonSettings
 from mirage.cli.workspace import (
     _format_asks,

@@ -14,7 +14,7 @@
 
 import { humanScaled, humanSize } from '../../../../commands/builtin/utils/formatting.ts'
 import { dispatchStat, nearestAncestor } from '../../../../commands/builtin/utils/paths.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import {
   enoent,
   enotdir,

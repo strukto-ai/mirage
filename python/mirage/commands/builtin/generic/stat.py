@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import cast
 
+from mirage.commands.builtin.utils.constants import UNKNOWN_ID_NAME
 from mirage.commands.builtin.utils.formatting import (
     id_text,
     ls_mode_string,
     nanoseconds_of,
 )
 from mirage.commands.builtin.utils.identity import (
-    UNKNOWN_ID_NAME,
     Identity,
     group_id,
     group_name,
@@ -30,7 +30,6 @@ from mirage.commands.builtin.utils.operands import (
 )
 from mirage.commands.builtin.utils.paths import vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin, stdin_fstat
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
@@ -39,6 +38,7 @@ from mirage.commands.spec.usage import (
     word_refusal_error,
 )
 from mirage.commands.spec.word_choice import WordMatch, match_word
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line

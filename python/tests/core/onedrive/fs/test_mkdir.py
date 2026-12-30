@@ -2,7 +2,7 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.core.msgraph.client import GraphError
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.mkdir import mkdir
 from mirage.types import PathSpec

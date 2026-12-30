@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import { WordKind } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import type { WorkspaceBinding } from '../runtime/binding.ts'

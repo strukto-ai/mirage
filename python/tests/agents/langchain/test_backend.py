@@ -328,10 +328,6 @@ def backend(workspace):
     return LangchainWorkspace(workspace)
 
 
-def test_id(backend):
-    assert backend.id == "mirage"
-
-
 def test_custom_id(workspace):
     b = LangchainWorkspace(workspace, sandbox_id="custom")
     assert b.id == "custom"

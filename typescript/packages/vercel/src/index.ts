@@ -36,9 +36,9 @@ import {
 import {
   MirageToolOperations,
   type MirageToolOperationsOptions,
-  type ToolResult,
 } from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { ToolResult } from '@struktoai/mirage-core/workspace/agent/types'
 
 export { MIRAGE_SYSTEM_PROMPT, buildSystemPrompt } from '@struktoai/mirage-core/agents/prompt'
 export type { BuildSystemPromptOptions } from '@struktoai/mirage-core/agents/prompt'

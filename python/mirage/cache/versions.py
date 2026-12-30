@@ -15,14 +15,14 @@
 from weakref import WeakKeyDictionary
 
 from mirage.cache.types import Measured, OwnRead
-from mirage.observe.record import (
+from mirage.observe.constants import (
     CONTENT_CHANGING_OPS,
     REMOVAL_OPS,
     RETRACT_FINGERPRINT_OPS,
     STAMP_FINGERPRINT_OPS,
     SUBTREE_RETRACT_OPS,
-    OpRecord,
 )
+from mirage.observe.record import OpRecord
 from mirage.utils.key_prefix import under_path
 
 

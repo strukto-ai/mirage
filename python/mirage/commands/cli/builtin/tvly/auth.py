@@ -22,8 +22,8 @@ from mirage.commands.cli.builtin.tvly.failure import NO_KEY, usage
 from mirage.commands.cli.builtin.tvly.output import Streams
 from mirage.commands.cli.builtin.tvly.render import json_text
 from mirage.commands.cli.commander import excess_arguments
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.tavily.client import TavilyClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec

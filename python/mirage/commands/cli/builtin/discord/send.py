@@ -15,8 +15,8 @@
 import posixpath
 
 from mirage.commands.cli.operand import read_operand
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.post import send_message
 from mirage.core.render.json import compact_json_bytes

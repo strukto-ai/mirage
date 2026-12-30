@@ -25,9 +25,7 @@ from mirage.cli import credentials
 from mirage.cli.credentials import (
     LOGIN_MAX_AGE_SECONDS,
     Context,
-    ContextError,
     Login,
-    LoginError,
     check_name,
     context_names,
     current_name,
@@ -41,6 +39,7 @@ from mirage.cli.credentials import (
     write_current,
     write_login,
 )
+from mirage.cli.errors import ContextError, LoginError
 
 
 def _jwt(claims: dict) -> str:

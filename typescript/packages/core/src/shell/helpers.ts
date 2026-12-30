@@ -14,7 +14,14 @@
 
 import { expandTilde } from '../utils/path.ts'
 import { encodeText } from './bytes.ts'
-import { FD_BOTH, FD_CLOSE, FD_STDERR, FD_STDIN, FD_STDOUT } from './constants.ts'
+import {
+  FD_BOTH,
+  FD_CLOSE,
+  FD_STDERR,
+  FD_STDIN,
+  FD_STDOUT,
+  REDIRECT_NODE_TYPES,
+} from './constants.ts'
 import { decodeAnsiC, unescapeDquoted, unescapeUnquoted } from './escapes.ts'
 import { ALIAS_WORD_TYPES } from './parse/constants.ts'
 import { ProgramNode } from './parse/program.ts'
@@ -532,11 +539,6 @@ export function getCforParts(node: TSNodeLike): [TSNodeLike[][], TSNodeLike[]] {
 export function isBackgrounded(node: TSNodeLike): boolean {
   return node.nextSibling?.type === NT.BACKGROUND
 }
-
-export const REDIRECT_NODE_TYPES: ReadonlySet<string> = new Set([
-  NT.FILE_REDIRECT,
-  NT.HERESTRING_REDIRECT,
-])
 
 // RAW_STRING (single quotes) belongs here alongside STRING (double
 // quotes): quoting a redirect target is purely syntactic in bash, so

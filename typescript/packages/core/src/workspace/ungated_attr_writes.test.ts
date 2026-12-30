@@ -33,7 +33,7 @@ const SRC = dirname(dirname(fileURLToPath(import.meta.url)))
 // write covers it, or routes it through `view.mark` instead. This is
 // the mirror of `tests/workspace/test_ungated_attr_writes.py`.
 const ALLOWED: Record<string, string> = {
-  'workspace/node/explain.ts::seeded':
+  'workspace/node/walk.ts::seeded':
     "the line pass's preview of a command's own prefix, on a fork of the " +
     'walked session that only policies read and nothing runs in; the run ' +
     "seeds it again through `executeCommand`'s checked loop",

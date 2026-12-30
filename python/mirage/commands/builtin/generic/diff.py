@@ -25,12 +25,8 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.builtin.utils.tree import (
-    Nested,
-    before_full_walk,
-    depth_first,
-)
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.tree import before_full_walk, depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.flag_view import FlagView
@@ -39,6 +35,7 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.core.api.errors import ApiError
 from mirage.errors.constants import FS_ERRORS
@@ -82,8 +79,8 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
-from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import system_date
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import glob_level
 from mirage.utils.key_prefix import rekey
@@ -197,12 +194,8 @@ def _child_spec(parent: PathSpec, name: str) -> PathSpec:
         virtual=child,
         directory=child,
         vfs_path=rekey(parent.virtual, parent.vfs_path, child),
-        raw_path=_name(parent).rstrip("/") + "/" + name,
+        raw_path=parent.raw_path.rstrip("/") + "/" + name,
     )
-
-
-def _name(path: PathSpec) -> str:
-    return path.raw_path or path.virtual
 
 
 def _stdin_directory(path: PathSpec, stdin: ByteSource | None) -> PathSpec:
@@ -326,7 +319,7 @@ def _labelled(walk: _Walk, path: PathSpec, side: int) -> str:
         side (int): 0 for the first file, 1 for the second.
     """
     labels = walk.flags.labels
-    return labels[side] if side < len(labels) else _name(path)
+    return labels[side] if side < len(labels) else path.raw_path
 
 
 def _takes_value(option: Argument) -> bool:
@@ -506,7 +499,7 @@ async def _diff_pair(
         if side < len(flags.labels):
             return flags.labels[side]
         return (
-            quote_header_name(_name(path))
+            quote_header_name(path.raw_path)
             + "\t"
             + await _header_time(walk, path, absent[side])
         )
@@ -733,9 +726,7 @@ def _link_pair(
     path_a, path_b = paths
     if texts[0] is not None and texts[1] is not None:
         if texts[0] != texts[1]:
-            said = (
-                f"Symbolic links {_name(path_a)} and {_name(path_b)} differ\n"
-            )
+            said = f"Symbolic links {path_a.raw_path} and {path_b.raw_path} differ\n"
             return encode_text(said), True
         if not walk.flags.identical:
             return None, False
@@ -768,7 +759,7 @@ def _mismatch(
 
 def _no_such(path: PathSpec) -> bytes:
     return encode_text(
-        f"diff: {_name(path)}: {posix_phrase(FsCondition.ENOENT)}\n"
+        f"diff: {path.raw_path}: {posix_phrase(FsCondition.ENOENT)}\n"
     )
 
 
@@ -865,7 +856,7 @@ async def _entry_row(
         row = await stat(path)
     except FS_ERRORS as exc:
         walk.trouble.append(
-            encode_text(f"diff: {_name(path)}: {fs_strerror(exc)}\n")
+            encode_text(f"diff: {path.raw_path}: {fs_strerror(exc)}\n")
         )
         return None
     if row.type == FileType.SYMLINK:
@@ -921,8 +912,8 @@ async def _diff_dirs(
         dirs,
         lambda side: _entries(walk, dirs[side], absent[side], start),
     )
-    left = _name(dir_a).rstrip("/")
-    right = _name(dir_b).rstrip("/")
+    left = dir_a.raw_path.rstrip("/")
+    right = dir_b.raw_path.rstrip("/")
     names = list(_paired(names_a, names_b, flags.ignore_name_case))
     stat = await _looked_up(walk, dir_a, dir_b, names)
     for name_a, name_b in names:
@@ -975,8 +966,8 @@ async def _diff_dirs(
             if not flags.recursive:
                 parts.append(
                     encode_text(
-                        f"Common subdirectories: {_name(child_a)} and "
-                        f"{_name(child_b)}\n"
+                        f"Common subdirectories: {child_a.raw_path} and "
+                        f"{child_b.raw_path}\n"
                     )
                 )
                 continue
@@ -986,7 +977,7 @@ async def _diff_dirs(
                     gone, (child_a, child_b), opened
                 )
             ):
-                named = _name(child_a if in_a else child_b)
+                named = (child_a if in_a else child_b).raw_path
                 walk.trouble.append(
                     encode_text(f"diff: {named}: recursive directory loop\n")
                 )
@@ -1211,7 +1202,7 @@ async def _compare(
         raise extra_operand_error(CommandName.DIFF, paths[2].raw_path)
     if len(paths) < 2:
         raise missing_operand_error(
-            CommandName.DIFF, _name(paths[-1]) if paths else None, argv
+            CommandName.DIFF, paths[-1].raw_path if paths else None, argv
         )
     both = is_stdin(paths[0]) and is_stdin(paths[1])
     if both and not _shows_common(flags.options):
@@ -1284,7 +1275,7 @@ async def _compare(
                     else paths[dash]
                     if kinds[other] == FileType.DIRECTORY
                     else _child_spec(
-                        paths[dash], gnu_basename(_name(paths[other]))
+                        paths[dash], gnu_basename(paths[other].raw_path)
                     )
                 )
                 return None, IOResult(exit_code=2, stderr=_no_such(missing))
@@ -1298,7 +1289,7 @@ async def _compare(
         if None not in kinds and dirs[0] != dirs[1]:
             entry_side = 0 if dirs[0] else 1
             folder = paths[entry_side]
-            wanted = gnu_basename(_name(paths[1 - entry_side]))
+            wanted = gnu_basename(paths[1 - entry_side].raw_path)
             if flags.ignore_name_case:
                 wanted = await _entry_name(walk, folder, wanted)
             entry = _child_spec(folder, wanted)
@@ -1516,7 +1507,7 @@ def _typed_options(
             ``_TYPED`` that were read, in the order typed.
     """
     words = {
-        option: iter(_name(path) for path in fl.as_paths(option))
+        option: iter(path.raw_path for path in fl.as_paths(option))
         for option in _WORDS
     }
     typed: list[JsonValue] = []

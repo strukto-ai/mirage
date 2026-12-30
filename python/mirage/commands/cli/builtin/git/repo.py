@@ -23,8 +23,11 @@ from dulwich.objects import Blob, Commit, ObjectID, object_class
 from dulwich.refs import RefsContainer
 from dulwich.repo import BaseRepo
 
-from mirage.commands.cli.builtin.git.constants import FANOUT_LEN
-from mirage.commands.cli.builtin.git.format import FULL_SHA
+from mirage.commands.cli.builtin.git.constants import (
+    FANOUT_LEN,
+    FULL_SHA,
+    VALUE_ESCAPES,
+)
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.objects import (
     VfsObjectStore,
@@ -32,11 +35,7 @@ from mirage.commands.cli.builtin.git.objects import (
 )
 from mirage.commands.cli.builtin.git.refs import load_refs
 from mirage.commands.cli.builtin.git.types import RefObject, RepoLocation
-from mirage.commands.cli.builtin.git.util import (
-    VALUE_ESCAPES,
-    git_bool,
-    multivar,
-)
+from mirage.commands.cli.builtin.git.util import git_bool, multivar
 from mirage.shell.bytes import decode_text
 from mirage.workspace.files import Files
 

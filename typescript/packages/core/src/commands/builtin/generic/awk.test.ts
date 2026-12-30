@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 
 import { awkGeneric } from './awk.ts'
 

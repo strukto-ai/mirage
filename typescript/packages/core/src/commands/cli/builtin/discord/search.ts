@@ -15,7 +15,7 @@
 import { FlagView } from '../../../spec/flag_view.ts'
 import { searchGuild } from '../../../../core/discord/search.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'

@@ -30,10 +30,10 @@ from mirage.commands.builtin.utils.paths import (
     nearest_ancestor,
 )
 from mirage.commands.builtin.utils.slash_links import mkdir_link_refusal
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.types import Context
 from mirage.context import DEFAULT_UMASK, session_umask, walk_probe_for
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
@@ -43,8 +43,10 @@ from mirage.errors.render import operand_spelling
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, Follow, LineFacts, PathSpec, WalkProbe
-from mirage.utils.mode import DEFAULT_DIR_MODE, parse_chmod
-from mirage.utils.path import CycleError, norm, parent, walk_nodes
+from mirage.utils.constants import DEFAULT_DIR_MODE
+from mirage.utils.errors import CycleError
+from mirage.utils.mode import parse_chmod
+from mirage.utils.path import norm, parent, walk_nodes
 from mirage.view.types import LinkView
 
 
@@ -353,6 +355,6 @@ async def _enter_node(
     return None
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "mkdir", mkdir, write=True, facts=LineFacts(follows=Follow.NONE)
 )

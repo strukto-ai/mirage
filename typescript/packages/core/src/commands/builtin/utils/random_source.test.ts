@@ -16,7 +16,8 @@ import { describe, expect, it } from 'vitest'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { asyncChain } from '../../../io/stream.ts'
 import { PathSpec } from '../../../types.ts'
-import { RandomSource, RandomSourceError } from './random_source.ts'
+import { RandomSource } from './random_source.ts'
+import { RandomSourceError } from '../errors.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

@@ -16,8 +16,8 @@ import logging
 import posixpath
 from dataclasses import replace
 
+from mirage.context.constants import ENOENT_REASON
 from mirage.context.session_context import (
-    ENOENT_REASON,
     is_program_invocation,
     takes_pinned_head,
 )
@@ -30,8 +30,9 @@ from mirage.shell.constants import (
     STANDARD_PATH,
 )
 from mirage.types import FileStat, FileType, PathSpec, WritePolicy
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, norm, resolve_path
+from mirage.utils.path import norm, resolve_path
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.view.types import StatPath

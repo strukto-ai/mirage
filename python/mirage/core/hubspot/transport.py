@@ -18,8 +18,9 @@ from urllib.parse import quote
 
 import aiohttp
 
-from mirage.core.api.client import RetryPolicy, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.errors import error_body
+from mirage.core.api.types import RetryPolicy
 from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.constants import MAX_BATCH, PAGE_SIZE
 from mirage.core.hubspot.errors import HubSpotApiError

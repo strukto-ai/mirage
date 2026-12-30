@@ -14,9 +14,9 @@
 
 import pytest
 
+from mirage.io.constants import MAX_BODY_BYTES
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import (
-    MAX_BODY_BYTES,
     MemoryBudget,
     body_limit,
     check_memory,

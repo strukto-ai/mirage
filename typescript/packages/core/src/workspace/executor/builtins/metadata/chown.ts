@@ -15,7 +15,7 @@
 import { groupId, ownerId, type Identity } from '../../../../commands/builtin/utils/identity.ts'
 import { UsageError } from '../../../../commands/errors.ts'
 import { missingOperandError } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileStat, type PathSpec } from '../../../../types.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
@@ -53,7 +53,7 @@ export async function handleChown(
       const error = missingOperandError('chown', null)
       return fail('chown', `${error.message}\n`, error.exitCode)
     }
-    const found = await referenceStat(namespace.sessionLinks(session), dispatch, 'chown', reference)
+    const found = await referenceStat(dispatch, 'chown', reference)
     if (!(found instanceof FileStat)) return found
     return changeOwner(
       namespace,

@@ -15,10 +15,11 @@
 import { fstatSync, statSync } from 'node:fs'
 import { devNull } from 'node:os'
 import type { Command } from 'commander'
-import { DaemonUnreachable, makeClient } from './client.ts'
+import { makeClient } from './client.ts'
 import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, fail } from './output.ts'
 import { answer, post } from './vfs.ts'
+import { DaemonUnreachable } from './errors.ts'
 
 /**
  * Whether a descriptor that is no terminal may carry input for the line: an

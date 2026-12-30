@@ -25,7 +25,7 @@ import {
   writeRuns,
   type OpenMode,
 } from '../runtime/handles/index.ts'
-import { ByteSlice, ByteSpool, MEMORY_LIMIT } from '../io/spool.ts'
+import { ByteSlice, ByteSpool } from '../io/spool.ts'
 import type { ByteSource } from '../io/types.ts'
 import { appendThroughSpool } from '../core/generic/rewrite.ts'
 import { READ_CHUNK } from '../runtime/handles/constants.ts'
@@ -57,6 +57,7 @@ import { concat, findBytes } from '../utils/bytes.ts'
 import { isMacosMetadata } from './platform/macos.ts'
 import type { MountAttrs, Handle, WriteBuf } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import { SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 
 const logger = getLogger('mirage.mount.core')
 
@@ -781,7 +782,7 @@ export class MountCore {
    * Keep a write on its handle, a copy: one that starts inside the last run
    * or right at its end folds into it, so a stream of writes stays one run;
    * any other starts a run of its own, laid over the earlier ones in order. Past
-   * `MEMORY_LIMIT` held in memory, the handle's runs move to its spool, and
+   * `SPOOL_MEMORY_LIMIT` held in memory, the handle's runs move to its spool, and
    * a stream goes on at the spool's end. A spool append is queued as it is
    * called, ahead of any read of the window it publishes. Mirrors Python's
    * `_buffer`.
@@ -821,14 +822,14 @@ export class MountCore {
 
   /**
    * Move a handle's runs held in memory to its spool once they hold more
-   * than `MEMORY_LIMIT`. Each takes its place in the spool before the spool
+   * than `SPOOL_MEMORY_LIMIT`. Each takes its place in the spool before the spool
    * has its bytes, in one append, so a write or a read meanwhile finds the
    * run where it will be. Mirrors Python's `_spill`.
    */
   private static async spill(ctx: Handle, growth: number): Promise<void> {
     if (ctx.bufferedBytes !== undefined) {
       ctx.bufferedBytes += growth
-      if (ctx.bufferedBytes <= MEMORY_LIMIT) return
+      if (ctx.bufferedBytes <= SPOOL_MEMORY_LIMIT) return
     }
     const writes = ctx.writeBuf ?? []
     const held: Uint8Array[] = []
@@ -840,7 +841,7 @@ export class MountCore {
       }
     }
     ctx.bufferedBytes = size
-    if (size <= MEMORY_LIMIT) return
+    if (size <= SPOOL_MEMORY_LIMIT) return
     let retired: ByteSpool | undefined
     if (ctx.spool === undefined || (held.length === writes.length && ctx.cuts === undefined)) {
       // Only rotate a spool when no buffered or flushing run still needs it.

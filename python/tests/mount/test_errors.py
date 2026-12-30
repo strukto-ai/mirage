@@ -24,7 +24,7 @@ from mirage.errors.fs import edquot, exdev, no_mount
 from mirage.mount.errors import classify_error
 from mirage.policy import PolicyDenied
 from mirage.types import PolicyDecision
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 
 @pytest.mark.parametrize(

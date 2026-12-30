@@ -17,7 +17,7 @@ from datetime import datetime
 from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.resolve import eacces_on_denied
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import to_iso_z

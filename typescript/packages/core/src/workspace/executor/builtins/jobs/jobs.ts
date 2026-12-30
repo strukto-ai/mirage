@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { processStatus } from '../../../../shell/signals.ts'
@@ -24,7 +24,8 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { builtinUsage } from '../shared.ts'
 import * as constants from './constants.ts'
-import { AMBIGUOUS_SPEC, jobOfSpec, sessionOf } from '../jobspec.ts'
+import { jobOfSpec, sessionOf } from '../jobspec.ts'
+import { AMBIGUOUS_SPEC } from '../constants.ts'
 
 /** How bash's `jobs` words where a job stands. */
 function jobStatus(job: JobHandle): string {

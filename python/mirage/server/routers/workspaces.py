@@ -63,7 +63,13 @@ from mirage.server.clone import (
     override_system_time,
     override_tools,
 )
-from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
+from mirage.server.constants import (
+    MAX_REQUEST_PART,
+    MAX_SNAPSHOT_BYTES,
+    MAX_SNAPSHOT_PART,
+    NO_WORKSPACE_ID,
+    SERVER_FULL_FIX,
+)
 from mirage.server.documented import documented_config
 from mirage.server.e2b import constants as e2b
 from mirage.server.errors import (
@@ -83,12 +89,7 @@ from mirage.server.logs import (
     session_filter,
 )
 from mirage.server.metrics import refused
-from mirage.server.multipart import (
-    MAX_REQUEST_PART,
-    MAX_SNAPSHOT_PART,
-    PartEvent,
-    part_events,
-)
+from mirage.server.multipart import PartEvent, part_events
 from mirage.server.paths import load_daemon_id
 from mirage.server.registry import (
     Claim,
@@ -104,7 +105,6 @@ from mirage.server.resources.strukto import (
 )
 from mirage.server.restored import restored_config
 from mirage.server.routers.templates import (
-    NO_WORKSPACE_ID,
     require_one_account,
     store_refusal,
     stored,
@@ -139,7 +139,7 @@ from mirage.workspace.snapshot.api import opened_snapshot
 from mirage.workspace.snapshot.utils import is_safe_blob_path
 from mirage.workspace.store import DiskWorkspaceStateStore
 from mirage.workspace.store.base import WorkspaceStateStore
-from mirage.workspace.store.disk import DOT_IDS
+from mirage.workspace.store.constants import DOT_IDS
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
 from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.registry import tool_name

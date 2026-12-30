@@ -16,11 +16,11 @@ from mirage.commands.cli.builtin.office.run import office_stream, run_command
 from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
 from mirage.commands.cli.walk import find_child
-from mirage.commands.config import Context
 from mirage.commands.spec.compile import argument_dest, compile_spec
 from mirage.commands.spec.constants import INT_VALUE, flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.core.render.json import stringify
 from mirage.io.types import ByteSource, CommandOutput, IOResult

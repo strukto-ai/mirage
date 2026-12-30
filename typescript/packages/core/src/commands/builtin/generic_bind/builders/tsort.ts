@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'

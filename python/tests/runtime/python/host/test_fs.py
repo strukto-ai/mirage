@@ -37,7 +37,7 @@ from mirage.runtime.python.host.constants import (
 from mirage.runtime.python.host.fs import HostFs, os_routing
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import HiddenPaths, PathSpec, Visibility
-from mirage.utils.stat_view import DIR_SIZE
+from mirage.utils.constants import DIR_SIZE
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.workspace.lifecycle import patch_process, unpatch_process

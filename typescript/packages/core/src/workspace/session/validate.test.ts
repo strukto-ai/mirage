@@ -16,7 +16,7 @@ import '../../clis/gh.ts'
 import '../../clis/git.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
-import { command } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { commandTree, SessionProfile, treeDoc } from '../../policy/profile.ts'
@@ -26,7 +26,7 @@ import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { BUILTIN_GRAMMARS, normalizeTree, renormalized } from './validate.ts'
+import { normalizeTree, renormalized, BUILTIN_GRAMMARS } from './validate.ts'
 
 // Mirrors python/tests/workspace/session/test_validate.py.
 

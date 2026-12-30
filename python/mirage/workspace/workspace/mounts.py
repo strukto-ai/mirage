@@ -21,6 +21,7 @@ from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import IndexConfig
 from mirage.cache.index.store import IndexCacheStore
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.execution.machine.table import MachineTable
 from mirage.machine.sync.config import check_mount_sync
 from mirage.machine.sync.validation import validate_mounted_sync
@@ -35,7 +36,6 @@ from mirage.types import (
 )
 from mirage.utils.path import norm, norm_dir
 from mirage.vfs.base import VFS
-from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.constants import LOCAL_PREFIXES, MACHINE_MARK
 from mirage.vfs.machine.machine import MachineVFS

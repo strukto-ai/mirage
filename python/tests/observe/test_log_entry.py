@@ -15,7 +15,7 @@
 import json
 
 from mirage.observe import LogEntry, OpRecord
-from mirage.observe.log_entry import EVENT_COMMAND
+from mirage.observe.constants import EVENT_COMMAND
 
 
 def test_from_op_record():

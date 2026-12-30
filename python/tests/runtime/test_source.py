@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.commands.config import Context
 from mirage.commands.spec import CommandSpec
+from mirage.commands.types import Context
 from mirage.runtime.source import (
     Argv0Rules,
     resolve_program,

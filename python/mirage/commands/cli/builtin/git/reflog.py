@@ -22,23 +22,22 @@ from operator import attrgetter
 
 from dulwich.objects import Commit, parse_timezone
 
-from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
+from mirage.commands.cli.builtin.git.constants import (
+    ALL_REFS,
+    DO_WALK,
+    HEAD,
+    LOGS_DIR,
+    REFS_DIR,
+    ZERO,
+)
 from mirage.commands.cli.builtin.git.dates import show_date
 from mirage.commands.cli.builtin.git.errors import (
     BadRevisionError,
     UnrecognizedArgumentError,
     UnresolvedRevisionError,
 )
-from mirage.commands.cli.builtin.git.format import (
-    Decorations,
-    LogFormat,
-    ReflogEntry,
-    reads_commit,
-)
+from mirage.commands.cli.builtin.git.format import reads_commit
 from mirage.commands.cli.builtin.git.history import (
-    DO_WALK,
-    LogFlags,
-    Walk,
     bare_option,
     decorations,
     displayed,
@@ -58,8 +57,6 @@ from mirage.commands.cli.builtin.git.log import (
 )
 from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
 from mirage.commands.cli.builtin.git.refs import (
-    ALL_REFS,
-    REFS_DIR,
     other_heads,
     read_head,
     valid_ref_name,
@@ -74,14 +71,22 @@ from mirage.commands.cli.builtin.git.revparse import (
     unwrapped,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import DateMode, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    DateMode,
+    Decorations,
+    LogFlags,
+    LogFormat,
+    ReflogEntry,
+    RepoLocation,
+    Walk,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     maybe_bool,
     require_vfs,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
@@ -94,11 +99,6 @@ HEAD_LOG = "logs/HEAD"
 # log up to its message: the id before and after, who, and when.
 STARTED = re.compile(r"([^~^]*)@\{([0-9]+)\}(?:[~^].*)?")
 RECORD = re.compile(rb"\S+ (\S+) (.*?) ?([0-9]+) ([+-][0-9]{4})")
-ZERO = b"0" * 40
-# What a move of HEAD or a new branch records in the reflog. There is no
-# committer there, only a ref moving, so the stated identity commit uses
-# is reused.
-IDENTITY = b"mirage <mirage@localhost>"
 LOGGED_PREFIXES = ("refs/heads/", "refs/remotes/", "refs/notes/")
 
 

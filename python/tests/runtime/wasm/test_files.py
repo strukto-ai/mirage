@@ -30,10 +30,8 @@ from mirage.runtime.wasm.constants import (
 )
 from mirage.runtime.wasm.files import WasiFiles
 from mirage.types import ContentType, FileStat, FileType
-from mirage.utils.stat_view import (
-    FILE_MODE,
-    mtime_ns,
-)
+from mirage.utils.constants import FILE_MODE
+from mirage.utils.stat_view import mtime_ns
 from mirage.view.namespace_view import merge_readdir
 
 # The stamp a link's own row carries, deliberately not the stamp the

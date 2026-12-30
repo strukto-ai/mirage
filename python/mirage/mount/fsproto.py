@@ -47,9 +47,9 @@ from mirage.mount.types import MountAttrs, ServedPrefix
 from mirage.runtime.handles.mode import READ, OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
 from mirage.types import JsonValue, MountMode
+from mirage.utils.errors import CycleError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import hidden_within
-from mirage.utils.path import CycleError
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.session import SessionState
 

@@ -18,17 +18,15 @@ from mirage.context.session_context import (
 )
 from mirage.machine.handle import MachineHandle
 from mirage.policy import Route, VfsContext
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
 from mirage.types import Limit, PathSpec
 from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
-from mirage.workspace.agent.operations import (
-    ToolResult,
-    number_lines,
-)
+from mirage.workspace.agent.operations import number_lines
+from mirage.workspace.agent.types import ToolResult
 from mirage.workspace.files import Files
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
 from mirage.workspace.tools.constants import TOOL_NAMES

@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { voicedStderr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
-import { command, type CommandFn, type Context } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { SPECS } from '../../commands/spec/index.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
@@ -36,7 +36,8 @@ import { Consumer } from '../lookup/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { setProgramInvocation } from '../../context/session_context.ts'
 import { admit, Admitted, commandsHeld, loopCommandGate, loopCommandHeld } from './admission.ts'
-import { admitLine } from './explain.ts'
+import { admitLine } from './prejudge.ts'
+import type { CommandFn, Context } from '../../commands/types.ts'
 
 const DEC = new TextDecoder()
 

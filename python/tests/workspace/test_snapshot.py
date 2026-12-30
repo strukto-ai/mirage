@@ -28,8 +28,8 @@ from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
 from mirage.runtime.python.monty.runtime import MontyRuntime
@@ -45,8 +45,8 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
 from mirage.workspace.snapshot import to_state_dict
+from mirage.workspace.snapshot.constants import FORMAT_VERSION
 from mirage.workspace.snapshot.keys import ScriptKey, StateKey, ToolKey
-from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
 from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE

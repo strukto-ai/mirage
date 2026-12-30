@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { HomeConfig, resolveHome, type ConfigFields, type RuntimeOptions } from '../../config.ts'
@@ -27,7 +27,7 @@ import { WasmExecution, workerUnavailable } from '../../wasm/execution.ts'
 import { loadWasm } from '../../wasm/loader.ts'
 import { WasiFiles } from '../../wasm/files.ts'
 import { JsRuntime } from '../base.ts'
-import { QuickJsUnavailableError } from './errors.ts'
+import { QuickJsUnavailableError } from '../../errors.ts'
 import { cwdPreamble, moduleSource, printedSource } from './execution.ts'
 import { FunctionCalls, functionsPreamble } from './functions.ts'
 import { nodePreamble } from './node.ts'

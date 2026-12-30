@@ -48,8 +48,8 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     start_point,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FsCondition
 from mirage.errors.fs import fs_strerror, posix_phrase

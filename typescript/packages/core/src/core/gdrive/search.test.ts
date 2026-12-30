@@ -21,7 +21,7 @@ import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.t
 import { FILES, GoogleAccount, UNTIL_CLEARED } from '../../../tests/core/google/account.ts'
 import { readdir } from './fs/readdir.ts'
 import { filesContaining } from './search.ts'
-import { PARENTS_PER_QUERY } from './fs/tree.ts'
+import { PARENTS_PER_QUERY } from './constants.ts'
 
 const TIMEOUT = 0.2
 

@@ -15,8 +15,6 @@
 import { Buffer } from 'node:buffer'
 import { HttpError } from './errors.ts'
 
-export const MAX_REQUEST_PART = 1024 * 1024
-export const MAX_SNAPSHOT_PART = 1024 * 1024 * 1024
 const MAX_HEADER_COUNT = 8
 const MAX_HEADER_SIZE = 4096 + 128
 

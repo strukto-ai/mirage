@@ -23,7 +23,7 @@ import { eisdir, enoent, enotdir } from '../../../errors/fs.ts'
 import { liftLost, lostCount, record, startOp, type OpTimer } from '../../../observe/context.ts'
 import type { StaleWriteError } from '../../../errors/types.ts'
 import { asideName, landThenRetire, setAside } from '../../api/replace.ts'
-import { BoxApiError, type BoxTokenManager } from '../transport.ts'
+import type { BoxTokenManager } from '../transport.ts'
 import { CONFLICT_STATUS, GONE_STATUS } from '../constants.ts'
 import {
   absentOn404,
@@ -36,12 +36,13 @@ import {
   refused,
   updateFile,
   updateFolder,
-  type BoxItem,
 } from '../api.ts'
 import { liveOf } from '../fingerprint.ts'
 import { statFromItem } from './readdir.ts'
 import { itemOf, liveItem, liveItemOf, parentFolder, pathParts } from '../resolve.ts'
 import { deleteEmptyFolder } from './rmdir.ts'
+import { BoxApiError } from '../errors.ts'
+import type { BoxItem } from '../types.ts'
 
 /**
  * What a copy or move onto `dst` is held to, refusing a stale one: the op's

@@ -18,9 +18,21 @@ import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { CommandFnResult } from '../../../config.ts'
+import type { CommandFnResult } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { GITDIR_FILE, WORKTREES } from './constants.ts'
+import {
+  GITDIR_FILE,
+  WORKTREES,
+  BRANCH_PREFIX,
+  HEAD,
+  MAX_SYMREF_DEPTH,
+  REMOTE_PREFIX,
+  SYMREF_PREFIX,
+  TAG_PREFIX,
+  DETACHED_AT,
+  DETACHED_FROM,
+  NO_BRANCH,
+} from './constants.ts'
 import type { GitError } from './errors.ts'
 import { parseFlags, select } from './history.ts'
 import { readNames, readOptional } from './io.ts'
@@ -28,18 +40,9 @@ import { entryName } from '../../../../utils/remnants.ts'
 
 import { loadMailmap } from './mailmap.ts'
 import { abbreviationRequests, mailmapped, needsObject } from './ref_fields.ts'
-import { keptRefs, type RefFilter } from './ref_filter.ts'
+import { keptRefs } from './ref_filter.ts'
 import { parseSortKeys } from './ref_format.ts'
-import {
-  BRANCH_PREFIX,
-  HEAD_FILE,
-  loadRefs,
-  MAX_SYMREF_DEPTH,
-  REMOTE_PREFIX,
-  SYMREF_PREFIX,
-  TAG_PREFIX,
-} from './refs.ts'
-import { DETACHED_AT, DETACHED_FROM, NO_BRANCH } from './render.ts'
+import { loadRefs } from './refs.ts'
 import { refsNamed, rootRef, trackingRef } from './revparse.ts'
 import {
   configValues,
@@ -63,6 +66,7 @@ import {
   type RefItem,
   type RefObject,
   type RefSortKey,
+  type RefFilter,
 } from './types.ts'
 import { gitBool } from './util.ts'
 
@@ -95,7 +99,7 @@ export function isRootRef(name: string): boolean {
 /** Which part of the namespace a ref is in. */
 export function refKind(name: string): RefKind {
   for (const [prefix, kind] of KIND_PREFIXES) if (name.startsWith(prefix)) return kind
-  if (name === HEAD_FILE) return RefKind.DETACHED
+  if (name === HEAD) return RefKind.DETACHED
   return isRootRef(name) ? RefKind.ROOT : RefKind.OTHER
 }
 
@@ -329,7 +333,7 @@ export async function worktreeHeads(repo: Repo): Promise<Map<string, string>> {
   const heads = new Map<string, string>()
   const { gitdir, commondir, worktree } = repo.location
   const note = async (dir: PathSpec, path: string): Promise<void> => {
-    const data = await readOptional(repo.vfs, dir.join(HEAD_FILE))
+    const data = await readOptional(repo.vfs, dir.join(HEAD))
     const text = decodeText(data ?? new Uint8Array()).trim()
     if (text.startsWith(SYMREF_PREFIX)) {
       const ref = text.slice(SYMREF_PREFIX.length).trim()
@@ -418,7 +422,7 @@ export async function headDescription(repo: Repo, head: HeadRef): Promise<string
  * names a branch with no commit yet.
  */
 export function headRef(table: ReadonlyMap<string, string>): string | null {
-  let current = HEAD_FILE
+  let current = HEAD
   for (let i = 0; i <= MAX_SYMREF_DEPTH; i++) {
     const value = table.get(current)
     if (value === undefined) return null
@@ -464,7 +468,7 @@ export async function refListing(
   const names = await rootNames(repo)
   if (roots) {
     for (const name of names) {
-      if (name === HEAD_FILE || !isRootRef(name)) continue
+      if (name === HEAD || !isRootRef(name)) continue
       const data = await readOptional(repo.vfs, repo.location.gitdir.join(name))
       if (data?.length) table.set(name, decodeText(data).split('\n', 1)[0] ?? '')
     }

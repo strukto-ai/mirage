@@ -25,9 +25,9 @@ from mirage.commands.builtin.utils.links import (
     links_of,
     mounts_of,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import NativeMove, PathSpec
@@ -73,4 +73,4 @@ async def mv(
     )
 
 
-BUILDER = GenericCommand("mv", mv, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand("mv", mv, write=True, facts=facts)

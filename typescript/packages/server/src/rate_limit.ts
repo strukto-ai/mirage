@@ -15,25 +15,19 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible'
-import { PUBLIC_PATHS } from './auth/middleware.ts'
-import { DEFAULT_RATE_LIMITS, DaemonConfigError, readDaemonTable } from './daemon_config.ts'
+import { DaemonConfigError, readDaemonTable } from './daemon_config.ts'
 import { ENV_RATE_LIMITS, ENV_WORKER_TOKEN } from './env.ts'
 import { refused } from './metrics.ts'
 import { mirageHome } from './paths.ts'
 import { errorResponse, HttpError } from './errors.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { COUNTED_HEADER, PUBLIC_PATHS, DEFAULT_RATE_LIMITS } from './constants.ts'
 
 const logger = getLogger('mirage.server.rate_limit')
 
 const PER: Readonly<Record<string, number>> = { second: 1, minute: 60, hour: 3600, day: 86400 }
 const KEYS: ReadonlySet<string> = new Set(['ip', 'account', 'workspace'])
 const HEADER = 'header:'
-
-/**
- * The header on a request the daemon already counted, when it runs
- * workers: its value is the workers' `$MIRAGE_WORKER_TOKEN`.
- */
-export const COUNTED_HEADER = 'x-mirage-counted'
 
 /**
  * At most `rate` requests for each value of `key`.

@@ -21,11 +21,12 @@ import { type FileStat, Limit, type PathSpec } from '@struktoai/mirage-core/type
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { command, type Command } from '@struktoai/mirage-core/commands/config'
+import { command } from '@struktoai/mirage-core/commands/registry'
 import { specOf } from '@struktoai/mirage-core/commands/spec/builtins'
 import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
 import { type ByteSource, IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { eacces } from '@struktoai/mirage-core/errors/fs'
+import type { Command } from '@struktoai/mirage-core/commands/types'
 
 const OWN = new AsyncLocalStorage<boolean>()
 

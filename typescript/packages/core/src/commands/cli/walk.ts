@@ -30,9 +30,8 @@ import { flagFacts } from '../../policy/match/grammar.ts'
 import type { FlagFact } from '../../policy/types.ts'
 import { PathSpec } from '../../types.ts'
 
-import { COBRA_EXIT, cobraHelp, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
+import { cobraHelp, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
 import {
-  COMMANDER_EXIT,
   commanderHelp,
   excessArguments,
   helpChildren,
@@ -60,6 +59,9 @@ import {
   HELP_EXIT,
   POPPLER_EXIT,
   USAGE_EXIT,
+  COBRA_EXIT,
+  COMMANDER_EXIT,
+  HELP_SWITCH,
 } from './constants.ts'
 import {
   clapOption,
@@ -67,7 +69,6 @@ import {
   clickParts,
   clickUnknown,
   gitOptionRefusal,
-  HELP_SWITCH,
 } from './refusal.ts'
 import { encodeText } from '../../shell/bytes.ts'
 

@@ -21,7 +21,7 @@ from mirage.commands.builtin.utils.identity import (
     user_homes,
     user_named,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.policy.profile import SessionProfile
 from mirage.types import MountMode

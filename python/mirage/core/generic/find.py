@@ -23,9 +23,9 @@ from mirage.errors.types import OperationNotSupportedError
 from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import FileStat, FileType, PathSpec, ReaddirFn
+from mirage.utils.constants import DIR_SIZE
 from mirage.utils.dates import in_mtime_window, iso_timestamp
 from mirage.utils.hidden import path_visible
-from mirage.utils.stat_view import DIR_SIZE
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import LinkView
 

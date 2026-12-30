@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { EVENT_COMMAND, LogEntry } from './log_entry.ts'
+import { LogEntry } from './log_entry.ts'
 import { OpRecord } from './record.ts'
+import { EVENT_COMMAND } from './constants.ts'
 
 function commandEntry(cwd?: string): LogEntry {
   return new LogEntry({

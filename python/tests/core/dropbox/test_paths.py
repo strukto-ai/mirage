@@ -22,10 +22,11 @@ from mirage.cache.index.scope import command_scope
 from mirage.cache.types import ABSENT_WRITE, ReplaceRequest
 from mirage.core.dropbox import api
 from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fs import read as read_ops
 from mirage.core.dropbox.fs import write as write_ops
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.dropbox.config import DropboxConfig

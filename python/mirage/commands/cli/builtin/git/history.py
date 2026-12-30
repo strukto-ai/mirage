@@ -20,8 +20,8 @@ import logging
 import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
-from typing import Literal, TypeAlias
+from dataclasses import replace
+from typing import Literal
 
 from dulwich.objects import Commit, ObjectID, ShaFile, Tag
 from dulwich.refs import (
@@ -35,19 +35,23 @@ from dulwich.repo import BaseRepo
 
 from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import (
+    ALL_REFS,
     BOUNDARY_MARK,
+    DO_WALK,
+    EXCLUDE_OPTION,
     GRAFTED,
     HEAD,
     LEFT_MARK,
+    MARKER,
+    NEGATION,
+    NO_WALK,
+    NOT_OPTION,
     RIGHT_MARK,
     TEMPLATE_KINDS,
+    UNSORTED,
 )
 from mirage.commands.cli.builtin.git.dates import date_clock, parse_date_mode
-from mirage.commands.cli.builtin.git.diff_output import (
-    DiffFlags,
-    entries,
-    shows,
-)
+from mirage.commands.cli.builtin.git.diff_output import entries, shows
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     BadDateError,
@@ -67,10 +71,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import (
-    DEFAULT_DATE,
-    MEDIUM,
-    LogFormat,
-    ReflogEntry,
     needs_decorations,
     parse_pretty,
 )
@@ -87,10 +87,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pathspec_patterns,
     wildcard,
 )
-from mirage.commands.cli.builtin.git.pickaxe import Pickaxe
 from mirage.commands.cli.builtin.git.refs import (
-    ALL_REFS,
-    EXCLUDE_OPTION,
     excluded_ref,
     listed_refs,
     other_heads,
@@ -103,37 +100,42 @@ from mirage.commands.cli.builtin.git.repo import (
     read_config,
 )
 from mirage.commands.cli.builtin.git.revparse import (
-    NEGATION,
     head_branch,
     resolve_commit,
     split_revision,
 )
 from mirage.commands.cli.builtin.git.types import (
-    DateMode,
+    MEDIUM,
     Decoration,
+    DiffFlags,
+    LinePattern,
+    LogFlags,
+    LogFormat,
     MailmapEntry,
     PathPattern,
+    Pickaxe,
+    ReflogEntry,
     RepoLocation,
+    Walk,
+    WalkEnds,
+    WalkStep,
 )
 from mirage.commands.cli.builtin.git.util import (
-    MARKER,
     maybe_bool,
     multivar,
     require_vfs,
     split_marked,
     start_point,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.rs.errors import RegexError, SearchLimit
 from mirage.rs.regex import LineRegex, PosixRegex, posix_regex
 from mirage.shell.bytes import byte_view, decode_text, encode_text, utf8_locale
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.fnmatch import fnmatch
 from mirage.workspace.files import Files
-
-LinePattern: TypeAlias = LineRegex | PosixRegex
 
 logger = logging.getLogger(__name__)
 
@@ -158,11 +160,7 @@ PLACED_OPTIONS = (
     "no_walk",
     "do_walk",
 )
-NOT_OPTION = "--not"
-NO_WALK = "--no-walk"
-DO_WALK = "--do-walk"
 SORTED = "sorted"
-UNSORTED = "unsorted"
 # What ``log`` and ``show`` label while the config names no other set.
 LABELLED = (HEADREF, b"refs/stash")
 LABELLED_PREFIXES = (
@@ -176,155 +174,6 @@ SLOP = 5
 # The diff a walk's pickaxe searches when the caller read no diff
 # options: no renames paired and merges not diffed.
 PLUMBING_DIFF = DiffFlags()
-
-
-@dataclass(frozen=True, slots=True)
-class LogFlags:
-    """The parsed shape of a ``git log`` invocation.
-
-    Args:
-        max_count (int | None): ``-n``/``--max-count``, how many commits
-            to print; None when unlimited.
-        skip (int): ``--skip``, how many commits to pass by before that.
-        oneline (bool): ``--oneline``, one abbreviated row per commit.
-        reverse (bool): ``--reverse``, oldest first.
-        pickaxe (Pickaxe | None): ``-S`` or ``-G``, None for neither.
-        since (float | None): ``--since`` as an epoch second.
-        until (float | None): ``--until`` as an epoch second.
-        authors (tuple[LinePattern, ...]): author patterns, ORed together.
-        greps (tuple[LinePattern, ...]): ``--grep`` patterns, any of
-            which may match a line of the message.
-        all_match (bool): ``--all-match``, each of which has to.
-        committers (tuple[LinePattern, ...]): ``--committer``
-            patterns, ORed together.
-        mailmap (tuple[MailmapEntry, ...]): the worktree ``.mailmap``,
-            which ``%aN``-style placeholders always read.
-        use_mailmap (bool): ``log.mailmap`` or ``--[no-]mailmap``: map
-            the header identities and what ``--author`` and
-            ``--committer`` match.
-        ignore_case (bool): ``-i``, which folds case for ``--grep``,
-            ``--author`` and ``-S`` alike.
-        decorate (Decoration): how commits are labelled with their
-            refs; parse_flags leaves it off, and ``decoration_for``
-            settles it once the repository's config can be read.
-        pretty (LogFormat): how each commit renders; medium unless
-            ``--oneline`` or ``--pretty``/``--format`` said otherwise.
-        abbrev_commit (bool): print abbreviated ids, which
-            ``--abbrev-commit`` asks for, ``--oneline`` implies and
-            ``--pretty=oneline`` alone does not.
-        graph (bool): ``--graph``, draw the history beside the commits.
-        order (str): the walk order: newest first (``default``),
-            ``topo`` (``--topo-order``, which ``--graph`` implies) or
-            ``date`` (``--date-order``).
-        boundary (bool): ``--boundary``, print the commits the walk
-            stops at after the ones it shows.
-        left_right (bool): ``--left-right``, print each commit's mark.
-        side (str | None): the mark of the one side ``--left-only`` or
-            ``--right-only`` shows, None for both.
-        pathspecs (tuple[PathPattern, ...]): the pathspecs the history
-            is limited to, none for the whole tree.
-        merge_diffs (bool): whether ``-m`` or a ``--diff-merges`` asks
-            for merges' diffs against their parents, though a later option
-            takes the format back. Only then does a path walk keep merges'
-            whole history; the first-parent diff ``--first-parent``
-            implies leaves it simplified (git 2.47.3 and 2.50.1).
-    """
-
-    max_count: int | None
-    oneline: bool
-    reverse: bool
-    since: float | None
-    until: float | None
-    authors: tuple[LinePattern, ...] = ()
-    greps: tuple[LinePattern, ...] = ()
-    committers: tuple[LinePattern, ...] = ()
-    mailmap: tuple[MailmapEntry, ...] = ()
-    use_mailmap: bool = True
-    ignore_case: bool = False
-    date: DateMode = DEFAULT_DATE
-    decorate: Decoration = Decoration.NONE
-    pretty: LogFormat = MEDIUM
-    pickaxe: Pickaxe | None = None
-    abbrev_commit: bool = False
-
-    min_parents: int | None = None
-    max_parents: int | None = None
-    first_parent: bool = False
-    graph: bool = False
-    order: Literal["default", "topo", "date"] = "default"
-    boundary: bool = False
-    left_right: bool = False
-    side: str | None = None
-    pathspecs: tuple[PathPattern, ...] = ()
-    merge_diffs: bool = False
-    skip: int = 0
-    all_match: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class WalkEnds:
-    """Where a walk starts and stops.
-
-    Args:
-        tips (tuple[Commit, ...]): the commits the line names, in its
-            order, what a range hides before what it shows.
-        hidden (frozenset[bytes]): the ids of the ones whose whole history
-            is left out, the ``A`` of ``A..B``; the rest are walked from.
-        left (frozenset[bytes]): the ids of the ``A`` of each ``A...B``.
-        no_walk (str | None): ``--no-walk``: show the tips alone, newest
-            first (``sorted``) or as typed (``unsorted``); None to walk.
-    """
-
-    tips: tuple[Commit, ...] = ()
-    hidden: frozenset[bytes] = frozenset()
-    left: frozenset[bytes] = frozenset()
-    no_walk: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class WalkStep:
-    """One commit of a walk: drawn by ``--graph`` always, printed unless
-    ``-S`` passed it by.
-
-    Args:
-        commit (Commit): the commit.
-        shown (bool): whether the log prints it.
-    """
-
-    commit: Commit
-    shown: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Walk:
-    """The commits a log walks, in order, and the ones a graph may draw
-    an edge to.
-
-    Args:
-        steps (tuple[WalkStep, ...]): the walked commits.
-        interesting (frozenset[bytes]): every commit in the walk that no
-            filter leaves out, which is what makes it a parent
-            ``--graph`` draws a line to. Filled only for an ordered walk.
-        boundary (tuple[Commit, ...]): the ``--boundary`` commits, in
-            the order they print after the walk.
-        parents (Mapping[bytes, tuple[bytes, ...]]): the parents a
-            path-limited walk prints each of its commits with: under
-            ``--graph`` the nearest shown commits along the history it
-            kept, otherwise the ones it followed; empty when the walk is
-            not limited.
-        marks (Mapping[bytes, str]): what ``%m`` prints for a commit on
-            the left side of an ``A...B`` and for a boundary one; every
-            other commit is on the right.
-        left (frozenset[bytes]): the commits on the left side, boundary
-            ones too, which ``--count`` tells from the rest.
-    """
-
-    steps: tuple[WalkStep, ...]
-    interesting: frozenset[bytes]
-    boundary: tuple[Commit, ...] = ()
-    parents: Mapping[bytes, tuple[bytes, ...]] = field(default_factory=dict)
-    marks: Mapping[bytes, str] = field(default_factory=dict)
-    left: frozenset[bytes] = frozenset()
 
 
 def _timestamp(value: str | None, flag: str, now: int) -> float | None:

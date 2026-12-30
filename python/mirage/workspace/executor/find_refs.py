@@ -17,7 +17,7 @@ from collections.abc import Callable
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import iso_timestamp
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.utils.quote import quote_arg
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader

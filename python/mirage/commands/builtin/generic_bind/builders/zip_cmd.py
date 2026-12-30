@@ -30,7 +30,7 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
 )
 from mirage.commands.builtin.utils.operands import normalized_read
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -65,4 +65,6 @@ async def zip_cmd(
         )
 
 
-BUILDER = GenericCommand("zip", zip_cmd, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand(
+    "zip", zip_cmd, write=True, facts=facts
+)

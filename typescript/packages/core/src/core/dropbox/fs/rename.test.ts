@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PathSpec } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { DropboxApiError } from '../transport.ts'
+import { DropboxApiError } from '../errors.ts'
 import { rename } from './rename.ts'
 
 let origin: string

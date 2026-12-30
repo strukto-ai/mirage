@@ -27,9 +27,9 @@ import {
   type ReadStreamFn,
   type StatFn,
 } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { classify } from '../../../../errors/classify.ts'
-import { isFsError, isReadFailure, StaleReadError, strerrorOf } from '../../../../errors/fs.ts'
+import { isFsError, isReadFailure, strerrorOf, StaleReadError } from '../../../../errors/fs.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../../utils/operands.ts'
 import { chunks } from '../../../../io/cooperative.ts'

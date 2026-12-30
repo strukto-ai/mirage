@@ -21,12 +21,12 @@ from mirage.commands.builtin.generic.program import (
 )
 from mirage.commands.builtin.utils.links import dispatch_of, links_of
 from mirage.commands.builtin.utils.stream import is_stdin, stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
 from mirage.commands.spec.standard import help_page, version_line
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.core.jq import STDIN_NAME, local_zone
 from mirage.core.jq.eval import COMPILE_REPORT
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
@@ -123,7 +123,7 @@ def option_tape(
             word = value
         if isinstance(word, PathSpec):
             files[len(tape)] = word
-            tape.append((dest, flag_file_name(word)))
+            tape.append((dest, word.raw_path))
         elif isinstance(word, str):
             tape.append((dest, word))
         elif word is True:
@@ -374,17 +374,7 @@ def input_name(path: PathSpec) -> str:
     """
     if path.raw_path == "-":
         return STDIN_NAME
-    return path.raw_path or path.virtual
-
-
-def flag_file_name(path: PathSpec) -> str:
-    """A flag's file as jq's reports name it: the word typed, `-` included,
-    since jq opens that one as a file too.
-
-    Args:
-        path (PathSpec): the file an -f, --rawfile or --slurpfile names.
-    """
-    return path.raw_path or path.virtual
+    return path.raw_path
 
 
 # What the stream ends with once what jq holds outgrows the workspace's
@@ -560,7 +550,7 @@ async def jq_generic(
 
     async def read_flag_file(path: PathSpec) -> bytes:
         # -f, --rawfile and --slurpfile route nothing (the executor's
-        # FILE_KEYS and DISPATCH_FLAG_KEYS), so the file may sit on another
+        # PROGRAM_FILE_KEYS and DISPATCH_FLAG_KEYS), so the file may sit on another
         # mount than the operands: it is read through the dispatcher. jq opens
         # it by name, so /dev/stdin is the invocation's own stdin and `-`
         # is a file named `-`.

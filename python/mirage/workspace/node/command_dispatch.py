@@ -47,11 +47,11 @@ from mirage.context import (
     set_redirect_paths,
 )
 from mirage.context.session_context import (
-    RedirectResult,
     missing_program,
     redirect_syntax_for,
     syntax_head,
 )
+from mirage.context.types import RedirectResult
 from mirage.core.machine.place import crossing_reason
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import strerror_of
@@ -108,14 +108,9 @@ from mirage.shell.variable import ShellVar, VarAttr
 from mirage.shell.voice import shell_voice
 from mirage.shell.xtrace import trace_command
 from mirage.types import PathSpec, Producer, word_text
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import CycleError, MirageAbortError
 from mirage.utils.glob_walk import glob_pattern, unmark_globs
-from mirage.utils.path import (
-    CycleError,
-    glob_prefix_match,
-    parent,
-    resolve_path,
-)
+from mirage.utils.path import glob_prefix_match, parent, resolve_path
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins import (
@@ -237,8 +232,8 @@ from mirage.workspace.node.admission import (
     admit_redirect,
     classified_words,
 )
+from mirage.workspace.node.constants import UNREADABLE_LINES
 from mirage.workspace.node.diagnostics import speak
-from mirage.workspace.node.explain import UNREADABLE_LINES
 from mirage.workspace.node.inner_lines import (
     Word,
     program_lines,

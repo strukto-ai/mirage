@@ -20,9 +20,9 @@ from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.constants import PAGE_SIZE
+from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.core.langfuse.scope import detect_scope
 from mirage.core.langfuse.transport import (
-    LangfuseApiError,
     dataset_item_pages,
     fetch_dataset_runs,
     fetch_or_enoent,

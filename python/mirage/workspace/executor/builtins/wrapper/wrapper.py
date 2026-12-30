@@ -27,7 +27,7 @@ from mirage.context import (
     set_program_invocation,
     set_traits,
 )
-from mirage.context.session_context import ENOENT_REASON
+from mirage.context.constants import ENOENT_REASON
 from mirage.execution.process.types import ProcessTraits
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks

@@ -26,7 +26,7 @@ from mirage import (
     PathSpec,
     Workspace,
 )
-from mirage.commands.config import Command
+from mirage.commands.types import Command
 
 MAGIC = b"TALLY1"
 

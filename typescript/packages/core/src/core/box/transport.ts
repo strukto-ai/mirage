@@ -17,7 +17,7 @@ import { sizeOf, sliceOf } from '../../io/spool.ts'
 import { chunks } from '../../io/cooperative.ts'
 import { Digest } from '../../utils/hash.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
-import type { ApiResponse } from '../api/client.ts'
+import type { ApiResponse } from '../api/types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { asObject, pickString } from '../../utils/records.ts'
@@ -26,9 +26,10 @@ import { apiRequest, bodyChunks, stallTimeout } from '../api/client.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 import { BOX_API_BASE, BOX_TOKEN_URL, BOX_UPLOAD_BASE, TOKEN_BUFFER_SECONDS } from './constants.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { errorBody } from '../api/errors.ts'
 import type { BoxConfig } from '../../vfs/box/config.ts'
 import { getLogger } from '../../utils/log.ts'
+import { BoxApiError } from './errors.ts'
 
 const logger = getLogger('mirage.core.box.transport')
 
@@ -48,16 +49,6 @@ function uploadBaseOf(config: BoxConfig): string {
   return config.endpoint !== undefined && config.endpoint !== ''
     ? apiBaseOf(config)
     : BOX_UPLOAD_BASE
-}
-
-export class BoxApiError extends ApiError {
-  declare readonly status: number
-  readonly conflict: string | null
-  constructor(message: string, status: number, conflict: string | null = null) {
-    super(message, status)
-    this.conflict = conflict
-    this.name = 'BoxApiError'
-  }
 }
 
 /**

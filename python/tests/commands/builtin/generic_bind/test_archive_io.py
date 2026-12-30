@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.builtin.generic_bind.archive_io import is_dir_of
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.io import IOResult
 from mirage.types import MountMode, PathSpec

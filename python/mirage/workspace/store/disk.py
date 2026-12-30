@@ -28,13 +28,7 @@ from mirage.workspace.mount.namespace.store import (
 )
 from mirage.workspace.record.disk import DiskRecordClient
 from mirage.workspace.store.base import WorkspaceFields, WorkspaceStateStore
-
-DEFAULT_STATE_ROOT = "~/.mirage/state"
-
-
-# The workspace ids that would name the state root or its `workspaces`
-# directory rather than one workspace's own.
-DOT_IDS = frozenset({"", ".", ".."})
+from mirage.workspace.store.constants import DEFAULT_STATE_ROOT, DOT_IDS
 
 
 class DiskWorkspaceStateStore(WorkspaceStateStore):

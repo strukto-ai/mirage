@@ -68,11 +68,17 @@ import {
   overrideTools,
   overrideSystemTime,
 } from '../clone.ts'
-import { MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX } from '../constants.ts'
+import {
+  MAX_SNAPSHOT_BYTES,
+  SERVER_FULL_FIX,
+  MAX_REQUEST_PART,
+  MAX_SNAPSHOT_PART,
+  NO_WORKSPACE_ID,
+} from '../constants.ts'
 import { documentedConfig } from '../documented.ts'
 import { explanationToDict, decisionToDict } from '../io_serde.ts'
 import { refused } from '../metrics.ts'
-import { MAX_REQUEST_PART, MAX_SNAPSHOT_PART, partEvents } from '../multipart.ts'
+import { partEvents } from '../multipart.ts'
 import { Claim, Forget, type WorkspaceEntry, type WorkspaceRegistry } from '../registry.ts'
 import {
   AddToolsRequest,
@@ -93,7 +99,7 @@ import { withPolicies } from '../resources/policies.ts'
 import { openConnections, openEntries, withEntries } from '../resources/strukto.ts'
 import { restoredConfig } from '../restored.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
-import { NO_WORKSPACE_ID, requireOneAccount, stored, storeRefusal } from './templates.ts'
+import { requireOneAccount, stored, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
 import { queryFlag, requireEntry } from './vfs.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -804,7 +810,7 @@ async function construct(
  * stopped is refused, since its state is about to go or is still being
  * written. The server's policies judge the config before any of it is
  * built. A workspace that keeps state builds under `claim`; one without a
- * claim is ephemeral. Mirrors Python's `_open_workspace`.
+ * claim is ephemeral. Mirrors Python's `open_workspace`.
  */
 function openWorkspace<T>(
   deps: WorkspaceRoutesDeps,

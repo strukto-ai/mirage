@@ -17,11 +17,12 @@ import { IOResult } from '../../io/types.ts'
 import { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { type Command, command } from '../../commands/config.ts'
+import type { Command } from '../../commands/types.ts'
 import { specOf } from '../../commands/spec/builtins.ts'
 import { DEV_COMMANDS } from '../../commands/builtin/dev/index.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { backendCommands } from './backends.ts'
+import { command } from '../../commands/registry.ts'
 
 describe('backendCommands', () => {
   it('serves a builtin its own command module', () => {

@@ -19,7 +19,7 @@ import pytest
 from mirage.commands.cli.builtin.hf.files import delete_cmd
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args

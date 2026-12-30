@@ -26,6 +26,8 @@ from mirage.commands.cli.builtin.git.constants import (
     OWNER_EXECUTE,
     REGULAR,
     SYMLINK,
+    UNTRACKED_ALL,
+    UNTRACKED_NO,
 )
 from mirage.commands.cli.builtin.git.embedded import (
     embedded_head,
@@ -84,13 +86,9 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     start_point,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_ALL,
-    UNTRACKED_NO,
-    scan,
-)
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult

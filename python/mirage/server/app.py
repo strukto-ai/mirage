@@ -46,7 +46,7 @@ from mirage.server.auth import (
     resolve_auth_config,
 )
 from mirage.server.auth.middleware import CredentialVerifier
-from mirage.server.constants import RAW_BODIES
+from mirage.server.constants import CONFIGS_PREFIX, OWNERS_PREFIX, RAW_BODIES
 from mirage.server.daemon_config import (
     DaemonConfigError,
     read_daemon_table,
@@ -78,8 +78,6 @@ from mirage.server.rate_limit import (
     resolve_rate_limits,
 )
 from mirage.server.registry import (
-    CONFIGS_PREFIX,
-    OWNERS_PREFIX,
     WorkspaceRegistry,
     resolve_ceilings,
     resolve_graceful_timeout,

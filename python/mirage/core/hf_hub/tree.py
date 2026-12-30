@@ -13,13 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.hf_hub.client import HfHubClient
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.paginate import page_params, truncated, walk_pages
-from mirage.core.hf_hub.transport import (
-    HfHubError,
-    api_url,
-    hub_post,
-    rev_segment,
-)
+from mirage.core.hf_hub.transport import api_url, hub_post, rev_segment
 from mirage.core.hf_hub.tree_entry import TreeEntry, collect
 
 

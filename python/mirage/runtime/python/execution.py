@@ -12,11 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.runtime.constants import PAYLOAD_ARGV0, STDIN_ARGV0
 from mirage.runtime.types import Program
 from mirage.types import PathSpec
 
-PAYLOAD_ARGV0 = "-c"
-STDIN_ARGV0 = "-"
 STDIN_FILENAME = "<stdin>"
 
 
@@ -40,7 +39,7 @@ def main_filename(program: Program, cwd: PathSpec | None) -> str | None:
     script = program.script_path
     if script is None:
         return STDIN_FILENAME if program.prog in ("", STDIN_ARGV0) else None
-    typed = script.raw_path or script.virtual
+    typed = script.raw_path
     if typed.startswith("/"):
         return typed
     if cwd is None:

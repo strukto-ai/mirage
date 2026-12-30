@@ -29,7 +29,7 @@ vi.mock('./transport.ts', async () => {
 })
 
 import * as client from './transport.ts'
-import { BoxApiError, BoxTokenManager } from './transport.ts'
+import { BoxTokenManager } from './transport.ts'
 import { runWithWriteContext } from '../../cache/context.ts'
 import type { Measured } from '../../cache/types.ts'
 import { keptVersions } from '../../test-utils.ts'
@@ -51,6 +51,7 @@ import {
   uploadFileVersion,
   uploadNewFile,
 } from './api.ts'
+import { BoxApiError } from './errors.ts'
 
 const ITEMS_ROUTE = '/2.0/folders/:folder_id/items'
 const SEARCH_ROUTE = '/2.0/search'

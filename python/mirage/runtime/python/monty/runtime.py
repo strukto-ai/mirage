@@ -19,7 +19,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import settle
 from mirage.core.render.json import ecma_json_text
 from mirage.execution.types import MachineName

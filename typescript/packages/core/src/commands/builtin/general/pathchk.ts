@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../../types.ts'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { PathSpec as PathSpecClass } from '../../../types.ts'
 import { fsStrerror, isFsError, isMissingPath } from '../../../errors/fs.ts'
@@ -24,6 +24,7 @@ import { shellQuoteAlways } from '../../../utils/quote.ts'
 import { quoteText } from '../../quote.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { missingOperandError } from '../../spec/usage.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const NAME_MAX = 255
 const PATH_MAX = 4096

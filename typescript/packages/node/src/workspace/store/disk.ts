@@ -32,12 +32,7 @@ import { expandTilde } from '@struktoai/mirage-core/utils/path'
 import { DiskObserverStore } from '../../observe/disk_store.ts'
 import { DiskNamespaceStore } from '../mount/namespace/disk.ts'
 import { DiskRecordClient } from '../record/disk.ts'
-
-export const DEFAULT_STATE_ROOT = '~/.mirage/state'
-
-// The workspace ids that would name the state root or its `workspaces`
-// directory rather than one workspace's own.
-export const DOT_IDS: ReadonlySet<string> = new Set(['', '.', '..'])
+import { DEFAULT_STATE_ROOT, DOT_IDS } from './constants.ts'
 
 export interface DiskWorkspaceStateStoreOptions extends WorkspaceStateStoreOverrides {
   root?: string

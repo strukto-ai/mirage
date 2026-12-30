@@ -20,9 +20,9 @@ import pytest
 
 from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.curl import curl
-from mirage.commands.builtin.utils.http import HttpResponse
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.types import HttpResponse
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode, PathSpec

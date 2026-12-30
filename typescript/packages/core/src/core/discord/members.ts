@@ -15,11 +15,7 @@
 import type { DiscordClient } from './client.ts'
 import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { afterIdPages } from './paginate.ts'
-
-export interface DiscordMember {
-  user?: { id: string; username?: string }
-  [key: string]: unknown
-}
+import type { DiscordMember } from './types.ts'
 
 function listMembersStream(
   client: DiscordClient,

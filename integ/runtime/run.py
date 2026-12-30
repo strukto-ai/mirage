@@ -54,8 +54,8 @@ from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.functions import functions_cli
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.errors import FsCondition, classify
 from mirage.errors.fs import fs_error
 from mirage.execution.process.types import ProcessState

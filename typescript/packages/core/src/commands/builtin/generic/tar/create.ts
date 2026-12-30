@@ -21,7 +21,6 @@ import { lstripSlash, rstripSlash } from '../../../../utils/slash.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { MemberKind } from '../archive/types.ts'
 import {
-  OTHER_FILESYSTEM,
   linkTime,
   recordedStamp,
   scanOperand,
@@ -40,6 +39,7 @@ import {
   VANISHED_EXIT,
 } from './constants.ts'
 import type { CreateResult, Member, Notice } from './types.ts'
+import { OTHER_FILESYSTEM } from '../../constants.ts'
 
 /** One --exclude or -X pattern and how it was asked to match. Mirrors Python's Exclusion. */
 export interface Exclusion {

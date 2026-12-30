@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { sessionVoice } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -256,7 +256,7 @@ export async function handleKill(
  * Signal one process the session may reach (`ProcessTable.signal`), its job
  * recorded as killed if that stopped it. Answers whether the process was
  * there to signal, null where a STOP cannot hold it. Mirrors Python's
- * _signal_one.
+ * signal_one.
  */
 export async function signalOne(
   jobTable: JobTable,

@@ -20,7 +20,7 @@ from mirage.commands.builtin.generic.shuf import (
 from mirage.commands.builtin.generic.shuf import shuf_generic as generic_shuf
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
@@ -89,4 +89,6 @@ async def shuf(
         return None, IOResult(exit_code=1, stderr=encode_text(f"{exc}\n"))
 
 
-BUILDER = GenericCommand("shuf", shuf, write=True, read=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand(
+    "shuf", shuf, write=True, read=True, facts=facts
+)

@@ -21,7 +21,6 @@ import { DaemonConfigError, readDaemonTable } from '@struktoai/mirage-server/dae
 import { loginPath } from './credentials.ts'
 import { writeContext, writeCurrent, writeLogin, type Login } from './credentials.ts'
 import {
-  DEFAULT_DAEMON_URL,
   getConfig,
   header,
   isLocalUrl,
@@ -31,6 +30,7 @@ import {
   setConfig,
   unsetConfig,
 } from './settings.ts'
+import { DEFAULT_DAEMON_URL } from './constants.ts'
 
 const ABSENT_FILE = '/nonexistent/auth_token'
 

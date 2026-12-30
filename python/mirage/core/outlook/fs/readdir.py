@@ -31,9 +31,9 @@ from mirage.core.outlook.messages import (
 )
 from mirage.core.outlook.scope import detect_scope
 from mirage.types import ContentType, DirListing, FileStat, FileType
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.glob_walk import glob_span, has_glob_span
 from mirage.utils.sanitize import (
-    NAME_MAX_BYTES,
     byte_length,
     path_safe_name,
     sanitize_label,

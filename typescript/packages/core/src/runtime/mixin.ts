@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import type { PathSpec } from '../types.ts'
 import type { CodeRuntime, OutputFn, RunResult, RuntimeIdentity } from './types.ts'
 

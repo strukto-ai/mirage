@@ -23,8 +23,8 @@ from mirage.core.box.constants import (
     LOST_STATUS,
     UPLOAD_SESSION_MIN,
 )
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.transport import (
-    BoxApiError,
     BoxTokenManager,
     box_delete,
     box_get,
@@ -36,6 +36,7 @@ from mirage.core.box.transport import (
     box_upload_multipart,
     box_upload_session,
 )
+from mirage.core.box.types import BoxEvent, BoxFileInfo, BoxItem, BoxSearchItem
 from mirage.errors.fs import enoent
 from mirage.errors.types import StaleWriteError
 from mirage.io.spool import ByteSpool, size_of
@@ -113,33 +114,6 @@ SEARCH_PAGE = 200
 # that reaches the ceiling may be incomplete and must not narrow a scan.
 MAX_SEARCH_MATCHES = 10_000
 EVENTS_PAGE = 500
-
-
-class BoxItem(TypedDict, total=False):
-    id: Required[str]
-    name: Required[str]
-    type: Required[Literal["file", "folder", "web_link"]]
-    size: int
-    modified_at: str
-    etag: str
-    sha1: str
-    parent: dict[str, str] | None
-
-
-class BoxSearchItem(BoxItem, total=False):
-    path_collection: dict[str, Any]
-
-
-class BoxFileInfo(BoxSearchItem, total=False):
-    item_status: str
-
-
-class BoxEvent(TypedDict, total=False):
-    type: str
-    event_id: str
-    event_type: str
-    created_at: str
-    source: JsonValue
 
 
 class EventsResponse(TypedDict, total=False):

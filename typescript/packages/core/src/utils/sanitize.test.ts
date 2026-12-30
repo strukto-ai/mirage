@@ -13,14 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import {
-  byteLength,
-  NAME_MAX_BYTES,
-  pathSafeName,
-  sanitizeLabel,
-  sanitizeName,
-  truncateBytes,
-} from './sanitize.ts'
+import { byteLength, pathSafeName, sanitizeLabel, sanitizeName, truncateBytes } from './sanitize.ts'
+import { NAME_MAX_BYTES } from './constants.ts'
 
 describe('sanitizeName', () => {
   it('returns "unknown" for empty/whitespace input', () => {

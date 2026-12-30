@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
-  NAME_MAX_BYTES,
   byteLength,
   pathSafeName,
   sanitizeName,
   stripTrailingUnderscores,
   truncateBytes,
 } from './sanitize.ts'
+import { NAME_MAX_BYTES } from './constants.ts'
 
 export const SEPARATOR = '__'
 

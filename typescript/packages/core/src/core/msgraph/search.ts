@@ -15,10 +15,11 @@
 import { isFsError } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
-import { GraphError, graphList, idSegment } from './client.ts'
+import { graphList, idSegment } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { type DriveLoc, iterTree } from './drive.ts'
 import { getLogger } from '../../utils/log.ts'
+import { GraphError } from './errors.ts'
 
 const logger = getLogger('mirage.core.msgraph.search')
 

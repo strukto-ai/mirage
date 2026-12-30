@@ -19,7 +19,7 @@ from enum import Enum, auto
 from typing import ClassVar
 
 from mirage.runtime.types import RuntimeIdentity
-from mirage.workspace.session.functions import FunctionSite
+from mirage.workspace.session.types import FunctionSite
 
 
 class Consumer(Enum):

@@ -15,7 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { materialize, type ByteSource, type IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { OpenStream } from '../../../rs/stream.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'

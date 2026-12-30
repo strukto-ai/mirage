@@ -41,10 +41,12 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.clock import system_date
+from mirage.utils.constants import ID_MAX
 from mirage.utils.dates import parse_iso
-from mirage.utils.path import CycleError, ancestors
+from mirage.utils.errors import CycleError
+from mirage.utils.path import ancestors
 from mirage.utils.quote import shell_quote_always
-from mirage.utils.stat_view import ID_MAX, id_number
+from mirage.utils.stat_view import id_number
 from mirage.view.types import MountView, NamespaceLinks
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.shared import expand_operands, result
@@ -655,23 +657,20 @@ def root_refusal(
 
 
 async def reference_stat(
-    links: NamespaceLinks, dispatch: DispatchFn, cmd: str, reference: PathSpec
+    dispatch: DispatchFn, cmd: str, reference: PathSpec
 ) -> FileStat | Result:
     """The stat ``--reference`` copies from, link-followed, or GNU's
     refusal, exit 1.
 
     Args:
-        links (NamespaceLinks): the session's link table.
         dispatch (DispatchFn): op dispatcher.
         cmd (str): the command.
         reference (PathSpec): the file as typed.
     """
     try:
-        stat, _ = await dispatch(
-            "stat", PathSpec.from_str_path(links.follow(reference.virtual))
-        )
-    except (CycleError, OSError) as exc:
-        named = shell_quote_always(reference.raw_path or reference.virtual)
+        stat, _ = await dispatch("stat", reference)
+    except OSError as exc:
+        named = shell_quote_always(reference.raw_path)
         line = (
             f"{cmd}: failed to get attributes of {named}: {fs_strerror(exc)}\n"
         )
@@ -860,7 +859,7 @@ async def change_owner(
     recursive = fl.as_bool("recursive")
     links = namespace.session_links(session)
     for target in await expand_operands(namespace, dispatch, operands):
-        typed = target.raw_path or target.virtual
+        typed = target.raw_path
         operand_link = links.is_link(target.virtual)
         if not follow and operand_link:
             await own_link(target, typed)

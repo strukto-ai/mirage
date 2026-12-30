@@ -14,9 +14,9 @@
 
 from mirage.core.box.api import create_folder
 from mirage.core.box.client import BoxClient
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.resolve import parent_folder, path_parts
-from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eexist
 from mirage.types import FileStat, PathSpec
 from mirage.utils.upload import upload_stat

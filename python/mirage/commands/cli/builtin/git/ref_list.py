@@ -25,7 +25,16 @@ from dulwich.repo import BaseRepo
 from dulwich.walk import Walker
 
 from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
+    DETACHED_AT,
+    DETACHED_FROM,
     GITDIR_FILE,
+    HEAD,
+    MAX_SYMREF_DEPTH,
+    NO_BRANCH,
+    REMOTE_PREFIX,
+    SYMREF_PREFIX,
+    TAG_PREFIX,
     WORKTREES,
 )
 from mirage.commands.cli.builtin.git.errors import GitError
@@ -37,21 +46,8 @@ from mirage.commands.cli.builtin.git.ref_fields import (
     mailmapped,
     needs_object,
 )
-from mirage.commands.cli.builtin.git.ref_filter import RefFilter, kept_refs
+from mirage.commands.cli.builtin.git.ref_filter import kept_refs
 from mirage.commands.cli.builtin.git.ref_format import parse_sort_keys
-from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
-    HEAD_FILE,
-    MAX_SYMREF_DEPTH,
-    REMOTE_PREFIX,
-    SYMREF_PREFIX,
-    TAG_PREFIX,
-)
-from mirage.commands.cli.builtin.git.render import (
-    DETACHED_AT,
-    DETACHED_FROM,
-    NO_BRANCH,
-)
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
@@ -73,6 +69,7 @@ from mirage.commands.cli.builtin.git.types import (
     HeadRef,
     RefContext,
     RefField,
+    RefFilter,
     RefItem,
     RefKind,
     RefObject,
@@ -126,7 +123,7 @@ def ref_kind(name: str) -> RefKind:
     for prefix, kind in KIND_PREFIXES:
         if name.startswith(prefix):
             return kind
-    if name == HEAD_FILE:
+    if name == HEAD:
         return RefKind.DETACHED
     return RefKind.ROOT if is_root_ref(name) else RefKind.OTHER
 
@@ -448,7 +445,7 @@ async def worktree_heads(repo: Repo) -> dict[str, str]:
     heads: dict[str, str] = {}
 
     async def note(gitdir: PathSpec, path: str) -> None:
-        data = await read_optional(vfs, gitdir.join(f"{HEAD_FILE}"))
+        data = await read_optional(vfs, gitdir.join(HEAD))
         text = decode_text(data or b"").strip()
         if text.startswith(SYMREF_PREFIX):
             heads.setdefault(text[len(SYMREF_PREFIX) :].strip(), path)
@@ -562,7 +559,7 @@ def head_ref(table: Mapping[str, str]) -> str | None:
     Args:
         table (Mapping[str, str]): each ref's raw value.
     """
-    current = HEAD_FILE
+    current = HEAD
     for _ in range(MAX_SYMREF_DEPTH + 1):
         value = table.get(current)
         if value is None:
@@ -624,7 +621,7 @@ async def ref_listing(
     names = await root_names(repo)
     if roots:
         for name in names:
-            if name == HEAD_FILE or not is_root_ref(name):
+            if name == HEAD or not is_root_ref(name):
                 continue
             data = await read_optional(
                 repo.dispatch, repo.location.gitdir.join(f"{name}")

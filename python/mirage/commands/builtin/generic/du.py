@@ -14,7 +14,6 @@ from operator import itemgetter
 
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.formatting import (
-    BlockSize,
     block_size_of,
     full_iso_time,
     nanoseconds_of,
@@ -26,17 +25,17 @@ from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path, virtual_key
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.builtin.utils.strftime import gnu_strftime
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.types import BlockSize
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
-from mirage.errors.constants import FS_ERRORS
+from mirage.errors.constants import FS_ERRORS, ZERO_LENGTH_NAME
 from mirage.errors.fs import eacces, fs_strerror
 from mirage.errors.posix import posix_phrase
-from mirage.errors.render import ZERO_LENGTH_NAME
 from mirage.errors.types import DotWalkError, FsCondition
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.errors import StreamRefusal
@@ -44,11 +43,11 @@ from mirage.rs.glob import any_tail_matcher
 from mirage.rs.scan import loop_refused, refused, scan
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, Follow, LineFacts, LsTimeKind, PathSpec
+from mirage.utils.constants import DIR_SIZE
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.key_prefix import mount_prefix_of
 from mirage.utils.path import respell_one, respell_raw
 from mirage.utils.quote import shell_quote, shell_quote_always
-from mirage.utils.stat_view import DIR_SIZE
 from mirage.view.namespace_view import paths_scoped
 from mirage.view.types import MountView, StatPath
 from mirage.workspace.planner.walk import SiblingReads
@@ -1434,7 +1433,7 @@ async def du_generic(
     refused: list[str] = []
     if flags.listed is not None:
         if paths:
-            word = paths[0].raw_path or paths[0].virtual
+            word = paths[0].raw_path
             line = (
                 f"du: extra operand {shell_quote_always(word)}\n"
                 "file operands cannot be combined with --files0-from\n"

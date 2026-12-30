@@ -2,6 +2,7 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
+from mirage.commands.builtin.constants import OTHER_FILESYSTEM
 from mirage.commands.builtin.generic.archive.types import (
     Entry,
     MemberKind,
@@ -17,17 +18,12 @@ from mirage.errors.types import FsCondition
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec, StatFn
 from mirage.utils.dates import stat_epoch
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError
 from mirage.utils.stat_view import posix_mode
 from mirage.view.types import LinkView, MountView
 from mirage.workspace.planner.walk import SiblingReads
 
-# A mount boundary is a filesystem boundary, so both archivers stop at
-# one and say so in GNU tar's --one-file-system wording. Descending would
-# archive by accident exactly what the mount-root refusal forbids on
-# purpose.
-OTHER_FILESYSTEM = "file is on a different filesystem; not dumped"
 logger = logging.getLogger(__name__)
 
 WalkFn = Callable[[PathSpec, str], Awaitable[Walked]]

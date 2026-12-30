@@ -22,9 +22,9 @@ from mirage.commands.cli.builtin.linear.issue.filters import issue_filters
 from mirage.commands.cli.builtin.linear.issue.relation import prepare_reference
 from mirage.commands.cli.builtin.linear.util import all_users
 from mirage.commands.cli.operand import first_text
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.projects import project_summaries

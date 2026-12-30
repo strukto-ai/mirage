@@ -19,7 +19,7 @@ import pytest
 
 import mirage.commands.builtin.generic.shuf as command
 from mirage.commands.builtin.generic.shuf import shuf_generic
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.types import MountMode

@@ -40,9 +40,10 @@ import {
 } from '../../../../tests/core/notion/workspace.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { jsonlBytes } from '../../render/json.ts'
-import { NotionAPIError, type NotionTransport } from '../transport.ts'
+import type { NotionTransport } from '../transport.ts'
 import { normalizeRow } from '../normalize.ts'
 import { firstLines, read as rawOperation, readStream } from './read.ts'
+import { NotionAPIError } from '../errors.ts'
 
 class FakeTransport implements NotionTransport {
   public readonly invocations: { name: string; args: Record<string, unknown> }[] = []

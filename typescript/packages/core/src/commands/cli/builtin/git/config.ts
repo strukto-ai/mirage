@@ -21,7 +21,7 @@ import { strerrorOf } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { gitOptionRefusal } from '../../refusal.ts'
@@ -38,10 +38,9 @@ import {
 import { configLines } from './fs.ts'
 import { exists, readOptional, removeFile, statOf } from './io.ts'
 import { inside } from './session.ts'
-import type { RepoLocation } from './types.ts'
+import type { RepoLocation, ConfigLine, ConfigBlock } from './types.ts'
 import {
   commandLineConfig,
-  WIDE_INT_BITS,
   configInt,
   configValue,
   maybeBool,
@@ -49,6 +48,7 @@ import {
   requireVfs,
   startPoint,
 } from './util.ts'
+import { WIDE_INT_BITS } from './constants.ts'
 
 const SYSTEM_CONFIG = '/etc/gitconfig'
 const SCOPE_LOCAL = 'local'
@@ -307,27 +307,6 @@ function regexRefused(message: string): CommandFnResult {
   return [null, new IOResult({ exitCode: INVALID_REGEX_EXIT, stderr: encodeText(message) })]
 }
 
-/** A header's name as a key's stem (section lowercased, then the
- * subsection) and whether that is the older `[section.sub]` spelling, all
- * lowercased. */
-type Block = readonly [string, boolean]
-
-/**
- * One line of a config file, as the writer reads it: `end` is one past its
- * last physical line, since a value continued by a backslash runs on. A
- * variable can share a header's line, and `headerEnd` is where that header
- * ends on it; `noted` is a header with a comment after it.
- */
-export interface ConfigLine {
-  readonly start: number
-  readonly end: number
-  readonly header?: Block | undefined
-  readonly noted?: boolean
-  readonly name?: string
-  readonly comment?: boolean
-  readonly headerEnd?: number
-}
-
 /** The file's physical lines, each with its ending; only LF ends one. */
 export function physicalLines(text: string): string[] {
   const parts = text.split('\n')
@@ -345,7 +324,7 @@ function lineText(line: string): string {
 
 /** The header whose `[` is at `text[at]` and where it ends, or the name git
  * read before refusing it. */
-function headerAt(text: string, at: number): [Block, number] | string {
+function headerAt(text: string, at: number): [ConfigBlock, number] | string {
   let end = at + 1
   while (end < text.length && SECTION_CHARS.test(text[end] ?? '')) end += 1
   const name = text.slice(at + 1, end).toLowerCase()
@@ -425,7 +404,7 @@ export function configLinesOf(raw: readonly string[], shown: string): ConfigLine
   while (at < raw.length) {
     const text = lineText(raw[at] ?? '')
     let index = skipping(text, at === 0 && text.startsWith(BOM) ? BOM.length : 0, ' \t\r\v\f')
-    let header: Block | undefined
+    let header: ConfigBlock | undefined
     let headerEnd = 0
     while (text[index] === '[') {
       const found = headerAt(text, index)
@@ -468,7 +447,7 @@ export function configLinesOf(raw: readonly string[], shown: string): ConfigLine
  * exactly, the older spelling's lowercased stem included; placing a new name,
  * that spelling compares without case (pinned against git 2.47.3).
  */
-function inBlock(block: Block, stem: string, placing = false): boolean {
+function inBlock(block: ConfigBlock, stem: string, placing = false): boolean {
   const [name, caseless] = block
   return (
     name === stem ||
@@ -503,7 +482,7 @@ export function configEdit(
   const name = variable.toLowerCase()
   const raw = physicalLines(text)
   const lines = configLinesOf(raw, shown)
-  let block: Block | undefined
+  let block: ConfigBlock | undefined
   const owners: number[] = []
   const matches: number[] = []
   for (const [index, line] of lines.entries()) {

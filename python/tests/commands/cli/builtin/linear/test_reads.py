@@ -17,8 +17,8 @@ import json
 import pytest
 
 from mirage.commands.cli.builtin.linear import reads
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.graphql import HttpLinearTransport
 from mirage.io.types import materialize

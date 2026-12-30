@@ -17,7 +17,7 @@ import type { DropboxClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
-import { DropboxApiError } from '../transport.ts'
+import { DropboxApiError } from '../errors.ts'
 import { deletePath, getMetadata, listFolder } from '../api.ts'
 
 import { checkPath, dropboxPathOf } from '../paths.ts'

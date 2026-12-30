@@ -24,8 +24,8 @@ from mirage.commands.cli.specs import (
     unregister_cli_spec,
 )
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.io import IOResult
 
 
@@ -120,7 +120,7 @@ def test_reference_form_loads_a_script_file(tmp_path):
     script.write_text(
         textwrap.dedent("""\
             from mirage.commands.cli.types import CLI, CLIHandler
-            from mirage.commands.config import Context
+            from mirage.commands.types import Context
             from mirage.commands.spec.types import CommandSpec
             from mirage.io import IOResult
 

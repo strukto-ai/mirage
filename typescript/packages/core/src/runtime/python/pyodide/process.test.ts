@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import { ChildProcess } from '../../../execution/process/child.ts'
 import { ProcessInput, ProcessOutput } from '../../../execution/process/stdio.ts'
 import { ProcessTable } from '../../../execution/process/table.ts'

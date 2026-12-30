@@ -220,7 +220,8 @@ bracket matches an invalid byte.
 `unix/names/` pins file names that are not UTF-8, through `od -An -tx1`:
 `missing.json` what a command says of a missing one on every store,
 `refused.json` the stores whose names are text, against a FAT disk under
-Linux, and `held.json` one that a RAM mount holds.
+Linux, and `held.json` one that a RAM mount holds. `empty.json` pins the
+empty name, which a command shows as typed and never reads as the folder.
 
 Git log's fixed-string and Perl filters use `rs/regex` on both hosts;
 `cli/git_search.json` covers PCRE constructs and C/UTF-8 case folding,
@@ -760,9 +761,9 @@ No per-verb allowlist is needed. The mirrored `commands/builtin/general/bc/`
 wrappers use these same whole-host filters, and `rust/` selects both hosts
 for their shared evaluator. The shared Rust diff engine, mirrored `rs/diff_*`
 adapters, workspace-owned pools and worker lifecycle use these same whole-host
-filters. The remaining TypeScript `commands/builtin/diff_format.ts` helpers
-serve Git's opcode matching and grouping (Python uses `difflib`); they stay
-under the TypeScript filter after removing the obsolete host diff formatters.
+filters. The TypeScript `commands/builtin/diff_format.ts` helpers serve Git's
+opcode matching and grouping (Python uses `difflib`), under the TypeScript
+filter.
 `integ/unix/diff/shared_engine.json` pins byte preservation, explicit
 comparison status, ignore flags, missing final newlines and ed dot output.
 Diff uses Similar Myers matching, so repeated-line alignment and unified hunk
@@ -1132,9 +1133,8 @@ pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threa
 
 The `unix/cp` and `unix/mv` cases use GNU coreutils 9.7 as their transfer
 reference (`debian:stable-slim`, `LC_ALL=C LANG=C TZ=UTC`). In particular,
-`--update` accepts and advertises `all`, `none`, `none-fail`, and `older`;
-the three-candidate diagnostic from 9.4 is no longer the reference.
-The remeasurement used image
+`--update` accepts and advertises `all`, `none`, `none-fail`, and `older`.
+The image is
 `debian@sha256:04634311a8d5fc442b6eb06d792293c4f3e2268652ca7634e00ce8ef5cc0a28a`.
 One existing environment difference remains: for a missing exchange target,
 this image reports `Unknown error -1`; the `mv_exchange_missing_side` golden

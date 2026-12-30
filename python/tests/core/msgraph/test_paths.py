@@ -5,11 +5,11 @@ import pytest
 
 import mirage.core.msgraph.drive as drive_ops
 import mirage.core.msgraph.paths as path_ops
-from mirage.core.msgraph.client import GraphError
 from mirage.core.msgraph.drive import (
     DriveLoc,
     write_item,
 )
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.msgraph.paths import check_item
 from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.sharepoint.client import SharePointClient, SharePointConfig

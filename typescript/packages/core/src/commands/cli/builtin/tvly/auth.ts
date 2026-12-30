@@ -19,7 +19,7 @@
 
 import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { excessArguments } from '../../commander.ts'
 import { NO_KEY, usage } from './failure.ts'

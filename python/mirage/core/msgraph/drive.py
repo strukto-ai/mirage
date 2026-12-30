@@ -25,7 +25,6 @@ import aiohttp
 from mirage.core.api.base import BackendClient
 from mirage.core.api.replace import aside_name, land_then_retire, set_aside
 from mirage.core.msgraph.client import (
-    GraphError,
     cancel_upload,
     graph_batch,
     graph_delete,
@@ -42,6 +41,7 @@ from mirage.core.msgraph.client import (
     upload_chunk,
 )
 from mirage.core.msgraph.constants import BATCH_LIMIT
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.msgraph.paths import check_item
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.sharepoint.client import SharePointClient

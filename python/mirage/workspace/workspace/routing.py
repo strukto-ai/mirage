@@ -42,7 +42,7 @@ from mirage.runtime.table import (
 )
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.runtime.workspace import WorkspaceRuntime
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.view.types import FileView, SessionView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.lookup.constants import (
@@ -55,13 +55,11 @@ from mirage.workspace.lookup.machine.command import stated_machine
 from mirage.workspace.lookup.types import Consumer
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.node.explain import (
-    Judged,
-    Walked,
-    refused_where_it_stands,
-)
 from mirage.workspace.node.inner_lines import Word, program_lines
+from mirage.workspace.node.judgment import Judged
 from mirage.workspace.node.occurrence import argv_frame, whole_occurrence
+from mirage.workspace.node.prejudge import refused_where_it_stands
+from mirage.workspace.node.walk import Walked
 from mirage.workspace.session import SessionState
 from mirage.workspace.workspace.runtimes import Runtimes
 

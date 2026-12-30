@@ -15,11 +15,12 @@ import re
 
 from mirage.commands.builtin.constants import CPUS, HOSTNAME
 from mirage.commands.builtin.utils.threads import thread_limit
-from mirage.commands.config import Context, command
 from mirage.commands.quote import quote_text
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

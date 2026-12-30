@@ -16,7 +16,7 @@ import asyncio
 import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.context import reset_caller, set_program_invocation
 from mirage.execution.types import MachineName
@@ -52,7 +52,7 @@ from mirage.workspace.lookup.lookup import (
 )
 from mirage.workspace.lookup.types import ExternalTarget, FunctionTarget
 from mirage.workspace.session import SessionState
-from mirage.workspace.session.functions import FunctionSite
+from mirage.workspace.session.types import FunctionSite
 from tests.fixtures.command_trees import trees
 
 

@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from mirage.workspace.executor.builtins.printenv import handle_printenv
     from mirage.workspace.executor.builtins.printf import handle_printf
     from mirage.workspace.executor.builtins.read import handle_read
-    from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
+    from mirage.workspace.executor.builtins.scope import scope_path
     from mirage.workspace.executor.builtins.script import (
         handle_bash,
         handle_exec_path,
@@ -134,7 +134,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.workspace.executor.builtins.printenv": ("handle_printenv",),
     "mirage.workspace.executor.builtins.printf": ("handle_printf",),
     "mirage.workspace.executor.builtins.read": ("handle_read",),
-    "mirage.workspace.executor.builtins.scope": ("_scope_path", "_to_scope"),
+    "mirage.workspace.executor.builtins.scope": ("scope_path",),
     "mirage.workspace.executor.builtins.script": (
         "handle_bash",
         "handle_exec_path",
@@ -174,8 +174,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 __all__ = [
     "handle_alias",
     "handle_unalias",
-    "_scope_path",
-    "_to_scope",
+    "scope_path",
     "handle_bash",
     "handle_cd",
     "handle_colon",

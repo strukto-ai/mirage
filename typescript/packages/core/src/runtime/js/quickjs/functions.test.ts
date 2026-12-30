@@ -25,7 +25,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import type { ConfigClient } from '../../../core/api/base.ts'
 import { CLI, CLIHandler } from '../../../commands/cli/types.ts'
-import type { CommandFnResult, Context } from '../../../commands/config.ts'
+import type { CommandFnResult, Context } from '../../../commands/types.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec } from '../../../commands/spec/types.ts'
 import { IOResult } from '../../../io/types.ts'

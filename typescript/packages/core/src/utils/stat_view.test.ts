@@ -18,23 +18,18 @@ import { ContentType, FileStat, FileType } from '../types.ts'
 import {
   atimeMs,
   blockCount,
-  CHAR_MODE,
   contentSize,
-  DIR_MODE,
-  DIR_SIZE,
-  FIFO_MODE,
-  FILE_MODE,
   idNumber,
   isDir,
   isFifo,
   isLink,
-  LINK_MODE,
   linkCount,
   mtimeMs,
   modeType,
   posixMode,
   sizeUnknown,
 } from './stat_view.ts'
+import { CHAR_MODE, DIR_MODE, DIR_SIZE, FIFO_MODE, FILE_MODE, LINK_MODE } from './constants.ts'
 
 const NAIVE = '2026-01-02T03:04:05'
 // Date.UTC is TZ-independent, so this pin fails under a local-time
@@ -118,14 +113,6 @@ describe('contentSize', () => {
         new FileStat({ name: 'f', type: FileType.FILE, content: ContentType.TEXT, size: 11 }),
       ),
     ).toBe(11)
-  })
-})
-
-describe('mode constants', () => {
-  it('carry the POSIX type bits', () => {
-    expect(CHAR_MODE).toBe(0o020666)
-    expect(DIR_MODE).toBe(0o040755)
-    expect(FILE_MODE).toBe(0o100644)
   })
 })
 

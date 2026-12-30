@@ -15,23 +15,24 @@
 import logging
 from codecs import BOM_UTF8
 from collections.abc import Sequence
-from dataclasses import dataclass
 from io import BytesIO
 from typing import BinaryIO, cast
 
 from dulwich.ignore import Pattern, read_ignore_patterns
 from dulwich.wildmatch import MalformedPattern
 
+from mirage.commands.cli.builtin.git.constants import GITIGNORE, INFO_EXCLUDE
 from mirage.commands.cli.builtin.git.io import read_optional
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    IgnoreFile,
+    IgnoreRule,
+    RepoLocation,
+)
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
-
-GITIGNORE = ".gitignore"
-INFO_EXCLUDE = "info/exclude"
 
 
 def _relative(prefix: str, path: str) -> str:
@@ -48,45 +49,14 @@ def _relative(prefix: str, path: str) -> str:
     return path[len(prefix) + 1 :] if prefix else path
 
 
-@dataclass(frozen=True)
-class Rule:
-    """One pattern of an ignore file and the line that holds it.
-
-    Args:
-        line (int): the line's number, from one.
-        text (str): the pattern as the file spells it.
-        pattern (Pattern): the compiled pattern.
-    """
-
-    line: int
-    text: str
-    pattern: Pattern
-
-
-@dataclass(frozen=True)
-class IgnoreFile:
-    """One ignore file's rules and where they came from.
-
-    Args:
-        prefix (str): the directory the rules govern,
-            repository-relative, empty at the root.
-        source (str): the file's name as ``check-ignore`` reports it.
-        rules (tuple[Rule, ...]): its patterns, in file order.
-    """
-
-    prefix: str
-    source: str
-    rules: tuple[Rule, ...]
-
-
-def parse_rules(data: bytes) -> tuple[Rule, ...]:
+def parse_rules(data: bytes) -> tuple[IgnoreRule, ...]:
     """Parse one ignore file into rules, in file order, past a byte order
     mark and past a line git reads no pattern in.
 
     Args:
         data (bytes): the file's contents.
     """
-    rules: list[Rule] = []
+    rules: list[IgnoreRule] = []
     text = data.removeprefix(BOM_UTF8)
     for number, raw in enumerate(text.split(b"\n"), start=1):
         line = raw.rstrip(b"\r")
@@ -98,13 +68,13 @@ def parse_rules(data: bytes) -> tuple[Rule, ...]:
             except MalformedPattern:
                 logger.debug("Skipped an ignore rule at line %d", number)
                 continue
-            rules.append(Rule(number, decode_text(line), pattern))
+            rules.append(IgnoreRule(number, decode_text(line), pattern))
     return tuple(rules)
 
 
 def _deciding(
-    rules: Sequence[Rule], prefix: str, path: str, is_dir: bool
-) -> Rule | None:
+    rules: Sequence[IgnoreRule], prefix: str, path: str, is_dir: bool
+) -> IgnoreRule | None:
     """The last rule of one file that matches an entry, None for none.
 
     The entry's own path decides, not the directories above it: git stops
@@ -112,7 +82,7 @@ def _deciding(
     itself (git 2.50.1).
 
     Args:
-        rules (Sequence[Rule]): the file's rules, in file order.
+        rules (Sequence[IgnoreRule]): the file's rules, in file order.
         prefix (str): the file's directory, repository-relative.
         path (str): repository-relative path.
         is_dir (bool): whether the path names a directory, which decides
@@ -131,7 +101,7 @@ def _deciding(
 
 def last_match(
     files: Sequence[IgnoreFile], path: str, is_dir: bool
-) -> tuple[IgnoreFile, Rule] | None:
+) -> tuple[IgnoreFile, IgnoreRule] | None:
     """The rule that decides a path: the deepest file's last matching line.
 
     Args:
@@ -160,15 +130,15 @@ class IgnoreStack:
     un-ignores something the lines above it caught.
 
     Args:
-        filters (list[tuple[str, Sequence[Rule]]]): each directory
+        filters (list[tuple[str, Sequence[IgnoreRule]]]): each directory
             prefix and the rules of the file it holds.
-        commanded (Sequence[Rule]): the rules the command line gives.
+        commanded (Sequence[IgnoreRule]): the rules the command line gives.
     """
 
     def __init__(
         self,
-        filters: list[tuple[str, Sequence[Rule]]],
-        commanded: Sequence[Rule] = (),
+        filters: list[tuple[str, Sequence[IgnoreRule]]],
+        commanded: Sequence[IgnoreRule] = (),
     ) -> None:
         self._filters = filters
         self._commanded = commanded

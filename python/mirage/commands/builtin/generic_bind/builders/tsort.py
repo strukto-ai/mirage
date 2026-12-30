@@ -21,7 +21,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
@@ -69,4 +69,6 @@ async def tsort(
     return _ordered(engine, source, io), io
 
 
-BUILDER = GenericCommand("tsort", tsort, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand(
+    "tsort", tsort, read=True, streams=True
+)

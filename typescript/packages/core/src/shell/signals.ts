@@ -134,7 +134,7 @@ export function signalTable(): string {
 
 /**
  * How bash's report names how a process ended: the signal's description,
- * `Done` or `Exit N`. Mirrors Python's _process_status.
+ * `Done` or `Exit N`. Mirrors Python's process_status.
  */
 export function processStatus(code: number, signal: number | null): string {
   if (signal !== null) {

@@ -19,9 +19,9 @@ from mirage.io.types import ByteSource
 from mirage.shell.bytes import encode_text
 from mirage.shell.voice import shell_voice
 from mirage.view.types import SessionView
+from mirage.workspace.executor.builtins.constants import AMBIGUOUS_SPEC
 from mirage.workspace.executor.builtins.getopt import scan_options
 from mirage.workspace.executor.builtins.jobspec import (
-    AMBIGUOUS_SPEC,
     job_of_operand,
     job_of_spec,
     job_result,

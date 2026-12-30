@@ -12,12 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
 
 from mirage.rs.glob import Glob, glob_matcher
+from mirage.utils.constants import EXTGLOB_RE
 
-QUOTED_CHARS = {chr(0xFDD0 + i): ch for i, ch in enumerate("*?[@+!()|")}
-EXTGLOB_RE = re.compile(r"[@?*+!]\(")
 # The most steps one native call takes while the event loop waits. A match
 # can take as many as the text's length times the pattern's, and reading the
 # pattern as many as its own length squared.

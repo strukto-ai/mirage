@@ -19,7 +19,7 @@ from opendal.exceptions import NotFound
 
 from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.driver import DRIVER, HfConn
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
 from tests.fixtures.hf_bucket import PATHS_INFO, TREE
 

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { command } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { SPECS } from '../../commands/spec/index.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'

@@ -15,8 +15,8 @@
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import type { FindExpr } from '../../../../rs/find.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
-import type { AggregateFn, WalkScopeCharge } from '../../../config.ts'
-import type { WalkFileCharge } from '../../../../workspace/planner/walk.ts'
+import type { AggregateFn, WalkScopeCharge } from '../../../types.ts'
+import type { WalkFileCharge } from '../../../../workspace/planner/types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 
 export type OperandOrigin = (path: PathSpec) => PathSpec | undefined

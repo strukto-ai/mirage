@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { FsCondition } from '../../errors/types.ts'
+
 // GNU `file -i` reports a symlink by its inode type, never by whatever
 // the target would have sniffed as; a broken one carries no charset.
 export const MIME_SYMLINK = 'inode/symlink; charset=binary'
@@ -68,3 +70,44 @@ export const HOSTNAME = 'mirage'
 // time, and no host detail leaks.
 export const CPUS = 1
 export const MACHINE = 'x86_64'
+
+// A mount boundary is a filesystem boundary, so both archivers stop at
+// one and say so in GNU tar's --one-file-system wording. Descending
+// would archive by accident exactly what the mount-root refusal forbids
+// on purpose.
+export const OTHER_FILESYSTEM = 'file is on a different filesystem; not dumped'
+
+// The commands whose program files the executor reads before routing and
+// lowers to their inline form. jq reads its -f file itself, after its option
+// loop (OWN_OPTION_LOOP), so an option it refuses is reported first;
+// PROGRAM_FILE_KEYS still names its dest, so routing leaves the file out.
+export const PROGRAM_FILE_COMMANDS = new Set(['grep', 'rg', 'zgrep', 'sed', 'awk'])
+
+// The dest each command's spec gives its program file.
+export const PROGRAM_FILE_KEYS: Readonly<Record<string, string>> = {
+  grep: 'file',
+  rg: 'file',
+  zgrep: 'file',
+  sed: 'file',
+  awk: 'f',
+  jq: 'from_file',
+}
+
+// What ripgrep says when a line that named no path searched nothing, exit 2
+// (14.1.1).
+export const NOTHING_SEARCHED =
+  "rg: No files were searched, which means ripgrep probably applied a filter you didn't " +
+  'expect.\nRunning with --debug will show why files are being skipped.'
+
+// GNU grep's INITIAL_BUFSIZE: the window it examines before printing from it.
+export const PROBE_BLOCK_BYTES = 96 * 1024
+
+// The destination verdicts GNU meets at the destination's own stat, before
+// any create or rename: a plain file in its chain, a link loop in it, or a
+// refused stat, a store's or a policy's. cp and mv both word them `cannot stat 'DST'`
+// (coreutils 9.7). Mirrors Python's STAT_REFUSALS.
+export const STAT_REFUSALS: ReadonlySet<FsCondition> = new Set<FsCondition>([
+  'ENOTDIR',
+  'ELOOP',
+  'EACCES',
+])

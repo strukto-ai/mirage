@@ -22,8 +22,8 @@ from urllib.parse import quote, urlencode
 import httpx
 import typer
 
-from mirage.cli.client import DaemonClient, DaemonUnreachable, make_client
-from mirage.cli.credentials import LoginError
+from mirage.cli.client import DaemonClient, make_client
+from mirage.cli.errors import DaemonUnreachable, LoginError
 from mirage.cli.output import fail, handle_list, handle_response
 
 MCP_ENV_NAMES = ("MIRAGE_MCP_CONFIG", "MIRAGE_CONFIG")

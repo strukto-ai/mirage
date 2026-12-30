@@ -39,6 +39,7 @@ from mirage.observe.trace import operation_span
 from mirage.policy.errors import PolicyError
 from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
 from mirage.utils.sanitize import byte_length
+from mirage.workspace.dispatcher.types import SearchPage
 from mirage.workspace.planner.constants import WALK_ROWS
 
 logger = logging.getLogger(__name__)
@@ -203,19 +204,6 @@ class SearchRowsHeld:
 
     def _check(self) -> None:
         check_memory(self._whole + sum(self._pages))
-
-
-@dataclass(frozen=True, slots=True)
-class SearchPage:
-    """One page of an index's answer.
-
-    Args:
-        rows (list[FileEntry]): the rows.
-        last (bool): whether the index has sent all it has.
-    """
-
-    rows: list[FileEntry]
-    last: bool
 
 
 class BatchCollector:

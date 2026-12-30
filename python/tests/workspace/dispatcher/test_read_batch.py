@@ -17,7 +17,8 @@ from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.mount.changes import RecentChanges
 from mirage.types import PathSpec
 from mirage.utils.clock import ManualClock
-from mirage.workspace.dispatcher.read_batch import HeldFile, ReadBatch
+from mirage.workspace.dispatcher.read_batch import ReadBatch
+from mirage.workspace.dispatcher.types import HeldFile
 
 
 def _batch(changes: RecentChanges) -> ReadBatch:

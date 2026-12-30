@@ -12,12 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.context.constants import DEFAULT_UMASK
 from mirage.context.session_context import (
-    DEFAULT_UMASK,
     Caller,
     CallerToken,
     DecisionSink,
-    RedirectRunner,
     bind_caller,
     clear_program_invocation,
     current_caller,
@@ -63,6 +62,7 @@ from mirage.context.session_context import (
     walk_probe_for,
     while_paused,
 )
+from mirage.context.types import RedirectRunner
 
 __all__ = [
     "DEFAULT_UMASK",

@@ -14,6 +14,8 @@
 
 import { fnmatch } from './fnmatch.ts'
 import { rstripSlash, stripSlash } from './slash.ts'
+import { MAX_SYMLINK_HOPS } from './constants.ts'
+import { CycleError } from './errors.ts'
 
 export function norm(path: string): string {
   return `/${stripSlash(path)}`
@@ -263,8 +265,6 @@ export function ancestors(path: string): string[] {
   return out
 }
 
-export const MAX_SYMLINK_HOPS = 40
-
 export interface LinkFollow {
   readonly kind: 'follow'
   readonly path: string
@@ -282,26 +282,6 @@ export interface LinkHopLimit {
   readonly kind: 'hop_limit'
 }
 export type LinkStep = LinkFollow | LinkEnter | LinkLanding | LinkHopLimit
-
-// Raised when symlink resolution exceeds the maximum hop count. Mirrors POSIX
-// ELOOP (a loop such as `a -> b -> a` or an unbounded expansion such as
-// `a -> a/x`). Command boundaries render this as the GNU strerror text
-// "Too many levels of symbolic links".
-export class CycleError extends Error {
-  readonly path: string
-  // The condition's name in the shared vocabulary (errors/classify.ts
-  // keys on codes), so a loop stops degrading to EIO at the kernel and
-  // guest boundaries, and the path a command line names for it.
-  readonly code = 'ELOOP'
-  readonly virtualPath: string
-
-  constructor(path: string) {
-    super(`too many levels of symbolic links: ${path}`)
-    this.name = 'CycleError'
-    this.path = path
-    this.virtualPath = path
-  }
-}
 
 export function resolveSymlinks(path: string, links: ReadonlyMap<string, string>): string {
   if (unlinked(path, links)) return path

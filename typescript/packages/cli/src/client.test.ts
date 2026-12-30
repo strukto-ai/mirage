@@ -24,7 +24,8 @@ import { DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../tests/fixtures/run_cli.ts'
 import { DaemonClient } from './client.ts'
-import { LoginError, readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
+import { readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
+import { LoginError } from './errors.ts'
 
 describe('DaemonClient spawn config validation', () => {
   let home: string

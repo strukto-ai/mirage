@@ -18,10 +18,15 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
-from mirage.commands.cli.cobra import COBRA_EXIT, cobra_refusal, leaf_message
-from mirage.commands.cli.constants import CLAP_EXIT, CLI_CONFIG_ENV, CLICK_EXIT
-from mirage.commands.cli.refusal import (
+from mirage.commands.cli.cobra import cobra_refusal, leaf_message
+from mirage.commands.cli.constants import (
     ARGPARSE_EXIT,
+    CLAP_EXIT,
+    CLI_CONFIG_ENV,
+    CLICK_EXIT,
+    COBRA_EXIT,
+)
+from mirage.commands.cli.refusal import (
     clap_argument_refusal,
     clap_missing_operands,
     clap_stray_operand,
@@ -32,7 +37,6 @@ from mirage.commands.cli.refusal import (
 )
 from mirage.commands.cli.types import CLI, CLIHandler, FormattedCommandRoot
 from mirage.commands.cli.walk import leaf_parse, node_help, owns_argv, walk
-from mirage.commands.config import CommandFnResult, Context
 from mirage.commands.spec import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagBag
 from mirage.commands.spec.types import (
@@ -40,6 +44,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     UsageStyle,
 )
+from mirage.commands.types import CommandFnResult, Context
 from mirage.context import get_current_evaluation
 from mirage.errors.types import FsCondition
 from mirage.execution.process.session import SessionProcesses

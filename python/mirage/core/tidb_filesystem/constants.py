@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.api.client import RetryPolicy
+from mirage.core.api.types import RetryPolicy
 
 # A body this long or longer is refused by a plain PUT and goes up as a
 # multipart upload instead; drive9's default inline threshold.

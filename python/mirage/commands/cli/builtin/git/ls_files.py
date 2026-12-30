@@ -19,11 +19,19 @@ from dulwich.index import FLAG_VALID
 from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
-from mirage.commands.cli.builtin.git.changes import DELETED, work_changes
+from mirage.commands.cli.builtin.git.changes import work_changes
 from mirage.commands.cli.builtin.git.constants import (
+    DELETED,
+    GITIGNORE,
     GITLINK,
     GITLINK_MODE,
+    INFO_EXCLUDE,
+    LITERAL,
+    TOP,
     TREE_MODE,
+    UNTRACKED_ALL,
+    UNTRACKED_NO,
+    UNTRACKED_NORMAL,
 )
 from mirage.commands.cli.builtin.git.errors import (
     ConfigUsageError,
@@ -33,18 +41,12 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import abbrev_width
-from mirage.commands.cli.builtin.git.ignore import (
-    GITIGNORE,
-    INFO_EXCLUDE,
-    IgnoreStack,
-)
+from mirage.commands.cli.builtin.git.ignore import IgnoreStack
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import lstat, read_optional
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
-    LITERAL,
     SLASH,
-    TOP,
     decoded,
     folder_pattern,
     left_out,
@@ -64,11 +66,15 @@ from mirage.commands.cli.builtin.git.pathspec import (
 from mirage.commands.cli.builtin.git.ref_list import unique_abbreviations
 from mirage.commands.cli.builtin.git.render import quote_path, relative_path
 from mirage.commands.cli.builtin.git.repo import config_bool
-from mirage.commands.cli.builtin.git.rows import Line, entry_path, printed
+from mirage.commands.cli.builtin.git.rows import entry_path, printed
 from mirage.commands.cli.builtin.git.seen import place_named
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import listed_tree, resolve_tree
-from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    DiffLine,
+    PathPattern,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     render_format,
@@ -76,14 +82,9 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_ALL,
-    UNTRACKED_NO,
-    UNTRACKED_NORMAL,
-    scan,
-)
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text
@@ -263,7 +264,7 @@ async def ls_files(
         shown = name if full_name else relative_path(name, prefix)
         return shown if nul else quote_path(shown, False, fully)
 
-    out: list[Line] = []
+    out: list[DiffLine] = []
     seen: set[PathPattern] = set()
     changes: dict[str, str] = {}
 
@@ -336,7 +337,7 @@ async def ls_files(
                     continue
                 tag = f"{TAG_OTHER} " if tags else ""
                 out.append(
-                    Line(
+                    DiffLine(
                         location.worktree.join(name.rstrip("/")),
                         f"{tag}{label_of(name)}{end}",
                     )
@@ -416,7 +417,7 @@ async def ls_files(
                 )
                 tag = f"{letter} " if tags else ""
                 text = f"{tag}{metadata}{label}"
-            out.append(Line(entry_path(location, path), text + end))
+            out.append(DiffLine(entry_path(location, path), text + end))
     io = IOResult(rows=Rows(out, printed))
     if fl.as_bool("error_unmatch"):
         told = "".join(
@@ -520,7 +521,7 @@ async def ls_tree(
         if long or (template is not None and "%(objectsize" in template)
         else {}
     )
-    out: list[Line] = []
+    out: list[DiffLine] = []
     for path, mode, oid in rows:
         relative = path if full_name else relative_path(path, prefix)
         label = relative if nul else quote_path(relative, False, fully)
@@ -561,6 +562,6 @@ async def ls_tree(
                 + terminator
             )
         out.append(
-            Line(location.worktree.join(posixpath.join(base, path)), text)
+            DiffLine(location.worktree.join(posixpath.join(base, path)), text)
         )
     return None, IOResult(rows=Rows(out, printed))

@@ -17,12 +17,12 @@ from dulwich.object_store import BaseObjectStore, MemoryObjectStore
 from dulwich.objects import Commit
 
 from mirage.commands.cli.builtin.git.summary import (
-    FileStat,
     diffstat,
     report,
     stat_line,
     stat_table,
 )
+from mirage.commands.cli.builtin.git.types import DiffStat
 from tests.commands.cli.builtin.git.conftest import blobs as store_with
 
 MODE = 0o100644
@@ -130,8 +130,8 @@ def test_report_marks_a_root_commit_and_a_detached_head():
     )
 
 
-def entry_stat(path: str, insertions: int, deletions: int) -> FileStat:
-    return FileStat(
+def entry_stat(path: str, insertions: int, deletions: int) -> DiffStat:
+    return DiffStat(
         path=path,
         insertions=insertions,
         deletions=deletions,
@@ -165,8 +165,8 @@ def test_diffstat_counts_lines_binaries_and_mode_changes():
 # boundary, the bare `| 0` mode-only row, and the Bin byte report.
 def test_stat_table_matches_gits_scaled_layout():
     stats = [
-        FileStat("bin.dat", 0, 0, True, 0, 100),
-        FileStat(
+        DiffStat("bin.dat", 0, 0, True, 0, 100),
+        DiffStat(
             "deep/nested/dir/structure/a_rather_long_file_name_here.txt",
             150,
             0,
@@ -174,9 +174,9 @@ def test_stat_table_matches_gits_scaled_layout():
             0,
             0,
         ),
-        FileStat("new.txt", 3, 0, False, 0, 0),
-        FileStat("small.txt", 195, 0, False, 0, 0),
-        FileStat("tiny.txt", 0, 1, False, 0, 0),
+        DiffStat("new.txt", 3, 0, False, 0, 0),
+        DiffStat("small.txt", 195, 0, False, 0, 0),
+        DiffStat("tiny.txt", 0, 1, False, 0, 0),
     ]
     assert stat_table(stats) == [
         " bin.dat                                            |"
@@ -222,7 +222,7 @@ STAT_PROBES = {
     # graphs scaled into a narrow share, the smaller side first
     "scaled": (
         [
-            FileStat(
+            DiffStat(
                 "apefca_/ivayfzwv/l/xuc/iw",
                 99,
                 1,
@@ -230,7 +230,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "mgd_kybwafn/kciklieqza-/prpokhw_lq/qkafb",
                 53,
                 33,
@@ -238,7 +238,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "vzgyn/ytbi-ql/usunncxtsgw",
                 5,
                 3,
@@ -267,7 +267,7 @@ STAT_PROBES = {
     # a binary row widening the count column and claiming graph room
     "binary": (
         [
-            FileStat(
+            DiffStat(
                 "ffqhaygr-rh/ql-sloi/rtxamz-_xqz/qyr/nbp-/srgqnp/lnlarrt",
                 9999,
                 10000,
@@ -275,7 +275,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "zycidpyopumzgd/a_mntyya/oixzhsdkaaau/amvgnxaqh/oprhlhvhy"
                 "ojan/rudfux-jdxkxwq/q_vgjjs/-qms-bph/zmnvflrwyvxl/ov/dyf"
                 "q_mlpx/p",
@@ -304,7 +304,7 @@ STAT_PROBES = {
     # a long name with a small change, at and under the narrowest table
     "small": (
         [
-            FileStat(
+            DiffStat(
                 "abcdefghij/klmnopqrst/uvwxyzabcd/efghijklmn/opqrstuvwx",
                 3,
                 0,
@@ -331,7 +331,7 @@ STAT_PROBES = {
     # wide characters cut by bytes and padded by columns, renames cut like any path
     "wide": (
         [
-            FileStat(
+            DiffStat(
                 "abc/中文名字/x.txt",
                 2,
                 0,
@@ -339,7 +339,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "keep/same/dir/{oldname.txt => newname.txt}",
                 0,
                 0,
@@ -347,7 +347,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "nodirectorybutaverylongfilenamewithoutanyslashesatallrea"
                 "llylong.txt",
                 11,
@@ -356,7 +356,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "plain/without/any/wide/characters/at/all/in/this/path/na"
                 "me.txt",
                 0,
@@ -365,7 +365,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "ren/{old/place => new/spot}/file.txt",
                 0,
                 0,
@@ -373,7 +373,7 @@ STAT_PROBES = {
                 0,
                 0,
             ),
-            FileStat(
+            DiffStat(
                 "目录/子目录/非常长的文件名字在这里/文件一.txt",
                 10,
                 0,

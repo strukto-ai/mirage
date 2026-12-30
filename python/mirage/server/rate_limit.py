@@ -33,12 +33,12 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mirage.server.auth.middleware import PUBLIC_PATHS
-from mirage.server.daemon_config import (
+from mirage.server.constants import (
+    COUNTED_HEADER,
     DEFAULT_RATE_LIMITS,
-    DaemonConfigError,
-    read_daemon_table,
+    PUBLIC_PATHS,
 )
+from mirage.server.daemon_config import DaemonConfigError, read_daemon_table
 from mirage.server.env import ENV_RATE_LIMITS, ENV_WORKER_TOKEN
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.metrics import refused
@@ -54,10 +54,6 @@ _PER = {
 }
 _KEYS = frozenset({"ip", "account", "workspace"})
 _HEADER = "header:"
-
-# The header on a request the daemon already counted, when it runs
-# workers: its value is the workers' $MIRAGE_WORKER_TOKEN.
-COUNTED_HEADER = "x-mirage-counted"
 
 
 @dataclass(frozen=True)

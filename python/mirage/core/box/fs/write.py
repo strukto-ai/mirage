@@ -27,6 +27,7 @@ from mirage.cache.types import (
 from mirage.core.box.api import refused, upload_file_version, upload_new_file
 from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONDITION_SUPPORT, CONFLICT_STATUS
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.resolve import (
@@ -37,7 +38,6 @@ from mirage.core.box.resolve import (
     parent_folder,
     path_parts,
 )
-from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eisdir
 from mirage.io.spool import ByteSpool, size_of
 from mirage.io.stream import close_quietly

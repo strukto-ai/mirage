@@ -18,7 +18,7 @@ import { DirListing, FileStat, FileType, MountMode, PathSpec } from '../../../ty
 import { ManualClock } from '../../../utils/clock.ts'
 import { GoogleDriveVFS } from '../../../vfs/gdrive/gdrive.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { GoogleApiError } from '../../google/client.ts'
+import { GoogleApiError } from '../../google/errors.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import {
   DRIVES,

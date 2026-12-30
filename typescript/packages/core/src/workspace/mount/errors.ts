@@ -46,3 +46,21 @@ export class MountCommandAmbiguous extends Error {
     this.name = 'MountCommandAmbiguous'
   }
 }
+
+// Raised when a path-bound command is unsupported by its backend.
+// Rendered in the GNU shape `<cmd>: <operand>: <reason>` with the
+// EOPNOTSUPP strerror, naming the offending path like coreutils does;
+// the backend name stays on the error for programmatic use (#394).
+export class MountCommandUnsupported extends Error {
+  readonly cmdName: string
+  readonly backend: string
+  readonly operand: string
+
+  constructor(cmdName: string, backend: string, operand: string) {
+    super(`${cmdName}: ${operand}: Operation not supported`)
+    this.name = 'MountCommandUnsupported'
+    this.cmdName = cmdName
+    this.backend = backend
+    this.operand = operand
+  }
+}

@@ -27,5 +27,5 @@ export {
 } from '@struktoai/mirage-core/remote/client'
 export { MirageFileSystem, type MirageFsConfig } from '../fs.ts'
 export { MirageShellExecutor, type MirageShellConfig } from '../shell.ts'
-export { MirageSpillStore, type MirageSpillConfig } from '../spill-store.ts'
+export { MirageSpillStore, type MirageSpillConfig } from '../spill_store.ts'
 export type { MirageWorld } from '../world.ts'

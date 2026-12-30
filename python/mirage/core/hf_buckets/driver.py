@@ -24,8 +24,8 @@ from mirage.cache.types import WriteCondition
 from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.constants import SCOPE_ERROR
 from mirage.core.hf_buckets.hub import fetch_row
-from mirage.core.hf_hub.transport import HfHubError
-from mirage.core.object_store.driver import (
+from mirage.core.hf_hub.errors import HfHubError
+from mirage.core.object_store.types import (
     ChildEntry,
     ObjectMeta,
     ObjectStoreDriver,

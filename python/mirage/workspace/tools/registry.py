@@ -35,8 +35,8 @@ from mirage.core.openapi.request import requires_cli
 from mirage.machine.handle import MachineHandle
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
-from mirage.utils.abort import ABORT_JOIN_SECONDS
 from mirage.utils.clock import Clock, SystemClock
+from mirage.utils.constants import ABORT_JOIN_SECONDS
 from mirage.workspace.lookup.constants import (
     JOB_BUILTINS,
     KEYWORDS,

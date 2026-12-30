@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { RouteApp, RouteRequest, RouteReply } from '../routes.ts'
-import { PROTECTED_RESOURCE_PATH, type AuthConfig } from '../auth/config.ts'
+import type { AuthConfig } from '../auth/config.ts'
 import { errorResponse, HttpError } from '../errors.ts'
+import { PROTECTED_RESOURCE_PATH } from '../constants.ts'
 
 /**
  * Say where to log in, for `mirage login`: RFC 9728's protected resource

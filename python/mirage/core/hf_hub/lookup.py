@@ -17,11 +17,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from mirage.core.hf_hub.constants import ABSENT_STATUSES
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.errors.fs import eacces
 from mirage.types import PathSpec
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -46,5 +46,5 @@ def refusals_denied(
     except HfHubError as exc:
         if exc.status not in statuses:
             raise
-        log.debug("hf %s refused: %s", path_spec.virtual, exc)
+        logger.debug("hf %s refused: %s", path_spec.virtual, exc)
         raise eacces(path_spec) from exc

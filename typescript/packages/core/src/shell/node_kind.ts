@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { getPipelineStages, getRedirects, REDIRECT_NODE_TYPES } from './helpers.ts'
+import { getPipelineStages, getRedirects } from './helpers.ts'
 import { NodeType as NT, type TSNodeLike } from './types.ts'
+import { REDIRECT_NODE_TYPES } from './constants.ts'
 
 /**
  * Statement kinds the executor dispatches on.

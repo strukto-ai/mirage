@@ -20,7 +20,7 @@ import { PipeClosed } from '../../../io/errors.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'
 import { IOResult, OutputState, materialize, type ByteSource } from '../../../io/types.ts'
 import type { LanguageRuntime } from '../../../runtime/language.ts'
-import { QuickJsUnavailableError } from '../../../runtime/js/quickjs/errors.ts'
+import { QuickJsUnavailableError } from '../../../runtime/errors.ts'
 import { MontyUnavailableError } from '../../../runtime/python/monty/errors.ts'
 import { PyodideUnavailableError } from '../../../runtime/python/pyodide/errors.ts'
 import type { CommandRuntime, OutputFn, RunResult } from '../../../runtime/types.ts'
@@ -35,21 +35,16 @@ import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
 import { errorVirtualPath, isFsError } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
-import {
-  ABORT_JOIN_MS,
-  hasAborted,
-  mergeSignals,
-  runCancellable,
-  settledWithin,
-} from '../../../utils/abort.ts'
+import { hasAborted, mergeSignals, runCancellable, settledWithin } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   NOT_FOUND_STATUS,
   SIGPIPE_STATUS,
 } from '../../../shell/constants.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { ABORT_JOIN_MS } from '../../../utils/constants.ts'
 
 const logger = getLogger('mirage.commands.builtin.general.interpreter')
 
@@ -376,7 +371,7 @@ export function execRefusal(
   if (script !== null) {
     const allowed = placement?.execPathAllowed?.(script.virtual) ?? placement?.execAllowed !== false
     if (allowed) return null
-    const display = script.rawPath !== '' ? script.rawPath : script.virtual
+    const display = script.rawPath
     return failed(label, `${display}: not in EXEC mode`, CANNOT_EXECUTE_STATUS)
   }
   if (placement?.execAllowed !== false) return null

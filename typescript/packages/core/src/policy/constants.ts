@@ -96,3 +96,13 @@ export const PROGRAM_MEMORY: ReadonlyMap<string, string> = new Map([
  * JSON; the same text arrives on stdin.
  */
 export const CTX_ENV = 'MIRAGE_POLICY_CTX'
+
+/**
+ * The entry naming every command in a limit table, a group spelled with the
+ * `@` a runtime's captures use for theirs, so no command name can clash.
+ * Mirrors Python's ALL_COMMANDS.
+ */
+export const ALL_COMMANDS = '@all'
+
+/** What a line past its time limit is called: `line: timed out after Ns`. Mirrors Python's LINE_NAME. */
+export const LINE_NAME = 'line'

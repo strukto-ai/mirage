@@ -33,7 +33,7 @@ from mirage.core.generic.types import (
     Type,
 )
 from mirage.types import FileStat, FileType
-from mirage.utils.stat_view import DIR_SIZE
+from mirage.utils.constants import DIR_SIZE
 
 
 def _entry(

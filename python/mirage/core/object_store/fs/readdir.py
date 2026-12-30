@@ -18,7 +18,8 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from functools import partial
 
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.fs.stat import proves_directory
+from mirage.core.object_store.types import (
     A,
     C,
     ObjectStoreDriver,
@@ -27,7 +28,6 @@ from mirage.core.object_store.driver import (
     TreeFn,
     WalkFn,
 )
-from mirage.core.object_store.fs.stat import proves_directory
 from mirage.errors.fs import eacces, enotsup, listing_error
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils import key_prefix as kp

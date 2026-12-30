@@ -30,12 +30,8 @@ from mirage.workspace.executor.builtins.condition.types import (
 from mirage.workspace.expand import expand_node
 from mirage.workspace.expand.pattern import expand_pattern, expand_regex
 from mirage.workspace.expand.types import ExecuteFn
-from mirage.workspace.node.test_tokens import (
-    PATTERN_OPS,
-    CondParser,
-    CondTree,
-    cond_tokens,
-)
+from mirage.workspace.node.constants import PATTERN_OPS
+from mirage.workspace.node.test_tokens import CondParser, CondTree, cond_tokens
 
 
 async def expand_double_bracket(

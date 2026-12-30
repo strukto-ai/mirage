@@ -31,8 +31,8 @@ from mirage.workspace.lookup.constants import read_wrapper
 from mirage.workspace.lookup.lookup import lookup, path_program
 from mirage.workspace.lookup.types import Consumer
 from mirage.workspace.mount import MountRegistry
+from mirage.workspace.node.constants import HOOK_VARS, PATTERN_OPS
 from mirage.workspace.node.test_tokens import (
-    PATTERN_OPS,
     CondParser,
     cond_leaves,
     cond_tokens,
@@ -211,8 +211,6 @@ _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _ENV_FLAGS = frozenset({"-i", "--ignore-environment", "-0", "--null", "-"})
 _ENV_VALUED = ("unset", "chdir", "argv0")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Variables a whole line's shell expands or sources on its own.
-HOOK_VARS = frozenset({"PS4", "BASH_ENV", "BASH_CMDS", "BASH_ALIASES"})
 
 
 def is_hook(name: str) -> bool:

@@ -21,13 +21,9 @@ from functools import partial
 from http import HTTPStatus
 from typing import Any, TypedDict, cast
 
-from mirage.core.msgraph.client import (
-    GraphError,
-    encoded_path,
-    graph_get,
-    id_segment,
-)
+from mirage.core.msgraph.client import encoded_path, graph_get, id_segment
 from mirage.core.msgraph.drive import parent_id
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.sharepoint.client import SharePointClient
 from mirage.events.delta import (

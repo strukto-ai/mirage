@@ -39,3 +39,11 @@ export interface SlackUser {
   profile?: { email?: string; [key: string]: unknown }
   [key: string]: unknown
 }
+
+export interface SlackResponse {
+  ok: boolean
+  error?: string
+  needed?: string
+  provided?: string
+  [key: string]: unknown
+}

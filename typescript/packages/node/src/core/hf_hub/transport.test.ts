@@ -17,7 +17,6 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   HfHubConnectionError,
-  HfHubError,
   WRITE_RETRY,
   apiUrl,
   quotePath,
@@ -38,6 +37,7 @@ import {
 import { stallTimeout } from '@struktoai/mirage-core/core/api/client'
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import { MAX_RETRIES } from '@struktoai/mirage-core/core/hf_hub/constants'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 /** An anonymous account whose requests give up after `timeout` seconds without progress. */
 function anonymous(timeout?: number): HfAccountClient {

@@ -15,7 +15,7 @@
 import { chunks } from '../../io/cooperative.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
-import type { ApiRequestOptions, ApiResponse, RetryPolicy } from '../api/client.ts'
+import type { ApiRequestOptions } from '../api/client.ts'
 import type { GoogleConfig } from './config.ts'
 import {
   CALENDAR_API_BASE,
@@ -37,12 +37,14 @@ import {
   WRITE_RETRY_STATUSES,
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { apiRequest, apiStream, type AskFn } from '../api/client.ts'
+import { apiRequest, apiStream } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { asObject, pickString, records, stringOf } from '../../utils/records.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { errorBody } from '../api/errors.ts'
+import { GoogleApiError } from './errors.ts'
+import type { ApiResponse, RetryPolicy, AskFn } from '../api/types.ts'
 
 /** Extract Google's API or OAuth error message, with a plain-response fallback. */
 export function googleErrorMessage(body: string, status: number, reason?: string | null): string {
@@ -145,16 +147,6 @@ export const WRITE_RETRY: RetryPolicy = {
   ...READ_RETRY,
   statuses: WRITE_RETRY_STATUSES,
   retryTransport: false,
-}
-
-export class GoogleApiError extends ApiError {
-  declare readonly status: number
-  readonly reason: string
-  constructor(message: string, status: number, reason = 'unknown') {
-    super(message, status)
-    this.reason = reason
-    this.name = 'GoogleApiError'
-  }
 }
 
 export async function refreshAccessToken(

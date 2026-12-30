@@ -18,7 +18,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     file_size,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -47,4 +47,6 @@ async def cmp_cmd(
     )
 
 
-BUILDER = GenericCommand("cmp", cmp_cmd, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand(
+    "cmp", cmp_cmd, read=True, streams=True
+)

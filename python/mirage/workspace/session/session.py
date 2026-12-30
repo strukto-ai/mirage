@@ -82,10 +82,7 @@ from mirage.workspace.session.constants import (
     INHERITED_FIELDS,
     STARTUP_VALUES,
 )
-from mirage.workspace.session.functions import (
-    FunctionSite,
-    function_sources,
-)
+from mirage.workspace.session.functions import function_sources
 from mirage.workspace.session.serialize import (
     commands_from_dict,
     commands_to_dict,
@@ -94,6 +91,7 @@ from mirage.workspace.session.serialize import (
     scripts_from_dict,
     scripts_to_dict,
 )
+from mirage.workspace.session.types import FunctionSite
 from mirage.workspace.types import StatusWriter
 
 logger = logging.getLogger(__name__)

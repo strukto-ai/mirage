@@ -51,18 +51,14 @@ from mirage.commands.cli.builtin.tvly.render import (
     utf16_slice,
 )
 from mirage.commands.cli.walk import find_child, node_help
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import UsageStyle
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller, with_caller
 from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.constants import RESEARCH_GET_TIMEOUT
-from mirage.core.tavily.transport import (
-    TavilyAPIError,
-    TavilyUnanswered,
-    tavily_request,
-    tavily_stream,
-)
+from mirage.core.tavily.errors import TavilyAPIError, TavilyUnanswered
+from mirage.core.tavily.transport import tavily_request, tavily_stream
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import lossy_text

@@ -16,7 +16,6 @@ from collections.abc import Iterable, Mapping
 from typing import Literal, TypeAlias
 
 from mirage._rs import ShellNode, ShellParse, ShellTree
-from mirage._rs import print_parsed_function as _print_parsed_function
 from mirage._rs import print_shell_function as _print_shell_function
 from mirage._rs import print_shell_job as _print_shell_job
 from mirage._rs import print_shell_node as _print_shell_node
@@ -47,15 +46,6 @@ def print_shell_function(
         _print_shell_function(
             encode_text(name), encode_text(source), _alias_pairs(aliases)
         )
-    )
-
-
-def print_parsed_function(
-    name: str, node: ShellNode, aliases: Mapping[str, str]
-) -> str:
-    """Print the definition owning a checked native shell node."""
-    return decode_text(
-        _print_parsed_function(encode_text(name), node, _alias_pairs(aliases))
     )
 
 

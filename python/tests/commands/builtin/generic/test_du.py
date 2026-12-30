@@ -17,9 +17,9 @@ from mirage.commands.builtin.generic.du import (
     rollup,
     to_virtual,
 )
-from mirage.commands.builtin.utils.formatting import BlockSize
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.types import BlockSize
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
+from mirage.commands.types import Context
 from mirage.io.types import IOResult, materialize
 from mirage.types import LsTimeKind, PathSpec
 from mirage.vfs.ram import RAMVFS

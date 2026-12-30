@@ -15,7 +15,7 @@
 import posixpath
 
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
+from mirage.core.gdrive.constants import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
 from mirage.core.gdrive.resolve import (
     drive_target_name,

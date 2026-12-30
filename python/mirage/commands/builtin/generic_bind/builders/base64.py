@@ -22,8 +22,8 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stat,
     resolve_or_empty,
 )
-from mirage.commands.config import CommandFn, Context
 from mirage.commands.spec.types import CommandName
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -58,7 +58,7 @@ def _base64(program: CommandName) -> CommandFn:
     return base64
 
 
-BUILDERS = tuple(
+BUILDERS: tuple[GenericCommand, ...] = tuple(
     GenericCommand(program, _base64(program), read=True, streams=True)
     for program in (CommandName.BASE64, CommandName.BASE32)
 )

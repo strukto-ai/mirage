@@ -25,10 +25,17 @@ import {
 import { IOResult } from '../../../../io/types.ts'
 import { InvalidNameError } from '../../../../errors/types.ts'
 import { FileType, type PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { headEntries } from './changes.ts'
-import { GITLINK_MODE, HEAD } from './constants.ts'
+import {
+  GITLINK_MODE,
+  HEAD,
+  BRANCH_PREFIX,
+  SYMREF_PREFIX,
+  COMMIT_TYPE,
+  TREE_TYPE,
+} from './constants.ts'
 import {
   GitError,
   InvalidPathError,
@@ -59,13 +66,21 @@ import {
 } from './io.ts'
 
 import { readBlobBytes, readCommit, type Repo } from './repo.ts'
-import { BRANCH_PREFIX, loadRefs, SYMREF_PREFIX } from './refs.ts'
+import { loadRefs } from './refs.ts'
 import { opened } from './session.ts'
 import { restored } from './reset.ts'
-import { COMMIT, TREE, resolveObject, unwrapped } from './revparse.ts'
+import { resolveObject, unwrapped } from './revparse.ts'
 import { checkRules, ruledUnder } from './seen.ts'
-import { treeEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
-import type { PathPattern, GitObject, IndexEntry, RepoLocation, StagedEntry } from './types.ts'
+import { treeEntries, validPath } from './tree.ts'
+import type {
+  PathPattern,
+  GitObject,
+  IndexEntry,
+  RepoLocation,
+  StagedEntry,
+  Tree,
+  TreeEntry,
+} from './types.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -126,15 +141,16 @@ export async function sourceTree(repo: Repo, revision: string): Promise<[string,
   const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
   const branch = refs.get(`${BRANCH_PREFIX}${revision}`)
   if (branch !== undefined && !branch.startsWith(SYMREF_PREFIX)) {
-    found = { oid: branch, type: COMMIT }
+    found = { oid: branch, type: COMMIT_TYPE }
   }
   // A bare id names the object itself, so an annotated tag arrives as the tag
   // rather than as what it points at. A tag is no tree-ish, and unwrapping it
   // is what makes `--source=<tag-id>` read the same tree `--source=v1` reads.
   found = await unwrapped(repo, found, revision)
   // git's one implicit peel: a commit stands for its tree here.
-  const tree = found.type === COMMIT ? (await readCommit(repo, found.oid)).tree : found.oid
-  if (found.type !== COMMIT && found.type !== TREE) throw new UnreadableTreeError(found.oid)
+  const tree = found.type === COMMIT_TYPE ? (await readCommit(repo, found.oid)).tree : found.oid
+  if (found.type !== COMMIT_TYPE && found.type !== TREE_TYPE)
+    throw new UnreadableTreeError(found.oid)
   return [tree, await treeEntries(repo, tree)]
 }
 

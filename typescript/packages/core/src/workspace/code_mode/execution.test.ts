@@ -22,10 +22,11 @@ import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { codeMode, MirageToolOperations, type ToolResult } from '../agent/operations.ts'
+import { codeMode, MirageToolOperations } from '../agent/operations.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { parseSource } from './input.ts'
 import { CellOutput } from './output.ts'
+import type { ToolResult } from '../agent/types.ts'
 
 const text = (result: ToolResult): string => result.content.map((item) => item.text).join('')
 

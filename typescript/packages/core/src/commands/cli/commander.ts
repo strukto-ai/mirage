@@ -20,9 +20,6 @@ import { compileSpec, positionalName, positionalRequired } from '../spec/compile
 import { type Argument, CommandSpec, type CommandSpecInit } from '../spec/types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
-// tvly exits 2 for every refusal commander raises (src/cli.ts maps each
-// CommanderError to it); commander left alone exits 1.
-export const COMMANDER_EXIT = 2
 const MAX_DISTANCE = 3
 const MIN_SIMILARITY = 0.4
 const HELP_LONG = '--help'

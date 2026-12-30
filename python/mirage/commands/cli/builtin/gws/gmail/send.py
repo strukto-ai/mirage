@@ -16,8 +16,8 @@ from mirage.commands.cli.builtin.gws.gmail.util import (
     extras_of,
     preview_message,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.gmail.send import send_message
 from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.render.json import compact_json_bytes

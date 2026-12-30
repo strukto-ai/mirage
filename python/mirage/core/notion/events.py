@@ -17,13 +17,14 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from mirage.core.notion.client import NotionClient
+from mirage.core.notion.errors import NotionAPIError
 from mirage.core.notion.normalize import (
     data_source_segment_name,
     database_segment_name,
     page_segment_name,
 )
 from mirage.core.notion.pages import get_data_source, get_database, get_page
-from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.utils.key_prefix import under_path

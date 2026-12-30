@@ -21,15 +21,11 @@ from mirage.commands.cli.types import (
     CLI as CLIProgram,
 )
 from mirage.commands.cli.types import CLIHandler
-from mirage.commands.config import (
-    Command,
-    Context,
-    command,
-    registered_commands,
-)
+from mirage.commands.registry import command, registered_commands
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Command, Context
 from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, Limit, PathSpec

@@ -24,7 +24,7 @@ from mirage.commands.builtin.generic.ls import (
     sort_by_version,
     type_indicator,
 )
-from mirage.commands.builtin.utils.formatting import BlockSize, LsColumns
+from mirage.commands.builtin.utils.types import BlockSize, LsColumns
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView

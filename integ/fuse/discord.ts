@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { DiscordApiError } from '@struktoai/mirage-core/core/discord/transport'
+import { DiscordApiError } from '@struktoai/mirage-core/core/discord/errors'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'

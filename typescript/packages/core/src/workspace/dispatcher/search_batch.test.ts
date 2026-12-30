@@ -45,7 +45,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { READ_AHEAD_BYTES } from './read_batch.ts'
+import { READ_AHEAD_BYTES } from '../planner/constants.ts'
 import {
   BatchCollector,
   FileBatch,

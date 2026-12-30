@@ -25,13 +25,7 @@ import {
   type TemplateList,
   type TemplateResponse,
 } from '../schemas.ts'
-
-/**
- * Every workspace made from a template would claim one id, which a worker
- * proxy cannot see without reading the template; the create names it.
- */
-export const NO_WORKSPACE_ID =
-  "a template's config cannot set workspace_id; give the id when you create from it"
+import { NO_WORKSPACE_ID } from '../constants.ts'
 
 const CODE: Readonly<Record<ResourceErrorCode, ErrorCode>> = {
   not_found: 'not_found',

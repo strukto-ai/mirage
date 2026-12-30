@@ -24,7 +24,8 @@ from mirage.cli.settings import (
     set_config,
     unset_config,
 )
-from mirage.server.daemon_config import ALLOWED_KEYS, DaemonConfigError
+from mirage.server.constants import DAEMON_CONFIG_KEYS
+from mirage.server.daemon_config import DaemonConfigError
 
 app = typer.Typer(
     no_args_is_help=True, help="Read and write daemon settings in config.toml."
@@ -63,7 +64,7 @@ def _list_file() -> None:
         table = list_config()
     except DaemonConfigError as e:
         fail(str(e), exit_code=2)
-    unknown = sorted(set(table) - ALLOWED_KEYS)
+    unknown = sorted(set(table) - DAEMON_CONFIG_KEYS)
     if unknown:
         typer.echo(
             "warning: unknown [daemon] keys (daemon will refuse to "

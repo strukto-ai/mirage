@@ -18,6 +18,7 @@ import * as transport from '@struktoai/mirage-core/core/hf_hub/transport'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { codeOf, ps, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 function names(listing: DirListing): string[] {
   return listing.entries.map((row) => row.name)
@@ -97,7 +98,7 @@ describe('readdir', () => {
   })
 
   it('raises a failing head without a walk', async () => {
-    head.mockRejectedValue(new transport.HfHubError('boom', 500))
+    head.mockRejectedValue(new HfHubError('boom', 500))
     const client = walking()
     await expect(readdir(client, ps(''))).rejects.toThrow('boom')
     expect(transport.hubGetResponse).not.toHaveBeenCalled()
@@ -105,7 +106,7 @@ describe('readdir', () => {
 
   it('reports a refused tree walk as permission denied', async () => {
     const client = walking()
-    vi.mocked(transport.hubGetResponse).mockRejectedValue(new transport.HfHubError('nope', 401))
+    vi.mocked(transport.hubGetResponse).mockRejectedValue(new HfHubError('nope', 401))
     expect(await codeOf(() => readdir(client, ps('')))).toBe('EACCES')
   })
 

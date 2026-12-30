@@ -6,12 +6,10 @@ from contextlib import aclosing
 from typing import Any, BinaryIO
 
 from mirage.concurrency.limiter import run_blocking
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import CHUNK_SIZE, IO_BUFFER_SIZE, SPOOL_MEMORY_LIMIT
+from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource
-
-MEMORY_LIMIT = 1024 * 1024
-IO_BUFFER_SIZE = 256 * 1024
 
 
 class ByteSpool:
@@ -33,7 +31,7 @@ class ByteSpool:
 
     def __init__(
         self,
-        memory_limit: int = MEMORY_LIMIT,
+        memory_limit: int = SPOOL_MEMORY_LIMIT,
         buffer_size: int = IO_BUFFER_SIZE,
     ) -> None:
         if memory_limit < 0:

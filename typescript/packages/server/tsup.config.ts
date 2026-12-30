@@ -26,7 +26,7 @@ export default defineConfig({
     'src/resources/files.ts',
     'src/vfs_calls.ts',
     'src/io_serde.ts',
-    'src/host_validation_constants.ts',
+    'src/constants.ts',
     'src/workspace_config.ts',
     'src/auth/config.ts',
     'src/auth/storage.ts',

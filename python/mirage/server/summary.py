@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from typing import TypeVar
 
 from mirage import Workspace
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.server.registry import WorkspaceEntry
 from mirage.server.schemas import (
     MountSummary,
@@ -30,7 +31,6 @@ from mirage.types import JsonValue, MountBackend, parse_mount_mode
 from mirage.utils.dates import ms_to_rfc3339
 from mirage.utils.path import norm_dir
 from mirage.vfs.base import VFS
-from mirage.vfs.history import HISTORY_PREFIX
 from mirage.workspace.mount.mount import MountEntry
 
 logger = logging.getLogger(__name__)

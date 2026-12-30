@@ -51,7 +51,7 @@ from mirage.errors.fs import ebusy, enoent, enotempty, strerror_of
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import BadDescriptorError, FsCondition
 from mirage.execution.process.table import ProcessTable
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.stream import (
     OutputStream,
     SharedStdin,
@@ -547,7 +547,7 @@ async def _delete_row(
         registry (MountRegistry): the mount table, which pins its roots.
     """
     links = link_view(vfs)
-    path = ps.raw_path or ps.virtual
+    path = ps.raw_path
     if dispatch is None:
         errors.append(b"find: -delete requires an operation dispatcher\n")
         return False
@@ -600,7 +600,7 @@ async def _row_stat(
         utf8 (bool): the line runs under a UTF-8 locale.
     """
     links = link_view(vfs)
-    shown = ps.raw_path or ps.virtual
+    shown = ps.raw_path
     if stat_path is None:
         errors.append(
             encode_text(f"find: {quote_arg(shown, utf8)}: no stat function\n")
@@ -641,7 +641,7 @@ def _ls_row(
         zone (tzinfo): the zone the session's ``TZ`` names, for the
             time column.
     """
-    path = ps.raw_path or ps.virtual
+    path = ps.raw_path
     row = format_find_ls(replace(st, name=path), identity, zone)
     return encode_text(row + "\n")
 
@@ -681,7 +681,7 @@ async def _printf_row(
         else None
     )
     return await render_printf(
-        engine, ps.raw_path or ps.virtual, start, st, target, identity
+        engine, ps.raw_path, start, st, target, identity
     )
 
 
@@ -755,9 +755,7 @@ _STREAMS = (_STDOUT, _STDERR, _NULL)
 
 
 def _file_spec(file: str, cwd: str) -> PathSpec:
-    return replace(
-        PathSpec.from_str_path(resolve_path(file, cwd)), raw_path=file
-    )
+    return PathSpec.from_str_path(file, cwd=cwd)
 
 
 async def open_find_files(
@@ -1157,7 +1155,7 @@ async def _apply_find_actions(
         records.sort(
             key=lambda r: (
                 r.run,
-                depth_first_order(r.path.raw_path or r.path.virtual),
+                depth_first_order(r.path.raw_path),
             )
         )
     matches: list[PathRecord | None] = list(records)
@@ -1319,7 +1317,7 @@ async def _apply_find_actions(
                 if starts and record.run < len(starts)
                 else cwd_start
             )
-            path = match.raw_path or match.virtual
+            path = match.raw_path
             if in_dirs:
                 # The reference runs a directory's -execdir batch as its
                 # walk leaves the directory, ahead of the next row's

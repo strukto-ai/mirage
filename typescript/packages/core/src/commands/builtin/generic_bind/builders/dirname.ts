@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { dirname as dirnameFn } from '../../generic/dirname.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 
 const dirname: CommandFn = (client, paths, texts, ctx) => dirnameFn(client, paths, texts, ctx)

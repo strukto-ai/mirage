@@ -21,14 +21,7 @@ import {
   UPLOAD_CHUNK,
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import {
-  type ApiResponse,
-  type ReadMode,
-  apiRequest,
-  bodyChunks,
-  loweredHeaders,
-  stallTimeout,
-} from '../api/client.ts'
+import { apiRequest, bodyChunks, loweredHeaders, stallTimeout } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 import { chunks } from '../../io/cooperative.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -37,9 +30,11 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { stringOf } from '../../utils/records.ts'
 import type { JsonValue } from '../../types.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { errorBody } from '../api/errors.ts'
 import type { DropboxConfig } from '../../vfs/dropbox/config.ts'
 import { getLogger } from '../../utils/log.ts'
+import { DropboxApiError } from './errors.ts'
+import type { ApiResponse, ReadMode } from '../api/types.ts'
 
 const logger = getLogger('mirage.core.dropbox.transport')
 
@@ -52,17 +47,6 @@ function headerJson(arg: Record<string, JsonValue>): string {
     /[\u007f-\uffff]/g,
     (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
-}
-
-export class DropboxApiError extends ApiError {
-  declare readonly status: number
-  /** Dropbox `error_summary` (e.g. "path/not_found/..", "path/conflict/folder/.."). */
-  readonly summary: string
-  constructor(message: string, status: number, summary = '') {
-    super(message, status)
-    this.summary = summary
-    this.name = 'DropboxApiError'
-  }
 }
 
 /** An error body's `error_summary`, or '' when it carries no string. */

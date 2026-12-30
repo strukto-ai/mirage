@@ -18,8 +18,8 @@ from typing import Any
 import httpx
 from starlette.types import Scope, Send
 
+from mirage.server.constants import COUNTED_HEADER
 from mirage.server.errors import HttpError
-from mirage.server.rate_limit import COUNTED_HEADER
 from mirage.server.workers.constants import HOP_BY_HOP
 from mirage.server.workers.types import Answer
 

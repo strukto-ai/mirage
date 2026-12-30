@@ -23,7 +23,7 @@ from mirage.commands.builtin.generic.xz import MODES, xz_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import link_resolver
-from mirage.commands.config import CommandFn, Context
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -68,7 +68,7 @@ def _compressor(command: str) -> CommandFn:
     return compress
 
 
-BUILDERS = tuple(
+BUILDERS: tuple[GenericCommand, ...] = tuple(
     GenericCommand(
         name,
         _compressor(name),

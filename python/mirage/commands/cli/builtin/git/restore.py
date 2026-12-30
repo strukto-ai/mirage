@@ -23,7 +23,12 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.changes import head_entries
-from mirage.commands.cli.builtin.git.constants import GITLINK, HEAD
+from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
+    GITLINK,
+    HEAD,
+    TREE_TYPE,
+)
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     InvalidPathError,
@@ -65,30 +70,28 @@ from mirage.commands.cli.builtin.git.pathspec import (
     unmet,
     visible_entries,
 )
-from mirage.commands.cli.builtin.git.refs import BRANCH_PREFIX
 from mirage.commands.cli.builtin.git.repo import read_blob_bytes
 from mirage.commands.cli.builtin.git.reset import restored
-from mirage.commands.cli.builtin.git.revparse import (
-    TREE,
-    resolve_object,
-    unwrapped,
-)
+from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import check_rules, ruled_under
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import (
-    Tree,
     commit_entries,
     tree_entries,
     valid_path,
 )
-from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    PathPattern,
+    RepoLocation,
+    Tree,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
     start_point,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.types import InvalidNameError
 from mirage.io.types import ByteSource, IOResult
@@ -176,7 +179,7 @@ def source_tree(repo: BaseRepo, revision: str) -> tuple[bytes, Tree]:
     if isinstance(found, Commit):
         # git's one implicit peel: a commit stands for its tree here.
         return found.tree, commit_entries(repo, found.id)
-    if found.type_name.decode() != TREE:
+    if found.type_name.decode() != TREE_TYPE:
         raise UnreadableTreeError(found.id.decode())
     return found.id, tree_entries(repo, found.id)
 

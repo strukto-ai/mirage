@@ -16,9 +16,9 @@ import asyncio
 
 import pytest
 
-from mirage.core.jq.errors import JqCompileError
+from mirage.core.jq.errors import JqCompileError, JqError
 from mirage.core.jq.eval import Ending, Engine, local_zone, read_frames
-from mirage.core.jq.types import JqError, JqHalt
+from mirage.core.jq.types import JqHalt
 from mirage.rs.stream import OpenStream
 
 

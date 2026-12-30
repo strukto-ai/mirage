@@ -31,12 +31,12 @@ from mirage.commands.cli.builtin.gh.host import (
 )
 from mirage.commands.cli.builtin.gh.repo import token_header
 from mirage.commands.cli.walk import find_node
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
-from mirage.core.api.client import ApiResponse
+from mirage.commands.types import Context
+from mirage.core.api.types import ApiResponse
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
-from mirage.core.github.transport import GitHubApiError, GitHubConnectionError
+from mirage.core.github.errors import GitHubApiError, GitHubConnectionError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize

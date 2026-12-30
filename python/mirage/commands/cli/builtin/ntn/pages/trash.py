@@ -13,8 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.ntn.util import first_text, notion_transport
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import update_page
 from mirage.io.types import ByteSource, IOResult

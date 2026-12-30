@@ -32,7 +32,7 @@ from mirage.workspace.executor.builtins.shared import (
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.budget import check_env, entry_bytes
-from mirage.workspace.session.functions import FunctionSite
+from mirage.workspace.session.types import FunctionSite
 
 
 async def handle_alias(

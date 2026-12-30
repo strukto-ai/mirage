@@ -14,7 +14,7 @@
 
 import logging
 
-from mirage.core.msgraph.client import GraphError, graph_get
+from mirage.core.msgraph.client import graph_get
 from mirage.core.msgraph.drive import (
     batch_tree,
     delta_tree,
@@ -22,6 +22,7 @@ from mirage.core.msgraph.drive import (
     readdir_items,
     virtual_key,
 )
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.onedrive.transport import drive_base, drive_loc
 from mirage.types import DirListing, FileStat, PathSpec

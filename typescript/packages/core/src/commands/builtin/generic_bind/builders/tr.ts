@@ -14,7 +14,7 @@
 
 import { filterStream, trEngine, trGeneric } from '../../generic/tr.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 

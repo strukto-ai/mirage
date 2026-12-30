@@ -25,7 +25,7 @@ import { Argument as ArgumentClass, SPECS } from '@struktoai/mirage-core/command
 import type { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/index'
 import { SHELL_SPECS } from '@struktoai/mirage-core/commands/spec/shell'
 import { SHELL_SYNOPSES, SYNOPSES } from '@struktoai/mirage-core/commands/spec/synopsis'
-import type { Command } from '@struktoai/mirage-core/commands/config'
+import type { Command } from '@struktoai/mirage-core/commands/types'
 import { declaredFacts } from '@struktoai/mirage-core/commands/builtin/generic_bind/factory'
 import { MCPAuth, MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
 import { HTTPAuth } from '@struktoai/mirage-core/auth/http'

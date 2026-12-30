@@ -19,7 +19,8 @@ import { FileStat, FileType, LINK_TARGET_KEY, PathSpec } from '../../../../types
 import { resolveSymlinks } from '../../../../utils/path.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { Scan } from './types.ts'
-import { OTHER_FILESYSTEM, recordedStamp, scanOperand } from './walk.ts'
+import { recordedStamp, scanOperand } from './walk.ts'
+import { OTHER_FILESYSTEM } from '../../constants.ts'
 
 const REFUSALS = ['EACCES', 'EPERM', 'EROFS'] as const
 

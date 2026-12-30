@@ -17,10 +17,11 @@ import { type FileStat, FileType, type PathSpec, type Visibility } from '../type
 import { hiddenUnder, pathVisible, visibleLinks } from '../utils/hidden.ts'
 import { getAdmission, sessionVisibility } from '../context/session_context.ts'
 import { eloop } from '../errors/fs.ts'
-import { CycleError, normDir } from '../utils/path.ts'
+import { normDir } from '../utils/path.ts'
 import { entryName } from '../utils/remnants.ts'
 import type { LinkView, NamespaceLinks } from './types.ts'
 import { compareCodePoints } from '../utils/sort.ts'
+import { CycleError } from '../utils/errors.ts'
 
 /**
  * The child segments of `parent` that some allowed path runs through.

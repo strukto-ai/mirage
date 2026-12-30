@@ -24,7 +24,7 @@ from mirage.execution.line.types import Line, LineState
 from mirage.execution.types import LineId
 from mirage.io.yield_budget import YieldBudget
 from mirage.runtime.types import CodeControl
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 
 class LineHandle:

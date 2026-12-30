@@ -21,7 +21,7 @@ import { MountMode, PathSpec } from '../../../types.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()

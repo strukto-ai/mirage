@@ -23,7 +23,7 @@ import { shellJoin } from '../shell/join.ts'
 import { ConnectionLostError } from './errors.ts'
 import { ExitLineFilter, MachineHandle, PidLineFilter } from './handle.ts'
 import { concat } from '../utils/bytes.ts'
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import {
   CGROUP_LINE,
   CGROUP_MARK,

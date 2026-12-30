@@ -21,10 +21,11 @@ from yarl import URL
 from mirage.auth.http import auth_headers, auth_query, merged
 from mirage.auth.oauth.grant import GrantTokenManager
 from mirage.core.api.base import SessionClient
-from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.config import HTTPConfig
 from mirage.core.api.constants import MAX_REPLY
 from mirage.core.api.errors import ApiError
+from mirage.core.api.types import ApiResponse
 
 _Config = TypeVar("_Config", bound=HTTPConfig)
 

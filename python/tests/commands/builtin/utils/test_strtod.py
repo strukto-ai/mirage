@@ -16,10 +16,8 @@ import math
 
 import pytest
 
-from mirage.commands.builtin.utils.strtod import (
-    STRTOD,
-    strtod_double,
-)
+from mirage.commands.builtin.utils.constants import STRTOD
+from mirage.commands.builtin.utils.strtod import strtod_double
 
 
 def _double(text: str) -> float:

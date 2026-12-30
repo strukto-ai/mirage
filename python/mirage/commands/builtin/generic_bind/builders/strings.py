@@ -31,10 +31,10 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.render import fs_error_line
@@ -89,7 +89,7 @@ def _directory_warning(path: PathSpec) -> str:
     Args:
         path (PathSpec): the operand.
     """
-    shown = shell_quote_always(path.raw_path or path.virtual)
+    shown = shell_quote_always(path.raw_path)
     return f"strings: Warning: {shown} is a directory\n"
 
 
@@ -147,7 +147,7 @@ async def _readable(
         try:
             found = await stat(path)
         except FileNotFoundError:
-            shown = shell_quote_always(path.raw_path or path.virtual)
+            shown = shell_quote_always(path.raw_path)
             err += f"strings: {shown}: No such file\n"
             continue
         except IsADirectoryError:
@@ -196,9 +196,7 @@ async def strings(
         return None, IOResult(exit_code=1, stderr=err)
     io = operands_io(err)
     read = _warning_read(stdin_stream(files.read, ctx.stdin, dash=False), io)
-    names = iter(
-        [p.raw_path or p.virtual for p in readable] or ["{standard input}"]
-    )
+    names = iter([p.raw_path for p in readable] or ["{standard input}"])
     named = fl.as_bool("print_file_name")
 
     def each(source: ByteSource) -> AsyncIterator[bytes]:
@@ -210,4 +208,4 @@ async def strings(
     return per_operand(readable, read, stdin, io, "strings", each), io
 
 
-BUILDER = GenericCommand("strings", strings, read=True)
+BUILDER: GenericCommand = GenericCommand("strings", strings, read=True)

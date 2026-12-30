@@ -21,7 +21,7 @@ from mirage.commands.cli.builtin.ntn.files.create import (
     PART_SIZE,
     files_create,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 
 SEND = "/v1/file_uploads/:id/send"

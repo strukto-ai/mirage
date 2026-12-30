@@ -21,6 +21,7 @@ import { handle } from '../../../../tests/core/hf_hub/_test_util.ts'
 import { readStream } from '@struktoai/mirage-core/core/hf_hub/fs/stream'
 import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 const PATH = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
 // The row the listing of /m/m names for k.txt.
@@ -97,7 +98,7 @@ describe('a stream the Hub refuses', () => {
   it('is permission denied', async () => {
     vi.spyOn(client, 'hubStream').mockImplementation(async function* () {
       await Promise.resolve()
-      throw new client.HfHubError('gated', 403)
+      throw new HfHubError('gated', 403)
       yield new Uint8Array()
     })
     const err = await (async () => {

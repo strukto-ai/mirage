@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S_IFDIR, S_IFMT, S_IFREG } from '../../../utils/stat_view.ts'
+import { S_IFDIR, S_IFMT, S_IFREG } from '../../../utils/constants.ts'
 import { posixStat } from '../../stat.ts'
 import type { VFSStat } from '../../types.ts'
 import type { MontyFsBits } from './loader.ts'

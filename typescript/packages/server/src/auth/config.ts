@@ -38,7 +38,6 @@ export const AuthMode = {
 export type AuthMode = (typeof AuthMode)[keyof typeof AuthMode]
 
 const DEFAULT_CLOCK_SKEW_SECONDS = 5
-export const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource'
 export const AUTHORIZATION_SERVER_PATH = '/.well-known/oauth-authorization-server'
 
 /**

@@ -24,8 +24,8 @@ import { stripSlash } from '../../../utils/slash.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { type FilterStream, LineFacts, PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import { type FilterStream, LineFacts, PathSpec, wordText } from '../../../types.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
@@ -151,10 +151,7 @@ function parseFlags(fl: FlagView): SedFlags {
 export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): LineFacts {
   if (editsInPlace(fl) || fl.raw('file') !== undefined) return new LineFacts()
   const expressions = fl.asList('expression')
-  const scripts =
-    expressions.length > 0
-      ? expressions
-      : operands.slice(0, 1).map((w) => (typeof w === 'string' ? w : w.rawPath))
+  const scripts = expressions.length > 0 ? expressions : operands.slice(0, 1).map(wordText)
   if (scripts.length === 0) return new LineFacts({ writes: false })
   const syntax = [fl.asBool('regexp_extended'), fl.asBool('posix'), fl.asBool('sandbox')] as const
   return new LineFacts({ writes: scriptWrites(scripts, syntax) })

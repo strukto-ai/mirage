@@ -18,7 +18,7 @@ import aiohttp
 
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
-from mirage.core.msgraph.client import GraphError
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.fs.readdir import readdir
 from mirage.core.outlook.fs.stat import stat

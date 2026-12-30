@@ -85,3 +85,16 @@ describe('iconv on a read-only mount', () => {
     expect([exitCode, stderr]).toEqual([1, 'iconv: /ro/out.txt: Read-only file system\n'])
   })
 })
+
+it('names an output it cannot write as typed', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const r = await ws.shell('cd /data && printf a | iconv -f utf-8 -t utf-8 -o none/out')
+    expect([r.exitCode, DEC.decode(r.stderr)]).toEqual([
+      1,
+      'iconv: none/out: No such file or directory\n',
+    ])
+  } finally {
+    await ws.close()
+  }
+})

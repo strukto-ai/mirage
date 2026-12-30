@@ -39,19 +39,18 @@ import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { ancestors, gnuBasename, norm, parent } from '../../../utils/path.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { isDir } from '../../../utils/stat_view.ts'
-import {
-  type CreateFn,
-  type MkdirFn,
-  type ObjectMeta,
-  type ObjectStoreDriver,
-  type StatFn,
-  type TruncateFn,
-  type WriteFn,
-  refused,
-  requireHook,
-} from '../driver.ts'
+import { refused, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
 import { makeStat, provesDirectory } from './stat.ts'
+import type {
+  CreateFn,
+  MkdirFn,
+  ObjectMeta,
+  ObjectStoreDriver,
+  StatFn,
+  TruncateFn,
+  WriteFn,
+} from '../types.ts'
 
 /** Describe only the facts confirmed by a successful object write. */
 export function writtenStat(path: PathSpec, meta: ObjectMeta | null): FileStat | null {

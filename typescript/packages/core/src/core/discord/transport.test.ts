@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { DiscordApiError, HttpDiscordTransport } from './transport.ts'
+import { HttpDiscordTransport } from './transport.ts'
+import { DiscordApiError } from './errors.ts'
 
 class TestTransport extends HttpDiscordTransport {
   constructor(

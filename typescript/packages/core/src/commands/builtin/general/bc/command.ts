@@ -22,10 +22,11 @@ import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { openStream, type OpenStream } from '../../../../rs/stream.ts'
 import { FileType, type PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { command, type CommandFnResult, type Context } from '../../../config.ts'
+import { command } from '../../../registry.ts'
 import { commandFiles } from '../../generic_bind/files.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 
 /**
  * The diagnostics so far. Each read starts its own pass over them, so

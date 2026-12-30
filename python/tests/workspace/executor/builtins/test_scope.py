@@ -13,38 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.types import PathSpec
-from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
-
-
-def test_to_scope_keeps_the_path_and_marks_it_resolved():
-    spec = _to_scope("/data/sub/file.txt")
-    assert spec.virtual == "/data/sub/file.txt"
-    assert spec.directory == "/data/sub/"
-    assert spec.vfs_path == ""
-    assert spec.resolved is True
-
-
-def test_to_scope_reads_the_directory_up_to_the_last_slash():
-    assert _to_scope("/file.txt").directory == "/"
-    assert _to_scope("/a/b/c").directory == "/a/b/"
-
-
-def test_to_scope_falls_back_to_root_for_a_slashless_path():
-    assert _to_scope("bare").directory == "/"
-
-
-def test_to_scope_treats_a_trailing_slash_as_the_whole_directory():
-    spec = _to_scope("/data/sub/")
-    assert spec.virtual == "/data/sub/"
-    assert spec.directory == "/data/sub/"
+from mirage.workspace.executor.builtins.scope import scope_path
 
 
 def test_scope_path_passes_a_plain_string_through():
-    assert _scope_path("/data/file.txt") == "/data/file.txt"
+    assert scope_path("/data/file.txt") == "/data/file.txt"
 
 
 def test_scope_path_reads_the_virtual_path_off_a_pathspec():
     spec = PathSpec(
         virtual="/data/file.txt", directory="/data/", vfs_path="file.txt"
     )
-    assert _scope_path(spec) == "/data/file.txt"
+    assert scope_path(spec) == "/data/file.txt"

@@ -19,6 +19,7 @@ import * as transport from '@struktoai/mirage-core/core/hf_hub/transport'
 import { exists } from '@struktoai/mirage-core/core/hf_hub/fs/exists'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { codeOf, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 beforeEach(() => {
   vi.spyOn(repo, 'headCommit').mockResolvedValue('')
@@ -44,7 +45,7 @@ describe('exists', () => {
   it('lets a refusal through', async () => {
     // "Cannot see the repo" is not "the file is absent".
     const client = walking()
-    vi.mocked(transport.hubGetResponse).mockRejectedValue(new transport.HfHubError('expired', 401))
+    vi.mocked(transport.hubGetResponse).mockRejectedValue(new HfHubError('expired', 401))
     expect(await codeOf(() => existsAt(client, ps('a.txt')))).toBe('EACCES')
   })
 })

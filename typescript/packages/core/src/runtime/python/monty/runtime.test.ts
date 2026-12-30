@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import type { BridgeDispatchFn, FunctionCall, Program, RunAnswer } from '../../types.ts'
 import { answerOf } from '../../binding.ts'
 import { abortable } from '../../../utils/abort.ts'

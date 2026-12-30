@@ -17,7 +17,7 @@ import asyncio
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
 from mirage.execution.process.types import Process
 from mirage.execution.types import MachineName

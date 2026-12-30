@@ -15,9 +15,14 @@
 import base64
 import quopri
 import re
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, cast
 
-from mirage.core.api.client import AskFn
+from mirage.core.api.types import AskFn
+from mirage.core.gmail.types import (
+    GmailMessageRaw,
+    GmailMessageStub,
+    GmailPayload,
+)
 from mirage.core.google.client import (
     TokenManager,
     gmail_base,
@@ -27,35 +32,6 @@ from mirage.core.google.client import (
 from mirage.core.render.json import compact_json_bytes
 
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
-
-
-class GmailBody(TypedDict, total=False):
-    data: str
-    size: int
-    attachmentId: str
-
-
-class GmailPayload(TypedDict, total=False):
-    mimeType: str
-    body: GmailBody
-    headers: list[dict[str, str]]
-    filename: str
-    parts: list["GmailPayload"]
-
-
-class GmailMessageRaw(TypedDict, total=False):
-    id: str
-    threadId: str
-    internalDate: str
-    labelIds: list[str]
-    snippet: str
-    sizeEstimate: int
-    payload: GmailPayload
-
-
-class GmailMessageStub(TypedDict):
-    id: str
-    threadId: NotRequired[str]
 
 
 async def list_messages(

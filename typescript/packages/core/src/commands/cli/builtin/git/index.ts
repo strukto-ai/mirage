@@ -17,7 +17,7 @@ import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { nodeHelp, findNode } from '../../walk.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { checkSwitches } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 

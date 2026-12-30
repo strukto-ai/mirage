@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
-import { Command } from '../commands/config.ts'
+import { Command } from '../commands/types.ts'
 import { specOf } from '../commands/spec/builtins.ts'
 import { CommandSpec, Argument } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'

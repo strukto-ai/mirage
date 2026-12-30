@@ -236,7 +236,7 @@ def test_the_detector_catches_a_planted_bypass(planted):
 @pytest.mark.parametrize(
     "allowed",
     [
-        "from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT",
+        "from mirage.core.google.drive import FIELDS, escape_query_value",
         "from mirage.core.gdrive.api import DriveApi",
         "from mirage.core.gmail.api import GmailApi",
         "from mirage.core.gmail.messages import message_json_bytes",

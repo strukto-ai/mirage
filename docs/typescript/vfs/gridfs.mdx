@@ -43,7 +43,7 @@ names a bucket other than `fs`, `keyPrefix` scopes the mount to part of it, and
 ### Fields
 
 {/* generated: config-table gridfs start */}
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 <ResponseField name="uri" type={"string"} required post={["secret"]}>

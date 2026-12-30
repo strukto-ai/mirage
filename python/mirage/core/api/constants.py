@@ -37,3 +37,6 @@ HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")
 
 # Decoded bytes one OpenAPI or GraphQL response may carry.
 MAX_REPLY = 16 * 1024 * 1024
+
+# The most of an error reply a client reads for its message.
+ERROR_BODY_BYTES = 64 * 1024

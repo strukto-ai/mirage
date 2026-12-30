@@ -19,7 +19,7 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import Argument, CommandSpec
 from mirage.commands.spec.types import FlagValue
 from mirage.core.api.base import BackendClient

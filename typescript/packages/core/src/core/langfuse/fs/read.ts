@@ -21,7 +21,6 @@ import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonBytes, jsonlBytes } from '../../render/json.ts'
 import {
   datasetItemPages,
-  LangfuseApiError,
   fetchDatasetRuns,
   fetchOrEnoent,
   fetchPrompt,
@@ -29,6 +28,7 @@ import {
 } from '../transport.ts'
 import { PAGE_SIZE } from '../constants.ts'
 import { detectScope } from '../scope.ts'
+import { LangfuseApiError } from '../errors.ts'
 
 function inSession(trace: Record<string, unknown>, sessionId: string): boolean {
   const observations = Array.isArray(trace.observations)

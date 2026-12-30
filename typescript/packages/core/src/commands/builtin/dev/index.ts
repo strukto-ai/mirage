@@ -15,7 +15,7 @@
 import { ZERO_CHUNK_SIZE } from '../../../core/dev/constants.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import type { Files } from '../../../workspace/files.ts'
-import type { Command, Context } from '../../config.ts'
+import type { Command, Context } from '../../types.ts'
 import { genericReading } from '../generic_bind/factory.ts'
 import { mountRoot } from '../utils/links.ts'
 

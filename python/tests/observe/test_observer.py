@@ -35,12 +35,13 @@ from mirage.machine.handle import MachineHandle
 from mirage.observe import OpRecord
 from mirage.observe import observer as observer_module
 from mirage.observe.constants import (
+    EVENT_COMMAND,
     TRACE_CONTENT_ENV,
     TRACE_CONTENT_MAX_BYTES,
     TRACE_CONTENT_MAX_BYTES_ENV,
 )
 from mirage.observe.disk_store import DiskObserverStore
-from mirage.observe.log_entry import EVENT_COMMAND, LogEntry
+from mirage.observe.log_entry import LogEntry
 from mirage.observe.observer import Observer
 from mirage.observe.store import RAMObserverStore
 from mirage.policy import ExecuteResultContext, Policy
@@ -50,8 +51,8 @@ from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
 from mirage.tools.base import Tool
 from mirage.types import PathSpec
-from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.tools.functions import tool_input, tool_output
 from tests.fixtures.mcp_server import served_mcp

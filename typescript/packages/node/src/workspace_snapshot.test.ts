@@ -15,7 +15,7 @@
 import { BackendClient } from '@struktoai/mirage-core/core/api/base'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { MountSyncInput } from '@struktoai/mirage-core/machine/sync/types'
-import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
+import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/constants'
 import {
   ContentType,
   FileStat,

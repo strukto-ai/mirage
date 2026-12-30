@@ -28,8 +28,8 @@ from mirage.execution.job import JobTable, JobWaits
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import share
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.errors import LineEnded, PipeClosed
-from mirage.io.pipe import CAPACITY
 from mirage.io.stream import (
     async_chain,
     close_quietly,
@@ -256,7 +256,7 @@ async def handle_pipe(
     call_stack: CallStack | None = None,
     job_table: JobTable | None = None,
     execute_fn: Callable[..., Any] | None = None,
-    buffer_bytes: int = CAPACITY,
+    buffer_bytes: int = PIPE_CAPACITY,
     sink: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Connect commands via pipes: stdout -> stdin.

@@ -18,7 +18,7 @@ import { confirmMissing } from '../../../errors/fs.ts'
 import { IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { CycleError } from '../../../utils/path.ts'
+import { CycleError } from '../../../utils/errors.ts'
 import {
   dispatchStat,
   dotRefusal,

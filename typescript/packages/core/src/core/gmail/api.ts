@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AskFn } from '../api/client.ts'
+import type { AskFn } from '../api/types.ts'
 import type { TokenManager } from '../google/client.ts'
 import * as history from './history.ts'
 import * as labels from './labels.ts'
-import type { GmailLabel } from './labels.ts'
+import type { GmailLabel, GmailMessageRaw, GmailMessageStub } from './types.ts'
 import * as messages from './messages.ts'
-import type { GmailMessageRaw, GmailMessageStub, ListMessagesOptions } from './messages.ts'
+import type { ListMessagesOptions } from './messages.ts'
 
 /**
  * Every Gmail request the gmail backend makes, as one object. A core op

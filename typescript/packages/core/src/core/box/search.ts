@@ -15,10 +15,11 @@
 import type { BoxClient } from './client.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
-import { searchContent, type BoxSearchItem } from './api.ts'
-import { BoxApiError } from './transport.ts'
+import { searchContent } from './api.ts'
+import { BoxApiError } from './errors.ts'
 import { mountRelativeKey, pathParts } from './resolve.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { BoxSearchItem } from './types.ts'
 
 const logger = getLogger('mirage.core.box.search')
 

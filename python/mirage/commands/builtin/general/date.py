@@ -19,9 +19,9 @@ from mirage.commands.builtin.utils.stream import resolve_source
 from mirage.commands.builtin.utils.strftime import (
     strftime_stream,
 )
-from mirage.commands.config import Context, command
 from mirage.commands.errors import UsageError
 from mirage.commands.quote import quote_text
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName
@@ -30,6 +30,7 @@ from mirage.commands.spec.usage import (
     usage_exit_code,
     usage_hint,
 )
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line

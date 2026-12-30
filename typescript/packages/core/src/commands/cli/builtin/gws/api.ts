@@ -16,20 +16,14 @@ import { CLIHandler } from '../../types.ts'
 
 import type { GoogleApiClient } from '../../../../core/google/api_client.ts'
 import type { TokenManager } from '../../../../core/google/client.ts'
-import {
-  GoogleApiError,
-  driveBase,
-  googleGet,
-  googlePatch,
-  googleRequest,
-} from '../../../../core/google/client.ts'
+import { driveBase, googleGet, googlePatch, googleRequest } from '../../../../core/google/client.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { openStreamSync } from '../../../../rs/stream.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 
 import type { FlagFact } from '../../../../policy/types.ts'
@@ -41,6 +35,7 @@ import { download, outputPath } from './download.ts'
 import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
 import { encodeText, lossyText } from '../../../../shell/bytes.ts'
+import { GoogleApiError } from '../../../../core/google/errors.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

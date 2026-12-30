@@ -37,13 +37,15 @@ import { WorkspaceRuntime } from '../../runtime/workspace.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
-import { type Judged, refusedWhereItStands, type Walked } from '../node/explain.ts'
+import type { Judged } from '../node/judgment.ts'
 import { programLines, type Word, wordValue } from '../node/inner_lines.ts'
 import { argvFrame, wholeOccurrence } from '../node/occurrence.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteOptions } from './types.ts'
 import type { Runtimes } from './runtimes.ts'
 import { makeAbortError } from '../../utils/abort.ts'
+import { refusedWhereItStands } from '../node/prejudge.ts'
+import type { Walked } from '../node/walk.ts'
 
 /**
  * The policy ladder for one typed line: runtime argument, the placement

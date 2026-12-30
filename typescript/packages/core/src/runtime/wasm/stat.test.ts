@@ -14,7 +14,7 @@
 
 import { expect, it } from 'vitest'
 import { posixStat } from '../stat.ts'
-import { CHAR_MODE, DIR_MODE, FILE_MODE, LINK_MODE } from '../../utils/stat_view.ts'
+import { CHAR_MODE, DIR_MODE, FILE_MODE, LINK_MODE } from '../../utils/constants.ts'
 import { FT_CHR, FT_DIR, FT_REG, FT_SYMLINK, FT_UNKNOWN } from './constants.ts'
 import { filetypeOf, packFdstat, packFilestat, packPrestat } from './stat.ts'
 

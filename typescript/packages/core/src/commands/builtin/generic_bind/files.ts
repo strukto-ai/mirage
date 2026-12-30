@@ -45,18 +45,14 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import { WALK_METADATA_FIELDS } from '../../../view/constants.ts'
 import type { SessionAccess, StatPath } from '../../../view/types.ts'
 import { resolvePathStat } from '../utils/paths.ts'
-import {
-  READ_AHEAD_BYTES,
-  READ_AHEAD_HELD,
-  ReadBatch,
-} from '../../../workspace/dispatcher/read_batch.ts'
+import { ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
 import {
   type FileBatch,
   SearchCursor,
   BatchCollector,
   SearchRowsHeld,
 } from '../../../workspace/dispatcher/search_batch.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import {
   crossesMounts,
@@ -68,21 +64,24 @@ import {
   mountsOf,
   owedNames,
 } from '../utils/links.ts'
-import { LISTINGS_HELD, WALK_ROWS } from '../../../workspace/planner/constants.ts'
+import {
+  LISTINGS_HELD,
+  WALK_ROWS,
+  READ_AHEAD_BYTES,
+  READ_AHEAD_HELD,
+} from '../../../workspace/planner/constants.ts'
 import { excludedBy } from '../grep_select.ts'
 import { isStdin, regularSize } from '../utils/stream.ts'
 import {
-  type ReadTree,
   dispatchedReadTree,
   dispatchedWalkTree,
   listingOptions,
-  type WalkCall,
-  type WalkTree,
   deferSubtrees,
 } from '../../../workspace/planner/walk.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { ReadTree, WalkCall, WalkTree } from '../../../workspace/planner/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.files')
 

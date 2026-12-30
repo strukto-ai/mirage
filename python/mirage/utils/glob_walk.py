@@ -25,12 +25,8 @@ from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.types import GlobLimitError
 from mirage.rs.glob import Glob
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.fnmatch import (
-    EXTGLOB_RE,
-    QUOTED_CHARS,
-    fnmatch,
-    pattern_parts,
-)
+from mirage.utils.constants import EXTGLOB_RE, GLOB_CHARS, QUOTED_CHARS
+from mirage.utils.fnmatch import fnmatch, pattern_parts
 from mirage.utils.hidden import path_visible
 from mirage.utils.key_prefix import rekey
 from mirage.view.types import (
@@ -40,8 +36,6 @@ from mirage.view.types import (
 )
 
 logger = logging.getLogger(__name__)
-
-GLOB_CHARS = ("*", "?", "[")
 
 
 def has_glob_span(pattern: str) -> bool:

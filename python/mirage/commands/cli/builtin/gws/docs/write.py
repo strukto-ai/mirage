@@ -14,8 +14,8 @@
 
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.cli.builtin.gws.format import output_format, render
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.gdocs.write import append_text
 from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import docs_base

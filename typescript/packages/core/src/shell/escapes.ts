@@ -122,10 +122,10 @@ function asText(out: readonly string[]): string {
  * bytes, \u and \U values UTF-8-encoded (surrogates and
  * values past Unicode come out as raw UTF-8-shaped bytes), \cX control
  * characters (X of `?` is DEL, an escaped backslash counts as one
- * operand), and any other or incomplete escape kept verbatim, backslash
- * included. A NUL truncates the rest of this word segment, the C-string
- * behavior; the segment alone is cut, so `x$'a\0b'y` still expands to
- * `xay`.
+ * operand, and only the first byte of a longer character is masked), and
+ * any other or incomplete escape kept verbatim, backslash included. A NUL
+ * truncates the rest of this word segment, the C-string behavior; the
+ * segment alone is cut, so `x$'a\0b'y` still expands to `xay`.
  */
 export function decodeAnsiC(content: string): string {
   const out: string[] = []
@@ -187,16 +187,17 @@ export function decodeAnsiC(content: string): string {
         i += 2
         continue
       }
-      const operand = content[i + 2] ?? ''
-      i += 3
+      const operand = String.fromCodePoint(content.codePointAt(i + 2) ?? 0)
+      i += 2 + operand.length
       if (operand === '\\' && content[i] === '\\') {
         // \c\\ spells an escaped backslash operand; both characters
         // belong to it.
         i += 1
       }
-      const value = operand === '?' ? 0x7f : (operand.toUpperCase().codePointAt(0) ?? 0) & 0x1f
+      const [first = 0, ...rest] = encodeText(operand)
+      const value = operand === '?' ? 0x7f : first & 0x1f
       if (value === 0) return asText(out)
-      out.push(String.fromCharCode(value))
+      out.push(String.fromCharCode(value), ...rest.map(byteChar))
       continue
     }
     out.push(char + marker)

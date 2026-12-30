@@ -16,8 +16,8 @@ import logging
 
 from mirage.core.box.api import search_content
 from mirage.core.box.client import BoxClient
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.resolve import mount_relative_key, path_parts
-from mirage.core.box.transport import BoxApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mounted_path
 

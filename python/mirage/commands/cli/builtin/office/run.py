@@ -19,9 +19,9 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view

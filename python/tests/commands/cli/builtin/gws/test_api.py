@@ -22,10 +22,10 @@ from mirage.commands.cli.builtin.gws import GWS, google_api_client
 from mirage.commands.cli.builtin.gws.api import fill_path, run_gws_method
 from mirage.commands.cli.builtin.gws.format import output_format, render
 from mirage.commands.cli.builtin.gws.methods import GWS_METHODS
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
-from mirage.core.google.client import GoogleApiError
+from mirage.commands.types import Context
 from mirage.core.google.config import GoogleConfig
+from mirage.core.google.errors import GoogleApiError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize

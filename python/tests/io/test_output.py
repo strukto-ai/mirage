@@ -2,10 +2,9 @@ import asyncio
 
 import pytest
 
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
 from mirage.io.output import OutputPipe
-from mirage.io.pipe import CAPACITY
 
 
 @pytest.mark.asyncio
@@ -31,7 +30,7 @@ async def test_drain_waits_for_consumption_or_reader_close(close):
 @pytest.mark.asyncio
 async def test_large_output_is_bounded_and_preserves_stream_order():
     pipe = OutputPipe()
-    data = b"a\x00" * CAPACITY
+    data = b"a\x00" * PIPE_CAPACITY
 
     async def produce():
         await pipe.write("stdout", data)
@@ -41,12 +40,12 @@ async def test_large_output_is_bounded_and_preserves_stream_order():
 
     writing = asyncio.create_task(produce())
     await asyncio.sleep(0)
-    assert pipe.buffered_bytes == CAPACITY
+    assert pipe.buffered_bytes == PIPE_CAPACITY
     assert not writing.done()
     events = []
     async for event in pipe.events():
         assert len(event.data) <= CHUNK_SIZE
-        assert pipe.buffered_bytes <= CAPACITY
+        assert pipe.buffered_bytes <= PIPE_CAPACITY
         events.append(event)
     await writing
     assert all(event.stream == "stdout" for event in events[:-2])
@@ -60,7 +59,7 @@ async def test_large_output_is_bounded_and_preserves_stream_order():
 @pytest.mark.asyncio
 async def test_close_before_read_unblocks_saturated_writer():
     pipe = OutputPipe()
-    await pipe.write("stdout", b"a" * CAPACITY)
+    await pipe.write("stdout", b"a" * PIPE_CAPACITY)
     writing = asyncio.create_task(pipe.write("stderr", b"pending"))
     await asyncio.sleep(0)
     assert not writing.done()
@@ -102,14 +101,14 @@ async def test_late_failure_follows_accepted_stream_events():
 @pytest.mark.asyncio
 async def test_writer_end_preserves_accepted_tags_and_rejects_pending_write():
     pipe = OutputPipe()
-    await pipe.write("stdout", b"a" * CAPACITY)
+    await pipe.write("stdout", b"a" * PIPE_CAPACITY)
     writing = asyncio.create_task(pipe.write("stderr", b"pending"))
     await asyncio.sleep(0)
     pipe.end()
     with pytest.raises(PipeClosed):
         await writing
     events = [event async for event in pipe.events()]
-    assert sum(len(event.data) for event in events) == CAPACITY
+    assert sum(len(event.data) for event in events) == PIPE_CAPACITY
     assert all(event.stream == "stdout" for event in events)
 
 
@@ -133,7 +132,9 @@ async def test_second_reader_does_not_close_first_reader():
 @pytest.mark.asyncio
 async def test_abandoning_events_unblocks_writer():
     pipe = OutputPipe()
-    writing = asyncio.create_task(pipe.write("stdout", b"a" * CAPACITY * 3))
+    writing = asyncio.create_task(
+        pipe.write("stdout", b"a" * PIPE_CAPACITY * 3)
+    )
     events = pipe.events()
     assert len((await anext(events)).data) == CHUNK_SIZE
     await events.aclose()
@@ -145,7 +146,9 @@ async def test_abandoning_events_unblocks_writer():
 @pytest.mark.asyncio
 async def test_cancelled_write_does_not_mislabel_later_stderr():
     pipe = OutputPipe()
-    writing = asyncio.create_task(pipe.write("stdout", b"a" * CAPACITY * 2))
+    writing = asyncio.create_task(
+        pipe.write("stdout", b"a" * PIPE_CAPACITY * 2)
+    )
     await asyncio.sleep(0)
     writing.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -159,14 +162,14 @@ async def test_cancelled_write_does_not_mislabel_later_stderr():
     events = [event async for event in pipe.events()]
     await finishing
     assert all(event.stream == "stdout" for event in events[:-1])
-    assert sum(len(event.data) for event in events[:-1]) == CAPACITY
+    assert sum(len(event.data) for event in events[:-1]) == PIPE_CAPACITY
     assert (events[-1].stream, events[-1].data) == ("stderr", b"warning")
 
 
 @pytest.mark.asyncio
 async def test_concurrent_writes_keep_each_stream_in_acceptance_order():
     pipe = OutputPipe()
-    first = asyncio.create_task(pipe.write("stdout", b"a" * CAPACITY * 2))
+    first = asyncio.create_task(pipe.write("stdout", b"a" * PIPE_CAPACITY * 2))
     await asyncio.sleep(0)
     second = asyncio.create_task(pipe.write("stderr", b"warning"))
 
@@ -178,5 +181,5 @@ async def test_concurrent_writes_keep_each_stream_in_acceptance_order():
     events = [event async for event in pipe.events()]
     await finishing
     assert all(event.stream == "stdout" for event in events[:-1])
-    assert sum(len(event.data) for event in events[:-1]) == CAPACITY * 2
+    assert sum(len(event.data) for event in events[:-1]) == PIPE_CAPACITY * 2
     assert (events[-1].stream, events[-1].data) == ("stderr", b"warning")

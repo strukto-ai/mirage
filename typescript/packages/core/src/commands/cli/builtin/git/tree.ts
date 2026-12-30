@@ -17,17 +17,7 @@ import { GitError } from './errors.ts'
 import { resolveObject, unwrapped } from './revparse.ts'
 import { readCommit, storedItems, type Repo } from './repo.ts'
 import { decoded, rooted } from './seen.ts'
-import type { GitObject } from './types.ts'
-
-/** One tree entry, flattened to a repository-relative path. */
-export interface TreeEntry {
-  readonly oid: string
-  /** git's own octal spelling, e.g. `100644`. */
-  readonly mode: string
-}
-
-/** A flattened tree keyed by repository-relative path. */
-export type Tree = Map<string, TreeEntry>
+import type { GitObject, Tree } from './types.ts'
 
 /**
  * Every blob a tree holds, keyed by repository-relative path.

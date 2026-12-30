@@ -25,12 +25,12 @@ from mirage.commands.builtin.generic.tree import (
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of, mounts_of
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import MetadataFields, PathSpec
+from mirage.workspace.planner.types import ReadTree
 from mirage.workspace.planner.walk import (
-    ReadTree,
     lists_locally,
     paged_subtrees,
     tree_walk,
@@ -109,4 +109,4 @@ async def tree(
     )
 
 
-BUILDER = GenericCommand("tree", tree, facts=facts)
+BUILDER: GenericCommand = GenericCommand("tree", tree, facts=facts)

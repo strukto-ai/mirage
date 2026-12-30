@@ -16,7 +16,7 @@
 from mirage.commands.builtin.generic.mktemp import facts, mktemp_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.utils.paths import vfs_stat_path
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -49,4 +49,6 @@ async def mktemp(
     return await mktemp_generic(texts, ctx, mkdir, write, exists)
 
 
-BUILDER = GenericCommand("mktemp", mktemp, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand(
+    "mktemp", mktemp, write=True, facts=facts
+)

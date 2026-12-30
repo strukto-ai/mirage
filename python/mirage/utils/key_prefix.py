@@ -16,7 +16,7 @@ from bisect import bisect_left
 from collections.abc import Iterator
 
 from mirage.types import PathSpec
-from mirage.utils.fnmatch import QUOTED_CHARS
+from mirage.utils.constants import QUOTED_CHARS
 
 
 def sorted_prefix(keys: list[str], prefix: str) -> Iterator[str]:

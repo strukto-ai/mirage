@@ -14,7 +14,7 @@
 
 import { resolvedRefs } from './history.ts'
 import { exists } from './io.ts'
-import { HEAD } from './constants.ts'
+import { HEAD, MARKER, UNTRACKED_NO } from './constants.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import {
   wildcard,
@@ -25,7 +25,7 @@ import {
 } from './pathspec.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { headEntries, workChanges } from './changes.ts'
 import { requireDirectory } from './discover.ts'
@@ -42,12 +42,12 @@ import { readIndex, writeIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
-import { treeEntries, resolveTree, validPath, type Tree, type TreeEntry } from './tree.ts'
-import { splitMarked, MARKER, checkSwitches, startPoint, requireVfs } from './util.ts'
-import { scan, UNTRACKED_NO } from './worktree.ts'
+import { treeEntries, resolveTree, validPath } from './tree.ts'
+import { splitMarked, checkSwitches, startPoint, requireVfs } from './util.ts'
+import { scan } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { StagedEntry } from './types.ts'
+import type { StagedEntry, Tree, TreeEntry } from './types.ts'
 
 const UNSTAGED_HEADER = 'Unstaged changes after reset:'
 

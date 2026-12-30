@@ -14,13 +14,14 @@
 
 import type { BackendClient } from '../../../core/api/base.ts'
 import type { PathSpec } from '../../../types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { LanguageRuntime } from '../../../runtime/language.ts'
 import { scriptOperand } from '../../../runtime/source.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { execRefusal, notBound, runInterpreter, runtimeVersion } from './interpreter.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 function pythonCommand(
   _client: BackendClient,

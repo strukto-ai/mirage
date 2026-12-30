@@ -23,7 +23,7 @@ import { MountMode, PathSpec, type JsonValue } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { compileSpec } from '../../../spec/compile.ts'
-import type { CommandFnResult } from '../../../config.ts'
+import type { CommandFnResult } from '../../../types.ts'
 import { cliSpecFor } from '../../specs.ts'
 import {
   CHILDREN,

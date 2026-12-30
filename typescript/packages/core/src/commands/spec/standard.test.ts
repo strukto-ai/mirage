@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
 import { IOResult } from '../../io/types.ts'
-import { command } from '../config.ts'
+import { command } from '../registry.ts'
 import { BUILTIN_SPECS, registeredSpec } from './builtins.ts'
 import {
   hasInjectedVersion,

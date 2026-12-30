@@ -20,7 +20,7 @@ import aiohttp
 from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.readdir import readdir
 from mirage.core.gmail.scope import detect_scope
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.types import FileStat, PathSpec

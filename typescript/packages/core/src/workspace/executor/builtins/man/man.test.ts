@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { HIMALAYA } from '../../../../commands/cli/builtin/himalaya/index.ts'
 import { CLI, CLIHandler } from '../../../../commands/cli/types.ts'
-import { Command } from '../../../../commands/config.ts'
+import { Command } from '../../../../commands/types.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../../commands/spec/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { VERSION } from '../../../../version.ts'

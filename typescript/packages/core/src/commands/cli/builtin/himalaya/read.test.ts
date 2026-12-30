@@ -18,7 +18,7 @@ import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { renderMime } from '../../../../core/email/mime.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 import { HIMALAYA } from './index.ts'
 

@@ -29,7 +29,7 @@ from mirage.core.hf_hub.commit import (
     preupload,
 )
 from mirage.core.hf_hub.constants import COMMIT_CHUNK
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 
 
 @pytest.fixture

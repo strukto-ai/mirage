@@ -14,14 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { MemoryExhausted } from './errors.ts'
-import {
-  MAX_BODY_BYTES,
-  MemoryBudget,
-  bodyLimit,
-  checkMemory,
-  memoryRoom,
-  runWithMemory,
-} from './memory.ts'
+import { MemoryBudget, bodyLimit, checkMemory, memoryRoom, runWithMemory } from './memory.ts'
+import { MAX_BODY_BYTES } from './constants.ts'
 
 describe('memory budget', () => {
   it('caps nothing outside a workspace', () => {

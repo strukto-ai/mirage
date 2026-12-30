@@ -45,7 +45,8 @@ from mirage.errors.fs import no_mount
 from mirage.errors.types import NoMountError
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.config import IOConfig
-from mirage.io.memory import MAX_BODY_BYTES, MemoryBudget
+from mirage.io.constants import MAX_BODY_BYTES
+from mirage.io.memory import MemoryBudget
 from mirage.io.network import (
     NetworkRule,
     NetworkSetting,
@@ -58,7 +59,7 @@ from mirage.mount.changes import SERVED_BY, RecentChanges
 from mirage.mount.constants import KERNEL_CACHE_SECONDS
 from mirage.observe.observer import Observer
 from mirage.policy import Decisions, MountRootPolicy, Policies
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import CODE_MODE
 from mirage.runtime.stored import StoredValues
@@ -89,8 +90,10 @@ from mirage.view.types import SessionAccess
 from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.lookup.constants import line_facts
 from mirage.workspace.mount.backends import backend_commands
+from mirage.workspace.mount.constants import DEV_PREFIX
 from mirage.workspace.mount.errors import (
     MountCommandAmbiguous,
+    MountCommandUnsupported,
     SharedStorageError,
 )
 from mirage.workspace.mount.mount import MountEntry
@@ -99,7 +102,6 @@ from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.registry import ToolRegistry
 from mirage.workspace.types import MountRow
 
-DEV_PREFIX = "/dev/"
 logger = logging.getLogger(__name__)
 
 
@@ -121,21 +123,6 @@ class ReadReconciler(Protocol):
 
 
 WriteOut = Callable[[Stage, Caller, list[StagedFile] | None], Awaitable[None]]
-
-
-class MountCommandUnsupported(Exception):
-    """Raised when a path-bound command is unsupported by its backend.
-
-    Rendered in the GNU shape ``<cmd>: <operand>: <reason>`` with the
-    EOPNOTSUPP strerror, naming the offending path like coreutils does;
-    the backend name stays on the exception for programmatic use (#394).
-    """
-
-    def __init__(self, cmd_name: str, backend: str, operand: str) -> None:
-        self.cmd_name = cmd_name
-        self.backend = backend
-        self.operand = operand
-        super().__init__(f"{cmd_name}: {operand}: Operation not supported")
 
 
 def _owning_mount(mounts: list[MountEntry], path: str) -> MountEntry | None:

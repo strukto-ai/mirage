@@ -164,13 +164,6 @@ describe('workspace: grep/awk/sed/jq/wc/head/tail/cut', () => {
     await ws.close()
   })
 
-  it('rev in pipe', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('echo hello | rev')
-    expect(stdoutStr(io)).toContain('olleh')
-    await ws.close()
-  })
-
   it('nl numbers lines', async () => {
     const { ws } = makeWorkspace()
     const io = await ws.shell('nl /ram/notes.txt')

@@ -28,7 +28,7 @@ from mirage.policy import (
     decision_of,
     render_deny,
 )
-from mirage.policy.builtin.output_cap import LINE_NAME
+from mirage.policy.constants import LINE_NAME
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
@@ -36,7 +36,7 @@ from mirage.shell.constants import (
     SIGPIPE_STATUS,
     TIMEOUT_STATUS,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.workspace.utils import command_name
 
 logger = logging.getLogger(__name__)

@@ -18,14 +18,14 @@ from collections.abc import Iterable
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mirage.server.daemon_config import read_daemon_table
-from mirage.server.env import ENV_ALLOWED_HOSTS, ENV_FORWARDED_ALLOW_IPS
-from mirage.server.errors import ErrorCode, HttpError
-from mirage.server.host_validation_constants import (
+from mirage.server.constants import (
     HOST_PATTERN,
     LOOPBACK_HOSTS,
     SAME_ORIGIN_FETCH_SITES,
 )
+from mirage.server.daemon_config import read_daemon_table
+from mirage.server.env import ENV_ALLOWED_HOSTS, ENV_FORWARDED_ALLOW_IPS
+from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.paths import mirage_home
 
 logger = logging.getLogger(__name__)

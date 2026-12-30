@@ -55,7 +55,7 @@ import type { StatusWriter } from '../types.ts'
 import { runCancellable } from '../../utils/abort.ts'
 import type { Substitution } from '../node/types.ts'
 import { STARTUP_VALUES } from './constants.ts'
-import { functionSources, type FunctionSite } from './functions.ts'
+import { functionSources } from './functions.ts'
 import {
   commandsFromDict,
   commandsToDict,
@@ -63,11 +63,9 @@ import {
   decisionToDict,
   scriptsFromDict,
   scriptsToDict,
-  type DecisionJSON,
-  type ScriptJSON,
-  type TreeJSON,
 } from './serialize.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { FunctionSite, DecisionJSON, ScriptJSON, TreeJSON } from './types.ts'
 
 const logger = getLogger('mirage.workspace.session.session')
 

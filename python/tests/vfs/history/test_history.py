@@ -17,7 +17,8 @@ import asyncio
 import pytest
 
 from mirage.errors.types import OperationNotSupportedError
-from mirage.observe.log_entry import EVENT_COMMAND, LogEntry
+from mirage.observe.constants import EVENT_COMMAND
+from mirage.observe.log_entry import LogEntry
 from mirage.observe.observer import Observer
 from mirage.types import FileType, MountMode
 from mirage.vfs.history import HistoryViewVFS

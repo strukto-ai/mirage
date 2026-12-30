@@ -24,7 +24,7 @@ from mirage.commands.builtin.generic_bind.files import (
     file_size,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -75,4 +75,6 @@ async def tail(
     )
 
 
-BUILDER = GenericCommand("tail", tail, aggregate=header_aggregate, read=True)
+BUILDER: GenericCommand = GenericCommand(
+    "tail", tail, aggregate=header_aggregate, read=True
+)

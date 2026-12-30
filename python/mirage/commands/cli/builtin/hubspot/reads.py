@@ -17,9 +17,9 @@ import json
 
 from mirage.commands.cli.builtin.hubspot.filters import filter_group
 from mirage.commands.cli.builtin.hubspot.render import shown
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.constants import (
     ACTIVITIES,

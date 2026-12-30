@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '../../io/cooperative.ts'
-import { CAPACITY } from '../../io/pipe.ts'
+import { CHUNK_SIZE } from '../../io/constants.ts'
+import { PIPE_CAPACITY } from '../../io/constants.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -24,8 +24,9 @@ import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags } from './generic/grep.ts'
-import { PROBE_BLOCK_BYTES, type GrepFlags } from './grep_binary.ts'
+import type { GrepFlags } from './types.ts'
 import { openGrep, streamConfig, streamInput } from './grep_stream.ts'
+import { PROBE_BLOCK_BYTES } from './constants.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -229,7 +230,7 @@ it.each([
 
 const ROWS = ['hit first\n', ...Array<string>(14).fill('miss\n'), 'hit last\n']
 // A shell writer may fill the pipe past the chunk its reader accepted.
-const PIPE_PULLS = 1 + CAPACITY / CHUNK_SIZE
+const PIPE_PULLS = 1 + PIPE_CAPACITY / CHUNK_SIZE
 
 class StreamedRAM extends RAMVFS {
   override readonly readsRanges = false

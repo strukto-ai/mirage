@@ -1,7 +1,7 @@
 import { ConcurrencyLimiter } from '../concurrency/limiter.ts'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE, PIPE_CAPACITY } from './constants.ts'
 import { PipeClosed } from './errors.ts'
-import { BytePipe, CAPACITY } from './pipe.ts'
+import { BytePipe } from './pipe.ts'
 import type { OutputEvent, StreamName } from './types.ts'
 
 /** One ordered output reader, sharing the byte pipe's capacity and chunks. */
@@ -11,7 +11,7 @@ export class OutputPipe {
   private readonly lock = new ConcurrencyLimiter(1)
   private reading = false
 
-  constructor(capacity = CAPACITY) {
+  constructor(capacity = PIPE_CAPACITY) {
     this.pipe = new BytePipe(capacity)
   }
 

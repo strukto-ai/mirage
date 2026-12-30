@@ -16,7 +16,8 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 from itertools import groupby
 from typing import TypeVar
 
-from mirage.io.spool import MEMORY_LIMIT, ByteSlice
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSlice
 
 _Chunk = TypeVar("_Chunk", bound=bytes | bytearray | ByteSlice)
 
@@ -186,16 +187,16 @@ async def run_stream(
     start = group[0][0]
     end = write_end(group, start)
     windows: list[list[tuple[int, bytearray | ByteSlice]]] = [
-        [] for _ in range(-(-(end - start) // MEMORY_LIMIT))
+        [] for _ in range(-(-(end - start) // SPOOL_MEMORY_LIMIT))
     ]
     for at, run in group:
-        first = (at - start) // MEMORY_LIMIT
-        last = (at + len(run) - 1 - start) // MEMORY_LIMIT
+        first = (at - start) // SPOOL_MEMORY_LIMIT
+        last = (at + len(run) - 1 - start) // SPOOL_MEMORY_LIMIT
         for index in range(first, last + 1):
             windows[index].append((at, run))
     for index, writes in enumerate(windows):
-        offset = start + index * MEMORY_LIMIT
-        size = min(MEMORY_LIMIT, end - offset)
+        offset = start + index * SPOOL_MEMORY_LIMIT
+        size = min(SPOOL_MEMORY_LIMIT, end - offset)
         yield overlaid(
             b"", offset, size, await window_writes(writes, offset, size)
         )

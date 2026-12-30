@@ -15,11 +15,7 @@
 import { fromUnits, units } from '../rs/document.ts'
 import { openStreamSync } from '../rs/stream.ts'
 import type { JsonValue } from '../types.ts'
-
-// POSIX NAME_MAX on ext4 and APFS alike, and it counts BYTES. Truncating by
-// characters is the same number only for ASCII: a 100-character CJK title is
-// 300 bytes.
-export const NAME_MAX_BYTES = 255
+import { NAME_MAX_BYTES } from './constants.ts'
 
 const DECODER = new TextDecoder()
 

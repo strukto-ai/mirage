@@ -16,10 +16,10 @@ import { rangedStream, regularInput, resolveSource } from '../../utils/stream.ts
 import { sliceStream } from '../../../../io/stream.ts'
 import { materialize, type ByteSource, type SeekableInput } from '../../../../io/types.ts'
 import { PathSpec, type ReadStreamFn } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { isEnoent } from '../../../../errors/fs.ts'
 import { getLogger } from '../../../../utils/log.ts'
-import { CHUNK_SIZE, chunks } from '../../../../io/cooperative.ts'
+import { chunks } from '../../../../io/cooperative.ts'
 import { memoryRoom } from '../../../../io/memory.ts'
 import { mountsOf } from '../../utils/links.ts'
 import { openStream, closeStream } from '../../../../rs/stream.ts'
@@ -27,6 +27,7 @@ import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { progress } from '../../../../rs/select.ts'
 import type { TailCounts } from './types.ts'
 import { MAX_WINDOW } from './constants.ts'
+import { CHUNK_SIZE } from '../../../../io/constants.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.tail.seek')
 

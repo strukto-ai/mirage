@@ -16,10 +16,11 @@ from collections.abc import Iterable, Mapping
 from yarl import URL
 
 from mirage.auth.http import auth_headers, merged
-from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.constants import MAX_REPLY
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.core.api.http import HTTPClient, joined
+from mirage.core.api.types import ApiResponse
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.constants import METHODS, MULTIPART_MEDIA
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError

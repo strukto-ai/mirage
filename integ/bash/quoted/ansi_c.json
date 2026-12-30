@@ -577,6 +577,40 @@
         "stdout": "same\n2\n2\nx\n1\n1 1 🦊 2 🦊\n8 🦊\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ansi_c_control_escape_masks_the_first_byte",
+      "seq": 930157,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf %s $'\\cß\\cé\\c😀\\ca' | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 03 9f 03 a9 10 9f 98 80 01\n",
+        "stderr": ""
+      }
     }
   ]
 }

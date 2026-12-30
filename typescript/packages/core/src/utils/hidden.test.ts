@@ -33,7 +33,8 @@ import {
   type ShownPaths,
   type Visibility,
 } from '../types.ts'
-import { CycleError, resolveSymlinks } from './path.ts'
+import { resolveSymlinks } from './path.ts'
+import { CycleError } from './errors.ts'
 
 function vis(paths: HiddenPaths | null, shown: ShownPaths | null = null): Visibility {
   return { ...DEFAULT_VISIBILITY, paths, shown }

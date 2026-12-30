@@ -8,18 +8,17 @@ from mirage.commands.builtin.generic.grep import (
     listing_mode,
     max_count,
 )
-from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import (
     matcher_syntax,
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
-from mirage.commands.builtin.grep_select import WalkFilters
 from mirage.commands.builtin.grep_stream import (
     open_grep,
     stream_config,
     stream_input,
 )
+from mirage.commands.builtin.types import GrepFlags, WalkFilters
 from mirage.commands.builtin.utils.constants import (
     GREP_STDIN_LABEL,
     STDIN_OPERAND,

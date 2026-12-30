@@ -22,7 +22,7 @@ import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
 import { DaemonClient } from './client.ts'
 import { readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
 import { ENV_DAEMON_URL, ENV_TOKEN } from './env.ts'
-import { MCP_ENV_NAMES, relayWorkspace } from './mcp.ts'
+import { relayWorkspace } from './mcp.ts'
 
 const tempDirs: string[] = []
 
@@ -34,12 +34,6 @@ function mkTempDir(): string {
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
-describe('mirage mcp', () => {
-  it('reads the mcp config names first', () => {
-    expect(MCP_ENV_NAMES).toEqual(['MIRAGE_MCP_CONFIG', 'MIRAGE_CONFIG'])
-  })
 })
 
 const TOKEN = 'mcp-test-token'

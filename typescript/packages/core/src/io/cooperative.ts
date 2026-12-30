@@ -14,8 +14,7 @@
 import { concat } from '../utils/bytes.ts'
 import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
 import { YieldBudget } from './yield_budget.ts'
-
-export const CHUNK_SIZE = 16 * 1024
+import { CHUNK_SIZE } from './constants.ts'
 
 /**
  * Buffers their producer never writes again, such as mirage-rs output copied

@@ -17,8 +17,8 @@ import { IOResult } from '../../../../../io/types.ts'
 import { gmailBase, type TokenManager } from '../../../../../core/google/client.ts'
 import { mimeTypeFor } from '../../../../../utils/filetype.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
-import type { Attachment, Extras } from '../../../../../core/gmail/send.ts'
-import type { Context } from '../../../../config.ts'
+import type { GmailAttachment, GmailExtras } from '../../../../../core/gmail/types.ts'
+import type { Context } from '../../../../types.ts'
 import type { FlagView } from '../../../../spec/flag_view.ts'
 import { readOperand } from '../../../operand.ts'
 
@@ -26,8 +26,8 @@ import { readOperand } from '../../../operand.ts'
  * Read the recipients and files every sending verb shares; `to` holds more To
  * recipients, for a verb that sets its own.
  */
-export async function extrasOf(fl: FlagView, ctx: Context, to = ''): Promise<Extras> {
-  const attachments: Attachment[] = []
+export async function extrasOf(fl: FlagView, ctx: Context, to = ''): Promise<GmailExtras> {
+  const attachments: GmailAttachment[] = []
   for (const source of fl.asPaths('attach')) {
     const trimmed = rstripSlash(source.virtual)
     const filename = trimmed.slice(trimmed.lastIndexOf('/') + 1)

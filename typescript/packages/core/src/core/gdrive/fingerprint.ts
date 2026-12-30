@@ -12,17 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { NATIVE_RESOURCE_TYPES } from './constants.ts'
+
 function token(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
-
-// Docs, Sheets and Slides: rendered to JSON rather than downloaded, and
-// carrying no content hash.
-export const NATIVE_RESOURCE_TYPES: ReadonlySet<string> = new Set([
-  'gdrive/gdoc',
-  'gdrive/gsheet',
-  'gdrive/gslide',
-])
 
 // The token a Drive file's stat and read both stamp, chosen by kind. Drive
 // gives every file with content an md5 and a head revision. A Doc, Sheet or

@@ -17,7 +17,7 @@ import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   AmbiguousArgumentError,

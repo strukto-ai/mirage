@@ -21,16 +21,9 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
-from mirage.core.api.client import (
-    ApiResponse,
-    AskFn,
-    ReadMode,
-    RetryPolicy,
-    SessionPool,
-    api_request,
-    api_stream,
-)
-from mirage.core.api.errors import ApiError, error_body
+from mirage.core.api.client import SessionPool, api_request, api_stream
+from mirage.core.api.errors import error_body
+from mirage.core.api.types import ApiResponse, AskFn, ReadMode, RetryPolicy
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.constants import (
     CALENDAR_API_BASE,
@@ -51,6 +44,7 @@ from mirage.core.google.constants import (
     UPLOAD_CHUNK,
     WRITE_RETRY_STATUSES,
 )
+from mirage.core.google.errors import GoogleApiError
 from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource
 from mirage.types import JsonValue
@@ -129,16 +123,6 @@ WRITE_RETRY = replace(
     statuses=WRITE_RETRY_STATUSES,
     retry_transport=False,
 )
-
-
-class GoogleApiError(ApiError):
-    """A Google API call that failed, worded with Google's message."""
-
-    def __init__(
-        self, message: str, status: int, reason: str = "unknown"
-    ) -> None:
-        super().__init__(message, status)
-        self.reason = reason
 
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:

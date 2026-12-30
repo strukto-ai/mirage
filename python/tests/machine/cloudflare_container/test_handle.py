@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.machine.cloudflare_container import ContainerMachine
 from mirage.machine.cloudflare_container.constants import (
     BOTH,

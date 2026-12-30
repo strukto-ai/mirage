@@ -37,10 +37,10 @@ from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.builtin.utils.paths import virtual_key
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import bounded_map
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, PathRecord, materialize

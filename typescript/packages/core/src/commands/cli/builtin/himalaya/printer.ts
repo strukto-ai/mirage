@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
-import { MailboxNotFound } from '../../../../core/email/transport.ts'
+import { MailboxNotFound } from '../../../../core/email/errors.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { EmailClient } from '../../../../core/email/client.ts'

@@ -26,7 +26,7 @@ import { LINE_EXECUTOR, isLineExecutor, isProcessExecutor } from './mixin.ts'
 import { UnsupportedExecutionError } from './errors.ts'
 import type { DispatchFn, ExecutionKind, OutputFn, Program, RunAnswer, RunResult } from './types.ts'
 import { RuntimeFiles } from './files.ts'
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import {
   callsAs,
   getCurrentSessionFor,

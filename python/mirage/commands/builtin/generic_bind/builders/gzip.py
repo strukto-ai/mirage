@@ -25,7 +25,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.config import CommandFn, Context
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -65,4 +65,4 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
 
 
 gzip = bind_gzip("gzip")
-BUILDER = GenericCommand("gzip", gzip, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand("gzip", gzip, write=True, facts=facts)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { getCurrentEvaluation } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -28,9 +28,8 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { builtinUsage, identifierLine } from '../shared.ts'
 import { reportJobs } from '../../background.ts'
-import { IDENTIFIER_RE } from '../constants.ts'
+import { IDENTIFIER_RE, AMBIGUOUS_SPEC } from '../constants.ts'
 import {
-  AMBIGUOUS_SPEC,
   jobOfOperand,
   jobResult,
   onMachine,

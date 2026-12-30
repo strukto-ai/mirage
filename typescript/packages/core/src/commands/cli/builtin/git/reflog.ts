@@ -14,17 +14,15 @@
 
 import { showDate } from './dates.ts'
 import { shortenRef } from './ref_fields.ts'
-import { readsCommit, type ReflogEntry } from './format.ts'
+import { readsCommit } from './format.ts'
 import { logDiffFlags, printed, printsDiff } from './log.ts'
-import { ALL_REFS, loadRefs, otherHeads, readHead, REFS_DIR, validRefName } from './refs.ts'
+import { loadRefs, otherHeads, readHead, validRefName } from './refs.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import {
   bareOption,
-  DO_WALK,
   decorations,
   displayed,
-  type LogFlags,
   parseFlags,
   reflogSteps,
   walkOperands,
@@ -33,15 +31,15 @@ import { BadRevisionError, UnrecognizedArgumentError, UnresolvedRevisionError } 
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { configValues, type Repo } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { COMMIT, expandSelector, resolveObject, unwrapped } from './revparse.ts'
+import { expandSelector, resolveObject, unwrapped } from './revparse.ts'
 import { opened } from './session.ts'
 import { checkOperands, maybeBool } from './util.ts'
 import { readNames, readOptional, writeFile } from './io.ts'
 
-import { HEAD, LOGS_DIR } from './constants.ts'
-import type { DateMode, RepoLocation } from './types.ts'
+import { HEAD, LOGS_DIR, ZERO, ALL_REFS, REFS_DIR, DO_WALK, COMMIT_TYPE } from './constants.ts'
+import type { DateMode, RepoLocation, ReflogEntry, LogFlags } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
@@ -50,12 +48,6 @@ const HEAD_LOG = 'logs/HEAD'
 // up to its message: the id before and after, who, and when.
 const STARTED = /^([^~^]*)@\{([0-9]+)\}(?:[~^].*)?$/
 const RECORD = /^\S+ (\S+) (.*?) ?([0-9]+) ([+-])([0-9]{2})([0-9]{2})$/
-export const ZERO = '0'.repeat(40)
-// What a move of HEAD or a new branch records in the reflog. There is no
-// committer there, only a ref moving, so the stated identity commit uses is
-// reused.
-export const IDENTITY = 'mirage <mirage@localhost>'
-
 /**
  * One reflog line, in git's own format.
  *
@@ -206,7 +198,7 @@ export async function namedLog(
 async function logStart(repo: Repo, revision: string): Promise<[string, number | null] | null> {
   try {
     const obj = await resolveObject(repo, revision)
-    if (revision.includes(':') || (await unwrapped(repo, obj, revision)).type !== COMMIT)
+    if (revision.includes(':') || (await unwrapped(repo, obj, revision)).type !== COMMIT_TYPE)
       return null
     const selector = STARTED.exec(revision)
     const ref = await expandSelector(repo, selector?.[1] ?? revision, revision)

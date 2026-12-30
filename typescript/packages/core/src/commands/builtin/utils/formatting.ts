@@ -23,8 +23,6 @@ import {
 import { systemNow } from '../../../utils/clock.ts'
 import { parseIso } from '../../../utils/dates.ts'
 import {
-  ALL_MODE_BITS,
-  BLOCK_UNIT,
   blockCount,
   contentSize,
   fileMode,
@@ -40,6 +38,8 @@ import {
   FIND_OLD_SECONDS,
   LS_RECENT_SECONDS,
   MONTHS,
+  STAT_FAILED_KEY,
+  UNKNOWN_NAME,
 } from './constants.ts'
 import {
   groupId,
@@ -48,11 +48,12 @@ import {
   ownerId,
   ownerLabel,
   ownerName,
-  UNKNOWN_NAME,
   type Identity,
 } from './identity.ts'
 import { gnuStrftime } from './strftime.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { ALL_MODE_BITS, BLOCK_UNIT } from '../../../utils/constants.ts'
+import type { BlockSize, LsColumns } from './types.ts'
 
 // What a stat field a VFS cannot know renders as, in `stat -c` and in
 // the inode column of `find -ls`.
@@ -62,45 +63,7 @@ export const UNKNOWN_STAT_FIELD = '?'
 // names another, GNU's default output block size.
 export const LS_BLOCK = 1024
 
-// FileStat.extra key marking an `ls` row whose stat failed: the listing
-// named the entry, so GNU keeps its row, and every fact only a stat
-// supplies prints as UNKNOWN_STAT_FIELD. Its type is a directory's when
-// the listing slash-marked it, and unknown otherwise.
-export const STAT_FAILED_KEY = 'stat_failed'
-
 const EPOCH = new Date(0)
-
-/** How --block-size scales the size column: bytes per printed unit
- * (sizes round up), the suffix GNU prints after the count, and the
- * human base (1024 for human-readable, 1000 for si) when it is one of
- * the two -h scales instead of a fixed divisor. */
-export interface BlockSize {
-  readonly divisor: bigint
-  readonly suffix: string
-  readonly humanBase: number | null
-}
-
-/** Which columns an `ls` row carries and how its time is spelled: -g
- * drops the owner, -o the group, -n prints both as ids, --author adds the
- * owner after the group; -i leads with the inode column and -Z puts the
- * context column before the size, each `?` since a VFS has no inode or
- * context; -s leads with the blocks each entry takes, after the inode;
- * timeKind picks the timestamp; timeStyle is `locale` (the six-month
- * rule), `full-iso`, `long-iso`, `iso` or `+FORMAT`; zone is the one the
- * command's `TZ` names, UTC when unset, which the time column reads in. */
-export interface LsColumns {
-  readonly owner: boolean
-  readonly group: boolean
-  readonly numeric: boolean
-  readonly author: boolean
-  readonly inode: boolean
-  readonly blocks: boolean
-  readonly context: boolean
-  readonly timeKind: LsTimeKind
-  readonly timeStyle: string
-  readonly blockSize: BlockSize | null
-  readonly zone: Zone
-}
 
 export const DEFAULT_COLUMNS: LsColumns = Object.freeze({
   owner: true,
@@ -202,11 +165,12 @@ function parseWhen(modified: string | null | undefined): Date | null {
 }
 
 // GNU's "recent" test: within the last half year and not in the future
-// for ls, findutils' wider window for `find -ls`.
+// for ls, findutils' wider window for `find -ls`. A time the clock still
+// reads is not ahead of it.
 function isRecent(when: number, findRule: boolean): boolean {
   const now = systemNow()
   if (findRule) return !(now > when + FIND_OLD_SECONDS || when > now + FIND_FUTURE_SECONDS)
-  return now - LS_RECENT_SECONDS < when && when < now
+  return now - LS_RECENT_SECONDS < when && when <= now
 }
 
 // The time column on `zone`'s clock: `Mon DD HH:MM` for a recent time,

@@ -12,13 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.jq.errors import JqCompileError, load_failure
+from mirage.core.jq.errors import JqCompileError, JqError, load_failure
 from mirage.core.jq.eval import Ending, Engine, local_zone
-from mirage.core.jq.types import (
-    STDIN_NAME,
-    JqError,
-    JqHalt,
-)
+from mirage.core.jq.types import STDIN_NAME, JqHalt
 
 __all__ = [
     "STDIN_NAME",

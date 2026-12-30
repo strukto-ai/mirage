@@ -40,9 +40,9 @@ from mirage.commands.builtin.rg_scan import (
     walk_haystacks,
 )
 from mirage.commands.builtin.utils.wrap import to_pathspec
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.ram.fs.mkdir import mkdir
 from mirage.core.ram.fs.read import read
 from mirage.core.ram.fs.readdir import readdir

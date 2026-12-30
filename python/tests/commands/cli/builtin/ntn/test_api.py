@@ -22,8 +22,8 @@ from mirage.commands.cli.builtin.ntn.api import (
     api,
     classify,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.io.errors import MemoryExhausted

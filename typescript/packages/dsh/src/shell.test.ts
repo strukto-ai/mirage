@@ -15,7 +15,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { ShellExecSpec, ShellExecutor, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import type { CLI } from '@struktoai/mirage-core/commands/cli/types'
-import { command, type Command } from '@struktoai/mirage-core/commands/config'
+import { command } from '@struktoai/mirage-core/commands/registry'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { IOResult } from '@struktoai/mirage-core/io/types'
 import { MountMode } from '@struktoai/mirage-core/types'
@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MirageService } from './service.ts'
 import type { MirageShellConfig } from './shell.ts'
 import { MirageShellExecutor } from './shell.ts'
+import type { Command } from '@struktoai/mirage-core/commands/types'
 
 const DEC = new TextDecoder()
 

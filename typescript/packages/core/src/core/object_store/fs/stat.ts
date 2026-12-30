@@ -21,7 +21,7 @@ import * as kp from '../../../utils/key_prefix.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
-import type { ObjectMeta, ObjectStoreDriver, StatFn } from '../driver.ts'
+import type { ObjectMeta, ObjectStoreDriver, StatFn } from '../types.ts'
 
 /**
  * Whether any key sits under `pfx`; a refused probe is EACCES. A grant

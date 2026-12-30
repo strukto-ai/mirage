@@ -20,8 +20,8 @@ import { closeStream, openStream } from '../../../rs/stream.ts'
 import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
 import { startsWith } from '../../../utils/bytes.ts'
-import { type GzipDataError, describeEncoder } from '../../../utils/compress.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import { describeEncoder } from '../../../utils/compress.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { quoteText } from '../../quote.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -48,6 +48,7 @@ import {
   compressFiles,
   lastTyped,
 } from './compressor.ts'
+import type { GzipDataError } from '../../../utils/errors.ts'
 
 // The presets, keyed as the spec names them.
 const PRESETS: Readonly<Record<string, number>> = {

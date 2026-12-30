@@ -18,17 +18,11 @@ import {
   liveCallers,
   bindCaller,
 } from '../context/session_context.ts'
-import {
-  LostPaths,
-  type OpLog,
-  OpRecord,
-  RecordIndex,
-  STAMP_FINGERPRINT_OPS,
-  type Recorder,
-} from './record.ts'
+import { LostPaths, type OpLog, OpRecord, RecordIndex, type Recorder } from './record.ts'
 import type { ProcessId } from '../execution/types.ts'
 import type { PathSpec } from '../types.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
+import { STAMP_FINGERPRINT_OPS } from './constants.ts'
 
 const SYSTEM_CLOCK = new SystemClock()
 

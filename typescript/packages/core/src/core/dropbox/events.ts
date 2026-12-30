@@ -21,7 +21,7 @@ import type { DeltaHook } from '../../events/base.ts'
 import { changesUnder } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
 import { continueFolder, latestCursor, type DropboxEntry } from './api.ts'
-import { DropboxApiError } from './transport.ts'
+import { DropboxApiError } from './errors.ts'
 import { dropboxPathOf } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
 

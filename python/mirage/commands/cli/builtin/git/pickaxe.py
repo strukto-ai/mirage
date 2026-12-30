@@ -12,39 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import dataclass
 
 from dulwich.repo import BaseRepo
 
+from mirage.commands.cli.builtin.git.constants import BINARY_SNIFF
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
 from mirage.commands.cli.builtin.git.patch import blob_data, byte_lines
-from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
+from mirage.commands.cli.builtin.git.types import Pickaxe
 from mirage.rs.regex import PosixRegex
 from mirage.shell.bytes import byte_view
-
-
-@dataclass(frozen=True, slots=True)
-class Pickaxe:
-    """A ``-S`` or ``-G`` search, which git runs on every file pair a
-    diff compares, once renames are paired.
-
-    Args:
-        needle (bytes | PosixRegex | None): ``-S``'s string, or its
-            pattern under ``--pickaxe-regex``; None for ``-G``.
-        changed (PosixRegex | None): ``-G``'s pattern; None for ``-S``.
-        ignore_case (bool): ``-i``, which folds a ``-S`` string's ASCII
-            letters.
-        force_text (bool): ``--text``: ``-G`` reads a binary side's
-            lines too.
-        every (bool): ``--pickaxe-all``: one matching pair keeps every
-            pair its comparison found.
-    """
-
-    needle: bytes | PosixRegex | None = None
-    changed: PosixRegex | None = None
-    ignore_case: bool = False
-    force_text: bool = False
-    every: bool = False
 
 
 def contains(text: str, pattern: PosixRegex) -> int:

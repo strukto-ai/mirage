@@ -27,7 +27,7 @@ from mirage.shell.console import JobConsole
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec, word_text
-from mirage.workspace.executor.builtins.scope import _scope_path
+from mirage.workspace.executor.builtins.scope import scope_path
 from mirage.workspace.executor.builtins.script.script import (
     names_stdin,
     read_script_text,
@@ -108,7 +108,7 @@ async def _source_file(
     if found is None:
         found = (
             name,
-            await _read_source(dispatch, _scope_path(path), session.cwd),
+            await _read_source(dispatch, scope_path(path), session.cwd),
         )
     origin, text = found
     if text is not None:
@@ -157,7 +157,7 @@ async def handle_source(
             they finish, None to return them.
         name (str): the builtin as typed, ``source`` or ``.``.
     """
-    raw = _scope_path(path)
+    raw = scope_path(path)
     if word_text(path) == "":
         return script_error(
             shell_voice(), "No such file or directory", 1, command="source "

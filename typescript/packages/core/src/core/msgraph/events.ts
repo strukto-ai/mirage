@@ -17,10 +17,11 @@ import { changesUnder, folderPath, justMade, movedBelow, settle } from '../../ev
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { sortedJson } from '../../utils/sort.ts'
-import { encodedPath, GraphError, graphGet, idSegment } from './client.ts'
+import { encodedPath, graphGet, idSegment } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { parentId } from './drive.ts'
 import { getLogger } from '../../utils/log.ts'
+import { GraphError } from './errors.ts'
 
 const logger = getLogger('mirage.core.msgraph.events')
 

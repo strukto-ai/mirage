@@ -17,8 +17,7 @@ import { LanguageRuntime } from '../language.ts'
 import type { Argv0Rules } from '../source.ts'
 import type { Language, OutputFn, RunResult } from '../types.ts'
 import type { ConfigFields, RuntimeOptions } from '../config.ts'
-import { PYTHON_COMMANDS } from '../constants.ts'
-import { PAYLOAD_ARGV0, STDIN_ARGV0 } from './execution.ts'
+import { PYTHON_COMMANDS, PAYLOAD_ARGV0, STDIN_ARGV0 } from '../constants.ts'
 
 /** CPython's own four answers, pinned on 3.12.13/3.13.7. */
 export const CPYTHON_ARGV0: Argv0Rules = {

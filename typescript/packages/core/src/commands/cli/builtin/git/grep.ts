@@ -14,7 +14,7 @@ import {
   type Span,
 } from '../../../../rs/regex.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
@@ -34,7 +34,7 @@ import {
 } from './errors.ts'
 import { assumed, intentToAdd, readIndex, skipWorktree } from './index_file.ts'
 import { exists, isDirectory, isLink, readOptional } from './io.ts'
-import { GITIGNORE, IgnoreStack } from './ignore.ts'
+import { IgnoreStack } from './ignore.ts'
 import {
   folderPattern,
   namedFile,
@@ -47,18 +47,26 @@ import {
   visibleEntries,
   wildcard,
 } from './pathspec.ts'
-import { FileCount, UNTRACKED_ALL, scan } from './worktree.ts'
+import { FileCount, scan } from './worktree.ts'
 import { quotePath, relativePath } from './render.ts'
-import { EXECUTABLE, EXECUTABLE_MODE, REGULAR, REGULAR_MODE } from './constants.ts'
+import {
+  EXECUTABLE,
+  EXECUTABLE_MODE,
+  REGULAR,
+  REGULAR_MODE,
+  GITIGNORE,
+  UNTRACKED_ALL,
+  BINARY_SNIFF,
+} from './constants.ts'
 import { blobData } from './patch.ts'
 import { configBool, type Repo } from './repo.ts'
 import { opened, requireWorkTree } from './session.ts'
-import { BINARY_SNIFF } from './summary.ts'
 import { resolveObject, unwrapped } from './revparse.ts'
 import { placeNamed, shownEntries } from './seen.ts'
-import { resolveTree, treeEntries, type TreeEntry } from './tree.ts'
+import { resolveTree, treeEntries } from './tree.ts'
 import { checkSwitches, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import type { TreeEntry } from './types.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 

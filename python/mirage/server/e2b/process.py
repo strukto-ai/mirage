@@ -8,8 +8,9 @@ import re
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY
+from mirage.server.constants import MAX_REQUEST_PART
 from mirage.server.e2b import constants
 from mirage.server.e2b.connect import StartCommand, decode_start, end_stream
 from mirage.server.e2b.errors import (
@@ -21,7 +22,6 @@ from mirage.server.e2b.routing import require_sandbox
 from mirage.server.e2b.sandbox import Sandbox
 from mirage.server.e2b.stream import ProcessResponse, remaining_seconds
 from mirage.server.errors import ErrorCode, HttpError
-from mirage.server.multipart import MAX_REQUEST_PART
 from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ async def _control(
         process.stdin = None
     else:
         data = _input_bytes(request)
-        if len(data) + stdin.buffered_bytes > CAPACITY:
+        if len(data) + stdin.buffered_bytes > PIPE_CAPACITY:
             return _failure(
                 429, "resource_exhausted", "command stdin buffer is full"
             )

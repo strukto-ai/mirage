@@ -22,16 +22,12 @@ from langfuse.api.client import AsyncLangfuseAPI
 from langfuse.api.core.api_error import ApiError as SdkError
 from langfuse.api.core.pydantic_utilities import UniversalBaseModel
 
-from mirage.core.api.errors import ApiError
 from mirage.core.api.paginate import cursor_pages
 from mirage.core.langfuse.constants import PAGE_SIZE
+from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.errors.fs import enoent
 
 T = TypeVar("T")
-
-
-class LangfuseApiError(ApiError):
-    """A Langfuse call that answered with a status the caller cannot use."""
 
 
 async def _answer(pending: Awaitable[T]) -> T:

@@ -123,3 +123,7 @@ export const SECRET_CONFIG_FIELDS: ReadonlySet<string> = new Set([
 
 /** The code mode a program's functions answer as when the workspace names none: Codex's. Mirrors Python's CODE_MODE. */
 export const CODE_MODE: CodeMode = 'codex'
+
+// argv[0] for the two entry points that do not read it off the command line.
+export const PAYLOAD_ARGV0 = '-c'
+export const STDIN_ARGV0 = '-'

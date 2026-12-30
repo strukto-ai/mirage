@@ -20,3 +20,20 @@ class DiscordMessage(TypedDict):
     attachments: NotRequired[list[dict[str, Any]]]
     author: NotRequired[dict[str, str]]
     content: NotRequired[str]
+
+
+class DiscordChannel(TypedDict):
+    id: str
+    name: NotRequired[str]
+    type: NotRequired[int]
+    last_message_id: NotRequired[str | None]
+
+
+class DiscordGuild(TypedDict):
+    id: str
+    name: NotRequired[str]
+
+
+class DiscordMember(TypedDict):
+    user: NotRequired[dict[str, str]]
+    nick: NotRequired[str | None]

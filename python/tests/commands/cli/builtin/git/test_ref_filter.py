@@ -18,7 +18,7 @@ from mirage.commands.cli.builtin.git.ref_filter import (
     list_mode_option,
     without_filter_values,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 
 
 def _words(verb: str, *argv: str) -> list[FilterWord]:

@@ -11,17 +11,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
-import type { Context } from '../../commands/config.ts'
+import type { Context } from '../../commands/types.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../commands/spec/types.ts'
 import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
 import { networkBound, type NetworkRule } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { EVENT_COMMAND, EVENT_RESULT } from '../../observe/log_entry.ts'
+import { EVENT_COMMAND, EVENT_RESULT } from '../../observe/constants.ts'
 import type { AskHandler } from '../../policy/decisions.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -42,7 +43,6 @@ import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { toStateDict } from '../snapshot/state.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
-import { unrefusedNodes } from '../node/explain.ts'
 import { SessionState } from '../session/session.ts'
 import { captureLogs } from '../../test-utils.ts'
 import {
@@ -57,6 +57,7 @@ import { Workspace } from './workspace.ts'
 vi.setConfig({ testTimeout: 30_000 })
 
 const FakeConfig = z.strictObject({})
+
 type FakeConfig = z.infer<typeof FakeConfig>
 
 function countingSource(fields: Record<string, string>): {
@@ -2062,6 +2063,7 @@ const AccountConfig = z.strictObject({
   account: z.string().default('default'),
   token: z.string().optional(),
 })
+
 type AccountConfig = z.infer<typeof AccountConfig>
 
 function accountSource(): (config: AccountConfig, ref: string) => Promise<ResolvedSecret> {
@@ -2612,41 +2614,6 @@ describe('planning a long stored body', () => {
       await ws.close()
     }
   })
-
-  it('is placed once by the policy pass', async () => {
-    const ws = makeWs(undefined, ruled('deny', 'printenv', 'printenv is off'))
-    try {
-      const counts: number[] = []
-      for (const size of [5, 50]) {
-        let reads = 0
-        const counted = (node: TSNodeLike, field: string | symbol): unknown => {
-          if (field === 'text' && node.type === 'function_definition') reads += 1
-          return Reflect.get(node, field)
-        }
-        const session = planningSession({ f: 'echo $TOKEN\ng() { :; }\n'.repeat(size) })
-        const budget = new YieldBudget()
-        const nodes = (await lineNodes(parse('f'), session, budget)).map((node, at) =>
-          at === 0 ? node : seen(node, counted),
-        )
-        const served = await unrefusedNodes(
-          nodes,
-          session,
-          ws.registry,
-          ws.namespace,
-          { claimed: [], parent: null, origin: null },
-          (text) => parse(text),
-          budget,
-          false,
-        )
-        expect(served).toHaveLength(2 * size + 1)
-        counts.push(reads)
-      }
-      expect(counts[0]).toBeGreaterThan(0)
-      expect(counts[1]).toBe(counts[0])
-    } finally {
-      await ws.close()
-    }
-  })
 })
 
 // What a statement reads before a mask, or past one that is not its own, is
@@ -3045,46 +3012,6 @@ it('a CLI refused in a stored body drops only its own reads', async () => {
   }
 })
 
-const CAT_REFUSED = { mounts: { '/secret': { commands: { cat: 'deny' } } } }
-
-// A function shadows the command, so only a program run is refused.
-it.each([
-  ['probe', 'probe', { paths: { hide: ['/secret'] }, commands: { '*': 'allow' } }],
-  ['probe', 'probe', { commands: { '*': 'deny' } }],
-  ['timeout 5 printenv TOKEN', 'timeout', { commands: { printenv: 'deny' } }],
-  ['cat secret', 'cat', CAT_REFUSED],
-  ['timeout 5 cat secret', 'cat', CAT_REFUSED],
-  ["eval 'cat secret'", 'cat', CAT_REFUSED],
-  ['/tmp/cat secret', 'cat', CAT_REFUSED],
-])('the policy pass takes how the line runs: %s', async (line, shadowed, profile) => {
-  const ws = new Workspace(
-    { '/': new RAMVFS() },
-    { mode: MountMode.WRITE, profiles: { p: SessionProfile(profile) } },
-  )
-  try {
-    ws.registerCli('probe', probeCli(FakeConfig), {})
-    const session = ws.createSession('s', { profile: 'p' })
-    await ws.shell(`${shadowed}() { :; }`, { sessionId: 's' })
-    expect(session.functions).toHaveProperty(shadowed)
-    const root = parse(line)
-    const served = (asProgram: boolean): Promise<TSNodeLike[]> =>
-      unrefusedNodes(
-        [root],
-        session,
-        ws.registry,
-        ws.namespace,
-        { claimed: [], parent: null, origin: null },
-        (text) => parse(text),
-        new YieldBudget(),
-        asProgram,
-      )
-    expect(await served(false)).toEqual([root])
-    expect(await served(true)).toEqual([])
-  } finally {
-    await ws.close()
-  }
-})
-
 type Act = (ws: Workspace) => Promise<void> | void
 
 // Runs a line, calling `acts.get(n)` at its nth turn. Returns its turns.
@@ -3116,28 +3043,36 @@ async function runActing(
 const installProbe: Act = (ws) => {
   ws.registerCli('probe', probeCli(FakeConfig), {})
 }
+
 const uninstallProbe: Act = (ws) => ws.unregisterCli('probe')
+
 const cliReading = (env?: string): CLI => {
   const token = new Argument('--token', env === undefined ? {} : { env })
   const spec = new CommandSpec({ name: 'probe', arguments: [token] })
   return new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } })
 }
+
 const installOther: Act = (ws) => {
   ws.registerCli('probe', cliReading('OTHER_ROOT'))
 }
+
 const replaceProbe: Act = async (ws) => {
   await uninstallProbe(ws)
   await installOther(ws)
 }
+
 const rewriteBody: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $OTHER_ROOT; }'
 }
+
 const pointX: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).vars.set('x', makeVar('OTHER_ROOT'))
 }
+
 const shadowProbe: Act = (ws) => {
   ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
 }
+
 const uncoverProbe: Act = (ws) => {
   delete ws.getSession(ws.defaultSessionId).functions.probe
 }

@@ -33,18 +33,13 @@ import {
 } from '../../../builtin/rg_glob.ts'
 import { GlobError } from '../../../builtin/errors.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
-import {
-  dispatchedReadTree,
-  WalkBudget,
-  treeWalk,
-  type WalkCall,
-} from '../../../../workspace/planner/walk.ts'
+import { dispatchedReadTree, WalkBudget, treeWalk } from '../../../../workspace/planner/walk.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
 import { type IgnoreReader, dirRules, osErrorText, rootStack } from '../../../builtin/rg_scan.ts'
 import { dispatchOf, linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
 import { beforeFullWalk } from '../../../builtin/utils/tree.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { argumentDest, compileSpec } from '../../../spec/compile.ts'
 import { flagKwargName } from '../../../spec/constants.ts'
@@ -68,6 +63,7 @@ import {
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import type { WalkCall } from '../../../../workspace/planner/types.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.ast_grep')
 
@@ -789,7 +785,7 @@ async function loadRules(
     parsed.push(await parseRules(process, inline, 'INLINE_RULES', null))
     sources.push({ yaml: inline, id: null })
   } else if (rule !== undefined) {
-    const name = rule.rawPath || rule.virtual
+    const name = rule.rawPath
     const text = await fileText(vfs, rule, READ_RULE, name, maxMemory)
     parsed.push(await parseRules(process, text, name, stem(rule)))
     sources.push({ yaml: text, id: stem(rule) })
@@ -1041,7 +1037,7 @@ async function execute(
       stat = await vfs.stat(root)
     } catch (error) {
       if (!isFsError(error)) throw error
-      warn(`ERROR: ${root.rawPath || root.virtual}: ${osErrorText(error)}\n`)
+      warn(`ERROR: ${root.rawPath}: ${osErrorText(error)}\n`)
       continue
     }
     roots.push(root)
@@ -1213,7 +1209,7 @@ async function execute(
     }
   } else
     for (const root of roots) {
-      const shown = paths.length ? root.rawPath || root.virtual : '.'
+      const shown = paths.length ? root.rawPath : '.'
       for await (const [path, display] of files(
         vfs,
         root,

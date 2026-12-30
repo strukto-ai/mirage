@@ -11,10 +11,8 @@ from dataclasses import dataclass
 from functools import partial
 from typing import cast
 
-from mirage.commands.builtin.utils.random_source import (
-    RandomSource,
-    RandomSourceError,
-)
+from mirage.commands.builtin.errors import RandomSourceError
+from mirage.commands.builtin.utils.random_source import RandomSource
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
@@ -23,7 +21,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import (
     OutputStream,
@@ -119,7 +117,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> ShufFlags | IOResult:
     fl = FlagView(flags, spec=SPECS["shuf"])
     # GNU compares two -o by the words typed, which the tape holds resolved.
     words = {
-        option: iter(p.raw_path or p.virtual for p in fl.as_paths(option))
+        option: iter(p.raw_path for p in fl.as_paths(option))
         for option in ("output", "random_source")
     }
     typed = [
@@ -386,7 +384,7 @@ async def shuf_generic(
     if input_range is not None:
         if paths:
             # GNU: -i names the input, so a file operand is one too many.
-            word = paths[0].raw_path or paths[0].virtual
+            word = paths[0].raw_path
             raise ValueError(
                 f"shuf: extra operand '{quote_text(word)}'" + _TRY_HELP
             )
@@ -415,7 +413,7 @@ async def shuf_generic(
     else:
         if len(paths) > 1:
             # GNU: shuf reads one input, so a second file is one too many.
-            word = paths[1].raw_path or paths[1].virtual
+            word = paths[1].raw_path
             raise ValueError(
                 f"shuf: extra operand '{quote_text(word)}'" + _TRY_HELP
             )

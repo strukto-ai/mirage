@@ -45,8 +45,8 @@ from mirage.commands.cli.builtin.git.types import QuoteStyle, RefKind
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text

@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from mirage.core.box.api import (
-    BoxItem,
     get_file_info,
     get_folder_info,
     list_folder_items,
@@ -29,7 +28,8 @@ from mirage.core.box.constants import (
     SHA1,
     TRASH_FOLDER_ID,
 )
-from mirage.core.box.transport import BoxApiError
+from mirage.core.box.errors import BoxApiError
+from mirage.core.box.types import BoxItem
 from mirage.core.hierarchy.probe import parent_spec
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import FileStat, FileType, PathSpec

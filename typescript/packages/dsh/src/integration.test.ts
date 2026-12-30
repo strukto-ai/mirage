@@ -30,7 +30,7 @@ import type { MirageFsConfig } from './fs.ts'
 import { MirageService } from './service.ts'
 import { MirageShellExecutor } from './shell.ts'
 import type { SaveTextSpill } from '@deepseek-ai/dsh-spill'
-import { MirageSpillStore } from './spill-store.ts'
+import { MirageSpillStore } from './spill_store.ts'
 import type { ShellExecSpec, ShellExecutor, ShellRunResult } from '@deepseek-ai/dsh-shell'
 
 /** A foreground run, as dsh's own tools await one: the execution's result. */

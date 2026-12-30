@@ -20,7 +20,6 @@ from mirage.commands.builtin.constants import C_SPACE
 DECIMAL = re.compile(rf"{C_SPACE}([+-]?)([0-9]+)")
 LONG_MIN = -(2**63)
 LONG_MAX = 2**63 - 1
-INT_MAX = 2**31 - 1
 
 
 def atoi(text: str) -> int:
@@ -60,4 +59,4 @@ def bounded_decimal(digits: str, bound: int) -> int | None:
     return value if value < bound else None
 
 
-__all__ = ["INT_MAX", "atoi", "bounded_decimal"]
+__all__ = ["atoi", "bounded_decimal"]

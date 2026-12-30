@@ -15,8 +15,13 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from mirage.core.api.client import AskFn
+from mirage.core.api.types import AskFn
 from mirage.core.gmail import history, labels, messages
+from mirage.core.gmail.types import (
+    GmailLabel,
+    GmailMessageRaw,
+    GmailMessageStub,
+)
 from mirage.core.google.client import TokenManager
 
 
@@ -28,18 +33,16 @@ class GmailApi(Protocol):
     implementation is served there.
     """
 
-    async def list_labels(self) -> list[labels.GmailLabel]: ...
+    async def list_labels(self) -> list[GmailLabel]: ...
 
     async def list_messages(
         self,
         label_id: str | None = None,
         query: str | None = None,
         max_results: int = 50,
-    ) -> list[messages.GmailMessageStub]: ...
+    ) -> list[GmailMessageStub]: ...
 
-    async def get_message_raw(
-        self, message_id: str
-    ) -> messages.GmailMessageRaw: ...
+    async def get_message_raw(self, message_id: str) -> GmailMessageRaw: ...
 
     async def get_attachment(
         self, message_id: str, attachment_id: str, size: int
@@ -66,7 +69,7 @@ class GmailClient:
     token_manager: TokenManager
     ask: AskFn | None = None
 
-    async def list_labels(self) -> list[labels.GmailLabel]:
+    async def list_labels(self) -> list[GmailLabel]:
         return await labels.list_labels(self.token_manager, self.ask)
 
     async def list_messages(
@@ -74,14 +77,12 @@ class GmailClient:
         label_id: str | None = None,
         query: str | None = None,
         max_results: int = 50,
-    ) -> list[messages.GmailMessageStub]:
+    ) -> list[GmailMessageStub]:
         return await messages.list_messages(
             self.token_manager, label_id, query, max_results, self.ask
         )
 
-    async def get_message_raw(
-        self, message_id: str
-    ) -> messages.GmailMessageRaw:
+    async def get_message_raw(self, message_id: str) -> GmailMessageRaw:
         return await messages.get_message_raw(
             self.token_manager, message_id, self.ask
         )

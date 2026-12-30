@@ -22,7 +22,6 @@ import type { Argument, CommandSpec } from '../spec/types.ts'
 import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
-export const COBRA_EXIT = 1
 const SUGGESTION_DISTANCE = 2
 const UNKNOWN_OPTION = 'unknown option: '
 const NEEDS_VALUE_HEAD = "error: option '"

@@ -2,9 +2,9 @@ from typing import Any
 
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.notion.client import NotionClient
+from mirage.core.notion.errors import NotionAPIError
 from mirage.core.notion.normalize import page_segment_name
 from mirage.core.notion.pages import get_page
-from mirage.core.notion.transport import NotionAPIError
 from mirage.errors.fs import enoent
 
 

@@ -38,7 +38,8 @@ from mirage.shell.constants import (
 from mirage.shell.errors import ArithError
 from mirage.types import FileStat, FileType, MountMode, PathSpec, word_text
 from mirage.utils.dates import iso_timestamp
-from mirage.utils.path import CycleError, dotted_spelling, resolve_path
+from mirage.utils.errors import CycleError
+from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.builtins.condition.constants import (
     FILE_PAIR_BINARY,
     FILE_UNARY,
@@ -52,7 +53,7 @@ from mirage.workspace.executor.builtins.condition.errors import CondError
 from mirage.workspace.executor.builtins.condition.types import CondContext
 from mirage.workspace.executor.builtins.constants import TARGET_RE
 from mirage.workspace.executor.builtins.links import follow_paths
-from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
+from mirage.workspace.executor.builtins.scope import scope_path
 from mirage.workspace.executor.builtins.shared import abs_path
 from mirage.workspace.session.state import element_is_set, nameref_target
 
@@ -90,7 +91,7 @@ def operand_scope(ctx: CondContext, val: str | PathSpec) -> PathSpec:
         spelled = dotted_spelling(val, ctx.session.cwd) or resolve_path(
             val, ctx.session.cwd
         )
-    return _to_scope(
+    return PathSpec.from_str_path(
         ctx.links.resolve(spelled) if ctx.links is not None else spelled
     )
 
@@ -422,7 +423,7 @@ async def _pair_stat(ctx: CondContext, val: str | PathSpec) -> FileStat | None:
         ctx (CondContext): evaluation context.
         val (str | PathSpec): operand as typed or classified.
     """
-    if not isinstance(val, PathSpec) and not _scope_path(val):
+    if not isinstance(val, PathSpec) and not scope_path(val):
         return None
     _, stat = await path_kind(ctx, val)
     return stat

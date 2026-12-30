@@ -15,7 +15,7 @@
 // `-o` naming and saving adapted from tvly 1.0.2's src/ui/render/emit.ts (MIT;
 // see licenses/third_party/tavily-cli.txt).
 
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { IOResult, type CommandOutput } from '../../../../io/types.ts'
 import { isMissingPath } from '../../../../errors/fs.ts'

@@ -14,8 +14,8 @@
 
 import pytest
 
+from mirage.core.gdrive.constants import PARENTS_PER_QUERY
 from mirage.core.gdrive.fs.readdir import readdir
-from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY
 from mirage.core.gdrive.search import files_containing
 from mirage.types import PathSpec
 from mirage.utils.clock import ManualClock

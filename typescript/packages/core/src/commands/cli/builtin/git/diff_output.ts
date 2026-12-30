@@ -1,4 +1,19 @@
-import type { PathPattern, RepoLocation } from './types.ts'
+import type {
+  PathPattern,
+  RepoLocation,
+  DiffFlags,
+  Change,
+  Delta,
+  Side,
+  CommitFacts,
+  Cut,
+  Decorations,
+  ReflogEntry,
+  DiffStat,
+  Pickaxe,
+  Tree,
+  TreeEntry,
+} from './types.ts'
 import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { ignoredSubmodules, kindOf, pairRenames, submodulePaths } from './changes.ts'
@@ -12,22 +27,19 @@ import {
   TERMINATED_KINDS,
   TREE_MODE,
   UNMERGED,
+  COMBINED_MODE,
+  DEV_NULL,
+  HUNK_CONTEXT,
+  BINARY_SNIFF,
+  STAT_WIDTH,
+  FULL_SHA,
 } from './constants.ts'
 import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
-import { blobData, DEV_NULL, entryId, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
+import { blobData, entryId, filePatch, shortOid } from './patch.ts'
 import { quotePath } from './render.ts'
-import { deltas, shownSides, type Delta, type Side } from './rows.ts'
-import {
-  abbreviatedIds,
-  abbrevWidth,
-  type CommitDisplay,
-  type CommitFacts,
-  commitHeader,
-  type Cut,
-  type Decorations,
-  type ReflogEntry,
-} from './format.ts'
+import { deltas, shownSides } from './rows.ts'
+import { abbreviatedIds, abbrevWidth, type CommitDisplay, commitHeader } from './format.ts'
 import { maybeBool } from './util.ts'
 import {
   Abbreviator,
@@ -39,58 +51,15 @@ import {
   storedItems,
 } from './repo.ts'
 import { decoded, readable, shownEntries } from './seen.ts'
-import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './summary.ts'
-import { matches, type Pickaxe } from './pickaxe.ts'
-import { treeEntries, type Tree, type TreeEntry } from './tree.ts'
+import { diffstat, statTable } from './summary.ts'
+import { matches } from './pickaxe.ts'
+import { treeEntries } from './tree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 
 const RENAME_SCORE = 50
 const MAX_CONTEXT = 2 ** 31 - 1
 const CHANGE_CLASSES = 'ACDMRTUXB'
-// What a combined diff's mode line starts with; `log --graph` prints that line
-// with no graph in front of it.
-export const COMBINED_MODE = 'mode '
-
-/** One interpretation of Git diff options, shared by all tree readers. */
-export interface DiffFlags {
-  nameOnly: boolean
-  nameStatus: boolean
-  stat: boolean
-  statWidth?: number
-  statNameWidth?: number
-  statCount?: number
-  ignore?: string
-  numstat: boolean
-  shortstat: boolean
-  summary: boolean
-  patch: boolean
-  noPatch: boolean
-  check: boolean
-  terminator: string
-  renames: number | null
-  merge: string
-  raw: boolean
-  abbrev: boolean
-  functionContext: boolean
-  forceText: boolean
-  context: number
-  quotePathFully: boolean
-  pathspecs: readonly PathPattern[]
-  pickaxe?: Pickaxe | null
-  diffFilter?: readonly [ReadonlySet<string>, boolean] | null
-  prefixes?: readonly [string, string]
-  indexWidth?: number | null
-  rawWidth?: number | null
-  workTree?: boolean
-  reversedSides?: boolean
-  relative?: string
-  binary?: boolean
-  submodules?: string
-  sameAsIndex?: ReadonlySet<string>
-  unmerged?: ReadonlyMap<string, readonly [TreeEntry | null, TreeEntry | null, TreeEntry | null]>
-}
-
 /**
  * A `--diff-filter` value as the classes it keeps. Capitals keep a class and
  * small letters drop one, so only small letters start from every class. `*`
@@ -305,7 +274,7 @@ export function parseDiffFlags(
     modes.has('patch') ||
     (modes.size === 0 && (defaultPatch || fl.asBool('cc') || (porcelain && fl.asBool('c'))))
   const [option, abbrevWanted] = fl.occurrences('abbrev', 'no_abbrev').at(-1) ?? []
-  const named = typeof abbrevWanted === 'string' ? abbrevWidth(abbrevWanted, OID_HEX) : null
+  const named = typeof abbrevWanted === 'string' ? abbrevWidth(abbrevWanted, FULL_SHA) : null
   // Each --stat=<width>[,<name width>[,<count>]] sets the ones it spells.
   const sizes: [number, number, number] = [0, 0, 0]
   for (const [name, value] of fl.occurrences('stat', 'stat_width')) {
@@ -341,8 +310,8 @@ export function parseDiffFlags(
     ignore,
     diffFilter: diffFilterOf(fl.asStr('diff_filter')),
     prefixes: prefixesOf(fl, prefixSettings),
-    indexWidth: fl.asBool('full_index') ? OID_HEX : named,
-    rawWidth: option === 'no_abbrev' ? OID_HEX : named,
+    indexWidth: fl.asBool('full_index') ? FULL_SHA : named,
+    rawWidth: option === 'no_abbrev' ? FULL_SHA : named,
     context,
     reversedSides: fl.asBool('R'),
     relative,
@@ -367,23 +336,6 @@ export function parseDiffFlags(
     quotePathFully,
     pathspecs: [],
   }
-}
-
-/** A paired tree delta; every output format consumes these same rows. */
-export interface Change {
-  /** The path the change is listed by. */
-  path: string
-  /** The path it had, a rename's source. */
-  oldPath: string
-  old: TreeEntry | null
-  new: TreeEntry | null
-  status: string
-  score: number
-  /**
-   * The two files `--no-index` compares, `/dev/null` for a side with none;
-   * absent for a change to one path.
-   */
-  names?: readonly [string, string]
 }
 
 export async function compare(
@@ -540,16 +492,16 @@ export async function renderChanges(
     flags.renames !== null && (letters.has('R') || (letters.has('A') && letters.has('D')))
   const rows = filtered(withUnmerged(input, flags), flags)
   if (flags.noPatch) return ''
-  const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
+  const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : FULL_SHA)
   const fully = flags.quotePathFully
   const output: string[] = []
   const numbers: string[] = [],
     summaries: string[] = []
-  const stats: FileStat[] = [],
+  const stats: DiffStat[] = [],
     patches: string[] = []
   const combined = new Set<string>()
   await ids.learn(
-    flags.raw && width < OID_HEX && !(flags.nameOnly || flags.nameStatus)
+    flags.raw && width < FULL_SHA && !(flags.nameOnly || flags.nameStatus)
       ? rows.flatMap((row) => [entryId(row.old), entryId(row.new)])
       : [],
   )
@@ -657,7 +609,7 @@ function mode(entry: TreeEntry | null): string {
   return entry?.mode ?? '000000'
 }
 
-function unchanged(row: Change, stat: FileStat): boolean {
+function unchanged(row: Change, stat: DiffStat): boolean {
   return (
     row.status === 'M' &&
     row.old?.mode !== GITLINK_MODE &&
@@ -683,7 +635,7 @@ export async function differs(
 }
 
 /** The diffstat row for one change, named the way git prints it. */
-async function rowStat(repo: Repo, row: Change, display: string, ignore = ''): Promise<FileStat> {
+async function rowStat(repo: Repo, row: Change, display: string, ignore = ''): Promise<DiffStat> {
   const before = new Map(row.old ? [[row.path, row.old]] : []),
     after = new Map(row.new ? [[row.path, row.new]] : [])
   // Counting lines reads both sides, as a patch does.
@@ -1061,14 +1013,14 @@ export async function commitResult(
       .sort(compareCodePoints),
     flags,
   )
-  const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
+  const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : FULL_SHA)
   const names = flags.nameOnly || flags.nameStatus
   const stat =
     !names && (flags.stat || flags.numstat || flags.shortstat || flags.summary)
       ? await renderChanges(repo, ids, comparisons[0] ?? [], { ...flags, patch: false, raw: false })
       : ''
   await ids.learn(
-    flags.raw && !names && width < OID_HEX
+    flags.raw && !names && width < FULL_SHA
       ? common.flatMap((path) => {
           const rows = maps.map((m) => changeAt(m, path))
           return [...rows.map((r) => r.old), rows[0]?.new ?? null].map(entryId)
@@ -1165,7 +1117,7 @@ async function combinedPatch(
     output.push(`diff --${dense ? 'cc' : 'combined'} ${quotePath(path, false, fully)}\n`)
     const shown = workTree ? null : fresh
     const width = indexWidth ?? repo.abbrev
-    await ids.learn(width < OID_HEX ? [...old, shown].map(entryId) : [])
+    await ids.learn(width < FULL_SHA ? [...old, shown].map(entryId) : [])
     output.push(
       'index ' +
         old.map((e) => shortOid(e, width, ids.cut)).join(',') +
@@ -1298,7 +1250,7 @@ export async function commitEntry(
   const width = diff.rawWidth ?? repo.abbrev
   const merged = display.abbrevCommit && commit.parents.length > 1
   await ids.learn(
-    width < OID_HEX
+    width < FULL_SHA
       ? [
           ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
           ...(merged ? commit.parents : []),
@@ -1317,6 +1269,6 @@ export async function commitEntry(
     entry,
   )
   const bodies = await commitOutput(repo, ids, commit, diff, sides)
-  const length = display.abbrevCommit ? width : OID_HEX
+  const length = display.abbrevCommit ? width : FULL_SHA
   return joinOutput(commit, head, bodies, display.pretty.kind, length, ids.cut, diff, emptySummary)
 }

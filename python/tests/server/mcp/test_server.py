@@ -19,13 +19,13 @@ from mirage import (
 )
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.mcp.types import MCPTool as NativeMCPTool
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
 from mirage.types import JsonValue, PathSpec
-from mirage.workspace.agent.operations import MCPTool, ToolResult
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES
 
 

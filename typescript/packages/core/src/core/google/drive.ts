@@ -32,7 +32,8 @@ import {
   googleResumable,
   googleSendBytes,
 } from './client.ts'
-import { SIMPLE_UPLOAD_MAX } from './constants.ts'
+import { SIMPLE_UPLOAD_MAX, FOLDER_MIME, ITEM_FIELDS } from './constants.ts'
+import type { DriveFile, SharedDrive, DriveChange } from './types.ts'
 
 // md5Checksum and headRevisionId are a file's token (driveFingerprint).
 const FIELDS =
@@ -44,39 +45,10 @@ const FIELDS =
 const DRIVE_FIELDS = 'nextPageToken,drives(id,name)'
 const FILE_PAGE_SIZE = 1000
 
-export const MIME_TO_EXT: Readonly<Record<string, string>> = Object.freeze({
-  'application/vnd.google-apps.document': '.gdoc.json',
-  'application/vnd.google-apps.spreadsheet': '.gsheet.json',
-  'application/vnd.google-apps.presentation': '.gslide.json',
-})
-
-export interface DriveFile {
-  id: string
-  name: string
-  mimeType?: string
-  driveId?: string
-  size?: string
-  quotaBytesUsed?: string
-  createdTime?: string
-  modifiedTime?: string
-  md5Checksum?: string
-  sha1Checksum?: string
-  sha256Checksum?: string
-  headRevisionId?: string
-  trashed?: boolean
-  capabilities?: { canEdit?: boolean }
-  parents?: string[]
-}
-
 interface ListResponse {
   files?: DriveFile[]
   nextPageToken?: string
   incompleteSearch?: boolean
-}
-
-export interface SharedDrive {
-  id: string
-  name: string
 }
 
 /** List a folder's untrashed children. */
@@ -260,9 +232,6 @@ export async function deleteFile(tm: TokenManager, fileId: string): Promise<void
   await googleDelete(tm, url)
 }
 
-export const FOLDER_MIME = 'application/vnd.google-apps.folder'
-const ITEM_FIELDS =
-  'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed'
 const DEFAULT_UPLOAD_MIME = 'application/octet-stream'
 
 // Escape a value for a Drive API query string literal.
@@ -296,14 +265,6 @@ async function multipartRelated(
 const CHANGE_FIELDS =
   'nextPageToken,newStartPageToken,changes(changeType,fileId,removed,' +
   'file(id,name,mimeType,driveId,createdTime,modifiedTime,parents,trashed))'
-
-/** One entry of Drive's change feed. */
-export interface DriveChange {
-  changeType?: string
-  fileId?: string
-  removed?: boolean
-  file?: DriveFile
-}
 
 /**
  * The changes page token at the present, which lists nothing. Mirrors Python

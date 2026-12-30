@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedirectResult } from '../../context/session_context.ts'
+import type { RedirectResult } from '../../context/types.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { EvaluationContext } from '../evaluation.ts'
 import { helpPage, versionLine } from '../../commands/spec/standard.ts'
@@ -27,7 +27,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { share } from '../../io/async_line_iterator.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import type { ExecutionNode } from '../types.ts'
-import { CAPACITY } from '../../io/pipe.ts'
+import { PIPE_CAPACITY } from '../../io/constants.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { runFirst, turn } from '../../io/yield_budget.ts'
 import { enoent } from '../../errors/fs.ts'
@@ -2025,7 +2025,11 @@ describe('handleXargs', () => {
   it('early close keeps a cut-short child status and stderr', async () => {
     const execute = (): Promise<IOResult> =>
       Promise.resolve(
-        new IOResult({ stdout: new Uint8Array(CAPACITY * 2), stderr: enc('oops\n'), exitCode: 1 }),
+        new IOResult({
+          stdout: new Uint8Array(PIPE_CAPACITY * 2),
+          stderr: enc('oops\n'),
+          exitCode: 1,
+        }),
       )
     const [out, io] = await streamXargs(execute, ['echo'], new EvaluationContext(session), enc('a'))
     const source = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()

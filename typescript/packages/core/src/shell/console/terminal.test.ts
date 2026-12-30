@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from '../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../io/constants.ts'
 import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { TRACE_CONTENT_MAX_BYTES_ENV } from '../../observe/constants.ts'

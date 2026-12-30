@@ -24,7 +24,7 @@ import pytest
 from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.scope import command_scope
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import reset_caller, set_current_session
 from mirage.io import IOResult

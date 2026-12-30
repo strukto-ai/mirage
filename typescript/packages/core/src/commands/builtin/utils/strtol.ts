@@ -18,8 +18,6 @@ import { C_SPACE } from '../constants.ts'
 const DECIMAL = new RegExp(`^${C_SPACE}([+-]?)([0-9]+)`)
 const LONG_MIN = -(2n ** 63n)
 const LONG_MAX = 2n ** 63n - 1n
-export const INT_MAX = 2n ** 31n - 1n
-
 /**
  * ASCII decimal `digits` as a number, null when it is `bound` or more. Leading
  * zeros go first and a run longer than the bound is refused by its length, so

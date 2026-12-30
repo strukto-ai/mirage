@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BOUNDARY_MARK, RIGHT_MARK } from './constants.ts'
-import type { CommitFacts } from './format.ts'
+import type { CommitFacts } from './types.ts'
 
 export const SKIPPED = '...'
 // The cell a commit is drawn with, and a `--boundary` one.

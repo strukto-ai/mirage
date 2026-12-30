@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.config import HfConfig
 from mirage.io.stream import yield_bytes

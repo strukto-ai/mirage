@@ -132,7 +132,7 @@ async def test_resolve_no_follow_keeps_link_path(namespace, registry):
 
 @pytest.mark.asyncio
 async def test_resolve_cycle_raises(namespace):
-    from mirage.utils.path import CycleError
+    from mirage.utils.errors import CycleError
 
     await namespace.symlink("/data/a", "/data/b", 1.0)
     await namespace.symlink("/data/b", "/data/a", 1.0)

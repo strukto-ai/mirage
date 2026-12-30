@@ -15,6 +15,8 @@
 # What a backend function may declare to be handed, each filled from the
 # mount's stored listings: the stat of what is at its path and at its
 # path's parent, and the same two at a rename's or a copy's destination.
+
+
 HANDED = frozenset({"entry", "parent", "dst_entry", "dst_parent"})
 
 # Single listing lookups. Subtree reads share a separate walk budget check.
@@ -24,3 +26,5 @@ STORED_OPS = frozenset({"readdir", "stat"})
 # through mirage, which the mount therefore answers none of: the bytes a
 # copy writes are held like any other write until the unit ends.
 STAGED_COPIES = frozenset({"copy", "dir_copy"})
+
+DEV_PREFIX = "/dev/"

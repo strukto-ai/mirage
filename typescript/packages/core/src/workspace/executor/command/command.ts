@@ -30,7 +30,6 @@ import { STDIN_OPERAND } from '../../../commands/builtin/utils/constants.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import {
   prepareProgram,
-  PROGRAM_FILE_COMMANDS,
   programFiles,
   valueRefusal,
 } from '../../../commands/builtin/generic/program.ts'
@@ -54,11 +53,7 @@ import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { CommandSpec } from '../../../commands/spec/types.ts'
 import { failureExitCode } from '../../../commands/spec/usage.ts'
-import {
-  ENOENT_REASON,
-  missingProgram,
-  type RedirectResult,
-} from '../../../context/session_context.ts'
+import { missingProgram } from '../../../context/session_context.ts'
 import {
   currentCaller,
   getAdmission,
@@ -76,7 +71,7 @@ import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import type { CallStack } from '../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
-import { Follow, PathSpec } from '../../../types.ts'
+import { Follow, PathSpec, wordText } from '../../../types.ts'
 import { abortable, mergeSignals } from '../../../utils/abort.ts'
 import { normDir } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -93,15 +88,15 @@ import type { Runtime } from '../../../runtime/base.ts'
 import { picksMachine, runsPrograms } from '../../lookup/lookup.ts'
 import { MACHINE_VIEW } from '../../lookup/constants.ts'
 import { Consumer, lineFacts, lookup } from '../../lookup/index.ts'
-import { MountCommandAmbiguous } from '../../mount/errors.ts'
+import { MountCommandAmbiguous, MountCommandUnsupported } from '../../mount/errors.ts'
 import type { MountEntry } from '../../mount/mount.ts'
 import type { Namespace } from '../../mount/namespace/namespace.ts'
 import { pathStat } from '../../mount/namespace/probe.ts'
-import { MountCommandUnsupported, type MountRegistry } from '../../mount/registry.ts'
+import type { MountRegistry } from '../../mount/registry.ts'
 import { makeCheckUnlink, makeStorageKey } from '../../mount/storage.ts'
 import type { SessionState } from '../../session/session.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { followPaths, operandFollow } from '../builtins/links/links.ts'
@@ -156,6 +151,9 @@ import {
 } from './routing.ts'
 import { execNode, findStartPoints, nestedShell, runOnMount, type RunOnMountCtx } from './run.ts'
 import { type ExecuteNodeFn, type ParsedCommand, type ProgramInput } from './types.ts'
+import { PROGRAM_FILE_COMMANDS } from '../../../commands/builtin/constants.ts'
+import { ENOENT_REASON } from '../../../context/constants.ts'
+import type { RedirectResult } from '../../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.executor.command.command')
 
@@ -258,7 +256,7 @@ function operandMounts(
 /** The command's words as the line spelled them, an operand as typed.
  * Mirrors Python's spelled_words. */
 function spelledWords(parts: readonly (string | PathSpec)[]): string[] {
-  return parts.map((p) => (p instanceof PathSpec ? p.rawPath : p))
+  return parts.map(wordText)
 }
 
 /**
@@ -971,7 +969,7 @@ async function standardAnswer(
  * it routes nowhere: the line runs where its other operands (or the cwd) put
  * it, and that run's op guards refuse it. A line is not cross-mount because
  * one of its words is empty. A prepared program line already holds its
- * positional operands. Mirrors Python's _routing_scopes.
+ * positional operands. Mirrors Python's routing_scopes.
  */
 function routedScopes(
   cmdName: string,
@@ -1089,9 +1087,7 @@ export async function handleCommand(
     return failed(cmdStr, NOT_FOUND_STATUS, encodeText(`${lead}: ${why}\n`))
   }
   if (target.kind === 'worker') {
-    const words = parts.map((p) =>
-      typeof p === 'string' ? p : p.rawPath !== '' ? p.rawPath : p.virtual,
-    )
+    const words = parts.map(wordText)
     return target.handler(
       jobTable,
       words,
@@ -1386,7 +1382,7 @@ export async function handleCommand(
       continue
     const spec = owner.specFor(cmdName)
     if (spec !== null && !isBuiltinGrammar(cmdName, spec)) {
-      const error = new IncompatibleSearchGrammar(cmdName, target.rawPath)
+      const error = new IncompatibleSearchGrammar(cmdName, target.rawPath || target.virtual)
       return failed(cmdStr, 2, encodeText(`${error.message}\n`))
     }
   }

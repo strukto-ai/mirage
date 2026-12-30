@@ -14,7 +14,7 @@
 
 import { specOf } from '../../../../commands/spec/index.ts'
 import { helpPage, versionLine } from '../../../../commands/spec/standard.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import {
   currentCaller,
   isProgramInvocation,

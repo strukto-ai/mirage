@@ -2,14 +2,14 @@ import asyncio
 
 import pytest
 
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY, BytePipe, writes_to
+from mirage.io.pipe import BytePipe, writes_to
 from mirage.io.yield_budget import run_first
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capacity", [CHUNK_SIZE, CAPACITY, 262144])
+@pytest.mark.parametrize("capacity", [CHUNK_SIZE, PIPE_CAPACITY, 262144])
 @pytest.mark.parametrize("joined", [False, True])
 async def test_large_write_waits_at_capacity_and_preserves_bytes(
     capacity, joined
@@ -41,7 +41,7 @@ async def test_large_write_waits_at_capacity_and_preserves_bytes(
 @pytest.mark.parametrize("endpoint", ["reader", "writer"])
 async def test_close_wakes_a_blocked_writer(endpoint):
     pipe = BytePipe()
-    await pipe.write(b"a" * CAPACITY)
+    await pipe.write(b"a" * PIPE_CAPACITY)
     writing = asyncio.create_task(pipe.write(b"b"))
     await asyncio.sleep(0)
     assert not writing.done()
@@ -77,7 +77,7 @@ async def test_late_failure_follows_buffered_output():
 @pytest.mark.asyncio
 async def test_early_reader_exit_releases_a_blocked_writer():
     pipe = BytePipe()
-    writing = asyncio.create_task(pipe.write(b"x" * (2 * CAPACITY)))
+    writing = asyncio.create_task(pipe.write(b"x" * (2 * PIPE_CAPACITY)))
     source = pipe.stream()
     assert len(await anext(source)) == CHUNK_SIZE
     await source.aclose()

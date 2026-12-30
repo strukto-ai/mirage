@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.hf.client import text_out
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec

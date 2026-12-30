@@ -16,8 +16,9 @@ from http import HTTPStatus
 
 import pytest
 
+from mirage.core.gdrive.constants import PARENTS_PER_QUERY
 from mirage.core.gdrive.fs.readdir import read_tree, readdir
-from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, list_level
+from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.search import iter_tree
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import ManualClock

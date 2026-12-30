@@ -18,8 +18,8 @@ import pytest
 
 from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.cli.builtin.ntn.files.get import files_get
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize

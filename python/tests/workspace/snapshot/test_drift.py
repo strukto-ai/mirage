@@ -18,14 +18,13 @@ from types import SimpleNamespace
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
-from mirage.observe.record import (
+from mirage.observe.constants import (
     CONTENT_CHANGING_OPS,
     RETRACT_FINGERPRINT_OPS,
     STAMP_FINGERPRINT_OPS,
     SUBTREE_RETRACT_OPS,
-    OpLog,
-    OpRecord,
 )
+from mirage.observe.record import OpLog, OpRecord
 from mirage.types import FileStat, FileType
 from mirage.workspace.snapshot.drift import capture_fingerprints, check_drift
 from mirage.workspace.snapshot.keys import FingerprintKey

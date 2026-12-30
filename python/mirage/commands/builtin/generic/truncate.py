@@ -247,7 +247,7 @@ async def _truncate_one(
     if flags.overflow is not None:
         if absent:
             await truncate_fn(path, 0, flags.no_create)
-        label = shell_quote_always(path.raw_path or path.virtual)
+        label = shell_quote_always(path.raw_path)
         return (
             f"truncate: overflow in {flags.overflow} * {IO_BLOCK} "
             f"byte blocks for file {label}\n"
@@ -261,7 +261,7 @@ async def _truncate_one(
             or classify(exc) is not FsCondition.EINVAL
         ):
             raise
-        label = shell_quote_always(path.raw_path or path.virtual)
+        label = shell_quote_always(path.raw_path)
         return (
             f"truncate: failed to truncate {label} at {size} bytes: "
             f"{posix_phrase(FsCondition.EINVAL)}\n"

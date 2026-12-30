@@ -17,12 +17,13 @@ import { excludeBound, walkBound } from '../../policy/builtin/output_cap.ts'
 import { type FileStat, Limit, PathSpec, type Visibility } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { hiddenUnder, leadsHidden, pathVisible } from '../../utils/hidden.ts'
-import { CycleError, norm, normDir, ownerPrefix, posixNormpath } from '../../utils/path.ts'
+import { norm, normDir, ownerPrefix, posixNormpath } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { namespaceNames } from '../../view/namespace_view.ts'
 import type { MountView, NamespaceLinks } from '../../view/types.ts'
 import type { MountRow } from '../types.ts'
+import { CycleError } from '../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.reader')
 

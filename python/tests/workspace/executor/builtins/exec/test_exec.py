@@ -31,7 +31,7 @@ from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.shell.descriptors import Descriptor, FileDescription, Recorder
 from mirage.shell.errors import ExitSignal
 from mirage.types import MountMode, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.exec import (

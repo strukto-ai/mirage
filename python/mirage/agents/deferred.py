@@ -18,11 +18,8 @@ from typing import Any
 from mirage.core.render.json import compact_json_text
 from mirage.utils.activity import Activity
 from mirage.workspace.agent.descriptions import source_hints
-from mirage.workspace.agent.operations import (
-    MCPTool,
-    ToolResult,
-    same_operation,
-)
+from mirage.workspace.agent.operations import same_operation
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.tools.catalog import select_tools
 from mirage.workspace.tools.constants import SEARCH_LIMIT
 from mirage.workspace.workspace import Session, Workspace

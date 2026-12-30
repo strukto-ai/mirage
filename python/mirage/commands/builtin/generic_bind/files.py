@@ -47,7 +47,7 @@ from mirage.commands.builtin.utils.links import (
 )
 from mirage.commands.builtin.utils.paths import resolve_path_stat
 from mirage.commands.builtin.utils.stream import is_stdin, regular_size
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import session_visibility
 from mirage.context.session_context import awaits_as, current_caller
 from mirage.core.generic import find_eval
@@ -80,21 +80,21 @@ from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
 from mirage.view.constants import WALK_METADATA_FIELDS
 from mirage.view.types import SessionAccess, StatPath, _WalkMetadata
-from mirage.workspace.dispatcher.read_batch import (
-    READ_AHEAD_BYTES,
-    READ_AHEAD_HELD,
-    ReadBatch,
-)
+from mirage.workspace.dispatcher.read_batch import ReadBatch
 from mirage.workspace.dispatcher.search_batch import (
     BatchCollector,
     FileBatch,
     SearchCursor,
     SearchRowsHeld,
 )
-from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
+from mirage.workspace.planner.constants import (
+    LISTINGS_HELD,
+    READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
+    WALK_ROWS,
+)
+from mirage.workspace.planner.types import ReadTree, WalkTree
 from mirage.workspace.planner.walk import (
-    ReadTree,
-    WalkTree,
     defer_subtrees,
     dispatched_read_tree,
     dispatched_walk_tree,

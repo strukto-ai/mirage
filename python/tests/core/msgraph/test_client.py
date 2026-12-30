@@ -6,7 +6,6 @@ from aioresponses import aioresponses
 from yarl import URL
 
 from mirage.core.msgraph.client import (
-    GraphError,
     _retry_after,
     encoded_path,
     graph_batch,
@@ -19,6 +18,7 @@ from mirage.core.msgraph.client import (
     id_segment,
 )
 from mirage.core.msgraph.config import MsGraphConfig
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 
 _ROOT = "https://graph.microsoft.com/v1.0/me/drive/root"

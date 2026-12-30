@@ -14,8 +14,9 @@
 
 import { enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { GraphError, graphGet } from './client.ts'
+import { graphGet } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
+import { GraphError } from './errors.ts'
 
 interface DrivePath {
   readonly path: string

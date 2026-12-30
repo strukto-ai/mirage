@@ -17,8 +17,8 @@ import json
 import pytest
 
 from mirage.commands.cli.builtin.trello import TRELLO
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.trello.client import TrelloClient
 from mirage.io.types import materialize
 from tests.fixtures.trello_account import BOARDS

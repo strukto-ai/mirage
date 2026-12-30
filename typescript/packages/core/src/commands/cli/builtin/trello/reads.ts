@@ -34,7 +34,7 @@ import {
 } from '../../../../core/trello/normalize.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { requireBoard, requireCard, requireList } from './scope.ts'
 import { UsageError } from '../../../errors.ts'
 

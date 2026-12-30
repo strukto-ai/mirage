@@ -15,8 +15,6 @@
 import type { SqlClient } from './client.ts'
 import { SyncArchiveError } from '../../io/errors.ts'
 import {
-  ARCHIVE_ENTRY_LIMIT,
-  ARCHIVE_HEADER_BYTES,
   type ArchiveControl,
   type ArchiveEnd,
   type ArchiveEntry,
@@ -46,6 +44,7 @@ import { readBytes } from './data.ts'
 import { dropInodes, type Inode } from './inode.ts'
 import { pathsBelow } from './path.ts'
 import { readInodeStream } from './fs/stream.ts'
+import { ARCHIVE_ENTRY_LIMIT, ARCHIVE_HEADER_BYTES } from '../../io/constants.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
 

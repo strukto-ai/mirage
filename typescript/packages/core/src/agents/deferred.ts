@@ -14,17 +14,12 @@
 
 import { isRecord } from '../utils/records.ts'
 import { sourceHints } from '../workspace/agent/descriptions.ts'
-import {
-  errorResult,
-  type MCPTool,
-  sameOperation,
-  textResult,
-  type ToolResult,
-} from '../workspace/agent/operations.ts'
+import { errorResult, sameOperation, textResult } from '../workspace/agent/operations.ts'
 import { selectTools, type ToolEntry } from '../workspace/tools/catalog.ts'
 import { SEARCH_LIMIT } from '../workspace/tools/constants.ts'
 import type { ToolFunction } from '../workspace/tools/functions.ts'
 import { Session, type Workspace } from '../workspace/workspace/workspace.ts'
+import type { MCPTool, ToolResult } from '../workspace/agent/types.ts'
 
 /** Offer one conversation the MCP operations it has discovered. */
 export class DeferredTools {

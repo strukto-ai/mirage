@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.builtin.general.arch import arch
-from mirage.commands.builtin.general.bc import bc
+from mirage.commands.builtin.general.bc.command import bc
 from mirage.commands.builtin.general.colrm import colrm
 from mirage.commands.builtin.general.curl import curl
 from mirage.commands.builtin.general.date import date

@@ -14,13 +14,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TavilyClient } from './client.ts'
-import {
-  TavilyAPIError,
-  TavilyKeylessLimit,
-  TavilyUnanswered,
-  tavilyRequest,
-  tavilyStream,
-} from './transport.ts'
+import { tavilyRequest, tavilyStream } from './transport.ts'
+import { TavilyAPIError, TavilyKeylessLimit, TavilyUnanswered } from './errors.ts'
 
 interface Sent {
   url: string

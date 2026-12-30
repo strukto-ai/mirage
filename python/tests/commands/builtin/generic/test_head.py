@@ -10,7 +10,7 @@ from mirage.commands.builtin.generic.head import (
     head_stream,
     parse_flags,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.fs import eacces, efbig
 from mirage.io.errors import MemoryExhausted

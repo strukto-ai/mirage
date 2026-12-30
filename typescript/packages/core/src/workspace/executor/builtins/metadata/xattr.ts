@@ -19,7 +19,7 @@ import {
   unexpectedValueError,
   unknownOptionError,
 } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { strerrorOf } from '../../../../errors/fs.ts'
 import { classify } from '../../../../errors/index.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
@@ -84,15 +84,6 @@ export function attrError(err: unknown): string {
  * keeping the spelling it was typed with for the header and messages.
  * Mirrors Python's `attr_operands`.
  */
-export function attrOperands(parsed: ParsedArgs): PathSpec[] {
-  const typed = parsed.rawOperands
-  return parsed.args.map(([path], i) => {
-    const spec = PathSpec.fromStrPath(path)
-    return new PathSpec({
-      virtual: spec.virtual,
-      directory: spec.directory,
-      vfsPath: spec.vfsPath,
-      rawPath: typed[i]?.[0] ?? path,
-    })
-  })
+export function attrOperands(parsed: ParsedArgs, cwd: string): PathSpec[] {
+  return parsed.rawOperands.map(([typed]) => PathSpec.fromStrPath(typed, undefined, cwd))
 }

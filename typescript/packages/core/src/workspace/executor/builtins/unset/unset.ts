@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { FUNCNAME } from '../../../../shell/constants.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'

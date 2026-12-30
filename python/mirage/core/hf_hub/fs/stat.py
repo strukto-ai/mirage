@@ -18,16 +18,16 @@ from typing import Any
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.hf_hub.client import HfHubClient
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree import fetch_path
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 async def stat(
@@ -102,7 +102,7 @@ async def _root_version(
     try:
         return mount_version(await head_commit(client), client.key_prefix)
     except HfHubError as exc:
-        log.debug("head of %s not answered: %s", client.repo_id, exc)
+        logger.debug("head of %s not answered: %s", client.repo_id, exc)
         return None
 
 

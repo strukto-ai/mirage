@@ -31,8 +31,6 @@ import { Readable } from 'node:stream'
 import { Command } from 'commander'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ContextError,
-  LoginError,
   checkName,
   contextNames,
   currentName,
@@ -48,6 +46,7 @@ import {
 import { browserLogin, metadataUrl, registerLoginCommands, tokenLogin } from './login.ts'
 import { buildProgram } from './main.ts'
 import { loadDaemonSettings, localUrl, resolveWorkspace } from './settings.ts'
+import { ContextError, LoginError } from './errors.ts'
 
 const CLIENT_ID = 'client_cli'
 

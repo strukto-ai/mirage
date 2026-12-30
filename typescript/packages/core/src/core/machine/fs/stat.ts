@@ -188,7 +188,7 @@ export async function stat(
 /**
  * Whether the running session hides anything in the mount `path` is on,
  * where a machine's own links may lead to a hidden name. Mirrors Python's
- * `hasHides`.
+ * `has_hides`.
  *
  * @param path a path on the mount.
  */

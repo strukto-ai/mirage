@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { PipeClosed } from '../../io/errors.ts'
-import { currentCaller, type RedirectResult, bindCaller } from '../../context/session_context.ts'
+import { currentCaller, bindCaller } from '../../context/session_context.ts'
 import { isFsError } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { asyncChain } from '../../io/stream.ts'
@@ -60,6 +60,7 @@ import { ExecutionNode } from '../types.ts'
 import { commandsHeld } from './admission.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { RedirectResult } from '../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.node.program')
 

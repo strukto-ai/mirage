@@ -11,11 +11,11 @@ from mirage.commands.builtin.utils.links import (
     name_location,
 )
 from mirage.commands.builtin.utils.stream import read_stdin_async
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
@@ -27,9 +27,9 @@ from mirage.rs.scan import refused
 from mirage.rs.stream import Served, open_stream, serve_requests
 from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import FileStat, FileType, JsonValue, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import CycleError, MirageAbortError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, resolve_path
+from mirage.utils.path import resolve_path
 from mirage.utils.quote import shell_quote
 from mirage.view.types import LinkView
 
@@ -75,7 +75,7 @@ async def _load_patch_data(
     except FS_ERRORS as exc:
         if source is None:
             return f"patch: **** read error : {fs_strerror(exc)}\n"
-        label = shell_quote(source.raw_path or source.virtual)
+        label = shell_quote(source.raw_path)
         return (
             f"patch: **** Can't open patch file {label} : {fs_strerror(exc)}\n"
         )
@@ -154,7 +154,7 @@ class _PatchFiles:
             change (bool): the name is written, made or removed.
         """
         if self.orig is not None:
-            typed = byte_view(self.orig.raw_path or self.orig.virtual)
+            typed = byte_view(self.orig.raw_path)
             if path.startswith(typed):
                 suffix = text_view(path[len(typed) :])
                 if not suffix:
@@ -406,7 +406,7 @@ def _moved(spec: PathSpec, cwd: str, root: str) -> PathSpec:
         cwd (str): the directory ``-d`` left the run in.
         root (str): the root of the mount the command runs on.
     """
-    typed = spec.raw_path or spec.virtual
+    typed = spec.raw_path
     if typed.startswith("/") or typed == "-":
         return spec
     return PathSpec.from_str_path(
@@ -431,9 +431,7 @@ async def patch_generic(
     if isinstance(parsed, IOResult):
         return None, parsed
     if len(paths) > 2:
-        raise extra_operand_error(
-            CommandName.PATCH, paths[2].raw_path or paths[2].virtual
-        )
+        raise extra_operand_error(CommandName.PATCH, paths[2].raw_path)
     root = mount_root(ctx)
     cwd = ctx.cwd.virtual
     for typed in parsed.directories:
@@ -488,11 +486,7 @@ async def patch_generic(
             "fuzz": _view(parsed.fuzz),
             "remove_empty": parsed.remove_empty,
             "verbose": parsed.verbose,
-            "file": (
-                None
-                if orig is None
-                else byte_view(orig.raw_path or orig.virtual)
-            ),
+            "file": (None if orig is None else byte_view(orig.raw_path)),
         },
     )
     try:

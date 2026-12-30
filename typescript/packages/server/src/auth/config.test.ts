@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { AuthMode, CONFIG_ENV_KEYS, resolveAuthConfig, resolveLocalToken } from './config.ts'
-import { ALLOWED_KEYS } from '../daemon_config.ts'
+import { DAEMON_CONFIG_KEYS } from '../constants.ts'
 
 describe('resolveLocalToken', () => {
   let dir: string
@@ -279,7 +279,7 @@ describe('resolveAuthConfig config table', () => {
   })
 
   it('only the raw token has no config counterpart', () => {
-    expect(ALLOWED_KEYS.has('auth_token')).toBe(true)
+    expect(DAEMON_CONFIG_KEYS.has('auth_token')).toBe(true)
     expect(CONFIG_ENV_KEYS.auth_token).toBeUndefined()
     expect(CONFIG_ENV_KEYS.jwt_pubkey).toBe('MIRAGE_JWT_PUBKEY')
     expect(CONFIG_ENV_KEYS.jwt_clock_skew_seconds).toBe('MIRAGE_JWT_CLOCK_SKEW_SECONDS')

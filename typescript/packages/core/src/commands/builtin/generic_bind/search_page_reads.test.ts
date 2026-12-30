@@ -23,7 +23,7 @@ import { type FileBatch, SearchCursor } from '../../../workspace/dispatcher/sear
 import { Mount } from '../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type * as LookAhead from '../look_ahead.ts'
-import type { NextReads } from '../look_ahead.ts'
+import type { NextReads } from '../types.ts'
 import { ReadAhead } from './files.ts'
 
 const known = vi.hoisted(() => ({ readsAhead: true, ended: (): void => undefined }))

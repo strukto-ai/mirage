@@ -13,18 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { lineVersion } from '../../observe/context.ts'
-import {
-  type LostPaths,
-  type OpRecord,
-  READ_FINGERPRINT_OPS,
-  RecordIndex,
-  STAMP_FINGERPRINT_OPS,
-} from '../../observe/record.ts'
+import { type LostPaths, type OpRecord, RecordIndex } from '../../observe/record.ts'
 import type { CacheFacts } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { KeyLock } from '../lock.ts'
 import type { FileCacheMixin } from './mixin.ts'
 import { getLogger } from '../../utils/log.ts'
+import { READ_FINGERPRINT_OPS, STAMP_FINGERPRINT_OPS } from '../../observe/constants.ts'
 
 const logger = getLogger('mirage.cache.file.io')
 

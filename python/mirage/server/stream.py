@@ -8,7 +8,7 @@ from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
 from mirage.concurrency.limiter import on_loop, settle
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.types import StreamName
 from mirage.server.requests import LineRequest, RequestTable
 from mirage.server.stdin import UploadStdin

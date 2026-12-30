@@ -14,16 +14,16 @@
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from dulwich.repo import BaseRepo
 
-from mirage.commands.cli.builtin.git.constants import UNMERGED
-from mirage.commands.cli.builtin.git.diff_output import Change, shown_path
+from mirage.commands.cli.builtin.git.constants import BINARY_SNIFF, UNMERGED
+from mirage.commands.cli.builtin.git.diff_output import shown_path
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
 from mirage.commands.cli.builtin.git.patch import blob_data, byte_lines
-from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
+from mirage.commands.cli.builtin.git.types import Change, WhitespaceRules
 from mirage.shell.bytes import decode_text, encode_text
 
 BLANK_END = re.compile(rb"[ \t\r]+\Z")
@@ -38,19 +38,6 @@ RULES = {
     "tab-in-indent": ("tabs",),
     "cr-at-eol": ("cr",),
 }
-
-
-@dataclass(frozen=True, slots=True)
-class WhitespaceRules:
-    """What ``core.whitespace`` has git call an error."""
-
-    at_eol: bool
-    at_eof: bool
-    before_tab: bool
-    spaces: bool
-    tabs: bool
-    cr: bool
-    tab_width: int
 
 
 DEFAULTS = WhitespaceRules(

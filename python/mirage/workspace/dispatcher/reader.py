@@ -20,8 +20,9 @@ from dataclasses import replace
 from mirage.context.session_context import current_caller
 from mirage.policy.builtin.output_cap import exclude_bound, walk_bound
 from mirage.types import FileStat, Limit, PathSpec, Visibility
+from mirage.utils.errors import CycleError
 from mirage.utils.hidden import hidden_under, leads_hidden, path_visible
-from mirage.utils.path import CycleError, norm, norm_dir, owner_prefix
+from mirage.utils.path import norm, norm_dir, owner_prefix
 from mirage.view.namespace_view import namespace_names
 from mirage.view.types import MountView, NamespaceLinks
 from mirage.workspace.types import MountRow

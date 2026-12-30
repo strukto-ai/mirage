@@ -29,10 +29,10 @@ from mirage.commands.builtin.utils.output import (
     format_optional_records,
     format_records,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -40,7 +40,8 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, Follow, LineFacts, PathSpec
-from mirage.utils.path import CycleError, resolve_path
+from mirage.utils.errors import CycleError
+from mirage.utils.path import resolve_path
 from mirage.view.types import LinkView
 
 logger = logging.getLogger(__name__)
@@ -220,7 +221,7 @@ async def rmdir(
     return output, operands_io(format_records(errors))
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "rmdir",
     rmdir,
     write=True,

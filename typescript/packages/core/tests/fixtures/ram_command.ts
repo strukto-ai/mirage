@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { GENERIC_COMMANDS } from '../../src/commands/builtin/generic_bind/factory.ts'
-import type { Context } from '../../src/commands/config.ts'
+import type { Context } from '../../src/commands/types.ts'
 import type { IOResult } from '../../src/io/types.ts'
 import { onMount } from '../../src/test-utils.ts'
 import { PathSpec } from '../../src/types.ts'

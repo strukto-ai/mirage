@@ -3,7 +3,7 @@ import { PathSpec, FileType } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
 import { isEexist, isErofs } from '../../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { discover } from './discover.ts'
 import {

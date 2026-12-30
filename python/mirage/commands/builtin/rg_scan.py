@@ -20,7 +20,6 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Protocol
 
-from mirage.commands.builtin.grep_pushdown import FolderListing
 from mirage.commands.builtin.rg_filetypes import FileTypes
 from mirage.commands.builtin.rg_glob import (
     DirRules,
@@ -32,9 +31,10 @@ from mirage.commands.builtin.rg_glob import (
     ignore_lines,
     walk_candidate,
 )
+from mirage.commands.builtin.types import FolderListing
 from mirage.commands.builtin.utils.links import LinkResolver
-from mirage.commands.builtin.utils.tree import Nested, depth_first, each_entry
-from mirage.commands.builtin.utils.types import AsyncReaddirFn
+from mirage.commands.builtin.utils.tree import depth_first, each_entry
+from mirage.commands.builtin.utils.types import AsyncReaddirFn, Nested
 from mirage.errors.classify import classify
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror

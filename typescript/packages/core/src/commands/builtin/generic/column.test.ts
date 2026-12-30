@@ -3,7 +3,7 @@ import { columnGeneric } from './column.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { parseCommand, parseToKwargs } from '../../spec/parser.ts'
 

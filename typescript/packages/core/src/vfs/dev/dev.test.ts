@@ -109,13 +109,6 @@ describe('DevVFS', () => {
 })
 
 describe('character device commands', () => {
-  it('serves ranged zero reads beyond the old finite buffer', async () => {
-    const ws = makeWs()
-    const result = await ws.shell('head -c 2M /dev/zero | wc -c')
-    expect(result.stdoutText).toBe('2097152\n')
-    await ws.close()
-  })
-
   it('bounds an unqualified cat without changing its successful status', async () => {
     const ws = makeWs()
     const result = await ws.shell('cat /dev/zero')

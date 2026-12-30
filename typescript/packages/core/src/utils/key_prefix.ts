@@ -14,7 +14,7 @@
 
 import { lstripSlash, rstripSlash, stripSlash } from '../utils/slash.ts'
 import { PathSpec } from '../types.ts'
-import { QUOTED_CHARS } from './fnmatch.ts'
+import { QUOTED_CHARS } from './constants.ts'
 import { compareCodePoints } from './sort.ts'
 
 /** Iterate a prefix range in already sorted keys. */

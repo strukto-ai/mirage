@@ -19,13 +19,13 @@ from typing import Any, Protocol
 
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
-from mirage.observe.record import (
+from mirage.observe.constants import (
     CONTENT_CHANGING_OPS,
     RETRACT_FINGERPRINT_OPS,
     STAMP_FINGERPRINT_OPS,
     SUBTREE_RETRACT_OPS,
-    OpRecord,
 )
+from mirage.observe.record import OpRecord
 from mirage.types import DriftPolicy
 from mirage.utils.key_prefix import mount_key
 from mirage.workspace.mount.mount import MountEntry

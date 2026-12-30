@@ -31,7 +31,11 @@ from dulwich.repo import BaseRepo
 
 from mirage.commands.builtin.errors import HttpConnectError
 from mirage.commands.builtin.utils.http import http_request
-from mirage.commands.cli.builtin.git.constants import GITLINK
+from mirage.commands.cli.builtin.git.constants import (
+    GITLINK,
+    PEELED,
+    SYMREF_PREFIX,
+)
 from mirage.commands.cli.builtin.git.discover import discover
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
@@ -40,10 +44,11 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.io import (
     stat_of,
 )
-from mirage.commands.cli.builtin.git.refs import SYMREF_PREFIX, read_head
+from mirage.commands.cli.builtin.git.refs import read_head
 from mirage.commands.cli.builtin.git.repo import open_repo
+from mirage.commands.cli.builtin.git.types import Advertisement
 from mirage.commands.cli.builtin.git.util import require_vfs
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, materialize
@@ -69,32 +74,8 @@ SCP_LIKE = re.compile(r"^[^/:]+:")
 # prefers them.
 REPO_SUFFIXES = ("/.git", "", ".git/.git", ".git")
 SYMREF_HEAD = "symref=HEAD:"
-PEELED = "^{}"
 SHALLOW_LINE = b"shallow "
 UNSHALLOW_LINE = b"unshallow "
-
-
-@dataclass(frozen=True, slots=True)
-class Advertisement:
-    """What a remote publishes before anything is fetched.
-
-    Args:
-        refs (dict[str, str]): every ref name and the object id it holds,
-            ``HEAD`` included when the remote has one.
-        peeled (dict[str, str]): the commit each annotated tag peels to.
-        head (str | None): the ref HEAD points at, None when it is
-            detached or the remote does not say.
-        symrefs (dict[str, str]): every symbolic ref and its target, for
-            a remote that says.
-        supports_filter (bool): the remote accepts an object filter in
-            an upload-pack request.
-    """
-
-    refs: dict[str, str] = field(default_factory=dict)
-    peeled: dict[str, str] = field(default_factory=dict)
-    head: str | None = None
-    symrefs: dict[str, str] = field(default_factory=dict)
-    supports_filter: bool = False
 
 
 def _nothing() -> AsyncGenerator[bytes, None]:

@@ -60,7 +60,7 @@ from mirage.shell.console.terminal import JobOutput
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.planner.walk import WalkBudget
 
 logger = logging.getLogger(__name__)

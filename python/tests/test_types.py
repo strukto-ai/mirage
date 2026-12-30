@@ -268,12 +268,6 @@ def test_parse_mount_mode_rejects_bit_style_forms():
             parse_mount_mode(bad)
 
 
-def test_read_policy_values():
-    assert ReadPolicy.FRESH == "fresh"
-    assert ReadPolicy.BOUNDED == "bounded"
-    assert ReadPolicy.PINNED == "pinned"
-
-
 def test_read_spec_defaults_to_bounded_at_the_index_ttl():
     spec = ReadSpec()
     assert spec.policy is ReadPolicy.BOUNDED

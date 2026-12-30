@@ -34,7 +34,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
     with_reading,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.context import session_context as caller
 from mirage.errors.types import GlobLimitError
@@ -50,13 +50,10 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.dispatcher.read_batch import (
-    READ_AHEAD_BYTES,
-    HeldFile,
-    ReadBatch,
-)
+from mirage.workspace.dispatcher.read_batch import ReadBatch
+from mirage.workspace.dispatcher.types import HeldFile
 from mirage.workspace.files import Files
-from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner.constants import READ_AHEAD_BYTES, WALK_ROWS
 from mirage.workspace.types import MountRow
 from tests.fixtures.readers import readers
 from tests.fixtures.vfs_io import BatchedRAM, HeldRAM

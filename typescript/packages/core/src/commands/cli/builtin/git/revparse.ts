@@ -13,7 +13,23 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import git, { Errors } from 'isomorphic-git'
-import { DWIM_RULES, GITLINK_MODE, HEAD, LOGS_DIR, ROOT_REF } from './constants.ts'
+import {
+  DWIM_RULES,
+  GITLINK_MODE,
+  HEAD,
+  LOGS_DIR,
+  ROOT_REF,
+  COMMIT_TYPE,
+  TREE_TYPE,
+  TAG_TYPE,
+  RANGE,
+  NEGATION,
+  SELECTOR_OPEN,
+  MINIMUM_ABBREV,
+  BRANCH_PREFIX,
+  SYMREF_PREFIX,
+  TAG_PREFIX,
+} from './constants.ts'
 
 import {
   AmbiguousArgumentError,
@@ -32,9 +48,7 @@ import { visiblePath } from './pathspec.ts'
 
 import { isEnotdir } from '../../../../errors/fs.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
-import type { CommitFacts } from './format.ts'
-import { MINIMUM_ABBREV } from './ref_fields.ts'
-import { BRANCH_PREFIX, loadRefs, mapped, parseRefspec, SYMREF_PREFIX, TAG_PREFIX } from './refs.ts'
+import { loadRefs, mapped, parseRefspec } from './refs.ts'
 import {
   configValues,
   commitFacts,
@@ -47,7 +61,7 @@ import {
   type Repo,
 } from './repo.ts'
 import { decoded, guarded, located, placeOf, placed, rooted } from './seen.ts'
-import type { AncestryStep, GitObject, RefUpstream, RevOp } from './types.ts'
+import type { AncestryStep, GitObject, RefUpstream, RevOp, CommitFacts } from './types.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
@@ -60,26 +74,18 @@ const SUFFIXES = [ANCESTOR, PARENT]
 const PEEL_OPEN = '^{'
 const PEEL_CLOSE = '}'
 const PATH_MARK = ':'
-export const COMMIT = 'commit'
-export const TREE = 'tree'
-export const TAG = 'tag'
 // Not a type any object reports: `^{object}` asks only that the name resolve to
 // something, and hands back whatever that is.
 export const OBJECT = 'object'
 const STAGED = /^[0-3]:/
 // How a path read from the folder the line runs in starts.
 const FROM_HERE = /^\.\.?\//
-// `A..B` hides A and walks B; a third dot walks both and hides only what they
-// share. A leading caret hides one revision on its own.
-export const RANGE = '..'
 const SYMMETRIC_DOT = '.'
-export const NEGATION = '^'
 // `A^@`, `A^!`, `A^-` and `A^-n`: a commit with its parents.
 const PARENT_SHORTHAND = /^(.+)\^(@|!|-|-0*[1-9][0-9]*)$/s
 // `@` alone is HEAD, and `<name>@{...}` reads a reflog entry, an earlier branch,
 // or the ref a branch tracks.
 const CURRENT = '@'
-export const SELECTOR_OPEN = '@{'
 const SELECTOR_CLOSE = '}'
 const UPSTREAM_WORDS = new Set(['u', 'upstream'])
 const PUSH_WORD = 'push'
@@ -203,15 +209,15 @@ export async function resolveCommit(repo: Repo, revision: string): Promise<strin
   const named = await namedObject(repo, base, revision)
   // A tag names a tag object, not the commit under it; peel until it is one.
   const start = await unwrapped(repo, await objectById(repo, named, revision), revision)
-  if (start.type !== COMMIT) throw new AmbiguousArgumentError(revision)
+  if (start.type !== COMMIT_TYPE) throw new AmbiguousArgumentError(revision)
   let oid = start.oid
   for (const op of ops) {
     if ('want' in op) {
       // A peel this caller can use is one that lands back on a commit: `^{}`
       // and `^{commit}` do, `^{tree}` does not, and refusing the object rather
       // than the spelling is what lets a peel sit in the middle of a chain.
-      const found = await peeled(repo, { oid, type: COMMIT }, op.want, revision)
-      if (found.type !== COMMIT) throw new AmbiguousArgumentError(revision)
+      const found = await peeled(repo, { oid, type: COMMIT_TYPE }, op.want, revision)
+      if (found.type !== COMMIT_TYPE) throw new AmbiguousArgumentError(revision)
       oid = found.oid
       continue
     }
@@ -549,7 +555,7 @@ export async function expandSelector(repo: Repo, name: string, revision: string)
  */
 export async function treeId(repo: Repo, revision: string): Promise<string> {
   const found = await unwrapped(repo, await resolveObject(repo, revision), revision)
-  if (found.type === COMMIT) return (await commitFacts(repo, found.oid)).tree
+  if (found.type === COMMIT_TYPE) return (await commitFacts(repo, found.oid)).tree
   if (found.type === 'tree') return found.oid
   throw new AmbiguousArgumentError(revision)
 }
@@ -603,8 +609,8 @@ export async function unwrapped(
   revision: string,
 ): Promise<GitObject> {
   let { oid, type } = found
-  const tagged = type === TAG
-  while (type === TAG) {
+  const tagged = type === TAG_TYPE
+  while (type === TAG_TYPE) {
     oid = (await git.readTag({ ...repoArgs(repo), oid })).tag.object
     type = (await objectById(repo, oid, revision)).type
   }
@@ -639,12 +645,12 @@ async function peeled(
   // gitrevisions(7) has it return the named object and nothing else, which for
   // an annotated tag is the tag rather than the commit behind it.
   if (want === OBJECT) return found
-  let { oid, type } = want === TAG ? found : await unwrapped(repo, found, revision)
+  let { oid, type } = want === TAG_TYPE ? found : await unwrapped(repo, found, revision)
   if (want === '') return { oid, type }
-  if (want === TREE && type === COMMIT) {
+  if (want === TREE_TYPE && type === COMMIT_TYPE) {
     oid = (await readCommit(repo, oid)).tree
     rooted(repo, oid, revision)
-    type = TREE
+    type = TREE_TYPE
   }
   if (type !== want) throw new AmbiguousArgumentError(revision)
   return { oid, type }
@@ -695,14 +701,14 @@ async function held(
   tree: GitObject,
   path: string,
 ): Promise<[GitObject, string] | null> {
-  if (tree.type !== TREE || path.startsWith('/') || path.includes('//')) return null
+  if (tree.type !== TREE_TYPE || path.startsWith('/') || path.includes('//')) return null
   const relative = path.endsWith('/') ? path.slice(0, -1) : path
   let found = tree
   // Every tree the path passes through has its entries read, as git reads
   // them. The type is the stored object's, since an entry's mode can claim
   // anything and only a blob answers to a read rule.
   for (const part of relative === '' ? [] : relative.split('/')) {
-    const items = found.type === TREE ? decoded(await storedItems(repo, found.oid)) : []
+    const items = found.type === TREE_TYPE ? decoded(await storedItems(repo, found.oid)) : []
     const entry = items.find((item) => item.path === part)
     if (entry === undefined) return null
     try {
@@ -714,7 +720,7 @@ async function held(
   }
   const base = await placeOf(repo, tree.oid)
   const place = base ? `${base}/${relative}` : relative
-  if (isHidden(repo, place) || (path.endsWith('/') && found.type !== TREE)) return null
+  if (isHidden(repo, place) || (path.endsWith('/') && found.type !== TREE_TYPE)) return null
   return [found, place]
 }
 
@@ -739,10 +745,10 @@ async function atPath(repo: Repo, rev: string, path: string, revision: string): 
   // a tree-ish, and `<tag-id>:a.txt` reads the blob through it exactly as
   // `v1:a.txt` does.
   let holder = await unwrapped(repo, named, revision)
-  if (holder.type === COMMIT) {
+  if (holder.type === COMMIT_TYPE) {
     const tree = (await readCommit(repo, holder.oid)).tree
     rooted(repo, tree)
-    holder = { oid: tree, type: TREE }
+    holder = { oid: tree, type: TREE_TYPE }
   }
   const whole = fromTop(repo, path)
   const found = await held(repo, holder, whole)
@@ -801,7 +807,7 @@ async function inIndex(repo: Repo, spec: string): Promise<GitObject> {
   const stages = stagesOf(path)
   const found = stages.find(([at]) => at === stage)
   if (found !== undefined) {
-    const type = found[1].mode.toString(8) === GITLINK_MODE ? COMMIT : 'blob'
+    const type = found[1].mode.toString(8) === GITLINK_MODE ? COMMIT_TYPE : 'blob'
     return placed(repo, { oid: found[1].oid, type }, path, PATH_MARK + spec)
   }
   const other = stages[0]
@@ -846,7 +852,7 @@ export async function tagObject(repo: Repo, stem: string): Promise<GitObject | n
     if (err instanceof AmbiguousArgumentError) return null
     throw err
   }
-  return found.type === TAG ? found : null
+  return found.type === TAG_TYPE ? found : null
 }
 
 /**
@@ -1018,11 +1024,11 @@ async function walkedFrom(repo: Repo, revision: string): Promise<CommitFacts | n
     if (!(err instanceof AmbiguousArgumentError)) throw err
   }
   let found = await resolveObject(repo, revision)
-  while (found.type === TAG) {
+  while (found.type === TAG_TYPE) {
     const { tag } = await git.readTag({ ...repoArgs(repo), oid: found.oid })
     found = await objectById(repo, tag.object, revision)
   }
-  return found.type === COMMIT ? commitFacts(repo, found.oid) : null
+  return found.type === COMMIT_TYPE ? commitFacts(repo, found.oid) : null
 }
 
 /**
@@ -1142,8 +1148,8 @@ export async function resolveObject(repo: Repo, revision: string): Promise<GitOb
       continue
     }
     const commit = await unwrapped(repo, obj, revision)
-    if (commit.type !== COMMIT) throw new AmbiguousArgumentError(revision)
-    obj = { oid: await applyStep(repo, commit.oid, op, revision), type: COMMIT }
+    if (commit.type !== COMMIT_TYPE) throw new AmbiguousArgumentError(revision)
+    obj = { oid: await applyStep(repo, commit.oid, op, revision), type: COMMIT_TYPE }
   }
   return obj
 }

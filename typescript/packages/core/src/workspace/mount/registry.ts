@@ -35,7 +35,7 @@ import {
 } from '../../context/session_context.ts'
 import { noMount } from '../../errors/fs.ts'
 import { IOConfig } from '../../io/config.ts'
-import { MAX_BODY_BYTES, type MemoryBudget } from '../../io/memory.ts'
+import type { MemoryBudget } from '../../io/memory.ts'
 import {
   narrowed,
   networkLayer,
@@ -44,7 +44,7 @@ import {
   type NetworkSetting,
 } from '../../io/network.ts'
 import type { Observer } from '../../observe/observer.ts'
-import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../policy/constants.ts'
 import { type Decisions, MountRootPolicy, Policies } from '../../policy/index.ts'
 import type { SessionProcesses } from '../../execution/process/session.ts'
 import type { Runtime } from '../../runtime/base.ts'
@@ -86,10 +86,12 @@ import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import { RecentChanges, SERVED_BY } from '../../mount/changes.ts'
 import { KERNEL_CACHE_SECONDS } from '../../mount/constants.ts'
 import { backendCommands } from './backends.ts'
-import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
+import { MountCommandAmbiguous, SharedStorageError, MountCommandUnsupported } from './errors.ts'
 import { MountEntry, type MountInit } from './mount.ts'
 import { keepsVersions } from './write_policy.ts'
 import { getLogger } from '../../utils/log.ts'
+import { DEV_PREFIX } from './constants.ts'
+import { MAX_BODY_BYTES } from '../../io/constants.ts'
 
 // What the registry needs from a reconciler. Depending on this local
 // interface (not the concrete Reconciler) keeps the dependency pointing down:
@@ -100,29 +102,10 @@ interface ReadReconciler {
   onGone(gone: readonly Evicted[], excluded?: readonly string[]): Promise<void>
 }
 
-export const DEV_PREFIX = '/dev/'
 const logger = getLogger('mirage.workspace.mount.registry')
 
 // The dispatcher's landing of a unit's stage: all of it, or the files given.
 type WriteOut = (stage: Stage, caller: Caller, files: readonly StagedFile[] | null) => Promise<void>
-
-// Raised when a path-bound command is unsupported by its backend.
-// Rendered in the GNU shape `<cmd>: <operand>: <reason>` with the
-// EOPNOTSUPP strerror, naming the offending path like coreutils does;
-// the backend name stays on the error for programmatic use (#394).
-export class MountCommandUnsupported extends Error {
-  readonly cmdName: string
-  readonly backend: string
-  readonly operand: string
-
-  constructor(cmdName: string, backend: string, operand: string) {
-    super(`${cmdName}: ${operand}: Operation not supported`)
-    this.name = 'MountCommandUnsupported'
-    this.cmdName = cmdName
-    this.backend = backend
-    this.operand = operand
-  }
-}
 
 /**
  * The mount owning `path` by `ownerPrefix`'s rule, every lookup of a file call
@@ -1298,7 +1281,9 @@ export class MountRegistry {
     const first = pathScopes[0]
     if (mount === null && first !== undefined) {
       const owner = this.shownMountFor(first.virtual, access)
-      if (owner !== null) throw new MountCommandUnsupported(cmdName, owner.vfs.name, first.rawPath)
+      if (owner !== null) {
+        throw new MountCommandUnsupported(cmdName, owner.vfs.name, first.rawPath || first.virtual)
+      }
     }
     if (mount === null) return null
     await mount.ensureReady()

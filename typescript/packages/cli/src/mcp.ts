@@ -15,7 +15,7 @@
 import { resolveWorkspaceConfig } from '@struktoai/mirage-server/workspace_config'
 import type { Command } from 'commander'
 import { DaemonClient, makeClient } from './client.ts'
-import { LoginError } from './credentials.ts'
+import { LoginError } from './errors.ts'
 import { errorMessage, fail, handleResponse } from './output.ts'
 import { resolveConfig } from './workspace.ts'
 

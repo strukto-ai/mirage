@@ -28,9 +28,9 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.core.dropbox.constants import RESULT_HEADER
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fs.read import read, read_stream
 from mirage.core.dropbox.fs.readdir import readdir
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import StaleReadError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, PathSpec

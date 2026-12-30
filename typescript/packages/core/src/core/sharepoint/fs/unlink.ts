@@ -17,8 +17,9 @@ import type { SharePointClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { GraphError, graphDelete } from '../../msgraph/client.ts'
+import { graphDelete } from '../../msgraph/client.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
+import { GraphError } from '../../msgraph/errors.ts'
 
 export async function unlink(client: SharePointClient, path: PathSpec): Promise<void> {
   const resolved = await resolveItem(client, path)

@@ -26,7 +26,6 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
-from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.object_store.fs.stat import make_stat
 from mirage.core.object_store.fs.write import (
     make_create,
@@ -34,6 +33,7 @@ from mirage.core.object_store.fs.write import (
     make_truncate,
     make_write,
 )
+from mirage.core.object_store.types import ObjectMeta
 from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.cooperative import chunks

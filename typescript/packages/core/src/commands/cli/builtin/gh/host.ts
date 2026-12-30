@@ -15,11 +15,7 @@
 import type { util } from 'zod'
 import type { GitHubClient } from '../../../../core/github/client.ts'
 import { API_BASE } from '../../../../core/github/constants.ts'
-import {
-  GitHubApiError,
-  GitHubConnectionError,
-  uploadAttachment,
-} from '../../../../core/github/transport.ts'
+import { uploadAttachment } from '../../../../core/github/transport.ts'
 import { Engine, JqCompileError, localZone, type Ending } from '../../../../core/jq/index.ts'
 import { fsStrerror, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -33,17 +29,18 @@ import {
   type OpenStream,
   type Served,
 } from '../../../../rs/stream.ts'
-import { type JsonValue, PathSpec } from '../../../../types.ts'
+import { type JsonValue, PathSpec, wordText } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { sleep } from '../../../../utils/abort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { VERSION } from '../../../../version.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { cobraRefusal, setsValueFlag } from '../../cobra.ts'
 import { APP_TOKEN_MASK, CONNECT_HINT, GITHUB_HOST } from './constants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { lossyText } from '../../../../shell/bytes.ts'
+import { GitHubApiError, GitHubConnectionError } from '../../../../core/github/errors.ts'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -88,7 +85,7 @@ export async function readCliFile(
   if (!(raw instanceof PathSpec) && typeof raw !== 'string') {
     throw new Error(`${option} expects a file`)
   }
-  const path = raw instanceof PathSpec ? raw.rawPath : raw
+  const path = wordText(raw)
   if (path === '-') {
     if (ctx.stdin === null) throw new Error(`${option} needs standard input`)
     return materialize(ctx.stdin)

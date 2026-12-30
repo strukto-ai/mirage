@@ -19,9 +19,10 @@ import pytest
 from typer.testing import CliRunner
 
 from mirage.cli import ssh as ssh_cli
-from mirage.cli.client import DaemonUnreachable
+from mirage.cli.errors import DaemonUnreachable
 from mirage.cli.main import app
 from mirage.server.ssh import relay
+from mirage.server.ssh.relay import TunnelRefused
 
 
 class _Client:
@@ -89,7 +90,7 @@ def test_ssh_proxy_reports_a_refused_tunnel_or_an_unreachable_daemon(
     monkeypatch,
 ):
     async def refused(url, headers):
-        raise relay.TunnelRefused("the server refused: 404 no workspace")
+        raise TunnelRefused("the server refused: 404 no workspace")
 
     monkeypatch.setattr(relay, "relay_ssh", refused)
     result = _invoke(monkeypatch, _Client(), "ssh-proxy", "w")

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { bzip2Generic } from '../../generic/bzip2.ts'
 import { compressorFacts } from '../../generic/compressor.ts'

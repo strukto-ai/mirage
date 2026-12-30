@@ -7,11 +7,10 @@ from dataclasses import dataclass
 from types import AsyncGeneratorType
 from weakref import WeakKeyDictionary
 
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
 from mirage.io.yield_budget import run_first
 
-CAPACITY = 4 * CHUNK_SIZE
 READER_TURNS = 16
 
 
@@ -54,7 +53,7 @@ class BytePipe:
 
     def __init__(
         self,
-        capacity: int = CAPACITY,
+        capacity: int = PIPE_CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
         shell: bool = False,
     ) -> None:

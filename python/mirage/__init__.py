@@ -34,8 +34,8 @@ if TYPE_CHECKING:
     from mirage.commands.cli.functions import FunctionsError, functions_cli
     from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
     from mirage.commands.cli.openapi import openapi_cli
-    from mirage.commands.config import Context, command
     from mirage.commands.errors import UsageError
+    from mirage.commands.registry import command
     from mirage.commands.spec import (
         SPECS,
         Argument,
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         FlagView,
     )
     from mirage.commands.spec.types import UsageStyle
+    from mirage.commands.types import Context
     from mirage.core.api.base import BackendClient, ConfigClient
     from mirage.core.api.responses import ResponseCache
     from mirage.core.openapi.errors import OpenAPISpecError
@@ -157,14 +158,21 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.vfs.mcp": ("MCPVFS",),
     "mirage.vfs.ram": ("RAMVFS",),
     "mirage.vfs.slack": ("SlackVFS",),
-    "mirage.commands.config": ("Context", "command"),
+    "mirage.commands.types": ("Context",),
+    "mirage.commands.registry": ("command",),
     "mirage.commands.cli": (
         "CLI",
         "CLIHandler",
         "register_cli_spec",
     ),
-    "mirage.commands.cli.functions": ("FunctionsError", "functions_cli"),
-    "mirage.commands.cli.mcp": ("MCPToolsError", "mcp_cli"),
+    "mirage.commands.cli.functions": (
+        "FunctionsError",
+        "functions_cli",
+    ),
+    "mirage.commands.cli.mcp": (
+        "MCPToolsError",
+        "mcp_cli",
+    ),
     "mirage.commands.cli.openapi": ("openapi_cli",),
     "mirage.core.openapi.errors": ("OpenAPISpecError",),
     "mirage.commands.spec": (
@@ -174,7 +182,10 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FlagView",
     ),
     "mirage.errors.fs": ("MissingPathError",),
-    "mirage.vfs.types": ("FileSearchControls", "ReadDirOptions"),
+    "mirage.vfs.types": (
+        "FileSearchControls",
+        "ReadDirOptions",
+    ),
     "mirage.types": (
         "SearchMode",
         "SearchSyntax",
@@ -225,15 +236,29 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.workspace.mount.spec": ("Mount",),
     "mirage.workspace.agent.operations": ("code_mode",),
     "mirage.workspace.code_mode.config": ("CodeModeLimits",),
-    "mirage.utils.ids": ("new_session_id", "new_workspace_id", "uuid7"),
-    "mirage.core.api.base": ("BackendClient", "ConfigClient"),
+    "mirage.utils.ids": (
+        "new_session_id",
+        "new_workspace_id",
+        "uuid7",
+    ),
+    "mirage.core.api.base": (
+        "BackendClient",
+        "ConfigClient",
+    ),
     "mirage.core.api.responses": ("ResponseCache",),
-    "mirage.cache.index": ("NULL_INDEX", "IndexCacheStore", "IndexConfig"),
+    "mirage.cache.index": (
+        "NULL_INDEX",
+        "IndexCacheStore",
+        "IndexConfig",
+    ),
     "mirage.commands.builtin.generic_bind": ("generic",),
     "mirage.commands.errors": ("UsageError",),
     "mirage.commands.spec.types": ("UsageStyle",),
     "mirage.io": ("IOResult",),
-    "mirage.policy.types": ("RouteContext", "VfsContext"),
+    "mirage.policy.types": (
+        "RouteContext",
+        "VfsContext",
+    ),
     "mirage.vfs.base": ("VFS",),
     "mirage.vfs.testing": (
         "MutationFixture",
@@ -242,16 +267,32 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "check_read_contract",
         "run_with_versions",
     ),
-    "mirage.vfs.registry": ("build_vfs", "known_vfs_names", "register_vfs"),
+    "mirage.vfs.registry": (
+        "build_vfs",
+        "known_vfs_names",
+        "register_vfs",
+    ),
     "mirage.runtime.base": ("Runtime",),
-    "mirage.auth.types": ("Auth", "Connection"),
+    "mirage.auth.types": (
+        "Auth",
+        "Connection",
+    ),
     "mirage.runtime.config": ("RuntimeConfig",),
     "mirage.runtime.constants": ("EXTERNAL_COMMANDS",),
-    "mirage.runtime.binding": ("RuntimeContext", "WorkspaceBinding"),
+    "mirage.runtime.binding": (
+        "RuntimeContext",
+        "WorkspaceBinding",
+    ),
     "mirage.runtime.errors": ("UnsupportedExecutionError",),
     "mirage.runtime.language": ("LanguageRuntime",),
-    "mirage.runtime.mixin": ("LineExecutorMixin", "ProcessExecutorMixin"),
-    "mirage.machine": ("MachineConfig", "MachineHandle"),
+    "mirage.runtime.mixin": (
+        "LineExecutorMixin",
+        "ProcessExecutorMixin",
+    ),
+    "mirage.machine": (
+        "MachineConfig",
+        "MachineHandle",
+    ),
     "mirage.runtime.table": (
         "build_runtime",
         "known_runtimes",
@@ -263,7 +304,10 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "ExecutionKind",
         "FilesystemOperation",
     ),
-    "mirage.secrets.registry": ("known_sources", "register_secrets"),
+    "mirage.secrets.registry": (
+        "known_sources",
+        "register_secrets",
+    ),
     "mirage.utils.glob_walk": ("make_resolve_glob",),
     "mirage.utils.log": ("configure_logging",),
 }

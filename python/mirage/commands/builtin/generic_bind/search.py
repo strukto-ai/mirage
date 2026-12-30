@@ -35,14 +35,8 @@ from mirage.commands.builtin.generic_bind.files import (
     dispatched_call,
     feeds_pipe,
 )
-from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pushdown import (
     CompiledHints,
-    FolderListing,
-    FolderOverLimit,
-    FolderRefused,
-    FolderSearch,
-    FolderWalk,
     SearchBinding,
     SearchHints,
     SearchInputs,
@@ -54,11 +48,19 @@ from mirage.commands.builtin.grep_select import (
     excluded_by,
     file_admitted,
 )
-from mirage.commands.builtin.look_ahead import NextReads
 from mirage.commands.builtin.rg_glob import IgnoreRules, walk_candidate
 from mirage.commands.builtin.rg_scan import last_rule_name
-from mirage.commands.builtin.rg_search import RgFlags
-from mirage.commands.builtin.types import SearchTerms
+from mirage.commands.builtin.types import (
+    FolderListing,
+    FolderOverLimit,
+    FolderRefused,
+    FolderSearch,
+    FolderWalk,
+    GrepFlags,
+    NextReads,
+    RgFlags,
+    SearchTerms,
+)
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
     links_of,
@@ -68,8 +70,8 @@ from mirage.commands.builtin.utils.links import (
     own_output,
 )
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context, WalkCharge
 from mirage.context.session_context import current_caller
 from mirage.core.generic.find import TreeCursor
 from mirage.errors.fs import fs_strerror, is_confirmed_missing
@@ -91,20 +93,12 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.encoding import bom_of
+from mirage.utils.errors import CycleError
 from mirage.utils.filetype import get_extension, name_matches
 from mirage.utils.glob_walk import glob_level
 from mirage.utils.key_prefix import mount_key, under_path
-from mirage.utils.path import (
-    CycleError,
-    glob_prefix_match,
-    parent,
-    respell_one,
-)
+from mirage.utils.path import glob_prefix_match, parent, respell_one
 from mirage.view.types import LinkView, MountView
-from mirage.workspace.dispatcher.read_batch import (
-    READ_AHEAD_BYTES,
-    READ_AHEAD_HELD,
-)
 from mirage.workspace.dispatcher.search_batch import (
     FileBatch,
     SearchCursor,
@@ -112,7 +106,11 @@ from mirage.workspace.dispatcher.search_batch import (
     walk_place,
 )
 from mirage.workspace.files import reader_of
-from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner.constants import (
+    READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
+    WALK_ROWS,
+)
 from mirage.workspace.planner.walk import (
     SiblingReads,
     defer_subtrees,

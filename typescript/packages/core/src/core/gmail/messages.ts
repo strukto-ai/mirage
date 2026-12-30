@@ -13,40 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { decodeBase64 } from '../../utils/base64.ts'
-import type { AskFn } from '../api/client.ts'
+import type { AskFn } from '../api/types.ts'
 import { type TokenManager, gmailBase, googleGet, googleRequest } from '../google/client.ts'
 import { compactJsonBytes } from '../render/json.ts'
+import type { GmailPayload, GmailMessageRaw, GmailMessageStub } from './types.ts'
 
 const QUOTED = /"(?:\\.|[^"\\])*"/g
-
-interface GmailBody {
-  data?: string
-  size?: number
-  attachmentId?: string
-}
-
-export interface GmailPayload {
-  mimeType?: string
-  body?: GmailBody
-  headers?: { name?: string; value?: string }[]
-  filename?: string
-  parts?: GmailPayload[]
-}
-
-export interface GmailMessageRaw {
-  id?: string
-  threadId?: string
-  internalDate?: string
-  labelIds?: string[]
-  snippet?: string
-  sizeEstimate?: number
-  payload?: GmailPayload
-}
-
-export interface GmailMessageStub {
-  id: string
-  threadId?: string
-}
 
 export interface ListMessagesOptions {
   labelId?: string | null

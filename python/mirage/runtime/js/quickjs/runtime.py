@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.memory import memory_room
 from mirage.runtime.config import HomeConfig, RuntimeConfig, resolve_home
 from mirage.runtime.constants import sdk_install_hint

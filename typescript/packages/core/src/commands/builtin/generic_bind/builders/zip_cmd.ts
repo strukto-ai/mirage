@@ -14,7 +14,7 @@
 
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import { facts, zipGeneric } from '../../generic/zip_cmd.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { walkOf } from '../archive_io.ts'

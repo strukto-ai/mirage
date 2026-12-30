@@ -42,12 +42,13 @@ import {
   readWrapper,
 } from './constants.ts'
 import { Consumer, type ExternalTarget, type FunctionTarget } from './types.ts'
-import { CycleError, resolvePath } from '../../utils/path.ts'
+import { resolvePath } from '../../utils/path.ts'
 import { shellQuote } from '../../utils/quote.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { getLogger } from '../../utils/log.ts'
+import { CycleError } from '../../utils/errors.ts'
 
 export interface CliTarget {
   readonly kind: typeof Consumer.CLI

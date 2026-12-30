@@ -43,7 +43,7 @@ await ws.close()
 <ResponseField name="endTime" type={"string"}>
   End of the mount's time scope, exclusive, in the same format as `startTime`, which it must follow. Unset leaves the end open.
 </ResponseField>
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 <ResponseField name="token" type={"string"} required post={["secret"]}>
@@ -158,7 +158,7 @@ createServer(async (req, res) => {
 <ResponseField name="endTime" type={"string"}>
   End of the mount's time scope, exclusive, in the same format as `startTime`, which it must follow. Unset leaves the end open.
 </ResponseField>
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 <ResponseField name="proxyUrl" type={"string"} required>

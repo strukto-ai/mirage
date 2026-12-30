@@ -32,11 +32,11 @@ from mirage.auth.http import HTTPAuth
 from mirage.commands.builtin.generic_bind.factory import declared_facts
 from mirage.commands.cli.commander import CommanderCommand
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS, cli_spec_for
-from mirage.commands.config import Command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.shell import SHELL_SPECS
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Command
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPAuth, MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig

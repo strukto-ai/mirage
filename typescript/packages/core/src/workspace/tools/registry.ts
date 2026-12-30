@@ -32,7 +32,7 @@ import { snakeToCamel } from '../../utils/normalize.ts'
 import { JOB_BUILTINS, KEYWORDS, NAMESPACE_COMMANDS, SHELL_NAMES } from '../lookup/constants.ts'
 import * as z from 'zod'
 
-import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
+import { abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
 import type {
@@ -43,6 +43,7 @@ import type {
   ResolvedToolInterfaces,
 } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 
 export function toolName(install: ToolInstall): string {
   return install.sourceName ?? install.name

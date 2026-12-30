@@ -120,3 +120,6 @@ SECRET_CONFIG_FIELDS: Final = frozenset({"api_key", "private_key", "token"})
 # The code mode a program's functions answer as when the workspace names
 # none: Codex's.
 CODE_MODE: Final = "codex"
+
+PAYLOAD_ARGV0 = "-c"
+STDIN_ARGV0 = "-"

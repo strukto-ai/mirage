@@ -28,13 +28,13 @@ from mirage.commands.builtin.generic_bind.files import (
 )
 from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 
 def _two_files(
@@ -94,4 +94,6 @@ async def diff(
     )
 
 
-BUILDER = GenericCommand("diff", diff, read=True, streams=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand(
+    "diff", diff, read=True, streams=True, facts=facts
+)

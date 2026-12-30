@@ -31,7 +31,7 @@ import {
 import { fsStrerror, isEacces } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   BeyondLinkError,
@@ -60,7 +60,15 @@ import { entryBytes, isLink, lstat } from './io.ts'
 
 import { configValues, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import { EXECUTABLE, GITLINK, OWNER_EXECUTE, REGULAR, SYMLINK } from './constants.ts'
+import {
+  EXECUTABLE,
+  GITLINK,
+  OWNER_EXECUTE,
+  REGULAR,
+  SYMLINK,
+  UNTRACKED_ALL,
+  UNTRACKED_NO,
+} from './constants.ts'
 import type {
   IndexEntry,
   IndexState,
@@ -71,7 +79,7 @@ import type {
 } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, gitBool, startPoint, requireVfs } from './util.ts'
-import { scan, UNTRACKED_ALL, UNTRACKED_NO } from './worktree.ts'
+import { scan } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { mountView } from '../../../builtin/utils/links.ts'
 import { encodeText } from '../../../../shell/bytes.ts'

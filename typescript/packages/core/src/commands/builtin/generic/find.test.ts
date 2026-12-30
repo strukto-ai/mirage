@@ -25,7 +25,7 @@ import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { findGeneric as streamFind } from './find.ts'
 
 async function findGeneric(...args: Parameters<typeof streamFind>) {

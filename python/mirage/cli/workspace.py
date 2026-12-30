@@ -30,7 +30,7 @@ import httpx
 import typer
 
 from mirage.cli.client import DaemonClient, make_client
-from mirage.cli.credentials import LoginError
+from mirage.cli.errors import LoginError
 from mirage.cli.output import (
     emit,
     error_message,

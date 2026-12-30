@@ -16,6 +16,7 @@ import logging
 from collections.abc import Sequence
 
 from mirage.core.slack.client import SlackClient
+from mirage.core.slack.errors import SlackApiError
 from mirage.core.slack.events.constants import (
     CHANNEL_LIST_EVENTS,
     CHAT_FILE,
@@ -34,10 +35,7 @@ from mirage.core.slack.events.payload import (
 )
 from mirage.core.slack.events.types import ConversationDir
 from mirage.core.slack.formatters import channel_dirname, dm_dirname
-from mirage.core.slack.transport import (
-    REFUSED_ERRORS,
-    SlackApiError,
-)
+from mirage.core.slack.transport import REFUSED_ERRORS
 from mirage.events.payload import event_at, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 

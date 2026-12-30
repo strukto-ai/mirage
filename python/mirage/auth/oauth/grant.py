@@ -24,9 +24,10 @@ import aiohttp
 from mirage.auth.http import basic_authorization
 from mirage.auth.oauth.config import OAuthConfig, carries_credentials
 from mirage.auth.oauth.refresh import TokenManager
-from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.constants import HEADER_VALUE, OAUTH_EARLY
 from mirage.core.api.errors import ApiError, error_body
+from mirage.core.api.types import ApiResponse
 from mirage.secrets.summary import mask_values
 from mirage.types import JsonValue
 from mirage.utils.encoding import percent_encoded

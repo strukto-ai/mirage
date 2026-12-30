@@ -17,7 +17,7 @@ from inspect import signature
 from typing import Any
 
 from mirage.commands.builtin.generic_bind import generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.fs import enotsup
 from mirage.io import IOResult

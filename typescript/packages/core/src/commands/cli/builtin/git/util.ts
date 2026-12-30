@@ -16,7 +16,7 @@ import { textWidth } from '../../../../utils/width.ts'
 import { compileSpec } from '../../../spec/compile.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { IOResult } from '../../../../io/types.ts'
 import {
@@ -30,16 +30,14 @@ import {
   UnrecognizedArgumentError,
   UsageError,
 } from './errors.ts'
-import { HELP_SWITCH, gitOptionRefusal, gitUsage } from '../../refusal.ts'
+import { gitOptionRefusal, gitUsage } from '../../refusal.ts'
 
 import { PathSpec } from '../../../../types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { STDERR, MARKER, VALUE_ESCAPES, STDOUT } from './constants.ts'
+import { HELP_SWITCH } from '../../constants.ts'
 
 const ROOT = '/'
-export const STDOUT = 'stdout'
-export const STDERR = 'stderr'
-// The end-of-options marker, which the parser consumes.
-export const MARKER = '--'
 const TRUE_WORDS = ['true', 'yes', 'on']
 const FALSE_WORDS = ['false', 'no', 'off', '']
 // A config integer as git reads one: C-locale space, a number read the way
@@ -53,14 +51,7 @@ const CONFIG_OPTION = '-c'
 const CONFIG_ENV_OPTION = '--config-env'
 const VALUE_GLOBALS = ['-C', '--git-dir', '--work-tree']
 const INT_BITS = 31
-export const WIDE_INT_BITS = 63
 const COLOR_WORDS = ['always', 'auto', 'never']
-const VALUE_ESCAPES: Readonly<Record<string, string>> = {
-  '\n': '\\n',
-  '\t': '\\t',
-  '"': '\\"',
-  '\\': '\\\\',
-}
 const QUOTED_HEADER = /^\s*\[([A-Za-z0-9.-]+)\s+"((?:[^"\\\n]|\\.)*)"\s*\]/
 const DOTTED_HEADER = /^\s*\[([A-Za-z0-9-]+)\.([^\]\s]*)\]/
 

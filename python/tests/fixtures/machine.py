@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.execution.machine.table import MachineTable
 from mirage.io.types import ByteSource, materialize
 from mirage.machine.constants import (

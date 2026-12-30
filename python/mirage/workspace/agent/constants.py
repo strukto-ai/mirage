@@ -16,3 +16,5 @@ from mirage.runtime.types import CodeRuntime
 
 # The command ``code_execute`` runs a program through on each sandbox.
 INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
+
+DEFAULT_READ_LIMIT = 2000

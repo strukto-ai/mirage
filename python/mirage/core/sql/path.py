@@ -33,7 +33,8 @@ from mirage.core.sql.inode import (
     is_link,
 )
 from mirage.errors.fs import einval, eisdir, enoent, enotdir, listing_error
-from mirage.io.sync_archive import ARCHIVE_PATH_BYTES, fits_archive
+from mirage.io.constants import ARCHIVE_PATH_BYTES
+from mirage.io.sync_archive import fits_archive
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDriver

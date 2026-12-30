@@ -25,7 +25,7 @@ import {
   writeSnapshotTar,
   writeTar as writeFileTar,
 } from './tar_io.ts'
-import { BLOB_REF_KEY } from './utils.ts'
+import { BLOB_REF_KEY } from './constants.ts'
 import { concat } from '../../utils/bytes.ts'
 import { gzip } from '../../utils/compress.ts'
 

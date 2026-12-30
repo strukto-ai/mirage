@@ -22,9 +22,9 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
@@ -73,4 +73,4 @@ async def look(
     return hosted_stream("look", config, host, io), io
 
 
-BUILDER = GenericCommand("look", look, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand("look", look, read=True, streams=True)

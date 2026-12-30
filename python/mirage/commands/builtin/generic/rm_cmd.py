@@ -16,7 +16,8 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from mirage.commands.builtin.utils.paths import descendant_path
-from mirage.commands.builtin.utils.tree import Nested, depth_first
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.types import ByteSource, IOResult

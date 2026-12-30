@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from stat import S_IFMT, S_ISDIR
 
 from mirage.runtime.types import VFSStat
+from mirage.utils.constants import BLKSIZE, BLOCK_UNIT
 from mirage.utils.path import norm_dir
-from mirage.utils.stat_view import BLKSIZE, BLOCK_UNIT, ident
+from mirage.utils.stat_view import ident
 
 
 @dataclass(frozen=True, slots=True)

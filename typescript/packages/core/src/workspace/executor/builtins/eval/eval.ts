@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { voiceName, type RedirectResult } from '../../../../context/session_context.ts'
+import { voiceName } from '../../../../context/session_context.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import { CallStack } from '../../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../../shell/console/index.ts'
@@ -21,6 +21,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 /**
  * Run the words as a line of the caller's own: in its frame, so `$1`,

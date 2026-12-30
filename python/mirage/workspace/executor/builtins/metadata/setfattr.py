@@ -177,7 +177,7 @@ async def _restore(
                 "setxattr", target, name=name, value=value, nofollow=nofollow
             )
         except (OSError, ApiError) as exc:
-            shown = target.raw_path or target.virtual
+            shown = target.raw_path
             errors.append(f"setfattr: {shown}: {attr_error(exc)}\n")
     return finish("setfattr", errors)
 
@@ -225,7 +225,7 @@ async def handle_setfattr(
     name = fl.as_str("name")
     remove = fl.as_str("remove")
     typed = fl.as_str("value")
-    targets = attr_operands(parsed)
+    targets = attr_operands(parsed, session.cwd)
     if (
         (name is None) == (remove is None)
         or (remove is not None and typed is not None)
@@ -257,6 +257,6 @@ async def handle_setfattr(
                     "removexattr", target, name=remove, nofollow=nofollow
                 )
         except (OSError, ApiError) as exc:
-            shown = target.raw_path or target.virtual
+            shown = target.raw_path
             errors.append(f"setfattr: {shown}: {attr_error(exc)}\n")
     return finish("setfattr", errors)

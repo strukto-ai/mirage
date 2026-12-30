@@ -33,13 +33,7 @@ import type { DispatchFn } from '../../../runtime/types.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { backupControl, siblingPath } from '../utils/backup.ts'
 import { DEFAULT_BACKUP_SUFFIX } from '../utils/constants.ts'
-import {
-  STAT_REFUSALS,
-  backendKeyDefault,
-  copyTargets,
-  pathExists,
-  typedName,
-} from '../utils/copy.ts'
+import { backendKeyDefault, copyTargets, pathExists, typedName } from '../utils/copy.ts'
 import {
   errorVirtualPath,
   innerSuffix,
@@ -52,44 +46,35 @@ import {
 } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { descendantPath, followedTarget } from '../utils/paths.ts'
-import {
-  Keeper,
-  type TransferLinks,
-  linkStat,
-  renameLink,
-  transferLine,
-  backupDisplaces,
-  backupRaw,
-  copyEntries,
-  filesOf,
-  walk,
-  destKind,
-  destStat,
-  justCreatedError,
-  sameFileError,
-  sourceKind,
-  makeBackup,
-  overwriteGate,
-  overwriteTypeError,
-  prompter,
-  renamed,
-  slashRefusesFile,
-  splitOperands,
-  stderrOf,
-  suffixFlag,
-  targetDirError,
-  targetFlags,
-  typeMismatchError,
-  updateGates,
-  updateMode,
-  type TransferPolicy,
-} from './cp.ts'
+import { Keeper } from './cp/attributes.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { InvalidNameError, MoveError } from '../../../errors/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { STAT_REFUSALS } from '../constants.ts'
+import type { TransferLinks, TransferPolicy } from './cp/types.ts'
+import { linkStat, renameLink, renamed } from './cp/links.ts'
+import {
+  transferLine,
+  justCreatedError,
+  sameFileError,
+  overwriteTypeError,
+  stderrOf,
+  typeMismatchError,
+} from './cp/messages.ts'
+import { backupDisplaces, destStat, overwriteGate, prompter, updateGates } from './cp/overwrite.ts'
+import { backupRaw, suffixFlag, targetFlags, updateMode } from './cp/flags.ts'
+import { copyEntries, makeBackup } from './cp/tree.ts'
+import { filesOf, walk, within } from './cp/walk.ts'
+import {
+  destKind,
+  sourceKind,
+  slashRefusesFile,
+  splitOperands,
+  targetDirError,
+} from './cp/operands.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.mv')
 
@@ -335,6 +320,10 @@ async function exchangePair(
   }
   if (!(await pathExists(stat, src)) || !(await pathExists(stat, target))) {
     errors.push(`${refused}: ${posixPhrase('ENOENT')}`)
+    return
+  }
+  if (within(src.virtual, target.virtual) || within(target.virtual, src.virtual)) {
+    errors.push(intoItself(src, target))
     return
   }
   const holding = await holdingPath(stat, target)

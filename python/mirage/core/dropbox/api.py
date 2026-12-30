@@ -21,11 +21,8 @@ from mirage.core.dropbox.constants import (
     LOST_SUMMARIES,
     MISS_SUMMARIES,
 )
-from mirage.core.dropbox.transport import (
-    DropboxApiError,
-    DropboxTokenManager,
-    dropbox_rpc,
-)
+from mirage.core.dropbox.errors import DropboxApiError
+from mirage.core.dropbox.transport import DropboxTokenManager, dropbox_rpc
 from mirage.errors.types import StaleWriteError
 from mirage.types import PathSpec
 

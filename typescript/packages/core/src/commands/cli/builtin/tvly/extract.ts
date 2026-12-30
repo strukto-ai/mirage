@@ -19,7 +19,7 @@ import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import { tavilyRequest } from '../../../../core/tavily/transport.ts'
 import { EXTRACT_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { usage } from './failure.ts'
 import {

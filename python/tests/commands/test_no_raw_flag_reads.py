@@ -24,10 +24,11 @@ COMMANDS = Path(__file__).resolve().parents[2] / "mirage" / "commands"
 # --version off the bag before the command it wraps ever sees it.
 EXEMPT = {
     "spec/parser.py",
+    "spec/scan.py",
     "spec/shell.py",
     "spec/flag_view.py",
     "cli/walk.py",
-    "config.py",
+    "registry.py",
 }
 # Assignment is fine: crossmount fanout builds a bag to hand to the
 # sub-commands it dispatches. Only reads have to go through the view.

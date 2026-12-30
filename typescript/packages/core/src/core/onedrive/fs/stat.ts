@@ -15,9 +15,10 @@
 import type { OneDriveClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { GraphError, graphGet } from '../../msgraph/client.ts'
+import { graphGet } from '../../msgraph/client.ts'
 import { asNumber, folderChildCount, statItem } from '../../msgraph/drive.ts'
 import { driveLoc } from '../transport.ts'
+import { GraphError } from '../../msgraph/errors.ts'
 
 export async function stat(client: OneDriveClient, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') {

@@ -14,18 +14,16 @@
 
 import type { Octokit } from '@octokit/core'
 import type { RequestError } from '@octokit/request-error'
-import type { ApiResponse } from '../api/client.ts'
+import type { ApiResponse } from '../api/types.ts'
 import {
   apiRequest,
-  ERROR_BODY_BYTES,
   loweredHeaders,
   readBytes,
   readPrefix,
   stallTimeout,
   wireHeaders,
 } from '../api/client.ts'
-import { MAX_BODY_BYTES } from '../../io/memory.ts'
-import { ApiError } from '../api/errors.ts'
+import { MAX_BODY_BYTES } from '../../io/constants.ts'
 import { AppTokens, appMinter, type MintedToken } from '../../auth/github_app.ts'
 import type { GitHubAppAuth } from '../../auth/github_config.ts'
 import { API_BASE, API_VERSION, GRAPHQL_PATH } from './constants.ts'
@@ -34,6 +32,8 @@ import { sortedJson } from '../../utils/sort.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject } from '../../utils/records.ts'
+import { ERROR_BODY_BYTES } from '../api/constants.ts'
+import { GitHubApiError, GitHubConnectionError } from './errors.ts'
 
 const logger = getLogger('mirage.core.github.transport')
 
@@ -352,19 +352,6 @@ function connectionError(err: RequestError): GitHubConnectionError {
   )
 }
 
-/**
- * A GitHub call that got no response: the connection was refused, the host
- * did not resolve, or the transport failed before any status arrived. It is
- * not a `GitHubApiError`, because there is no status to report, and it is
- * never retried.
- */
-export class GitHubConnectionError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'GitHubConnectionError'
-  }
-}
-
 function jsonObject(text: string): JsonObject {
   if (text === '') return {}
   try {
@@ -383,33 +370,6 @@ function jsonObject(text: string): JsonObject {
 function apiMessage(body: string, reason: string): string {
   const message = jsonObject(body).message
   return typeof message === 'string' ? message : reason || body
-}
-
-/**
- * A GitHub call that answered with a status the caller cannot use.
- *
- * `body` is the response text as it arrived, `url` the final request URL, query
- * included, and `headers` the response's, lowercased, which `gh api -i`
- * prints for a failing response as for any other.
- */
-export class GitHubApiError extends ApiError {
-  declare readonly status: number
-  readonly body: string
-  readonly url: string
-  readonly headers: Record<string, string>
-  constructor(
-    message: string,
-    status: number,
-    body = '',
-    url = '',
-    headers: Record<string, string> = {},
-  ) {
-    super(message, status)
-    this.name = 'GitHubApiError'
-    this.body = body
-    this.url = url
-    this.headers = headers
-  }
 }
 
 /** Upload one attachment and accept only GitHub asset URLs as Markdown destinations. */

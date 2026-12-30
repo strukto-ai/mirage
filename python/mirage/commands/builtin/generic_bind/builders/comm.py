@@ -15,7 +15,7 @@
 from mirage.commands.builtin.generic.comm import comm_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -37,4 +37,4 @@ async def comm(
     )
 
 
-BUILDER = GenericCommand("comm", comm, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand("comm", comm, read=True, streams=True)

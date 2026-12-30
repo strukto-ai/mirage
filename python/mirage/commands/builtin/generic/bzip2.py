@@ -33,14 +33,14 @@ from mirage.commands.builtin.generic.compressor import (
     last_typed,
 )
 from mirage.commands.builtin.utils.links import LinkResolver
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import SPELLED
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
-from mirage.utils.compress import GzipDataError
+from mirage.utils.errors import GzipDataError
 
 # The sizes, keyed as the spec names them.
 LEVELS = {"fast": 1, **{str(n): n for n in range(2, 9)}, "best": 9}

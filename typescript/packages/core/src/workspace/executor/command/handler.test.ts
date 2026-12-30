@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
-import type { CommandFnResult } from '../../../commands/config.ts'
+import type { CommandFnResult } from '../../../commands/types.ts'
 import { UsageError } from '../../../commands/errors.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { enoent } from '../../../errors/fs.ts'

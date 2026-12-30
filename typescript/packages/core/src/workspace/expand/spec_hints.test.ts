@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
-import { command } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { BUILTIN_SPECS, specOf } from '../../commands/spec/builtins.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'

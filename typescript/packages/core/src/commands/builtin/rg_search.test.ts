@@ -19,7 +19,8 @@ import type { FlagValue } from '../spec/types.ts'
 import { UsageError } from '../errors.ts'
 import { parseFlags } from './generic/rg.ts'
 import { formatTotals, openRg, streamHaystack } from './rg_stream.ts'
-import { type RgFlags, smartCaseFolds, splitFooter, Totals } from './rg_search.ts'
+import { smartCaseFolds, splitFooter, Totals } from './rg_search.ts'
+import type { RgFlags } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

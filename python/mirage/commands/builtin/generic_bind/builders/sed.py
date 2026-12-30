@@ -19,7 +19,7 @@ from mirage.commands.builtin.generic.sed import (
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -43,7 +43,7 @@ async def sed(
     )
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "sed",
     sed,
     write=True,

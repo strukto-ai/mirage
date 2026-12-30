@@ -14,7 +14,7 @@
 
 import { shellVoice } from '../../shell/voice.ts'
 import { commandScope } from '../../cache/index/scope.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import type { RedirectResult } from '../../context/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import {
   buildAssocLiteral,

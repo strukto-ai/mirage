@@ -14,9 +14,10 @@
 
 import type { Files } from '../../../../workspace/files.ts'
 import { type PathSpec, type FileStat } from '../../../../types.ts'
-import type { Zone } from '../../../../utils/timezone.ts'
-import type { Context } from '../../../config.ts'
+import { type Zone, UTC_ZONE } from '../../../../utils/timezone.ts'
+import type { Context } from '../../../types.ts'
 import type { GitError } from './errors.ts'
+import type { LineRegex, PosixRegex } from '../../../../rs/regex.ts'
 
 /**
  * A resolved repository: where the objects live, and over what.
@@ -485,4 +486,463 @@ export interface Refspec {
   readonly dst: string | null
   /** The leading `+`, which allows a non-fast-forward. */
   readonly force: boolean
+}
+
+/**
+ * One path's status before renames pair, as the row `status` hands over.
+ *
+ * An added and a deleted path stay two rows, so a hide drops either alone and
+ * the renderer pairs only the renames the session sees. Mirrors Python's
+ * `StatusRow`.
+ */
+export interface StatusRow {
+  /** Where it sits in the session's tree. */
+  readonly path: PathSpec
+  /** Git's repository-relative name; a collapsed untracked directory ends in `/`. */
+  readonly name: string
+  /** HEAD against the index, `?` untracked and `!` ignored. */
+  readonly indexStatus: string
+  /** The index against the working tree. */
+  readonly treeStatus: string
+  /** The kind and blob id of a staged add or delete, which a rename pairs by. */
+  readonly end: readonly [string, string] | null
+  /** Whether the two letters are a conflict code. */
+  readonly unmerged: boolean
+  /** What changed in the repository a gitlink records, as `EmbeddedChange.note`. */
+  readonly embedded?: string
+  /** `end` for the working tree's own add or delete. */
+  readonly treeEnd?: readonly [string, string] | undefined
+}
+
+/** A header's name as a key's stem (section lowercased, then the
+ * subsection) and whether that is the older `[section.sub]` spelling, all
+ * lowercased. */
+export type ConfigBlock = readonly [string, boolean]
+
+/**
+ * One line of a config file, as the writer reads it: `end` is one past its
+ * last physical line, since a value continued by a backslash runs on. A
+ * variable can share a header's line, and `headerEnd` is where that header
+ * ends on it; `noted` is a header with a comment after it.
+ */
+export interface ConfigLine {
+  readonly start: number
+  readonly end: number
+  readonly header?: ConfigBlock | undefined
+  readonly noted?: boolean
+  readonly name?: string
+  readonly comment?: boolean
+  readonly headerEnd?: number
+}
+
+/** One interpretation of Git diff options, shared by all tree readers. */
+export interface DiffFlags {
+  nameOnly: boolean
+  nameStatus: boolean
+  stat: boolean
+  statWidth?: number
+  statNameWidth?: number
+  statCount?: number
+  ignore?: string
+  numstat: boolean
+  shortstat: boolean
+  summary: boolean
+  patch: boolean
+  noPatch: boolean
+  check: boolean
+  terminator: string
+  renames: number | null
+  merge: string
+  raw: boolean
+  abbrev: boolean
+  functionContext: boolean
+  forceText: boolean
+  context: number
+  quotePathFully: boolean
+  pathspecs: readonly PathPattern[]
+  pickaxe?: Pickaxe | null
+  diffFilter?: readonly [ReadonlySet<string>, boolean] | null
+  prefixes?: readonly [string, string]
+  indexWidth?: number | null
+  rawWidth?: number | null
+  workTree?: boolean
+  reversedSides?: boolean
+  relative?: string
+  binary?: boolean
+  submodules?: string
+  sameAsIndex?: ReadonlySet<string>
+  unmerged?: ReadonlyMap<string, readonly [TreeEntry | null, TreeEntry | null, TreeEntry | null]>
+}
+
+/** A paired tree delta; every output format consumes these same rows. */
+export interface Change {
+  /** The path the change is listed by. */
+  path: string
+  /** The path it had, a rename's source. */
+  oldPath: string
+  old: TreeEntry | null
+  new: TreeEntry | null
+  status: string
+  score: number
+  /**
+   * The two files `--no-index` compares, `/dev/null` for a side with none;
+   * absent for a change to one path.
+   */
+  names?: readonly [string, string]
+}
+
+export const DEFAULT_DATE: DateMode = {
+  kind: DateKind.NORMAL,
+  local: false,
+  strftime: '',
+  now: 0,
+  zone: UTC_ZONE,
+}
+
+/** A commit as far as rendering is concerned, whoever read it. */
+export interface CommitFacts {
+  readonly oid: string
+  readonly tree: string
+  readonly message: string
+  readonly authorName: string
+  readonly authorEmail: string
+  /** Seconds since the epoch. */
+  readonly authorTime: number
+  /** The author's UTC offset in minutes, git's own sign convention. */
+  readonly authorTimezoneMinutes: number
+  readonly committerName: string
+  readonly committerEmail: string
+  readonly committerTime: number
+  readonly committerTimezoneMinutes: number
+  readonly parents: readonly string[]
+  /**
+   * The message and the `Name <email>` identities as their bytes, a byte that
+   * is no part of a character as its surrogate escape; set only when the
+   * decoded text lost one, for the filters that match bytes.
+   */
+  readonly bytes?: { readonly message: string; readonly author: string; readonly committer: string }
+}
+
+/** Ref labels per commit id, for %d/%D. */
+export type Decorations = ReadonlyMap<string, readonly string[]>
+
+/**
+ * The parsed value of `--pretty`/`--format`.
+ *
+ * `kind` is a preset name, or `format`/`tformat` for a placeholder template:
+ * `format` separates entries with a newline while `tformat` terminates each
+ * with one, and is what a bare `%` string means.
+ */
+export interface LogFormat {
+  readonly kind: string
+  readonly template: string | null
+}
+
+export const MEDIUM: LogFormat = { kind: 'medium', template: null }
+
+/** One move of a ref, as a log prints it beside its commit. */
+export interface ReflogEntry {
+  /** The id the ref moved to. */
+  readonly oid: string
+  /** The epoch second it did. */
+  readonly when: number
+  /** Who moved it, `Name <email>`. */
+  readonly who: string
+  /** Why. */
+  readonly message: string
+  /** The entry as the line names its ref, `main@{0}`. */
+  readonly selector: string
+  /** The same with the ref's name shortened. */
+  readonly short: string
+}
+
+/**
+ * An id cut to a width as git prints it: lengthened until no other object
+ * shares the prefix (`Abbreviator.cut`).
+ */
+export type Cut = (oid: string, width: number) => string
+
+/** A `--grep`, `--author` or `--committer` pattern, compiled by mirage-rs. */
+export type LinePattern = LineRegex | PosixRegex
+
+/** The parsed shape of a `git log` invocation. */
+export interface LogFlags {
+  /** `--author` patterns, any of which may match. */
+  readonly authors: readonly LinePattern[]
+  /** `--grep` patterns, any of which may match a line of the message. */
+  readonly greps: readonly LinePattern[]
+  /** `--all-match`, each of which has to. */
+  readonly allMatch: boolean
+  /** `--committer` patterns, any of which may match. */
+  readonly committers: readonly LinePattern[]
+  /** The worktree `.mailmap`, which `%aN`-style placeholders always read. */
+  readonly mailmap: readonly MailmapEntry[]
+  /**
+   * `log.mailmap` or `--[no-]mailmap`: map the header identities and what
+   * `--author` and `--committer` match.
+   */
+  readonly useMailmap: boolean
+  /** `-i`, which folds case for `--grep`, `--author` and `-S` alike. */
+  readonly ignoreCase: boolean
+  readonly minParents: number | null
+  readonly maxParents: number | null
+  readonly firstParent: boolean
+  readonly date: DateMode
+  /**
+   * How commits are labelled with their refs; parseFlags leaves it off, and
+   * `decorationFor` settles it once the repository's config can be read.
+   */
+  readonly decorate: Decoration
+  /** `-n`/`--max-count`, how many commits to print; null when unlimited. */
+  readonly maxCount: number | null
+  /** `--skip`, how many commits to pass by before that. */
+  readonly skip: number
+  /** `--oneline`, one abbreviated row per commit. */
+  readonly oneline: boolean
+  /** `--reverse`, oldest first. */
+  readonly reverse: boolean
+  /** `-S` or `-G`, null for neither. */
+  readonly pickaxe: Pickaxe | null
+  /** `--since` as an epoch second. */
+  readonly since: number | null
+  /** `--until` as an epoch second. */
+  readonly until: number | null
+  /**
+   * How each commit renders; medium unless `--oneline` or
+   * `--pretty`/`--format` said otherwise.
+   */
+  readonly pretty: LogFormat
+  /**
+   * Print abbreviated ids, which `--abbrev-commit` asks for, `--oneline` implies
+   * and `--pretty=oneline` alone does not.
+   */
+  readonly abbrevCommit: boolean
+  /** `--graph`, draw the history beside the commits. */
+  readonly graph: boolean
+  /**
+   * The walk order: newest first (`default`), `topo` (`--topo-order`, which
+   * `--graph` implies) or `date` (`--date-order`).
+   */
+  readonly order: 'default' | 'topo' | 'date'
+  /** `--boundary`, print the commits the walk stops at after the ones it shows. */
+  readonly boundary: boolean
+  /** `--left-right`, print each commit's mark. */
+  readonly leftRight: boolean
+  /** The mark of the one side `--left-only` or `--right-only` shows, null for both. */
+  readonly side: string | null
+  /** The pathspecs the history is limited to, none for the whole tree. */
+  readonly pathspecs: readonly PathPattern[]
+  /** The line's abort, which a long `--grep`, `--author` or `--committer` search stops at. */
+  readonly signal?: AbortSignal
+  /**
+   * Whether `-m` or a `--diff-merges` asks for merges' diffs against their
+   * parents, though a later option takes the format back. Only then does a path
+   * walk keep merges' whole history; the first-parent diff `--first-parent`
+   * implies leaves it simplified (git 2.47.3 and 2.50.1).
+   */
+  readonly mergeDiffs: boolean
+}
+
+/** Where a walk starts and stops. */
+export interface WalkEnds {
+  /**
+   * The commits the line names, in its order, what a range hides before what it
+   * shows.
+   */
+  readonly tips: readonly CommitFacts[]
+  /**
+   * The ids of the ones whose whole history is left out, the `A` of `A..B`; the
+   * rest are walked from.
+   */
+  readonly hidden: ReadonlySet<string>
+  /** The ids of the `A` of each `A...B`. */
+  readonly left: ReadonlySet<string>
+  /**
+   * `--no-walk`: show the tips alone, newest first (`sorted`) or as typed
+   * (`unsorted`); null to walk.
+   */
+  readonly noWalk: string | null
+}
+
+/** One commit of a walk: drawn by `--graph` always, printed unless `-S` passed it by. */
+export interface WalkStep {
+  readonly commit: CommitFacts
+  readonly shown: boolean
+}
+
+/** The commits a log walks, in order, and the ones a graph may draw an edge to. */
+export interface Walk {
+  readonly steps: readonly WalkStep[]
+  /**
+   * Every commit in the walk that no filter leaves out, which is what makes
+   * it a parent `--graph` draws a line to. Filled only for an ordered walk.
+   */
+  readonly interesting: ReadonlySet<string>
+  /** The `--boundary` commits, in the order they print after the walk. */
+  readonly boundary: readonly CommitFacts[]
+  /**
+   * The parents a path-limited walk prints each of its commits with: under
+   * `--graph` the nearest shown commits along the history it kept, otherwise
+   * the ones it followed; empty when the walk is not limited.
+   */
+  readonly parents: ReadonlyMap<string, readonly string[]>
+  /**
+   * What `%m` prints for a commit on the left side of an `A...B` and for a
+   * boundary one; every other commit is on the right.
+   */
+  readonly marks: ReadonlyMap<string, string>
+  /**
+   * The commits on the left side, boundary ones too, which `--count` tells from
+   * the rest.
+   */
+  readonly left: ReadonlySet<string>
+}
+
+/** One parsed `.gitignore` line. */
+export interface IgnoreRule {
+  /** Matches the named path itself. */
+  readonly self: RegExp
+  /** True for a `!` line, which un-ignores what the lines above caught. */
+  readonly negated: boolean
+  /** True for a trailing `/`, which can only match a directory itself. */
+  readonly dirOnly: boolean
+  /** The line's number, from one. */
+  readonly line: number
+  /** The pattern as the file spells it. */
+  readonly text: string
+}
+
+/** One ignore file's rules and where they came from. */
+export interface IgnoreFile {
+  /** The directory the rules govern, repository-relative, empty at the root. */
+  readonly prefix: string
+  /** The file's name as `check-ignore` reports it. */
+  readonly source: string
+  readonly rules: readonly IgnoreRule[]
+}
+
+/**
+ * A `-S` or `-G` search, which git runs on every file pair a diff compares, once
+ * renames are paired.
+ */
+export interface Pickaxe {
+  /** `-S`'s string, or its pattern under `--pickaxe-regex`; null for `-G`. */
+  readonly needle: string | PosixRegex | null
+  /** `-G`'s pattern; null for `-S`. */
+  readonly changed: PosixRegex | null
+  /** `-i`, which folds a `-S` string's ASCII letters. */
+  readonly ignoreCase: boolean
+  /** `--text`: `-G` reads a binary side's lines too. */
+  readonly forceText: boolean
+  /** `--pickaxe-all`: one matching pair keeps every pair its comparison found. */
+  readonly every: boolean
+  /** The line's abort, which a long pattern search stops at. */
+  readonly signal?: AbortSignal
+}
+
+/** The commits and objects a listing is narrowed by, resolved. */
+export interface RefFilter {
+  readonly contains: readonly string[]
+  readonly noContains: readonly string[]
+  /** Every commit reachable from a `--merged` commit, null without one. */
+  readonly merged: ReadonlySet<string> | null
+  /** Every commit reachable from a `--no-merged` commit, null without one. */
+  readonly noMerged: ReadonlySet<string> | null
+  readonly pointsAt: readonly string[]
+}
+
+/** One comparison: the old side's entries, then the new side's. */
+export type Side = readonly [Tree, Tree]
+
+/**
+ * One path a comparison changed, as the row git hands over.
+ *
+ * Unpaired: a rename is the delete of its source and the add of its
+ * destination, two rows each naming its own path, so a hide drops either side
+ * alone and the renderer pairs only what is left. Mirrors Python's `Delta`.
+ */
+export interface Delta {
+  /** Where the entry sits in the session's tree. */
+  readonly path: PathSpec
+  /** Git's repository-relative name. */
+  readonly name: string
+  /** The entry before; null when added. */
+  readonly old: TreeEntry | null
+  /** The entry after; null when deleted. */
+  readonly new: TreeEntry | null
+  /** Which of the command's comparisons it belongs to. */
+  readonly side: number
+}
+
+/** One line a listing prints, and the entry it names. Mirrors Python's `DiffLine`. */
+export interface DiffLine {
+  /** Where the entry sits in the session's tree. */
+  readonly path: PathSpec
+  /** The line as printed, terminator included. */
+  readonly text: string
+}
+
+/**
+ * The `.git` files of a submodule and of those inside it, which name git
+ * directories outside its folder and move with it.
+ */
+export interface SubmoduleLinks {
+  /** The git directories, each with where the folder it belongs to is below the submodule's. */
+  readonly places: [string, PathSpec][]
+  /** What git says on stderr as it looks for the ones inside, once the folder has moved. */
+  readonly warned: string[]
+  /** What stops it there. */
+  fault: GitError | null
+}
+
+/** One changed path as the diffstat table renders it. */
+export interface DiffStat {
+  readonly path: string
+  /** Lines added, 0 for a binary file. */
+  readonly insertions: number
+  /** Lines removed, 0 for a binary file. */
+  readonly deletions: number
+  /** Whether either side sniffs as binary. */
+  readonly binary: boolean
+  /** Whether the row only says the path is in conflict. */
+  readonly unmerged?: boolean
+  /** Byte length of the old blob, 0 when created or when both sides hold the same one. */
+  readonly oldSize: number
+  /** Byte length of the new blob, 0 when deleted. */
+  readonly newSize: number
+}
+
+/** What a remote publishes before anything is fetched. */
+export interface Advertisement {
+  /** Every ref name and the object id it holds, `HEAD` included. */
+  readonly refs: Map<string, string>
+  /** The commit each annotated tag peels to. */
+  readonly peeled: Map<string, string>
+  /** The ref HEAD points at, null when detached or unsaid. */
+  readonly head: string | null
+  /** Every symbolic ref and its target, for a remote that says. */
+  readonly symrefs?: ReadonlyMap<string, string>
+  /** The remote accepts an object filter in an upload-pack request. */
+  readonly supportsFilter?: boolean
+}
+
+/** One tree entry, flattened to a repository-relative path. */
+export interface TreeEntry {
+  readonly oid: string
+  /** git's own octal spelling, e.g. `100644`. */
+  readonly mode: string
+}
+
+/** A flattened tree keyed by repository-relative path. */
+export type Tree = Map<string, TreeEntry>
+
+/** What `core.whitespace` has git call an error. */
+export interface WhitespaceRules {
+  readonly atEol: boolean
+  readonly atEof: boolean
+  readonly beforeTab: boolean
+  readonly spaces: boolean
+  readonly tabs: boolean
+  readonly cr: boolean
+  readonly tabWidth: number
 }

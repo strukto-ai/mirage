@@ -12,14 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// How long a capture (a snapshot, a copy, a clone) waits for the lines
-// already running to end before it answers EBUSY.
-export const QUIESCE_SECONDS = 30
-
-export const FORMAT_VERSION = 11
-
-export const BLOB_REF_KEY = '__file'
-
 export function isSafeBlobPath(path: unknown): path is string {
   if (typeof path !== 'string' || path === '') return false
   if (path.startsWith('/')) return false

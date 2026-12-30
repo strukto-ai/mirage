@@ -14,10 +14,10 @@
 
 import pytest
 
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fs.read import read
 from mirage.core.dropbox.fs.readdir import readdir
 from mirage.core.dropbox.fs.stat import stat
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from tests.fixtures.handed import call

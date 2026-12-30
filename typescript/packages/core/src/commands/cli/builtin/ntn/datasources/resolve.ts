@@ -15,7 +15,7 @@
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { getDatabase } from '../../../../../core/notion/pages.ts'
 import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { firstText, notionTransport, prettyJson, usageError, type NtnClient } from '../util.ts'
 

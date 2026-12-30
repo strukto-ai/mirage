@@ -16,10 +16,11 @@ import type { NotionClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { NotionAPIError, type NotionTransport } from './transport.ts'
+import type { NotionTransport } from './transport.ts'
 import { dataSourceSegmentName, databaseSegmentName, pageSegmentName } from './normalize.ts'
 import { getDataSource, getDatabase, getPage } from './pages.ts'
 import { getLogger } from '../../utils/log.ts'
+import { NotionAPIError } from './errors.ts'
 
 const logger = getLogger('mirage.core.notion.events')
 

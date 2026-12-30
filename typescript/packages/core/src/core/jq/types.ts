@@ -16,23 +16,6 @@
 // it reports before it has read any input at all.
 export const STDIN_NAME = '<stdin>'
 
-/**
- * An error no `try` caught, which ends one run: jq reports it and goes on
- * with the next document.
- */
-export interface JqError {
-  readonly kind: 'error'
-  /** The message as jq prints it: a string as it is, anything else in
-   * jq's own compact dump. */
-  readonly text: string
-  /** Whether the message was a string, which jq's report says when it
-   * was not. */
-  readonly string: boolean
-  /** Whether the program raised it with `error` itself, which jq never
-   * tells apart but gojq does. */
-  readonly own?: boolean
-}
-
 /** `halt` or `halt_error`, which end the whole invocation. */
 export interface JqHalt {
   readonly kind: 'halt'

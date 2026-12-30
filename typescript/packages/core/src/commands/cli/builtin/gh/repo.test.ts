@@ -19,7 +19,7 @@ import type { GhConfig } from '../../../../core/github/config.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
 import { PathSpec } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import type * as CloneModule from '../git/clone.ts'
 import { cloneCmd, gistCloneCmd, tokenHeader } from './repo.ts'
 

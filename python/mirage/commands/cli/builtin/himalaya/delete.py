@@ -14,8 +14,8 @@
 
 from mirage.commands.cli.builtin.himalaya.deliver import tagged_folder
 from mirage.commands.cli.builtin.himalaya.printer import rendered
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.transport import delete_messages, move_messages
 from mirage.io.types import ByteSource, IOResult

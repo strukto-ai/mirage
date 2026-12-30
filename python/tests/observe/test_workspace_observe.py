@@ -18,8 +18,8 @@ import json
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.observe.log_entry import STDOUT_TRUNCATE
+from mirage.io.constants import CHUNK_SIZE
+from mirage.observe.constants import STDOUT_TRUNCATE
 from mirage.observe.store import RAMObserverStore
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS

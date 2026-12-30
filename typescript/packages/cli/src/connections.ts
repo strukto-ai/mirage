@@ -25,11 +25,11 @@ import {
   fail,
   formatTable,
   handleResponse,
-  ID_HELP,
   outputOf,
   show,
   type Output,
 } from './output.ts'
+import { ID_HELP } from './constants.ts'
 
 /** One kind of saved resource: its command, route and noun. */
 interface Kind {

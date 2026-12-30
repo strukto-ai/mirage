@@ -26,7 +26,7 @@ from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
-from mirage.core.api.client import RetryPolicy
+from mirage.core.api.types import RetryPolicy
 from mirage.core.hf_hub.fs.stat import stat
 from mirage.rs.ram_index import RAMIndex, Stored, StoredRow
 from mirage.types import (

@@ -34,7 +34,7 @@ from mirage.runtime.handles.mode import open_mode
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import ScriptSource
 from mirage.types import PathSpec, ReadPolicy, ReadSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config

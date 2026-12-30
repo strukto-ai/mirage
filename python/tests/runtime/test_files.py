@@ -33,15 +33,15 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
-from mirage.utils.abort import MirageAbortError
-from mirage.utils.dates import ns_to_iso
-from mirage.utils.stat_view import (
+from mirage.utils.constants import (
     CHAR_MODE,
     DIR_MODE,
     DIR_SIZE,
     FILE_MODE,
     LINK_MODE,
 )
+from mirage.utils.dates import ns_to_iso
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 
 

@@ -25,14 +25,12 @@ except ImportError as exc:
 
 from mirage.bridge.sync import on_owner_loop
 from mirage.runtime.types import CodeRuntime
+from mirage.workspace.agent.constants import DEFAULT_READ_LIMIT
 from mirage.workspace.agent.descriptions import (
     CODE_WAIT_DESCRIPTION,
     CODE_WAIT_INPUT,
 )
-from mirage.workspace.agent.operations import (
-    DEFAULT_READ_LIMIT,
-    MirageToolOperations,
-)
+from mirage.workspace.agent.operations import MirageToolOperations
 from mirage.workspace.workspace import Session, Workspace
 
 T = TypeVar("T")

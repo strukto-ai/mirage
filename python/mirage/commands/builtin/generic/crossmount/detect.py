@@ -25,7 +25,7 @@ from mirage.commands.builtin.generic.crossmount.types import (
     OperandMount,
     Strategy,
 )
-from mirage.commands.config import AggregateFn
+from mirage.commands.types import AggregateFn
 from mirage.types import PathSpec
 
 

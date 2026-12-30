@@ -16,7 +16,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io import IOResult

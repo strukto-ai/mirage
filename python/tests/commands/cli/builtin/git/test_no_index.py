@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from mirage.commands.cli.builtin.git import GIT
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import Limit, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

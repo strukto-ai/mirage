@@ -31,16 +31,12 @@ import { ManualClock } from '../../../utils/clock.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
-import {
-  type HeldFile,
-  READ_AHEAD_BYTES,
-  ReadBatch,
-} from '../../../workspace/dispatcher/read_batch.ts'
+import { ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
 import { Files } from '../../../workspace/files.ts'
 import type { MountRow } from '../../../workspace/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
-import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
+import type { Context } from '../../types.ts'
+import { WALK_ROWS, READ_AHEAD_BYTES } from '../../../workspace/planner/constants.ts'
 import {
   type CommandFiles,
   commandFiles,
@@ -51,6 +47,7 @@ import {
   resolveOrEmpty,
   withReading,
 } from './files.ts'
+import type { HeldFile } from '../../../workspace/dispatcher/types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

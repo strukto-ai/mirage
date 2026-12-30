@@ -33,7 +33,7 @@ import {
   PTY_MARK,
   PTY_RAW,
 } from '@struktoai/mirage-core/machine/e2b/constants'
-import type { Context } from '@struktoai/mirage-core/commands/config'
+import type { Context } from '@struktoai/mirage-core/commands/types'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { killLine, unmountLine } from '@struktoai/mirage-core/machine/mounts'
 import type {

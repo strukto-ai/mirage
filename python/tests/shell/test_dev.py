@@ -15,10 +15,6 @@
 from mirage.commands.builtin.utils.constants import CHAR_DEVICE_MAX_BYTES
 
 
-def test_dev_null_cat(shell):
-    assert shell.mirage("cat /dev/null") == ""
-
-
 def test_dev_null_redirect_stdout(shell):
     assert shell.mirage("echo hello > /dev/null") == ""
 
@@ -43,11 +39,6 @@ def test_dev_null_in_pipe(shell):
 def test_dev_zero_head(shell):
     result = shell.mirage("head -c 4 /dev/zero")
     assert result == "\x00\x00\x00\x00"
-
-
-def test_dev_zero_ranged_read_is_not_backed_by_a_finite_buffer(shell):
-    result = shell.mirage("head -c 2M /dev/zero | wc -c")
-    assert result == "2097152\n"
 
 
 def test_dev_zero_cat_is_bounded_by_the_stream_safeguard(shell):

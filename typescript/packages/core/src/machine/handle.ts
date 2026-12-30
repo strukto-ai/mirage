@@ -12,13 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../commands/config.ts'
-import {
-  DEFAULT_UMASK,
-  currentCaller,
-  missingProgram,
-  sessionUmask,
-} from '../context/session_context.ts'
+import type { Context } from '../commands/types.ts'
+import { currentCaller, missingProgram, sessionUmask } from '../context/session_context.ts'
 import { HANGUP_EXIT_CODE } from '../execution/job/constants.ts'
 import type { MachineFinding, MachineProcess } from '../execution/machine/types.ts'
 import type { ProcessUsage } from '../execution/process/types.ts'
@@ -82,6 +77,7 @@ import { parseSyncFrame, runSyncMark, SyncFrameFilter } from './sync/frame.ts'
 import { supervisorArgv } from './sync/supervisor.ts'
 import type { SyncedRun, SyncFrame, SyncLaunch } from './sync/types.ts'
 import { getLogger } from '../utils/log.ts'
+import { DEFAULT_UMASK } from '../context/constants.ts'
 
 const logger = getLogger('mirage.machine.handle')
 

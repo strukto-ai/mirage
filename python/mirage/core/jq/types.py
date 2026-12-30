@@ -20,25 +20,6 @@ STDIN_NAME = "<stdin>"
 
 
 @dataclass(frozen=True, slots=True)
-class JqError:
-    """An error no `try` caught, which ends one run: jq reports it and
-    goes on with the next document.
-
-    Args:
-        text (str): the message as jq prints it: a string as it is,
-            anything else in jq's own compact dump.
-        string (bool): whether the message was a string, which jq's
-            report says when it was not.
-        own (bool): whether the program raised it with `error` itself,
-            which jq never tells apart but gojq does.
-    """
-
-    text: str
-    string: bool
-    own: bool = False
-
-
-@dataclass(frozen=True, slots=True)
 class JqHalt:
     """`halt` or `halt_error`, which end the whole invocation.
 

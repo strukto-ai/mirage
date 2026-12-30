@@ -23,7 +23,7 @@ from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs import stream as stream_module
 from mirage.core.s3.fs.stream import read_stream
 from mirage.errors.fs import StaleReadError
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.errors import PipeClosed
 from mirage.types import PathSpec
 from mirage.utils.ranges import FIRST_WINDOW

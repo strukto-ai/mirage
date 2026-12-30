@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.core.gdrive.fs.set_attrs import set_attrs
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.google_account import FILE
 

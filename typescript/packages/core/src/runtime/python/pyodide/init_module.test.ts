@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { context } from '../../../../tests/workspace/fixtures/context.ts'
 import { WorkspaceBinding } from '../../binding.ts'

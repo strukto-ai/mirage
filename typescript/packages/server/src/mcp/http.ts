@@ -19,7 +19,7 @@ import {
   type McpHttpHandler,
 } from '@modelcontextprotocol/server'
 import { ioToStr } from '@struktoai/mirage-core/workspace/agent/io_text'
-import type { ToolResult } from '@struktoai/mirage-core/workspace/agent/operations'
+import type { ToolResult } from '@struktoai/mirage-core/workspace/agent/types'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { SessionState } from '@struktoai/mirage-core/workspace/session/session'
 import type { JsonValue } from '@struktoai/mirage-core/types'

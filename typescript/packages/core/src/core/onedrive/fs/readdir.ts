@@ -14,7 +14,7 @@
 
 import type { OneDriveClient } from '../client.ts'
 import type { DirListing, FileStat, PathSpec } from '../../../types.ts'
-import { GraphError, graphGet } from '../../msgraph/client.ts'
+import { graphGet } from '../../msgraph/client.ts'
 import {
   batchTree,
   deltaTree,
@@ -24,6 +24,7 @@ import {
 } from '../../msgraph/drive.ts'
 import { driveBase, driveLoc } from '../transport.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { GraphError } from '../../msgraph/errors.ts'
 
 const logger = getLogger('mirage.core.onedrive.fs.readdir')
 

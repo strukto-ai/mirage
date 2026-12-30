@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from io import BytesIO
 
 from mirage.concurrency.limiter import FirstDone, owned_task
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.spool import MEMORY_LIMIT, ByteSpool
+from mirage.io.constants import CHUNK_SIZE, SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.observe.record import OpRecord
 
@@ -286,7 +286,7 @@ class StreamFlight:
         while self._replay:
             base, spool = self._replay[0]
             if base + spool.size > low or (
-                low < self._size and spool.size < MEMORY_LIMIT
+                low < self._size and spool.size < SPOOL_MEMORY_LIMIT
             ):
                 break
             await self._release()
@@ -302,7 +302,7 @@ class StreamFlight:
         else:
             if (
                 len(self._replay) == 1
-                and self._replay[0][1].size >= MEMORY_LIMIT
+                and self._replay[0][1].size >= SPOOL_MEMORY_LIMIT
             ):
                 self._replay.append(
                     (self._size - len(self._last), ByteSpool())

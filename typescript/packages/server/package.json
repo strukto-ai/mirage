@@ -66,9 +66,9 @@
       "types": "./dist/io_serde.d.ts",
       "import": "./dist/io_serde.js"
     },
-    "./host_validation_constants": {
-      "types": "./dist/host_validation_constants.d.ts",
-      "import": "./dist/host_validation_constants.js"
+    "./constants": {
+      "types": "./dist/constants.d.ts",
+      "import": "./dist/constants.js"
     },
     "./workspace_config": {
       "types": "./dist/workspace_config.d.ts",

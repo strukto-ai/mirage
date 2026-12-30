@@ -17,7 +17,7 @@ import { expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { materialize } from '../../../io/types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { rgGeneric } from './rg.ts'
 
 const ENC = new TextEncoder()

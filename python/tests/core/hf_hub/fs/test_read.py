@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.fs.read import read, row_token
 from mirage.core.hf_hub.fs.readdir import readdir
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, PathSpec
 from tests.core.hf_hub.conftest import file_row, ps, seed

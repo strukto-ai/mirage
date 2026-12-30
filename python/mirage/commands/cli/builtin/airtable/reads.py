@@ -21,9 +21,9 @@ from mirage.commands.cli.builtin.airtable.util import (
     run,
     scoped_base,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.normalize import (
     normalize_base,

@@ -53,3 +53,12 @@ def test_a_read_only_mount_runs_iconv_to_stdout_and_refuses_its_output_file():
     assert io.exit_code == 1
     assert io.stderr == b"iconv: /ro/out.txt: Read-only file system\n"
     assert sorted(vfs._store.files) == ["/in.txt"]
+
+
+def test_iconv_names_an_output_it_cannot_write_as_typed():
+    ws, _ = _ws()
+    _, io = _run_raw(
+        ws, "cd /data && printf a | iconv -f utf-8 -t utf-8 -o none/out"
+    )
+    assert io.exit_code == 1
+    assert io.stderr == b"iconv: none/out: No such file or directory\n"

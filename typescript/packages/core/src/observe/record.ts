@@ -16,83 +16,19 @@ import { VFSName } from '../types.ts'
 import type { Clock } from '../utils/clock.ts'
 import { underPath } from '../utils/key_prefix.ts'
 import { rstripSlash } from '../utils/slash.ts'
-import { OP_LOG_RECORDS } from './constants.ts'
+import {
+  OP_LOG_RECORDS,
+  STAMP_FINGERPRINT_OPS,
+  CONTENT_CHANGING_OPS,
+  RETRACT_FINGERPRINT_OPS,
+  SUBTREE_RETRACT_OPS,
+} from './constants.ts'
 
-// Ops whose record carries a token describing the bytes it moved, split
-// by direction: the file cache stores bytes from either `IOResult.reads`
-// or `IOResult.writes` and must ask about the side it took, since one
-// line can carry both for a path.
-//
-// `create` and `truncate` stamp a token on their own record too, but
-// neither ever hands bytes to the cache: no command builder can ask for
-// a create (`Operation` has no member for it) and truncate's command
-// returns an empty IOResult, so no created or truncated path is ever
-// listed in `IOResult.cache`. A script runtime can still issue either
-// through `RuntimeFiles`, and those ops bubble into the enclosing line's
-// records, which is exactly why admitting them here could only pair one
-// op's token with another op's bytes.
-// 'append' is absent because no object store implements it and the
-// backends that record one stamp no token.
-// `truncate` would also need its record's `bytes` corrected before it
-// could join: it reports 0 while its token describes `length` bytes, so
-// the size check in the dispatcher's `keepWritten` would refuse every one.
-export const READ_FINGERPRINT_OPS: ReadonlySet<string> = new Set(['read'])
-export const WRITE_FINGERPRINT_OPS: ReadonlySet<string> = new Set(['write'])
-
-// What snapshot drift capture asks instead, and it is a different question
-// from the cache's, so these are deliberately not the two sets above.
-// `STAMP_FINGERPRINT_OPS` is a superset: capture reads the record, not the
-// bytes, so it has none of the pairing problem that narrowed
-// `WRITE_FINGERPRINT_OPS` to one member. The three overlap on purpose -- a
-// write both describes and changes, and whether it carries a token is what
-// tells capture which.
-//
-// All three hold the op names a `record()` call spells, not the op-table
-// slots: the recursive delete is the `rm_recursive` slot but records as
-// 'rm_r', the rename op records as 'rename' or 'rename_prefix'
-// depending on which of its two paths ran, and a copy of a whole folder in
-// one request as 'copy_prefix'.
-export const STAMP_FINGERPRINT_OPS: ReadonlySet<string> = new Set([
-  'read',
-  'write',
-  'create',
-  'truncate',
-])
-export const CONTENT_CHANGING_OPS: ReadonlySet<string> = new Set([
-  'write',
-  'create',
-  'truncate',
-  'append',
-  'pwrite',
-])
-export const RETRACT_FINGERPRINT_OPS: ReadonlySet<string> = new Set([
-  'unlink',
-  'rm_r',
-  'rmdir',
-  'rename',
-  'rename_prefix',
-  'copy',
-  'copy_prefix',
-])
-// The subset that leaves no file at the path: the session saw it gone.
-export const REMOVAL_OPS: ReadonlySet<string> = new Set(['unlink', 'rm_r', 'rmdir'])
 // Stamps name the bytes at a path; retracts mean the line no longer knows them.
 export const VERSION_OPS: ReadonlySet<string> = new Set([
   ...STAMP_FINGERPRINT_OPS,
   ...RETRACT_FINGERPRINT_OPS,
 ])
-// The subset that moved a whole prefix, and so takes every pin beneath
-// it. Membership is what the op *did*, never what it could have done:
-// rename has two code paths and only one of them is a prefix walk, so it
-// spells them with two names. A point op must not take a subtree: it
-// touched one key, and on a keyed store the keys beneath its path are
-// objects of their own.
-export const SUBTREE_RETRACT_OPS: ReadonlySet<string> = new Set([
-  'rm_r',
-  'rename_prefix',
-  'copy_prefix',
-])
-
 /**
  * A line's records indexed as they arrive, for per-path version lookups.
  * Each lookup first takes in the records appended since the last one, so a

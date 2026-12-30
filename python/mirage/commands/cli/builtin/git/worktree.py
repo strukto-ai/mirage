@@ -22,14 +22,16 @@ from mirage.commands.builtin.utils.links import (
     link_view,
     mount_view,
 )
-from mirage.commands.cli.builtin.git.constants import GIT_DIR
+from mirage.commands.cli.builtin.git.constants import (
+    GIT_DIR,
+    GITIGNORE,
+    UNTRACKED_ALL,
+    UNTRACKED_NO,
+    UNTRACKED_NORMAL,
+)
 from mirage.commands.cli.builtin.git.embedded import embedded_location
 from mirage.commands.cli.builtin.git.errors import WorkTreeLimitError
-from mirage.commands.cli.builtin.git.ignore import (
-    GITIGNORE,
-    IgnoreStack,
-    load_ignores,
-)
+from mirage.commands.cli.builtin.git.ignore import IgnoreStack, load_ignores
 from mirage.commands.cli.builtin.git.io import (
     read_names,
     read_optional,
@@ -56,15 +58,6 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
-
-# git's three untracked modes. "normal" names an untracked directory
-# once instead of everything inside it, "all" names every file, and "no"
-# leaves them out and is the reason the mode is threaded into the walk
-# rather than filtered afterwards: not reporting them means not looking
-# for them, which is the whole saving.
-UNTRACKED_NO = "no"
-UNTRACKED_NORMAL = "normal"
-UNTRACKED_ALL = "all"
 
 
 def tracked_directories(tracked: set[str]) -> set[str]:

@@ -21,7 +21,7 @@ import { decodeText } from '../../../shell/bytes.ts'
 import { BIN_PREFIX } from '../../../shell/constants.ts'
 import { shellJoin } from '../../../shell/join.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import { CycleError, resolvePath } from '../../../utils/path.ts'
+import { resolvePath } from '../../../utils/path.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { BinViewVFS } from '../../../vfs/bin/bin.ts'
 import type { NamespaceReader } from '../../dispatcher/reader.ts'
@@ -35,6 +35,7 @@ import { Consumer, MachineAnswer, ProgramLookup } from '../types.ts'
 import { machineHoldingAll } from './mounts.ts'
 import { searchedMachine } from './search.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.lookup.machine.answers')
 

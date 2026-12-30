@@ -47,8 +47,9 @@ from mirage.runtime.python.monty.stat import (
 )
 from mirage.runtime.types import VFSEntry, VFSStat
 from mirage.utils.clock import bound_system_clock
+from mirage.utils.constants import TZ_VAR
 from mirage.utils.remnants import entry_name
-from mirage.utils.timezone import TZ_VAR, zone_from_env
+from mirage.utils.timezone import zone_from_env
 
 if TYPE_CHECKING:
     from pydantic_monty import MontyFileHandle

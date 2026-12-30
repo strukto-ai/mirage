@@ -14,7 +14,7 @@
 
 import type { ByteSource } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { cpGeneric, parseFlags } from '../../cp.ts'
+import { cpGeneric } from '../../cp/cp.ts'
 import type { CrossResult } from '../types.ts'
 import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { flatScopes, parentFollowed, statOp, transferPrimitives } from '../utils.ts'
@@ -26,12 +26,10 @@ import { rstripSlash } from '../../../../../utils/slash.ts'
 import { readerOf, type Files } from '../../../../../workspace/files.ts'
 import type { NamespaceReader } from '../../../../../workspace/dispatcher/reader.ts'
 import { linkLocation, linkView, mountView, typedLink } from '../../../utils/links.ts'
-import {
-  dispatchedReadTree,
-  subtreeWalk,
-  type ReadTree,
-} from '../../../../../workspace/planner/walk.ts'
+import { dispatchedReadTree, subtreeWalk } from '../../../../../workspace/planner/walk.ts'
 import { callerSignal } from '../../../../../context/session_context.ts'
+import type { ReadTree } from '../../../../../workspace/planner/types.ts'
+import { parseFlags } from '../../cp/flags.ts'
 
 // List a directory for cp -x: a mount root below the operands is empty, so
 // the copy makes the mount point and reads nothing on the other filesystem,

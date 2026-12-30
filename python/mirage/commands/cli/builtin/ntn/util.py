@@ -14,9 +14,9 @@
 
 import json
 
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.constants import API_VERSION
 from mirage.core.notion.normalize import plain_text_of

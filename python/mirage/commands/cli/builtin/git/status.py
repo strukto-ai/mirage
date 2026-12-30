@@ -18,10 +18,6 @@ from dataclasses import dataclass
 
 from mirage.commands.cli.builtin.git.branch import branch_upstream
 from mirage.commands.cli.builtin.git.changes import (
-    IGNORED,
-    RENAME_THRESHOLD,
-    UNTRACKED,
-    StatusRow,
     assembled,
     collect,
     ignored_submodules,
@@ -29,6 +25,13 @@ from mirage.commands.cli.builtin.git.changes import (
 from mirage.commands.cli.builtin.git.constants import (
     IGNORE_NONE,
     IGNORE_UNTRACKED,
+    IGNORED,
+    INITIAL_COMMIT,
+    RENAME_THRESHOLD,
+    UNTRACKED,
+    UNTRACKED_ALL,
+    UNTRACKED_NO,
+    UNTRACKED_NORMAL,
 )
 from mirage.commands.cli.builtin.git.diff_output import similarity
 from mirage.commands.cli.builtin.git.errors import GitError
@@ -43,7 +46,6 @@ from mirage.commands.cli.builtin.git.pathspec import (
 from mirage.commands.cli.builtin.git.ref_list import detached_line
 from mirage.commands.cli.builtin.git.refs import read_head
 from mirage.commands.cli.builtin.git.render import (
-    INITIAL_COMMIT,
     branch_line,
     gitlink_letters,
     long_format,
@@ -61,6 +63,7 @@ from mirage.commands.cli.builtin.git.types import (
     IndexState,
     PathPattern,
     RepoLocation,
+    StatusRow,
 )
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
@@ -68,13 +71,8 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     start_point,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_ALL,
-    UNTRACKED_NO,
-    UNTRACKED_NORMAL,
-)
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import encode_text

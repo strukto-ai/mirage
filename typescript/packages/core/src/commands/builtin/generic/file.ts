@@ -27,7 +27,7 @@ import {
   type ReadStreamFn,
   type StatFn,
 } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { describeFile, formatFileResult } from '../file_sniff.ts'
 import {
   FILE_HEADER_BYTES,
@@ -38,7 +38,7 @@ import {
 import { readPrefix } from '../../../io/cooperative.ts'
 import { LINK_TARGET_KEY } from '../../../types.ts'
 import type { LinkView } from '../../../view/types.ts'
-import { CycleError } from '../../../utils/path.ts'
+import { CycleError } from '../../../utils/errors.ts'
 import { hasAborted } from '../../../utils/abort.ts'
 import { fsStrerror, isEacces, isFsError, walkRefusal } from '../../../errors/fs.ts'
 import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'

@@ -37,10 +37,10 @@ from mirage.commands.builtin.utils.links import dispatch_of, link_resolver
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.spool import ByteSpool

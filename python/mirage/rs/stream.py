@@ -26,7 +26,8 @@ from typing import NamedTuple, Protocol
 
 from mirage._rs import Stream, StreamError
 from mirage.concurrency.limiter import owned_task, settle
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource

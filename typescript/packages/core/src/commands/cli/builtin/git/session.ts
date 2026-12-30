@@ -36,7 +36,7 @@ import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs } from './util.ts'
 import { fsStrerror, isErofs } from '../../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
 

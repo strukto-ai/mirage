@@ -67,7 +67,7 @@ def _standard_response(
     """sleep's answer to `--help` or `--version`: stdout, exit 0.
 
     The page is built by ``help_page``, the one function every
-    registered command's `--help` goes through (commands/config.py), so
+    registered command's `--help` goes through (commands/registry.py), so
     the two cannot drift. That matters here because sleep is a shell
     builtin rather than a registered command: nothing injects the two
     standard options into its spec, so rendering that spec directly

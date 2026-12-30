@@ -22,6 +22,7 @@ import asyncssh
 from asyncssh.editor import SSHLineEditorChannel
 
 from mirage.io.types import IOResult
+from mirage.server.ssh.constants import MAX_TERMINAL_LINE
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.console.types import Channel
 from mirage.workspace.agent.io_text import decision_line
@@ -33,8 +34,6 @@ logger = logging.getLogger(__name__)
 # the channel stops being read and SSH flow control pushes back.
 MAX_BUFFERED = 1024 * 1024
 MAX_LINE = 1024 * 1024
-MAX_TERMINAL_LINE = 1024
-
 TAB = 0x09
 LF = 0x0A
 CR = 0x0D

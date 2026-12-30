@@ -45,10 +45,8 @@ from mirage.workspace.agent.descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.agent.operations import (
-    MirageToolOperations,
-    ToolResult,
-)
+from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.agent.types import ToolResult
 from mirage.workspace.workspace import Session, Workspace
 
 

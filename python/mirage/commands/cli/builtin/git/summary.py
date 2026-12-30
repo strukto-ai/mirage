@@ -12,23 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import dataclass
 
 from dulwich.object_store import BaseObjectStore
 from dulwich.objects import Blob, Commit, ObjectID
 
-from mirage.commands.cli.builtin.git.constants import GITLINK
+from mirage.commands.cli.builtin.git.constants import (
+    BINARY_SNIFF,
+    GITLINK,
+    STAT_WIDTH,
+)
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
-from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry
+from mirage.commands.cli.builtin.git.types import DiffStat, Tree, TreeEntry
 from mirage.commands.cli.builtin.git.util import columns
 from mirage.shell.bytes import decode_text, encode_text
 
 ROOT_COMMIT = "(root-commit) "
-# A diffstat is 80 columns wide when the output is not a terminal, and a
-# file reads as binary when its first 8000 bytes hold a NUL.
-STAT_WIDTH = 80
-BINARY_SNIFF = 8000
 # The narrowest name column and graph a diffstat shrinks to, how a cut
 # name starts, and what a binary row puts in the count column.
 NARROWEST_NAME = 10
@@ -40,30 +39,6 @@ UNMERGED_COUNT = "Unmerged"
 # " | ", the space after the count, and the last column, left free.
 FRAME = 6
 SLASH = b"/"
-
-
-@dataclass(frozen=True, slots=True)
-class FileStat:
-    """One changed path as the diffstat table renders it.
-
-    Args:
-        path (str): repository-relative path.
-        insertions (int): lines added, 0 for a binary file.
-        deletions (int): lines removed, 0 for a binary file.
-        binary (bool): whether either side sniffs as binary.
-        old_size (int): byte length of the old blob, 0 when created or when
-            both sides hold the same one.
-        unmerged (bool): whether the row only says the path is in conflict.
-        new_size (int): byte length of the new blob, 0 when deleted.
-    """
-
-    path: str
-    insertions: int
-    deletions: int
-    binary: bool
-    old_size: int
-    new_size: int
-    unmerged: bool = False
 
 
 def gitlink_line(sha: bytes) -> bytes:
@@ -114,7 +89,7 @@ def diffstat(
     before: Tree,
     after: Tree,
     ignore: str = "",
-) -> list[FileStat]:
+) -> list[DiffStat]:
     """Per-path change counts between two trees, in path order.
 
     A binary file (NUL in the first 8000 bytes of either side, git's
@@ -127,7 +102,7 @@ def diffstat(
         after (dict): the new tree, path to (mode, blob id).
         ignore (str): whitespace comparison mode.
     """
-    stats: list[FileStat] = []
+    stats: list[DiffStat] = []
     for path in sorted(set(before) | set(after)):
         old = before.get(path)
         new = after.get(path)
@@ -145,7 +120,7 @@ def diffstat(
         else:
             insertions, deletions = _count_lines(old_data, new_data, ignore)
         stats.append(
-            FileStat(
+            DiffStat(
                 path=decode_text(path),
                 insertions=insertions,
                 deletions=deletions,
@@ -193,7 +168,7 @@ def _fitted_name(path: str, column: int) -> str:
 
 
 def stat_table(
-    stats: list[FileStat],
+    stats: list[DiffStat],
     width: int = STAT_WIDTH,
     name_width: int = 0,
     count: int = 0,
@@ -218,7 +193,7 @@ def stat_table(
     counts them.
 
     Args:
-        stats (list[FileStat]): per-path counts from ``diffstat``.
+        stats (list[DiffStat]): per-path counts from ``diffstat``.
         width (int): total line budget, git's ``--stat-width``.
         name_width (int): the most columns a name takes, 0 for no limit
             of its own.

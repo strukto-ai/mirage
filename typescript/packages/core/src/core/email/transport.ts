@@ -16,6 +16,7 @@ import { Buffer } from 'buffer'
 import type { ImapFlow, MailboxLockObject } from 'imapflow'
 import type { EmailClient } from './client.ts'
 import { parseRfc822, parseWithPayloads } from './_parse.ts'
+import { MailboxNotFound } from './errors.ts'
 
 function internalDateOf(value: Date | string | undefined): string {
   if (value === undefined) return ''
@@ -54,17 +55,6 @@ export async function lockMailbox(imap: ImapFlow, folder: string): Promise<Mailb
     const text = (error as { responseText?: string }).responseText
     if (text !== undefined) throw new MailboxNotFound(folder, `NO ${text}`)
     throw error
-  }
-}
-
-/** A mailbox the server refused, with the server's own answer. */
-export class MailboxNotFound extends Error {
-  constructor(
-    folder: string,
-    readonly detail: string,
-    readonly verb = 'SELECT',
-  ) {
-    super(`no such mailbox '${folder}'`)
   }
 }
 

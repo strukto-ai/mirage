@@ -16,7 +16,7 @@
 
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { DropboxApiError, type DropboxTokenManager } from './transport.ts'
+import type { DropboxTokenManager } from './transport.ts'
 import { runWithWriteContext } from '../../cache/context.ts'
 import type { Measured } from '../../cache/types.ts'
 import { keptVersions } from '../../test-utils.ts'
@@ -35,6 +35,7 @@ import {
   refused,
   searchFiles,
 } from './api.ts'
+import { DropboxApiError } from './errors.ts'
 
 const LIST_ROUTE = '/2/files/list_folder'
 const CONTINUE_ROUTE = '/2/files/list_folder/continue'

@@ -35,6 +35,7 @@ const ALLOWED_CLI_NON_INDEX = [
   'gh/args.js',
   'gh/constants.js',
   'gh/search.js',
+  'git/constants.js',
   'git/errors.js',
   'git/util.js',
   'gws/api.js',

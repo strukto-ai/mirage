@@ -19,7 +19,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     dir_aware_stat,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import PathSpec
@@ -55,4 +55,4 @@ async def patch(
     )
 
 
-BUILDER = GenericCommand("patch", patch, write=True)
+BUILDER: GenericCommand = GenericCommand("patch", patch, write=True)

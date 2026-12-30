@@ -8,12 +8,12 @@ from typing import cast
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.execution.line.handle import LineHandle
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.output import OutputPipe
-from mirage.io.pipe import CAPACITY
 from mirage.io.types import IOResult, OutputEvent
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ class ShellExecution:
         scope: LineHandle,
         cancel: asyncio.Event | None = None,
         *,
-        buffer_bytes: int = CAPACITY,
+        buffer_bytes: int = PIPE_CAPACITY,
     ) -> None:
         self._cancel = _ExecutionCancel(cancel)
         self._output = ShellOutput(buffer_bytes)

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { generic } from '../../generic_bind/factory.ts'
-import { command as registerCommand } from '../../../config.ts'
+import { command as registerCommand } from '../../../registry.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
 import { eacces, enoent, enotdir } from '../../../../errors/fs.ts'

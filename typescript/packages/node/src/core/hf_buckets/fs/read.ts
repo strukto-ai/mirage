@@ -18,10 +18,11 @@ import type { PathSpec, ReadRange } from '@struktoai/mirage-core/types'
 import type { ByteWindow } from '@struktoai/mirage-core/utils/ranges'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { HfBucketsClient } from '../client.ts'
-import { HfHubError, hubBytesTagged } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { hubBytesTagged } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { REFUSED_STATUSES } from '@struktoai/mirage-core/core/hf_hub/constants'
 import { refusalsDenied } from '@struktoai/mirage-core/core/hf_hub/lookup'
 import { readToken, resolveUrl } from '../hub.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 const MISSING_ENTRY = 'EntryNotFound'
 

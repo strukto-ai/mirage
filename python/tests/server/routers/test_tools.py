@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from mirage.core.api.client import ApiResponse
+from mirage.core.api.types import ApiResponse
 from mirage.core.graphql.client import MAX_DEPTH, GraphQLClient
 from mirage.execution.line.types import LineState
 from mirage.server import build_app

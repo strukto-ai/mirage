@@ -26,8 +26,8 @@ from cryptography.x509.oid import NameOID
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.builtin.general.curl import curl
-from mirage.commands.builtin.utils.http import HttpResponse
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.types import HttpResponse
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.vfs.base import VFS
 

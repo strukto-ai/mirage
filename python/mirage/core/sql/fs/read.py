@@ -45,7 +45,7 @@ from mirage.core.sql.path import (
 )
 from mirage.observe.context import record, record_stream, start_op
 from mirage.types import FileRead, PathSpec, VFSName
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlRow
 

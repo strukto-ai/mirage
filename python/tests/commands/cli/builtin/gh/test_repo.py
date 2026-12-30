@@ -23,7 +23,7 @@ from mirage.commands.cli.builtin.gh.repo import (
     parse_repo,
     token_header,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
 from mirage.io.types import IOResult

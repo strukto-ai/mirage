@@ -24,13 +24,14 @@ import aiohttp
 
 from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
 from mirage.core.api.client import api_request
-from mirage.core.api.errors import ApiError, error_body
+from mirage.core.api.errors import error_body
 from mirage.core.box.constants import (
     BOX_API_BASE,
     BOX_TOKEN_URL,
     BOX_UPLOAD_BASE,
     TOKEN_BUFFER_SECONDS,
 )
+from mirage.core.box.errors import BoxApiError
 from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool, size_of, slice_of
 from mirage.types import JsonValue
@@ -56,17 +57,6 @@ def api_base_of(config: BoxConfig) -> str:
 
 def upload_base_of(config: BoxConfig) -> str:
     return api_base_of(config) if config.endpoint else BOX_UPLOAD_BASE
-
-
-class BoxApiError(ApiError):
-    """A Box call that failed; ``conflict`` is the type of the item a 409
-    names, when it names one."""
-
-    def __init__(
-        self, message: str, status: int, conflict: str | None = None
-    ) -> None:
-        super().__init__(message, status)
-        self.conflict = conflict
 
 
 def conflict_of(text: str) -> str | None:

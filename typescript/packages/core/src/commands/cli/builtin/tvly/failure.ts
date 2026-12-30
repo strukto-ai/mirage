@@ -20,10 +20,10 @@ import {
   TavilyAPIError,
   TavilyKeylessLimit,
   TavilyUnanswered,
-} from '../../../../core/tavily/transport.ts'
+} from '../../../../core/tavily/errors.ts'
 import { IOResult, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import { Streams } from './output.ts'

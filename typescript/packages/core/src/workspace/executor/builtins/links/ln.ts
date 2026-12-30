@@ -31,7 +31,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { classify } from '../../../../errors/classify.ts'
 import {
   fsStrerror,
@@ -50,13 +50,7 @@ import type { ByteSource } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { type FileStat, FileType, PathSpec, wordText } from '../../../../types.ts'
-import {
-  CycleError,
-  dottedSpelling,
-  gnuBasename,
-  gnuDirname,
-  posixNormpath,
-} from '../../../../utils/path.ts'
+import { dottedSpelling, gnuBasename, gnuDirname, posixNormpath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
 import type { NamespaceReader } from '../../../dispatcher/reader.ts'
@@ -71,6 +65,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { absPath, fail, result, standardAnswer } from '../shared.ts'
 import { posixRelative } from './links.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.links.ln')
 

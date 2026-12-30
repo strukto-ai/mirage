@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { HfHubClient } from './client.ts'
-import { apiUrl, HfHubError, hubGet, revSegment } from './transport.ts'
+import { apiUrl, hubGet, revSegment } from './transport.ts'
+import { HfHubError } from './errors.ts'
 
 /**
  * The version a mount's listings are stored and checked at.

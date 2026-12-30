@@ -17,7 +17,7 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../../types.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { sortedPrefix } from '../../../../utils/key_prefix.ts'
-import { CycleError, parent, respellOne } from '../../../../utils/path.ts'
+import { parent, respellOne } from '../../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { isStdin } from '../../utils/stream.ts'
@@ -26,6 +26,7 @@ import type { Files } from '../../../../workspace/files.ts'
 import type { LinkView } from '../../../../view/types.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 export type LinkNames = (path: string) => Iterable<string>
 

@@ -1,18 +1,10 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
-import {
-  EXCLUDE_OPTION,
-  listedRefs,
-  loadRefs,
-  resolveSymbolic,
-  validBranchName,
-  validRefName,
-} from './refs.ts'
+import { listedRefs, loadRefs, resolveSymbolic, validBranchName, validRefName } from './refs.ts'
 import { shortenRef } from './ref_fields.ts'
 import {
   abbreviatedIds,
   abbrevWidth,
-  FULL_SHA,
   needsDecorations,
   presetBlock,
   renderTemplate,
@@ -25,7 +17,7 @@ import { VERSION } from '../../../../version.ts'
 
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { CommandSpec, Argument, type FlagValue } from '../../../spec/types.ts'
 import { parseCommand, parseToKwargs } from '../../../spec/parser.ts'
 import { UsageStyle } from '../../../spec/types.ts'
@@ -47,8 +39,6 @@ import {
 import {
   bareOption,
   decorations,
-  type LogFlags,
-  type Walk,
   inPrintOrder,
   namesRevisions,
   parseFlags,
@@ -57,7 +47,6 @@ import {
   walked,
 } from './history.ts'
 import { resolveRef, uniqueAbbreviations } from './ref_list.ts'
-import type { CommitFacts } from './format.ts'
 import { Abbreviator, commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
@@ -66,11 +55,8 @@ import { loadMailmap } from './mailmap.ts'
 import {
   expandSelector,
   mergeBases,
-  NEGATION,
   parentRows,
-  RANGE,
   rangeEnds,
-  SELECTOR_OPEN,
   refsNamed,
   resolveCommit,
   resolveObject,
@@ -80,7 +66,6 @@ import {
   checkSwitches,
   escaped,
   fatal,
-  MARKER,
   multivar,
   loneHelp,
   optionOperand,
@@ -88,11 +73,22 @@ import {
   startPoint,
   verbUsage,
 } from './util.ts'
-import { HELP_SWITCH, gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
-import { GIT_LONG_OPTIONS } from '../../constants.ts'
-import { BOUNDARY_MARK, HEAD, RIGHT_MARK, SHALLOW_FILE } from './constants.ts'
+import { gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
+import { GIT_LONG_OPTIONS, HELP_SWITCH } from '../../constants.ts'
+import {
+  BOUNDARY_MARK,
+  HEAD,
+  RIGHT_MARK,
+  SHALLOW_FILE,
+  EXCLUDE_OPTION,
+  FULL_SHA,
+  NEGATION,
+  RANGE,
+  SELECTOR_OPEN,
+  MARKER,
+} from './constants.ts'
 import { inGitDir } from './discover.ts'
-import type { RepoLocation } from './types.ts'
+import type { RepoLocation, LogFlags, Walk, CommitFacts } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
 const ENC = new TextEncoder()

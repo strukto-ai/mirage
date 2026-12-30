@@ -36,13 +36,10 @@ import {
   type ReaddirFn,
   type StatFn,
 } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import type { ChildMounts, LinkView, MountView, StatPath } from '../../../view/types.ts'
 import {
-  STAT_FAILED_KEY,
-  type BlockSize,
   blockSizeOf,
-  type LsColumns,
   formatLsLong,
   lsName,
   lsPrefixes,
@@ -68,7 +65,7 @@ import { followedStat } from '../../../view/namespace_view.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { respellOne, posixNormpath } from '../../../utils/path.ts'
 import { formatRecords } from '../utils/output.ts'
-import { depthFirst, type Nested } from '../utils/tree.ts'
+import { depthFirst } from '../utils/tree.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { contentSize } from '../../../utils/stat_view.ts'
 import { quoteName } from '../../../utils/quote.ts'
@@ -84,6 +81,8 @@ import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { engineConfig } from './sort.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { STAT_FAILED_KEY } from '../utils/constants.ts'
+import type { BlockSize, LsColumns, Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.ls')
 

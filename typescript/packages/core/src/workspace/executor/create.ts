@@ -22,7 +22,6 @@ import type { FileDescription, OpenFiles } from '../../shell/descriptors.ts'
 import {
   bindCaller,
   currentCaller,
-  DEFAULT_UMASK,
   getCurrentEvaluation,
   runLanding,
 } from '../../context/session_context.ts'
@@ -42,6 +41,7 @@ import {
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError, settledWithin } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
+import { DEFAULT_UMASK } from '../../context/constants.ts'
 
 const logger = getLogger('mirage.workspace.executor.create')
 

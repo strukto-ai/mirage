@@ -16,9 +16,9 @@ from typing import Any
 
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.constants import DEFAULT_REVISION, HTTP_CONFLICT
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.transport import (
     WRITE_RETRY,
-    HfHubError,
     api_url,
     hub_delete,
     hub_get,

@@ -18,31 +18,12 @@ import { PosixRegex } from '../../../../rs/regex.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { blobData, byteLines } from './patch.ts'
 import type { Repo } from './repo.ts'
-import { BINARY_SNIFF } from './summary.ts'
-import type { TreeEntry } from './tree.ts'
+import { BINARY_SNIFF } from './constants.ts'
+import type { Pickaxe, TreeEntry } from './types.ts'
 
 /** Fold only ASCII letters, as Python's bytes.lower does for a -S string. */
 function foldAscii(text: string): string {
   return text.replace(/[A-Z]+/g, (run) => run.toLowerCase())
-}
-
-/**
- * A `-S` or `-G` search, which git runs on every file pair a diff compares, once
- * renames are paired.
- */
-export interface Pickaxe {
-  /** `-S`'s string, or its pattern under `--pickaxe-regex`; null for `-G`. */
-  readonly needle: string | PosixRegex | null
-  /** `-G`'s pattern; null for `-S`. */
-  readonly changed: PosixRegex | null
-  /** `-i`, which folds a `-S` string's ASCII letters. */
-  readonly ignoreCase: boolean
-  /** `--text`: `-G` reads a binary side's lines too. */
-  readonly forceText: boolean
-  /** `--pickaxe-all`: one matching pair keeps every pair its comparison found. */
-  readonly every: boolean
-  /** The line's abort, which a long pattern search stops at. */
-  readonly signal?: AbortSignal
 }
 
 /**

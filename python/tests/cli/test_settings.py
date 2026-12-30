@@ -18,18 +18,18 @@ import pytest
 from typer.testing import CliRunner
 
 from mirage.cli import settings as settings_module
+from mirage.cli.constants import DEFAULT_DAEMON_URL
 from mirage.cli.credentials import (
     Context,
-    ContextError,
     Login,
     login_path,
     write_context,
     write_current,
     write_login,
 )
+from mirage.cli.errors import ContextError
 from mirage.cli.main import app
 from mirage.cli.settings import (
-    DEFAULT_DAEMON_URL,
     config_path,
     get_config,
     is_local_url,

@@ -78,3 +78,8 @@ export const OPERAND_CONDITIONS: ReadonlySet<FsCondition> = new Set<FsCondition>
 export const READ_FAILURES: ReadonlySet<string> = new Set(['EISDIR', 'EFBIG', 'EBADF'])
 
 export const MISS_ERRORS: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR'])
+
+// wc and du vet every name the way their --files0-from reader does, and
+// refuse an empty one in these words before any open could answer ENOENT
+// for it. Mirrors Python's ZERO_LENGTH_NAME.
+export const ZERO_LENGTH_NAME = 'invalid zero-length file name'

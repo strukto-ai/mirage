@@ -13,14 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
-  UNKNOWN_NAME,
   groupLabel,
   ownerLabel,
   sessionGid,
   sessionUid,
 } from '../../../../commands/builtin/utils/identity.ts'
 import { gnuStrftime } from '../../../../commands/builtin/utils/strftime.ts'
-import { currentCaller, type RedirectResult } from '../../../../context/session_context.ts'
+import { currentCaller } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import {
   shownMachine,
@@ -45,6 +44,8 @@ import { grantsOf, jobResult, onMachine, sessionOf } from '../jobspec.ts'
 import * as constants from './constants.ts'
 import type { PsContext, PsOptions } from './types.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { UNKNOWN_NAME } from '../../../../commands/builtin/utils/constants.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.ps.ps')
 

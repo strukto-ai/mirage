@@ -47,7 +47,7 @@ import { quoteArg } from '../../../utils/quote.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { readerOf } from '../../../workspace/files.ts'
 import type { SiblingReads } from '../../../workspace/planner/walk.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -72,7 +72,7 @@ function parseFindArgs(texts: readonly string[], find?: FindExpr | null): FindAr
 // The structured row the action layer acts on: the resolved path, spelled
 // as it prints.
 function matchedPath(row: string, root: PathSpec): PathSpec {
-  const virtual = unrespellRaw(row, root.virtual, root.rawPath || root.virtual)
+  const virtual = unrespellRaw(row, root.virtual, root.rawPath)
   return new PathSpec({
     virtual,
     directory: virtual.slice(0, virtual.lastIndexOf('/')) || '/',
@@ -337,7 +337,7 @@ export function findGeneric(
         if (statPath !== undefined) {
           const refusal = await dotRefusal(statOrEnoent(statPath), root, linkFollow(linksOf(ctx)))
           if (refusal !== null) {
-            const label = root.rawPath !== '' ? root.rawPath : root.virtual
+            const label = root.rawPath
             say(`find: ${quoteArg(label, utf8)}: ${fsStrerror(refusal) ?? posixPhrase('ENOENT')}`)
             continue
           }
@@ -355,16 +355,14 @@ export function findGeneric(
             // (`find: 'P': Permission denied`), not an escaped error.
             const detail = fsStrerror(err)
             if (detail === null) throw err
-            say(
-              `find: ${quoteArg(root.rawPath !== '' ? root.rawPath : root.virtual, utf8)}: ${detail}`,
-            )
+            say(`find: ${quoteArg(root.rawPath, utf8)}: ${detail}`)
             continue
           }
           if (start === null) {
             // GNU names each start point it cannot stat, keeps going with the
             // rest, and exits 1. Reported as the operand was typed, falling
             // back to the resolved path for a synthesized root.
-            const label = root.rawPath !== '' ? root.rawPath : root.virtual
+            const label = root.rawPath
             say(`find: ${quoteArg(label, utf8)}: ${await missingStartDetail(root, missingStat)}`)
             continue
           }

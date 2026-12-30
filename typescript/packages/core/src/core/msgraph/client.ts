@@ -22,12 +22,13 @@ import {
   headerDelay,
   stallTimeout,
   type ApiRequestOptions,
-  type RetryPolicy,
 } from '../api/client.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { errorBody } from '../api/errors.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { graphApi } from './config.ts'
 import { MAX_BACKOFF, RETRY_STATUSES } from './constants.ts'
+import { GraphError } from './errors.ts'
+import type { RetryPolicy } from '../api/types.ts'
 
 // A raw shell byte has no spelling in a Graph id. Match Python's replacement
 // before escaping the segment, while preserving the ! in a drive id.
@@ -43,17 +44,6 @@ export function encodedPath(path: string): string {
     .filter((part) => part !== '')
     .map(idSegment)
     .join('/')
-}
-
-export class GraphError extends ApiError {
-  declare readonly status: number
-  readonly code: string
-
-  constructor(status: number, code: string, message: string) {
-    super(`Graph API error ${String(status)} (${code}): ${message}`, status)
-    this.name = 'GraphError'
-    this.code = code
-  }
 }
 
 async function tokenOf(config: ReturnType<typeof resolveMsGraphConfig>): Promise<string> {

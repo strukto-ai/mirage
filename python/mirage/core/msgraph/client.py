@@ -21,10 +21,12 @@ from urllib.parse import quote
 
 import aiohttp
 
-from mirage.core.api.client import RetryPolicy, api_request, header_delay
-from mirage.core.api.errors import ApiError, error_body
+from mirage.core.api.client import api_request, header_delay
+from mirage.core.api.errors import error_body
+from mirage.core.api.types import RetryPolicy
 from mirage.core.msgraph.config import MsGraphConfig, graph_api
 from mirage.core.msgraph.constants import MAX_BACKOFF, RETRY_STATUSES
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.outlook.client import OutlookClient
 from mirage.core.sharepoint.client import SharePointClient
@@ -63,16 +65,6 @@ def encoded_path(path: str) -> str:
         path (str): the item path, slash-separated.
     """
     return "/".join(id_segment(part) for part in path.split("/") if part)
-
-
-class GraphError(ApiError):
-    """A Microsoft Graph call that failed, worded with its status and code."""
-
-    def __init__(self, status: int, code: str, message: str) -> None:
-        super().__init__(
-            f"Graph API error {status} ({code}): {message}", status
-        )
-        self.code = code
 
 
 def _token_of(config: MsGraphConfig) -> str:

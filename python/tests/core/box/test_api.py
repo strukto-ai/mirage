@@ -38,7 +38,8 @@ from mirage.core.box.api import (
     upload_file_version,
     upload_new_file,
 )
-from mirage.core.box.transport import BoxApiError, BoxTokenManager
+from mirage.core.box.errors import BoxApiError
+from mirage.core.box.transport import BoxTokenManager
 from mirage.errors.types import StaleWriteError
 from mirage.io.spool import ByteSpool
 from mirage.types import PathSpec

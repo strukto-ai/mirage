@@ -59,7 +59,7 @@ from mirage.types import (
     PolicyDecision,
     Producer,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Session
 from mirage.workspace.dispatcher.constants import CALLS

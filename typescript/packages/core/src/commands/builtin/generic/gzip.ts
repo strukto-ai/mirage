@@ -28,7 +28,7 @@ import {
 import { gnuBasename } from '../../../utils/path.ts'
 import { gzipCompressStream } from '../../../utils/compress.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { dispatchOf, linkResolver } from '../utils/links.ts'
 import { formatRecords } from '../utils/output.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'

@@ -28,38 +28,36 @@ import { HISTORY_MAX_RECORDS } from '../execution/constants.ts'
 import type { Job } from '../execution/job/types.ts'
 import type { Process } from '../execution/process/types.ts'
 import type { MachineName } from '../execution/types.ts'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE } from '../io/constants.ts'
 import type { IOResult } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import type { JsonObject } from '../types.ts'
-import { ABORT_JOIN_MS, settledWithin } from '../utils/abort.ts'
+import { settledWithin } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { utcDateFolder } from '../utils/dates.ts'
 import { percentEncoded } from '../utils/encoding.ts'
 import { sha256Hex } from '../utils/hash.ts'
 import { compareCodePoints } from '../utils/sort.ts'
-import {
-  EVENT_CLEAR,
-  EVENT_COMMAND,
-  EVENT_DELETE,
-  EVENT_RESULT,
-  EVENT_VFS,
-  LogEntry,
-  STDOUT_TRUNCATE,
-  type LogEntryInit,
-} from './log_entry.ts'
+import { LogEntry, type LogEntryInit } from './log_entry.ts'
 import {
   NAME_LIMIT,
   TRACE_CONTENT_ENV,
   TRACE_CONTENT_MAX_BYTES,
   TRACE_CONTENT_MAX_BYTES_ENV,
   TRACER_NAME,
+  EVENT_CLEAR,
+  EVENT_COMMAND,
+  EVENT_DELETE,
+  EVENT_RESULT,
+  EVENT_VFS,
+  STDOUT_TRUNCATE,
 } from './constants.ts'
 import type { OpRecord } from './record.ts'
 import { RAMObserverStore, type ObserverStore } from './store.ts'
 import { failOperation, privateOperation } from './trace.ts'
 import { getLogger } from '../utils/log.ts'
+import { ABORT_JOIN_MS } from '../utils/constants.ts'
 
 const logger = getLogger('mirage.observe.observer')
 

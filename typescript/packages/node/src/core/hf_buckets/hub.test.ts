@@ -15,7 +15,7 @@
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { HfBucketsClient } from './client.ts'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket, PATHS_INFO, RESOLVE } from '../../../tests/fixtures/hf_bucket.ts'
 import { fetchRow, pathsInfoUrl, readToken, resolveUrl } from './hub.ts'

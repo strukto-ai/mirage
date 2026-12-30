@@ -22,10 +22,11 @@ from mirage.core.hf_hub.constants import (
     TREE_PAGE_SIZE,
     TREE_PAGE_SIZE_EXPANDED,
 )
-from mirage.core.hf_hub.transport import HfHubError, hub_get_response
+from mirage.core.hf_hub.errors import HfHubError
+from mirage.core.hf_hub.transport import hub_get_response
 from mirage.core.hf_hub.tree_entry import TreeEntry, collect
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # `Link: <url>; rel="next"`, which is how the tree endpoint hands back its
 # cursor. Bounded repetition on the URL body so a pathological header
@@ -131,7 +132,9 @@ async def walk_pages(
                 and exc.status == 404
                 and exc.error_code == _MISSING_SUBTREE
             ):
-                log.debug("hf tree %s answered %s: %s", url, exc.status, exc)
+                logger.debug(
+                    "hf tree %s answered %s: %s", url, exc.status, exc
+                )
                 return ""
             raise
         if not isinstance(response.data, list):

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DIR_MODE, FILE_MODE, LINK_MODE, S_IFCHR, S_IFMT } from '../../../utils/stat_view.ts'
+import { DIR_MODE, FILE_MODE, LINK_MODE, S_IFCHR, S_IFMT } from '../../../utils/constants.ts'
 import { posixStat } from '../../stat.ts'
 import type { VFSEntry, VFSStat } from '../../types.ts'
 import type { FSAttr, FSNode } from './types.ts'

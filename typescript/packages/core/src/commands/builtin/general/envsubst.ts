@@ -18,11 +18,12 @@ import { IOResult } from '../../../io/types.ts'
 import { openStream, closeStream } from '../../../rs/stream.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { byteView } from '../../../shell/bytes.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 async function* substituted(
   source: Uint8Array | AsyncIterable<Uint8Array>,

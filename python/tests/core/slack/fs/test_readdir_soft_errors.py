@@ -16,9 +16,9 @@ import logging
 
 import pytest
 
+from mirage.core.slack.errors import SlackApiError
 from mirage.core.slack.fs.read import read
 from mirage.core.slack.fs.readdir import readdir
-from mirage.core.slack.transport import SlackApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.slack import SlackVFS

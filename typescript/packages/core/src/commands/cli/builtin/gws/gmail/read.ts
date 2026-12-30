@@ -14,7 +14,6 @@
 
 import { FlagView } from '../../../../spec/flag_view.ts'
 import {
-  type GmailPayload,
   decodeBody,
   extractHeader,
   getMessageProcessed,
@@ -22,10 +21,11 @@ import {
 } from '../../../../../core/gmail/messages.ts'
 import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { jsonText } from '../../../../../core/render/json.ts'
 import { outputFormat } from '../format.ts'
+import type { GmailPayload } from '../../../../../core/gmail/types.ts'
 
 const ENC = new TextEncoder()
 

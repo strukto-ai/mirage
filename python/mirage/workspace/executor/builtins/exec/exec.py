@@ -29,7 +29,7 @@ from mirage.context import (
     reset_caller,
     set_program_invocation,
 )
-from mirage.context.session_context import RedirectGuard, RedirectResult
+from mirage.context.types import RedirectGuard, RedirectResult
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.execution.job.waits import Held
@@ -95,7 +95,6 @@ from mirage.workspace.executor.builtins.exec.constants import (
     TO_STDOUT,
 )
 from mirage.workspace.executor.builtins.getopt import scan_options
-from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.builtins.script.script import (
     is_binary,
     read_script_bytes,
@@ -412,7 +411,7 @@ async def _install(
             and isinstance(target, (str, PathSpec))
             and redirect.kind not in OPENS_NO_FILE
         ):
-            scope = _to_scope(target) if isinstance(target, str) else target
+            scope = PathSpec.from_str_path(target)
             refused = await guard((scope,), stdin, raw)
             if refused is not None:
                 return refused
@@ -485,7 +484,7 @@ async def _install_descriptor(
             stream,
         )
         return None
-    scope = _to_scope(target) if isinstance(target, str) else target
+    scope = PathSpec.from_str_path(target)
     try:
         if redirect.kind in (RedirectKind.STDIN, RedirectKind.READWRITE):
             directory = False

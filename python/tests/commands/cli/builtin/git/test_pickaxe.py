@@ -19,12 +19,9 @@ from dulwich import porcelain
 from dulwich.objects import Commit
 from dulwich.repo import Repo
 
-from mirage.commands.cli.builtin.git.diff_output import (
-    RENAME_SCORE,
-    DiffFlags,
-    shows,
-)
-from mirage.commands.cli.builtin.git.pickaxe import Pickaxe, contains
+from mirage.commands.cli.builtin.git.diff_output import RENAME_SCORE, shows
+from mirage.commands.cli.builtin.git.pickaxe import contains
+from mirage.commands.cli.builtin.git.types import DiffFlags, Pickaxe
 from mirage.rs.regex import PosixRegex
 from tests.commands.cli.builtin.git.conftest import (
     AUTHOR,

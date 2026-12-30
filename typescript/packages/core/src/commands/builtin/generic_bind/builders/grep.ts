@@ -16,7 +16,7 @@ import { searchBinding } from '../search.ts'
 
 import { prefixAggregate } from '../../aggregators.ts'
 import { facts, grepGeneric } from '../../generic/grep.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 

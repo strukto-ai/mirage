@@ -6,10 +6,11 @@ import pytest
 import pytest_asyncio
 
 from mirage import MountMode, Workspace
-from mirage.commands.config import CommandFn, Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec

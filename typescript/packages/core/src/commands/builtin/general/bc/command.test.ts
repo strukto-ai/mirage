@@ -19,7 +19,7 @@ import { closeQuietly, ensureStream } from '../../../../io/stream.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { bc } from './command.ts'
 
 const encoder = new TextEncoder()

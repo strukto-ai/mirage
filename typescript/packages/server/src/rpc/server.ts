@@ -42,6 +42,8 @@ import {
   RPC_METHOD_NOT_FOUND,
   RPC_NOT_FOUND,
   RPC_PARSE_ERROR,
+  CANCEL_REQUEST,
+  RPC_REQUEST_CANCELLED,
 } from './constants.ts'
 import { VFS_CALLS, type VfsCall } from '../vfs_calls.ts'
 
@@ -54,9 +56,6 @@ const logger = {
 }
 
 const PROTOCOL_VERSION = '1'
-export const CANCEL_REQUEST = '$/cancelRequest'
-export const RPC_REQUEST_CANCELLED = -32800
-
 type Params = Readonly<Record<string, unknown>>
 type Message = Readonly<Record<string, unknown>>
 type Response = Record<string, JsonValue>

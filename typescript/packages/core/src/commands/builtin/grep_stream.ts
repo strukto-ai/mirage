@@ -22,9 +22,10 @@ import { drained, openStream, type OpenStream } from '../../rs/stream.ts'
 import type { JsonValue } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { UsageError } from '../errors.ts'
-import { PROBE_BLOCK_BYTES, groupLine, type GrepFlags } from './grep_binary.ts'
+import { groupLine } from './grep_binary.ts'
 import type { SearchLookup } from './grep_pushdown.ts'
-import { RegexSyntax } from './types.ts'
+import { RegexSyntax, type GrepFlags } from './types.ts'
+import { PROBE_BLOCK_BYTES } from './constants.ts'
 
 /**
  * The mirage-rs grep stream's configuration for a command line; a null

@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { type Command, command, type CommandFn } from '../commands/config.ts'
+import type { Command, CommandFn } from '../commands/types.ts'
 import { specOf } from '../commands/spec/builtins.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { setCurrentSession } from '../context/session_context.ts'
@@ -25,6 +25,7 @@ import { FileType, MountMode, type FileStat } from '../types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { RAMNamespaceStore } from './mount/namespace/ram.ts'
 import { Workspace } from './workspace/workspace.ts'
+import { command } from '../commands/registry.ts'
 
 const ENC = new TextEncoder()
 

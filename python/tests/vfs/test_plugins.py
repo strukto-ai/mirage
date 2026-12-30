@@ -28,7 +28,7 @@ from mirage import (
 from mirage.commands.builtin.generic_bind.files import (
     command_files as files_of,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.read import read as ram_read

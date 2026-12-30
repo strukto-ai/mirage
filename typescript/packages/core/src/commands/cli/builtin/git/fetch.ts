@@ -18,24 +18,20 @@ import type { PathSpec } from '../../../../types.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS, type IdSource } from '../../../../utils/ids.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { FetchHeadReadOnlyError, GitError, MissingRepositoryError } from './errors.ts'
 import { configLines } from './fs.ts'
 import { peelToCommit, resolvedRefs } from './history.ts'
 import { globalSources } from './config.ts'
 import { writeFile } from './io.ts'
-import { append, entry, IDENTITY, ZERO } from './reflog.ts'
+import { append, entry } from './reflog.ts'
 import {
-  BRANCH_PREFIX,
   deleteRef,
   loadRefs,
   mapped,
   parseRefspec,
   readHead,
-  REMOTE_PREFIX,
-  SYMREF_PREFIX,
-  TAG_PREFIX,
   validRefName,
   writeRef,
 } from './refs.ts'
@@ -58,12 +54,20 @@ import {
   extraHeaders,
   openTransport,
   transportDepth,
-  type Advertisement,
   type Transport,
 } from './transport.ts'
-import type { ReadOnlyRefusal, Refspec } from './types.ts'
+import type { ReadOnlyRefusal, Refspec, Advertisement } from './types.ts'
 import { checkSwitches, columns, startPoint } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import {
+  UNREACHABLE,
+  IDENTITY,
+  ZERO,
+  BRANCH_PREFIX,
+  REMOTE_PREFIX,
+  SYMREF_PREFIX,
+  TAG_PREFIX,
+} from './constants.ts'
 
 const FETCH_HEAD = 'FETCH_HEAD'
 const ALL_TAGS = 'refs/tags/*:refs/tags/*'
@@ -78,10 +82,6 @@ const REFCOL_MIN = 10
 // column at core.abbrev=12 as well, and a 24-character one at neither.
 const ROW_LEAD = ' * '.length + 2 * 7 + 3 + ' '.length
 const ROW_ARROW = ' -> '.length
-export const UNREACHABLE =
-  'fatal: Could not read from remote repository.\n\n' +
-  'Please make sure you have the correct access rights\n' +
-  'and the repository exists.'
 const NO_REMOTE =
   'No remote repository specified.  Please, specify either a URL or a\n' +
   'remote name from which new revisions should be fetched.'

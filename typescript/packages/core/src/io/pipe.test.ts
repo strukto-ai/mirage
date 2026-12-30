@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE, SEALED } from './cooperative.ts'
+import { SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
-import { CAPACITY, BytePipe, writesTo } from './pipe.ts'
+import { BytePipe, writesTo } from './pipe.ts'
 import { runFirst, turn } from './yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
+import { CHUNK_SIZE, PIPE_CAPACITY } from './constants.ts'
 
 describe('BytePipe', () => {
   it('wakes a polled reader on its own timer, never from the writer', async () => {
     vi.useFakeTimers()
     try {
-      const pipe = new BytePipe(CAPACITY, true)
+      const pipe = new BytePipe(PIPE_CAPACITY, true)
       const reader = pipe.stream()
       let got: Uint8Array | undefined
       const reading = reader.next().then((next) => {
@@ -42,7 +43,7 @@ describe('BytePipe', () => {
   })
 
   it.each(
-    [CHUNK_SIZE, CAPACITY, 262144].flatMap((capacity) =>
+    [CHUNK_SIZE, PIPE_CAPACITY, 262144].flatMap((capacity) =>
       [false, true].map((joined) => [capacity, joined] as const),
     ),
   )(
@@ -75,7 +76,7 @@ describe('BytePipe', () => {
 
   it.each(['reader', 'writer'])('closing the %s wakes a blocked writer', async (endpoint) => {
     const pipe = new BytePipe()
-    await pipe.write(new Uint8Array(CAPACITY))
+    await pipe.write(new Uint8Array(PIPE_CAPACITY))
     const writing = pipe.write(new Uint8Array(1))
     const refused = expect(writing).rejects.toBeInstanceOf(PipeClosed)
     if (endpoint === 'reader') pipe.closeReader()
@@ -103,7 +104,7 @@ describe('BytePipe', () => {
 
   it('early reader exit releases a blocked writer', async () => {
     const pipe = new BytePipe()
-    const writing = pipe.write(new Uint8Array(2 * CAPACITY))
+    const writing = pipe.write(new Uint8Array(2 * PIPE_CAPACITY))
     const refused = expect(writing).rejects.toBeInstanceOf(PipeClosed)
     const source = pipe.stream()
     const first = await source.next()
@@ -115,8 +116,8 @@ describe('BytePipe', () => {
 
   it('keeps a sealed write up to twice its capacity as written', async () => {
     for (const [size, kept] of [
-      [CAPACITY + 1, true],
-      [2 * CAPACITY + 1, false],
+      [PIPE_CAPACITY + 1, true],
+      [2 * PIPE_CAPACITY + 1, false],
     ] as const) {
       const pipe = new BytePipe()
       const data = new Uint8Array(size)
@@ -166,7 +167,7 @@ it('refuses a write nobody reads any more in a relay', async () => {
 })
 
 function shellPipe(): BytePipe {
-  return new BytePipe(CAPACITY, false, null, true)
+  return new BytePipe(PIPE_CAPACITY, false, null, true)
 }
 
 it('closes a pipe down the line early only behind a stage that waits', async () => {

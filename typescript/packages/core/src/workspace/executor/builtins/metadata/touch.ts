@@ -15,8 +15,8 @@
 import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/paths.ts'
 import { invalidArgumentError, usageHint } from '../../../../commands/spec/usage.ts'
 import { matchWord } from '../../../../commands/spec/word_choice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
-import { DEFAULT_UMASK } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
+import { DEFAULT_UMASK } from '../../../../context/constants.ts'
 import {
   fsStrerror,
   isAborting,

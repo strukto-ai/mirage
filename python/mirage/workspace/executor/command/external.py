@@ -17,7 +17,7 @@ import shlex
 from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.errors.types import CommandTimeoutError
 from mirage.execution.process.types import ProcessTraits
@@ -39,7 +39,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
 from mirage.types import PathSpec, Producer
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.executor.command.run import admission_denial
 from mirage.workspace.expand.argv import Argv
 from mirage.workspace.mount import MountRegistry

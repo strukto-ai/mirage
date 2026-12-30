@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from mirage.core.api.errors import ApiError
-from mirage.core.discord.channels import TEXT_CHANNEL_TYPES
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.constants import (
     CHANNEL_EVENTS,
@@ -27,6 +26,7 @@ from mirage.core.discord.constants import (
     MEMBER_EVENTS,
     MESSAGE_EVENTS,
     REACTION_EVENTS,
+    TEXT_CHANNEL_TYPES,
     THREAD_TYPES,
 )
 from mirage.core.discord.entry import (

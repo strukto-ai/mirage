@@ -15,8 +15,8 @@
 import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CHUNK_SIZE } from '@struktoai/mirage-core/io/cooperative'
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { CHUNK_SIZE } from '@struktoai/mirage-core/io/constants'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { MAX_STDIN_BYTES } from './constants.ts'
 import { HttpError } from './errors.ts'
 import { KeyLock } from '@struktoai/mirage-core/cache/lock'
@@ -37,7 +37,7 @@ export class UploadStdin implements AsyncIterable<Uint8Array> {
   error: unknown
 
   constructor(
-    private readonly capacity = CAPACITY,
+    private readonly capacity = PIPE_CAPACITY,
     private readonly limit = MAX_STDIN_BYTES,
   ) {}
 

@@ -14,12 +14,13 @@
 
 import type { AirtableClient } from './client.ts'
 import type { JsonObject } from '../../types.ts'
-import { apiRequest, type RetryPolicy, type ErrorOf } from '../api/client.ts'
+import { apiRequest } from '../api/client.ts'
 import { cursorItems, cursorPages, offsetCursor, type PageShape } from '../api/paginate.ts'
 import { MAX_BATCH, META_KEY, PAGE_SIZE, WEBHOOK_PAGE_SIZE } from './constants.ts'
 import { AirtableApiError, errorParts } from './errors.ts'
 import { asRow, asRows } from './normalize.ts'
 import { lossyText } from '../../shell/bytes.ts'
+import type { RetryPolicy, ErrorOf } from '../api/types.ts'
 
 export const BASES: PageShape = { itemsKey: 'bases', nextCursor: offsetCursor }
 export const RECORDS: PageShape = { itemsKey: 'records', nextCursor: offsetCursor }

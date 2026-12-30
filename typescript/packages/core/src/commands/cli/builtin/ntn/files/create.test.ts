@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { materialize, type ByteSource, type IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult } from '../../../../config.ts'
+import type { CommandFnResult } from '../../../../types.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 import { NotionWorkspace } from '../../../../../../tests/core/notion/workspace.ts'
 import { serve } from '../../../../../../tests/fixtures/simworld_server.ts'

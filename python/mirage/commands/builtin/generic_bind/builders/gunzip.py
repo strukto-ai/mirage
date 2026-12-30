@@ -18,4 +18,6 @@ from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.builders.gzip import bind_gzip
 
 gunzip = bind_gzip("gunzip")
-BUILDER = GenericCommand("gunzip", gunzip, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand(
+    "gunzip", gunzip, write=True, facts=facts
+)

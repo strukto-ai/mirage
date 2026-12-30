@@ -19,16 +19,21 @@ from dulwich.objects import Blob, Commit, ObjectID, ShaFile, Tag, Tree
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
+    DO_WALK,
+    EXCLUDE_OPTION,
     HEAD,
     LEFT_MARK,
+    NEGATION,
+    NO_WALK,
+    NOT_OPTION,
     RIGHT_MARK,
     TERMINATED_KINDS,
     TREE,
+    UNSORTED,
 )
 from mirage.commands.cli.builtin.git.dates import show_date
 from mirage.commands.cli.builtin.git.diff import compared
 from mirage.commands.cli.builtin.git.diff_output import (
-    DiffFlags,
     changed_entries,
     commit_deltas,
     commit_entry,
@@ -46,12 +51,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.history import (
-    DO_WALK,
-    NO_WALK,
-    NOT_OPTION,
-    UNSORTED,
-    LogFlags,
-    WalkEnds,
     bare_option,
     decorations,
     displayed,
@@ -73,22 +72,15 @@ from mirage.commands.cli.builtin.git.pathspec import (
     wildcard,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
-from mirage.commands.cli.builtin.git.refs import EXCLUDE_OPTION
 from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.revparse import (
-    NEGATION,
     parent_rows,
     range_ends,
     resolve_commit,
     resolve_object,
     tree_id,
 )
-from mirage.commands.cli.builtin.git.rows import (
-    Delta,
-    Side,
-    deltas,
-    shown_sides,
-)
+from mirage.commands.cli.builtin.git.rows import deltas, shown_sides
 from mirage.commands.cli.builtin.git.seen import (
     decoded,
     located,
@@ -96,7 +88,15 @@ from mirage.commands.cli.builtin.git.seen import (
     shown_items,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    Delta,
+    DiffFlags,
+    LogFlags,
+    PathPattern,
+    RepoLocation,
+    Side,
+    WalkEnds,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     lone_help,
@@ -106,8 +106,8 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text

@@ -14,7 +14,7 @@
 
 import { transferLinksOf } from '../../generic/crossmount/utils.ts'
 import { facts, mvGeneric, parseFlags } from '../../generic/mv.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, refuseReveal } from '../files.ts'
 import { FlagView } from '../../../spec/flag_view.ts'

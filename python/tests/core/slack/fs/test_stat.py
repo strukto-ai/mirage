@@ -14,8 +14,8 @@
 
 import pytest
 
+from mirage.core.slack.errors import SlackApiError
 from mirage.core.slack.fs.stat import stat
-from mirage.core.slack.transport import SlackApiError
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.slack import SlackVFS
 from tests.fixtures.mounted import Mounted

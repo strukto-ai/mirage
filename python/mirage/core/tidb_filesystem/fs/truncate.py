@@ -21,7 +21,7 @@ from mirage.core.tidb_filesystem.fs.write import write
 from mirage.core.tidb_filesystem.path import backend_path
 from mirage.core.tidb_filesystem.transport import append_to, shrink_to
 from mirage.errors.fs import eisdir, enotsup, stale_write
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.observe.context import record, start_op
 from mirage.types import FileStat, FileType, PathSpec

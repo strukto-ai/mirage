@@ -19,9 +19,10 @@ from typing import Any
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.langfuse.client import LangfuseClient
-from mirage.core.langfuse.scope import TOP_LEVEL_DIRS, detect_scope
+from mirage.core.langfuse.constants import TOP_LEVEL_DIRS
+from mirage.core.langfuse.errors import LangfuseApiError
+from mirage.core.langfuse.scope import detect_scope
 from mirage.core.langfuse.transport import (
-    LangfuseApiError,
     fetch_dataset_id,
     fetch_dataset_runs,
     fetch_datasets,

@@ -14,7 +14,7 @@
 
 import { RUN_START_WAIT_SECONDS } from '../../machine/constants.ts'
 import { shellVoice } from '../../shell/voice.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import type { RedirectResult } from '../../context/types.ts'
 import { type Caller, currentCaller, bindCaller } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
@@ -24,7 +24,7 @@ import { OutputStream } from '../../io/stream.ts'
 import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { runFirst } from '../../io/yield_budget.ts'
-import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
+import { LINE_NAME } from '../../policy/constants.ts'
 import { type Decisions, isPending } from '../../policy/decisions.ts'
 import type { HandOff } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -45,16 +45,12 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGTERM,
   TIMEOUT_STATUS,
+  REDIRECT_NODE_TYPES,
 } from '../../shell/constants.ts'
 import { signalReport, signalReported } from '../../shell/signals.ts'
 import { namedDescriptor } from '../../shell/descriptors.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
-import {
-  getPipelineStages,
-  getRedirects,
-  isBackgrounded,
-  REDIRECT_NODE_TYPES,
-} from '../../shell/helpers.ts'
+import { getPipelineStages, getRedirects, isBackgrounded } from '../../shell/helpers.ts'
 import { ENDING_SIGNALS, STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import type { JobHandle, JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Held, Hold } from '../../execution/job/waits.ts'

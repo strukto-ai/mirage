@@ -52,7 +52,7 @@ from mirage.core.openapi.spec import build_source
 from mirage.errors.types import QuotaExceededError
 from mirage.execution.job.handle import JobHandle
 from mirage.io import IOResult
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.secrets import registry
 from mirage.secrets.config import SecretRef
 from mirage.secrets.registry import register_secrets

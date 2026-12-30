@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { boundedDecimal } from '../../../../commands/builtin/utils/strtol.ts'
-import { currentCaller, type RedirectResult } from '../../../../context/session_context.ts'
+import { currentCaller } from '../../../../context/session_context.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import type { ProcessHandle } from '../../../../execution/process/handle.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -24,6 +24,7 @@ import { armSignals } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import { RUN_EVENTS, SIGNAL_MAX } from './constants.ts'
 import { TrapEvent } from './types.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 /**
  * What a signal spec names: EXIT, ERR, RETURN or DEBUG, a signal's number, or

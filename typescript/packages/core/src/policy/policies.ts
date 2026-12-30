@@ -40,7 +40,7 @@ import type { SessionState } from '../workspace/session/session.ts'
 import type { Policy } from './base.ts'
 import { MountModePolicy } from './builtin/mount_mode.ts'
 import type { MountRootPolicy } from './builtin/mount_root.ts'
-import { LINE_NAME } from './builtin/output_cap.ts'
+import { LINE_NAME } from './constants.ts'
 import { PermissionsPolicy } from './builtin/permissions.ts'
 import { composeSettled, Composition, type CompositionResult } from './composition.ts'
 import { Decisions, opQuestion } from './decisions.ts'
@@ -176,9 +176,7 @@ async function transferLines(
   else return null
   const typedTarget = parsed.rawPathFlags.target_directory
   const goal =
-    directory !== undefined && typeof typedTarget === 'string'
-      ? typedTarget
-      : target.rawPath || target.virtual
+    directory !== undefined && typeof typedTarget === 'string' ? typedTarget : target.rawPath
   const into =
     directory !== undefined ||
     (!flags.asBool('no_target_directory') &&
@@ -196,7 +194,7 @@ async function transferLines(
   const exchange = subject === 'mv' && flags.asBool('exchange')
   const lines: string[] = []
   for (const src of refused) {
-    const shown = src.rawPath || src.virtual
+    const shown = src.rawPath
     const trimmed = rstripSlash(shown)
     const base = trimmed.slice(trimmed.lastIndexOf('/') + 1)
     if (base === '.' || base === '..') return null

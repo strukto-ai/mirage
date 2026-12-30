@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { command } from '../../../commands/config.ts'
+import { command } from '../../../commands/registry.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { FlagView, flagBag, flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../../commands/spec/types.ts'

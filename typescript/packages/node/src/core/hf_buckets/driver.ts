@@ -18,14 +18,14 @@ import type {
   ObjectStoreConnection,
   ObjectStoreDriver,
   TreeEntry,
-} from '@struktoai/mirage-core/core/object_store/driver'
+} from '@struktoai/mirage-core/core/object_store/types'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { Metadata, Operator } from 'opendal'
 import type { HfBucketsClient } from './client.ts'
 import { SCOPE_ERROR } from './constants.ts'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 import { fetchRow } from './hub.ts'
 
 /**

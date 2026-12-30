@@ -20,10 +20,11 @@ from mirage.commands.builtin.general.interpreter import (
     run_interpreter,
     runtime_version,
 )
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import CommandOutput
 from mirage.runtime.language import LanguageRuntime

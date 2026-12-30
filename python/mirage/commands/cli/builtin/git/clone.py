@@ -19,11 +19,15 @@ from collections.abc import Mapping
 
 from dulwich.objects import ObjectID
 
-from mirage.commands.cli.builtin.git.checkout import (
+from mirage.commands.cli.builtin.git.checkout import switch_to
+from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
+    DEFAULT_BRANCH,
     DETACHED_ADVICE,
-    switch_to,
+    IDENTITY,
+    TAG_PREFIX,
+    ZERO,
 )
-from mirage.commands.cli.builtin.git.constants import DEFAULT_BRANCH
 from mirage.commands.cli.builtin.git.errors import (
     CloneCheckoutError,
     CloneReadOnlyError,
@@ -47,22 +51,14 @@ from mirage.commands.cli.builtin.git.io import (
     stat_of,
     write_file,
 )
-from mirage.commands.cli.builtin.git.reflog import (
-    IDENTITY,
-    ZERO,
-    append,
-    entry,
-)
+from mirage.commands.cli.builtin.git.reflog import append, entry
 from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
-    TAG_PREFIX,
     detach_head,
     set_head,
     valid_ref_name,
     write_ref,
 )
 from mirage.commands.cli.builtin.git.transport import (
-    Advertisement,
     HttpTransport,
     LocalTransport,
     check_depth,
@@ -71,7 +67,7 @@ from mirage.commands.cli.builtin.git.transport import (
     transport_depth,
 )
 from mirage.commands.cli.builtin.git.tree import commit_entries
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import Advertisement, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     config_section,
@@ -79,8 +75,8 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

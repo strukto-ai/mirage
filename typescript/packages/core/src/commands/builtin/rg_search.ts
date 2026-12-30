@@ -13,101 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { decodeText } from '../../shell/bytes.ts'
-import type { TypeChange, TypeSelection } from './rg_filetypes.ts'
-import type { IgnoreSources } from './rg_glob.ts'
+import type { RgFlags, Tally } from './types.ts'
 const REPETITION = /\{[0-9]*(,[0-9]*)?\}/y
-
-/**
- * Normalized rg options, mirrored by Python's RgFlags.
- *
- * parseFlags resolves mutually overriding options in command-line order.
- * maxDepth counts children at depth 1. null terminates filenames;
- * nullData selects NUL-delimited records. typeChanges preserves add/clear
- * order; typeSelections pairs each type name with an exclusion bit.
- */
-export interface RgFlags {
-  ignoreCase: boolean
-  smartCase: boolean
-  invert: boolean
-  wholeWord: boolean
-  lineRegexp: boolean
-  fixedString: boolean
-  lineNumbers: boolean
-  column: boolean
-  vimgrep: boolean
-  byteOffsets: boolean
-  onlyMatching: boolean
-  replace: string | null
-  trim: boolean
-  maxColumns: number | null
-  maxColumnsPreview: boolean
-  null: boolean
-  nullData: boolean
-  crlf?: boolean
-  multiline?: boolean
-  multilineDotall?: boolean
-  stats?: boolean
-  json?: boolean
-  searchZip?: boolean
-  pre?: string | null
-  preGlobs?: readonly string[]
-  pathSeparator: string | null
-  quiet: boolean
-  countOnly: boolean
-  countMatches: boolean
-  includeZero: boolean
-  filesOnly: boolean
-  filesWithoutMatch: boolean
-  listFiles: boolean
-  typeList: boolean
-  withFilename: boolean
-  noFilename: boolean
-  heading: boolean
-  passthru: boolean
-  maxCount: number | null
-  stopOnNonmatch: boolean
-  contextAfter: number
-  contextBefore: number
-  contextSeparator: string | null
-  fieldMatchSeparator: string
-  fieldContextSeparator: string
-  globs: readonly string[]
-  iglobs: readonly string[]
-  globCaseInsensitive: boolean
-  typeChanges: readonly TypeChange[]
-  typeSelections: readonly TypeSelection[]
-  hidden: boolean
-  // The ignore files the walk reads, after --no-ignore and its kin.
-  ignoreSources: IgnoreSources
-  maxDepth: number | null
-  maxFilesize: number | null
-  follow: boolean
-  oneFileSystem: boolean
-  binary: boolean
-  sort: string | null
-  sortReverse: boolean
-  noMessages: boolean
-  // Silences what the ignore files say about themselves.
-  noIgnoreMessages?: boolean
-  // The regex engine: `default` (ripgrep's own), `pcre2` or `auto`.
-  engine: string
-  // Unicode mode for either engine, on unless --no-unicode (or its alias
-  // --no-pcre2-unicode) was given last.
-  unicode: boolean
-  // -j, null when the line left ripgrep to pick.
-  threads: number | null
-  // -a, which turns binary detection off; `binary` is -a, --binary or -uuu,
-  // which also searches the files a walk would skip as binary.
-  text: boolean
-  // -E: auto (when unset), none, or the WHATWG name of the encoding a label
-  // named.
-  encoding?: string
-  // ripgrep's compile limits in bytes, null (or unset) for its own.
-  regexSizeLimit?: number | null
-  dfaSizeLimit?: number | null
-  // --mmap or --no-mmap, null (or unset) when the line left ripgrep to pick.
-  mmap?: boolean | null
-}
 
 /**
  * Whether the output shows -A/-B/-C context, which also puts the context
@@ -262,19 +169,6 @@ export function smartCaseFolds(patterns: readonly string[], fixedString: boolean
 // literal in them.
 export function foldsCase(patterns: readonly string[], fixed: boolean, f: RgFlags): boolean {
   return f.ignoreCase || (f.smartCase && smartCaseFolds(patterns, fixed))
-}
-
-export interface Tally {
-  selected: boolean
-  binary?: boolean
-  skipped?: boolean
-  matches?: number
-  matchedLines?: number
-  searched?: number
-  nul?: number | null
-  // What ended the search early, in ripgrep's words: a -P search that gave up
-  // at the backtracking limit.
-  error?: string
 }
 
 /** What --stats and the --json summary add up over the haystacks. */

@@ -49,11 +49,11 @@ import { newLineId } from '../../execution/context.ts'
 import { LineTable } from '../../execution/line/table.ts'
 import type { Line, LineState } from '../../execution/line/types.ts'
 import { IOConfig } from '../../io/config.ts'
-import { MAX_BODY_BYTES, MAX_MEMORY, MemoryBudget } from '../../io/memory.ts'
+import { MemoryBudget } from '../../io/memory.ts'
 import { networkRule, type NetworkSetting, runWithNetwork, sameNetwork } from '../../io/network.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { HISTFILESIZE } from '../../core/history/constants.ts'
-import { EVENT_COMMAND, EVENT_RESULT, EVENT_VFS } from '../../observe/log_entry.ts'
+import { HISTFILESIZE, HISTORY_PREFIX } from '../../core/history/constants.ts'
+import { EVENT_COMMAND, EVENT_RESULT, EVENT_VFS } from '../../observe/constants.ts'
 import { Observer } from '../../observe/observer.ts'
 import { privateScope } from '../../observe/trace.ts'
 import { OpLog, type OpRecord } from '../../observe/record.ts'
@@ -173,7 +173,7 @@ import { normDir, parent } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
-import { HISTORY_PREFIX, HistoryViewVFS } from '../../vfs/history/history.ts'
+import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
@@ -208,15 +208,7 @@ import { MountRegistry } from '../mount/registry.ts'
 import { CodeModeLimits } from '../code_mode/config.ts'
 import { Mount } from '../mount/spec.ts'
 import { checkWriteCapability, coerceWritePolicy } from '../mount/write_policy.ts'
-import {
-  explainedLine,
-  explainRedirects,
-  explainLine,
-  JudgmentMode,
-  holds,
-  lineJudgments,
-  offLineRefusal,
-} from '../node/explain.ts'
+import { explainedLine, explainRedirects, explainLine } from '../node/explain.ts'
 import { decodeText } from '../../shell/bytes.ts'
 import { DEFAULT_PROFILE, MAX_ENV } from '../session/constants.ts'
 import { checkEnvFits } from '../session/budget.ts'
@@ -224,7 +216,7 @@ import { SessionManager } from '../session/manager.ts'
 import { commandRules, compileProfile, resolveProfile, withInline } from '../session/resolve.ts'
 import { type SessionState, varsFromEntries, varsFromEnv } from '../session/session.ts'
 import { envSnapshot, sessionView } from '../session/state.ts'
-import { BUILTIN_GRAMMARS, renormalized } from '../session/validate.ts'
+import { renormalized, BUILTIN_GRAMMARS } from '../session/validate.ts'
 import { ShellExecution } from '../shell_execution.ts'
 import { openedSnapshot, snapshot as writeSnapshot } from '../snapshot/api.ts'
 import { indexConfigDump } from '../snapshot/config.ts'
@@ -242,7 +234,7 @@ import {
   withRebuiltMounts,
 } from '../snapshot/state.ts'
 import type { MountSnapshot, WorkspaceStateDict } from '../snapshot/types.ts'
-import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
+import { QUIESCE_SECONDS } from '../snapshot/constants.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../agent/file_version.ts'
 import { INTERPRETERS } from '../agent/constants.ts'
@@ -279,6 +271,10 @@ import {
 } from './types.ts'
 import { forkForCall } from './utils.ts'
 import { getLogger } from '../../utils/log.ts'
+import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/constants.ts'
+import { JudgmentMode } from '../node/judgment.ts'
+import { holds } from '../node/verdict.ts'
+import { lineJudgments, offLineRefusal } from '../node/prejudge.ts'
 
 const logger = getLogger('mirage.workspace.workspace.workspace')
 

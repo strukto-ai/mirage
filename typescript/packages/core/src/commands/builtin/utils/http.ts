@@ -28,29 +28,11 @@ import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from './constants.ts'
 import { type CookieJar, cookieValue, sameOrigin } from './cookie.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { HttpResponse } from './types.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.http')
 
 const DEFAULT_PORTS: Record<string, number> = { 'http:': 80, 'https:': 443 }
-
-export interface HttpResponse {
-  status: number
-  reason: string
-  // Empty for every redirect hop, which is let go unread; the final hop's
-  // arrives as it is read when the request asked for a stream.
-  body: ByteSource
-  // The URL this hop was asked for and the method the client sent for it:
-  // a redirect can move both (a POST becomes a GET on 301, 302 and 303, in
-  // fetch as in curl).
-  url: string
-  method: string
-  // Wire order, repeats kept; names arrive lowercased, which is all the
-  // Headers class ever exposes.
-  headers: [string, string][]
-  // The redirect responses followed on the way here, in order; empty when
-  // none was followed. curl -i and -v show every hop.
-  history: HttpResponse[]
-}
 
 // A chain past this many hops reads as a loop. undici's own limit, and the
 // connect failure is what its native following reported at it.

@@ -15,11 +15,7 @@
 import { readDaemonTable } from './daemon_config.ts'
 import { ENV_ALLOWED_HOSTS, ENV_FORWARDED_ALLOW_IPS } from './env.ts'
 import { HttpError } from './errors.ts'
-import {
-  HOST_PATTERN,
-  LOOPBACK_HOSTS,
-  SAME_ORIGIN_FETCH_SITES,
-} from './host_validation_constants.ts'
+import { HOST_PATTERN, LOOPBACK_HOSTS, SAME_ORIGIN_FETCH_SITES } from './constants.ts'
 import { mirageHome } from './paths.ts'
 
 /**

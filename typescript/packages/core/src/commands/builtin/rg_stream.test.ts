@@ -23,7 +23,7 @@ import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags } from './generic/rg.ts'
 import { compiledHints, type SearchHints } from './grep_pushdown.ts'
-import type { RgFlags, Tally } from './rg_search.ts'
+import type { RgFlags, Tally } from './types.ts'
 import { openRg, streamConfig, streamHaystack } from './rg_stream.ts'
 
 const ENC = new TextEncoder()

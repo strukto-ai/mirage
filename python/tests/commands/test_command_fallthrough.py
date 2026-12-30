@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import Argument, CommandSpec
 from mirage.io.types import IOResult
 from mirage.types import MountMode

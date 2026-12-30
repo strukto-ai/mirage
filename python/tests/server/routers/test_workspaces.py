@@ -62,8 +62,8 @@ from mirage.types import JsonValue
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.workspace.snapshot import api as snapshot_api
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY
 from mirage.workspace.snapshot.tar_io import write_tar
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
 from tests.fixtures.mcp_server import TOKEN, TOOLS, served_mcp
 from tests.fixtures.mcp_stdio import LocalMachine, stdio_server

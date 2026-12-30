@@ -19,7 +19,7 @@ import asyncssh
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
 from mirage.io.types import materialize

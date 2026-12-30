@@ -20,8 +20,8 @@ import pytest
 from mirage import Workspace
 from mirage.commands.cli.builtin.hubspot import HUBSPOT, writes
 from mirage.commands.cli.builtin.hubspot.writes import digest_of
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 
 

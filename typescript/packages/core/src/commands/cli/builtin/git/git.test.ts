@@ -27,7 +27,8 @@ import { GIT } from './index.ts'
 import * as gitFsModule from './fs.ts'
 import { ensureDir } from './io.ts'
 import { commitFacts, openRepo } from './repo.ts'
-import { type CommitFacts, presetBlock, readsCommit, renderTemplate, subject } from './format.ts'
+import { presetBlock, readsCommit, renderTemplate, subject } from './format.ts'
+import type { CommitFacts } from './types.ts'
 
 const BUILDER = fileURLToPath(
   new URL('../../../../../../../../integ/fixtures/git/build.sh', import.meta.url),

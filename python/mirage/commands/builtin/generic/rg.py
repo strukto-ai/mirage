@@ -16,16 +16,12 @@ from dataclasses import replace
 from functools import partial
 from typing import TypedDict, TypeVar, assert_never, cast
 
+from mirage.commands.builtin.constants import NOTHING_SEARCHED
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
     pattern_list,
 )
 from mirage.commands.builtin.grep_pushdown import (
-    EnterFolder,
-    FolderOverLimit,
-    FolderRefused,
-    FolderSearch,
-    FolderWalk,
     SearchBinding,
     compiled_hints,
     folder_name,
@@ -34,12 +30,8 @@ from mirage.commands.builtin.grep_pushdown import (
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import excluded_by
-from mirage.commands.builtin.look_ahead import NextReads, look_ahead
-from mirage.commands.builtin.rg_filetypes import (
-    FileTypes,
-    TypeChange,
-    type_listing,
-)
+from mirage.commands.builtin.look_ahead import look_ahead
+from mirage.commands.builtin.rg_filetypes import FileTypes, type_listing
 from mirage.commands.builtin.rg_glob import (
     DirRules,
     IgnoreRules,
@@ -62,8 +54,6 @@ from mirage.commands.builtin.rg_scan import (
     walk_haystacks,
 )
 from mirage.commands.builtin.rg_search import (
-    RgFlags,
-    Tally,
     Totals,
     prints_context,
     record_end,
@@ -76,6 +66,17 @@ from mirage.commands.builtin.rg_stream import (
     open_rg,
     stream_haystack,
     totals_config,
+)
+from mirage.commands.builtin.types import (
+    EnterFolder,
+    FolderOverLimit,
+    FolderRefused,
+    FolderSearch,
+    FolderWalk,
+    NextReads,
+    RgFlags,
+    Tally,
+    TypeChange,
 )
 from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import (
@@ -92,11 +93,11 @@ from mirage.commands.builtin.utils.wrap import (
     mount_parent_stat,
     to_pathspec,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
 from mirage.errors.types import SearchIndexError, StoreError, WalkLimitError
@@ -132,7 +133,8 @@ from mirage.types import (
     PathSpec,
     PolymorphicReadFn,
 )
-from mirage.utils.compress import GzipDataError, decode_stream
+from mirage.utils.compress import decode_stream
+from mirage.utils.errors import GzipDataError
 from mirage.utils.glob_walk import glob_level
 from mirage.utils.key_prefix import under_path
 from mirage.view.types import MountView
@@ -155,13 +157,6 @@ SEARCH_CODECS = {
 ERROR_RULE = "-" * 79
 # ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
 RG_NO_PATTERN = "rg: ripgrep requires at least one pattern to execute a search"
-# What ripgrep says when a line that named no path searched nothing,
-# exit 2 (14.1.1).
-NOTHING_SEARCHED = (
-    "rg: No files were searched, which means ripgrep probably applied a "
-    "filter you didn't expect.\nRunning with --debug will show why files "
-    "are being skipped."
-)
 # ripgrep's name for stdin wherever it names the file a line came from.
 STDIN_NAME = "<stdin>"
 # The most paths a line names for ripgrep to map their files (14.1.1).

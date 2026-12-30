@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.execution.job import JobState

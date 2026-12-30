@@ -15,8 +15,9 @@
 import type { GDriveClient } from '../client.ts'
 import { record, revisionFor, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import { NATIVE_RESOURCE_TYPES, driveFingerprint } from '../fingerprint.ts'
+import { driveFingerprint } from '../fingerprint.ts'
 import { fileEntry } from './read.ts'
+import { NATIVE_RESOURCE_TYPES } from '../constants.ts'
 
 // The digests Drive keeps for a file's content, by hashlib name.
 const DIGEST_FIELDS: Readonly<Record<string, 'md5Checksum' | 'sha1Checksum' | 'sha256Checksum'>> = {

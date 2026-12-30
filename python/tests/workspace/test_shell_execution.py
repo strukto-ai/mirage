@@ -8,13 +8,13 @@ import pytest
 from mirage import ShellExecution, Workspace
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.types import IOResult, PathRecord
 from mirage.policy import Action, ExecuteResultContext, Policy
 from mirage.shell.console import JobConsole
 from mirage.shell.console.types import Channel
 from mirage.types import PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 COUNTED = PathRecord(PathSpec.from_str_path("/a"), values=(1,))
 

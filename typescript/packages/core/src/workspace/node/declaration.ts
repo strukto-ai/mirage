@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../shell/voice.ts'
-import { callerSignal, sessionAccess, type RedirectResult } from '../../context/session_context.ts'
+import { callerSignal, sessionAccess } from '../../context/session_context.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
-import { REDIRECT_NODE_TYPES, getDeclarationKeyword, getText } from '../../shell/helpers.ts'
+import { getDeclarationKeyword, getText } from '../../shell/helpers.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { VarAttr } from '../../shell/variable.ts'
 import { traceArray, traceCommand } from '../../shell/xtrace.ts'
@@ -41,6 +41,8 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { prefixTemporaries } from '../session/state.ts'
 import type { ExpandedWords } from './types.ts'
 import { expandArrayItems } from './assignment.ts'
+import { REDIRECT_NODE_TYPES } from '../../shell/constants.ts'
+import type { RedirectResult } from '../../context/types.ts'
 
 // Every letter GNU's `declare` accepts, so a typo refuses with the usage
 // line instead of being silently dropped. `-a`/`-A` are kinds, not

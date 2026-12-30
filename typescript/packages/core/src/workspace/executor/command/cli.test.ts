@@ -17,7 +17,7 @@ import { ConfigClient } from '../../../core/api/base.ts'
 import type { RAMState } from '../../../core/ram/client.ts'
 import { AST_GREP } from '../../../commands/cli/builtin/ast_grep/index.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../../../commands/cli/types.ts'
-import { command, type Context } from '../../../commands/config.ts'
+import { command } from '../../../commands/registry.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../commands/spec/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
@@ -46,6 +46,7 @@ import { Workspace } from '../../workspace/workspace.ts'
 import { reachesService } from '../../../commands/cli/walk.ts'
 import { handleCli } from './cli.ts'
 import * as commands from './command.ts'
+import type { Context } from '../../../commands/types.ts'
 
 // Mirrors python/tests/workspace/executor/command/test_cli.py.
 

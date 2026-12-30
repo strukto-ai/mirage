@@ -43,7 +43,7 @@ from mirage.context import (
     reset_caller,
     set_program_invocation,
 )
-from mirage.context.session_context import ENOENT_REASON
+from mirage.context.constants import ENOENT_REASON
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import enoent, fs_strerror, is_unopened
 from mirage.execution.process.table import ProcessTable

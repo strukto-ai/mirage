@@ -15,7 +15,7 @@
 from abc import ABC, abstractmethod
 from typing import Generic, TypeVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.types import OutputFn, RunResult
 from mirage.types import PathSpec
 

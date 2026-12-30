@@ -25,9 +25,9 @@ from mirage.core.disk.utils import open_regular
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view, text_view
 from mirage.types import JsonValue, VFSName
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY
 from mirage.workspace.snapshot.keys import MountKey, StateKey, VFSStateKey
 from mirage.workspace.snapshot.manifest import resolve_manifest
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 
 _MANIFEST_NAME = "manifest.json"
 

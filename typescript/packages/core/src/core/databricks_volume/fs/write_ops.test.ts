@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabricksVolumeClient } from '../client.ts'
-import { MEMORY_LIMIT, setSpoolFactory } from '../../../io/spool.ts'
+import { setSpoolFactory } from '../../../io/spool.ts'
 import {
   DatabricksVolume,
   DIRS,
@@ -31,6 +31,7 @@ import { rmRecursive } from './rm.ts'
 import { rmdir } from './rmdir.ts'
 import { unlink } from './unlink.ts'
 import { write } from './write.ts'
+import { SPOOL_MEMORY_LIMIT } from '../../../io/constants.ts'
 
 let origin = ''
 let volume: DatabricksVolume
@@ -128,7 +129,7 @@ describe('a large write', () => {
     expect(bodies).toHaveLength(1)
     expect(bodies[0]).toBe(spilled)
     expect(stored).toBe(64 * block.byteLength)
-    expect(largest).toBeLessThan(MEMORY_LIMIT)
+    expect(largest).toBeLessThan(SPOOL_MEMORY_LIMIT)
   })
 
   it('past the PUT cap is refused before any request', async () => {

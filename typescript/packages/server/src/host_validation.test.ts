@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from './app.ts'
 import { ENV_ALLOWED_HOSTS } from './env.ts'
-import { LOOPBACK_HOSTS } from './host_validation_constants.ts'
+import { LOOPBACK_HOSTS } from './constants.ts'
 import {
   isCrossOrigin,
   isHostAllowed,

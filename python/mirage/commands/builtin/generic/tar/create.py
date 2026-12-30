@@ -1,9 +1,9 @@
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
+from mirage.commands.builtin.constants import OTHER_FILESYSTEM
 from mirage.commands.builtin.generic.archive.types import Entry, MemberKind
 from mirage.commands.builtin.generic.archive.walk import (
-    OTHER_FILESYSTEM,
     DirProbe,
     OperandWalk,
     link_time,

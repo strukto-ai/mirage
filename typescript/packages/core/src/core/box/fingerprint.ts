@@ -14,7 +14,7 @@
 
 import type { LiveVersion } from '../../cache/types.ts'
 import type { FileStat } from '../../types.ts'
-import type { BoxItem } from './api.ts'
+import type { BoxItem } from './types.ts'
 import { SHA1 } from './constants.ts'
 
 /**

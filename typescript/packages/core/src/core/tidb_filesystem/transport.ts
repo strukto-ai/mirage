@@ -21,13 +21,7 @@ import { sizeOf, sliceOf } from '../../io/spool.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import {
-  apiRequest,
-  apiStream,
-  NO_RETRY,
-  type ApiRequestOptions,
-  type ApiResponse,
-} from '../api/client.ts'
+import { apiRequest, apiStream, NO_RETRY, type ApiRequestOptions } from '../api/client.ts'
 import {
   BATCH_STAT_LIMIT,
   MAX_PARTS,
@@ -40,6 +34,7 @@ import {
 import { errorOf, hasStatus, TiDBFilesystemApiError } from './errors.ts'
 import type { Entry } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { ApiResponse } from '../api/types.ts'
 
 const logger = getLogger('mirage.core.tidb_filesystem.transport')
 

@@ -18,7 +18,7 @@ import pytest
 import pytest_asyncio
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import CommandSpec
 from mirage.config import _build_machines
 from mirage.io import IOResult
@@ -40,7 +40,7 @@ from mirage.runtime.resolver import MountResolver
 from mirage.runtime.table import catch_all
 from mirage.runtime.types import Program, RunResult
 from mirage.runtime.workspace import WorkspaceRuntime
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 
 @pytest_asyncio.fixture

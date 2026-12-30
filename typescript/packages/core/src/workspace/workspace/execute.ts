@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CommandTimeoutError } from '../../errors/types.ts'
-import { LINE_NAME, lineTimeout } from '../../policy/builtin/output_cap.ts'
+import { lineTimeout } from '../../policy/builtin/output_cap.ts'
 import { LineEnded, MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { runWithEgress } from '../../io/gateway.ts'
@@ -80,7 +80,6 @@ import {
   makeAbortError,
   mergeSignals,
   abortable,
-  ABORT_JOIN_MS,
   runCancellable,
   SignalStop,
   settledWithin,
@@ -117,16 +116,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import { withHandOff, withOpts } from '../executor/deps.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
-import {
-  admitLine,
-  lineHeld,
-  lineJudgments,
-  mayPrejudge,
-  prejudgeLine,
-  unrefusedNodes,
-  type Judged,
-  type Walked,
-} from '../node/explain.ts'
+import { admitLine, lineJudgments, mayPrejudge, prejudgeLine } from '../node/prejudge.ts'
 import { speak } from '../node/diagnostics.ts'
 import { parseRows, refusedRow } from '../node/program.ts'
 import { judgeLine, runCommandTree } from '../node/run_tree.ts'
@@ -173,6 +163,12 @@ import { encodeText, utf8Locale } from '../../shell/bytes.ts'
 import { runWithSystemClock } from '../../utils/clock.ts'
 import { envExhausted, runWithEnvLimit } from '../session/budget.ts'
 import { deciding, envIsReadonly, seedParent, seedShell, visibleEnv } from '../session/state.ts'
+import { LINE_NAME } from '../../policy/constants.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
+import { lineHeld } from '../node/verdict.ts'
+import { unrefusedNodes } from '../node/unrefused.ts'
+import type { Judged } from '../node/judgment.ts'
+import type { Walked } from '../node/walk.ts'
 
 const logger = getLogger('mirage.workspace.workspace.execute')
 

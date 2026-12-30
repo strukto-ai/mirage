@@ -12,6 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.history.history import HISTORY_PREFIX, HistoryViewVFS
+from mirage.vfs.history.history import HistoryViewVFS
 
-__all__ = ["HISTORY_PREFIX", "HistoryViewVFS"]
+__all__ = ["HistoryViewVFS"]

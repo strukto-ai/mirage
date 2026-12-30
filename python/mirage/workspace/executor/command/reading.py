@@ -28,7 +28,6 @@ from mirage.types import PathSpec
 from mirage.utils.path import resolve_path
 from mirage.view.types import NamespaceLinks
 from mirage.workspace.executor.builtins.links.links import follow_paths
-from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.command.routing import command_tree
 from mirage.workspace.executor.command.types import LineReading
 from mirage.workspace.lookup import SLASH_KEEPS_LAST
@@ -124,7 +123,9 @@ def read_line(
                 for item in items
                 if isinstance(item, PathSpec) and item.virtual not in typed
             ]
-        supplied += [_to_scope(v) for v in leaf.supplied_path_values]
+        supplied += [
+            PathSpec.from_str_path(v) for v in leaf.supplied_path_values
+        ]
         tokens = (*program, *result.argv)
         group = flag_facts(result.group_flags, result.present)
         inner = (
@@ -149,7 +150,9 @@ def read_line(
         else:
             parsed = parse_command(spec, list(argv), cwd, name)
             grammar = _leaf_grammar(parsed, argv, cwd, operands=False)
-            supplied += [_to_scope(v) for v in parsed.supplied_path_values]
+            supplied += [
+                PathSpec.from_str_path(v) for v in parsed.supplied_path_values
+            ]
             if name == "find":
                 supplied += _find_writes(argv, cwd)
             spoken = Grammar(spec)
@@ -192,7 +195,7 @@ def context_words(
         CommandWord(name, WordKind.NAME),
         *reading.words,
         *(
-            CommandWord(p.raw_path or p.virtual, WordKind.REDIRECT, path=p)
+            CommandWord(p.raw_path, WordKind.REDIRECT, path=p)
             for p in redirects
         ),
     )
@@ -218,7 +221,7 @@ def _find_writes(argv: Sequence[str], cwd: str) -> list[PathSpec]:
             for word, after in zip(argv, argv[1:])
             if word in _FIND_WRITES
         ]
-    return [_to_scope(resolve_path(f, cwd)) for f in files]
+    return [PathSpec.from_str_path(resolve_path(f, cwd)) for f in files]
 
 
 def line_paths(
@@ -271,7 +274,7 @@ def line_paths(
     add([w.path for w in named if w.kind is WordKind.OPTION])
     add(reading.supplied)
     if "/" in name:
-        scopes.insert(0, _to_scope(resolve_path(name, cwd)))
+        scopes.insert(0, PathSpec.from_str_path(resolve_path(name, cwd)))
     if links is not None:
         operands: list[str | PathSpec] = [
             w.path

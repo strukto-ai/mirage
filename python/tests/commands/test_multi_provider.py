@@ -12,8 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.config import Command, command
+from mirage.commands.registry import command
 from mirage.commands.spec import CommandSpec
+from mirage.commands.types import Command
 
 
 def test_command_registers_multiple_vfs_names():

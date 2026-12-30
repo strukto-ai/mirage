@@ -47,3 +47,7 @@ export const GUILD_EVENTS: ReadonlySet<string> = new Set([
   'GUILD_UPDATE',
   'GUILD_DELETE',
 ])
+
+export const TEXT_CHANNEL_TYPES: ReadonlySet<number> = new Set([0, 5, 15])
+
+export const DISCORD_EPOCH = 1420070400000n

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
-import { TRUNCATION_NOTICE } from '@struktoai/mirage-core/commands/builtin/utils/limit'
+import { TRUNCATION_NOTICE } from '@struktoai/mirage-core/commands/builtin/utils/constants'
 import type { Workspace } from '@struktoai/mirage-node'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { mimeTypeFor } from '@struktoai/mirage-core/utils/filetype'

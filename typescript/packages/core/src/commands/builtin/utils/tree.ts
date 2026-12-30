@@ -19,12 +19,9 @@ import type { DispatchFn } from '../../../runtime/types.ts'
 import { PathSpec } from '../../../types.ts'
 import { UsageError } from '../../errors.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { Nested } from './types.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.tree')
-
-/** A walk that yields what it finds, and for a directory below it the walk
- * of that directory. */
-export type Nested<T> = AsyncGenerator<T | Nested<T>, void>
 
 // The conditions under which a guard's path reaches no directory to walk.
 const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([

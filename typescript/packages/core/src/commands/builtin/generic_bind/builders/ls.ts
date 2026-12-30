@@ -33,7 +33,7 @@ import {
   treeWalk,
 } from '../../../../workspace/planner/walk.ts'
 import { MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'

@@ -17,11 +17,10 @@ from contextlib import aclosing
 from typing import Any, cast
 
 from mirage.commands.cli.builtin.linear.issue.relation import prepare_reference
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.transport import (
-    IssueFields,
     check_issue_scope,
     filtered_teams,
     get_viewer,
@@ -31,6 +30,7 @@ from mirage.core.linear.transport import (
     resolve_user_id,
     team_project_pages,
 )
+from mirage.core.linear.types import IssueFields
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, materialize
 from mirage.utils.records import as_object, records, require_id, string_of

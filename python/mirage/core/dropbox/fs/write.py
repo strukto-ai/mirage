@@ -23,10 +23,11 @@ from mirage.cache.types import AbsentWrite, ReplaceRequest, WriteCondition
 from mirage.core.dropbox.api import lookup, refused
 from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import CONDITION_SUPPORT
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.fs.readdir import stat_from_entry
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError, dropbox_upload
+from mirage.core.dropbox.transport import dropbox_upload
 from mirage.io.stream import close_quietly, counted, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op

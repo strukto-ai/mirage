@@ -41,7 +41,7 @@ import type { LinkView } from '../../../view/types.ts'
 import { fsStrerror, isEisdir, isEnoent, isEnotdir, isFsError } from '../../../errors/fs.ts'
 import { byteView, encodeText, lossyText } from '../../../shell/bytes.ts'
 import { parent } from '../../../utils/path.ts'
-import { type CommandFnResult, type Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { helpPage, versionLine } from '../../spec/standard.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { linksOf } from '../utils/links.ts'
@@ -113,7 +113,7 @@ export function optionTape(
     else if (dest === 'from_file') word = fileOf(fl.raw(dest))
     if (word instanceof PathSpec) {
       files.set(tape.length, word)
-      tape.push([dest, flagFileName(word)])
+      tape.push([dest, word.rawPath])
     } else if (typeof word === 'string') {
       tape.push([dest, word])
     } else if (word === true) {
@@ -297,18 +297,10 @@ export async function readOptions(
   return { config, program: file }
 }
 
-/**
- * A flag's file as jq's reports name it: the word typed, `-` included, since
- * jq opens that one as a file too.
- */
-export function flagFileName(path: PathSpec): string {
-  return path.rawPath === '' ? path.virtual : path.rawPath
-}
-
 /** An input as jq's reports name it: the operand as typed, and `<stdin>` for `-`. */
 export function inputName(path: PathSpec): string {
   if (path.rawPath === '-') return STDIN_NAME
-  return path.rawPath === '' ? path.virtual : path.rawPath
+  return path.rawPath
 }
 
 // What the stream ends with once what jq holds outgrows the workspace's
@@ -453,7 +445,7 @@ export async function jqGeneric(
 ): Promise<CommandFnResult> {
   const readInput = stdinStream(stream, ctx.stdin)
   const fl = new FlagView(ctx.flags, specOf('jq'))
-  // -f, --rawfile and --slurpfile route nothing (the executor's FILE_KEYS and
+  // -f, --rawfile and --slurpfile route nothing (the executor's PROGRAM_FILE_KEYS and
   // DISPATCH_FLAG_KEYS), so a file may sit on another mount than the operands: it
   // is read through the dispatcher. jq opens it by name, so /dev/stdin is the
   // invocation's own stdin and `-` is a file named `-`.

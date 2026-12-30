@@ -17,10 +17,11 @@ import { enoent } from '../../errors/fs.ts'
 import { wasiErrno } from '../../errors/wasi.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import type { VFSStat } from '../types.ts'
-import { DIR_MODE, FILE_MODE, ident } from '../../utils/stat_view.ts'
+import { ident } from '../../utils/stat_view.ts'
 import { FST_ATIM, FST_ATIM_NOW, FST_MTIM, FT_DIR, FT_REG, HOST_FD } from './constants.ts'
 import { EBADF, EIO, ENOENT, ENOTDIR, EPIPE, ESPIPE, OK } from './errors.ts'
 import { GuestExit, type GuestFile, type GuestFiles, WasiFs, wasiImports } from './fs.ts'
+import { DIR_MODE, FILE_MODE } from '../../utils/constants.ts'
 
 const ENC = new TextEncoder()
 const DIR: VFSStat = { size: 0, isDir: true, mode: DIR_MODE }

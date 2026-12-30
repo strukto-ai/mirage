@@ -17,8 +17,9 @@ import type { WriteCondition } from '../../cache/types.ts'
 import type { StaleWriteError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
 import type { DropboxTokenManager } from './transport.ts'
-import { DropboxApiError, dropboxRpc } from './transport.ts'
+import { dropboxRpc } from './transport.ts'
 import { GONE_SUMMARIES, LOST_SUMMARIES, MISS_SUMMARIES } from './constants.ts'
+import { DropboxApiError } from './errors.ts'
 
 export interface DropboxEntry {
   '.tag': 'file' | 'folder' | 'deleted'

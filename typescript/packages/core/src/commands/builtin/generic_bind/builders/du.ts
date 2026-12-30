@@ -25,13 +25,12 @@ import { IOResult } from '../../../../io/types.ts'
 import { respellOne } from '../../../../utils/path.ts'
 import { timeOf } from '../../utils/formatting.ts'
 import { stdinStream } from '../../utils/stream.ts'
-import { depthFirst, type Nested } from '../../utils/tree.ts'
+import { depthFirst } from '../../utils/tree.ts'
 import {
   listsLocally,
   SiblingReads,
   treeWalk,
   WalkBudget,
-  type WalkCall,
 } from '../../../../workspace/planner/walk.ts'
 import {
   type ComputeEntries,
@@ -44,14 +43,17 @@ import {
 } from '../../generic/du.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles } from '../files.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { BLOCK_UNIT, blockCount } from '../../../../utils/stat_view.ts'
+import { blockCount } from '../../../../utils/stat_view.ts'
 import { linksOf, mountView, mountsOf } from '../../utils/links.ts'
+import { BLOCK_UNIT } from '../../../../utils/constants.ts'
+import type { Nested } from '../../utils/types.ts'
+import type { WalkCall } from '../../../../workspace/planner/types.ts'
 
 /**
  * What the walks of one `du` invocation met.

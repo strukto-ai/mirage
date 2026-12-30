@@ -68,12 +68,7 @@ ESCAPES = {
 }
 
 ON_BRANCH = "On branch "
-DETACHED_AT = "HEAD detached at "
-DETACHED_FROM = "HEAD detached from "
-NO_BRANCH = "Not currently on any branch."
 NO_COMMITS = "No commits yet"
-# What ``commit`` says in its place, when it prints the report.
-INITIAL_COMMIT = "Initial commit"
 BRANCH_MARK = "## "
 NO_COMMITS_BRANCH = "No commits yet on "
 

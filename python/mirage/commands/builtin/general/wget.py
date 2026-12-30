@@ -20,10 +20,11 @@ from mirage.commands.builtin.utils.constants import HTTP_TIMEOUT_SECONDS
 from mirage.commands.builtin.utils.http import delivered, http_get
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.paths import resolve_target
-from mirage.commands.config import Context, command
 from mirage.commands.errors import UsageError
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror

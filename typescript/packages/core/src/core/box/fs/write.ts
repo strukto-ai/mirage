@@ -26,8 +26,8 @@ import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { eisdir } from '../../../errors/fs.ts'
 import { uploadStat } from '../../../utils/upload.ts'
-import { type BoxItem, refused, uploadFileVersion, uploadNewFile } from '../api.ts'
-import { BoxApiError } from '../transport.ts'
+import { refused, uploadFileVersion, uploadNewFile } from '../api.ts'
+import { BoxApiError } from '../errors.ts'
 import { CONFLICT_STATUS } from '../constants.ts'
 import { liveOf } from '../fingerprint.ts'
 import { statFromItem } from './readdir.ts'
@@ -39,6 +39,7 @@ import {
   parentFolder,
   pathParts,
 } from '../resolve.ts'
+import type { BoxItem } from '../types.ts'
 
 /**
  * Upload `data` as a new file at `path`, plainly. The listing named nothing

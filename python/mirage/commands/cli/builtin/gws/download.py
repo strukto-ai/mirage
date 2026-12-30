@@ -17,8 +17,8 @@ from contextlib import aclosing
 
 from mirage.commands.builtin.utils.paths import followed_target
 from mirage.commands.cli.builtin.gws.format import render
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.google.client import TokenManager, google_get_stream
 from mirage.errors.classify import classify
 from mirage.errors.posix import posix_errno, posix_phrase

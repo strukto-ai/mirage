@@ -41,10 +41,10 @@ from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import LinkResolver
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.output import format_records
-from mirage.commands.config import Context
 from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.spool import ByteSpool
@@ -53,7 +53,8 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.rs.stream import close_stream, open_stream
 from mirage.shell.bytes import byte_view, encode_text, from_byte_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
-from mirage.utils.compress import GzipDataError, describe_encoder
+from mirage.utils.compress import describe_encoder
+from mirage.utils.errors import GzipDataError
 
 # The presets, keyed as the spec names them.
 PRESETS = {

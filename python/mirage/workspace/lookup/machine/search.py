@@ -26,7 +26,7 @@ from mirage.runtime.constants import EXTERNAL_COMMANDS, WHOLE_LINE
 from mirage.runtime.machine import RemoteRuntime
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.types import PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.workspace.lookup.lookup import lookup, lookup_all, program_head
 from mirage.workspace.lookup.machine.mounts import (

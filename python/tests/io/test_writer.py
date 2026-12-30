@@ -2,8 +2,7 @@ import asyncio
 
 import pytest
 
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.writer import ByteWriter
 
 
@@ -20,17 +19,19 @@ async def test_writer_waits_for_capacity_and_commit():
         committed.set()
 
     writer = ByteWriter(consume)
-    pending = asyncio.create_task(writer.write(b"x" * (CAPACITY + CHUNK_SIZE)))
+    pending = asyncio.create_task(
+        writer.write(b"x" * (PIPE_CAPACITY + CHUNK_SIZE))
+    )
     await asyncio.sleep(0)
     assert not pending.done()
-    assert writer.pipe.buffered_bytes <= CAPACITY
+    assert writer.pipe.buffered_bytes <= PIPE_CAPACITY
     assert not committed.is_set()
     gate.set()
     await pending
     assert not committed.is_set()
     await writer.finish()
     assert committed.is_set()
-    assert sum(map(len, received)) == CAPACITY + CHUNK_SIZE
+    assert sum(map(len, received)) == PIPE_CAPACITY + CHUNK_SIZE
 
 
 # A joined writer hands a busy consumer what was written meanwhile as one
@@ -90,7 +91,7 @@ async def test_consumer_failure_wakes_a_blocked_producer():
         raise error
 
     writer = ByteWriter(consume)
-    pending = asyncio.create_task(writer.write(b"x" * (CAPACITY * 2)))
+    pending = asyncio.create_task(writer.write(b"x" * (PIPE_CAPACITY * 2)))
     await asyncio.sleep(0)
     gate.set()
     with pytest.raises(OSError, match="upload failed"):

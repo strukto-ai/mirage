@@ -27,9 +27,9 @@ from time import monotonic
 from types import ModuleType
 from typing import Any, ClassVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
+from mirage.context.constants import DEFAULT_UMASK
 from mirage.context.session_context import (
-    DEFAULT_UMASK,
     current_caller,
     missing_program,
     session_umask,

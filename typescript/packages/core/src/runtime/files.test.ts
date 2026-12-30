@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { MEMORY_LIMIT } from '../io/spool.ts'
+import { SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 import { MountCore } from '../mount/core.ts'
 import {
   ContentType,
@@ -23,7 +23,7 @@ import {
   MountMode,
   PathSpec,
 } from '../types.ts'
-import { CHAR_MODE, DIR_MODE, DIR_SIZE, FILE_MODE, LINK_MODE } from '../utils/stat_view.ts'
+import { CHAR_MODE, DIR_MODE, DIR_SIZE, FILE_MODE, LINK_MODE } from '../utils/constants.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { VFS } from '../vfs/base.ts'
 import { callsAs, setCurrentEvaluation } from '../context/session_context.ts'
@@ -728,7 +728,7 @@ describe('RuntimeFiles landing', () => {
       if (files === null) throw new Error('expected the run its files')
       const guest = files.withSignal(stop.signal)
       const fd = await guest.open('/data/out.txt', parseMode('w'))
-      const kept = Uint8Array.from({ length: 2 * MEMORY_LIMIT }, (_, i) => i % 256)
+      const kept = Uint8Array.from({ length: 2 * SPOOL_MEMORY_LIMIT }, (_, i) => i % 256)
       await guest.pwrite(fd, 0, kept)
       let go = (): void => undefined
       store.armed = new Promise<void>((resolve) => (go = resolve))

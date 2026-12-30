@@ -15,7 +15,7 @@
 import type { LinkView } from '../../../view/types.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
-import { CycleError } from '../../../utils/path.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 // Whether an operand typed with a trailing slash names a symlink.
 export function isSlashedLink(p: PathSpec, links: LinkView | null): boolean {

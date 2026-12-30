@@ -15,7 +15,7 @@
 from mirage.commands.builtin.generic.file import facts, file_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import CommandOutput
 from mirage.types import PathSpec
@@ -42,4 +42,4 @@ async def file(
     )
 
 
-BUILDER = GenericCommand("file", file, read=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand("file", file, read=True, facts=facts)

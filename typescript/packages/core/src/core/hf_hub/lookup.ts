@@ -14,7 +14,7 @@
 
 import type { PathSpec } from '../../types.ts'
 import { eacces } from '../../errors/fs.ts'
-import { HfHubError } from './transport.ts'
+import { HfHubError } from './errors.ts'
 import { ABSENT_STATUSES } from './constants.ts'
 
 /**

@@ -3,9 +3,9 @@ import asyncio
 import pytest
 
 from mirage.commands.builtin.generic.cut import cut_config, cut_generic
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, FileType, PathSpec

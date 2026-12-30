@@ -59,7 +59,7 @@ def _facts(
     gid = st.gid if st is not None else None
     return {
         "path": byte_view(row),
-        "base": byte_view(search.raw_path or search.virtual),
+        "base": byte_view(search.raw_path),
         "size": content_size(st) if st is not None else 0,
         "links": link_count(st) if st is not None else 0,
         "blocks": (block_count(st) if st is not None else None) or 0,

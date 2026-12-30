@@ -9,7 +9,7 @@ import pytest
 from mirage import Workspace
 from mirage.commands.builtin.utils.stream_host import StreamHost
 from mirage.rs.stream import OpenStream
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 
 ROOT = Path(__file__).resolve().parents[3]

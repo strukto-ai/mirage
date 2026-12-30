@@ -20,8 +20,8 @@ import { ContentType, FileStat, FileType, Limit, MountMode } from '../types.ts'
 import type { PathSpec } from '../types.ts'
 import type { Action, Policy, VfsContext } from '../policy/index.ts'
 import { enotsup, erofs, strerrorOf, unnamedFsError } from '../errors/fs.ts'
-import { DIR_SIZE } from '../utils/stat_view.ts'
-import { ByteSlice, MEMORY_LIMIT, type ByteSpool } from '../io/spool.ts'
+import { DIR_SIZE } from '../utils/constants.ts'
+import { ByteSlice, type ByteSpool } from '../io/spool.ts'
 import { drain } from '../io/stream.ts'
 import type { ByteSource } from '../io/types.ts'
 import type { Handed } from '../vfs/types.ts'
@@ -36,6 +36,7 @@ import { MountCore } from './core.ts'
 import type { MountAttrs } from './types.ts'
 import type { Files } from '../workspace/files.ts'
 import { SessionProfile } from '../policy/profile.ts'
+import { SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 
 /** The core's workspace with the test shell parser, as node's carries its own. */
 class Workspace extends CoreWorkspace {
@@ -1920,7 +1921,7 @@ describe('MountCore opens', () => {
   // back as a stream with the new bytes after it, never joined.
   it('streams a staged base when the files have no append', async () => {
     const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
-    const base = 'x'.repeat(2 * MEMORY_LIMIT + 1)
+    const base = 'x'.repeat(2 * SPOOL_MEMORY_LIMIT + 1)
     await ws.vfs.write('/data/log', base)
     const files = ws.vfs
     const append = vi
@@ -2103,20 +2104,20 @@ describe('MountCore past the memory limit', () => {
     const path = '/data/f'
     const first = await core.create(path)
     const peer = await core.open(path, flags(fsConstants.O_WRONLY))
-    await core.write(path, first, new Uint8Array(MEMORY_LIMIT), 0)
+    await core.write(path, first, new Uint8Array(SPOOL_MEMORY_LIMIT), 0)
     vi.spyOn(store, 'pwrite').mockRejectedValueOnce(unnamedFsError('EACCES', 'denied'))
     await expect(core.flush(path, first)).rejects.toMatchObject({ code: 'EACCES' })
     await core.write(path, peer, enc.encode('x'), 0)
-    await core.write(path, first, enc.encode('y'), MEMORY_LIMIT)
+    await core.write(path, first, enc.encode('y'), SPOOL_MEMORY_LIMIT)
     const ctx = core.handles.get(first)
     expect(ctx?.spool).toBeUndefined()
-    await core.write(path, first, enc.encode('z'), MEMORY_LIMIT + 1)
+    await core.write(path, first, enc.encode('z'), SPOOL_MEMORY_LIMIT + 1)
     expect(ctx?.spool).toBeDefined()
     await core.release(first)
     await core.release(peer)
-    const want = new Uint8Array(MEMORY_LIMIT + 2)
+    const want = new Uint8Array(SPOOL_MEMORY_LIMIT + 2)
     want.set(enc.encode('x'))
-    want.set(enc.encode('yz'), MEMORY_LIMIT)
+    want.set(enc.encode('yz'), SPOOL_MEMORY_LIMIT)
     landed(store, want)
   })
 
@@ -2124,7 +2125,7 @@ describe('MountCore past the memory limit', () => {
     const { core, store } = streamed()
     const path = '/data/f'
     const fd = await core.create(path)
-    const size = MEMORY_LIMIT + 1
+    const size = SPOOL_MEMORY_LIMIT + 1
     for (const byte of enc.encode('abc')) {
       await core.write(path, fd, new Uint8Array(size).fill(byte), 0)
     }
@@ -2145,7 +2146,7 @@ describe('MountCore past the memory limit', () => {
     const { core } = streamed()
     const path = '/data/f'
     const fd = await core.create(path)
-    const size = MEMORY_LIMIT + 1
+    const size = SPOOL_MEMORY_LIMIT + 1
     await core.write(path, fd, new Uint8Array(size).fill(97), 0)
     const old = core.handles.get(fd)?.spool
     if (old === undefined) throw new Error('expected writes to spill')
@@ -2168,7 +2169,7 @@ describe('MountCore past the memory limit', () => {
     const path = '/data/f'
     const first = await core.create(path)
     const peer = await core.open(path, flags(fsConstants.O_WRONLY))
-    const body = new Uint8Array(MEMORY_LIMIT + 1).fill(120)
+    const body = new Uint8Array(SPOOL_MEMORY_LIMIT + 1).fill(120)
     await core.write(path, first, body, 0)
     const spool = core.handles.get(first)?.spool
     await core.write(path, peer, body, 0)
@@ -2193,7 +2194,7 @@ describe('MountCore past the memory limit', () => {
     let held = 0
     for (const [, run] of writes) if (run instanceof Uint8Array) held += run.byteLength
     expect(writes[0]?.[1]).toBeInstanceOf(ByteSlice)
-    expect(held).toBeLessThanOrEqual(MEMORY_LIMIT)
+    expect(held).toBeLessThanOrEqual(SPOOL_MEMORY_LIMIT)
     const reader = await core.open('/data/f', flags(fsConstants.O_RDONLY))
     expect(await core.read('/data/f', reader, 2 * MiB, 8)).toEqual(BLOCK.subarray(0, 8))
     expect(await core.read('/data/f', reader, 0, 6)).toEqual(
@@ -2286,7 +2287,7 @@ describe('MountCore past the memory limit', () => {
       if (pwrite === undefined) expect((store as StreamedRAM).bodies).toEqual(['stream'])
       else {
         const windows = pwrite.mock.calls.map(([, data]) => data.byteLength)
-        expect(Math.max(...windows)).toBeLessThanOrEqual(MEMORY_LIMIT)
+        expect(Math.max(...windows)).toBeLessThanOrEqual(SPOOL_MEMORY_LIMIT)
         expect(windows.reduce((a, b) => a + b, 0)).toBe(2 * MiB)
       }
     },

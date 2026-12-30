@@ -14,7 +14,7 @@
 
 import { SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import { versionLine } from '../../../../commands/spec/standard.ts'
-import { currentCaller, type RedirectResult } from '../../../../context/session_context.ts'
+import { currentCaller } from '../../../../context/session_context.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import { type Process, shownMachine, shownPid } from '../../../../execution/process/types.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -37,6 +37,7 @@ import {
   usagePage,
 } from '../machine_view.ts'
 import { NAME_WIDTH, processName, running } from './shared.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 const FOUND = 0
 const NOT_FOUND = 1

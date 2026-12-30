@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectGuard, RedirectResult } from '../../../../context/types.ts'
 import {
   callerSignal,
   currentCaller,
@@ -113,7 +113,6 @@ import {
 } from '../../statement.ts'
 import { clearTraps } from '../../traps.ts'
 import { scanOptions } from '../getopt.ts'
-import { toScope } from '../scope.ts'
 import { builtinError, builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { EXEC_STREAM_FIELDS } from './constants.ts'
@@ -687,11 +686,7 @@ async function install(
       (typeof target === 'string' || target instanceof PathSpec) &&
       !OPENS_NO_FILE.has(redirect.kind)
     ) {
-      const refused = await guard(
-        [typeof target === 'string' ? toScope(target) : target],
-        stdin,
-        raw,
-      )
+      const refused = await guard([PathSpec.fromStrPath(target)], stdin, raw)
       if (refused !== null) return refused
     }
     for (const operation of named ?? redirectOperations(redirect)) {
@@ -738,7 +733,7 @@ async function installDescriptor(
     bind(session, fd, to, append, readEnd(session, target, stdin), original?.file ?? null, stream)
     return null
   }
-  const scope = typeof target === 'string' ? toScope(target) : (target as PathSpec)
+  const scope = PathSpec.fromStrPath(target as string | PathSpec)
   try {
     if (redirect.kind === RedirectKind.STDIN || redirect.kind === RedirectKind.READWRITE) {
       let data: ByteSource

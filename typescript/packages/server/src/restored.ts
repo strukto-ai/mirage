@@ -16,7 +16,7 @@ import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/s
 import type { CLI } from '@struktoai/mirage-core/commands/cli/types'
 import { statedProcesses } from '@struktoai/mirage-core/execution/process/config'
 import { IOConfig } from '@struktoai/mirage-core/io/config'
-import { MAX_BODY_BYTES, MAX_MEMORY } from '@struktoai/mirage-core/io/memory'
+import { MAX_BODY_BYTES, MAX_MEMORY } from '@struktoai/mirage-core/io/constants'
 import { profileFromDict } from '@struktoai/mirage-core/policy/profile'
 import type { Grammar } from '@struktoai/mirage-core/policy/types'
 import { CODE_MODE, IN_PROCESS } from '@struktoai/mirage-core/runtime/constants'
@@ -41,10 +41,8 @@ import {
   narrow,
 } from '@struktoai/mirage-core/workspace/session/resolve'
 import { SessionState } from '@struktoai/mirage-core/workspace/session/session'
-import { BUILTIN_GRAMMARS } from '@struktoai/mirage-core/workspace/session/validate'
 import { StateKey, ToolKey } from '@struktoai/mirage-core/workspace/snapshot/keys'
 import {
-  TOOL_SOURCES,
   checkFormatVersion,
   checkSavedEntries,
   restoresAsFreshRAM,
@@ -57,6 +55,8 @@ import type {
   WorkspaceStateDict,
 } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { type OverrideShape, overrideTools } from './clone.ts'
+import { TOOL_SOURCES } from '@struktoai/mirage-core/workspace/snapshot/constants'
+import { BUILTIN_GRAMMARS } from '@struktoai/mirage-core/workspace/session/validate'
 
 // The settings a snapshot records, at the values a config that leaves them
 // out gets: the config shown names the others only.

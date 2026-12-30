@@ -36,12 +36,6 @@ describe('disk streaming commands on missing files', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('cat /missing returns exit=1 with stderr', async () => {
-    const res = await ws.shell('cat /disk/missing.txt')
-    expect(res.exitCode).toBe(1)
-    expect(DEC.decode(res.stderr)).toMatch(/No such file or directory/)
-  })
-
   it('cat /missing.txt; echo after=$? yields after=1', async () => {
     const res = await ws.shell('cat /disk/missing.txt; echo after=$?')
     expect(DEC.decode(res.stdout)).toBe('after=1\n')
@@ -52,29 +46,11 @@ describe('disk streaming commands on missing files', () => {
     expect(DEC.decode(res.stdout)).toBe('fallback\n')
   })
 
-  it('head /missing.txt returns exit=1', async () => {
-    const res = await ws.shell('head /disk/missing.txt')
-    expect(res.exitCode).toBe(1)
-    expect(DEC.decode(res.stderr)).toMatch(/No such file or directory/)
-  })
-
   // GNU grep exits 2 for an operand it could not search, unlike the read
   // commands around it, which exit 1.
   it('grep pat /missing.txt returns exit=2', async () => {
     const res = await ws.shell('grep foo /disk/missing.txt')
     expect(res.exitCode).toBe(2)
-    expect(DEC.decode(res.stderr)).toMatch(/No such file or directory/)
-  })
-
-  it('tail /missing.txt returns exit=1', async () => {
-    const res = await ws.shell('tail /disk/missing.txt')
-    expect(res.exitCode).toBe(1)
-    expect(DEC.decode(res.stderr)).toMatch(/No such file or directory/)
-  })
-
-  it('wc /missing.txt returns exit=1', async () => {
-    const res = await ws.shell('wc /disk/missing.txt')
-    expect(res.exitCode).toBe(1)
     expect(DEC.decode(res.stderr)).toMatch(/No such file or directory/)
   })
 

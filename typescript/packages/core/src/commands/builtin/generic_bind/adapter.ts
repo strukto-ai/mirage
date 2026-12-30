@@ -14,7 +14,7 @@
 
 import type { BackendClient } from '../../../core/api/base.ts'
 import type { LineFacts, PathSpec, FilterStream } from '../../../types.ts'
-import type { AggregateFn, CommandFn } from '../../config.ts'
+import type { AggregateFn, CommandFn } from '../../types.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 
 // What a command's options make of one line: a pure, total function of its

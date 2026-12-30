@@ -19,17 +19,12 @@ import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { eisdir, enoent, enotdir, enotempty } from '../../../errors/fs.ts'
 import { uploadStat } from '../../../utils/upload.ts'
-import {
-  getFileInfo,
-  getFolderInfo,
-  listFolderItems,
-  type BoxFileInfo,
-  type BoxItem,
-} from '../api.ts'
+import { getFileInfo, getFolderInfo, listFolderItems } from '../api.ts'
 import type { BoxTokenManager } from '../transport.ts'
 import { heldFile, place, replaceFile, replaceItem, retaken } from './copy.ts'
 import { statFromItem } from './readdir.ts'
 import { liveItemOf, parentFolder, pathParts } from '../resolve.ts'
+import type { BoxFileInfo, BoxItem } from '../types.ts'
 
 /**
  * Refuse a type mismatch with rename(2)'s own errnos. A mismatch outranks

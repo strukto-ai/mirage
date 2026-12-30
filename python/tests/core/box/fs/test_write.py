@@ -31,6 +31,7 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fs.copy import copy
 from mirage.core.box.fs.mkdir import mkdir
 from mirage.core.box.fs.readdir import readdir
@@ -38,7 +39,6 @@ from mirage.core.box.fs.rename import rename
 from mirage.core.box.fs.rmdir import rm_r, rmdir
 from mirage.core.box.fs.unlink import unlink
 from mirage.core.box.fs.write import replace, write
-from mirage.core.box.transport import BoxApiError
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, MountMode, PathSpec

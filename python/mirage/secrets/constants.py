@@ -34,3 +34,5 @@ BUILTINS: dict[str, tuple[type[BaseModel], str]] = {
         "mirage.secrets.onepassword:fetch_onepassword",
     ),
 }
+
+INTEGRATION_NAME = "mirage"

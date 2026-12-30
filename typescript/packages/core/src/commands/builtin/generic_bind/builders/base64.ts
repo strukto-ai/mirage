@@ -14,7 +14,7 @@
 
 import { base64Generic, parseFlags } from '../../generic/base64_cmd.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import { CommandName } from '../../../spec/types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'

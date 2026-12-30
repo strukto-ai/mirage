@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '@struktoai/mirage-core/commands/config'
+import type { Context } from '@struktoai/mirage-core/commands/types'
 import {
   CHECK_LINE,
   EXEC_PRELUDE,

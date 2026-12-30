@@ -15,8 +15,8 @@
 import pytest
 
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
+from mirage.commands.cli.constants import ARGPARSE_EXIT
 from mirage.commands.cli.refusal import (
-    ARGPARSE_EXIT,
     _seen_usage,
     clap_argument_refusal,
     clap_conflict,

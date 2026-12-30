@@ -19,3 +19,5 @@ export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
   monty: 'python3',
   quickjs: 'node',
 }
+
+export const DEFAULT_READ_LIMIT = 2000

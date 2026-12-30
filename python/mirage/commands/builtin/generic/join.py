@@ -15,7 +15,6 @@ from mirage.commands.builtin.utils.stream import (
     never_opened,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, SPELLED
@@ -24,6 +23,7 @@ from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import (
     missing_operand_error,
 )
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.render import fs_error_line

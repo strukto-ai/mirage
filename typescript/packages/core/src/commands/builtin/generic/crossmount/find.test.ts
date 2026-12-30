@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { command } from '../../../config.ts'
+import { command } from '../../../registry.ts'
 import { SPECS } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { type FileStat, MountMode, PathSpec } from '../../../../types.ts'

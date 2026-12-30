@@ -19,8 +19,10 @@ import asyncssh
 import pytest
 
 from mirage.server.ssh import stream
+from mirage.server.ssh.constants import MAX_TERMINAL_LINE
 from mirage.server.ssh.stream import ends_shell
-from mirage.utils.abort import MirageAbortError, run_cancellable
+from mirage.utils.abort import run_cancellable
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.workspace import workspace as workspace_module
 
 
@@ -295,7 +297,7 @@ async def test_terminal_editor_bounds_unsubmitted_input(ssh):
     async with ssh.connect() as conn:
         process = await conn.create_process(term_type="xterm")
         await _read_until(process, "$ ")
-        process.stdin.write("x" * (stream.MAX_TERMINAL_LINE + 1))
+        process.stdin.write("x" * (MAX_TERMINAL_LINE + 1))
         await _read_until(process, "\x07")
         process.stdin.write("\x15echo recovered\n")
         await _read_until(process, "recovered\r\n")

@@ -4,8 +4,8 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
 )
 from mirage.commands.builtin.generic.sed import sed_generic
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec

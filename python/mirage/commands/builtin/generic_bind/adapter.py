@@ -16,8 +16,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from mirage.commands.config import AggregateFn, CommandFn
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import AggregateFn, CommandFn
 from mirage.types import FilterStream, LineFacts, PathSpec
 
 # What a command's options make of one line: a pure, total function of

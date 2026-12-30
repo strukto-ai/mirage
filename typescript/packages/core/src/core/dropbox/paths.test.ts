@@ -25,6 +25,7 @@ import { replace, write } from './fs/write.ts'
 import { ABSENT_WRITE } from '../../cache/types.ts'
 import { checkPath } from './paths.ts'
 import { commandScope } from '../../cache/index/scope.ts'
+import { DropboxApiError } from './errors.ts'
 
 const OPERATIONS = [
   'stat',
@@ -119,13 +120,13 @@ it.each(['exact', 'missing', 'refused', 'root'])(
   'resolves %s without losing error or root semantics',
   async (slot) => {
     const asked: string[] = []
-    const refusal = new transport.DropboxApiError('refused', 403, 'access_denied')
+    const refusal = new DropboxApiError('refused', 403, 'access_denied')
     vi.mocked(transport.dropboxRpc).mockImplementation((_tm, _endpoint, body) => {
       const path = (body as { path: string }).path
       asked.push(path)
       if (slot === 'refused') throw refusal
       if (slot === 'missing' && path.endsWith('/new'))
-        throw new transport.DropboxApiError('missing', 409, 'path/not_found/...')
+        throw new DropboxApiError('missing', 409, 'path/not_found/...')
       return Promise.resolve({ '.tag': 'folder', name: path.slice(path.lastIndexOf('/') + 1) })
     })
     const client = new DropboxClient({

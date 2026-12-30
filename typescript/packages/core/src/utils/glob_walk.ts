@@ -19,17 +19,16 @@ import type { FollowOperands, LinkTargetStat, SessionAccess } from '../view/type
 import { FileStat, FileType, PathSpec, type ReaddirFn, type StatFn } from '../types.ts'
 import { isEnoent, isEnotdir, isFsError, isRefusal } from '../errors/fs.ts'
 import { GlobLimitError } from '../errors/types.ts'
-import { EXTGLOB_RE, fnmatch, patternParts, QUOTED_CHARS } from './fnmatch.ts'
+import { fnmatch, patternParts } from './fnmatch.ts'
 import { Glob } from '../rs/glob.ts'
 import { rekey } from './key_prefix.ts'
 import { rstripSlash } from './slash.ts'
 import { compareCodePoints } from './sort.ts'
 import { rstripChars } from './text.ts'
 import { getLogger } from '../utils/log.ts'
+import { GLOB_CHARS, EXTGLOB_RE, QUOTED_CHARS } from './constants.ts'
 
 const logger = getLogger('mirage.utils.glob_walk')
-
-export const GLOB_CHARS = ['*', '?', '[']
 
 /**
  * A glob resolver, bound to the readdir and stat it walks with: the

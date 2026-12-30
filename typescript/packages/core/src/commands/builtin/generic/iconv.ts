@@ -24,7 +24,7 @@ import { closeStream, mergeOutput, openStream } from '../../../rs/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { neverOpened, stdinStream } from '../utils/stream.ts'
 
 /**
@@ -125,6 +125,9 @@ export async function iconvGeneric(
     try {
       await spool.fill(converted)
       await write(outputPath, spool.stream())
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      await report(encodeText(`iconv: ${outputPath.rawPath}: ${String(fsStrerror(err))}\n`))
     } finally {
       await spool.close()
     }

@@ -17,7 +17,7 @@ import posixpath
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from io import BytesIO
 
 from dulwich.config import ConfigFile
@@ -30,7 +30,6 @@ from mirage.commands.cli.builtin.git.changes import (
     work_changes,
 )
 from mirage.commands.cli.builtin.git.config import (
-    ConfigLine,
     config_edit,
     config_lines_of,
     physical_lines,
@@ -74,8 +73,10 @@ from mirage.commands.cli.builtin.git.seen import (
     refuse_escapes,
 )
 from mirage.commands.cli.builtin.git.types import (
+    ConfigLine,
     IndexState,
     RepoLocation,
+    SubmoduleLinks,
     WorkTree,
 )
 from mirage.commands.cli.builtin.git.util import (
@@ -289,27 +290,9 @@ async def tie(
     await write_file(vfs, config, edited)
 
 
-@dataclass
-class Links:
-    """The ``.git`` files of a submodule and of those inside it, which name
-    git directories outside its folder and move with it.
-
-    Args:
-        places (list[tuple[str, PathSpec]]): the git directories, each with
-            where the folder it belongs to is below the submodule's.
-        warned (list[str]): what git says on stderr as it looks for the ones
-            inside, once the folder has moved.
-        fault (GitError | None): what stops it there.
-    """
-
-    places: list[tuple[str, PathSpec]] = field(default_factory=list)
-    warned: list[str] = field(default_factory=list)
-    fault: GitError | None = None
-
-
 async def links(
     vfs: Files, location: RepoLocation, path: str, landing: str
-) -> Links:
+) -> SubmoduleLinks:
     """What names a submodule's folder and will have to name its new one,
     looked up before it moves.
 
@@ -322,7 +305,7 @@ async def links(
     Raises:
         GitError: its own ``.git`` file leads to no repository.
     """
-    found = Links()
+    found = SubmoduleLinks()
     pointer = location.worktree.join(path).join(GIT_DIR)
     info = await stat_of(vfs, pointer)
     if info is None or info.type is FileType.DIRECTORY:
@@ -358,7 +341,7 @@ async def _links_inside(
     vfs: Files,
     location: RepoLocation,
     landing: PathSpec,
-    found: Links,
+    found: SubmoduleLinks,
     above: str = "",
 ) -> None:
     """Add the links of the submodules inside one.
@@ -371,7 +354,7 @@ async def _links_inside(
         vfs (Files): the session's files.
         location (RepoLocation): the submodule's own repository.
         landing (PathSpec): where its folder moves to.
-        found (Links): added to.
+        found (SubmoduleLinks): added to.
         above (str): the way to it from the one that moves, ending in a
             slash unless it is empty.
 
@@ -440,7 +423,7 @@ async def _in_use(
 
 
 async def relink(
-    vfs: Files, folder: PathSpec, moved: Links, warned: list[str]
+    vfs: Files, folder: PathSpec, moved: SubmoduleLinks, warned: list[str]
 ) -> None:
     """Tie a submodule that has moved to its git directory again, and those
     inside it to theirs.
@@ -448,7 +431,7 @@ async def relink(
     Args:
         vfs (Files): the session's files.
         folder (PathSpec): where the submodule is now.
-        moved (Links): what names it.
+        moved (SubmoduleLinks): what names it.
         warned (list[str]): what the verb says on stderr, added to.
 
     Raises:

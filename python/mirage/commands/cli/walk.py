@@ -17,14 +17,12 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from mirage.commands.cli.cobra import (
-    COBRA_EXIT,
     cobra_help,
     cobra_refusal,
     group_message,
     unknown_command,
 )
 from mirage.commands.cli.commander import (
-    COMMANDER_EXIT,
     commander_help,
     excess_arguments,
     help_children,
@@ -35,15 +33,17 @@ from mirage.commands.cli.constants import (
     CLAP_EXIT,
     CLAP_VERSION_OPTION,
     CLICK_EXIT,
+    COBRA_EXIT,
+    COMMANDER_EXIT,
     GIT_LONG_OPTIONS,
     GIT_SYNOPSES,
     HELP_EXIT,
+    HELP_SWITCH,
     POPPLER_EXIT,
     USAGE_EXIT,
     VERSION_OPTION,
 )
 from mirage.commands.cli.refusal import (
-    HELP_SWITCH,
     clap_option,
     clap_value_refusal,
     click_parts,

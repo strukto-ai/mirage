@@ -34,11 +34,11 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.context import session_umask
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
@@ -447,11 +447,14 @@ async def _listed_names(
 def _reaches_of(listed: _Names, flags: TarFlags) -> list[bool]:
     """Whether each operand reaches what lies under it: as the options
     typed before it say, or as the ``-T`` list read after them left it.
+    A list that could not be read ends the line, whatever it would have left.
 
     Args:
         listed (_Names): what the lists named.
         flags (TarFlags): the parsed flags.
     """
+    if listed.failure is not None:
+        return list(flags.recursion)
     reaches = []
     for at, typed in enumerate(flags.recursion):
         carried = flags.carried[at] if at < len(flags.carried) else None

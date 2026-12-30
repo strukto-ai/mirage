@@ -25,16 +25,10 @@ import { eisdir, enoent, enotempty } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { isDir } from '../../../utils/stat_view.ts'
-import {
-  holdsChild,
-  keepWalk,
-  type ObjectStoreDriver,
-  type PathFn,
-  refused,
-  requireHook,
-} from '../driver.ts'
+import { holdsChild, keepWalk, refused, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
 import { makeStat } from './stat.ts'
+import type { ObjectStoreDriver, PathFn } from '../types.ts'
 
 /** Build single-key deletion over one driver. */
 export function makeUnlink<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): PathFn<A> {

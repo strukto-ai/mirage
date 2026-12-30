@@ -18,7 +18,7 @@ import { eacces, enoent } from '../../../errors/fs.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { type ByteSource, materialize } from '../../../io/types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { PipeErrors, parseFlags, teeGeneric, writeOutput } from './tee.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 

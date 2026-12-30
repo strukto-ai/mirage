@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../../io/cooperative.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import type { FollowOperands, LinkView, MountView } from '../../../view/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { FileStat, FileType, LINK_TARGET_KEY, type Limit, type StatFn } from '../../../types.ts'
@@ -32,12 +32,13 @@ import { type Caller, currentCaller } from '../../../context/session_context.ts'
 import { PathSpec } from '../../../types.ts'
 import { enoent, eloop, isEnoent, isEnotdir } from '../../../errors/fs.ts'
 import { UnreadableInput, type ByteSource } from '../../../io/types.ts'
-import { CycleError, posixNormpath, resolvePath } from '../../../utils/path.ts'
+import { posixNormpath, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { type Files, operandsOf, readerOf } from '../../../workspace/files.ts'
 import { resolvePathStat } from './paths.ts'
 import { stdinTarget } from './stream.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.links')
 
@@ -70,7 +71,7 @@ export function linkLocation(links: LinkView, virtual: string): string {
  * Python's name_location.
  */
 export function nameLocation(links: LinkView, path: PathSpec, cwd: string): string | null {
-  const typed = path.rawPath !== '' ? path.rawPath : path.virtual
+  const typed = path.rawPath
   const last = typed.slice(typed.lastIndexOf('/') + 1)
   if (path.walkError !== null || typed.endsWith('/') || last === '.' || last === '..') return null
   return linkLocation(links, resolvePath(typed, cwd))

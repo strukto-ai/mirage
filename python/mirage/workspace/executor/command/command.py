@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, assert_never
 
+from mirage.commands.builtin.constants import PROGRAM_FILE_COMMANDS
 from mirage.commands.builtin.generic.crossmount import (
     handle_cross_mount,
     is_cross_mount,
@@ -38,7 +39,6 @@ from mirage.commands.builtin.generic.crossmount.types import (
 )
 from mirage.commands.builtin.generic.find import execdir_refusal
 from mirage.commands.builtin.generic.program import (
-    PROGRAM_FILE_COMMANDS,
     prepare_program,
     program_files,
     value_refusal,
@@ -53,7 +53,6 @@ from mirage.commands.cli.walk import (
     reaches_service,
     supplied_env_names,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import (
@@ -70,12 +69,10 @@ from mirage.commands.spec.flag_view import FlagView, spread_operands
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import CommandSpec
 from mirage.commands.spec.usage import failure_exit_code
+from mirage.commands.types import Context
 from mirage.context import current_caller
-from mirage.context.session_context import (
-    ENOENT_REASON,
-    missing_program,
-    session_access,
-)
+from mirage.context.constants import ENOENT_REASON
+from mirage.context.session_context import missing_program, session_access
 from mirage.errors.fs import enoent
 from mirage.errors.render import fs_error_line
 from mirage.execution.process.table import ProcessTable
@@ -88,7 +85,7 @@ from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
-from mirage.types import Follow, PathSpec, Producer
+from mirage.types import Follow, PathSpec, Producer, word_text
 from mirage.utils.path import norm_dir
 from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -277,7 +274,7 @@ def spelled_words(parts: list[str | PathSpec]) -> tuple[str, ...]:
         parts (list[str | PathSpec]): the classified words after the
             command name.
     """
-    return tuple(p.raw_path if isinstance(p, PathSpec) else p for p in parts)
+    return tuple(word_text(p) for p in parts)
 
 
 def _operand_mounts(
@@ -754,7 +751,7 @@ async def _run_cross_mount(
         cross_scopes = [p for group in groups for p in group]
         cross_flags = spread_operands(
             cross_flags,
-            [[p.raw_path or p.virtual for p in group] for group in groups],
+            [[p.raw_path for p in group] for group in groups],
         )
     run_single = functools.partial(
         run_on_mount,
@@ -1466,10 +1463,7 @@ async def handle_command(
     )
 
     if isinstance(target, WorkerTarget):
-        text_parts = [
-            (p.raw_path or p.virtual) if isinstance(p, PathSpec) else p
-            for p in parts
-        ]
+        text_parts = [word_text(p) for p in parts]
         return await target.handler(job_table, text_parts, session, view)
 
     if isinstance(target, FunctionTarget):

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { FileType, FileStat } from '../../types.ts'
-import { DIR_SIZE } from '../../utils/stat_view.ts'
+import { DIR_SIZE } from '../../utils/constants.ts'
 import {
   bindTree,
   displayPath,

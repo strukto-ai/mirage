@@ -28,9 +28,7 @@ from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
 from mirage.core.api.client import (
-    ERROR_BODY_BYTES,
     NO_RETRY,
-    RetryPolicy,
     SessionPool,
     _body_delay,
     api_request,
@@ -41,9 +39,12 @@ from mirage.core.api.client import (
     stall_timeout,
     status_error,
 )
+from mirage.core.api.constants import ERROR_BODY_BYTES
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
+from mirage.core.api.types import RetryPolicy
+from mirage.io.constants import MAX_BODY_BYTES
 from mirage.io.errors import MemoryExhausted
-from mirage.io.memory import MAX_BODY_BYTES, MemoryBudget, run_with_memory
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.utils.ranges import ByteWindow
 
 TARGET = "https://api.test/v1/thing"

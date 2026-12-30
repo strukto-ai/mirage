@@ -208,7 +208,7 @@ async function truncateOne(
   if (directory || (slashed && !flags.noCreate)) throw eisdir(path)
   if (flags.overflow !== undefined && flags.overflow !== null) {
     if (absent) await truncate(path, 0, flags.noCreate)
-    const label = shellQuoteAlways(path.rawPath === '' ? path.virtual : path.rawPath)
+    const label = shellQuoteAlways(path.rawPath)
     return `truncate: overflow in ${flags.overflow} * ${IO_BLOCK.toString()} byte blocks for file ${label}\n`
   }
   const size = resolveSize(flags.size, base ?? current)
@@ -216,7 +216,7 @@ async function truncateOne(
     await truncate(path, Number(size), flags.noCreate)
   } catch (err) {
     if (err instanceof InvalidNameError || classify(err) !== 'EINVAL') throw err
-    const label = shellQuoteAlways(path.rawPath === '' ? path.virtual : path.rawPath)
+    const label = shellQuoteAlways(path.rawPath)
     return `truncate: failed to truncate ${label} at ${size.toString()} bytes: ${posixPhrase('EINVAL')}\n`
   }
   return null

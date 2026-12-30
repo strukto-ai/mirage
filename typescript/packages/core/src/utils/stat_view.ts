@@ -15,6 +15,19 @@
 import { FileType, type FileStat } from '../types.ts'
 import { isoTimestamp } from './dates.ts'
 import { encodeText } from '../shell/bytes.ts'
+import {
+  S_IFMT,
+  CHAR_MODE,
+  DIR_MODE,
+  FILE_MODE,
+  FIFO_MODE,
+  LINK_MODE,
+  DIR_SIZE,
+  BLKSIZE,
+  BLOCK_UNIT,
+  ALL_MODE_BITS,
+  ID_MAX,
+} from './constants.ts'
 
 export type PrintfKind = 'f' | 'd' | 'l' | 'c' | 'b' | 'p' | 's'
 export const TYPE_CHARS: Partial<Record<FileType, PrintfKind>> = {
@@ -26,23 +39,6 @@ export const TYPE_CHARS: Partial<Record<FileType, PrintfKind>> = {
   [FileType.SOCKET]: 's',
 }
 
-// The one spelling of "a directory looks like drwxr-xr-x and a file
-// like -rw-r--r--" for every stat translator (FUSE attrs, guest
-// st_mode); mirrors mirage/utils/stat_view.py.
-export const S_IFMT = 0o170000
-export const S_IFDIR = 0o040000
-export const S_IFCHR = 0o020000
-export const S_IFREG = 0o100000
-export const S_IFLNK = 0o120000
-export const CHAR_MODE = S_IFCHR | 0o666
-export const DIR_MODE = S_IFDIR | 0o755
-export const FILE_MODE = S_IFREG | 0o644
-// S_IFIFO; a pipe is created rw------- (GNU: `stat -L -c %A <(true)`).
-export const FIFO_MODE = 0o010000 | 0o600
-// A link is always lrwxrwxrwx: the bits on a symlink are not consulted
-// by any POSIX system, so this is the one mode every translator reports
-// for one (the FUSE attr fold, find's -type l row, a guest's lstat).
-export const LINK_MODE = S_IFLNK | 0o777
 const BASE_MODES: Record<FileType, number> = {
   [FileType.FILE]: FILE_MODE,
   [FileType.DIRECTORY]: DIR_MODE,
@@ -61,29 +57,10 @@ const MODE_TYPES = new Map(
 export function modeType(mode: number | undefined): FileType | undefined {
   return mode === undefined ? undefined : MODE_TYPES.get(mode & S_IFMT)
 }
-// A directory is one ext4 block, the st_size GNU tools show for one,
-// whatever aggregate a backend reports; ls, stat, find and FUSE all
-// report this, so find -size agrees with what the listing shows.
-export const DIR_SIZE = 4096
-
-// The block size every stat translator reports: a backend has none of its
-// own, and 4 KiB is what the kernel adapters answer. st_blocks counts in
-// BLOCK_UNIT whatever the block size, as POSIX has it.
-export const BLKSIZE = 4096
-export const BLOCK_UNIT = 512
-
 // The longest target ext4 keeps inside a symlink's inode, which takes no
 // block of its own (a "fast" symlink); a longer one takes blocks as a
 // file of that size does.
 export const FAST_LINK_MAX = 59
-
-// The bits chmod sets: permissions plus setuid, setgid and sticky,
-// everything but the file type.
-export const ALL_MODE_BITS = 0o7777
-
-// The largest id a uid_t or gid_t holds. chown and chgrp refuse it, which
-// the kernel reads as "leave it unchanged".
-export const ID_MAX = 0xffffffff
 
 // FNV-1a, 64-bit: the same arithmetic on both hosts and in every runtime,
 // so one path reports one inode whoever asks.

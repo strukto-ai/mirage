@@ -36,7 +36,7 @@ import { checkEnvFits } from '../session/budget.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import { checkMountSync, dumpMountSync } from '../../machine/sync/config.ts'
 import { validateSyncNarrowing, validateSyncProfile } from '../../machine/sync/validation.ts'
-import { EVENT_CLEAR, EVENT_COMMAND, EVENT_DELETE, EVENT_RESULT } from '../../observe/log_entry.ts'
+import { EVENT_CLEAR, EVENT_COMMAND, EVENT_DELETE, EVENT_RESULT } from '../../observe/constants.ts'
 import type { Observer } from '../../observe/observer.ts'
 import type { OpRecord } from '../../observe/record.ts'
 import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/output_cap.ts'
@@ -83,7 +83,7 @@ import { isPlainObject } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { VFS } from '../../vfs/base.ts'
-import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
+import { HISTORY_PREFIX } from '../../core/history/constants.ts'
 import { RAMVFS, type RAMVFSOptions, type RAMVFSState } from '../../vfs/ram/ram.ts'
 import {
   hasRedactedSecret,
@@ -126,21 +126,10 @@ import type {
   VFSState,
   WorkspaceStateDict,
 } from './types.ts'
-import { FORMAT_VERSION } from './utils.ts'
 import { getLogger } from '../../utils/log.ts'
+import { TOOL_SOURCES, FORMAT_VERSION } from './constants.ts'
 
 const logger = getLogger('mirage.workspace.snapshot.state')
-
-// What a saved tool is rebuilt from, each with whether a snapshot saves it
-// as text or as an object; an entry with none names a CLI.
-export const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'object'])[] = [
-  [ToolKey.MCP, 'object'],
-  [ToolKey.GRAPHQL, 'string'],
-  [ToolKey.OPENAPI, 'object'],
-  [ToolKey.FUNCTIONS, 'string'],
-  [ToolKey.PROGRAM, 'string'],
-  [ToolKey.SCRIPT, 'object'],
-]
 
 /**
  * Per-name overrides for restoring installed CLIs: a plain mapping is a

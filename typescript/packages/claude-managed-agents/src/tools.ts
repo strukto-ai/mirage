@@ -18,10 +18,10 @@ import { ToolError } from '@anthropic-ai/sdk/lib/tools/ToolError'
 import {
   MirageToolOperations,
   type MirageToolOperationsOptions,
-  type ToolResult,
 } from '@struktoai/mirage-core/workspace/agent/operations'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { ToolResult } from '@struktoai/mirage-core/workspace/agent/types'
 
 function answer(result: ToolResult): string {
   const text = result.content.map((c) => c.text).join('')

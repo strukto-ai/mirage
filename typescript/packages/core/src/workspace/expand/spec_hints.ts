@@ -21,13 +21,14 @@ import { WordKind, type CommandSpec, type ValueType } from '../../commands/spec/
 import { PathSpec } from '../../types.ts'
 import { isStdin } from '../../commands/builtin/utils/stream.ts'
 import { unmarkGlobs } from '../../utils/glob_walk.ts'
-import { CycleError, posixNormpath } from '../../utils/path.ts'
+import { posixNormpath } from '../../utils/path.ts'
 import type { NamespaceReader } from '../dispatcher/reader.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionAccess } from '../../view/types.ts'
 import { classifyBarePath, classifyWord } from './classify/index.ts'
 import { getLogger } from '../../utils/log.ts'
+import { CycleError } from '../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.expand.spec_hints')
 

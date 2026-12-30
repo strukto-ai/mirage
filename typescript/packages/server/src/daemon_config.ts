@@ -15,54 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-
-export const ALLOWED_KEYS: ReadonlySet<string> = new Set([
-  'url',
-  'auth_token',
-  'auth_mode',
-  'allowed_hosts',
-  'forwarded_allow_ips',
-  'jwt_alg',
-  'jwt_issuer',
-  'jwt_audience',
-  'jwt_pubkey',
-  'jwt_pubkey_file',
-  'jwt_jwks_url',
-  'jwt_clock_skew_seconds',
-  'jwt_authorized_parties',
-  'login_client_id',
-  'idle_grace_seconds',
-  'graceful_timeout',
-  'max_workspaces',
-  'max_sessions',
-  'max_memory',
-  'max_env',
-  'max_processes',
-  'max_line_seconds',
-  'rate_limits',
-  'policy_file',
-  'resource_store',
-  'port',
-  'ssh_port',
-  'ssh_host',
-  'ssh_host_key_file',
-  'ssh_authorized_keys',
-  'workers',
-  'worker_type',
-])
-export const NUMERIC_KEYS: ReadonlySet<string> = new Set([
-  'idle_grace_seconds',
-  'graceful_timeout',
-  'jwt_clock_skew_seconds',
-  'max_workspaces',
-  'max_sessions',
-  'max_processes',
-  'max_line_seconds',
-  'port',
-  'ssh_port',
-  'workers',
-])
-export const DEFAULT_RATE_LIMITS = 'ip=1000/minute'
+import { DAEMON_CONFIG_KEYS, NUMERIC_CONFIG_KEYS } from './constants.ts'
 
 export class DaemonConfigError extends Error {
   constructor(message: string) {
@@ -73,7 +26,7 @@ export class DaemonConfigError extends Error {
 
 export function validateDaemonTable(table: Record<string, string>): void {
   const unknown = Object.keys(table)
-    .filter((k) => !ALLOWED_KEYS.has(k))
+    .filter((k) => !DAEMON_CONFIG_KEYS.has(k))
     .sort(compareCodePoints)
   if (unknown.length > 0) {
     throw new DaemonConfigError(
@@ -82,7 +35,7 @@ export function validateDaemonTable(table: Record<string, string>): void {
     )
   }
   const badTypes = Object.entries(table)
-    .filter(([k, v]) => NUMERIC_KEYS.has(k) && !Number.isFinite(Number(v)))
+    .filter(([k, v]) => NUMERIC_CONFIG_KEYS.has(k) && !Number.isFinite(Number(v)))
     .map(([k]) => k)
     .sort(compareCodePoints)
   if (badTypes.length > 0) {

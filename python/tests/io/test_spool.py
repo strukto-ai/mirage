@@ -6,7 +6,8 @@ from typing import Never
 
 import pytest
 
-from mirage.io.spool import IO_BUFFER_SIZE, ByteSlice, ByteSpool
+from mirage.io.constants import IO_BUFFER_SIZE
+from mirage.io.spool import ByteSlice, ByteSpool
 from mirage.io.types import materialize
 
 

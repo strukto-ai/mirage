@@ -24,8 +24,8 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.execution.types import ProcessId
+from mirage.observe.constants import STAMP_FINGERPRINT_OPS
 from mirage.observe.record import (
-    STAMP_FINGERPRINT_OPS,
     LostPaths,
     OpLog,
     OpRecord,

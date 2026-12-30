@@ -19,7 +19,7 @@ import {
 } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import '../clis/git.ts'
 import { cliSpecFor } from '../commands/cli/specs.ts'
-import { Command, type Context } from '../commands/config.ts'
+import { Command, type Context } from '../commands/types.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { setCurrentSession } from '../context/session_context.ts'
 import { IOResult } from '../io/types.ts'

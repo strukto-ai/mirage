@@ -1,0 +1,52 @@
+## Paths
+
+| Resource URI | Path under the mount |
+| --- | --- |
+| `items://catalog/apple.txt` | `resources/items/catalog/apple.txt` |
+| `file:///a/b.txt` | `resources/file/~empty/a/b.txt` |
+| `urn:x:y` | `resources/urn/~opaque/x:y` |
+| `foo://a/b?x=1` | `resources/foo/a/b~suffix?x=1` |
+| `skill://triage/SKILL.md` | `skills/triage/SKILL.md` |
+| `skill://acme/billing/refunds/SKILL.md` | `skills/acme/billing/refunds/SKILL.md` |
+
+A part the URI leaves empty reads `~empty`, a URI with no `//` keeps the rest
+under `~opaque`, and a query or fragment stays on the last part after
+`~suffix`. A slash, percent, tilde or control character inside a part is
+percent-encoded, as are `.` and `..`. A resource that is also the directory
+of others, such as `foo://a/b` beside `foo://a/b/c`, keeps its bytes in
+`~value` inside that directory. Every path names its URI back, so a read
+asks for that one URI.
+
+## Skills only
+
+`view: skills` lays out the skills alone, each skill's directory at the
+mount's root, the way a folder of skills is laid out; `view: all`, the
+default, shows both `resources/` and `skills/`.
+
+| Resource URI | Path under a `view: skills` mount |
+| --- | --- |
+| `skill://triage/SKILL.md` | `triage/SKILL.md` |
+| `skill://triage/references/colors.md` | `triage/references/colors.md` |
+| `skill://acme/billing/refunds/SKILL.md` | `acme/billing/refunds/SKILL.md` |
+
+## Behavior
+
+- **Read only:** the mount has no write operations.
+- **Listings:** a listing stays in the workspace index for 10 minutes,
+  as on other remote mounts, so a resource the server adds shows once it
+  expires; with `read: fresh` every listing asks the server again.
+- **Reads:** a text resource reads as UTF-8 and a blob as its decoded
+  bytes; several contents read one after another.
+- **Missing paths:** a path no resource lies at or under is reported as
+  missing, one under a resource as not a directory, and a URI the server
+  refuses as missing.
+- **Sizes:** a file's size is the one the server's listing gives, and
+  unknown when it gives none.
+- **Templates:** a resource template has no files; read one of its URIs
+  with the CLI's `read-resource`.
+- **Skills:** a server that declares the skills extension
+  (`io.modelcontextprotocol/skills`) is asked for `skills/list` beside its
+  resources. Every file a skill's manifest names shows, sized as the
+  manifest says; a skill whose manifest is `dynamic` shows its `SKILL.md`.
+  A skill served under a scheme other than `skill://` stays under
+  `resources/`.

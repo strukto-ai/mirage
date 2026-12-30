@@ -20,7 +20,7 @@ import { compileSpec } from '../../commands/spec/compile.ts'
 import { PARSES_KEPT } from '../../commands/spec/constants.ts'
 import { BUILTIN_GROUP } from '../../shell/constants.ts'
 import { BuiltinGroup, ShellBuiltin } from '../../shell/types.ts'
-import { type FilterStream, Follow, LineFacts, type PathSpec } from '../../types.ts'
+import { type FilterStream, Follow, LineFacts, type PathSpec, wordText } from '../../types.ts'
 import { ProgramLookup, type WrapperOptions } from './types.ts'
 
 // Bash builtins the parser accepts but the executor cannot honor; they
@@ -281,7 +281,7 @@ export function lineFacts(
     return factsOf(name, {}, [])
   }
   const typed = first === undefined ? words.slice(1) : [first, ...words.slice(1)]
-  const argv = typed.map((w) => (typeof w === 'string' ? w : w.rawPath))
+  const argv = typed.map(wordText)
   const parsed = parseCommand(spec, argv, cwd, runs)
   const operands = typed.filter((_, i) => parsed.wordRoles[i] === WordKind.OPERAND)
   // The parse is keyed by the words, the cwd (which `mv -t` resolves in) and

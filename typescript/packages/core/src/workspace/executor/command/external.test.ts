@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
-import { command, type Context } from '../../../commands/config.ts'
+import { command } from '../../../commands/registry.ts'
 import { Argument, CommandSpec } from '../../../commands/spec/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import type { Policy } from '../../../policy/base.ts'
@@ -43,6 +43,7 @@ import { CAPTURABLE_BUILTINS } from '../../lookup/constants.ts'
 import { SessionState } from '../../session/session.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
+import type { Context } from '../../../commands/types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

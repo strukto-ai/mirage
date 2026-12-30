@@ -19,9 +19,6 @@ _MODE_PERM_BITS = {"r": 0o444, "w": 0o222, "x": 0o111}
 _MODE_CLAUSE_RE = re.compile(r"([ugoa]*)((?:[+\-=][rwx]*)+)")
 _MODE_ACTION_RE = re.compile(r"([+\-=])([rwx]*)")
 
-DEFAULT_DIR_MODE = 0o755
-DEFAULT_FILE_MODE = 0o644
-
 
 def parse_chmod(text: str, current: int) -> int | None:
     """Parse a chmod MODE argument (octal or symbolic).
@@ -71,4 +68,4 @@ def parse_chmod(text: str, current: int) -> int | None:
     return mode
 
 
-__all__ = ["DEFAULT_DIR_MODE", "DEFAULT_FILE_MODE", "parse_chmod"]
+__all__ = ["parse_chmod"]

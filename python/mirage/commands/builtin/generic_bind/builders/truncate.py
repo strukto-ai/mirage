@@ -4,7 +4,7 @@ from mirage.commands.builtin.generic.truncate import (
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, PathSpec
@@ -36,4 +36,4 @@ async def truncate(
     )
 
 
-BUILDER = GenericCommand("truncate", truncate, write=True)
+BUILDER: GenericCommand = GenericCommand("truncate", truncate, write=True)

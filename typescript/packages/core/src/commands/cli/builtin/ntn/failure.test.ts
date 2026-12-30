@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { NotionAPIError } from '../../../../core/notion/transport.ts'
+import { NotionAPIError } from '../../../../core/notion/errors.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CLI, CLIHandler } from '../../types.ts'
 import { NTN } from './index.ts'

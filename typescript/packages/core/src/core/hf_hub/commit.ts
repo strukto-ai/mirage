@@ -17,8 +17,9 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import { Digest } from '../../utils/hash.ts'
 import { asObject } from '../../utils/records.ts'
 import type { HfHubClient } from './client.ts'
-import { apiUrl, HfHubError, hubPost, hubPostNdjson, revSegment } from './transport.ts'
+import { apiUrl, hubPost, hubPostNdjson, revSegment } from './transport.ts'
 import { COMMIT_CHUNK, DEFAULT_COMMIT_MESSAGE, PREUPLOAD_SAMPLE_BYTES } from './constants.ts'
+import { HfHubError } from './errors.ts'
 
 // The upload modes the Hub's preupload endpoint answers with. "regular" is a
 // git blob and rides inline in the commit; the other two are out-of-band

@@ -35,13 +35,12 @@ from mirage.commands.cli.builtin.gws.methods import (
     gws_method_description,
 )
 from mirage.commands.cli.types import CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
+from mirage.commands.types import Context
 from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import (
-    GoogleApiError,
     TokenManager,
     drive_base,
     google_get,
@@ -49,6 +48,7 @@ from mirage.core.google.client import (
     google_request,
 )
 from mirage.core.google.config import GoogleConfig
+from mirage.core.google.errors import GoogleApiError
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.types import FlagFact

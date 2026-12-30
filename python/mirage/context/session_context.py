@@ -32,11 +32,13 @@ from typing import Any, ClassVar, TypeVar
 
 from mirage.cache.staged.stage import Stage
 from mirage.cache.types import CacheInvalidator, Measured, WriteContext
+from mirage.context.constants import DEFAULT_UMASK, ENOENT_REASON
+from mirage.context.types import ListingRead, RedirectRunner
 from mirage.errors.fs import eacces, enoent, erofs
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.types import PLAIN_TRAITS, ProcessTraits
 from mirage.execution.types import MachineName, ProcessId
-from mirage.io.types import ByteSource, IOResult, OpenedStat
+from mirage.io.types import OpenedStat
 from mirage.observe.record import OpRecord, Recorder
 from mirage.policy.types import (
     CommandContext,
@@ -72,13 +74,9 @@ from mirage.view.types import SessionAccess
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.history.line import LineHistory
 from mirage.workspace.session.session import SessionState
-from mirage.workspace.types import ExecutionNode, StatusWriter
+from mirage.workspace.types import StatusWriter
 
 T = TypeVar("T")
-
-# Why execvp could not run a program it found no file for, as a program
-# that execs one reports it.
-ENOENT_REASON = "No such file or directory"
 
 
 class SessionOwner(ABC):
@@ -95,24 +93,6 @@ class SessionOwner(ABC):
 
 # Where a refusal an entry point raises is noted for the line running it.
 DecisionSink = Callable[[PolicyDecision], None]
-
-# Runs a prepared command under ordered redirects, with a gate for
-# each target and the command identity for the single-output fast path.
-# The gate is shown the redirect that opens the last target, None when
-# no one redirect does.
-RedirectResult = tuple["ByteSource | None", "IOResult", "ExecutionNode"]
-RedirectRun = Callable[
-    ["ByteSource | None", "JobConsole | None", tuple[PathSpec, ...]],
-    Awaitable[RedirectResult],
-]
-RedirectGuard = Callable[
-    [tuple[PathSpec, ...], "ByteSource | None", Redirect | None],
-    Awaitable[RedirectResult | None],
-]
-RedirectRunner = Callable[
-    [RedirectRun, RedirectGuard | None, str, tuple[str, ...]],
-    Awaitable[RedirectResult],
-]
 
 
 @dataclass(slots=True)
@@ -131,20 +111,6 @@ class PinnedHead:
 
 class CommandKey:
     """Identity for scratch data shared only by calls within one command."""
-
-
-@dataclass(slots=True)
-class ListingRead:
-    """Whether this read may use a listing and whether it did.
-
-    Args:
-        direct (bool): ask the service, for what it holds now, past what
-            the running command keeps of its earlier answers.
-        reused (bool): a listing supplied bytes private to this command.
-    """
-
-    direct: bool = False
-    reused: bool = False
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -780,9 +746,6 @@ def _session_mode_of(
     if sess is None or sess.mount_modes is None:
         return MountMode.EXEC
     return sess.mount_modes.get(norm(mount_prefix), MountMode.EXEC)
-
-
-DEFAULT_UMASK = 0o022
 
 
 def session_umask(access: SessionAccess | None = None) -> int:

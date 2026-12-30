@@ -41,6 +41,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
 from mirage.core.graphql.types import GraphQLSource
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.core.openapi.types import (
     OpenAPIBinding,
     OpenAPIOperation,
@@ -65,7 +66,7 @@ from mirage.machine.sync.validation import (
     validate_sync_narrowing,
     validate_sync_profile,
 )
-from mirage.observe.log_entry import (
+from mirage.observe.constants import (
     EVENT_CLEAR,
     EVENT_COMMAND,
     EVENT_DELETE,
@@ -112,7 +113,6 @@ from mirage.utils.loader import SCRIPT_MODULE_NAME
 from mirage.utils.path import norm_dir
 from mirage.version import __version__
 from mirage.vfs.base import VFS
-from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.registry import (
     REGISTRY,
     VFSEntry,
@@ -154,6 +154,7 @@ from mirage.workspace.snapshot.config import (
     index_config_dump,
     restore_index_config,
 )
+from mirage.workspace.snapshot.constants import FORMAT_VERSION, TOOL_SOURCES
 from mirage.workspace.snapshot.drift import (
     capture_fingerprints,
     live_only_mount_prefixes,
@@ -169,7 +170,6 @@ from mirage.workspace.snapshot.keys import (
     ToolKey,
     VFSStateKey,
 )
-from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from mirage.workspace.tools.registry import command_for, source_of, tool_name
 from mirage.workspace.tools.types import (
     CLIInstall,
@@ -180,17 +180,6 @@ from mirage.workspace.tools.types import (
 )
 
 logger = logging.getLogger(__name__)
-
-# What a saved tool is rebuilt from, each with the shape a snapshot saves
-# it in; an entry with none names a CLI.
-TOOL_SOURCES: dict[ToolKey, type] = {
-    ToolKey.MCP: dict,
-    ToolKey.GRAPHQL: str,
-    ToolKey.OPENAPI: dict,
-    ToolKey.FUNCTIONS: str,
-    ToolKey.PROGRAM: str,
-    ToolKey.SCRIPT: dict,
-}
 
 
 class WorkspaceLike(Protocol):

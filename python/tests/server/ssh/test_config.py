@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.server.daemon_config import ALLOWED_KEYS, NUMERIC_KEYS
+from mirage.server.constants import DAEMON_CONFIG_KEYS, NUMERIC_CONFIG_KEYS
 from mirage.server.ssh.config import (
     SSHConfig,
     default_ssh_dir,
@@ -107,8 +107,8 @@ def test_explicit_env_reads_no_config_file(tmp_path, monkeypatch):
 
 
 def test_every_setting_is_a_daemon_config_key():
-    assert set(SSH_ENV_KEYS) <= ALLOWED_KEYS
-    assert "ssh_port" in NUMERIC_KEYS
+    assert set(SSH_ENV_KEYS) <= DAEMON_CONFIG_KEYS
+    assert "ssh_port" in NUMERIC_CONFIG_KEYS
 
 
 def test_default_ssh_dir_sits_under_the_mirage_home(tmp_path):

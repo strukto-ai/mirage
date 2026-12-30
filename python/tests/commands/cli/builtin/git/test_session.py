@@ -24,8 +24,8 @@ from mirage.commands.cli.builtin.git.errors import (
     NoWorkingDirectoryError,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS

@@ -36,10 +36,8 @@ from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.alias.operands import (
     assignment_words,
 )
-from mirage.workspace.executor.builtins.condition.operands import (
-    TEST_NAMES,
-    file_operands,
-)
+from mirage.workspace.executor.builtins.condition.constants import TEST_NAMES
+from mirage.workspace.executor.builtins.condition.operands import file_operands
 from mirage.workspace.executor.command.routing import command_tree
 from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.expand.globs import glob_options, resolve_globs

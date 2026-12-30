@@ -22,7 +22,7 @@ from mirage.commands.cli.builtin.linear.comment.update import (
 )
 from mirage.commands.cli.builtin.linear.issue.create import create
 from mirage.commands.cli.builtin.linear.issue.update import update
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.linear.transport import (
     get_issue,
     list_issue_comments,

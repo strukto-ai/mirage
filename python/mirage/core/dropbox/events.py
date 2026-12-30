@@ -20,8 +20,8 @@ from typing import Any
 
 from mirage.core.dropbox.api import continue_folder, latest_cursor
 from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.paths import dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.events.base import DeltaHook
 from mirage.events.delta import changes_under
 from mirage.events.payload import virtual_of

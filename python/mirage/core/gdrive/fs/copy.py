@@ -27,7 +27,7 @@ from mirage.core.gdrive.resolve import (
     node_of,
     parent_folder,
 )
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.errors.fs import eacces, eisdir, enoent, enotdir
 from mirage.types import FileStat, FileType, PathSpec
 

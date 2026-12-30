@@ -13,20 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Errors } from 'isomorphic-git'
-import { GITLINK_MODE } from './constants.ts'
+import { GITLINK_MODE, STAT_WIDTH, BINARY_SNIFF } from './constants.ts'
 import { plural } from './dates.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { readBlobBytes, type Repo } from './repo.ts'
-import type { TreeEntry } from './tree.ts'
 import { columns } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import type { DiffStat, TreeEntry } from './types.ts'
 
 const ROOT_COMMIT = '(root-commit) '
-// A diffstat is 80 columns wide when the output is not a terminal, and a file
-// reads as binary when its first 8000 bytes hold a NUL.
-export const STAT_WIDTH = 80
-export const BINARY_SNIFF = 8000
 // The narrowest name column and graph a diffstat shrinks to, how a cut name
 // starts, and what a binary row puts in the count column.
 const NARROWEST_NAME = 10
@@ -38,23 +34,6 @@ const UNMERGED_COUNT = 'Unmerged'
 // " | ", the space after the count, and the last column, left free.
 const FRAME = 6
 const SLASH = 0x2f
-
-/** One changed path as the diffstat table renders it. */
-export interface FileStat {
-  readonly path: string
-  /** Lines added, 0 for a binary file. */
-  readonly insertions: number
-  /** Lines removed, 0 for a binary file. */
-  readonly deletions: number
-  /** Whether either side sniffs as binary. */
-  readonly binary: boolean
-  /** Whether the row only says the path is in conflict. */
-  readonly unmerged?: boolean
-  /** Byte length of the old blob, 0 when created or when both sides hold the same one. */
-  readonly oldSize: number
-  /** Byte length of the new blob, 0 when deleted. */
-  readonly newSize: number
-}
 
 export function gitlinkLine(oid: string): Uint8Array {
   return encodeText(`Subproject commit ${oid}\n`)
@@ -101,8 +80,8 @@ export async function diffstat(
   before: ReadonlyMap<string, TreeEntry>,
   after: ReadonlyMap<string, TreeEntry>,
   ignore = '',
-): Promise<FileStat[]> {
-  const stats: FileStat[] = []
+): Promise<DiffStat[]> {
+  const stats: DiffStat[] = []
   for (const path of [...new Set([...before.keys(), ...after.keys()])].sort(compareCodePoints)) {
     const old = before.get(path) ?? null
     const now = after.get(path) ?? null
@@ -181,7 +160,7 @@ function fittedName(path: string, column: number): string {
  * @param width total line budget, git's `--stat-width`
  */
 export function statTable(
-  whole: readonly FileStat[],
+  whole: readonly DiffStat[],
   width: number = STAT_WIDTH,
   nameWidth = 0,
   count = 0,

@@ -59,7 +59,8 @@ from mirage.errors.types import (
     StoreError,
 )
 from mirage.io.async_line_iterator import SharedInput
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.spool import ByteSpool, spooled_pair
@@ -88,7 +89,7 @@ from mirage.utils.dates import (
     now_iso,
     stat_epoch,
 )
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.utils.stat_view import posix_mode
 from mirage.view.types import LinkView, MountView
 

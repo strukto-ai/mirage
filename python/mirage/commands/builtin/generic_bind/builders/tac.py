@@ -36,9 +36,9 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_error
@@ -290,4 +290,4 @@ async def tac(
     )
 
 
-BUILDER = GenericCommand("tac", tac, read=True)
+BUILDER: GenericCommand = GenericCommand("tac", tac, read=True)

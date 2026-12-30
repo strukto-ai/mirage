@@ -14,10 +14,10 @@
 
 import type { SlackClient } from '../../../../core/slack/client.ts'
 import { compactJsonText } from '../../../../core/render/json.ts'
-import { SlackApiError } from '../../../../core/slack/transport.ts'
+import { SlackApiError } from '../../../../core/slack/errors.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { JsonValue } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { jsonObject } from '../../operand.ts'

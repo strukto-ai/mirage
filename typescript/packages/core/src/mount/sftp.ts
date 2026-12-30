@@ -18,7 +18,7 @@ import { registerPipeServer } from '../machine/mounts.ts'
 import { PolicyDenied } from '../policy/errors.ts'
 import type { PipeWriter } from '../runtime/types.ts'
 import { loadOptionalPeer } from '../utils/optional_peer.ts'
-import { fileMode, S_IFDIR, S_IFMT } from '../utils/stat_view.ts'
+import { fileMode } from '../utils/stat_view.ts'
 import type { Files } from '../workspace/files.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { OPEN, PIPE_PACKET_SIZE, POSIX_RENAME, STATUS } from './constants.ts'
@@ -26,6 +26,7 @@ import { MountCore } from './core.ts'
 import { messageCondition, SFTPStatusError } from './errors.ts'
 import type { MountAttrs } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import { S_IFDIR, S_IFMT } from '../utils/constants.ts'
 
 const logger = getLogger('mirage.mount.sftp')
 

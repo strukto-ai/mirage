@@ -16,12 +16,8 @@ from mirage.core.generic.types import FindArgs, Type
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileType, PathSpec, ReaddirFn, StatFn
 from mirage.view.types import ChildMounts, MountView
-from mirage.workspace.planner.walk import (
-    ReadTree,
-    SiblingReads,
-    WalkCall,
-    tree_walk,
-)
+from mirage.workspace.planner.types import ReadTree, WalkCall
+from mirage.workspace.planner.walk import SiblingReads, tree_walk
 
 logger = logging.getLogger(__name__)
 

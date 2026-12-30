@@ -14,18 +14,10 @@
 
 import { StreamRefusal } from '../rs/errors.ts'
 import { closeStream, openStream, type OpenStream } from '../rs/stream.ts'
-import { CHUNK_SIZE, chunks } from './cooperative.ts'
+import { chunks } from './cooperative.ts'
 import { SyncArchiveError } from './errors.ts'
 import { YieldBudget } from './yield_budget.ts'
-
-/** The most entries one archive may hold. Mirrors Python's `ARCHIVE_ENTRY_LIMIT`. */
-export const ARCHIVE_ENTRY_LIMIT = 50_000
-
-/** The most header bytes one archive may hold, its end record's included. Mirrors Python's `ARCHIVE_HEADER_BYTES`. */
-export const ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
-
-/** The most UTF-8 bytes in a root-relative path (msync's PATH_BYTES). */
-export const ARCHIVE_PATH_BYTES = 4096
+import { ARCHIVE_PATH_BYTES, CHUNK_SIZE } from './constants.ts'
 
 /** What an `MSYNC1` archive carries the receiver to do. Mirrors Python's `ArchivePurpose`. */
 export type ArchivePurpose = 'hydrate' | 'apply' | 'capture' | 'image'

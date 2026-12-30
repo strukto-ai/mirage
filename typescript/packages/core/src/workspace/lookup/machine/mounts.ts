@@ -18,7 +18,7 @@ import { restrictedMountsFor } from '../../../runtime/binding.ts'
 import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import { CycleError, norm } from '../../../utils/path.ts'
+import { norm } from '../../../utils/path.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import type { MountEntry } from '../../mount/mount.ts'
@@ -27,6 +27,7 @@ import type { SessionState } from '../../session/session.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.lookup.machine.mounts')
 

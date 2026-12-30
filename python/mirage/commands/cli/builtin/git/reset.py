@@ -19,6 +19,7 @@ from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.changes import head_entries, work_changes
+from mirage.commands.cli.builtin.git.constants import MARKER, UNTRACKED_NO
 from mirage.commands.cli.builtin.git.discover import require_directory
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
@@ -41,22 +42,20 @@ from mirage.commands.cli.builtin.git.pathspec import (
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import (
-    Tree,
     resolve_tree,
     tree_entries,
     valid_path,
 )
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import RepoLocation, Tree
 from mirage.commands.cli.builtin.git.util import (
-    MARKER,
     check_switches,
     require_vfs,
     split_marked,
     start_point,
 )
-from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

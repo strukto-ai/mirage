@@ -16,12 +16,13 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stream_output,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
 from mirage.commands.spec.flag_view import FlagView, typed_values
 from mirage.commands.spec.types import FlagValue
-from mirage.io.spool import IO_BUFFER_SIZE, ByteSpool
+from mirage.commands.types import Context
+from mirage.io.constants import IO_BUFFER_SIZE
+from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal

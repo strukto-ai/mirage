@@ -22,14 +22,6 @@ from mirage.errors.types import FsCondition
 from mirage.types import FileType, PathSpec, StatFn
 from mirage.utils.path import parent
 
-# The destination verdicts met at the destination's own stat, before any
-# create or rename: a plain file in its chain, a link loop in it, or a
-# refused stat, a store's or a policy's. cp and mv both word them
-# ``cannot stat 'DST'``.
-STAT_REFUSALS = frozenset(
-    {FsCondition.ENOTDIR, FsCondition.ELOOP, FsCondition.EACCES}
-)
-
 
 def child_path(parent: PathSpec, name: str) -> PathSpec:
     return descendant_path(parent, parent.virtual.rstrip("/") + "/" + name)

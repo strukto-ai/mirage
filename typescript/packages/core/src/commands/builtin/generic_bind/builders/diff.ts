@@ -18,11 +18,11 @@ import { ensureStream } from '../../../../io/stream.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
 import { stdinStream } from '../../utils/stream.ts'
 import { utf8Locale } from '../../../../shell/bytes.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { CycleError } from '../../../../utils/path.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 /**
  * Whether the operands name two files to read. A link loop names none, and

@@ -18,17 +18,13 @@ from typing import Any
 
 import aiohttp
 
-from mirage.core.api.client import (
-    ReadMode,
-    RetryPolicy,
-    SessionPool,
-    api_request,
-    merge_headers,
-)
-from mirage.core.api.errors import ApiError, error_body, header_secrets
+from mirage.core.api.client import SessionPool, api_request, merge_headers
+from mirage.core.api.errors import error_body, header_secrets
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.constants import API_VERSION
+from mirage.core.notion.errors import NotionAPIError
 from mirage.secrets.summary import mask_values
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
@@ -36,20 +32,6 @@ from mirage.vfs.secrets import reveal_secret
 _RATE_LIMIT_RETRY = RetryPolicy(
     statuses=frozenset({429, 529}), max_retries=3, max_backoff=float("inf")
 )
-
-
-class NotionAPIError(ApiError):
-    """A Notion call that failed, with Notion's error ``code``."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        status: int | None = None,
-        code: str | None = None,
-    ) -> None:
-        super().__init__(message, status)
-        self.code = code
 
 
 def _error_of(

@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { slackClient } from '../../../../core/slack/client.ts'
 import '../../../../clis/slack.ts'
-import type { SlackResponse } from '../../../../core/slack/transport.ts'
+import type { SlackResponse } from '../../../../core/slack/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import type { Action, CommandContext } from '../../../../policy/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'

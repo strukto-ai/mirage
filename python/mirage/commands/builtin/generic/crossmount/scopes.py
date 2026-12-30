@@ -28,8 +28,9 @@ from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.errors.constants import FS_ERRORS
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import sorted_prefix
-from mirage.utils.path import CycleError, parent, respell_one
+from mirage.utils.path import parent, respell_one
 from mirage.view.types import LinkView
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import WalkBudget

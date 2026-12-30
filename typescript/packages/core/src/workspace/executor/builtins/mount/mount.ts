@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { usageHint } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { MountMode } from '../../../../types.ts'

@@ -7,7 +7,7 @@ from mirage.commands.builtin.generic.cat import (
     cat_generic,
     display_lines,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.errors.fs import efbig
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec

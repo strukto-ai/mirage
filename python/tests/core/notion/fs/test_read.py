@@ -11,8 +11,9 @@ from mirage.cache.file.config import CacheConfig
 from mirage.core.api.errors import PaginationStalledError
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.errors import NotionAPIError
 from mirage.core.notion.normalize import normalize_row
-from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.core.render.json import jsonl_bytes
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec

@@ -21,7 +21,7 @@ from mirage.core.gdrive.resolve import (
     eacces_on_denied,
     parent_folder,
 )
-from mirage.core.google.drive import FOLDER_MIME
+from mirage.core.google.constants import FOLDER_MIME
 from mirage.errors.fs import eexist
 from mirage.types import FileStat, PathSpec
 

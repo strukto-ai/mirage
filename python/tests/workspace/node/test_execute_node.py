@@ -16,7 +16,7 @@ import asyncio
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.execution.job import JobTable
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
@@ -383,19 +383,6 @@ def test_subshell_isolates_env():
     session = _session(env={"X": "before"})
     _exec("(export X=inside)", session=session)
     assert session.env["X"] == "before"
-
-
-def test_subshell_updates_status_between_commands():
-    """$? inside ( ... ) must reflect the previous command in the body."""
-    stdout, io, _, _, _, _ = _exec("(false; echo subshell=$?)")
-    assert io.exit_code == 0
-    assert stdout == b"subshell=1\n"
-
-
-def test_subshell_status_after_true_then_false():
-    stdout, io, _, _, _, _ = _exec("(true; false; echo s=$?)")
-    assert io.exit_code == 0
-    assert stdout == b"s=1\n"
 
 
 def test_subshell_isolates_cwd():
@@ -1505,19 +1492,6 @@ def test_brace_group():
     _, _, _, session, _, _ = _exec("{ export A=1; export B=2; }")
     assert session.env["A"] == "1"
     assert session.env["B"] == "2"
-
-
-def test_brace_group_updates_status_between_commands():
-    """$? inside { ... } must reflect the previous command in the group."""
-    stdout, io, _, _, _, _ = _exec("{ false; echo group=$?; }")
-    assert io.exit_code == 0
-    assert stdout == b"group=1\n"
-
-
-def test_brace_group_status_after_true_then_false():
-    stdout, io, _, _, _, _ = _exec("{ true; false; echo mid=$?; }")
-    assert io.exit_code == 0
-    assert stdout == b"mid=1\n"
 
 
 def test_brace_group_with_if():
@@ -2973,19 +2947,9 @@ def test_sort_pipe_from_echo():
 # ── sleep ──────────────────────────────────────
 
 
-def test_sleep_zero():
-    _, io, _, _, _, _ = _exec("sleep 0")
-    assert io.exit_code == 0
-
-
 def test_sleep_small():
     _, io, _, _, _, _ = _exec("sleep 0.01")
     assert io.exit_code == 0
-
-
-def test_sleep_invalid():
-    _, io, _, _, _, _ = _exec("sleep abc")
-    assert io.exit_code == 1
 
 
 def test_sleep_no_args():

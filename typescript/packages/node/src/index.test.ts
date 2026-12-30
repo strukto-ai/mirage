@@ -32,14 +32,4 @@ describe('@struktoai/mirage-node barrel exports', () => {
     expect(nodePkg.DiskVFS).toBeDefined()
     expect(typeof nodePkg.DiskVFS).toBe('function')
   })
-
-  it('exports patchNodeFs function', () => {
-    expect(typeof nodePkg.patchNodeFs).toBe('function')
-  })
-
-  it('exports Redis VFS and cache stores', () => {
-    expect(typeof nodePkg.RedisVFS).toBe('function')
-    expect(typeof nodePkg.RedisFileCacheStore).toBe('function')
-    expect(typeof nodePkg.RedisIndexCacheStore).toBe('function')
-  })
 })

@@ -20,13 +20,13 @@ from dulwich.objects import Commit
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
+    COMBINED_MODE,
+    FULL_SHA,
     RIGHT_MARK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
 )
 from mirage.commands.cli.builtin.git.diff_output import (
-    COMBINED_MODE,
-    DiffFlags,
     commit_deltas,
     commit_entry,
     commit_output,
@@ -38,10 +38,6 @@ from mirage.commands.cli.builtin.git.diff_output import (
 )
 from mirage.commands.cli.builtin.git.errors import UnrecognizedArgumentError
 from mirage.commands.cli.builtin.git.format import (
-    FULL_SHA,
-    Cut,
-    Decorations,
-    ReflogEntry,
     abbreviated_ids,
     commit_header,
     preset_block,
@@ -49,10 +45,6 @@ from mirage.commands.cli.builtin.git.format import (
 )
 from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
-    LogFlags,
-    Walk,
-    WalkEnds,
-    WalkStep,
     bare_option,
     decorations,
     displayed,
@@ -67,15 +59,27 @@ from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
 )
-from mirage.commands.cli.builtin.git.rows import Delta, Side
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import Decoration, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    Cut,
+    Decoration,
+    Decorations,
+    Delta,
+    DiffFlags,
+    LogFlags,
+    ReflogEntry,
+    RepoLocation,
+    Side,
+    Walk,
+    WalkEnds,
+    WalkStep,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     require_vfs,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text

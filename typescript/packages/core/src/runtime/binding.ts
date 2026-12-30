@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MachineChanges } from '../machine/sync/upper.ts'
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import type { ProcessTable } from '../execution/process/table.ts'
 import { appendThroughSpool } from '../core/generic/rewrite.ts'
 import { isMissingOp } from '../errors/fs.ts'

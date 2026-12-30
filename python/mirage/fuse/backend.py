@@ -16,15 +16,11 @@ import logging
 import posixpath
 import sys
 
+from mirage.fuse.constants import FSKIT_MOUNT_ROOT
 from mirage.types import KERNEL_BACKENDS, MountBackend
 from mirage.workspace.files import WorkspaceFiles
 
 logger = logging.getLogger(__name__)
-
-# FSKit mounts only under /Volumes. Anywhere else the mount fails with an
-# opaque driver error, so the rule is enforced here rather than discovered
-# at run time (github.com/strukto-ai/mirage#82).
-FSKIT_MOUNT_ROOT = "/Volumes"
 
 
 def resolve_backend(value: "str | MountBackend | None") -> MountBackend:

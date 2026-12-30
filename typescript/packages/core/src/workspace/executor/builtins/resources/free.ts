@@ -15,7 +15,7 @@
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import { versionLine } from '../../../../commands/spec/standard.ts'
 import { CPUS } from '../../../../commands/builtin/constants.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import { WORKSPACE_MACHINE } from '../../../../execution/process/constants.ts'
 import { WORKSPACE_PROVIDERS } from '../../../../runtime/constants.ts'
@@ -30,7 +30,6 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { jobResult } from '../jobspec.ts'
 import {
-  MACHINE_HEADER,
   machineScope,
   type MachineScope,
   optionRefusal,
@@ -40,6 +39,7 @@ import {
   withMachine,
 } from '../machine_view.ts'
 import * as constants from './constants.ts'
+import { MACHINE_HEADER } from '../constants.ts'
 
 /** How `free` prints. Mirrors Python's `FreeOptions`. */
 interface FreeOptions {

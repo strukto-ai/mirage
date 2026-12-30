@@ -26,8 +26,8 @@ from mirage.core.dropbox.constants import (
     DROPBOX_API_BASE,
     DROPBOX_CONTENT_BASE,
 )
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.transport import (
-    DropboxApiError,
     DropboxTokenManager,
     _token_url_of,
     dropbox_download,

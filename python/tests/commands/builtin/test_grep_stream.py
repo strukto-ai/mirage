@@ -2,18 +2,18 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from mirage.commands.builtin.constants import PROBE_BLOCK_BYTES
 from mirage.commands.builtin.generic.grep import parse_flags
-from mirage.commands.builtin.grep_binary import PROBE_BLOCK_BYTES, GrepFlags
 from mirage.commands.builtin.grep_stream import (
     open_grep,
     stream_config,
     stream_input,
 )
+from mirage.commands.builtin.types import GrepFlags
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -229,7 +229,7 @@ async def test_grep_keeps_its_errors_in_place_among_its_lines(
 
 _ROWS = (b"hit first\n",) + (b"miss\n",) * 14 + (b"hit last\n",)
 # A shell writer may fill the pipe past the chunk its reader accepted.
-_PIPE_PULLS = 1 + CAPACITY // CHUNK_SIZE
+_PIPE_PULLS = 1 + PIPE_CAPACITY // CHUNK_SIZE
 
 
 class _StreamedRAM(RAMVFS):

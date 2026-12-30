@@ -23,8 +23,8 @@ from mirage.commands.cli.builtin.himalaya.query import (
     page_window,
     uid_budget,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.transport import fetch_headers, list_message_uids
 from mirage.io.types import ByteSource, IOResult

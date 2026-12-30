@@ -35,7 +35,7 @@ from mirage.core.s3.transport import (
 )
 from mirage.core.s3.types import S3Conn
 from mirage.errors.fs import StaleReadError, eacces, enoent
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.stream import counted, slice_stream
 from mirage.io.types import materialize
 from mirage.observe.context import record, revision_for, start_op

@@ -24,8 +24,6 @@ import type { ResolvedSecret } from './types.ts'
 
 export const OP_SCHEME = 'op://'
 export const TOKEN_VAR = 'OP_SERVICE_ACCOUNT_TOKEN'
-export const INTEGRATION_NAME = 'mirage'
-
 // What `op://vault/item/notesPlain` addresses: an item's note is not
 // an `ItemField`, so it is folded in under the name the ref grammar
 // gives it rather than being invisible to a `key`.

@@ -17,11 +17,6 @@ from pydantic import ValidationError
 
 from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig, access_token_of
-from mirage.types import VFSName
-
-
-def test_email_vfs_name_exists():
-    assert VFSName.EMAIL == "email"
 
 
 def test_config_creation():

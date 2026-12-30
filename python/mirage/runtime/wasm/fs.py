@@ -75,8 +75,8 @@ from mirage.runtime.wasm.stat import (
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.utils.clock import system_now
+from mirage.utils.constants import CHAR_MODE
 from mirage.utils.dates import stamp_iso
-from mirage.utils.stat_view import CHAR_MODE
 
 logger = logging.getLogger(__name__)
 

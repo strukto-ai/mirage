@@ -27,7 +27,7 @@ from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue, WordKind
 from mirage.shell.constants import BUILTIN_GROUP
 from mirage.shell.types import BuiltinGroup, ShellBuiltin
-from mirage.types import FilterStream, Follow, LineFacts, PathSpec
+from mirage.types import FilterStream, Follow, LineFacts, PathSpec, word_text
 from mirage.workspace.lookup.types import ProgramLookup, WrapperOptions
 
 # Bash builtins the parser accepts but the executor cannot honor; they
@@ -761,7 +761,7 @@ def line_facts(
     ):
         return facts_of(name, {}, ())
     typed = [*first, *words[1:]]
-    argv = [w if isinstance(w, str) else w.raw_path for w in typed]
+    argv = [word_text(w) for w in typed]
     parsed = parse_command(spec, argv, cwd, runs)
     operands = [
         typed[i]

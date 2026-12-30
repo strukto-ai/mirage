@@ -18,7 +18,7 @@ import { mountsOf } from '../../utils/links.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { revisionFor } from '../../../../observe/context.ts'
 import { FileStat, FileType, type PathSpec } from '../../../../types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 

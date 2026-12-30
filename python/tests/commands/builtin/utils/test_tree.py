@@ -18,7 +18,8 @@ import posixpath
 import pytest
 
 from mirage.cache.index import NULL_INDEX
-from mirage.commands.builtin.utils.tree import Nested, depth_first
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

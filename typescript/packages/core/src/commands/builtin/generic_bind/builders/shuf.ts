@@ -14,7 +14,7 @@
 
 import { NO_WRITE_OP, facts, parseFlags, shufGeneric } from '../../generic/shuf.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 

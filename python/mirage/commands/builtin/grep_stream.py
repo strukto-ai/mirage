@@ -15,13 +15,10 @@
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 
-from mirage.commands.builtin.grep_binary import (
-    PROBE_BLOCK_BYTES,
-    GrepFlags,
-    group_line,
-)
+from mirage.commands.builtin.constants import PROBE_BLOCK_BYTES
+from mirage.commands.builtin.grep_binary import group_line
 from mirage.commands.builtin.grep_pushdown import SearchLookup
-from mirage.commands.builtin.types import RegexSyntax
+from mirage.commands.builtin.types import GrepFlags, RegexSyntax
 from mirage.commands.errors import UsageError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.stream import close_quietly

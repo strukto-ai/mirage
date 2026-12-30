@@ -20,7 +20,7 @@ import sys
 import pytest
 
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.binding import answer_of
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import LineExecutorMixin, ProcessExecutorMixin

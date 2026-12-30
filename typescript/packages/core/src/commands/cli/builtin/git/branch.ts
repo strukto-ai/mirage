@@ -15,12 +15,20 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
 import git from 'isomorphic-git'
-import { HEAD } from './constants.ts'
+import {
+  HEAD,
+  BRANCH_PREFIX,
+  REMOTE_PREFIX,
+  SYMREF_PREFIX,
+  COMMIT_TYPE,
+  IDENTITY,
+  ZERO,
+} from './constants.ts'
 import { dateClock } from './dates.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   AmbiguousArgumentError,
@@ -42,19 +50,16 @@ import {
 import { readOptional, writeFile } from './io.ts'
 
 import {
-  BRANCH_PREFIX,
   blockingRef,
   deleteRef,
   loadRefs,
   mapped,
   parseRefspec,
   readHead,
-  REMOTE_PREFIX,
-  SYMREF_PREFIX,
   validBranchName,
   writeRef,
 } from './refs.ts'
-import { filterWords, refFilter, withoutFilterValues, type RefFilter } from './ref_filter.ts'
+import { filterWords, refFilter, withoutFilterValues } from './ref_filter.ts'
 import { parseField } from './ref_fields.ts'
 import { formatRefs, listingFormat, sortRefs, usedFields, ValueTable } from './ref_format.ts'
 import {
@@ -74,7 +79,6 @@ import {
 import { configValues, configBool, repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import {
-  COMMIT,
   noteAmbiguity,
   refsNamed,
   resolveCommit,
@@ -82,7 +86,7 @@ import {
   trackingRef,
   unwrapped,
 } from './revparse.ts'
-import { append, entry, IDENTITY, logged, ZERO } from './reflog.ts'
+import { append, entry, logged } from './reflog.ts'
 import {
   RefKind,
   Track,
@@ -95,6 +99,7 @@ import {
   type RefSortKey,
   type RefUpstream,
   type Upstream,
+  type RefFilter,
 } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import {
@@ -107,7 +112,7 @@ import {
   requireVfs,
 } from './util.ts'
 import { systemNow } from '../../../../utils/clock.ts'
-import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
+import { GLOB_CHARS } from '../../../../utils/constants.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const REMOTE = 'remotes/'
@@ -175,7 +180,7 @@ async function create(
   }
   await refuseAmbiguous(repo, from, true)
   const commit = await unwrapped(repo, found, from)
-  if (commit.type !== COMMIT) throw new BranchPointError(commit.oid, commit.type, from)
+  if (commit.type !== COMMIT_TYPE) throw new BranchPointError(commit.oid, commit.type, from)
   const oid = commit.oid
   // Last, as it is for git: a ref whose path another ref already holds fails
   // when the lock is taken, so a bad start point is reported first.

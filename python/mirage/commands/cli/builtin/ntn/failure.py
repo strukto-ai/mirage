@@ -16,10 +16,10 @@ from collections.abc import Awaitable, Callable
 
 from mirage.commands.cli.constants import CLAP_EXIT
 from mirage.commands.cli.refusal import clap_conflict
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
-from mirage.core.notion.transport import NotionAPIError
+from mirage.core.notion.errors import NotionAPIError
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec

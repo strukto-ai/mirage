@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from mirage.commands.builtin.general.bc.command import bc
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult, materialize
@@ -335,7 +335,7 @@ import json
 import sys
 from mirage.core.api.base import ConfigClient
 from mirage.commands.builtin.general.bc.command import bc
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 async def run():
     output, io = await bc.__wrapped__(ConfigClient(), [], [], Context(

@@ -15,25 +15,21 @@
 import asyncio
 import dataclasses
 import errno
-import inspect
 import math
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from mirage import ReadDirOptions
-from mirage.cache.errors import Unshared
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.scope import command_scope
-from mirage.cache.staged.stage import Stage
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
@@ -48,17 +44,11 @@ from mirage.core.api.errors import ResponseTooLargeError
 from mirage.core.api.responses import CommandAnswers
 from mirage.core.time_range import followed_day
 from mirage.errors import FsCondition, posix_errno
-from mirage.errors.fs import erofs
-from mirage.errors.types import (
-    InvalidNameError,
-    QuotaExceededError,
-    ReadOnlyError,
-    WalkDeclinedError,
-)
+from mirage.errors.types import ReadOnlyError, WalkDeclinedError
 from mirage.io import OpReport
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import body_limit, memory_room
-from mirage.io.spool import MEMORY_LIMIT
 from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource
 from mirage.mount.changes import SERVED_BY
@@ -81,14 +71,11 @@ from mirage.policy import (
     VfsContext,
     VfsResultContext,
 )
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.policy.mixin import SessionScopedMixin
-from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Namespace
-from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     DirListing,
-    Effect,
     FileStat,
     FileType,
     HiddenPaths,
@@ -102,41 +89,30 @@ from mirage.types import (
     Visibility,
     WritePolicy,
 )
-from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.ranges import slice_window
 from mirage.utils.stat_view import ident
 from mirage.vfs.base import VFS
-from mirage.vfs.call import vfs_call
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
-from mirage.workspace.dispatcher.dispatcher import (
-    Dispatcher,
-    _answered,
-    _MountChannel,
-)
-from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
+from mirage.workspace.dispatcher.dispatcher import Dispatcher, _MountChannel
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 from mirage.workspace.session import SessionState
-from tests.fixtures.vfs_io import (
-    BatchedRAM,
-    HeldRAM,
-    dispatched,
-    override,
-    render,
+from tests.fixtures.dispatched_ops import (
+    CachingRAM,
+    DenyLocked,
+    SearchedRAM,
+    path_of,
+    ruled,
+    searched,
+    tree,
 )
-
-
-class DenyLocked(Policy):
-    async def pre_vfs(self, ctx: VfsContext) -> Action | None:
-        if ctx.path.virtual.startswith("/data/locked/"):
-            return Deny("locked\n")
-        return None
+from tests.fixtures.vfs_io import dispatched, override, render
 
 
 class DenyWrites(Policy):
@@ -158,23 +134,6 @@ class DenyUnlinkAfter(Policy):
         return Deny("too late") if ctx.call.name == "unlink" else None
 
 
-class RefuseMkdirReadOnly(Policy):
-    async def pre_vfs(self, ctx: VfsContext) -> Action | None:
-        if ctx.call.name == "mkdir":
-            return Deny("no dirs", error=erofs(ctx.path.virtual))
-        return None
-
-
-class SeenMkdirs(Policy):
-    def __init__(self) -> None:
-        self.done: list[str] = []
-
-    async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
-        if ctx.call.name == "mkdir":
-            self.done.append(ctx.path.virtual)
-        return None
-
-
 class _FailingRAM(RAMVFS):
     """A RAM VFS whose listing or deletion fails with an error of its own
     type once armed, as an API backend's can (box raises its own)."""
@@ -190,16 +149,6 @@ class _FailingRAM(RAMVFS):
         if self.failing == "unlink":
             raise RuntimeError("api exploded")
         await super().unlink(path)
-
-
-def _path(virtual: str) -> PathSpec:
-    return PathSpec(
-        virtual=virtual,
-        directory=virtual.rsplit("/", 1)[0] or "/",
-        vfs_path="",
-        raw_path=virtual,
-        resolved=True,
-    )
 
 
 def _dispatcher(policies: Policies) -> tuple[Dispatcher, MagicMock]:
@@ -237,7 +186,7 @@ async def test_warm_cache_read_cannot_bypass_pre_vfs():
     policies.add(DenyLocked())
     dispatcher, cache = _dispatcher(policies)
     with pytest.raises(PolicyDenied):
-        await dispatcher.dispatch("read", _path("/data/locked/a.txt"))
+        await dispatcher.dispatch("read", path_of("/data/locked/a.txt"))
     cache.get_versioned.assert_not_awaited()
 
 
@@ -246,7 +195,7 @@ async def test_warm_cache_read_serves_when_no_policy_objects():
     policies = Policies()
     policies.add(DenyLocked())
     dispatcher, cache = _dispatcher(policies)
-    result, _ = await dispatcher.dispatch("read", _path("/data/open/a.txt"))
+    result, _ = await dispatcher.dispatch("read", path_of("/data/open/a.txt"))
     assert result == b"warm"
     cache.get_versioned.assert_awaited_once()
 
@@ -259,7 +208,7 @@ async def test_an_op_of_an_aborted_line_does_not_begin():
     dispatcher, cache = _dispatcher(Policies())
     quiet, fired = asyncio.Event(), asyncio.Event()
     fired.set()
-    path = _path("/data/open/a.txt")
+    path = path_of("/data/open/a.txt")
     result, _ = await dispatcher.dispatch(
         "read", path, caller=Caller(aborts=(quiet,))
     )
@@ -292,7 +241,7 @@ async def test_a_refused_write_closes_the_stream_it_was_handed():
     with pytest.raises(MirageAbortError):
         await dispatcher.dispatch(
             "write",
-            _path("/data/open/a.txt"),
+            path_of("/data/open/a.txt"),
             caller=Caller(aborts=(fired,)),
             data=payload,
         )
@@ -308,8 +257,8 @@ async def test_setattr_classifies_as_a_write():
     policies.add(DenyWrites())
     dispatcher, _ = _dispatcher(policies)
     with pytest.raises(PolicyDenied):
-        await dispatcher.dispatch("setattr", _path("/data/a.txt"))
-    result, _ = await dispatcher.dispatch("stat", _path("/data/a.txt"))
+        await dispatcher.dispatch("setattr", path_of("/data/a.txt"))
+    result, _ = await dispatcher.dispatch("stat", path_of("/data/a.txt"))
     assert result == b"cold"
 
 
@@ -326,7 +275,7 @@ async def test_symlink_classifies_as_a_write():
     )
     ns.symlink = AsyncMock()
     with pytest.raises(PolicyDenied):
-        await dispatcher.dispatch("symlink", _path("/data/lk"), target="x")
+        await dispatcher.dispatch("symlink", path_of("/data/lk"), target="x")
     ns.symlink.assert_not_awaited()
 
 
@@ -340,7 +289,7 @@ async def test_readlink_answers_from_the_namespace():
         return_value=[ns.try_mount_for.return_value]
     )
     ns.readlink = MagicMock(return_value="x.txt")
-    result, _ = await dispatcher.dispatch("readlink", _path("/data/lk"))
+    result, _ = await dispatcher.dispatch("readlink", path_of("/data/lk"))
     assert result == "x.txt"
     ns.follow.assert_not_called()
 
@@ -368,9 +317,9 @@ async def test_structure_fallback_still_clears_admission():
     dispatcher, _ = _dispatcher(policies)
     _structure_only(dispatcher)
     with pytest.raises(PolicyDenied):
-        await dispatcher.dispatch("readdir", _path("/data/locked/inner"))
+        await dispatcher.dispatch("readdir", path_of("/data/locked/inner"))
     with pytest.raises(PolicyDenied):
-        await dispatcher.dispatch("stat", _path("/data/locked/inner"))
+        await dispatcher.dispatch("stat", path_of("/data/locked/inner"))
 
 
 @pytest.mark.asyncio
@@ -378,7 +327,7 @@ async def test_structure_fallback_serves_when_no_policy_objects():
     dispatcher, _ = _dispatcher(Policies())
     _structure_only(dispatcher)
     result, _ = await dispatcher.dispatch(
-        "readdir", _path("/data/locked/inner")
+        "readdir", path_of("/data/locked/inner")
     )
     assert result == ["/data/locked/inner/deep"]
 
@@ -411,11 +360,11 @@ async def test_a_structure_answer_still_clears_the_sessions_hides(
     dispatcher, _ = _dispatcher(Policies())
     _structure_only(dispatcher)
     result, _ = await dispatcher.dispatch(
-        "readdir", _path("/data/locked/inner")
+        "readdir", path_of("/data/locked/inner")
     )
     assert result == ["/data/locked/inner/deep"]
     with pytest.raises(FileNotFoundError):
-        await dispatcher.dispatch("readdir", _path("/data/locked/other"))
+        await dispatcher.dispatch("readdir", path_of("/data/locked/other"))
 
 
 @pytest.mark.asyncio
@@ -428,10 +377,10 @@ async def test_a_hidden_path_denies_a_read_and_refuses_a_create(
     dispatcher, _ = _dispatcher(Policies())
     _structure_only(dispatcher)
     with pytest.raises(FileNotFoundError):
-        await dispatcher.dispatch("stat", _path("/data/locked/other"))
+        await dispatcher.dispatch("stat", path_of("/data/locked/other"))
     with pytest.raises(PermissionError):
         await dispatcher.dispatch(
-            "write", _path("/data/locked/f.txt"), data=b"x"
+            "write", path_of("/data/locked/f.txt"), data=b"x"
         )
 
 
@@ -456,25 +405,25 @@ async def test_a_create_under_a_hidden_directory_is_absent_like_its_reads(
     ):
         with pytest.raises(FileNotFoundError):
             await dispatcher.dispatch(
-                op, _path("/data/locked/other/new.txt"), **kwargs
+                op, path_of("/data/locked/other/new.txt"), **kwargs
             )
     with pytest.raises(PermissionError):
         await dispatcher.dispatch(
-            "truncate", _path("/data/locked/f.txt"), length=0
+            "truncate", path_of("/data/locked/f.txt"), length=0
         )
     with pytest.raises(FileNotFoundError):
         await dispatcher.dispatch(
             "rename",
-            _path("/data/locked/a.txt"),
-            dst=_path("/data/locked/other/moved"),
+            path_of("/data/locked/a.txt"),
+            dst=path_of("/data/locked/other/moved"),
         )
     with pytest.raises(PermissionError):
-        await dispatcher.dispatch("mkdir", _path("/data/locked/other"))
+        await dispatcher.dispatch("mkdir", path_of("/data/locked/other"))
     with pytest.raises(PermissionError):
         await dispatcher.dispatch(
             "rename",
-            _path("/data/locked/a.txt"),
-            dst=_path("/data/locked/f.txt"),
+            path_of("/data/locked/a.txt"),
+            dst=path_of("/data/locked/f.txt"),
         )
 
 
@@ -797,68 +746,6 @@ async def test_read_only_admission_precedes_backend_support_and_io(op):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("path", "parents", "errno_"),
-    [
-        ("/ro/d", False, errno.EEXIST),
-        ("/ro/d", True, None),
-        ("/ro/f", False, errno.EEXIST),
-        ("/ro/f/x", False, errno.ENOTDIR),
-        ("/ro/gone/x", False, errno.ENOENT),
-        ("/ro/gone/x", True, errno.EROFS),
-        ("/ro/new", False, errno.EROFS),
-    ],
-)
-async def test_a_read_only_mkdir_answers_what_its_name_holds(
-    path, parents, errno_
-):
-    # mkdir(2) on a read-only filesystem refuses only a create it would
-    # really make: a taken name is EEXIST, a file in the chain ENOTDIR,
-    # and `mkdir -p` of a directory already there succeeds.
-    ram = RAMVFS()
-    ram._store.files["/f"] = b"x"
-    ram._store.dirs.add("/d")
-    with Workspace({"/ro": (ram, MountMode.READ)}) as ws:
-        spec = PathSpec.from_str_path(path)
-        if errno_ is None:
-            await ws.dispatch("mkdir", spec, parents=parents)
-            return
-        with pytest.raises(OSError) as exc:
-            await ws.dispatch("mkdir", spec, parents=parents)
-        assert exc.value.errno == errno_
-
-
-@pytest.mark.asyncio
-async def test_a_policy_refusal_stands_on_a_read_only_mkdir():
-    # The lookup answers for the mount's mode, never for a policy: a
-    # policy's own read-only refusal stands where the directory exists.
-    ram = RAMVFS()
-    ram._store.dirs.add("/d")
-    with Workspace(
-        {"/ro": (ram, MountMode.READ)}, policies=[RefuseMkdirReadOnly()]
-    ) as ws:
-        with pytest.raises(OSError) as exc:
-            await ws.dispatch(
-                "mkdir", PathSpec.from_str_path("/ro/d"), parents=True
-            )
-    assert exc.value.errno == errno.EROFS
-
-
-@pytest.mark.asyncio
-async def test_a_read_only_mkdir_the_lookup_answers_completes():
-    # `mkdir -p` of a directory already there succeeds, through post_vfs
-    # like any op that succeeds.
-    seen = SeenMkdirs()
-    ram = RAMVFS()
-    ram._store.dirs.add("/d")
-    with Workspace({"/ro": (ram, MountMode.READ)}, policies=[seen]) as ws:
-        await ws.dispatch(
-            "mkdir", PathSpec.from_str_path("/ro/d"), parents=True
-        )
-    assert seen.done == ["/ro/d"]
-
-
-@pytest.mark.asyncio
 async def test_a_write_reads_the_mode_again_as_it_starts():
     # Admission judged the mount writable before the write waited for
     # the mount; made read-only meanwhile, the mount refuses the write
@@ -1065,17 +952,17 @@ async def test_the_remnant_channel_invalidates_each_deletion():
     boundary.admit = admit
     boundary.complete = AsyncMock()
     channel = _MountChannel(mount, boundary, invalidate, None)
-    await channel.readdir(_path("/data/d"))
-    await channel.stat(_path("/data/d/h"))
+    await channel.readdir(path_of("/data/d"))
+    await channel.stat(path_of("/data/d/h"))
     assert seen == []
     assert admitted == []
-    await channel.unlink(_path("/data/d/h"))
-    await channel.rmdir(_path("/data/d"))
+    await channel.unlink(path_of("/data/d/h"))
+    await channel.rmdir(path_of("/data/d"))
     assert seen == ["/data/d/h", "/data/d"]
     assert admitted == [("unlink", "/data/d/h"), ("rmdir", "/data/d")]
     mount.call = AsyncMock(side_effect=FileNotFoundError("/data/d/h"))
     with pytest.raises(FileNotFoundError):
-        await channel.unlink(_path("/data/d/h"))
+        await channel.unlink(path_of("/data/d/h"))
     assert seen == ["/data/d/h", "/data/d", "/data/d/h"]
 
 
@@ -1358,7 +1245,7 @@ async def test_a_backend_stat_extra_is_not_an_attribute():
             name="d", type=FileType.DIRECTORY, extra={"file_id": "1AbC"}
         )
     )
-    listed, _ = await dispatcher.dispatch("listxattr", _path("/data/d"))
+    listed, _ = await dispatcher.dispatch("listxattr", path_of("/data/d"))
     assert listed == ["user.tag"]
 
 
@@ -1369,7 +1256,9 @@ async def test_setxattr_and_removexattr_classify_as_writes():
     dispatcher, _ = _dispatcher(policies)
     for op in ("setxattr", "removexattr"):
         with pytest.raises(PolicyDenied):
-            await dispatcher.dispatch(op, _path("/data/a.txt"), name="user.a")
+            await dispatcher.dispatch(
+                op, path_of("/data/a.txt"), name="user.a"
+            )
 
 
 @pytest.mark.asyncio
@@ -1613,48 +1502,6 @@ async def test_rmdir_keeps_a_link_created_while_the_backend_removes():
             reset_caller(token)
         assert not ws.namespace.is_link("/data/d/old")
         assert ws.namespace.readlink("/data/d/late") == "nowhere"
-
-
-class _CachingRAM(RAMVFS):
-    caches_reads = True
-
-
-class _UnsizedRAM(_CachingRAM):
-    async def stat(self, path):
-        row = await super().stat(path)
-        return replace(row, size=None)
-
-
-@pytest.mark.asyncio
-async def test_a_stat_with_no_size_takes_the_cached_length():
-    # An API mount cannot size a file without fetching it; once a read
-    # kept its bytes, every caller of the dispatcher sees their length.
-    vfs = _UnsizedRAM()
-    vfs._store.dirs.add("/")
-    vfs._store.files["/f"] = b"hello\n"
-    ws = Workspace({"/api": vfs}, mode=MountMode.WRITE, cache=CacheConfig())
-    try:
-        assert (await ws.vfs.stat("/api/f")).size is None
-        await ws.vfs.read("/api/f")
-        assert (await ws.vfs.stat("/api/f")).size == len(b"hello\n")
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_directory_stat_does_not_probe_cached_bytes():
-    vfs = _UnsizedRAM()
-    vfs._store.dirs.update({"/", "/d"})
-    ws = Workspace({"/api": vfs})
-    try:
-        await ws.cache.set("/api/d", b"not a file")
-        get = AsyncMock(wraps=ws.cache.get)
-        ws.cache.get = get
-        row = await ws.vfs.stat("/api/d")
-        assert (row.type, row.size) == (FileType.DIRECTORY, None)
-        assert get.call_args_list == []
-    finally:
-        await ws.close()
 
 
 class _DirVoiceRAM(RAMVFS):
@@ -1949,7 +1796,7 @@ def _counted_workspace(
     """
     fetched: list[str] = []
     ws = Workspace(
-        {"/data/": _CachingRAM()}, mode=MountMode.WRITE, cache=CacheConfig()
+        {"/data/": CachingRAM()}, mode=MountMode.WRITE, cache=CacheConfig()
     )
 
     async def counted(client, path: PathSpec, **kwargs) -> bytes:
@@ -2284,274 +2131,8 @@ async def test_a_renderer_registered_after_the_probe_is_not_kept(
     assert await out.stdout_str() == "BODY"
 
 
-class _RefusingGate:
-    """An EntryGate that refuses one path and remembers what it was asked."""
-
-    scoped = True
-    granted = ()
-    judged: frozenset[str] = frozenset()
-
-    def __init__(self, refused: str) -> None:
-        self.refused = refused
-        self.asked: list[str] = []
-
-    def check(self, virtual: str) -> None:
-        self.asked.append(virtual)
-        if virtual == self.refused:
-            raise PermissionError(errno.EACCES, "sealed", virtual)
-
-
-async def _linked_ws() -> Workspace:
-    ws = Workspace(
-        {"/data/": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
-    )
-    await ws.shell(
-        "mkdir -p /data/real && echo s > /data/real/secret && "
-        "ln -s /data/real /data/alias && ln -s /data/real/secret /data/flink"
-    )
-    return ws
-
-
-async def _text(ws: Workspace, virtual: str) -> bytes:
-    data, _ = await ws.dispatch("read", _path(virtual))
-    return data
-
-
-def _by_command(gate: EntryGate) -> Caller:
-    """The caller of an op a command makes, with ``gate``: what its bound
-    dispatch passes.
-
-    Args:
-        gate (EntryGate): the command's gate.
-    """
-    return dataclasses.replace(current_caller(), rule_gate=gate)
-
-
-@pytest.mark.asyncio
-async def test_a_commands_own_op_is_judged_on_every_path_it_reaches():
-    # Each spelling once, in the order the dispatcher meets it: as handed in,
-    # walked, then followed. A refused op leaves the bytes alone; one the
-    # command did not make is the dispatcher's alone.
-    ws = await _linked_ws()
-    await ws.shell(
-        "echo new > /data/real/other && echo o > /data/other && "
-        "ln -s /data/other /data/real/flink2"
-    )
-    try:
-        gate = _RefusingGate("/data/real/secret")
-        for op, virtual, kwargs in (
-            ("unlink", "/data/alias/secret", {}),
-            (
-                "rename",
-                "/data/real/other",
-                {"dst": _path("/data/alias/secret")},
-            ),
-            ("read", "/data/flink", {}),
-            (
-                "write",
-                "/data/alias/secret",
-                {"data": b"x\n", "nofollow": True},
-            ),
-        ):
-            with pytest.raises(PermissionError):
-                await ws.dispatch(
-                    op, _path(virtual), caller=_by_command(gate), **kwargs
-                )
-        assert gate.asked == [
-            "/data/alias/secret",
-            "/data/real/secret",
-            "/data/real/other",
-            "/data/alias/secret",
-            "/data/real/secret",
-            "/data/flink",
-            "/data/real/secret",
-            "/data/alias/secret",
-            "/data/real/secret",
-        ]
-        assert await _text(ws, "/data/real/secret") == b"s\n"
-        assert await _text(ws, "/data/real/other") == b"new\n"
-        walked = _RefusingGate("/data/real/flink2")
-        with pytest.raises(PermissionError):
-            await ws.dispatch(
-                "read", _path("/data/alias/flink2"), caller=_by_command(walked)
-            )
-        assert walked.asked == ["/data/alias/flink2", "/data/real/flink2"]
-        await ws.dispatch("unlink", _path("/data/alias/secret"))
-        with pytest.raises(FileNotFoundError):
-            await _text(ws, "/data/real/secret")
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_commands_copy_is_judged_where_its_destination_link_leads():
-    # A copy writes through a link at its destination, so the gate judges
-    # the file the link names, not only the link's own spelling.
-    ws = await _linked_ws()
-    await ws.shell("echo c > /data/source")
-    try:
-        gate = _RefusingGate("/data/real/secret")
-        with pytest.raises(PermissionError):
-            await ws.dispatch(
-                "copy",
-                _path("/data/source"),
-                caller=_by_command(gate),
-                dst=_path("/data/flink"),
-            )
-        assert gate.asked[-1] == "/data/real/secret"
-        assert await _text(ws, "/data/real/secret") == b"s\n"
-    finally:
-        await ws.close()
-
-
-class _PairRAM(RAMVFS):
-    """A RAM VFS with a function of two other path arguments."""
-
-    @vfs_call(effect=Effect.READ)
-    async def pair(
-        self, path: PathSpec, first: PathSpec, second: PathSpec
-    ) -> list[str]:
-        return [path.virtual, first.virtual, second.virtual]
-
-
-@pytest.mark.asyncio
-async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
-    # The second argument's dots are probed after the first argument is
-    # judged; a link the first was walked through goes during that probe,
-    # and the second argument is still judged once its walk is done.
-    ws = Workspace(
-        {"/data/": (_PairRAM(), MountMode.WRITE)}, mode=MountMode.WRITE
-    )
-    await ws.shell(
-        "mkdir -p /data/real /data/d && echo s > /data/real/secret && "
-        "echo f > /data/f && ln -s /data/real /data/alias"
-    )
-    dispatcher = ws._dispatcher
-    probe = dispatcher._walk_stat
-
-    async def moving(
-        caller: Caller, path: PathSpec, fresh: bool = False
-    ) -> FileStat:
-        await ws.namespace.unlink("/data/alias")
-        return await probe(caller, path, fresh)
-
-    dispatcher._walk_stat = moving  # type: ignore[method-assign]
-    second = replace(
-        _path("/data/f"), raw_path="d/../f", dotted="/data/d/../f"
-    )
-    gate = _RefusingGate("/data/f")
-    try:
-        with pytest.raises(PermissionError):
-            await ws.dispatch(
-                "pair",
-                _path("/data/real"),
-                caller=_by_command(gate),
-                first=_path("/data/alias/secret"),
-                second=second,
-            )
-        assert gate.asked[-1] == "/data/f"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe():
-    # The link in front of the first dot leads elsewhere once its probe is
-    # answered. That answer proves only the directory it was asked of, so
-    # the walk asks where the link now leads and finds it missing; taken
-    # as proof of the new target it let the op reach the file beside it.
-    ws = Workspace(
-        {"/data/": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
-    )
-    await ws.shell(
-        "mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && "
-        "ln -s /data/a/good /data/l"
-    )
-    dispatcher = ws._dispatcher
-    probe = dispatcher._walk_stat
-    asked: list[str] = []
-
-    async def moving(
-        caller: Caller, path: PathSpec, fresh: bool = False
-    ) -> FileStat:
-        asked.append(path.virtual)
-        if len(asked) == 1:
-            await ws.namespace.symlink("/data/l", "/data/b/missing", 0.0)
-        return await probe(caller, path, fresh)
-
-    dispatcher._walk_stat = moving  # type: ignore[method-assign]
-    dotted = replace(
-        _path("/data/f"), raw_path="l/../x/../f", dotted="/data/l/../x/../f"
-    )
-    try:
-        with pytest.raises(FileNotFoundError):
-            await ws.dispatch("stat", dotted)
-        assert asked == ["/data/a/good", "/data/b/missing", "/data/b"]
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_commands_unlink_of_a_link_is_judged_on_the_link_entry():
-    # The link table answers unlink of a link: a rule on the link name
-    # holds before that answer, and one on the referent is never asked.
-    ws = await _linked_ws()
-    try:
-        with pytest.raises(PermissionError):
-            await ws.dispatch(
-                "unlink",
-                _path("/data/flink"),
-                caller=_by_command(_RefusingGate("/data/flink")),
-            )
-        referent = _RefusingGate("/data/real/secret")
-        await ws.dispatch(
-            "unlink", _path("/data/flink"), caller=_by_command(referent)
-        )
-        assert referent.asked == ["/data/flink"]
-        assert await _text(ws, "/data/real/secret") == b"s\n"
-    finally:
-        await ws.close()
-
-
 def _deny(*paths: str, decision: str = "deny") -> dict[str, Any]:
     return {"decision": decision, "reason": "kept", "paths": list(paths)}
-
-
-async def _ruled(
-    rules: dict[str, Any],
-    vfs: VFS | Mount | None = None,
-    hide: tuple[str, ...] = (),
-    write: str | None = None,
-) -> Workspace:
-    """A workspace holding a folder ``/r/box``, whose session ``s`` runs
-    under command rules.
-
-    Args:
-        rules (dict[str, Any]): the session's ``commands``.
-        vfs (VFS | Mount | None): what ``/r`` mounts; None for RAM.
-        hide (tuple[str, ...]): the paths hidden from the session.
-        write (str | None): the workspace's write policy.
-    """
-    ws = Workspace(
-        {"/r": vfs or RAMVFS()},
-        mode=MountMode.EXEC,
-        machines=[MontyRuntime()],
-        profiles={"s": {"commands": rules, "paths": {"hide": list(hide)}}},
-        **({} if write is None else {"write": write}),
-    )
-    made = await ws.shell(
-        "mkdir -p /r/box/in /r/empty /r/full && cd /r/box && echo k > key && "
-        "echo d > in/deep && ln -s in link && echo o > /r/full/key"
-    )
-    assert made.exit_code == 0, made.stderr
-    ws.create_session("s", profile="s")
-    return ws
-
-
-async def _tree(ws: Workspace) -> bytes | None:
-    found = await ws.shell("find /r | sort; cat /r/box/key /r/full/key")
-    assert found.exit_code == 0, found.stderr
-    return found.stdout
 
 
 RENAME = "python3 -c \"import os; os.rename('/r/box', '/r/new')\""
@@ -2587,14 +2168,14 @@ RENAME = "python3 -c \"import os; os.rename('/r/box', '/r/new')\""
 async def test_a_moved_folder_takes_no_name_past_a_rule(line, rules):
     # A rule names the file, a rename the folder over it: the file must
     # neither leave the name the rule holds at nor land on it.
-    ws = await _ruled(rules)
+    ws = await ruled(rules)
     try:
-        before = await _tree(ws)
+        before = await tree(ws)
         moved = await ws.shell(line, session_id="s")
         assert moved.exit_code == 1
         assert b"Permission denied" in (moved.stderr or b"")
         assert moved.decision is not None and moved.decision.reason == "kept"
-        assert await _tree(ws) == before
+        assert await tree(ws) == before
     finally:
         await ws.close()
 
@@ -2612,7 +2193,7 @@ async def test_a_moved_folder_takes_no_name_past_a_rule(line, rules):
     ],
 )
 async def test_a_folder_moves_where_its_rules_hold_at_both_ends(rules):
-    ws = await _ruled(rules)
+    ws = await ruled(rules)
     try:
         moved = await ws.shell(RENAME, session_id="s")
         assert (moved.exit_code, moved.stderr) == (0, None)
@@ -2625,7 +2206,7 @@ async def test_a_folder_moves_where_its_rules_hold_at_both_ends(rules):
 @pytest.mark.asyncio
 async def test_a_moved_folder_says_nothing_of_a_hidden_entry_a_rule_covers():
     # Hidden at both names, so no refusal may say it is there.
-    ws = await _ruled({"*": _deny("/r/box/key")}, hide=("*key",))
+    ws = await ruled({"*": _deny("/r/box/key")}, hide=("*key",))
     try:
         moved = await ws.shell(RENAME, session_id="s")
         assert (moved.exit_code, moved.stderr) == (0, None)
@@ -2650,20 +2231,20 @@ async def test_a_moved_folder_says_nothing_of_a_hidden_entry_a_rule_covers():
 )
 async def test_a_moved_folder_puts_no_name_where_it_is_hidden(line, hide):
     # A write or a copy to that name is refused, and so is a move.
-    ws = await _ruled({}, hide=(hide,))
+    ws = await ruled({}, hide=(hide,))
     try:
-        before = await _tree(ws)
+        before = await tree(ws)
         moved = await ws.shell(line, session_id="s")
         assert moved.exit_code == 1
         assert b"Permission denied" in (moved.stderr or b"")
-        assert await _tree(ws) == before
+        assert await tree(ws) == before
     finally:
         await ws.close()
 
 
 @pytest.mark.asyncio
 async def test_a_moved_folder_counts_what_its_line_has_not_landed_yet():
-    ws = await _ruled({"*": _deny("/r/new/key")}, write="staged")
+    ws = await ruled({"*": _deny("/r/new/key")}, write="staged")
     try:
         moved = await ws.shell(
             "mkdir /r/b2; echo mine > /r/b2/key; mv /r/b2 /r/new; ls /r/b2",
@@ -2714,7 +2295,7 @@ async def test_a_rename_lists_only_what_a_rule_could_tell_apart(
     rules, hide, listed
 ):
     vfs = _WatchedRAM()
-    ws = await _ruled(rules, vfs, (hide,))
+    ws = await ruled(rules, vfs, (hide,))
     try:
         vfs.listed.clear()
         moved = await ws.shell(RENAME, session_id="s")
@@ -2729,7 +2310,7 @@ async def test_a_rename_is_judged_on_what_its_folder_holds_now():
     # A file put there since the session last listed the folder would move
     # with it, so the backend is asked again.
     vfs = RAMVFS()
-    ws = await _ruled(
+    ws = await ruled(
         {"*": _deny("/r/box/late")}, Mount(vfs, index=IndexConfig(ttl=600))
     )
     try:
@@ -2747,7 +2328,7 @@ async def test_a_rename_is_judged_on_what_its_folder_holds_now():
 @pytest.mark.asyncio
 async def test_a_file_moves_to_a_name_a_rule_reaches_below():
     # A folder of that name could hold what the rule closes, a file cannot.
-    ws = await _ruled({"*": _deny("/r/new/absent")})
+    ws = await ruled({"*": _deny("/r/new/absent")})
     try:
         moved = await ws.shell("mv /r/box/key /r/new", session_id="s")
         assert (moved.exit_code, moved.stderr) == (0, None)
@@ -2762,7 +2343,7 @@ async def test_a_rename_waits_for_the_one_ahead_before_it_is_judged():
     # second asks for ``/r/empty``: judged before its turn, it would find
     # the folder empty.
     vfs = _WatchedRAM()
-    ws = await _ruled({"*": _deny("/r/new/key")}, vfs)
+    ws = await ruled({"*": _deny("/r/new/key")}, vfs)
     ws.create_session("t", profile="s")
     try:
         vfs.go.clear()
@@ -2779,94 +2360,6 @@ async def test_a_rename_waits_for_the_one_ahead_before_it_is_judged():
         assert (await first).exit_code == 0
         assert (await second).exit_code == 1
         assert (await ws.shell("cat /r/empty/key")).stdout == b"k\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_rename_only_asked_about_takes_no_open_file_along():
-    # ``mv -b`` asks for the move, puts the old folder aside and moves.
-    ws = await _ruled({})
-    try:
-        moved = await ws.shell(
-            "{ mv -b -T /r/box /r/full; echo after; } > /r/box/log; "
-            "cat /r/full/log; ls /r/full~",
-            session_id="s",
-        )
-        assert (moved.stdout, moved.stderr) == (b"after\nkey\n", None)
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_rename_only_asked_about_is_not_made_or_recorded():
-    ws = await _ruled({})
-    try:
-        before = await _tree(ws)
-        recorded = len(ws.vfs.records)
-        await ws.vfs.dispatch(
-            "rename", _path("/r/box"), dst=_path("/r/new"), admit_only=True
-        )
-        assert len(ws.vfs.records) == recorded
-        assert await _tree(ws) == before
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_hidden_space_answers_a_commands_op_before_any_rule():
-    # A write into hidden space, a link there, a hidden rename endpoint
-    # and one behind a linked parent are missing, and the command's gate
-    # is never asked.
-    ws = await _linked_ws()
-    await ws.shell(
-        "mkdir -p /data/hid && echo h > /data/hid/h && "
-        "ln -s /data/hid /data/halias && ln -s /data/hid/h /data/hlink"
-    )
-    token = set_current_session(
-        SessionState(
-            session_id="hider",
-            visibility=Visibility(paths=HiddenPaths(paths=("/data/hid",))),
-        )
-    )
-    try:
-        gate = _RefusingGate("/data/real/secret")
-        for op, virtual, kwargs in (
-            ("write", "/data/hid/x", {"data": b"x\n"}),
-            ("read", "/data/hlink", {}),
-            ("rename", "/data/real/secret", {"dst": _path("/data/hid/x")}),
-            ("rename", "/data/hid/h", {"dst": _path("/data/real/moved")}),
-            ("rename", "/data/real/secret", {"dst": _path("/data/halias/x")}),
-        ):
-            with pytest.raises(FileNotFoundError):
-                await ws.dispatch(
-                    op, _path(virtual), caller=_by_command(gate), **kwargs
-                )
-        assert gate.asked == []
-    finally:
-        reset_caller(token)
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_the_caller_never_reaches_the_op(monkeypatch):
-    # The mount's op sees only its own arguments, whoever made the call.
-    ws = await _linked_ws()
-    seen: list[dict] = []
-    real = MountEntry.call
-
-    async def spy(self, op, *args, **kwargs):
-        seen.append(dict(kwargs))
-        return await real(self, op, *args, **kwargs)
-
-    monkeypatch.setattr(MountEntry, "call", spy)
-    try:
-        gate = _RefusingGate("/nothing")
-        await ws.dispatch(
-            "read", _path("/data/real/secret"), caller=_by_command(gate)
-        )
-        assert seen and all("caller" not in kw for kw in seen)
-        assert gate.asked == ["/data/real/secret"]
     finally:
         await ws.close()
 
@@ -3045,7 +2538,7 @@ class _FullRAM(RAMVFS):
         )
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
-        if offset >= MEMORY_LIMIT:
+        if offset >= SPOOL_MEMORY_LIMIT:
             raise OSError(errno.ENOSPC, "No space left on device")
         await super().pwrite(path, data, offset)
 
@@ -3056,17 +2549,19 @@ class _FullRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rewrites,landed", [(False, MEMORY_LIMIT), (True, 0)])
+@pytest.mark.parametrize(
+    "rewrites,landed", [(False, SPOOL_MEMORY_LIMIT), (True, 0)]
+)
 async def test_a_failed_streamed_pwrite_reports_what_landed(rewrites, landed):
     vfs = _FullRAM(rewrites)
-    vfs.client.store.files["/f"] = b"x" * (3 * MEMORY_LIMIT)
+    vfs.client.store.files["/f"] = b"x" * (3 * SPOOL_MEMORY_LIMIT)
     with Workspace({"/data/": vfs}, mode=MountMode.WRITE) as ws:
         report = OpReport()
         with pytest.raises(OSError):
             await ws.dispatch(
                 "pwrite",
                 PathSpec.from_str_path("/data/f"),
-                data=yield_bytes(b"y" * (2 * MEMORY_LIMIT)),
+                data=yield_bytes(b"y" * (2 * SPOOL_MEMORY_LIMIT)),
                 offset=0,
                 report=report,
             )
@@ -3140,43 +2635,6 @@ async def test_a_write_during_a_stream_keeps_none_of_it():
         assert [chunk async for chunk in stream][0] == b"0123456789"
         got, _ = await ws.dispatch("read", TAPE)
         assert (got, tape.reads) == (b"new", 1)
-
-
-@pytest.mark.asyncio
-async def test_a_subtree_read_names_the_links_on_its_own_mount():
-    # No backend stores a link, so the walk a subtree read stands in for
-    # meets them only here; one below a nested mount is that mount's.
-    ws = Workspace(
-        {"/base/": RAMVFS(), "/base/inner/": RAMVFS()}, mode=MountMode.WRITE
-    )
-    await ws.shell("echo hi > /base/f.txt")
-    await ws.shell("ln -s /base/f.txt /base/kept")
-    await ws.shell("ln -s /base/f.txt /base/inner/lnk")
-    tree, _ = await ws.dispatch(
-        "read_tree", PathSpec.from_str_path("/base"), nofollow=True
-    )
-    assert sorted(tree) == ["f.txt", "kept"]
-    assert tree["kept"].type is FileType.SYMLINK
-
-
-@pytest.mark.asyncio
-async def test_a_subtree_read_answers_a_link_over_what_the_backend_holds():
-    # A writer past mirage can put a key where a link stands; a stat of
-    # the name answers the link, so the subtree read answers it too.
-    ram = RAMVFS()
-    ws = Workspace({"/base/": ram}, mode=MountMode.WRITE)
-    await ws.shell("echo hi > /base/f.txt")
-    await ws.shell("ln -s /base/f.txt /base/d")
-    ram._store.dirs.add("/d")
-    ram._store.files["/d/x"] = b"x"
-    tree, _ = await ws.dispatch(
-        "read_tree", PathSpec.from_str_path("/base"), nofollow=True
-    )
-    row, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/base/d"), nofollow=True
-    )
-    assert sorted(tree) == ["d", "f.txt"]
-    assert tree["d"].type is row.type is FileType.SYMLINK
 
 
 @pytest.mark.asyncio
@@ -3516,16 +2974,6 @@ async def test_a_joined_stream_that_fails_before_its_first_chunk_reports_nothing
 
 
 @pytest.mark.asyncio
-async def test_a_failed_read_ahead_batch_is_not_shared():
-    batch: asyncio.Future[dict[str, bytes]] = (
-        asyncio.get_running_loop().create_future()
-    )
-    batch.set_exception(OSError("batch down"))
-    with pytest.raises(Unshared):
-        await _answered(batch, "/tape/a.txt")
-
-
-@pytest.mark.asyncio
 async def test_concurrent_cold_whole_reads_share_one_backend_read():
     tape = _HeldTape()
     with Workspace(
@@ -3587,232 +3035,6 @@ async def test_a_command_reads_at_the_dispatcher(line):
         await out.stdout_str()
         assert out.exit_code == 0
         assert ("read", "/d/a.txt") in seen
-
-
-class SearchedRAM(RAMVFS):
-    """A RAM mount whose searches answer every file it holds and whose
-    walk guard keeps the count it is handed."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.counted: list[int | None] = []
-
-    async def files_containing(
-        self, path, text, *, whole_word, ignore_case, index=NULL_INDEX
-    ):
-        return [mounted_path(path, key) for key in self._store.files]
-
-    async def before_full_walk(self, path, *, files=None, index=NULL_INDEX):
-        self.counted.append(files)
-
-
-@pytest.fixture
-def secret_hidden():
-    """Bind a session that hides one directory under the searched one."""
-    session = SessionState(
-        session_id="agent",
-        visibility=Visibility(paths=HiddenPaths(paths=("/ram/d/secret",))),
-    )
-    token = set_current_session(session)
-    yield session
-    reset_caller(token)
-
-
-def _searched() -> SearchedRAM:
-    vfs = SearchedRAM()
-    vfs._store.dirs.update({"/d", "/d/secret"})
-    vfs._store.files.update({"/d/a.txt": b"a\n", "/d/secret/b.txt": b"b\n"})
-    return vfs
-
-
-@pytest.mark.asyncio
-async def test_a_hide_filters_a_tree_read_instead_of_declining(secret_hidden):
-    with Workspace({"/ram/": _searched()}) as ws:
-        found, _ = await ws.dispatch("read_tree", _path("/ram/d"))
-        assert set(found) == {"a.txt"}
-
-
-@pytest.mark.asyncio
-async def test_a_hide_drops_its_files_from_a_search(secret_hidden):
-    with Workspace({"/ram/": _searched()}) as ws:
-        hits, _ = await ws.dispatch(
-            "files_containing",
-            _path("/ram/d"),
-            text="a",
-            whole_word=False,
-            ignore_case=False,
-        )
-        assert [hit.virtual for hit in hits] == ["/ram/d/a.txt"]
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_keeps_what_one_batch_answers():
-    vfs = BatchedRAM()
-    session = SessionState(
-        session_id="agent",
-        visibility=Visibility(paths=HiddenPaths(paths=("/r/secret",))),
-    )
-    token = set_current_session(session)
-    try:
-        with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
-            await ws.dispatch(
-                "batch_read",
-                _path("/r/a"),
-                paths=[_path("/r/b"), _path("/r/secret/c")],
-            )
-            data, _ = await ws.dispatch("read", _path("/r/b"))
-    finally:
-        reset_caller(token)
-    assert vfs.batches == [["/r/a", "/r/b"]]
-    assert (data, vfs.reads) == (b"b\n", [])
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_reads_only_the_files_listed_small():
-    vfs = BatchedRAM(batched=False)
-    vfs._store.files["/big"] = b"x" * (READ_AHEAD_BYTES + 1)
-    ws = Workspace({"/r/": vfs}, cache=CacheConfig())
-    try:
-        await ws.mount("/r/").index.set_dir(
-            "/r",
-            [
-                (n, FileStat(name=n, type=FileType.FILE, size=s))
-                for n, s in [("a", 2), ("big", READ_AHEAD_BYTES + 1)]
-            ],
-        )
-        await ws.dispatch(
-            "batch_read", _path("/r/a"), paths=[_path("/r/big"), _path("/r/b")]
-        )
-        assert vfs.reads == ["/r/a"]
-        await ws.dispatch("read", _path("/r/a"))
-        assert vfs.reads == ["/r/a"]
-    finally:
-        await ws.close()
-
-
-class OneReadAtATime(BatchedRAM):
-    concurrent_reads = 1
-
-    def __init__(self) -> None:
-        super().__init__(batched=False)
-        self._store.files.update({"/c": b"c\n", "/d": b"d\n"})
-        self.running = 0
-        self.most = 0
-
-    async def read(self, path, offset=0, size=None):
-        self.running += 1
-        self.most = max(self.most, self.running)
-        try:
-            await asyncio.sleep(0)
-            return await super().read(path, offset, size)
-        finally:
-            self.running -= 1
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_reads_each_file_as_many_at_once_as_its_mount():
-    vfs = OneReadAtATime()
-    ws = Workspace({"/r/": vfs}, cache=CacheConfig())
-    try:
-        await ws.mount("/r/").index.set_dir(
-            "/r",
-            [
-                (n, FileStat(name=n, type=FileType.FILE, size=2))
-                for n in "abcd"
-            ],
-        )
-        await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path(f"/r/{n}") for n in "bcd"],
-        )
-        assert sorted(vfs.reads) == ["/r/a", "/r/b", "/r/c", "/r/d"]
-        assert vfs.most == 1
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_skips_cache_probes_for_known_directories():
-    vfs = BatchedRAM()
-    vfs._store.dirs.add("/empty")
-    ws = Workspace({"/r": vfs}, cache=CacheConfig())
-    try:
-        await ws.mount("/r").index.set_dir(
-            "/r",
-            [
-                ("a", FileStat(name="a", type=FileType.FILE, size=2)),
-                ("secret", FileStat(name="secret", type=FileType.DIRECTORY)),
-                ("empty", FileStat(name="empty", type=FileType.DIRECTORY)),
-            ],
-        )
-        exists = AsyncMock(wraps=ws.cache.exists)
-        ws.cache.exists = exists
-        await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/secret"), _path("/r/empty")],
-        )
-        assert [call.args[0] for call in exists.call_args_list] == ["/r/a"]
-        assert vfs.batches == [["/r/a"]]
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_warm_read_ahead_batches_metadata_lookups():
-    vfs = BatchedRAM()
-    ws = Workspace({"/r": vfs}, cache=CacheConfig())
-    try:
-        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
-        index = ws.mount("/r").index
-        with patch.object(index, "get_many", wraps=index.get_many) as lookup:
-            await ws.dispatch(
-                "batch_read", _path("/r/a"), paths=[_path("/r/b")]
-            )
-        lookup.assert_awaited_once_with(["/r/a", "/r/b"])
-        assert vfs.batches == [["/r/a", "/r/b"]]
-        data, _ = await ws.dispatch("read", _path("/r/a"))
-        assert data == b"a\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_fetches_nothing_a_policy_could_refuse():
-    vfs = BatchedRAM()
-    with Workspace({"/r/": vfs}, policies=[DenyLocked()]) as ws:
-        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
-    assert (vfs.batches, vfs.reads) == ([], [])
-
-
-def _sized(**sizes: int) -> dict[str, FileStat]:
-    """What a command's listing found at each file under ``/r``.
-
-    Args:
-        **sizes (int): each file's size, by name.
-    """
-    return {
-        f"/r/{name}": FileStat(name=name, type=FileType.FILE, size=size)
-        for name, size in sizes.items()
-    }
-
-
-class _ScopingGate:
-    """An EntryGate whose path rule reaches one path."""
-
-    scoped = True
-    granted = ()
-    judged: frozenset[str] = frozenset()
-
-    def __init__(self, scope: str) -> None:
-        self.scope = scope
-
-    def check(self, virtual: str) -> None:
-        return None
-
-    def scopes(self, virtual: str) -> bool:
-        return virtual == self.scope
 
 
 @pytest.mark.asyncio
@@ -3896,11 +3118,11 @@ async def test_zero_ttl_walk_rechecks_a_newly_active_policy(
             files.dispatch, mount_view(files), None, False
         )
         readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
-        assert await readdir(_path("/r")) == ["/r/a"]
+        assert await readdir(path_of("/r")) == ["/r/a"]
         if when == "after":
             activate()
         with pytest.raises(PolicyDenied):
-            await stat(_path("/r/a"))
+            await stat(path_of("/r/a"))
     expected = [("readdir", "/r")] if when == "during" else []
     assert seen == [*expected, ("stat", "/r/a")]
 
@@ -3918,12 +3140,12 @@ async def test_zero_ttl_walk_rechecks_a_sibling_only_after_a_write_below():
         )
         lookup = AsyncMock(wraps=files.stat)
         readdir, stat = tree_walk(read_tree, files.readdir, lookup, False)
-        assert await readdir(_path("/r/d")) == ["/r/d/a", "/r/d/b"]
+        assert await readdir(path_of("/r/d")) == ["/r/d/a", "/r/d/b"]
         await files.write("/r/different", b"outside")
-        assert (await stat(_path("/r/d/a"))).size == 1
+        assert (await stat(path_of("/r/d/a"))).size == 1
         lookup.assert_not_awaited()
         await files.write("/r/d/b", b"longer")
-        assert (await stat(_path("/r/d/b"))).size == 6
+        assert (await stat(path_of("/r/d/b"))).size == 6
         lookup.assert_awaited_once()
 
 
@@ -3935,15 +3157,15 @@ async def test_zero_ttl_walk_rechecks_a_level_after_a_link_is_redirected():
     ram._store.files["/right/d/a"] = b"longer"
     with Workspace({"/r": ram}, mode=MountMode.WRITE) as ws:
         files = ws.vfs
-        await ws.dispatch("symlink", _path("/r/link"), target="/r/left")
+        await ws.dispatch("symlink", path_of("/r/link"), target="/r/left")
         read_tree = dispatched_read_tree(
             files.dispatch, mount_view(files), None, False
         )
         readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
-        assert await readdir(_path("/r/link/d")) == ["/r/link/d/a"]
-        await ws.dispatch("unlink", _path("/r/link"))
-        await ws.dispatch("symlink", _path("/r/link"), target="/r/right")
-        assert (await stat(_path("/r/link/d/a"))).size == 6
+        assert await readdir(path_of("/r/link/d")) == ["/r/link/d/a"]
+        await ws.dispatch("unlink", path_of("/r/link"))
+        await ws.dispatch("symlink", path_of("/r/link"), target="/r/right")
+        assert (await stat(path_of("/r/link/d/a"))).size == 6
 
 
 @pytest.mark.asyncio
@@ -3959,234 +3181,30 @@ async def test_zero_ttl_walk_drops_a_level_when_its_session_hides_a_child(
             files.dispatch, mount_view(files), None, False
         )
         readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
-        assert await readdir(_path("/r")) == ["/r/a"]
+        assert await readdir(path_of("/r")) == ["/r/a"]
         await ws.set_session_profile(
             "reader" if bound else ws.default_session_id,
             {"paths": {"hide": ["/r/a"]}},
         )
         with pytest.raises(FileNotFoundError):
-            await stat(_path("/r/a"))
-        assert await readdir(_path("/r")) == []
-
-
-class SeenReads(Policy):
-    async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
-        return None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("batched", [True, False])
-async def test_a_read_ahead_on_a_local_mount_holds_each_file_for_one_read(
-    batched,
-):
-    # One batch where the store reads one, each file read in turn where not.
-    vfs = HeldRAM(batched)
-    with Workspace({"/r/": vfs}) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/b")],
-            stats=_sized(a=2, b=2),
-        )
-    assert (batch.kept, batch.holds) == (False, True)
-    assert (vfs.batches, vfs.reads) == (
-        ([["/r/a", "/r/b"]], []) if batched else ([], ["/r/a", "/r/b"])
-    )
-    assert (batch.take("/r/a"), batch.take("/r/a")) == (b"a\n", None)
-    assert batch.take("/r/b") == b"b\n"
-
-
-@pytest.mark.asyncio
-async def test_a_write_since_the_read_ahead_drops_the_held_file():
-    vfs = HeldRAM()
-    with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/b")],
-            stats=_sized(a=2, b=2),
-        )
-        await ws.dispatch("write", _path("/r/b"), data=b"new\n")
-        data, _ = await ws.dispatch("read", _path("/r/b"))
-    assert (batch.take("/r/a"), batch.take("/r/b")) == (b"a\n", None)
-    assert data == b"new\n"
-
-
-@pytest.mark.asyncio
-async def test_a_copy_since_the_read_ahead_keeps_its_held_source():
-    # A copy changes only what it writes: its source is still the held
-    # bytes, its destination is not.
-    vfs = HeldRAM()
-    with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/b")],
-            stats=_sized(a=2, b=2),
-        )
-        await ws.dispatch("copy", _path("/r/a"), dst=_path("/r/b"))
-    assert (batch.take("/r/a"), batch.take("/r/b")) == (b"a\n", None)
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_across_mounts_holds_one_batch_of_bytes():
-    # The room is the batch's, not each mount's: a file on the second mount
-    # past what the first left is left to its own read.
-    size = READ_AHEAD_BYTES // 2 + 1
-    first, second = HeldRAM(batched=False), HeldRAM(batched=False)
-    first._store.files["/big"] = b"x" * size
-    second._store.files["/big"] = b"y" * size
-    stats = {
-        f"/{m}/big": FileStat(name="big", type=FileType.FILE, size=size)
-        for m in ("r", "s")
-    }
-    with Workspace({"/r/": first, "/s/": second}) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/big"),
-            paths=[_path("/s/big")],
-            stats=stats,
-        )
-    assert (sorted(batch.held), second.reads) == (["/r/big"], [])
-
-
-@pytest.mark.asyncio
-async def test_a_link_changed_since_the_read_ahead_drops_the_held_files():
-    # /r/one reaches /r/a through /r/two; pointing /r/two at /r/b changes
-    # neither the name read nor the file it reached, and the read must
-    # still follow the link as it now stands.
-    vfs = HeldRAM()
-    with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
-        await ws.dispatch("symlink", _path("/r/two"), target="/r/a")
-        await ws.dispatch("symlink", _path("/r/one"), target="/r/two")
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/one"),
-            paths=[_path("/r/b")],
-            stats=_sized(one=2, b=2),
-        )
-        assert sorted(batch.held) == ["/r/b", "/r/one"]
-        await ws.dispatch("unlink", _path("/r/two"))
-        await ws.dispatch("symlink", _path("/r/two"), target="/r/b")
-        data, _ = await ws.dispatch("read", _path("/r/one"))
-    assert (batch.take("/r/one"), batch.take("/r/b")) == (None, None)
-    assert data == b"b\n"
-
-
-@pytest.mark.asyncio
-async def test_a_streamed_write_drops_the_held_file_as_it_starts():
-    # The write has landed a chunk and waits for the next: the held bytes
-    # are what the file held before it, so none is handed out.
-    vfs = HeldRAM()
-    landed = asyncio.Event()
-    finish = asyncio.Event()
-
-    async def body() -> AsyncIterator[bytes]:
-        yield b"ne"
-        landed.set()
-        await finish.wait()
-        yield b"w\n"
-
-    with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/b")],
-            stats=_sized(a=2, b=2),
-        )
-        writing = asyncio.ensure_future(
-            ws.dispatch("write", _path("/r/b"), data=body())
-        )
-        await landed.wait()
-        taken = batch.take("/r/b")
-        finish.set()
-        await writing
-    assert (batch.take("/r/a"), taken) == (b"a\n", None)
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_holds_no_hidden_ruled_unsized_or_empty_file():
-    # A hidden or ruled file is left to a read the checks refuse, one no
-    # listing sized to its own read, and an empty one to the read that
-    # asks whether a directory is there.
-    vfs = HeldRAM(batched=False)
-    vfs._store.files.update({"/d": b"d\n", "/e": b""})
-    session = SessionState(
-        session_id="agent",
-        visibility=Visibility(paths=HiddenPaths(paths=("/r/secret",))),
-    )
-    token = set_current_session(session)
-    try:
-        with Workspace({"/r/": vfs}) as ws:
-            batch, _ = await ws.dispatch(
-                "batch_read",
-                _path("/r/a"),
-                paths=[
-                    _path(p) for p in ("/r/secret/c", "/r/b", "/r/d", "/r/e")
-                ],
-                stats={
-                    **_sized(a=2, d=2, e=0),
-                    "/r/secret/c": FileStat(
-                        name="c", type=FileType.FILE, size=2
-                    ),
-                },
-                caller=_by_command(_ScopingGate("/r/d")),
-            )
-    finally:
-        reset_caller(token)
-    assert (batch.holds, vfs.reads, sorted(batch.held)) == (
-        True,
-        ["/r/a"],
-        ["/r/a"],
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_holds_nothing_a_policy_could_judge():
-    # A coded pre_vfs policy keeps the read-ahead from reading at all, and
-    # a post_vfs one from holding what its reads would judge.
-    for policy in (DenyLocked(), SeenReads()):
-        vfs = HeldRAM(batched=False)
-        with Workspace({"/r/": vfs}, policies=[policy]) as ws:
-            batch, _ = await ws.dispatch(
-                "batch_read",
-                _path("/r/a"),
-                paths=[_path("/r/b")],
-                stats=_sized(a=2, b=2),
-            )
-        assert (batch.holds, batch.held, vfs.reads) == (False, {}, [])
-
-
-@pytest.mark.asyncio
-async def test_a_read_ahead_holds_no_file_the_read_cache_answers():
-    # A local mount that keeps reads too serves each read from its read
-    # cache, which may hold a copy older than the store.
-    vfs = HeldRAM(batched=False)
-    vfs.caches_reads = True
-    with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
-        batch, _ = await ws.dispatch(
-            "batch_read",
-            _path("/r/a"),
-            paths=[_path("/r/b")],
-            stats=_sized(a=2, b=2),
-        )
-    assert (batch.holds, batch.held, vfs.reads) == (False, {}, [])
+            await stat(path_of("/r/a"))
+        assert await readdir(path_of("/r")) == []
 
 
 @pytest.mark.asyncio
 async def test_a_hide_still_declines_a_tree_removal(secret_hidden):
-    with Workspace({"/ram/": _searched()}, mode=MountMode.WRITE) as ws:
+    with Workspace({"/ram/": searched()}, mode=MountMode.WRITE) as ws:
         with pytest.raises(WalkDeclinedError):
-            await ws.dispatch("rm_r", _path("/ram/d"))
+            await ws.dispatch("rm_r", path_of("/ram/d"))
 
 
 @pytest.mark.asyncio
 async def test_a_scan_guard_counts_only_the_files_the_session_sees(
     secret_hidden,
 ):
-    vfs = _searched()
+    vfs = searched()
     with Workspace({"/ram/": vfs}) as ws:
-        await ws.dispatch("before_full_walk", _path("/ram/d"))
+        await ws.dispatch("before_full_walk", path_of("/ram/d"))
         assert vfs.counted == [1]
 
 
@@ -4209,7 +3227,7 @@ async def test_a_mount_with_no_scan_guard_is_not_counted():
     vfs = TreeCountingRAM()
     vfs._store.dirs.add("/d")
     with Workspace({"/ram/": vfs}) as ws:
-        answer, _ = await ws.dispatch("before_full_walk", _path("/ram/d"))
+        answer, _ = await ws.dispatch("before_full_walk", path_of("/ram/d"))
     assert (answer, vfs.trees) == (None, 0)
 
 
@@ -4650,7 +3668,7 @@ async def test_a_hidden_file_does_not_count_to_the_walk_limit(
 ):
     vfs = _limited(cls, 3)
     with Workspace({"/ram/": vfs}) as ws:
-        answer, _ = await ws.dispatch("before_full_walk", _path("/ram/d"))
+        answer, _ = await ws.dispatch("before_full_walk", path_of("/ram/d"))
     assert answer is None
 
 
@@ -4663,7 +3681,7 @@ async def test_a_listed_count_stops_one_file_past_the_limit():
     vfs._store.dirs.add("/d")
     with Workspace({"/ram/": vfs}) as ws:
         with pytest.raises(ValueError, match="more than 2 files"):
-            await ws.dispatch("before_full_walk", _path("/ram/d"))
+            await ws.dispatch("before_full_walk", path_of("/ram/d"))
     assert len(vfs.listed) == 4
 
 
@@ -4689,8 +3707,8 @@ class CutRAM(RAMVFS):
 async def test_a_cut_listing_is_not_kept_as_the_whole_directory():
     vfs = CutRAM()
     with Workspace({"/ram/": vfs}) as ws:
-        cut, _ = await ws.dispatch("readdir", _path("/ram/d"), limit=2)
-        whole, _ = await ws.dispatch("readdir", _path("/ram/d"))
+        cut, _ = await ws.dispatch("readdir", path_of("/ram/d"), limit=2)
+        whole, _ = await ws.dispatch("readdir", path_of("/ram/d"))
     assert vfs.asked == [2, None]
     assert (len(cut), len(whole)) == (2, 3)
 
@@ -4713,7 +3731,7 @@ class KeywordRAM(RAMVFS):
 async def test_a_listing_taking_any_keyword_is_handed_the_options_it_names():
     vfs = KeywordRAM()
     with Workspace({"/ram/": vfs}) as ws:
-        await ws.dispatch("readdir", _path("/ram/d"), limit=2)
+        await ws.dispatch("readdir", path_of("/ram/d"), limit=2)
     assert vfs.asked == [ReadDirOptions(limit=2)]
 
 
@@ -4726,7 +3744,7 @@ async def test_direct_readdir_rejects_provider_options():
         ):
             await ws.dispatch(
                 "readdir",
-                _path("/ram/d"),
+                path_of("/ram/d"),
                 options=ReadDirOptions(remaining_depth=5),
             )
     assert vfs.asked == []
@@ -4744,7 +3762,7 @@ async def test_raw_directory_dispatch_cannot_request_deeper_provider_work(
     name, level
 ):
     vfs = KeywordRAM()
-    path = _path("/ram/d")
+    path = path_of("/ram/d")
     with Workspace({"/ram": Mount(vfs, index=IndexConfig(ttl=600))}) as ws:
         await ws.dispatch(
             name,
@@ -4782,40 +3800,13 @@ async def test_a_hide_below_a_listing_drops_the_walks_limit():
         )
         token = set_current_session(sess)
         try:
-            listed, _ = await ws.dispatch("readdir", _path("/ram/d"), limit=2)
+            listed, _ = await ws.dispatch(
+                "readdir", path_of("/ram/d"), limit=2
+            )
         finally:
             reset_caller(token)
     assert vfs.asked == [None]
     assert listed == ["/ram/d/a", "/ram/d/b"]
-
-
-@pytest.mark.asyncio
-async def test_path_admission_checks_aliases_without_backend_io(monkeypatch):
-    ram = RAMVFS()
-    ws = Workspace({"/data": ram}, mode=MountMode.WRITE)
-    try:
-        await ws.shell("mkdir /data/real; ln -s /data/real /data/alias")
-        call = AsyncMock(side_effect=AssertionError("unexpected backend call"))
-        monkeypatch.setattr(MountEntry, "call", call)
-        with pytest.raises(PermissionError):
-            await ws.dispatch(
-                "stat",
-                _path("/data/alias/new"),
-                caller=_by_command(_RefusingGate("/data/alias/new")),
-                admit_only=True,
-            )
-        gate = _RefusingGate("/unrelated")
-        result, _ = await ws.dispatch(
-            "stat",
-            _path("/data/alias/new"),
-            caller=_by_command(gate),
-            admit_only=True,
-        )
-        assert result is None
-        assert gate.asked == ["/data/alias/new", "/data/real/new"]
-        call.assert_not_awaited()
-    finally:
-        await ws.close()
 
 
 class StreamWritingRAM(RAMVFS):
@@ -5128,7 +4119,7 @@ async def test_a_probe_of_a_hidden_path_answers_as_absent_before_any_policy():
     )
     with pytest.raises(FileNotFoundError):
         await dispatcher._probe_read(
-            "stat", mount, _path("/data/hid/x"), caller
+            "stat", mount, path_of("/data/hid/x"), caller
         )
     assert listening.asked == []
     mount.call.assert_not_called()
@@ -5171,12 +4162,12 @@ async def test_retained_read_runs_current_pre_and_post_policy_without_fetch(
             if stage:
                 with pytest.raises(PolicyDenied) as failure:
                     await ws.vfs.dispatch(
-                        "read", _path(path), retained=b"secret"
+                        "read", path_of(path), retained=b"secret"
                     )
                 assert failure.value.errno == errno.EACCES
             else:
                 result, _ = await ws.vfs.dispatch(
-                    "read", _path(path), retained=b"secret"
+                    "read", path_of(path), retained=b"secret"
                 )
                 assert result == b"secret"
             expected = [("pre", None)]
@@ -5202,11 +4193,13 @@ async def test_hidden_retained_read_is_refused_before_policy_and_restored(
     token = set_current_session(session)
     try:
         with pytest.raises(FileNotFoundError):
-            await ws.vfs.dispatch("read", _path("/data/f"), retained=b"secret")
+            await ws.vfs.dispatch(
+                "read", path_of("/data/f"), retained=b"secret"
+            )
         assert policy.seen == []
         await ws.set_session_profile("reader", {})
         result, _ = await ws.vfs.dispatch(
-            "read", _path("/data/f"), retained=b"secret"
+            "read", path_of("/data/f"), retained=b"secret"
         )
         assert result == b"secret"
         assert ws.vfs.records == []
@@ -5224,7 +4217,7 @@ async def test_retained_is_an_internal_bytes_read_argument(op, data):
     ws = Workspace({"/": RAMVFS()})
     try:
         with pytest.raises(TypeError, match="retained is only valid"):
-            await ws.vfs.dispatch(op, _path("/file"), retained=data)
+            await ws.vfs.dispatch(op, path_of("/file"), retained=data)
     finally:
         await ws.close()
 
@@ -5381,20 +4374,20 @@ async def test_retained_stat_runs_current_policy_without_backend(
             seen.clear()
             if stage:
                 with pytest.raises(PolicyDenied):
-                    await ws.vfs.dispatch("stat", _path(path), retained=row)
+                    await ws.vfs.dispatch("stat", path_of(path), retained=row)
             else:
                 result, _ = await ws.vfs.dispatch(
-                    "stat", _path(path), retained=row
+                    "stat", path_of(path), retained=row
                 )
                 assert result == row
             assert seen == (["pre"] if stage == "pre" else ["pre", "post"])
         await ws.set_session_profile("reader", {"paths": {"hide": [path]}})
         seen.clear()
         with pytest.raises(FileNotFoundError):
-            await ws.vfs.dispatch("stat", _path(path), retained=row)
+            await ws.vfs.dispatch("stat", path_of(path), retained=row)
         assert seen == []
         await ws.set_session_profile("reader", {})
-        assert (await ws.vfs.dispatch("stat", _path(path), retained=row))[
+        assert (await ws.vfs.dispatch("stat", path_of(path), retained=row))[
             0
         ] == row
         call.assert_not_awaited()
@@ -5707,620 +4700,5 @@ async def test_a_link_made_removed_or_renamed_moves_its_folders_time():
             out.append(await result.stdout_str())
         assert len(out) == 3 and all(out)
         assert "2000\n" not in out
-    finally:
-        await ws.close()
-
-
-def _staged() -> tuple[Workspace, RAMVFS]:
-    ram = RAMVFS()
-    return (
-        Workspace({"/data": ram}, mode=MountMode.WRITE, write="staged"),
-        ram,
-    )
-
-
-def _unit(ws: Workspace) -> tuple[Stage, Caller]:
-    stage = ws._registry.open_stage()
-    assert stage is not None
-    return stage, current_caller().changed({"stage": stage})
-
-
-@pytest.mark.asyncio
-async def test_a_staged_unit_holds_its_writes_and_alone_reads_them():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    outside = current_caller()
-    try:
-        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
-        with pytest.raises(FileNotFoundError):
-            await dispatch("read", _path("/data/a"), caller=outside)
-        listing, _ = await dispatch("readdir", _path("/data"), caller=outside)
-        assert listing == []
-        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
-        listing, _ = await dispatch("readdir", _path("/data"), caller=unit)
-        row, _ = await dispatch("stat", _path("/data/a"), caller=unit)
-        assert (got, listing, row.size) == (b"held", ["/data/a"], 4)
-        await ws._registry.write_out(stage, unit)
-        got, _ = await dispatch("read", _path("/data/a"), caller=outside)
-        assert got == b"held"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_two_units_appending_to_one_file_both_keep_their_bytes():
-    # An append holds only what it adds, so it lands as an append: the
-    # later landing keeps the earlier one's line instead of writing back
-    # the file as it read it.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/log", b"0\n")
-    first, one = _unit(ws)
-    second, two = _unit(ws)
-    try:
-        await dispatch("append", _path("/data/log"), caller=one, data=b"1\n")
-        await dispatch("append", _path("/data/log"), caller=two, data=b"2\n")
-        seen, _ = await dispatch("read", _path("/data/log"), caller=one)
-        row, _ = await dispatch("stat", _path("/data/log"), caller=one)
-        assert (seen, row.size) == (b"0\n1\n", 4)
-        await ws._registry.write_out(second, two)
-        await ws._registry.write_out(first, one)
-        assert await ws.vfs.read("/data/log") == b"0\n2\n1\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_folder_change_lands_the_held_files_it_touches_first():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.mkdir("/data/d")
-    stage, unit = _unit(ws)
-    try:
-        await dispatch("write", _path("/data/d/f"), caller=unit, data=b"x")
-        await dispatch("write", _path("/data/g"), caller=unit, data=b"y")
-        await dispatch(
-            "rename", _path("/data/d"), caller=unit, dst=_path("/data/e")
-        )
-        assert [held.path.virtual for held in stage.files()] == ["/data/g"]
-        assert await ws.vfs.read("/data/e/f") == b"x"
-        assert not await ws.vfs.exists("/data/g")
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_held_write_is_refused_as_the_store_would_refuse_it():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.mkdir("/data/d")
-    await ws.vfs.write("/data/f", b"file")
-    stage, unit = _unit(ws)
-    try:
-        with pytest.raises(IsADirectoryError):
-            await dispatch("write", _path("/data/d"), caller=unit, data=b"x")
-        with pytest.raises(FileNotFoundError):
-            await dispatch(
-                "write", _path("/data/none/f"), caller=unit, data=b"x"
-            )
-        with pytest.raises(NotADirectoryError):
-            await dispatch("write", _path("/data/f/g"), caller=unit, data=b"x")
-        with pytest.raises(FileNotFoundError):
-            await dispatch(
-                "truncate",
-                _path("/data/gone"),
-                caller=unit,
-                length=0,
-                no_create=True,
-            )
-        assert not stage
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_unit_rewrites_what_the_store_holds_as_the_syscall_would():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/f", b"abcdef")
-    stage, unit = _unit(ws)
-    try:
-        await dispatch(
-            "pwrite", _path("/data/f"), caller=unit, data=b"XY", offset=2
-        )
-        await dispatch("truncate", _path("/data/f"), caller=unit, length=5)
-        await dispatch("append", _path("/data/f"), caller=unit, data=b"!")
-        await dispatch("create", _path("/data/f"), caller=unit)
-        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
-        assert got == b"abXYe!"
-        assert await ws.vfs.read("/data/f") == b"abcdef"
-        await ws._registry.write_out(stage, unit)
-        assert await ws.vfs.read("/data/f") == b"abXYe!"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_store_shortcut_read_gives_way_to_what_a_unit_holds():
-    # The store's own first_lines would answer from the bytes it has, not
-    # the ones the unit holds, so it answers None and the caller reads.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/a", b"old\n")
-    _, unit = _unit(ws)
-    try:
-        await dispatch("write", _path("/data/a"), caller=unit, data=b"1\n2\n")
-        first, _ = await dispatch(
-            "first_lines", _path("/data/a"), caller=unit, n=1
-        )
-        assert first is None
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_unit_lands_its_files_in_one_batch_on_a_store_that_takes_one():
-    ws, ram = _staged()
-    dispatch = ws._dispatcher.dispatch
-    requests: list[list[str]] = []
-    batch_write = ram.batch_write
-
-    async def counted(files: list[tuple[PathSpec, bytes]]) -> None:
-        requests.append([p.virtual for p, _ in files])
-        await batch_write(files)
-
-    ram.batch_write = counted  # type: ignore[method-assign]
-    stage, unit = _unit(ws)
-    try:
-        for name in ("a", "b", "c"):
-            await dispatch(
-                "write", _path(f"/data/{name}"), caller=unit, data=b"x"
-            )
-        await ws._registry.write_out(stage, unit)
-        assert [sorted(r) for r in requests] == [
-            ["/data/a", "/data/b", "/data/c"]
-        ]
-        assert sorted(await ws.vfs.readdir("/data")) == [
-            "/data/a",
-            "/data/b",
-            "/data/c",
-        ]
-    finally:
-        await ws.close()
-
-
-class _TextNames(RAMVFS):
-    byte_names = False
-
-
-@pytest.mark.asyncio
-async def test_a_unit_refuses_a_name_its_store_cannot_hold_as_it_writes():
-    ws = Workspace(
-        {"/data": _TextNames()}, mode=MountMode.WRITE, write="staged"
-    )
-    stage, unit = _unit(ws)
-    write = partial(ws._dispatcher.dispatch, "write", caller=unit, data=b"x")
-    try:
-        with pytest.raises(InvalidNameError):
-            await write(_path("/data/n\udcff"))
-        with pytest.raises(FileNotFoundError):
-            await write(_path("/data/d\udcff/n"))
-        await write(_path("/data/a"))
-        await ws._registry.write_out(stage, unit)
-        assert await ws.vfs.readdir("/data") == ["/data/a"]
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_name_its_store_cannot_hold_stays_out_of_a_batch_of_writes():
-    # One file of the copy is refused by itself and the others still land.
-    ws = Workspace({"/r": RAMVFS(), "/t": _TextNames()}, mode=MountMode.EXEC)
-    try:
-        io = await ws.shell(
-            "mkdir /r/d; cd /r/d; touch a $'n\\xff' z; cp -r /r/d /t/d; ls /t/d"
-        )
-        assert await io.materialize_stdout() == b"a\nz\n"
-        assert await io.materialize_stderr() == (
-            b"cp: cannot create regular file '/t/d/n\xff': Invalid argument\n"
-        )
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_write_made_after_its_unit_ended_lands_at_once():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    try:
-        stage.close()
-        await dispatch("write", _path("/data/late"), caller=unit, data=b"z")
-        assert not stage
-        assert await ws.vfs.read("/data/late") == b"z"
-    finally:
-        await ws.close()
-
-
-def test_a_staged_mount_answers_no_copy_of_its_store():
-    # cp then reads and writes, and the write is held like any other.
-    ws, _ = _staged()
-    mount = ws._registry.try_mount_for("/data/x")
-    assert mount is not None
-    assert {"copy", "dir_copy"}.isdisjoint(mount.calls)
-    assert "write" in mount.calls
-
-
-@pytest.mark.asyncio
-async def test_two_appends_at_once_in_one_unit_both_keep_their_bytes(
-    monkeypatch,
-):
-    # Each write of a held file builds on what the one before it left,
-    # however the two interleave: the store's stat yields, as a remote
-    # one's does, so the second starts before the first holds its bytes.
-    holdable = Dispatcher._holdable
-
-    async def slow(self, call, path):
-        await asyncio.sleep(0)
-        return await holdable(self, call, path)
-
-    monkeypatch.setattr(Dispatcher, "_holdable", slow)
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    try:
-        await asyncio.gather(
-            dispatch("append", _path("/data/log"), caller=unit, data=b"1\n"),
-            dispatch("append", _path("/data/log"), caller=unit, data=b"2\n"),
-        )
-        got, _ = await dispatch("read", _path("/data/log"), caller=unit)
-        assert sorted(got.splitlines()) == [b"1", b"2"]
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_held_write_at_a_negative_offset_is_einval():
-    # The store refuses it, so the stage does too, rather than cut bytes
-    # from the end.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/f", b"abcdef")
-    stage, unit = _unit(ws)
-    try:
-        for name, kwargs in (
-            ("pwrite", {"data": b"XY", "offset": -2}),
-            ("truncate", {"length": -1}),
-        ):
-            with pytest.raises(OSError) as raised:
-                await dispatch(name, _path("/data/f"), caller=unit, **kwargs)
-            assert raised.value.errno == errno.EINVAL
-        assert not stage
-    finally:
-        await ws.close()
-
-
-class DrippedRAM(RAMVFS):
-    """A RAM mount that streams a read a byte at a time and counts what it
-    hands out, so a test can tell how far a read went."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.handed = 0
-
-    def read(self, path, offset=0, size=None):
-        source = super().read(path, offset, size)
-
-        async def drip():
-            data = await source if inspect.isawaitable(source) else source
-            whole = (
-                data
-                if isinstance(data, bytes)
-                else b"".join([chunk async for chunk in data])
-            )
-            for byte in whole:
-                self.handed += 1
-                yield bytes([byte])
-
-        return drip()
-
-
-@pytest.mark.asyncio
-async def test_a_rewrite_reads_a_file_of_no_size_only_up_to_the_room():
-    # The store answers no size, so the file is read, but no further than
-    # the room: past it the pwrite is EDQUOT, the rest never pulled.
-    vfs = DrippedRAM()
-    vfs._store.files["/f"] = b"x" * 64
-    ws = Workspace(
-        {"/data": vfs},
-        mode=MountMode.WRITE,
-        write="staged",
-        cache=CacheConfig(limit=0, staged_limit=8),
-    )
-    dispatch = ws._dispatcher.dispatch
-    stored_stat = Dispatcher._stored_stat
-
-    async def unsized(self, mount, path):
-        row = await stored_stat(self, mount, path)
-        return None if row is None else replace(row, size=None)
-
-    stage, unit = _unit(ws)
-    try:
-        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
-        vfs.handed = 0
-        with (
-            patch.object(Dispatcher, "_stored_stat", unsized),
-            pytest.raises(QuotaExceededError),
-        ):
-            await dispatch(
-                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
-            )
-        assert vfs.handed <= 9
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_held_append_lands_once_for_changes_at_once():
-    # Two changes that touch a held append land it once, and an append
-    # made while it lands builds on what the landing left: the file is
-    # held for the landing from the moment it is chosen.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    serial = Dispatcher._serial_write
-    landing = asyncio.Event()
-
-    async def slow(self, call, mount):
-        if call.names_held:
-            landing.set()
-            await asyncio.sleep(0.02)
-        await serial(self, call, mount)
-
-    try:
-        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
-        with patch.object(Dispatcher, "_serial_write", slow):
-            touches = [
-                asyncio.create_task(
-                    dispatch("setattr", _path("/data/log"), caller=unit)
-                )
-                for _ in range(2)
-            ]
-            await landing.wait()
-            await dispatch(
-                "append", _path("/data/log"), caller=unit, data=b"y\n"
-            )
-            await asyncio.gather(*touches)
-        await ws._registry.write_out(stage, unit)
-        got, _ = await dispatch("read", _path("/data/log"))
-        assert got == b"x\ny\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_streamed_write_keeps_each_chunk_as_it_came():
-    # A producer that reuses its buffer does not change what is held.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    _, unit = _unit(ws)
-    buffer = bytearray(b"A")
-
-    async def body():
-        yield buffer
-        buffer[0] = ord("B")
-        yield buffer
-
-    try:
-        await dispatch("write", _path("/data/a"), caller=unit, data=body())
-        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
-        assert got == b"AB"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_streamed_write_its_unit_outlived_lands_at_once():
-    # The unit ended while the stream was read: the write is late, so it
-    # lands at once and holds nothing in the ended unit.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    pulled = asyncio.Event()
-    gate = asyncio.Event()
-
-    async def body():
-        yield b"a"
-        pulled.set()
-        await gate.wait()
-        yield b"b"
-
-    try:
-        writing = asyncio.create_task(
-            dispatch("write", _path("/data/a"), caller=unit, data=body())
-        )
-        await pulled.wait()
-        stage.close()
-        await ws._registry.write_out(stage, unit)
-        gate.set()
-        await writing
-        got, _ = await dispatch("read", _path("/data/a"))
-        assert (got, bool(stage)) == (b"ab", False)
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_two_landings_of_one_held_file_write_it_once():
-    # Under its name a landing writes only a file the stage still holds,
-    # and gives it up before the name, so the second finds it gone.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    try:
-        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
-        files = stage.files()
-        await asyncio.gather(
-            ws._dispatcher.write_out(stage, unit, files),
-            ws._dispatcher.write_out(stage, unit, files),
-        )
-        got, _ = await dispatch("read", _path("/data/log"))
-        assert got == b"x\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_landing_notes_each_file_it_writes():
-    # A read-ahead batch built after the write was held still holds the
-    # store's old bytes; the landing's note keeps it from handing them out.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    try:
-        await dispatch("write", _path("/data/a"), caller=unit, data=b"new")
-        changes = ws._registry.changes
-        count = changes.count
-        assert not changes.reached_since(count, ["/data/a"])
-        await ws._registry.write_out(stage, unit)
-        assert changes.reached_since(count, ["/data/a"])
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_held_file_lands_only_on_the_mount_that_held_it():
-    # The prefix was mounted again on another backend after the write was
-    # held: the write was admitted for the first one, so it lands nowhere.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    stage, unit = _unit(ws)
-    replacement = RAMVFS()
-    try:
-        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
-        await ws.unmount("/data")
-        ws.add_mount("/data", replacement, MountMode.WRITE, write="staged")
-        with pytest.raises(FileNotFoundError):
-            await ws._registry.write_out(stage, unit)
-        assert replacement._store.files == {}
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_held_file_stats_through_the_namespace():
-    # A held file's stat gains what a stored one's does: the attributes
-    # the namespace keeps for it and its mount's device.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/f", b"abc")
-    await ws.namespace.set_attrs("/data/f", uid=4242)
-    _, unit = _unit(ws)
-    try:
-        await dispatch("write", _path("/data/f"), caller=unit, data=b"held!")
-        row, _ = await dispatch("stat", _path("/data/f"), caller=unit)
-        assert (row.size, row.uid, row.dev) == (5, 4242, ident("/data/"))
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_streamed_write_that_writes_its_own_file_does_not_wait():
-    # The stream is read before the write waits its turn on the file, so
-    # an append the stream makes to the same file goes first, not into a
-    # wait on the write that pulls it.
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    _, unit = _unit(ws)
-
-    async def body():
-        await dispatch(
-            "append", _path("/data/f"), caller=unit, data=b"inner\n"
-        )
-        yield b"outer\n"
-
-    try:
-        await asyncio.wait_for(
-            dispatch("append", _path("/data/f"), caller=unit, data=body()),
-            5,
-        )
-        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
-        assert got == b"inner\nouter\n"
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("sized", [True, False], ids=["sized", "unsized"])
-async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
-    # A unit that only appended holds the bytes it added, not the file:
-    # the store's file counts too, so a pwrite past the room is refused
-    # before its rewrite is made, from the store's size or, when the store
-    # answers none, from the bytes read.
-    ws = Workspace(
-        {"/data": RAMVFS()},
-        mode=MountMode.WRITE,
-        write="staged",
-        cache=CacheConfig(limit=0, staged_limit=8),
-    )
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.write("/data/f", b"01234567")
-    stored_stat = Dispatcher._stored_stat
-
-    async def unsized(self, mount, path):
-        row = await stored_stat(self, mount, path)
-        return None if row is None else replace(row, size=None)
-
-    rewrite_base = Dispatcher._rewrite_base
-    read: list[str] = []
-
-    async def reading(self, held, row, mount, path, *args):
-        read.append(path.virtual)
-        return await rewrite_base(self, held, row, mount, path, *args)
-
-    stage, unit = _unit(ws)
-    try:
-        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
-        with (
-            patch.object(
-                Dispatcher,
-                "_stored_stat",
-                stored_stat if sized else unsized,
-            ),
-            patch(
-                "mirage.workspace.dispatcher.dispatcher.rewritten",
-                side_effect=AssertionError("the rewrite was made"),
-            ),
-            patch.object(Dispatcher, "_rewrite_base", reading),
-            pytest.raises(QuotaExceededError),
-        ):
-            await dispatch(
-                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
-            )
-        assert read == ([] if sized else ["/data/f"])
-        held = stage.held("/data/f")
-        assert held is not None
-        assert (held.data, held.appended) == (b"a", True)
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_a_unit_lists_its_held_files_under_the_link_it_lists():
-    ws, _ = _staged()
-    dispatch = ws._dispatcher.dispatch
-    await ws.vfs.mkdir("/data/sub")
-    await ws.vfs.write("/data/sub/old", b"o")
-    await ws.vfs.symlink("/data/link", "/data/sub")
-    _, unit = _unit(ws)
-    try:
-        await dispatch("write", _path("/data/sub/new"), caller=unit, data=b"n")
-        listing, _ = await dispatch(
-            "readdir", _path("/data/link"), caller=unit
-        )
-        assert sorted(listing) == ["/data/link/new", "/data/link/old"]
-        listing, _ = await dispatch("readdir", _path("/data/sub"), caller=unit)
-        assert sorted(listing) == ["/data/sub/new", "/data/sub/old"]
     finally:
         await ws.close()

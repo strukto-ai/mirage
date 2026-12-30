@@ -21,7 +21,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from mirage import Workspace
-from mirage.core.discord.transport import DiscordApiError
+from mirage.core.discord.errors import DiscordApiError
 from mirage.fuse.fs import MirageFS
 from mirage.mount.core import MountCore
 from mirage.mount.errors import classify_error

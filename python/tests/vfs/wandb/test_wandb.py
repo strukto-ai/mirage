@@ -10,7 +10,7 @@ from mirage.core.wandb.queries import RUN, RUN_CONFIG_SUMMARY
 from mirage.core.wandb.types import RunVariables
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import ContentType, Limit, PathSpec
 from mirage.vfs.wandb import WandbConfig, WandbVFS
 

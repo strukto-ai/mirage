@@ -30,13 +30,14 @@ from mirage.core.airtable.constants import (
 )
 from mirage.core.airtable.errors import AirtableAPIError, error_parts
 from mirage.core.airtable.normalize import as_row, as_rows
-from mirage.core.api.client import ReadMode, RetryPolicy, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.paginate import (
     PageShape,
     cursor_items,
     cursor_pages,
     offset_cursor,
 )
+from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret

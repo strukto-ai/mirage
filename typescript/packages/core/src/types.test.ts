@@ -16,7 +16,6 @@ import { mountKey, mountPrefixOf } from './utils/key_prefix.ts'
 import { describe, expect, it } from 'vitest'
 import {
   ContentType,
-  DEFAULT_READ_TTL,
   FileStat,
   FileType,
   MountMode,
@@ -28,65 +27,18 @@ import {
 } from './types.ts'
 
 describe('MountMode', () => {
-  it('exposes READ/WRITE/EXEC with matching string values', () => {
-    expect(MountMode.READ).toBe('read')
-    expect(MountMode.WRITE).toBe('write')
-    expect(MountMode.EXEC).toBe('exec')
-  })
-
   it('is frozen at runtime', () => {
     expect(Object.isFrozen(MountMode)).toBe(true)
   })
 })
 
 describe('ReadPolicy', () => {
-  it('exposes the three read policies with matching string values', () => {
-    expect(ReadPolicy.FRESH).toBe('fresh')
-    expect(ReadPolicy.BOUNDED).toBe('bounded')
-    expect(ReadPolicy.PINNED).toBe('pinned')
-  })
-
   it('is frozen at runtime', () => {
     expect(Object.isFrozen(ReadPolicy)).toBe(true)
-  })
-
-  it('bounds reads by the same default the index uses', () => {
-    expect(DEFAULT_READ_TTL).toBe(600)
   })
 })
 
 describe('VFSName', () => {
-  it('exposes the documented backend kinds with matching string values', () => {
-    expect(VFSName.DISK).toBe('disk')
-    expect(VFSName.S3).toBe('s3')
-    expect(VFSName.RAM).toBe('ram')
-    expect(VFSName.GDRIVE).toBe('gdrive')
-    expect(VFSName.ONEDRIVE).toBe('onedrive')
-    expect(VFSName.SHAREPOINT).toBe('sharepoint')
-    expect(VFSName.SLACK).toBe('slack')
-    expect(VFSName.DISCORD).toBe('discord')
-    expect(VFSName.GMAIL).toBe('gmail')
-    expect(VFSName.GRIDFS).toBe('gridfs')
-    expect(VFSName.NOTION).toBe('notion')
-    expect(VFSName.LANGFUSE).toBe('langfuse')
-    expect(VFSName.REDIS).toBe('redis')
-    expect(VFSName.GCS).toBe('gcs')
-    expect(VFSName.EMAIL).toBe('email')
-    expect(VFSName.OPFS).toBe('opfs')
-    expect(VFSName.SUPABASE).toBe('supabase')
-    expect(VFSName.NEXTCLOUD).toBe('nextcloud')
-    expect(VFSName.MINIO).toBe('minio')
-    expect(VFSName.CEPH).toBe('ceph')
-    expect(VFSName.SEAWEEDFS).toBe('seaweedfs')
-    expect(VFSName.WASABI).toBe('wasabi')
-    expect(VFSName.BACKBLAZE).toBe('backblaze')
-    expect(VFSName.DIGITALOCEAN).toBe('digitalocean')
-    expect(VFSName.TENCENT).toBe('tencent')
-    expect(VFSName.ALIYUN).toBe('aliyun')
-    expect(VFSName.SCALEWAY).toBe('scaleway')
-    expect(VFSName.QINGSTOR).toBe('qingstor')
-  })
-
   it('exposes exactly the documented VFS names', () => {
     // A count would only say "expected 54, got 53"; comparing the set names the
     // VFS that was added or removed, and needs no magic number bumped.

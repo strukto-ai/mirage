@@ -8,8 +8,8 @@ from mirage.commands.builtin.generic.find import (
     find_generic as stream_walk_find,
 )
 from mirage.commands.builtin.generic.find import parse_find_args
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.context.session_context import (
     bind_caller,
     current_caller,

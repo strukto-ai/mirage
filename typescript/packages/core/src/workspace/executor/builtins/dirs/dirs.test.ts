@@ -14,8 +14,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../../../../types.ts'
-import { CycleError, resolveSymlinks } from '../../../../utils/path.ts'
-import { joinRaw, resolveTarget, splitModeOptions, typedPath } from './dirs.ts'
+import { resolveSymlinks } from '../../../../utils/path.ts'
+import { joinRaw, resolveTarget, splitModeOptions } from './dirs.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 // A follow over a fixed link table, as the session's link view resolves.
 function through(links: ReadonlyMap<string, string>): (path: string) => string {
@@ -55,12 +56,6 @@ describe('the cd path helpers', () => {
   it('joinRaw keeps .. intact', () => {
     expect(joinRaw('x/..', '/data')).toBe('/data/x/..')
     expect(joinRaw('/abs', '/data')).toBe('/abs')
-  })
-
-  it('typedPath keeps the spelling', () => {
-    const spec = PathSpec.fromStrPath('/data/x')
-    expect(typedPath(spec)).toBe(spec.rawPath || spec.virtual)
-    expect(typedPath('y')).toBe('y')
   })
 
   it('resolveTarget follows links before or after .. per mode', () => {

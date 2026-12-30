@@ -21,7 +21,7 @@ import type { DispatchFn } from '../runtime/types.ts'
 import { RuntimeFiles } from '../runtime/files.ts'
 import { MountMode, PathSpec } from '../types.ts'
 import { Workspace } from './workspace/workspace.ts'
-import { FILE_MODE, LINK_MODE } from '../utils/stat_view.ts'
+import { FILE_MODE, LINK_MODE } from '../utils/constants.ts'
 
 function mkWorld(): { ws: Workspace; vfs: RAMVFS } {
   const vfs = new RAMVFS()

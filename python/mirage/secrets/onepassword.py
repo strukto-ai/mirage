@@ -19,14 +19,13 @@ from onepassword.client import Client
 from onepassword.types import Item
 
 from mirage.secrets.config import OnePasswordConfig
+from mirage.secrets.constants import INTEGRATION_NAME
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.types import ResolvedSecret
 from mirage.version import __version__
 
 OP_SCHEME = "op://"
 TOKEN_VAR = "OP_SERVICE_ACCOUNT_TOKEN"
-INTEGRATION_NAME = "mirage"
-
 # What `op://vault/item/notesPlain` addresses: an item's note is not an
 # `ItemField`, so it is folded in under the name the ref grammar gives
 # it rather than being invisible to a `key`.

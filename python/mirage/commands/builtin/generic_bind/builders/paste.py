@@ -20,9 +20,9 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -48,4 +48,6 @@ async def paste(
     )
 
 
-BUILDER = GenericCommand("paste", paste, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand(
+    "paste", paste, read=True, streams=True
+)

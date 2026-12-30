@@ -19,7 +19,6 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stream_output,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page, version_line
@@ -28,10 +27,12 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     input_fail_exit_code,
 )
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.render import fs_error_line
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import (
     OutputStream,
@@ -323,7 +324,7 @@ def _output_failure(target: PathSpec, exc: Exception) -> bytes:
         exc (Exception): the filesystem error.
     """
     reason = fs_strerror(exc) or str(exc)
-    return encode_text(f"xxd: {target.raw_path or target.virtual}: {reason}\n")
+    return encode_text(f"xxd: {target.raw_path}: {reason}\n")
 
 
 async def _write_output(
@@ -575,9 +576,7 @@ async def xxd_generic(
         pwrite_bytes (Callable | None): writes into OUTFILE at an offset.
     """
     if len(paths) > 2:
-        raise extra_operand_error(
-            CommandName.XXD, paths[2].raw_path or paths[2].virtual
-        )
+        raise extra_operand_error(CommandName.XXD, paths[2].raw_path)
     seek = parsed.seek
     render = parsed.render or {
         "mode": "dump",
@@ -587,7 +586,7 @@ async def xxd_generic(
     }
     name = parsed.name
     if name is None and paths and not is_stdin(paths[0]):
-        name = paths[0].raw_path or paths[0].virtual
+        name = paths[0].raw_path
     read = stdin_stream(stream, ctx.stdin, sole=True)
     base = 0
     revert: dict[str, JsonValue] | None = None

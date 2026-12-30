@@ -36,11 +36,8 @@ from mirage.types import FileStat, PathSpec
 from mirage.utils.path import gnu_basename
 from mirage.view.types import SessionView
 from mirage.workspace.files import Files
-from mirage.workspace.planner.walk import (
-    WalkCall,
-    dispatched_read_tree,
-    tree_walk,
-)
+from mirage.workspace.planner.types import WalkCall
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 
 async def relayed_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:

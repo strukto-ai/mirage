@@ -32,7 +32,7 @@ from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.agent.operations import ToolResult
+from mirage.workspace.agent.types import ToolResult
 from tests.fixtures.mcp_server import served_mcp
 
 

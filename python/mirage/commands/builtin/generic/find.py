@@ -22,10 +22,10 @@ from mirage.commands.builtin.utils.paths import (
     stat_or_enoent,
     vfs_stat_path,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.generic import find_eval
 from mirage.core.generic import types as find_types
 from mirage.core.generic.find import (
@@ -55,11 +55,10 @@ from mirage.utils.path import resolve_path, respell_one, respell_raw
 from mirage.utils.quote import quote_arg
 from mirage.view.types import StatPath
 from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner.types import ReadTree, WalkTree
 from mirage.workspace.planner.walk import (
-    ReadTree,
     SiblingReads,
     WalkBudget,
-    WalkTree,
     lists_locally,
     tree_walk,
 )
@@ -92,9 +91,7 @@ def parse_find_args(
 
 
 def _matched_path(row: str, search: PathSpec) -> PathSpec:
-    virtual = find_eval.unrespell_raw(
-        row, search.virtual, search.raw_path or search.virtual
-    )
+    virtual = find_eval.unrespell_raw(row, search.virtual, search.raw_path)
     return PathSpec(
         virtual=virtual,
         directory=virtual.rsplit("/", 1)[0] or "/",

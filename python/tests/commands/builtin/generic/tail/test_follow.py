@@ -9,9 +9,9 @@ import pytest
 
 from mirage.commands.builtin.generic.tail.tail import parse_flags, tail_generic
 from mirage.commands.builtin.generic.tail.types import TailFlags
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.errors.fs import efbig
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult
 from mirage.shell.console import Channel

@@ -21,7 +21,7 @@ from mirage.core.gdrive.resolve import (
     parent_folder,
     root_context,
 )
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 
 DOC_MIME = "application/vnd.google-apps.document"

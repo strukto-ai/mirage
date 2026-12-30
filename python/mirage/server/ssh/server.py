@@ -31,13 +31,13 @@ from mirage.server.ssh.constants import (
     KEEPALIVE_COUNT_MAX,
     KEEPALIVE_INTERVAL_SECONDS,
     LOOPBACK_HOSTS,
+    MAX_TERMINAL_LINE,
     ROUTE_ACCOUNT,
 )
 from mirage.server.ssh.forward import serve_forward
 from mirage.server.ssh.keys import load_host_key
 from mirage.server.ssh.sftp import serve_sftp
 from mirage.server.ssh.shell import handle_channel
-from mirage.server.ssh.stream import MAX_TERMINAL_LINE
 
 logger = logging.getLogger(__name__)
 

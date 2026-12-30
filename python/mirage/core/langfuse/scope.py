@@ -16,8 +16,6 @@ from mirage.core.hierarchy.codec import INT_JSON, JSON_NAME, JSONL_NAME
 from mirage.core.hierarchy.scope import Scope, Slot, make_detect_scope
 from mirage.types import ContentType
 
-TOP_LEVEL_DIRS = ["traces", "sessions", "prompts", "datasets"]
-
 # One description of the tree: readdir, stat and read all classify
 # through it, so they cannot disagree about what a path means.
 SCOPES = (

@@ -28,6 +28,15 @@ import {
   IGNORE_UNTRACKED,
   REGULAR_MODE,
   SYMLINK,
+  MODIFIED,
+  ADDED,
+  DELETED,
+  TYPE_CHANGED,
+  UNTRACKED,
+  IGNORED,
+  RENAME_THRESHOLD,
+  UNTRACKED_NO,
+  UNTRACKED_NORMAL,
 } from './constants.ts'
 import {
   assumed,
@@ -47,7 +56,7 @@ import { openRepo, readBlobBytes, type Repo } from './repo.ts'
 import { resolveCommit } from './revparse.ts'
 import { shownEntries } from './seen.ts'
 import { similarityScore } from './similarity.ts'
-import { commitEntries, type Tree, type TreeEntry } from './tree.ts'
+import { commitEntries } from './tree.ts'
 import type {
   PathPattern,
   ConflictedEntry,
@@ -56,10 +65,13 @@ import type {
   StagedEntry,
   StatusEntry,
   WorkTree,
+  StatusRow,
+  Tree,
+  TreeEntry,
 } from './types.ts'
 import { readerOf, type Files } from '../../../../workspace/files.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
-import { scan, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
+import { scan } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { getLogger } from '../../../../utils/log.ts'
@@ -70,18 +82,7 @@ const UNCHANGED = ' '
 // What git diff adds to the commit of a gitlink whose repository has changes
 // of its own.
 const DIRTY = '-dirty'
-export const MODIFIED = 'M'
-export const ADDED = 'A'
-export const DELETED = 'D'
-export const TYPE_CHANGED = 'T'
 const RENAMED = 'R'
-export const UNTRACKED = '?'
-export const IGNORED = '!'
-// git's own two rename knobs: a pair counts as a rename at 60% shared content,
-// and the search is abandoned entirely once the add-by-delete matrix would
-// exceed 200 by 200. Matching both is what makes mirage give up exactly where
-// git gives up rather than answer differently.
-export const RENAME_THRESHOLD = 60
 const MAX_RENAME_FILES = 200
 // git spells an unmerged path by which of the three index stages it kept, keyed
 // here as (ancestor, ours, theirs). The pair is the porcelain XY, and the long
@@ -803,32 +804,6 @@ function merge(
     rows.push({ path, indexStatus: UNTRACKED, treeStatus: UNTRACKED, original: null })
   }
   return rows
-}
-
-/**
- * One path's status before renames pair, as the row `status` hands over.
- *
- * An added and a deleted path stay two rows, so a hide drops either alone and
- * the renderer pairs only the renames the session sees. Mirrors Python's
- * `StatusRow`.
- */
-export interface StatusRow {
-  /** Where it sits in the session's tree. */
-  readonly path: PathSpec
-  /** Git's repository-relative name; a collapsed untracked directory ends in `/`. */
-  readonly name: string
-  /** HEAD against the index, `?` untracked and `!` ignored. */
-  readonly indexStatus: string
-  /** The index against the working tree. */
-  readonly treeStatus: string
-  /** The kind and blob id of a staged add or delete, which a rename pairs by. */
-  readonly end: readonly [string, string] | null
-  /** Whether the two letters are a conflict code. */
-  readonly unmerged: boolean
-  /** What changed in the repository a gitlink records, as `EmbeddedChange.note`. */
-  readonly embedded?: string
-  /** `end` for the working tree's own add or delete. */
-  readonly treeEnd?: readonly [string, string] | undefined
 }
 
 /**

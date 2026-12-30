@@ -17,7 +17,7 @@ from mirage.server.auth.middleware import (
     CredentialVerifier,
     admit_account,
 )
-from mirage.server.constants import RAW_BODIES
+from mirage.server.constants import MAX_REQUEST_PART, RAW_BODIES
 from mirage.server.e2b import constants
 from mirage.server.e2b.errors import (
     CONNECT_STATUS,
@@ -31,7 +31,7 @@ from mirage.server.e2b.process import register_process_routes
 from mirage.server.e2b.routing import require_sandbox
 from mirage.server.e2b.sandbox import Sandbox, Sandboxes
 from mirage.server.errors import INTERNAL_MESSAGE, ErrorCode, HttpError
-from mirage.server.multipart import MAX_REQUEST_PART, PartEvent, part_events
+from mirage.server.multipart import PartEvent, part_events
 from mirage.server.routers.vfs import json_body, session_of
 from mirage.server.routers.workspaces import create_sandbox_workspace
 

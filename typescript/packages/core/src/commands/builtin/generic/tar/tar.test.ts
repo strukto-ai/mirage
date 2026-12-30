@@ -1678,6 +1678,12 @@ it.each([
     '',
     0,
   ],
+  [
+    'printf a > f; tar -cf t.tar -T nope f; echo rc=$?',
+    'rc=2\n',
+    'tar: nope: Cannot stat: No such file or directory\ntar: Error is not recoverable: exiting now\n',
+    0,
+  ],
 ])('answers %s as GNU tar does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

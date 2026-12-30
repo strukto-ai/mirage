@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { quoteText } from '../../../../commands/quote.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { isProgramInvocation, setProgramInvocation } from '../../../../context/session_context.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { encodeText, isUtf8 } from '../../../../shell/bytes.ts'

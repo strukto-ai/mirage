@@ -35,20 +35,16 @@ import { traceHeaders } from '@struktoai/mirage-server/env'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 
 import { ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT, ENV_IDLE_GRACE_SECONDS } from './env.ts'
-import { LoginError, freshToken, loginCommand, loginPath, readLogin } from './credentials.ts'
+import { freshToken, loginCommand, loginPath, readLogin } from './credentials.ts'
 import { errorOf } from './output.ts'
 import { isLocalUrl, loadDaemonSettings, type DaemonSettings } from './settings.ts'
+import { DaemonUnreachable, LoginError } from './errors.ts'
 
 // What a server on its way out says: the code of the error it answers a
 // request with, and its status at `/v1/daemon/ready`.
 const SHUTTING_DOWN = 'shutting_down'
 
 const logger = { debug: debuglog('mirage') }
-
-/** The request could not reach the daemon, or the local daemon did not come up. */
-export class DaemonUnreachable extends Error {
-  override readonly name = 'DaemonUnreachable'
-}
 
 export function requestFailed(url: string, cause: unknown): DaemonUnreachable {
   return new DaemonUnreachable(`Request to ${new URL(url).origin} failed`, { cause })

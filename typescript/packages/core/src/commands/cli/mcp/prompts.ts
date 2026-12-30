@@ -15,7 +15,7 @@
 import type { MCPClient } from '../../../core/mcp/client.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { Argument, CommandSpec } from '../../spec/types.ts'
 import { failed, listed, shown } from './call.ts'

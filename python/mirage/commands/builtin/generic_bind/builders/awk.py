@@ -17,7 +17,7 @@ from mirage.commands.builtin.generic.awk import is_assignment, served_here
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import dispatch_of, mount_root
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -81,4 +81,6 @@ async def awk(
     )
 
 
-BUILDER = GenericCommand("awk", awk, write=True, read=True, gives_back=True)
+BUILDER: GenericCommand = GenericCommand(
+    "awk", awk, write=True, read=True, gives_back=True
+)

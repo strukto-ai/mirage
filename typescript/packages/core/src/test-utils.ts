@@ -49,7 +49,7 @@ import { readLine } from './workspace/executor/command/reading.ts'
 import { lineFacts } from './workspace/lookup/constants.ts'
 import { configureLogging, type LogAttributes, type LogLevel } from './utils/log.ts'
 import { MountRegistry } from './workspace/mount/registry.ts'
-import { BUILTIN_GRAMMARS, normalizeTree } from './workspace/session/validate.ts'
+import { normalizeTree, BUILTIN_GRAMMARS } from './workspace/session/validate.ts'
 
 /** A body that never ends, and whether whoever read it has cancelled it. */
 export function endlessBody(): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {

@@ -71,7 +71,8 @@ from mirage.workspace.executor.builtins.man.types import (
 from mirage.workspace.executor.builtins.shared import result
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.lookup.constants import BASH_BUILTINS, EXEC_WRAPPERS
-from mirage.workspace.mount.registry import DEV_PREFIX, MountRegistry
+from mirage.workspace.mount.constants import DEV_PREFIX
+from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import env_snapshot
 

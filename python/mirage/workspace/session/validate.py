@@ -32,10 +32,6 @@ from mirage.policy.types import (
 )
 from mirage.workspace.lookup.constants import NOT_INSTALLABLE
 
-BUILTIN_GRAMMARS: Mapping[str, Grammar] = MappingProxyType(
-    {name: Grammar(spec) for name, spec in SPECS.items()}
-)
-
 RESERVED_WORDS = frozenset(
     {"decision", "reason", "paths", "operands", "values"}
 )
@@ -336,3 +332,8 @@ def renormalized(
         for scoped in rules.trees
     )
     return AdmissionRules(trees, unread_names(trees, grammars))
+
+
+BUILTIN_GRAMMARS: Mapping[str, Grammar] = MappingProxyType(
+    {name: Grammar(spec) for name, spec in SPECS.items()}
+)

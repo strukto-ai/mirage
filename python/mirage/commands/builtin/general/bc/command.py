@@ -17,9 +17,10 @@ from contextlib import aclosing
 from functools import partial
 
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.io.cooperative import chunks

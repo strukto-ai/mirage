@@ -14,7 +14,7 @@
 
 import { shellVoice } from '../../shell/voice.ts'
 import { atoi } from '../../commands/builtin/utils/strtol.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import type { RedirectResult } from '../../context/types.ts'
 import { lineBuffer, SharedInput } from '../../io/async_line_iterator.ts'
 import { asyncChain } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'

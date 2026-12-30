@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
 from mirage.runtime.binding import answer_of
@@ -553,10 +553,6 @@ async def test_quickjs_session_narrowing_reaches_the_guest():
     r = await ws.shell("cat /data/g.txt", session_id="narrow")
     assert r.exit_code == 1
     await ws.close()
-
-
-def test_reach_is_vfs():
-    assert QuickJsRuntime.reach == "workspace"
 
 
 @live

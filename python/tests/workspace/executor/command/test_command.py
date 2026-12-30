@@ -18,7 +18,7 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize

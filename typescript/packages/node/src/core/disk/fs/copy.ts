@@ -18,7 +18,7 @@ import { access, chmod, constants, copyFile, stat } from 'node:fs/promises'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import { DEFAULT_FILE_MODE } from '@struktoai/mirage-core/utils/mode'
+import { DEFAULT_FILE_MODE } from '@struktoai/mirage-core/utils/constants'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 

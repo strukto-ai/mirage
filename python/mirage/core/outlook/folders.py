@@ -20,12 +20,8 @@ from mirage.core.msgraph.client import graph_list, id_segment
 from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.messages import HEADERS, mailbox
 from mirage.types import FileStat, FileType
-from mirage.utils.sanitize import (
-    NAME_MAX_BYTES,
-    byte_length,
-    path_safe_name,
-    truncate_bytes,
-)
+from mirage.utils.constants import NAME_MAX_BYTES
+from mirage.utils.sanitize import byte_length, path_safe_name, truncate_bytes
 
 MailFolder = dict[str, Any]
 

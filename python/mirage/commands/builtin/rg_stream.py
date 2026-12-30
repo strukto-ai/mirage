@@ -5,12 +5,8 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
-from mirage.commands.builtin.rg_search import (
-    RgFlags,
-    Tally,
-    Totals,
-    folds_case,
-)
+from mirage.commands.builtin.rg_search import Totals, folds_case
+from mirage.commands.builtin.types import RgFlags, Tally
 from mirage.commands.errors import UsageError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import close_quietly, discard_streams

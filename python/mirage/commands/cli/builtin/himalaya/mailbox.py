@@ -20,8 +20,8 @@ from mirage.commands.cli.builtin.himalaya.table import (
     Row,
     render_table,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.transport import list_folder_entries, mailbox_counts
 from mirage.io.types import ByteSource, IOResult

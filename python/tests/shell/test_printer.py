@@ -17,13 +17,10 @@ from typing import cast
 import pytest
 
 from mirage.shell.bytes import decode_text, encode_text
-from mirage.shell.helpers import parse_function
 from mirage.shell.parse import parse
 from mirage.shell.parse.scope import ParseScope
 from mirage.shell.printer import (
-    _Aliases,
     command_text,
-    function_text,
     job_texts,
     loop_head,
     stored_function_text,
@@ -90,42 +87,20 @@ def test_stored_function_keeps_python_arithmetic_slot_whitespace():
     assert "for ((i=0; x; \ufeffi++))" in stored_function_text("f", source)
 
 
-def test_function_text_preserves_raw_bytes_aliases_and_definition_redirects():
-    scope = ParseScope()
-    values = {"p": "printf"}
-
-    def parse(line: str) -> TSNodeLike:
-        return scope.parse(line, frozenset(values))
-
+def test_stored_function_text_keeps_raw_bytes_aliases_and_redirects():
     source = decode_text(b"f() { p '\xff'; } <<END >out 2>&1\ntext\nEND")
-    body = parse_function(source, parse)
-    assert encode_text(
-        function_text("renamed", body, _Aliases(values, parse))
-    ) == (
+    printed = stored_function_text("renamed", source, {"p": "printf"})
+    assert encode_text(printed) == (
         b"renamed () \n{ \n    printf '\xff'\n} <<END > out 2>&1\ntext\nEND\n"
     )
-    scope.release()
-    with pytest.raises(RuntimeError, match="released"):
-        function_text("renamed", body)
 
 
-def test_function_text_uses_the_enclosing_definition_and_accepts_bare_nodes():
-    scope = ParseScope()
-    try:
-        body = parse_function(
-            "f() { g() { echo inner; }; echo outer; }", scope.parse
-        )
-        assert function_text("renamed", body) == (
-            "renamed () \n{ \n    function g () \n    { \n        echo inner\n    };\n"
-            "    echo outer\n}"
-        )
-        assert function_text(
-            "renamed", list(scope.parse("echo bare >a").named_children)
-        ) == ("renamed () \n{ \n    echo bare\n} > a")
-        with pytest.raises(IndexError):
-            function_text("renamed", [])
-    finally:
-        scope.release()
+def test_stored_function_text_prints_a_definition_inside_another():
+    source = "f() { g() { echo inner; }; echo outer; }"
+    assert stored_function_text("renamed", source) == (
+        "renamed () \n{ \n    function g () \n    { \n        echo inner\n    };\n"
+        "    echo outer\n}"
+    )
 
 
 @pytest.mark.parametrize(

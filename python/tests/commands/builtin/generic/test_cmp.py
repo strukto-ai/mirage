@@ -18,8 +18,8 @@ from mirage.commands.builtin.generic.cmp import (
     cmp_generic,
     parse_flags,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS

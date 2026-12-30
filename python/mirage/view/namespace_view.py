@@ -19,12 +19,13 @@ from typing import Any
 from mirage.context import get_admission, session_visibility
 from mirage.errors.fs import eloop
 from mirage.types import FileStat, FileType, PathSpec, Visibility
+from mirage.utils.errors import CycleError
 from mirage.utils.hidden import (
     hidden_under,
     path_visible,
     visible_links,
 )
-from mirage.utils.path import CycleError, norm_dir
+from mirage.utils.path import norm_dir
 from mirage.utils.remnants import entry_name
 from mirage.view.types import LinkView, NamespaceLinks
 

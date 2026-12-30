@@ -18,13 +18,10 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
 
 from mirage.concurrency.limiter import FirstDone, owned_task
+from mirage.utils.constants import ABORT_JOIN_SECONDS
+from mirage.utils.errors import MirageAbortError
 
 logger = logging.getLogger(__name__)
-
-
-class MirageAbortError(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__("execute aborted")
 
 
 async def sleep(
@@ -35,10 +32,6 @@ async def sleep(
 
 
 _T = TypeVar("_T")
-
-# How long a cancelled line's epilogue gets before it is cancelled too;
-# the twin of TypeScript's ABORT_JOIN_MS.
-ABORT_JOIN_SECONDS = 0.25
 
 # How often a join that both cancels failed to end is reported.
 ABORT_STALL_WARN_SECONDS = 5.0

@@ -31,8 +31,8 @@ from mirage.commands.cli.builtin.gh.search import search_handlers, search_spec
 from mirage.commands.cli.builtin.gh.types import RepoEditField
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import find_child, node_help
-from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.types import Context
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
 from mirage.io.types import IOResult

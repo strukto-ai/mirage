@@ -17,7 +17,12 @@ import posixpath
 from dulwich.refs import DictRefsContainer
 
 from mirage.commands.cli.builtin.git.commit import identity
-from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
+from mirage.commands.cli.builtin.git.constants import (
+    HEAD,
+    LOGS_DIR,
+    SYMREF_PREFIX,
+    ZERO,
+)
 from mirage.commands.cli.builtin.git.errors import (
     BadRefNameUpdateError,
     DeleteHeadError,
@@ -37,9 +42,8 @@ from mirage.commands.cli.builtin.git.io import (
     write_file,
 )
 from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
-from mirage.commands.cli.builtin.git.reflog import ZERO, append, entry, logged
+from mirage.commands.cli.builtin.git.reflog import append, entry, logged
 from mirage.commands.cli.builtin.git.refs import (
-    SYMREF_PREFIX,
     blocking_ref,
     delete_ref,
     load_refs,
@@ -56,8 +60,8 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text

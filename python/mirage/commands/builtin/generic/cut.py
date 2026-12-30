@@ -12,8 +12,8 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stream_output,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal

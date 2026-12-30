@@ -13,15 +13,36 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { HEAD, LEFT_MARK, RIGHT_MARK, TERMINATED_KINDS } from './constants.ts'
+import {
+  HEAD,
+  LEFT_MARK,
+  RIGHT_MARK,
+  TERMINATED_KINDS,
+  DO_WALK,
+  NO_WALK,
+  NOT_OPTION,
+  UNSORTED,
+  EXCLUDE_OPTION,
+  NEGATION,
+} from './constants.ts'
 import { showDate } from './dates.ts'
-import type { PathPattern, GitObject } from './types.ts'
+import type {
+  PathPattern,
+  GitObject,
+  CommitFacts,
+  Decorations,
+  LogFlags,
+  WalkEnds,
+  DiffFlags,
+  Delta,
+  Side,
+} from './types.ts'
 import git from 'isomorphic-git'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   AmbiguousArgumentError,
@@ -29,22 +50,15 @@ import {
   UnrecognizedArgumentError,
   UsageError,
 } from './errors.ts'
-import type { CommitFacts, Decorations } from './format.ts'
 import {
   bareOption,
   decorations,
   displayed,
-  DO_WALK,
   inPrintOrder,
   listedTips,
-  type LogFlags,
   namesRevisions,
-  NO_WALK,
-  NOT_OPTION,
   parseFlags,
   unwarned,
-  UNSORTED,
-  type WalkEnds,
   walkEnds,
   walkOperands,
   walked,
@@ -61,23 +75,14 @@ import {
   entries,
   readDiffFlags,
   shows,
-  type DiffFlags,
 } from './diff_output.ts'
 import { exists } from './io.ts'
 import { namedFile, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
 import { Abbreviator, commitFacts, rawObject, type Repo, repoArgs, storedItems } from './repo.ts'
 import { opened } from './session.ts'
-import { EXCLUDE_OPTION } from './refs.ts'
-import {
-  NEGATION,
-  parentRows,
-  rangeEnds,
-  resolveCommit,
-  resolveObject,
-  treeId,
-} from './revparse.ts'
-import { deltas, shownSides, type Delta, type Side } from './rows.ts'
+import { parentRows, rangeEnds, resolveCommit, resolveObject, treeId } from './revparse.ts'
+import { deltas, shownSides } from './rows.ts'
 import { decoded, located, placeNamed, shownItems } from './seen.ts'
 import {
   checkOperands,

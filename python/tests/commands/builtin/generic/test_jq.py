@@ -10,11 +10,11 @@ from mirage.commands.builtin.generic.jq import (
     link_modules,
     option_tape,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page, version_line
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.spool import ByteSpool

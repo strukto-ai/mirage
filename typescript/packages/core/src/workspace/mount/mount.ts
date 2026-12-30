@@ -16,7 +16,7 @@ import { MachineChanges } from '../../machine/sync/upper.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import type { BackendClient } from '../../core/api/base.ts'
 import { RAMState } from '../../core/ram/client.ts'
-import { publishRead, readVersioned, requireSupported } from '../../cache/context.ts'
+import { readVersioned, requireSupported } from '../../cache/context.ts'
 import { latestFingerprint } from '../../cache/file/io.ts'
 import { type IndexConfig, LookupStatus } from '../../cache/index/config.ts'
 import { buildIndex } from '../../cache/index/factory.ts'
@@ -27,7 +27,6 @@ import { KeyLock } from '../../cache/lock.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import type { ReplaceRequest } from '../../cache/types.ts'
 import { type Measured, type WriteContext } from '../../cache/types.ts'
-import { STDIN_OPERAND } from '../../commands/builtin/utils/constants.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   parseFlags as grepFlags,
@@ -41,20 +40,17 @@ import {
   virtualFlags,
   virtualKey,
 } from '../../commands/builtin/utils/paths.ts'
-import { CLI, type CLIHandler, configClient } from '../../commands/cli/types.ts'
-import { Command, type CommandFnResult, type Context } from '../../commands/config.ts'
+import { CLI, type CLIHandler } from '../../commands/cli/types.ts'
+import { Command, type CommandFnResult, type Context } from '../../commands/types.ts'
 import { ROOT_CWD } from '../../commands/constants.ts'
 import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
 import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
 import { SPECS } from '../../commands/spec/index.ts'
-import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
 import { FlagView, flagBag } from '../../commands/spec/flag_view.ts'
-import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
-import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
+import type { CommandSpec, FlagValue } from '../../commands/spec/types.ts'
 import { failureExitCode } from '../../commands/spec/usage.ts'
 import { boundedMap } from '../../concurrency/limiter.ts'
 import {
-  awaitsAs,
   bindCaller,
   type Caller,
   callerIterator,
@@ -88,19 +84,11 @@ import {
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
-import { MEMORY_LIMIT } from '../../io/spool.ts'
-import { closeQuietly, OutputStream, rechunk, sliceStream } from '../../io/stream.ts'
-import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
+import { SPOOL_MEMORY_LIMIT } from '../../io/constants.ts'
+import { closeQuietly, rechunk } from '../../io/stream.ts'
+import { type ByteSource, IOResult } from '../../io/types.ts'
 import type { MountSyncConfig } from '../../machine/sync/types.ts'
-import {
-  activeRecords,
-  commandRecords,
-  record,
-  recordingScope,
-  startOp,
-  withMountContext,
-} from '../../observe/context.ts'
-import type { OpRecord } from '../../observe/record.ts'
+import { record, startOp } from '../../observe/context.ts'
 import { encodeText, isUtf8 } from '../../shell/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../shell/constants.ts'
 import {
@@ -126,18 +114,11 @@ import {
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { concat } from '../../utils/bytes.ts'
-import type { Clock } from '../../utils/clock.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { norm, ownerPrefix, parent as folderOf } from '../../utils/path.ts'
-import {
-  type ByteWindow,
-  isUnsatisfiableRange,
-  sliceWindow,
-  windowFor,
-} from '../../utils/ranges.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { VFS } from '../../vfs/base.ts'
@@ -183,23 +164,30 @@ import { coerceReadPolicy } from './read_policy.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
 import { coerceWritePolicy, createConditions, writeConditions } from './write_policy.ts'
 import { getLogger } from '../../utils/log.ts'
+import { type OpCall, handedOf, takenKeywords } from './parameters.ts'
+import {
+  type ReadFn,
+  wrapMountStreams,
+  wrapStream,
+  asStream,
+  inRoom,
+  collected,
+  recorded,
+  readWindow,
+  untilAborted,
+} from './reads.ts'
+import {
+  treeCommand,
+  answersItself,
+  namedBy,
+  missing,
+  namedSpec,
+  stdinOperands,
+} from './command_line.ts'
 
 const logger = getLogger('mirage.workspace.mount.mount')
 
 type CmdKey = string
-
-/**
- * One way to answer an op on a mount: the scope keyed below the mount, the
- * op's positional arguments and its keywords.
- */
-type OpCall = (scope: PathSpec, args: readonly unknown[], kwargs: OpKwargs) => unknown
-
-type ReadFn = (
-  path: PathSpec,
-  handed?: Handed,
-  offset?: number,
-  size?: number | null,
-) => Promise<ByteSource> | AsyncIterable<Uint8Array>
 
 function cmdKey(name: string, filetype: string | null): CmdKey {
   return `${name}\u0000${filetype ?? ''}`
@@ -225,203 +213,6 @@ function dstArg(value: unknown): PathSpec {
   return value
 }
 
-/** What rides beside the path: the handed stats, and a walk's `limit`. */
-function handedOf(kw: OpKwargs): Handed | undefined {
-  const handed = kw.handed as Handed | undefined
-  return typeof kw.limit === 'number' ? { ...handed, limit: kw.limit } : handed
-}
-
-/**
- * Refuse a keyword the function `name` does not take: the TypeError a direct
- * call raises in Python, never silently dropped. The mount hands every
- * function its `index` and a caller may name the `filetype`; a built-in takes
- * the keywords its Python signature names, and a custom function none, a
- * TypeScript function having no keyword parameters. Mirrors Python's `_taken`.
- */
-function taken(name: string, kwargs: OpKwargs): void {
-  const keywords: Readonly<Record<string, readonly string[]>> = {
-    readdir: ['limit'],
-    read_tree: ['limit'],
-    walk_tree: ['limit'],
-    read: ['offset', 'size', 'version'],
-    write: ['atomic'],
-    mkdir: ['parents'],
-    truncate: ['no_create'],
-    search_files: ['inline_bytes', 'search_budget'],
-    files_containing: ['whole_word', 'ignore_case'],
-    lines_containing: ['ignore_case'],
-    before_full_walk: ['files'],
-    setattr: ['mode', 'uid', 'gid', 'atime', 'mtime'],
-  }
-  const known = Object.hasOwn(keywords, name) ? (keywords[name] ?? []) : []
-  const [first] = Object.keys(kwargs)
-    .filter(
-      (key) =>
-        key !== 'index' && key !== 'filetype' && !known.includes(key) && kwargs[key] !== undefined,
-    )
-    .sort(compareCodePoints)
-  if (first !== undefined) {
-    throw new TypeError(`${name}() got an unexpected keyword argument '${first}'`)
-  }
-}
-
-/**
- * A backend read's answer as a stream: a promise awaited on the first pull,
- * a stream passed through, bytes as one chunk. Mirrors Python's `_as_stream`.
- */
-async function* asStream(
-  answer: Promise<ByteSource> | AsyncIterable<Uint8Array>,
-): AsyncIterable<Uint8Array> {
-  const found = await answer
-  if (found instanceof Uint8Array) {
-    if (found.byteLength > 0) yield found
-    return
-  }
-  yield* found
-}
-
-/**
- * A streamed listing, asked for no more rows once its caller's file work is
- * aborted, as `observeStream` asks for no more of a file.
- */
-async function* untilAborted<T>(batches: AsyncIterable<T>): AsyncGenerator<T> {
-  currentCaller().fileSignal?.throwIfAborted()
-  for await (const batch of batches) {
-    currentCaller().fileSignal?.throwIfAborted()
-    yield batch
-    currentCaller().fileSignal?.throwIfAborted()
-  }
-}
-
-/**
- * The files of a batch read that fit together, in `scopes`' order, in what
- * the workspace's `max_memory` has left beside `heldBytes` now, and in `total`
- * where given; one that does not fit is left out for its own read to meet,
- * and a smaller one after it may still fit. Mirrors Python's `_in_room`.
- *
- * @param scopes the files the batch asked for, in order
- * @param read what the batch read, by virtual path
- * @param heldBytes the bytes the batch already holds
- * @param total the most bytes the files kept may come to together, null for
- *   no bound but `max_memory`
- */
-function inRoom(
-  scopes: readonly PathSpec[],
-  read: Map<string, Uint8Array>,
-  heldBytes: number,
-  total: number | null = null,
-): Map<string, Uint8Array> {
-  const room = memoryRoom()
-  let left = room === null ? null : room - heldBytes
-  if (total !== null) left = left === null ? total : Math.min(left, total)
-  if (left === null) return read
-  const kept = new Map<string, Uint8Array>()
-  for (const scope of scopes) {
-    const data = read.get(scope.virtual)
-    if (data === undefined || kept.has(scope.virtual) || data.byteLength > left) continue
-    kept.set(scope.virtual, data)
-    left -= data.byteLength
-  }
-  return kept
-}
-
-/**
- * A backend read's answer as bytes, a stream collected. A whole read's
- * stream publishes the version it recorded for the bytes collected from it,
- * as a whole read answering bytes publishes its own, so a read-modify-write
- * still sends the version it read. Its records are its own, so a read
- * running beside it never lends it a version, and reach the block around it
- * too, so the write a rewrite makes still sees the read that proves the copy
- * it extends. Bytes answered whole must fit in what the workspace's
- * `max_memory` has left unless they are what a RAM store holds (`counted`),
- * already counted. A `ranged` reader already applied the requested window.
- * Mirrors Python's `_collected`.
- */
-async function collected(
-  answer: Promise<ByteSource> | AsyncIterable<Uint8Array>,
-  path: PathSpec,
-  window: ByteWindow | undefined,
-  clock: Clock,
-  counted = false,
-  ranged = false,
-): Promise<Uint8Array> {
-  const found = await answer
-  if (found instanceof Uint8Array) {
-    if (!counted) checkMemory(found.byteLength)
-    if (window !== undefined && !ranged) return sliceWindow(found, window.offset, window.size)
-    return found
-  }
-  if (window !== undefined) {
-    return materialize(ranged ? found : sliceStream(found, window.offset, window.size))
-  }
-  const [data, records] = await recorded(() => materialize(found), clock)
-  publishRead(path.virtual, data, latestFingerprint(records, path.virtual))
-  return data
-}
-
-/**
- * Run a whole read's pull with the records it makes its own, which reach the
- * block around it too. Mirrors Python's `_recorded`.
- */
-async function recorded<T>(
-  pull: () => Promise<T>,
-  clock: Clock,
-): Promise<readonly [T, OpRecord[]]> {
-  const held = currentCaller().commandSink
-  const outer = held !== null && held[1] !== held[0] ? held[1] : null
-  const collect = (): Promise<readonly [T, OpRecord[]]> =>
-    commandRecords(async (records) => {
-      try {
-        return [await pull(), records] as const
-      } finally {
-        outer?.push(...records)
-      }
-    })
-  return activeRecords() === undefined
-    ? (await recordingScope(collect, null, clock))[0]
-    : await collect()
-}
-
-/**
- * A read, honoring a byte window when one is asked for.
- *
- * A VFS that reads ranges natively fetches only the window, which is the
- * whole point on an object store: one ranged GET instead of the whole file.
- * Otherwise we slice the answer locally, stopping a stream as soon as
- * the requested window is complete. A zero-length read is answered here
- * without contacting the backend. A window starting at or past EOF answers
- * empty, the POSIX answer, even where an HTTP store refuses with 416.
- * `counted` says `read` answers bytes a RAM store holds,
- * already counted against the workspace's `max_memory`. A window's
- * `version`, the token of the stat its reader sized the file by, is handed
- * on to the read. Mirrors Python's `_read_window`.
- */
-async function readWindow(
-  read: ReadFn,
-  ranges: boolean,
-  counted: boolean,
-  path: PathSpec,
-  kwargs: OpKwargs,
-  handed: Handed | undefined,
-  clock: Clock,
-): Promise<Uint8Array> {
-  const offset = typeof kwargs.offset === 'number' ? kwargs.offset : 0
-  const size = typeof kwargs.size === 'number' ? kwargs.size : null
-  if (size === 0) return new Uint8Array(0)
-  const window = windowFor(offset, size)
-  if (ranges && window !== undefined) {
-    const pinned =
-      typeof kwargs.version === 'string' ? { ...handed, version: kwargs.version } : handed
-    try {
-      return await collected(read(path, pinned, offset, size), path, window, clock, counted, true)
-    } catch (err) {
-      if (!isUnsatisfiableRange(err)) throw err
-      return new Uint8Array(0)
-    }
-  }
-  return collected(read(path, handed), path, window, clock, counted)
-}
-
 export interface MountInit {
   prefix: string
   vfs: VFS
@@ -442,91 +233,6 @@ export interface MountInit {
   sync?: MountSyncConfig | null
   /** Where the mount's id is drawn; omitted means the system source. */
   ids?: IdSource
-}
-
-/**
- * A command tree's root, which never runs: the executor walks the tree and
- * runs the leaf the line names (`MountEntry.runLeaf`). Mirrors Python's
- * `_tree_root`.
- */
-function treeRoot(
-  _client: BackendClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): CommandFnResult {
-  throw new Error(`${ctx.spec?.name ?? '?'}: a command tree runs the leaf its walk names`)
-}
-
-/**
- * The command a mount registers for a command tree: its root, under the
- * tree's name. The tree runs on the mount's client, so it declares none of
- * an installation's own: no config, no client, no script, no machine.
- * Mirrors Python's `_tree_command`.
- */
-function treeCommand(cli: CLI): Command {
-  const name = cli.spec.name
-  for (const [setting, own] of [
-    ['configModel', cli.configModel !== null],
-    ['client', cli.client !== configClient],
-    ['script', cli.script !== null],
-    ['program', cli.program !== null],
-  ] as const) {
-    if (own) {
-      throw new Error(
-        `cli '${name}': a command tree on a mount runs on the mount's client; it cannot declare ${setting}`,
-      )
-    }
-  }
-  return new Command({
-    name,
-    spec: cli.spec,
-    vfs: null,
-    filetype: null,
-    fn: treeRoot,
-    write: Object.values(cli.handlers).some(
-      (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
-    ),
-  })
-}
-
-/**
- * Whether a line asks for the help or version mirage gives a command that
- * declares none, so its handler never runs. Mirrors Python's `_answers_itself`.
- */
-function answersItself(cmd: Command, flags: Record<string, FlagValue>): boolean {
-  return (
-    (flags.help === true && hasInjectedHelp(cmd.spec)) ||
-    (flags.version === true && hasInjectedVersion(cmd.spec))
-  )
-}
-
-/** How many leading operands of a line name standard input by `-`. */
-function stdinSlots(cmdName: string, count: number): number {
-  if (!STDIN_DASH_COMMANDS.has(cmdName)) return 0
-  return STDIN_DASH_LEADING.get(cmdName) ?? count
-}
-
-/** The files a line's options name, without one the parser read as standard
- * input. Mirrors Python's `_named_by`. */
-function namedBy(flags: Record<string, FlagValue>): PathSpec[] {
-  return (Object.values(flags).flat() as FlagValue[]).filter(
-    (item): item is PathSpec => item instanceof PathSpec && item.virtual !== STDIN_OPERAND.virtual,
-  )
-}
-
-/** What a command says that met a file that is not there. */
-function missing(voice: HandlerVoice, path: PathSpec): [ByteSource | null, IOResult] {
-  const [printed, stderr, exitCode] = voice.fail(enoent(path))
-  return [printed, new IOResult({ exitCode, stderr })]
-}
-
-// The grammar a handler sees at `ctx.spec`, named for the command it runs as
-// (python3 or python, js or node). Mirrors Python's _named_spec.
-function namedSpec(cmd: Command, cmdName: string): CommandSpec {
-  if (cmd.spec.name === cmdName) return cmd.spec
-  const spec: CommandSpecInit = cmd.spec
-  return new CommandSpec({ ...spec, name: cmdName })
 }
 
 /**
@@ -1040,7 +746,7 @@ export class MountEntry {
 
   /** Refuse a keyword `name` does not take, as a cold call would. Mirrors Python's `refuse_keywords`. */
   refuseKeywords(name: string, kwargs: OpKwargs): void {
-    taken(name, kwargs)
+    takenKeywords(name, kwargs)
   }
 
   /**
@@ -1399,7 +1105,7 @@ export class MountEntry {
     if (data instanceof Uint8Array) return vfs.pwrite(path, data, offset, handed, callerSignal())
     let at = offset
     let result: WriteResult = undefined
-    for await (const window of rechunk(data, MEMORY_LIMIT)) {
+    for await (const window of rechunk(data, SPOOL_MEMORY_LIMIT)) {
       result = await vfs.pwrite(path, window, at, handed, callerSignal())
       at += window.byteLength
     }
@@ -2068,7 +1774,7 @@ export class MountEntry {
       const copies = declared(this.vfs.constructor, name)?.effect === Effect.COPY
       throw enotsup(this.vfs.name, name, copies && dst instanceof PathSpec ? dst : scope)
     }
-    taken(name, kwargs)
+    takenKeywords(name, kwargs)
     // What a command's search collects its rows in; a direct call has none.
     let collector: BatchCollector | null = null
     if (name === 'search_files' && kwargs.search_budget instanceof BatchCollector) {
@@ -2400,7 +2106,7 @@ export class MountEntry {
           if (refusal !== null) return [null, refusal]
           let run = cmd
           if (this.isUserCommand(cmd) && !answersItself(cmd, flags)) {
-            const slots = stdinSlots(cmdName, paths.length)
+            const slots = stdinOperands(cmdName, paths.length)
             const named = [
               ...paths.filter((path, index) => path.rawPath !== '-' || index >= slots),
               ...namedBy(flags),
@@ -2477,7 +2183,7 @@ export class MountEntry {
       grep !== null &&
       (grep.skipDirectories === true ||
         grep.skipDevices === true ||
-        !fileAdmitted(path.rawPath || path.virtual, grep.filters))
+        !fileAdmitted(path.rawPath, grep.filters))
     const admit = decides
       ? (entry: FileStat | null): boolean =>
           entry === null || searchTargetAdmitted(grep, path, entry)
@@ -2565,7 +2271,7 @@ export class MountEntry {
     resolveHint: PathSpec | null = null,
   ): PathSpec[] {
     const mountPrefix = rstripSlash(this.prefix)
-    const slots = stdinSlots(cmdName, paths.length)
+    const slots = stdinOperands(cmdName, paths.length)
     return paths.map((p, index) =>
       index < slots && p.rawPath === '-'
         ? new PathSpec({
@@ -3394,51 +3100,4 @@ export class MountEntry {
     await Promise.all(Array.from({ length: Math.min(width, scopes.length) }, readRest))
     return read
   }
-}
-
-/**
- * Preserve a streaming operation's recording owner, caller and egress after
- * its dispatch frame exits.
- */
-function wrapStream(
-  result: unknown,
-  mountId: string,
-  activity: Activity,
-  owner?: Egress | null,
-): unknown {
-  if (result !== null && typeof result === 'object' && Symbol.asyncIterator in result) {
-    // The backend's own iterator, which the close reaches first: a pull
-    // waiting inside it ends only once it is told.
-    const iterator = (result as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
-    const caller = currentCaller()
-    const kept = withCaller(
-      withMountContext({ [Symbol.asyncIterator]: () => iterator }, mountId),
-      caller,
-    )
-    // The close, a cleanup request it may send among it, runs as the
-    // stream's own caller, whoever closes it and however late.
-    return activity.hold(
-      withEgress(
-        new OutputStream(
-          kept[Symbol.asyncIterator](),
-          awaitsAs(caller, () => closeQuietly(iterator)),
-        ),
-        owner,
-      ),
-    )
-  }
-  return result
-}
-
-// Keep the command's caller on the stream the command handed back, so a
-// deferred backend read records under the mount and reads the revisions its
-// command bound, as an eager one does. Called inside the mount's command
-// scope. Mirrors python's _wrap_mount_streams.
-function wrapMountStreams(
-  result: [ByteSource | null, IOResult],
-  activity: Activity,
-): [ByteSource | null, IOResult] {
-  const [stream, io] = result
-  if (stream === null || stream instanceof Uint8Array) return [stream, io]
-  return [activity.hold(withCaller(stream, currentCaller())), io]
 }

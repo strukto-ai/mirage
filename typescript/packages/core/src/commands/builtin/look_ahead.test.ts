@@ -34,7 +34,8 @@ import { Mount } from '../../workspace/mount/spec.ts'
 import type * as Constants from '../../workspace/planner/constants.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import type * as LookAhead from './look_ahead.ts'
-import { lookAhead, type NextReads } from './look_ahead.ts'
+import { lookAhead } from './look_ahead.ts'
+import type { NextReads } from './types.ts'
 
 const known = vi.hoisted(() => ({
   readsAhead: true,

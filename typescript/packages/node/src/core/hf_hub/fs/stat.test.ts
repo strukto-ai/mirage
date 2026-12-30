@@ -20,6 +20,7 @@ import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { stat } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
 import { codeOf, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 beforeEach(() => {
   vi.spyOn(repo, 'headCommit').mockResolvedValue('')
@@ -120,7 +121,7 @@ describe('the gate check', () => {
     'does not treat a malformed response %j as absence',
     async (answer) => {
       vi.spyOn(client, 'hubPost').mockResolvedValue(answer)
-      await expect(checked(ps('a.txt'))).rejects.toThrow(client.HfHubError)
+      await expect(checked(ps('a.txt'))).rejects.toThrow(HfHubError)
     },
   )
 
@@ -130,7 +131,7 @@ describe('the gate check', () => {
     vi.spyOn(client, 'hubPost').mockResolvedValue([
       { type: 'file', oid: 'x', size: 1, path: 'A.TXT' },
     ])
-    await expect(checked(ps('a.txt'))).rejects.toBeInstanceOf(client.HfHubError)
+    await expect(checked(ps('a.txt'))).rejects.toBeInstanceOf(HfHubError)
   })
 
   it.each([
@@ -141,15 +142,15 @@ describe('the gate check', () => {
   ])('reports a refused %i %s as permission denied', async (status, code) => {
     // Not absence (which reconcile turns into a delete) and not a raw Hub error
     // (which a recursive walk cannot step past).
-    vi.spyOn(client, 'hubPost').mockRejectedValue(new client.HfHubError('nope', status, code))
+    vi.spyOn(client, 'hubPost').mockRejectedValue(new HfHubError('nope', status, code))
     expect(await codeOf(() => checked(ps('a.txt')))).toBe('EACCES')
     expect(client.hubGetResponse).not.toHaveBeenCalled()
   })
 
   it('keeps a server failure a hub error', async () => {
-    vi.spyOn(client, 'hubPost').mockRejectedValue(new client.HfHubError('boom', 500))
+    vi.spyOn(client, 'hubPost').mockRejectedValue(new HfHubError('boom', 500))
     const err = await checked(ps('a.txt')).catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(client.HfHubError)
+    expect(err).toBeInstanceOf(HfHubError)
     expect(String(err)).toContain('boom')
   })
 })

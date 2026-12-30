@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.commands.builtin.generic.cp import walk
+from mirage.commands.builtin.generic.cp.walk import walk
 from mirage.commands.builtin.generic.rm_cmd import (
     gone_entries,
     remove_tree,
@@ -37,9 +37,9 @@ from mirage.commands.builtin.utils.slash_links import (
 )
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.commands.builtin.utils.verbose import removal_lines
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
@@ -221,6 +221,6 @@ async def rm(
     return output, operands_io(format_records(errors))
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "rm", rm, write=True, facts=LineFacts(follows=Follow.NONE, subtree=True)
 )

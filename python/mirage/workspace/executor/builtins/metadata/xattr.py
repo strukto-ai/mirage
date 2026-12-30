@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import dataclasses
 
 from mirage.commands.spec.parser import ParsedArgs
 from mirage.commands.spec.usage import (
@@ -91,14 +90,15 @@ def attr_error(exc: OSError | ApiError) -> str:
     return strerror_of(exc)
 
 
-def attr_operands(parsed: ParsedArgs) -> list[PathSpec]:
-    """The line's file operands, resolved against the session's cwd, each
-    keeping the spelling it was typed with for the header and messages.
+def attr_operands(parsed: ParsedArgs, cwd: str) -> list[PathSpec]:
+    """The line's file operands, each keeping the spelling it was typed
+    with for the header and messages.
 
     Args:
         parsed (ParsedArgs): the spec parse of the line.
+        cwd (str): the session working directory.
     """
     return [
-        dataclasses.replace(PathSpec.from_str_path(path), raw_path=typed)
-        for (path, _), (typed, _) in zip(parsed.args, parsed.raw_operands)
+        PathSpec.from_str_path(typed, cwd=cwd)
+        for typed, _ in parsed.raw_operands
     ]

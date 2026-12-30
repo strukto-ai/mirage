@@ -44,13 +44,14 @@ import {
   spellMatch,
   unmarkGlobs,
 } from '../../utils/glob_walk.ts'
-import { CycleError, parent } from '../../utils/path.ts'
+import { parent } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DiscardSignal, ExitSignal, TooManyMatches } from '../../shell/errors.ts'
 import { SHOPT_DEFAULTS } from '../../shell/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import { CycleError } from '../../utils/errors.ts'
 
 // How deep a `**` descends. bash has no cap, but every level here is
 // one listing per directory, so an accidental `**` over a large tree is

@@ -17,26 +17,20 @@ import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { EmptyPathspecError, GitError, UsageError } from './errors.ts'
-import {
-  GITIGNORE,
-  lastMatch,
-  loadIgnoreFiles,
-  parseRules,
-  type IgnoreFile,
-  type Rule,
-} from './ignore.ts'
+import { lastMatch, loadIgnoreFiles, parseRules } from './ignore.ts'
 import { readIndex } from './index_file.ts'
 import { isDirectory, readOptional } from './io.ts'
 import { parentOf } from './ls_files.ts'
-import { plainPatterns, stemOf, TOP } from './pathspec.ts'
+import { plainPatterns, stemOf } from './pathspec.ts'
 import { quotePath } from './render.ts'
 import { configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import type { IndexState, RepoLocation } from './types.ts'
+import type { IndexState, RepoLocation, IgnoreFile, IgnoreRule } from './types.ts'
 import { fatal, loneHelp, optionOperand, requireVfs, startPoint, verbUsage } from './util.ts'
+import { GITIGNORE, TOP } from './constants.ts'
 
 const QUOTE = 0x22
 const BACKSLASH = 0x5c
@@ -155,7 +149,7 @@ async function verdict(
   known: Map<string, IgnoreFile[]>,
   path: string,
   isDir: boolean,
-): Promise<[IgnoreFile, Rule] | null> {
+): Promise<[IgnoreFile, IgnoreRule] | null> {
   const parts = path.split('/')
   for (let depth = 1; depth < parts.length; depth += 1) {
     const parent = parts.slice(0, depth).join('/')
@@ -219,7 +213,7 @@ export async function checkIgnore(
       const word =
         reading && !zero && item.startsWith('"') ? decodeText(unquoted(encodeText(item))) : item
       const path = pathOf(repo.location, start, word)
-      let found: [IgnoreFile, Rule] | null = null
+      let found: [IgnoreFile, IgnoreRule] | null = null
       if (path !== '' && !indexed.has(path)) {
         const isDir =
           word.endsWith('/') || (await isDirectory(vfs, repo.location.worktree.join(path)))

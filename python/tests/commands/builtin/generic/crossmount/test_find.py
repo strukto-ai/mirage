@@ -20,7 +20,7 @@ from mirage.commands.builtin.generic.crossmount.find import (
     joints,
     shifted,
 )
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.errors.fs import eacces
 from mirage.io import IOResult

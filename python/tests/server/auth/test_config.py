@@ -21,7 +21,7 @@ from mirage.server.auth.config import (
     resolve_auth_config,
     resolve_local_token,
 )
-from mirage.server.daemon_config import ALLOWED_KEYS
+from mirage.server.constants import DAEMON_CONFIG_KEYS
 
 
 @pytest.mark.no_host_override
@@ -252,7 +252,7 @@ def test_env_jwt_alg_beats_config_table(tmp_path):
 
 
 def test_only_the_raw_token_has_no_config_key():
-    assert "auth_token" in ALLOWED_KEYS
+    assert "auth_token" in DAEMON_CONFIG_KEYS
     assert "auth_token" not in CONFIG_ENV_KEYS
     assert CONFIG_ENV_KEYS["jwt_pubkey"] == "MIRAGE_JWT_PUBKEY"
     assert (

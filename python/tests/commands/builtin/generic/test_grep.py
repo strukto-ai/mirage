@@ -6,7 +6,7 @@ import pytest
 
 import mirage.commands.builtin.generic.grep as grep_module
 from mirage.commands.builtin.generic.grep import grep_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.errors.fs import no_mount
 from mirage.io.stream import OutputStream
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec

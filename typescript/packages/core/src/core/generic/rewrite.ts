@@ -16,10 +16,11 @@ import { readVersioned, writeCondition } from '../../cache/context.ts'
 import { OwnRead, type RewriteWriteFn } from '../../cache/types.ts'
 import { eexist, einval, eisdir, enotsup, isEnotdir, isMissingPath } from '../../errors/fs.ts'
 import { FileType, type FileStat, type PathSpec, type StatFn } from '../../types.ts'
-import { CHUNK_SIZE, chunks } from '../../io/cooperative.ts'
+import { chunks } from '../../io/cooperative.ts'
 import { ByteSpool } from '../../io/spool.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
+import { CHUNK_SIZE } from '../../io/constants.ts'
 
 export type ReadFn = (path: PathSpec) => Promise<Uint8Array>
 export type WriteFn<Written = unknown> = RewriteWriteFn<Written>

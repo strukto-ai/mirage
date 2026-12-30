@@ -23,9 +23,10 @@ from mirage.commands.builtin.generic.crossmount.types import Strategy
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.io.types import IOResult
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import MountMode, PathSpec

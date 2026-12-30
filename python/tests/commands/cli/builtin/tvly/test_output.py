@@ -19,8 +19,8 @@ from mirage.commands.cli.builtin.tvly.output import (
     output_slug,
     resolve_output,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.types import PathSpec
 
 

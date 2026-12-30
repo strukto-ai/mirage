@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { CacheKey, JobKey, MountKey, StateKey } from './keys.ts'
 import { resolveManifest, splitManifestAndBlobs } from './manifest.ts'
 import { readSnapshotTar, writeSnapshotTar } from './tar_io.ts'
-import { BLOB_REF_KEY, FORMAT_VERSION } from './utils.ts'
+import { BLOB_REF_KEY, FORMAT_VERSION } from './constants.ts'
 import { HostFile } from '../../vfs/types.ts'
 
 // Mirrors python/tests/workspace/snapshot/test_manifest.py.

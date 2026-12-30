@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView, specFlagNames } from '../../../spec/flag_view.ts'
 import { CLAP_EXIT } from '../../constants.ts'
 import { clapConflict } from '../../refusal.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { NotionAPIError } from '../../../../core/notion/transport.ts'
+import { NotionAPIError } from '../../../../core/notion/errors.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { NtnClient } from './util.ts'

@@ -16,8 +16,8 @@ from mcp import types
 
 from mirage.commands.cli.mcp.call import failed, listed, render
 from mirage.commands.cli.mcp.constants import LIST_RESOURCES, READ_RESOURCE
-from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.core.mcp.client import MCPClient
 from mirage.io.types import IOResult
 from mirage.types import PathSpec

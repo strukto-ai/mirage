@@ -22,13 +22,8 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from mirage.concurrency.limiter import bounded_map
-from mirage.core.api.client import (
-    NO_RETRY,
-    ReadMode,
-    RetryPolicy,
-    api_request,
-    api_stream,
-)
+from mirage.core.api.client import NO_RETRY, api_request, api_stream
+from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.constants import (
     BATCH_STAT_LIMIT,

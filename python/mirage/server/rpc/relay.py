@@ -24,8 +24,8 @@ import httpx
 
 from mirage.concurrency.limiter import run_blocking
 from mirage.server.env import trace_headers
-from mirage.server.rpc.constants import RPC_PARSE_ERROR
-from mirage.server.rpc.server import CANCEL_REQUEST, error_response
+from mirage.server.rpc.constants import CANCEL_REQUEST, RPC_PARSE_ERROR
+from mirage.server.rpc.server import error_response
 
 logger = logging.getLogger(__name__)
 

@@ -3,8 +3,8 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage.commands.builtin.generic.column import column_generic
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
+from mirage.commands.types import Context
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
 from mirage.types import PathSpec

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { asyncContextIsolatesTasks, createAsyncContext } from './async_context.ts'
+import { ABORT_JOIN_MS } from './constants.ts'
 
 /**
  * The one error an aborted invocation rejects with. A signal's own reason
@@ -235,9 +236,6 @@ export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise
     signal.removeEventListener('abort', onAbort)
   })
 }
-
-/** How long a cancelled tree gets to unwind before the caller is released anyway. */
-export const ABORT_JOIN_MS = 250
 
 /**
  * The twin of Python's `run_cancellable`: cancel, then join. A cancelled

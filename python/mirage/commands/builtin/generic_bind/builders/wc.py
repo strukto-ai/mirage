@@ -21,7 +21,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
     stat_size,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -46,4 +46,4 @@ async def wc(
     )
 
 
-BUILDER = GenericCommand("wc", wc, read=True)
+BUILDER: GenericCommand = GenericCommand("wc", wc, read=True)

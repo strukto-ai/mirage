@@ -23,8 +23,8 @@ from mirage.commands.cli.builtin.himalaya.table import (
 )
 from mirage.commands.cli.builtin.himalaya.util import fetch_source
 from mirage.commands.cli.operand import ensure_dir
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.mime import Attachment, parse_attachments
 from mirage.io.types import ByteSource, IOResult

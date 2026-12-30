@@ -4,8 +4,8 @@ import pytest
 import pytest_asyncio
 
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS

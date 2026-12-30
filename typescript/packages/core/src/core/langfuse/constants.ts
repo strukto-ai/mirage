@@ -15,3 +15,5 @@
 export const PAGE_SIZE = 100
 export const DEFAULT_TRACE_LIMIT = 100
 export const DEFAULT_HOST = 'https://cloud.langfuse.com'
+
+export const TOP_LEVEL_DIRS = ['traces', 'sessions', 'prompts', 'datasets']

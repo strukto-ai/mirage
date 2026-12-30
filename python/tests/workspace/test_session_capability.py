@@ -17,7 +17,7 @@ import asyncio
 import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.context import reset_caller
 from mirage.errors.types import ReadOnlyError

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../../../src/commands/config.ts'
+import type { Context } from '../../../src/commands/types.ts'
 import { ROOT_CWD } from '../../../src/commands/constants.ts'
 
 /**

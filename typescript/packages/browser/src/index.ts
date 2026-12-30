@@ -91,7 +91,7 @@ export { Workspace } from './workspace.ts'
 // module so a consumer of this package needs no second dependency on
 // core to reach them (`@struktoai/mirage-core/<path>` works too).
 export { generic } from '@struktoai/mirage-core/commands/builtin/generic_bind/index'
-export type { Context } from '@struktoai/mirage-core/commands/config'
+export type { Context } from '@struktoai/mirage-core/commands/types'
 export { FunctionsError } from '@struktoai/mirage-core/commands/cli/functions/errors'
 export { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
 export { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'

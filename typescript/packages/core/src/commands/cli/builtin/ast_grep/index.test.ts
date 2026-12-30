@@ -15,7 +15,7 @@
 import { expect, it } from 'vitest'
 import { fsError } from '../../../../errors/fs.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../../../policy/constants.ts'
 import { Limit, MountMode, type FileStat, type PathSpec } from '../../../../types.ts'
 import { mountedPath } from '../../../../utils/key_prefix.ts'
 import { MachineVFS } from '../../../../vfs/machine/machine.ts'

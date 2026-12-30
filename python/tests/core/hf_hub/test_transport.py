@@ -24,9 +24,9 @@ from pydantic import SecretStr
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.config import HfConfig
 from mirage.core.hf_hub.constants import MAX_RETRIES
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.transport import (
     WRITE_RETRY,
-    HfHubError,
     _error_of,
     api_url,
     etag_value,

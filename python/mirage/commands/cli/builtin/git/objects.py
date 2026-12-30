@@ -45,6 +45,7 @@ from dulwich.repo import BaseRepo
 from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import (
     FANOUT_LEN,
+    FULL_SHA,
     IDX_SUFFIX,
     OBJECTS_DIR,
     PACK_CACHE_BYTES,
@@ -52,7 +53,7 @@ from mirage.commands.cli.builtin.git.constants import (
     SHALLOW_FILE,
 )
 from mirage.commands.cli.builtin.git.errors import GitError
-from mirage.commands.cli.builtin.git.format import FULL_SHA, abbrev_length
+from mirage.commands.cli.builtin.git.format import abbrev_length
 from mirage.commands.cli.builtin.git.io import (
     read_file,
     read_names,

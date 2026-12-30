@@ -31,9 +31,10 @@ from mirage.commands.cli.builtin.git.revparse import (
     tag_object,
     unwrapped,
 )
+from mirage.commands.cli.builtin.git.types import RefFilter
 from mirage.commands.cli.constants import GIT_LONG_OPTIONS
-from mirage.commands.config import Context
 from mirage.commands.spec.compile import compile_spec, expand_git_long
+from mirage.commands.types import Context
 
 CONTAINS = "--contains"
 NO_CONTAINS = "--no-contains"
@@ -62,27 +63,6 @@ class FilterWord:
     option: str
     value: str
     operand: bool
-
-
-@dataclass(frozen=True, slots=True)
-class RefFilter:
-    """The commits and objects a listing is narrowed by, resolved.
-
-    Args:
-        contains (tuple[bytes, ...]): the ``--contains`` commits.
-        no_contains (tuple[bytes, ...]): the ``--no-contains`` commits.
-        merged (frozenset[bytes] | None): every commit reachable from a
-            ``--merged`` commit, None without one.
-        no_merged (frozenset[bytes] | None): every commit reachable from
-            a ``--no-merged`` commit, None without one.
-        points_at (tuple[bytes, ...]): the ``--points-at`` objects.
-    """
-
-    contains: tuple[bytes, ...]
-    no_contains: tuple[bytes, ...]
-    merged: frozenset[bytes] | None
-    no_merged: frozenset[bytes] | None
-    points_at: tuple[bytes, ...]
 
 
 def filter_words(ctx: Context) -> list[FilterWord]:

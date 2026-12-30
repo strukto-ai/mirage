@@ -1,7 +1,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.readlink import readlink_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 

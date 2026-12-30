@@ -22,7 +22,7 @@ import {
 } from '../../generic/sed.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 

@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
-import { printShellFunction, type Shell, type ShellTask } from '../../../../rs/shell.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
+import type { Shell, ShellTask } from '../../../../rs/shell.ts'
+import { storedFunctionText } from '../../../../shell/printer.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { shellJoin } from '../../../../shell/join.ts'
@@ -89,7 +90,7 @@ export function functionFlags(session: SessionState, name: string): string {
 
 /**
  * Print functions as `declare` lists them. A body prints as bash renders it
- * (`printShellFunction`), followed with `marks` by a `declare -fx NAME` line
+ * (`storedFunctionText`), followed with `marks` by a `declare -fx NAME` line
  * when the function has an attribute; without bodies each function is its
  * `declare` line, or its bare name.
  */
@@ -105,7 +106,7 @@ export function functionLines(
     if (bodies) {
       const body = session.functions[name] ?? ''
       lines.push(
-        printShellFunction(name, body, bodyAliasValues(session, session.functionSite(name, body))),
+        storedFunctionText(name, body, bodyAliasValues(session, session.functionSite(name, body))),
       )
       if (marks && flags !== 'f') lines.push(`declare -${flags} ${name}`)
     } else {

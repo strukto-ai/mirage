@@ -17,15 +17,7 @@ import { dirname, resolve } from 'node:path'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { AskHandler, Connection, Workspace, WorkspaceConfig } from '@struktoai/mirage-node'
-
-export const WORKSPACE_CONFIG_CANDIDATES = [
-  '.mirage/workspace.yaml',
-  '.mirage/workspace.yml',
-  'workspace.yaml',
-  'workspace.yml',
-  'mirage.yaml',
-  'mirage.yml',
-]
+import { WORKSPACE_CONFIG_CANDIDATES } from './constants.ts'
 
 const DEFAULT_ENV_NAMES = ['MIRAGE_CONFIG']
 

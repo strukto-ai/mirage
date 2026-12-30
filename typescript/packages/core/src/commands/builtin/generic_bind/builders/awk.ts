@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { awkGeneric, isAssignment, servedHere } from '../../generic/awk.ts'
-import type { Context, CommandFn } from '../../../config.ts'
+import type { Context, CommandFn } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'

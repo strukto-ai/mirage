@@ -1,0 +1,106 @@
+{
+ "cases": [
+  {
+   "id": "an_empty_name_is_shown_as_typed",
+   "seq": 28160090,
+   "targets": [
+    "ram",
+    "disk",
+    "redis",
+    "opfs",
+    "s3",
+    "databricks",
+    "gridfs",
+    "s3-prefix",
+    "databricks-prefix",
+    "gridfs-prefix",
+    "hf",
+    "hf-prefix",
+    "dropbox",
+    "dropbox-root",
+    "onedrive",
+    "sharepoint",
+    "sharepoint-prefix",
+    "nextcloud",
+    "tidb-filesystem",
+    "gdrive",
+    "gdrive-folder",
+    "box"
+   ],
+   "command": "cd /data && { comm a.txt b.txt ''; shuf a.txt ''; base64 a.txt ''; sort --files0-from=a.txt ''; du --files0-from=a.txt ''; wc --files0-from=a.txt ''; xxd a.txt b.txt ''; md5sum -c ''; diff '' a.txt; jq . ''; xxd a.txt ''; tree ''; strings ''; bash ''; } 2>&1",
+   "expect": {
+    "exit": 127,
+    "stdout": "comm: extra operand ''\nTry 'comm --help' for more information.\nshuf: extra operand ''\nTry 'shuf --help' for more information.\nbase64: extra operand ''\nTry 'base64 --help' for more information.\nsort: extra operand ''\nfile operands cannot be combined with --files0-from\nTry 'sort --help' for more information.\ndu: extra operand ''\nfile operands cannot be combined with --files0-from\nTry 'du --help' for more information.\nwc: extra operand ''\nfile operands cannot be combined with --files0-from\nTry 'wc --help' for more information.\nxxd: extra operand ''\nTry 'xxd --help' for more information.\nmd5sum: '': No such file or directory\ndiff: : No such file or directory\njq: error: Could not open file : No such file or directory\nxxd: : No such file or directory\n  [error opening dir]\n\n0 directories, 0 files\nstrings: '': No such file\nbash: : No such file or directory\n",
+    "stderr": ""
+   }
+  },
+  {
+   "id": "an_empty_name_never_stands_for_the_folder",
+   "seq": 28160091,
+   "targets": [
+    "ram",
+    "disk",
+    "redis",
+    "opfs",
+    "s3",
+    "databricks",
+    "gridfs",
+    "s3-prefix",
+    "databricks-prefix",
+    "gridfs-prefix",
+    "hf",
+    "hf-prefix",
+    "dropbox",
+    "dropbox-root",
+    "onedrive",
+    "sharepoint",
+    "sharepoint-prefix",
+    "nextcloud",
+    "tidb-filesystem",
+    "gdrive",
+    "gdrive-folder",
+    "box"
+   ],
+   "command": "cd /data && { chmod --reference='' a.txt; echo rc=$?; chown --reference='' a.txt; echo rc=$?; setfattr -n user.x -v 1 ''; echo rc=$?; getfattr -d ''; echo rc=$?; } 2>&1",
+   "expect": {
+    "exit": 0,
+    "stdout": "chmod: failed to get attributes of '': No such file or directory\nrc=1\nchown: failed to get attributes of '': No such file or directory\nrc=1\nsetfattr: : No such file or directory\nrc=1\ngetfattr: : No such file or directory\nrc=1\n",
+    "stderr": ""
+   }
+  },
+  {
+   "id": "a_name_through_a_missing_folder_is_missing",
+   "seq": 28160092,
+   "targets": [
+    "ram",
+    "disk",
+    "redis",
+    "opfs",
+    "s3",
+    "databricks",
+    "gridfs",
+    "s3-prefix",
+    "databricks-prefix",
+    "gridfs-prefix",
+    "hf",
+    "hf-prefix",
+    "dropbox",
+    "dropbox-root",
+    "onedrive",
+    "sharepoint",
+    "sharepoint-prefix",
+    "nextcloud",
+    "tidb-filesystem",
+    "gdrive",
+    "gdrive-folder",
+    "box"
+   ],
+   "command": "cd /data && { setfattr -n user.x -v 1 nope/../a.txt; echo rc=$?; getfattr -d nope/../a.txt; echo rc=$?; chmod --reference=nope/../a.txt b.txt; echo rc=$?; bash nope/../a.txt; echo rc=$?; } 2>&1",
+   "expect": {
+    "exit": 0,
+    "stdout": "setfattr: nope/../a.txt: No such file or directory\nrc=1\ngetfattr: nope/../a.txt: No such file or directory\nrc=1\nchmod: failed to get attributes of 'nope/../a.txt': No such file or directory\nrc=1\nbash: nope/../a.txt: No such file or directory\nrc=127\n",
+    "stderr": ""
+   }
+  }
+ ]
+}

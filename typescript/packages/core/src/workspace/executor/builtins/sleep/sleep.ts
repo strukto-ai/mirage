@@ -22,7 +22,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import { whilePaused, type RedirectResult } from '../../../../context/session_context.ts'
+import { whilePaused } from '../../../../context/session_context.ts'
 import { yieldBytes } from '../../../../io/stream.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { runLast } from '../../../../io/yield_budget.ts'
@@ -31,6 +31,7 @@ import { sleep } from '../../../../utils/abort.ts'
 import { ExecutionNode } from '../../../types.ts'
 import type { BuiltinCall } from '../types.ts'
 import { SLEEP_INTERVAL, SLEEP_SUFFIXES } from './constants.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 // The only two options coreutils sleep accepts; its --help page lists no
 // others. They share no prefix, so an abbreviation of either resolves and
@@ -55,7 +56,7 @@ function standardMatches(name: string): string[] {
  * sleep's answer to `--help` or `--version`: stdout, exit 0.
  *
  * The page is built by `helpPage`, the one function every registered
- * command's `--help` goes through (commands/config.ts), so the two cannot
+ * command's `--help` goes through (commands/registry.ts), so the two cannot
  * drift. That matters here because sleep is a shell builtin rather than a
  * registered command: nothing injects the two standard options into its
  * spec, so rendering that spec directly produced a page documenting neither

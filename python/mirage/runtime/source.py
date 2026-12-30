@@ -15,8 +15,8 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.runtime.types import OutputFn, Program, RunResult
 from mirage.types import PathSpec

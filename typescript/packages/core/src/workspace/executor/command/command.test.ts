@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
 import { CLI, CLIHandler } from '../../../commands/cli/types.ts'
-import { command } from '../../../commands/config.ts'
+import { command } from '../../../commands/registry.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../../commands/spec/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'

@@ -54,8 +54,8 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.ids import SeededIdSource, SystemIdSource
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.gdrive.gdrive import GoogleDriveVFS

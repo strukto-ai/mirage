@@ -75,7 +75,11 @@ pub fn run_filter(
     let mut ended = input.is_empty();
     let mut input = Some(input);
     let mut opened = None;
-    let held = |engine: &dyn Stream, out: &[u8]| !engine.has_stderr() && out.len() <= FLUSH;
+    let held = |engine: &mut dyn Stream, out: &[u8]| {
+        let mut said = Vec::new();
+        engine.take_stderr(&mut said);
+        said.is_empty() && out.len() <= FLUSH
+    };
     let mut drained = |engine: &mut dyn Stream, out: &mut Vec<u8>| {
         while engine.busy() {
             steps += 1;
@@ -87,7 +91,7 @@ pub fn run_filter(
     };
     if !requests {
         let fed = engine.feed(&input.take().unwrap_or_default(), &mut out);
-        if fed.is_err() || !held(engine.as_ref(), &out) || engine.done() && !ended {
+        if fed.is_err() || !held(engine.as_mut(), &out) || engine.done() && !ended {
             return None;
         }
         ended = true;
@@ -120,12 +124,12 @@ pub fn run_filter(
             }
             _ => return None,
         };
-        if replied.is_err() || !held(engine.as_ref(), &out) {
+        if replied.is_err() || !held(engine.as_mut(), &out) {
             return None;
         }
     }
     if engine.finish(&mut out).is_err()
-        || !held(engine.as_ref(), &out)
+        || !held(engine.as_mut(), &out)
         || !drained(engine.as_mut(), &mut out)
     {
         return None;

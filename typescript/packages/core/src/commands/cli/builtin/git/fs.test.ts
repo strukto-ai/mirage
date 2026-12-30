@@ -26,11 +26,12 @@ import { IOResult } from '../../../../io/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 
-import { applyDelta, gitFs, inflate, openPacks, packedObject, storedZlib } from './fs.ts'
+import { gitFs } from './fs.ts'
 import { ensureDir } from './io.ts'
 import { configValues } from './repo.ts'
 import type { CallerDispatchFn } from '../../../../context/session_context.ts'
 import { Files } from '../../../../workspace/files.ts'
+import { applyDelta, inflate, openPacks, packedObject, storedZlib } from './objects.ts'
 
 // The integ fixture builder, which is also what the differential harness hands
 // the real git binary: one repository, half packed and half loose, so both read

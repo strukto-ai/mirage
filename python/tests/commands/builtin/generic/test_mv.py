@@ -1029,6 +1029,14 @@ GNU_MV = [
         0,
     ),
     (
+        "mkdir -p d/c; mv --exchange -T d/c d; echo rc=$?; "
+        "mv --exchange -T d d/c; echo rc=$?; ls d",
+        "rc=1\nrc=1\nc\n",
+        "mv: cannot move 'd/c' to a subdirectory of itself, 'd'\n"
+        "mv: cannot move 'd' to a subdirectory of itself, 'd/c'\n",
+        0,
+    ),
+    (
         "printf a > f; mv --no-copy f g; echo rc=$?; cat g",
         "rc=0\na",
         "",

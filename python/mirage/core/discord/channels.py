@@ -13,19 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator
-from typing import NotRequired, TypedDict
 
 from mirage.core.discord.client import DiscordClient
-
-
-class DiscordChannel(TypedDict):
-    id: str
-    name: NotRequired[str]
-    type: NotRequired[int]
-    last_message_id: NotRequired[str | None]
-
-
-TEXT_CHANNEL_TYPES = (0, 5, 15)
+from mirage.core.discord.constants import TEXT_CHANNEL_TYPES
+from mirage.core.discord.types import DiscordChannel
 
 
 async def list_channels_stream(

@@ -7,11 +7,11 @@ from mirage.commands.builtin.generic.tail.tail import (
     tail_multi,
 )
 from mirage.commands.builtin.generic.tail.types import TailFlags
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.fs import StaleReadError, eacces, efbig, enoent, fs_error
 from mirage.errors.types import FsCondition
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import IOResult

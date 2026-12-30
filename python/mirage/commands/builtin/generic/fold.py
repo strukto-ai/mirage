@@ -5,10 +5,10 @@ from typing import Literal
 
 from mirage.commands.builtin.utils.operands import per_operand
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan

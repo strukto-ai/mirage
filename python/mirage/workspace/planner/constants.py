@@ -23,3 +23,15 @@ WALK_ROWS = 4096
 # How many times the listings a mount reads at once a walk may hold, those
 # still being read among them: the walk opens one as the next level's are read.
 LISTINGS_HELD = 4
+
+# The most bytes a read-ahead fetches for one file, as its listing sizes
+# it, and the most one held batch holds. A larger file is left to the read
+# that names it, and so is a file the listing does not size, unless its
+# store reads a batch (``batch_read``) or named files together
+# (``read_many``), which leaves out what passes this itself.
+READ_AHEAD_BYTES = 1 << 20
+
+# How many files a whole read reads ahead on a mount whose bytes the
+# read-ahead hands over (``ReadBatch``): one that holds its data locally,
+# or a store in a workspace that keeps no reads.
+READ_AHEAD_HELD = 64

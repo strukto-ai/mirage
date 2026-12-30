@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
-import { GoogleApiError } from '../google/client.ts'
+import { GoogleApiError } from '../google/errors.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
 import { readdir } from './fs/readdir.ts'

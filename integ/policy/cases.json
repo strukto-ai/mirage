@@ -1309,6 +1309,20 @@
    ]
   },
   {
+   "id": "a_rule_names_the_expression_words_of_find",
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}},
+   "steps": [
+    {"op": "session", "id": "first", "profile": {"commands": {"find": {"operands": {"!": "deny", "(": "deny"}}}}},
+    {"op": "session", "id": "after", "profile": {"commands": {"find": {"operands": {"/data/d": {"operands": {"!": "deny"}}}}}}},
+    {"op": "exec", "command": "mkdir /data/d && touch /data/d/a /data/d/b", "expect": {"value": {"exit_code": 0}}},
+    {"op": "exec", "session": "first", "command": "cd /data/d; find ! -name a", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: Permission denied\n"}}},
+    {"op": "exec", "session": "first", "command": "cd /data/d; find \\( -name a \\)", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: Permission denied\n"}}},
+    {"op": "exec", "session": "first", "command": "find /data/d ! -name a", "expect": {"value": {"exit_code": 0, "stdout": "/data/d\n/data/d/b\n", "stderr": ""}}},
+    {"op": "exec", "session": "after", "command": "find /data/d ! -name a", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: Permission denied\n"}}},
+    {"op": "exec", "session": "after", "command": "find /data/d -name a", "expect": {"value": {"exit_code": 0, "stdout": "/data/d/a\n", "stderr": ""}}}
+   ]
+  },
+  {
    "id": "a_profile_mounts_key_inside_a_mount_is_refused_at_session_creation",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}},
    "steps": [

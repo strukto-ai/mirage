@@ -39,3 +39,10 @@ class SlackUser(TypedDict):
     deleted: NotRequired[bool]
     is_bot: NotRequired[bool]
     profile: NotRequired[dict[str, str]]
+
+
+class SlackResponse(TypedDict, total=False):
+    ok: bool
+    error: str
+    needed: str
+    provided: str

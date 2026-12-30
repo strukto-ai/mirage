@@ -60,9 +60,7 @@ async def handle_chgrp(
         if not operands:
             error = missing_operand_error("chgrp", None)
             return fail("chgrp", f"{error}\n", error.exit_code)
-        found = await reference_stat(
-            namespace.session_links(session), dispatch, "chgrp", reference
-        )
+        found = await reference_stat(dispatch, "chgrp", reference)
         if not isinstance(found, FileStat):
             return found
         return await change_owner(

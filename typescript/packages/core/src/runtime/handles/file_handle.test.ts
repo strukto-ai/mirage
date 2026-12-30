@@ -13,9 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { ByteSlice, ByteSpool, MEMORY_LIMIT } from '../../io/spool.ts'
+import { ByteSlice, ByteSpool } from '../../io/spool.ts'
 import { materialize } from '../../io/types.ts'
 import { overlaid, runGroups, runStream, windowWrites, writeRuns } from './file_handle.ts'
+import { SPOOL_MEMORY_LIMIT } from '../../io/constants.ts'
 
 const enc = new TextEncoder()
 
@@ -150,13 +151,13 @@ describe('runStream', () => {
   })
 
   it('lays the edits of every window over it', async () => {
-    const data = new Uint8Array(3 * MEMORY_LIMIT).map((_, i) => i % 256)
+    const data = new Uint8Array(3 * SPOOL_MEMORY_LIMIT).map((_, i) => i % 256)
     const spool = new ByteSpool()
     await spool.append(data)
     const edits: [number, Uint8Array][] = [
       [10, enc.encode('a')],
-      [MEMORY_LIMIT - 1, enc.encode('bc')],
-      [2 * MEMORY_LIMIT + 5, enc.encode('d')],
+      [SPOOL_MEMORY_LIMIT - 1, enc.encode('bc')],
+      [2 * SPOOL_MEMORY_LIMIT + 5, enc.encode('d')],
     ]
     const group: [number, Uint8Array | ByteSlice][] = [
       [0, new ByteSlice(spool, 0, data.byteLength)],

@@ -20,13 +20,9 @@ from threading import Thread
 
 from mirage.fuse.backend import check_sizes
 from mirage.fuse.mount import canonical_mountpoint
+from mirage.mount.constants import NFS_MOUNT_TIMEOUT
 from mirage.mount.core import MountCore
-from mirage.mount.nfs import (
-    MOUNT_TIMEOUT,
-    MirageNFSServer,
-    mount_nfs,
-    unmount_nfs,
-)
+from mirage.mount.nfs import MirageNFSServer, mount_nfs, unmount_nfs
 from mirage.types import MountBackend
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.session.session import SessionState
@@ -97,7 +93,7 @@ class NFSManager:
         self._loop, self._thread, self._server = loop, thread, server
         try:
             started = asyncio.run_coroutine_threadsafe(server.start(), loop)
-            mount_nfs(started.result(MOUNT_TIMEOUT), kernel)
+            mount_nfs(started.result(NFS_MOUNT_TIMEOUT), kernel)
         except BaseException:
             self._stop()
             if owns:
@@ -127,12 +123,12 @@ class NFSManager:
         if server is not None:
             closed = asyncio.run_coroutine_threadsafe(server.close(), loop)
             try:
-                closed.result(MOUNT_TIMEOUT)
+                closed.result(NFS_MOUNT_TIMEOUT)
             except Exception as err:
                 logger.debug("nfs: closing the server failed: %r", err)
         loop.call_soon_threadsafe(loop.stop)
         if thread is not None:
-            thread.join(MOUNT_TIMEOUT)
+            thread.join(NFS_MOUNT_TIMEOUT)
         loop.close()
 
     @staticmethod

@@ -15,3 +15,5 @@
 PAGE_SIZE = 100
 DEFAULT_TRACE_LIMIT = 100
 DEFAULT_HOST = "https://cloud.langfuse.com"
+
+TOP_LEVEL_DIRS = ["traces", "sessions", "prompts", "datasets"]

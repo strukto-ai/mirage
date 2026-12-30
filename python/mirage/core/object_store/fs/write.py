@@ -22,7 +22,10 @@ from mirage.cache.types import (
     ReplaceRequest,
     WriteCondition,
 )
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.driver import refused
+from mirage.core.object_store.errors import ConditionLostError
+from mirage.core.object_store.fs.stat import make_stat, proves_directory
+from mirage.core.object_store.types import (
     A,
     C,
     CreateFn,
@@ -32,10 +35,7 @@ from mirage.core.object_store.driver import (
     StatFn,
     TruncateFn,
     WriteFn,
-    refused,
 )
-from mirage.core.object_store.errors import ConditionLostError
-from mirage.core.object_store.fs.stat import make_stat, proves_directory
 from mirage.errors.fs import eacces, eexist, enoent, enotdir, enotsup
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, materialize

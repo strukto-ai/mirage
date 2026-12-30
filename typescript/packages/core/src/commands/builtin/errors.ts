@@ -64,3 +64,9 @@ export class HttpTimeoutError extends HttpConnectError {
     this.elapsedMs = elapsedMs
   }
 }
+
+/**
+ * A `--random-source` file that could not hand out the bytes asked for,
+ * worded as the command says it, without the trailing newline.
+ */
+export class RandomSourceError extends Error {}

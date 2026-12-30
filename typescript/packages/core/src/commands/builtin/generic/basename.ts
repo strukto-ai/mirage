@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { IOResult } from '../../../io/types.ts'
-import type { CommandFn } from '../../config.ts'
+import type { CommandFn } from '../../types.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 

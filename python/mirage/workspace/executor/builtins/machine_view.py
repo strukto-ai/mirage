@@ -38,9 +38,6 @@ from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
-# The header of the column that says which machine a row is about.
-MACHINE_HEADER = "MACHINE"
-
 
 @dataclass(frozen=True, slots=True)
 class MachineScope:

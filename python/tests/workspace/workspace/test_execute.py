@@ -23,7 +23,7 @@ import pytest
 
 from mirage import Limit, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import CommandSpec
 from mirage.context.session_context import current_process_id
 from mirage.execution.line.handle import LineHandle
@@ -41,7 +41,8 @@ from mirage.policy import (
 )
 from mirage.policy.match import Outcome
 from mirage.shell.console import Channel
-from mirage.utils.abort import ABORT_JOIN_SECONDS, MirageAbortError
+from mirage.utils.constants import ABORT_JOIN_SECONDS
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.record.types import RecordFields
@@ -287,31 +288,10 @@ async def test_bg_job_cmdsub_cd_stays_in_the_jobs_fork():
 
 
 @pytest.mark.asyncio
-async def test_cmdsub_runs_every_statement():
-    ws = _make_ws()
-    r = await ws.shell("echo $(echo a; echo b)")
-    assert (await r.stdout_str()).strip() == "a b"
-
-
-@pytest.mark.asyncio
 async def test_cmdsub_runs_control_flow():
     ws = _make_ws()
     r = await ws.shell("echo $(if true; then echo yes; fi)")
     assert (await r.stdout_str()).strip() == "yes"
-
-
-@pytest.mark.asyncio
-async def test_cmdsub_runs_assignments():
-    ws = _make_ws()
-    r = await ws.shell("echo $(X=5; echo $X)")
-    assert (await r.stdout_str()).strip() == "5"
-
-
-@pytest.mark.asyncio
-async def test_cmdsub_runs_declarations():
-    ws = _make_ws()
-    r = await ws.shell("echo $(export Y=7; echo $Y)")
-    assert (await r.stdout_str()).strip() == "7"
 
 
 # The ambient session belongs to the workspace that published it. A

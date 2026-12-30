@@ -15,14 +15,8 @@
 import json
 from dataclasses import asdict, dataclass
 
+from mirage.observe.constants import EVENT_VFS
 from mirage.observe.record import OpRecord
-
-EVENT_VFS = "vfs"
-EVENT_COMMAND = "command"
-EVENT_RESULT = "result"
-EVENT_CLEAR = "clear"
-EVENT_DELETE = "delete"
-STDOUT_TRUNCATE = 4096
 
 
 @dataclass

@@ -14,13 +14,14 @@
 
 import pytest
 
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.naming import (
     SEPARATOR,
     file_id_name,
     fit_id_name,
     make_id_name,
 )
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
+from mirage.utils.sanitize import byte_length
 
 CJK = "会議の記録" * 40
 SLACK_ID = "C01ABCDEFGH"

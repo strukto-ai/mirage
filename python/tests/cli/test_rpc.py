@@ -6,7 +6,6 @@ import pytest
 from typer.testing import CliRunner
 
 from mirage.cli.main import app
-from mirage.cli.rpc import RPC_ENV_NAMES
 from mirage.server.rpc import relay as rpc_relay
 
 MINIMAL = "mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n"
@@ -41,10 +40,6 @@ def test_the_snake_case_spellings_are_usage_errors(flag):
     result = runner.invoke(app, ["rpc", flag, "x"])
     assert result.exit_code == 2
     assert "No such option" in result.stderr
-
-
-def test_env_names_are_rpc_then_shared():
-    assert RPC_ENV_NAMES == ("MIRAGE_RPC_CONFIG", "MIRAGE_CONFIG")
 
 
 def test_a_missing_config_exits_2(tmp_path):

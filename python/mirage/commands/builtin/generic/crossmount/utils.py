@@ -22,7 +22,7 @@ from contextlib import aclosing
 from typing import Any
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.commands.builtin.generic.cp import TransferLinks
+from mirage.commands.builtin.generic.cp.types import TransferLinks
 from mirage.commands.builtin.generic.crossmount.types import (
     Cmd,
     CrossResult,
@@ -68,7 +68,7 @@ from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec, PrimitiveCopy, ReaddirFn, StatFn
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import LinkView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.dispatcher.search_batch import ends_command

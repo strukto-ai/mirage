@@ -1,7 +1,7 @@
 import type { NotionClient } from './client.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
-import { NotionAPIError } from './transport.ts'
+import { NotionAPIError } from './errors.ts'
 import { pageSegmentName } from './normalize.ts'
 import { getPage } from './pages.ts'
 

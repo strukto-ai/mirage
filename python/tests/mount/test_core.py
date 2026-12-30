@@ -28,7 +28,8 @@ import pytest_asyncio
 from mirage.errors import FsCondition, posix_errno
 from mirage.errors.fs import strerror_of
 from mirage.errors.types import OperationNotSupportedError, ReadOnlyError
-from mirage.io.spool import MEMORY_LIMIT, ByteSlice, ByteSpool
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSlice, ByteSpool
 from mirage.mount import core as core_module
 from mirage.mount.constants import LISTING_CONCURRENCY
 from mirage.mount.core import MountCore
@@ -36,7 +37,8 @@ from mirage.policy import Deny, Policy
 from mirage.runtime.handles.constants import READ_CHUNK
 from mirage.runtime.handles.mode import OpenMode, open_mode, parse_mode
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
-from mirage.utils.stat_view import DIR_SIZE, mtime_ns
+from mirage.utils.constants import DIR_SIZE
+from mirage.utils.stat_view import mtime_ns
 from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
@@ -1828,7 +1830,7 @@ async def test_an_append_with_no_native_append_streams_a_staged_base():
     # The rewrite reads the base as a stream past the file cache, stages it
     # (RAM's write empties the key before it pulls the body) and writes it
     # back as a stream with the new bytes after it, never joined.
-    base = b"x" * (2 * MEMORY_LIMIT + 1)
+    base = b"x" * (2 * SPOOL_MEMORY_LIMIT + 1)
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.vfs.write("/log", base)
     files = _StreamedNoAppend(ws.vfs)
@@ -2055,7 +2057,7 @@ async def test_repeated_full_overwrites_read_only_the_last_spooled_run(
 ):
     core, store = _streamed_core()
     fh = await core.create("/f")
-    size = MEMORY_LIMIT + 1
+    size = SPOOL_MEMORY_LIMIT + 1
     for byte in b"abc":
         await core.write("/f", bytes([byte]) * size, 0, fh)
     await core.write("/f", b"head", 0, fh)
@@ -2079,7 +2081,7 @@ async def test_repeated_full_overwrites_read_only_the_last_spooled_run(
 async def test_a_full_overwrite_keeps_a_read_of_the_old_spool_alive():
     core, _ = _streamed_core()
     fh = await core.create("/f")
-    size = MEMORY_LIMIT + 1
+    size = SPOOL_MEMORY_LIMIT + 1
     await core.write("/f", b"a" * size, 0, fh)
     old = core.handles.get(fh).spool
     reading, go = _held_up(old)
@@ -2101,7 +2103,7 @@ async def test_flush_closes_a_spool_fully_superseded_by_a_peer(pending):
     core, store = _streamed_core()
     first = await core.create("/f")
     peer = await core.open("/f", open_mode(os.O_WRONLY))
-    body = b"x" * (MEMORY_LIMIT + 1)
+    body = b"x" * (SPOOL_MEMORY_LIMIT + 1)
     await core.write("/f", body, 0, first)
     spool = core.handles.get(first).spool
     await core.write("/f", body, 0, peer)
@@ -2139,7 +2141,7 @@ async def test_spill_counts_restored_writes_and_the_bytes_a_peer_cut(
     core = MountCore(ws.vfs)
     first = await core.create("/f")
     peer = await core.open("/f", open_mode(os.O_WRONLY))
-    await core.write("/f", bytes(MEMORY_LIMIT), 0, first)
+    await core.write("/f", bytes(SPOOL_MEMORY_LIMIT), 0, first)
     with monkeypatch.context() as patch:
         patch.setattr(
             store,
@@ -2149,14 +2151,17 @@ async def test_spill_counts_restored_writes_and_the_bytes_a_peer_cut(
         with pytest.raises(PermissionError):
             await core.flush("/f", first)
     await core.write("/f", b"x", 0, peer)
-    await core.write("/f", b"y", MEMORY_LIMIT, first)
+    await core.write("/f", b"y", SPOOL_MEMORY_LIMIT, first)
     ctx = core.handles.get(first)
     assert ctx.spool is None
-    await core.write("/f", b"z", MEMORY_LIMIT + 1, first)
+    await core.write("/f", b"z", SPOOL_MEMORY_LIMIT + 1, first)
     assert ctx.spool is not None
     await core.release(first)
     await core.release(peer)
-    assert store._store.files["/f"] == b"x" + bytes(MEMORY_LIMIT - 1) + b"yz"
+    assert (
+        store._store.files["/f"]
+        == b"x" + bytes(SPOOL_MEMORY_LIMIT - 1) + b"yz"
+    )
 
 
 @pytest.mark.asyncio
@@ -2171,7 +2176,7 @@ async def test_a_write_past_the_memory_limit_waits_in_a_spool_and_streams():
     ctx = core.handles.get(fh)
     held = [run for _, run in ctx.write_buf if isinstance(run, bytearray)]
     assert isinstance(ctx.write_buf[0][1], ByteSlice)
-    assert sum(len(run) for run in held) <= MEMORY_LIMIT
+    assert sum(len(run) for run in held) <= SPOOL_MEMORY_LIMIT
     reader = await core.open("/f", open_mode(os.O_RDONLY))
     assert await core.read("/f", 8, 2 * 1024 * 1024, reader) == BLOCK[:8]
     assert await core.read("/f", 6, 0, reader) == b"HEAD" + BLOCK[4:6]

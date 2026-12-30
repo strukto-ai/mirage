@@ -20,13 +20,9 @@ import * as z from 'zod'
 import { commandScope } from '../../cache/index/scope.ts'
 import { DEFAULT_READ_SPEC } from '../../types.ts'
 import { onLog } from '../../test-utils.ts'
-import {
-  HttpNotionTransport,
-  MCPNotionTransport,
-  NotionAPIError,
-  NotionMCPError,
-} from './transport.ts'
+import { HttpNotionTransport, MCPNotionTransport, NotionMCPError } from './transport.ts'
 import { MemoryOAuthClientProvider } from '../../auth/oauth/refresh.ts'
+import { NotionAPIError } from './errors.ts'
 
 interface CallToolParams {
   name: string

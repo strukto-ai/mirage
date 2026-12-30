@@ -22,15 +22,15 @@ from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.utils import http as http_mod
 from mirage.commands.builtin.utils.cookie import CookieJar
 from mirage.commands.builtin.utils.http import (
-    HttpResponse,
     _endpoint,
     delivered,
     http_form_request,
     http_request,
 )
+from mirage.commands.builtin.utils.types import HttpResponse
 from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 
 @pytest.mark.asyncio

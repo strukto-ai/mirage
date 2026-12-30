@@ -8,9 +8,9 @@ import pytest
 from mirage import Workspace
 from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.commands.cli.builtin.linear.issue import relation
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.linear import transport
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.queries import RELATION_CREATE_MUTATION

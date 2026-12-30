@@ -21,9 +21,8 @@ from urllib.parse import urlsplit
 
 import typer
 
-from mirage.cli.constants import DEFAULT_PORT, LOCAL
+from mirage.cli.constants import DEFAULT_DAEMON_URL, DEFAULT_PORT, LOCAL
 from mirage.cli.credentials import (
-    ContextError,
     Login,
     current_name,
     login_path,
@@ -31,13 +30,17 @@ from mirage.cli.credentials import (
     read_login,
 )
 from mirage.cli.env import ENV_DAEMON_URL, ENV_TOKEN, ENV_WORKSPACE
+from mirage.cli.errors import ContextError
 from mirage.cli.output import fail
 from mirage.server.auth import storage as auth_storage
 from mirage.server.auth.config import CONFIG_ENV_KEYS, JWT_KEY_ENVS
-from mirage.server.daemon_config import (
-    ALLOWED_KEYS,
+from mirage.server.constants import (
+    DAEMON_CONFIG_KEYS,
     DEFAULT_RATE_LIMITS,
-    NUMERIC_KEYS,
+    LOOPBACK_HOSTS,
+    NUMERIC_CONFIG_KEYS,
+)
+from mirage.server.daemon_config import (
     DaemonConfigError,
     parse_daemon_table,
     read_daemon_table,
@@ -60,7 +63,6 @@ from mirage.server.env import (
     ENV_WORKER_TYPE,
     ENV_WORKERS,
 )
-from mirage.server.host_validation_constants import LOOPBACK_HOSTS
 from mirage.server.paths import mirage_home
 from mirage.server.ssh.config import default_ssh_dir
 from mirage.server.ssh.constants import (
@@ -77,8 +79,6 @@ WORKSPACE = typer.Option(
     help="Workspace id; the current workspace when left out.",
 )
 SESSION = typer.Option(None, "--session", "-s", help="Session id.")
-
-DEFAULT_DAEMON_URL = "http://127.0.0.1:8765"
 
 _ENV_FOR_KEY = {
     "url": ENV_DAEMON_URL,
@@ -300,7 +300,7 @@ def resolved_config() -> dict[str, tuple[str, str]]:
     table = read_daemon_table(home)
     env_key = any(os.environ.get(name, "").strip() for name in JWT_KEY_ENVS)
     out: dict[str, tuple[str, str]] = {}
-    for key in sorted(ALLOWED_KEYS):
+    for key in sorted(DAEMON_CONFIG_KEYS):
         env_name = _ENV_FOR_KEY.get(key)
         env_value = os.environ.get(env_name) if env_name else None
         if env_value:
@@ -317,15 +317,15 @@ def resolved_config() -> dict[str, tuple[str, str]]:
 
 
 def _check_key(key: str) -> None:
-    if key not in ALLOWED_KEYS:
+    if key not in DAEMON_CONFIG_KEYS:
         raise DaemonConfigError(
             f"unknown config key: {key!r}; allowed: "
-            f"{', '.join(sorted(ALLOWED_KEYS))}"
+            f"{', '.join(sorted(DAEMON_CONFIG_KEYS))}"
         )
 
 
 def _format_value(key: str, value: str) -> str:
-    if key in NUMERIC_KEYS:
+    if key in NUMERIC_CONFIG_KEYS:
         return value
     escaped = (
         value.replace("\\", "\\\\")
@@ -356,7 +356,7 @@ def get_config(key: str, path: Path | None = None) -> str | None:
     """Return one ``[daemon]`` key's file value, or ``None`` if unset.
 
     Args:
-        key (str): a key in :data:`ALLOWED_KEYS`.
+        key (str): a key in :data:`DAEMON_CONFIG_KEYS`.
         path (Path | None): config file. Defaults to ``config_path()``.
 
     Returns:
@@ -374,7 +374,7 @@ def set_config(key: str, value: str, path: Path | None = None) -> None:
     and unrelated lines are preserved.
 
     Args:
-        key (str): a key in :data:`ALLOWED_KEYS`.
+        key (str): a key in :data:`DAEMON_CONFIG_KEYS`.
         value (str): the value to store.
         path (Path | None): config file. Defaults to ``config_path()``.
     """

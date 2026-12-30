@@ -39,8 +39,8 @@ from mirage.workspace.agent.descriptions import (
     CODE_WAIT_DESCRIPTION,
     CODE_WAIT_INPUT,
 )
-from mirage.workspace.agent.operations import MCPTool, ToolResult
 from mirage.workspace.agent.operations import code_mode as bind_code_mode
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.workspace import Session, Workspace
 
 

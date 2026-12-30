@@ -68,6 +68,18 @@ def test_control_escapes(content: str, expected: str):
     assert decode_ansi_c(content) == expected
 
 
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("\\cß", b"\x03\x9f"),
+        ("\\cé", b"\x03\xa9"),
+        ("\\c😀x", b"\x10\x9f\x98\x80x"),
+    ],
+)
+def test_control_escape_masks_the_first_byte(content: str, expected: bytes):
+    assert encode_text(decode_ansi_c(content)) == expected
+
+
 def test_control_escape_consumes_an_escaped_backslash_operand():
     # \c\\ is ctrl-backslash and both characters belong to the operand;
     # \c\n is ctrl-backslash followed by a literal n (bash 5.2).

@@ -13,9 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.google.drive import DriveFile
-
-PARENTS_PER_QUERY = 40
+from mirage.core.gdrive.constants import PARENTS_PER_QUERY
+from mirage.core.google.types import DriveFile
 
 
 async def list_level(

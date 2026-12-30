@@ -16,15 +16,15 @@ import posixpath
 
 from mirage.commands.cli.builtin.gws.api import preview
 from mirage.commands.cli.operand import read_operand
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.gmail.send import Attachment, Extras
+from mirage.commands.types import Context
+from mirage.core.gmail.types import GmailAttachment, GmailExtras
 from mirage.core.google.client import TokenManager, gmail_base
 from mirage.io.types import IOResult
 from mirage.utils.filetype import mime_type_for
 
 
-async def extras_of(fl: FlagView, ctx: Context, to: str = "") -> Extras:
+async def extras_of(fl: FlagView, ctx: Context, to: str = "") -> GmailExtras:
     """Read the recipients and files every sending verb shares.
 
     Args:
@@ -36,8 +36,8 @@ async def extras_of(fl: FlagView, ctx: Context, to: str = "") -> Extras:
     for source in fl.as_paths("attach"):
         name = posixpath.basename(source.virtual.rstrip("/"))
         data = await read_operand(ctx.vfs, source, "--attach")
-        attachments.append(Attachment(name, mime_type_for(name), data))
-    return Extras(
+        attachments.append(GmailAttachment(name, mime_type_for(name), data))
+    return GmailExtras(
         to=to,
         cc=fl.as_str("cc", ""),
         bcc=fl.as_str("bcc", ""),

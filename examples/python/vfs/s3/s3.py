@@ -120,7 +120,7 @@ async def key_prefix_mount() -> None:
     await run("grep -n queue-operation /deep/example.jsonl | head -n 1")
     await run("grep -v queue-operation /deep/example.jsonl | wc -l")
 
-    # ── rg (the formerly-broken double-prefix case) ──
+    # ── rg ──
     print("\n[rg]")
     await run("rg -l mirage /deep")
     await run("rg -c mirage /deep/example.json")

@@ -18,11 +18,8 @@ from typing import Any
 from mirage.io import IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.shell.call_stack import CallStack
-from mirage.shell.helpers import (
-    REDIRECT_NODE_TYPES,
-    get_declaration_keyword,
-    get_text,
-)
+from mirage.shell.constants import REDIRECT_NODE_TYPES
+from mirage.shell.helpers import get_declaration_keyword, get_text
 from mirage.shell.types import NodeType as NT
 from mirage.shell.variable import VarAttr
 from mirage.shell.voice import shell_voice

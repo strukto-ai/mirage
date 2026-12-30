@@ -32,12 +32,12 @@ import {
   MountMode,
   PathSpec,
 } from '../../../types.ts'
-import { DIR_SIZE } from '../../../utils/stat_view.ts'
+import { DIR_SIZE } from '../../../utils/constants.ts'
 import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { type Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { statGeneric } from './stat.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 

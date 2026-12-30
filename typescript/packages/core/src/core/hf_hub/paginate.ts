@@ -13,9 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { HfHubClient } from './client.ts'
-import { HfHubError, hubGetResponse } from './transport.ts'
+import { hubGetResponse } from './transport.ts'
 import { MAX_TREE_PAGES, TREE_PAGE_SIZE, TREE_PAGE_SIZE_EXPANDED } from './constants.ts'
 import { collect, type TreeEntry } from './tree_entry.ts'
+import { HfHubError } from './errors.ts'
 
 // `Link: <url>; rel="next"`, which is how the tree endpoint hands back its
 // cursor. Bounded repetition on the URL body so a pathological header cannot

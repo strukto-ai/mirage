@@ -19,7 +19,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -39,6 +39,6 @@ async def tr(
     return generic_tr(engine, paths, read_stream=files.read, stdin=ctx.stdin)
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "tr", tr, read=True, streams=True, filter_stream=filter_stream
 )

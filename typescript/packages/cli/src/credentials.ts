@@ -29,6 +29,7 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 import { CONTEXT_NAME, CONTEXTS_DIR, CURRENT_FILE, LOCAL, LOGINS_DIR } from './constants.ts'
 import { ENV_CONTEXT } from './env.ts'
+import { ContextError, LoginError } from './errors.ts'
 
 const logger = getLogger('mirage.cli.credentials')
 
@@ -44,11 +45,6 @@ const REFRESH_MARGIN_SECONDS = 60
 export interface Context {
   url: string
   team: string | null
-}
-
-/** A context that does not exist, or one that cannot be changed. */
-export class ContextError extends Error {
-  override readonly name = 'ContextError'
 }
 
 export function emptyContext(): Context {
@@ -173,11 +169,6 @@ export function currentName(env: NodeJS.ProcessEnv = process.env): string {
     throw new ContextError(`no context '${name}'; run \`mirage context list\``)
   }
   return name
-}
-
-/** The login cannot give a token: it is too old, or the issuer refused to refresh it. */
-export class LoginError extends Error {
-  override readonly name = 'LoginError'
 }
 
 /**

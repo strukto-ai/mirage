@@ -38,8 +38,8 @@ import {
 import { Files } from '../../../workspace/files.ts'
 import { readers } from '../../../test-utils.ts'
 import { isDotWalkError } from '../../../errors/fs.ts'
-import { CycleError } from '../../../utils/path.ts'
-import type { Context } from '../../config.ts'
+import { CycleError } from '../../../utils/errors.ts'
+import type { Context } from '../../types.ts'
 import { setMountGate } from '../../../context/session_context.ts'
 import {
   LinkResolver,

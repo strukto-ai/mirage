@@ -76,15 +76,13 @@ from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import Follow, LineFacts, PathSpec, PolicyDecision
 from mirage.utils import glob_walk
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
 from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.executor.builtins.condition.constants import TEST_NAMES
 from mirage.workspace.executor.builtins.condition.errors import CondRefused
-from mirage.workspace.executor.builtins.condition.operands import (
-    TEST_NAMES,
-    file_operands,
-)
+from mirage.workspace.executor.builtins.condition.operands import file_operands
 from mirage.workspace.executor.builtins.links.links import follow_paths
 from mirage.workspace.executor.command.reading import (
     context_words,

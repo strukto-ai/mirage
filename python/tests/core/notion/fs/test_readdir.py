@@ -17,8 +17,9 @@ import pytest
 from mirage.core.notion.fs import readdir as readdir_mod
 from mirage.core.notion.pathing import format_segment
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
+from mirage.utils.sanitize import byte_length
 from tests.fixtures.notion_workspace import LONG, LONG_TITLE, TOP
 
 

@@ -23,7 +23,6 @@ from mirage.commands.spec.parser import ParsedArgs
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.workspace.executor.command.types import ParsedCommand
 
-COBRA_EXIT = 1
 SUGGESTION_DISTANCE = 2
 UNKNOWN_OPTION = "unknown option: "
 NEEDS_VALUE_HEAD = "error: option '"

@@ -21,13 +21,7 @@ from typing import Any, Literal
 
 import aiohttp
 
-from mirage.core.api.client import (
-    NO_RETRY,
-    ReadMode,
-    RetryPolicy,
-    SessionPool,
-    api_request,
-)
+from mirage.core.api.client import NO_RETRY, SessionPool, api_request
 from mirage.core.api.errors import (
     ApiError,
     error_body,
@@ -35,6 +29,7 @@ from mirage.core.api.errors import (
     mask_error,
 )
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.core.discord.config import DiscordConfig
 from mirage.core.discord.constants import (
     DISCORD_API,
@@ -42,6 +37,7 @@ from mirage.core.discord.constants import (
     MAX_RETRIES,
     REFUSED_STATUSES,
 )
+from mirage.core.discord.errors import DiscordApiError
 from mirage.errors.fs import eacces, enoent
 from mirage.types import PathSpec
 from mirage.utils.filetype import mime_type_for
@@ -80,18 +76,6 @@ def refusals_denied(path_spec: PathSpec) -> Iterator[None]:
         if exc.status == GONE_STATUS:
             raise enoent(path_spec) from exc
         raise
-
-
-class DiscordApiError(ApiError):
-    """A failed Discord call with its endpoint and sanitized response."""
-
-    def __init__(
-        self, endpoint: str, status: int, message: str, payload: dict[str, Any]
-    ) -> None:
-        super().__init__(f"Discord API error ({endpoint}): {message}", status)
-        self.endpoint = endpoint
-        self.discord_error = "rate_limited" if status == 429 else message
-        self.payload = payload
 
 
 def _discord_error(

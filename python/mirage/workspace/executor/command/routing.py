@@ -16,9 +16,9 @@ import dataclasses
 import functools
 from collections.abc import Callable, Sequence
 
+from mirage.commands.builtin.constants import PROGRAM_FILE_KEYS
 from mirage.commands.builtin.generic.awk import is_assignment
 from mirage.commands.builtin.generic.grep import recurses
-from mirage.commands.builtin.generic.program import FILE_KEYS
 from mirage.commands.builtin.utils.paths import dot_refusal
 from mirage.commands.builtin.utils.stream import attached_stat, stdin_target
 from mirage.commands.cli.types import CLI
@@ -285,7 +285,7 @@ def path_flag_scopes(
     # through the dispatcher, not on the line's mount. A pair's name
     # slots are words, never resolved paths, so they match nothing here.
     for key in (
-        FILE_KEYS.get(cmd_name),
+        PROGRAM_FILE_KEYS.get(cmd_name),
         *DISPATCH_FLAG_KEYS.get(cmd_name, ()),
     ):
         if key is None:

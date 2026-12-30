@@ -17,9 +17,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.fs.readdir import readdir
 from mirage.core.hf_hub.fs.stat import stat
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import FileStat, FileType, PathSpec
 from tests.core.hf_hub.conftest import dir_row, file_row, page, ps, seed
 from tests.fixtures.handed import entry_at

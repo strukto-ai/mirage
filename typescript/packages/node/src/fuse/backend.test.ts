@@ -21,13 +21,13 @@ import {
   checkPlatform,
   checkSizes,
   checkWrites,
-  FSKIT_MOUNT_ROOT,
   prepareBackend,
   requireKernelBackend,
   resolveBackend,
   unsizedMounts,
   writableMounts,
 } from './backend.ts'
+import { FSKIT_MOUNT_ROOT } from './constants.ts'
 
 describe('resolveBackend', () => {
   it.each([

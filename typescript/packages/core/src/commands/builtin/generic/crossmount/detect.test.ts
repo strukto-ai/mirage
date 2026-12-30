@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../../../../types.ts'
-import type { AggregateFn } from '../../../config.ts'
+import type { AggregateFn } from '../../../types.ts'
 import {
   CROSS_MOUNT_COMMANDS,
   FANOUT_COMMANDS,

@@ -35,7 +35,6 @@ import type { RunResult } from '@struktoai/mirage-core/runtime/types'
 import { openProgramPipe } from '@struktoai/mirage-node/machine/program'
 import { buildApp } from '../app.ts'
 import * as metrics from '../metrics.ts'
-import type * as multipart from '../multipart.ts'
 import type * as snapshots from '@struktoai/mirage-core/workspace/snapshot/api'
 import * as z from '@struktoai/mirage-core/zod'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
@@ -57,15 +56,8 @@ vi.mock('../constants.ts', async (importOriginal) => {
     get MAX_SNAPSHOT_BYTES(): number {
       return limits.expanded ?? (actual.MAX_SNAPSHOT_BYTES as number)
     },
-  }
-})
-
-vi.mock('../multipart.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof multipart>()
-  return {
-    ...actual,
     get MAX_SNAPSHOT_PART(): number {
-      return limits.snapshot ?? actual.MAX_SNAPSHOT_PART
+      return limits.snapshot ?? (actual.MAX_SNAPSHOT_PART as number)
     },
   }
 })

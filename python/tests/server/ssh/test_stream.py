@@ -25,6 +25,7 @@ from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
 from mirage.io.types import IOResult
 from mirage.server.ssh import stream
+from mirage.server.ssh.constants import MAX_TERMINAL_LINE
 from mirage.server.ssh.stream import (
     ChannelInput,
     ChannelOutput,
@@ -239,8 +240,8 @@ def test_discipline_swallows_escape_sequences():
 
 
 def test_discipline_bounds_a_line_and_rings_past_it():
-    lines, echo, _ = _discipline("x" * (stream.MAX_TERMINAL_LINE + 1) + "\r")
-    assert lines == ["x" * stream.MAX_TERMINAL_LINE + "\n"]
+    lines, echo, _ = _discipline("x" * (MAX_TERMINAL_LINE + 1) + "\r")
+    assert lines == ["x" * MAX_TERMINAL_LINE + "\n"]
     assert echo.endswith("\x07\r\n")
 
 

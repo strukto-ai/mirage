@@ -17,7 +17,7 @@ import asyncio
 import pydantic_monty
 import pytest
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.runtime.binding import answer_of
@@ -454,10 +454,6 @@ def test_upstream_entry_points_this_runtime_binds_to():
     for attr in ("__aenter__", "__aexit__", "feed_run", "worker_pid"):
         assert hasattr(session, attr), f"session lost {attr}"
     assert hasattr(pydantic_monty.MontyCrashedError, "timed_out")
-
-
-def test_reach_is_vfs():
-    assert MontyRuntime.reach == "workspace"
 
 
 @pytest.mark.asyncio

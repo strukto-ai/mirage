@@ -32,13 +32,8 @@ from mirage.context import (
     set_program_invocation,
     set_redirect_paths,
 )
-from mirage.context.session_context import (
-    RedirectGuard,
-    RedirectResult,
-    RedirectRun,
-    redirect_syntax_for,
-    runs_in_place,
-)
+from mirage.context.session_context import redirect_syntax_for, runs_in_place
+from mirage.context.types import RedirectGuard, RedirectResult, RedirectRun
 from mirage.execution.context import new_line_id
 from mirage.execution.job import JobTable
 from mirage.execution.line.handle import LineHandle
@@ -182,13 +177,14 @@ from mirage.workspace.node.test_expr import (
 from mirage.workspace.node.timing import timed_by, timing_report
 from mirage.workspace.node.types import ExpandedWords
 from mirage.workspace.session.budget import check_env, entry_bytes
-from mirage.workspace.session.functions import FunctionSite, site_lines
+from mirage.workspace.session.functions import site_lines
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import (
     bind_last_word,
     positional_params,
     session_arith,
 )
+from mirage.workspace.session.types import FunctionSite
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)

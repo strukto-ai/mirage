@@ -16,14 +16,10 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import TypeVar
 
+from mirage.io.constants import MAX_BODY_BYTES
 from mirage.io.errors import MemoryExhausted
 
 T = TypeVar("T")
-
-# The max_memory a workspace runs under when it names none: with the
-# 32 MB read cache, 128 MB a workspace, 16 of them on a 2 GiB machine.
-MAX_MEMORY = 96 << 20
-MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
 class MemoryBudget:

@@ -26,7 +26,8 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.generic import grep, rg
-from mirage.commands.builtin.look_ahead import NextReads, look_ahead
+from mirage.commands.builtin.look_ahead import look_ahead
+from mirage.commands.builtin.types import NextReads
 from mirage.types import (
     FileEntry,
     FileRead,

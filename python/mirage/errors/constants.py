@@ -29,7 +29,7 @@ from mirage.errors.types import (
     StaleWriteError,
     StoreError,
 )
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 # Exception class beats OSError.errno beats everything, because mirage
 # raises a mix: some sites construct OSError(errno.ENOTEMPTY, ...),
@@ -183,3 +183,8 @@ READ_FAILURES: tuple[type[OSError], ...] = (
     FileTooLargeError,
     BadDescriptorError,
 )
+
+# wc and du vet every name the way their --files0-from reader does, and
+# refuse an empty one in these words before any open could answer ENOENT
+# for it.
+ZERO_LENGTH_NAME = "invalid zero-length file name"

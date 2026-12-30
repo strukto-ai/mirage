@@ -14,7 +14,7 @@
 
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import { versionLine } from '../../../../commands/spec/standard.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import type { MachineResources } from '../../../../execution/types.ts'
 import { IOResult } from '../../../../io/types.ts'

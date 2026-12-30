@@ -15,7 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { commandScope } from '../../cache/index/scope.ts'
 import { DEFAULT_READ_SPEC } from '../../types.ts'
-import { HttpSlackTransport, NodeSlackTransport, SlackApiError } from './transport.ts'
+import { HttpSlackTransport, NodeSlackTransport } from './transport.ts'
+import { SlackApiError } from './errors.ts'
 
 class TestTransport extends HttpSlackTransport {
   constructor(

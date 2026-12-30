@@ -9,15 +9,11 @@ from mirage.commands.builtin.generic.rg import (
     parse_flags,
     rg_generic,
 )
-from mirage.commands.builtin.grep_pushdown import (
-    FolderRefused,
-    SearchBinding,
-    SearchInputs,
-)
-from mirage.commands.builtin.rg_search import RgFlags
-from mirage.commands.config import Context
+from mirage.commands.builtin.grep_pushdown import SearchBinding, SearchInputs
+from mirage.commands.builtin.types import FolderRefused, RgFlags
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.io.stream import OutputStream
 from mirage.rs.stream import OpenStream
 from mirage.types import Limit, MountMode, PathSpec, WalkErrno

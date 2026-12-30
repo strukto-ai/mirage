@@ -15,7 +15,7 @@
 import type { SlackClient } from '../client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../../types.ts'
 import { eventAt, textField } from '../../../events/index.ts'
-import { REFUSED_ERRORS, SlackApiError } from '../transport.ts'
+import { REFUSED_ERRORS } from '../transport.ts'
 import { channelDirname, dmDirname } from '../formatters.ts'
 import {
   CHANNEL_LIST_EVENTS,
@@ -29,6 +29,7 @@ import {
 import { affectedTs, channelIdOf, dayOf, itemChannel, subject } from './payload.ts'
 import type { ConversationDir } from './types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { SlackApiError } from '../errors.ts'
 
 const logger = getLogger('mirage.core.slack.events.hook')
 

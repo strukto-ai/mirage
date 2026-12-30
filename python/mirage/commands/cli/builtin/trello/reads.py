@@ -17,8 +17,8 @@ from mirage.commands.cli.builtin.trello.scope import (
     require_card,
     require_list,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.render.json import json_bytes
 from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import (

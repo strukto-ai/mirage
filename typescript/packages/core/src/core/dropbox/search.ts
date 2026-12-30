@@ -17,7 +17,7 @@ import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { searchFiles } from './api.ts'
-import { DropboxApiError } from './transport.ts'
+import { DropboxApiError } from './errors.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
 

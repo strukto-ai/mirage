@@ -19,7 +19,7 @@ import pytest
 
 from mirage import ReadDirOptions
 from mirage.commands.builtin.generic_bind import generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.fs import enotsup, walk_declined
 from mirage.errors.types import OperationNotSupportedError

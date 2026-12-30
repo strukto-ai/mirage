@@ -24,7 +24,7 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stat,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -53,6 +53,6 @@ async def cat(
     )
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "cat", cat, aggregate=concat_aggregate, read=True, pass_through=True
 )

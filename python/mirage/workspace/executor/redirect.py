@@ -24,12 +24,11 @@ from typing import Any
 from mirage.commands.builtin.utils.paths import followed_target
 from mirage.context import reset_caller, set_redirect_paths
 from mirage.context.session_context import (
-    RedirectGuard,
-    RedirectResult,
     bind_caller,
     current_caller,
     run_landing,
 )
+from mirage.context.types import RedirectGuard, RedirectResult
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.errors.posix import posix_phrase
@@ -94,12 +93,11 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.path import ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
 from mirage.workspace.executor.broken_pipe import broken_pipe
-from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     ForkRoute,
     held_stream,
@@ -135,7 +133,7 @@ from mirage.workspace.executor.statement import (
     write_error_line,
 )
 from mirage.workspace.executor.traps import ignored_signals, run_exit_trap
-from mirage.workspace.mount.registry import DEV_PREFIX
+from mirage.workspace.mount.constants import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
 from mirage.workspace.types import ExecutionNode
@@ -2457,8 +2455,6 @@ async def _open_refusal(
 
 
 def _ensure_scope(target: str | int | PathSpec) -> PathSpec:
-    if isinstance(target, PathSpec):
-        return target
-    if isinstance(target, str):
-        return _to_scope(target)
-    return _to_scope(str(target))
+    if isinstance(target, int):
+        target = str(target)
+    return PathSpec.from_str_path(target)

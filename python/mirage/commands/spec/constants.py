@@ -19,7 +19,7 @@ from mirage.commands.spec.types import Argument
 
 # The two options every registered command answers, as GNU coreutils
 # does. They live here rather than beside the wrapper that injects them
-# because they are grammar: `commands/config.py` appends them to a spec
+# because they are grammar: `commands/registry.py` appends them to a spec
 # before the parser reads the line, and a CLI node appends --help the
 # same way. Shared SINGLETONS, so `o is HELP_OPTION` identifies one
 # through any copy of a spec, which is what tells a builtin's grammar
@@ -754,7 +754,7 @@ ZGREP_UNSUPPORTED_LONG = {
 # rather than keying on the two strings: the parser resolves each pair
 # once and then asks whether the option declaring a set IS one of them.
 # A name is not identity, and a mount may register its own `tee`
-# (commands/config.py) whose `--output-error` would otherwise inherit
+# (commands/registry.py) whose `--output-error` would otherwise inherit
 # GNU's prefix rule from a spelling collision alone. Identity is also the
 # only signal that survives registration, which hands the parser an
 # enriched COPY of the spec (config.py appends --help/--version), so

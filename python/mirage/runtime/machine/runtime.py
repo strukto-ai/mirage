@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
 from mirage.execution.machine.table import MachineTable
 from mirage.execution.types import MachineName

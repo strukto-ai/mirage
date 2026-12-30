@@ -18,16 +18,11 @@
 // (MIT; see licenses/third_party/tavily-cli.txt).
 
 import type { TavilyClient } from '../../../../core/tavily/client.ts'
-import {
-  TavilyAPIError,
-  TavilyKeylessLimit,
-  TavilyUnanswered,
-  tavilyRequest,
-} from '../../../../core/tavily/transport.ts'
+import { tavilyRequest } from '../../../../core/tavily/transport.ts'
 import { SEARCH_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   AUTH_EXIT,
@@ -50,6 +45,11 @@ import {
   truthy,
   utf16Slice,
 } from './render.ts'
+import {
+  TavilyAPIError,
+  TavilyKeylessLimit,
+  TavilyUnanswered,
+} from '../../../../core/tavily/errors.ts'
 
 const DEC = new TextDecoder()
 const MAX_QUERIES = 5

@@ -38,13 +38,13 @@ from mirage.observe.context import command_records
 from mirage.policy.base import Policy
 from mirage.policy.builtin.mount_mode import MountModePolicy
 from mirage.policy.builtin.mount_root import MountRootPolicy
-from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.composition import (
     Composition,
     CompositionResult,
     compose_settled,
 )
+from mirage.policy.constants import LINE_NAME
 from mirage.policy.decisions import Decisions, op_question
 from mirage.policy.errors import Explained, PolicyDenied
 from mirage.policy.match.decide import source_of
@@ -84,7 +84,7 @@ from mirage.types import (
     PolicyDecision,
     VfsCall,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.view.types import FileView, SessionView
 from mirage.workspace.session.session import SessionState
 
@@ -209,7 +209,7 @@ async def transfer_lines(
     goal = (
         typed_target
         if directory is not None and isinstance(typed_target, str)
-        else target.raw_path or target.virtual
+        else target.raw_path
     )
     into = directory is not None or (
         not flags.as_bool("no_target_directory")
@@ -236,7 +236,7 @@ async def transfer_lines(
     exchange = subject == "mv" and flags.as_bool("exchange")
     lines = []
     for src in refused:
-        shown = src.raw_path or src.virtual
+        shown = src.raw_path
         if shown.rstrip("/").rsplit("/", 1)[-1] in (".", ".."):
             return None
         if exchange:

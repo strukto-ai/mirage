@@ -21,11 +21,8 @@ import pytest
 from mirage.io import yield_budget
 from mirage.io.stream import yield_bytes
 from mirage.io.types import materialize
-from mirage.utils.compress import (
-    GzipDataError,
-    gunzip_stream,
-    gzip_compress_stream,
-)
+from mirage.utils.compress import gunzip_stream, gzip_compress_stream
+from mirage.utils.errors import GzipDataError
 
 pytestmark = pytest.mark.asyncio
 

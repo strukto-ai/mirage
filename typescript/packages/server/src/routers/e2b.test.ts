@@ -18,7 +18,7 @@ import { buildApp, type BuildAppOptions, type MirageApp } from '../app.ts'
 import { AuthMode, type AuthConfig } from '../auth/config.ts'
 import { SandboxFiles } from '../e2b/files.ts'
 import { CONNECT_STREAM } from '../e2b/constants.ts'
-import { CONFIGS_PREFIX, OWNERS_PREFIX } from '../registry.ts'
+import { CONFIGS_PREFIX, OWNERS_PREFIX } from '../constants.ts'
 import { e2bListener } from './e2b_test_support.ts'
 
 const API_KEY = { 'x-api-key': 'test-key' }

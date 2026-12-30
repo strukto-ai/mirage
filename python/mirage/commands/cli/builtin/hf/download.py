@@ -29,9 +29,9 @@ from mirage.commands.cli.builtin.hf.selection import (
     repo_files,
 )
 from mirage.commands.cli.operand import ensure_dir
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import bounded_map, settle
 from mirage.context.session_context import run_landing
 from mirage.core.hf_hub.cache import (
@@ -53,20 +53,21 @@ from mirage.core.hf_hub.constants import (
     ABSENT_STATUSES,
     MAX_DOWNLOAD_WORKERS,
 )
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.repo import (
     Absence,
     classify_absence,
     head_commit,
     revision_url,
 )
-from mirage.core.hf_hub.transport import HfHubError, hub_bytes, resolve_url
+from mirage.core.hf_hub.transport import hub_bytes, resolve_url
 from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource, IOResult, OpReport, PathRecord
 from mirage.types import PathSpec
 from mirage.utils.clock import SystemClock, bound_system_clock
-from mirage.utils.glob_walk import GLOB_CHARS
+from mirage.utils.constants import GLOB_CHARS
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)

@@ -23,7 +23,7 @@ from mirage.commands.cli.builtin.git.index_codec import (
     parse_index,
     render_index,
 )
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import Limit, MountMode
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS

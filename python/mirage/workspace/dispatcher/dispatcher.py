@@ -24,7 +24,6 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
-    Iterable,
     Iterator,
     Mapping,
     Sequence,
@@ -32,10 +31,8 @@ from collections.abc import (
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
-from enum import Enum
 from typing import Any, Literal, cast, overload
 
-from mirage.cache.errors import Unshared
 from mirage.cache.file import io as cache_io
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
@@ -73,36 +70,32 @@ from mirage.context import (
     while_paused,
 )
 from mirage.context.session_context import (
-    ListingRead,
     effective_path_mode,
     in_landing,
     session_access,
 )
+from mirage.context.types import ListingRead
 from mirage.core.generic.rewrite import expect_offset
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS
 from mirage.errors.fs import (
     MissingPathError,
     confirm_missing,
-    dot_walk_error,
     eacces,
     ebusy,
     edquot,
     eexist,
     einval,
     eisdir,
-    eloop,
     enoent,
     enotdir,
     enotempty,
     enotsup,
-    erofs,
     exdev,
     is_confirmed_missing,
     no_mount,
     no_xattr,
     stale_write,
     walk_declined,
-    walk_refusal,
 )
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition, SearchIndexError
@@ -118,6 +111,10 @@ from mirage.io.types import (
     materialize,
 )
 from mirage.io.yield_budget import task_turn
+from mirage.observe.constants import (
+    RETRACT_FINGERPRINT_OPS,
+    WRITE_FINGERPRINT_OPS,
+)
 from mirage.observe.context import (
     RecordingScope,
     active_lost,
@@ -132,11 +129,7 @@ from mirage.observe.context import (
     set_mount_context,
     start_op,
 )
-from mirage.observe.record import (
-    RETRACT_FINGERPRINT_OPS,
-    WRITE_FINGERPRINT_OPS,
-    OpRecord,
-)
+from mirage.observe.record import OpRecord
 from mirage.policy.boundary import Boundary
 from mirage.policy.builtin.output_cap import walk_bound
 from mirage.policy.constants import METADATA_OPS
@@ -146,25 +139,13 @@ from mirage.rs.namespace import (
     WHICH_DST,
     WHICH_PATH,
     Checked,
-    Spelling,
-    StatFields,
-    Subject,
-    SubjectKind,
     WalkEvent,
     WalkEventRow,
-    WalkOps,
-    WalkRefusal,
 )
 from mirage.rs.policy import visibility_config
 from mirage.shell.bytes import encode_text
-from mirage.shell.constants import (
-    DESCRIPTOR_FOLDER_LINK,
-    DESCRIPTOR_FOLDER_TARGET,
-    DESCRIPTOR_PATHS,
-    DESCRIPTOR_ROOTS,
-    FD_STDIN,
-)
-from mirage.shell.descriptors import FileDescription, opened_stats
+from mirage.shell.constants import DESCRIPTOR_ROOTS
+from mirage.shell.descriptors import FileDescription
 from mirage.types import (
     DEFAULT_READ_TTL,
     LINK_TARGET_KEY,
@@ -186,25 +167,18 @@ from mirage.types import (
     Visibility,
     WritePolicy,
 )
-from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock, system_now
-from mirage.utils.dates import Made, epoch_to_iso, now_iso
+from mirage.utils.dates import Made, now_iso
+from mirage.utils.errors import CycleError, MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
-    landed_below,
     move_reveals,
     path_visible,
     visible_links,
 )
 from mirage.utils.key_prefix import mount_key, under_path
-from mirage.utils.path import (
-    CycleError,
-    norm,
-    norm_dir,
-    owner_prefix,
-    parent,
-)
+from mirage.utils.path import norm, norm_dir, owner_prefix, parent
 from mirage.utils.ranges import slice_window
 from mirage.utils.remnants import (
     entry_name,
@@ -220,6 +194,30 @@ from mirage.view.constants import (
 )
 from mirage.view.namespace_view import merge_readdir, namespace_listing
 from mirage.view.types import WalkRows, _DirectoryReadDepth, _WalkMetadata
+from mirage.workspace.dispatcher.answers import (
+    answer_paths,
+    patched,
+    sized,
+    sized_tree,
+    visible_answer,
+    visible_entries,
+    without_content,
+)
+from mirage.workspace.dispatcher.call import (
+    Call,
+    SearchAnswer,
+    acting_session_id,
+    check_moved,
+    joined,
+    line_names,
+    lists,
+    probe_answer,
+    seen_held,
+    spelled_under,
+    unfollowed,
+    validate_read_window,
+    whole_read,
+)
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -227,17 +225,13 @@ from mirage.workspace.dispatcher.constants import (
     DIRECTORY_OPEN_OPS,
     DISPATCH_READ_OPS,
     DISPATCH_WRITE_OPS,
-    ENTRY_CREATE_OPS,
-    FILE_CREATE_OPS,
     HELD_DECLINED_OPS,
     HELD_WRITE_OPS,
-    HIDDEN_CREATE_OPS,
     HIDE_FILTERED_OPS,
     LINK_ENTRY_OPS,
     MISS_OPS,
     NAMESPACE_TABLE_OPS,
     NATIVE_WALK_OPS,
-    NO_FOLLOW_OPS,
     OPENING_OPS,
     POLICY_WRITE_OPS,
     READ_SHORTCUT_OPS,
@@ -248,19 +242,33 @@ from mirage.workspace.dispatcher.constants import (
     UNLINKING_OPS,
     XATTR_OPS,
 )
-from mirage.workspace.dispatcher.read_batch import (
-    READ_AHEAD_BYTES,
-    READ_AHEAD_HELD,
-    HeldFile,
-    ReadBatch,
+from mirage.workspace.dispatcher.landing import (
+    UNHELD,
+    await_all,
+    collected,
+    cut_short,
+    landing_location,
 )
+from mirage.workspace.dispatcher.mkdir import made_above, mkdir_on_read_only
+from mirage.workspace.dispatcher.opened import (
+    carry_opened,
+    losing_name,
+    opened,
+    opened_path,
+    written_files,
+)
+from mirage.workspace.dispatcher.read_ahead import (
+    answered,
+    fill_alone,
+    fits_read_ahead,
+)
+from mirage.workspace.dispatcher.read_batch import ReadBatch
 from mirage.workspace.dispatcher.reader import sees
 from mirage.workspace.dispatcher.search_batch import (
     BatchCollector,
     FileBatch,
     PageOrder,
     SearchCursor,
-    SearchPage,
     trace_search,
     walk_place,
 )
@@ -271,9 +279,20 @@ from mirage.workspace.dispatcher.stream import (
     _served,
     _with_memory,
 )
+from mirage.workspace.dispatcher.types import HeldFile, SearchPage
+from mirage.workspace.dispatcher.walk_events import (
+    WALK_OPS,
+    apply_event,
+    judge,
+    spelling,
+)
 from mirage.workspace.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.write_policy import keeps_versions
+from mirage.workspace.planner.constants import (
+    READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
+)
 from mirage.workspace.reconcile import Reconciler
 from mirage.workspace.snapshot.drift import DriftQueue
 
@@ -292,64 +311,6 @@ def _requested_metadata(advice: Any, path: PathSpec) -> MetadataFields:
     return MetadataFields.ALL
 
 
-async def _sized(mount: MountEntry, path: PathSpec, row: Any) -> Any:
-    """A stat row with the length the file cache holds, when the backend
-    named none.
-
-    An API mount cannot size a file without fetching it, so once a read
-    kept its bytes, their length is the size, for every caller of the
-    dispatcher (a command, ``ws.vfs``, FUSE, a runtime's ``os.stat``). The
-    length alone, read without revalidating: it serves no content.
-
-    Args:
-        mount (MountEntry): the mount that answered the stat.
-        path (PathSpec): the path it answered for.
-        row (Any): the stat's answer.
-    """
-    manager = mount.cache_manager
-    if (
-        not isinstance(row, FileStat)
-        or row.type is not FileType.FILE
-        or row.size is not None
-        or manager is None
-    ):
-        return row
-    [size] = await manager.cached_sizes([path])
-    return row if size is None else replace(row, size=size)
-
-
-async def _sized_tree(
-    mount: MountEntry, path: PathSpec, tree: dict[str, FileStat]
-) -> dict[str, FileStat]:
-    """A subtree read with each row sized as ``_sized`` sizes a stat, so
-    a walk answered from it reads the sizes its stats would, in one ask of
-    the file cache.
-
-    Args:
-        mount (MountEntry): the mount that answered the read.
-        path (PathSpec): the directory it answered for.
-        tree (dict[str, FileStat]): the answer, keyed below ``path``.
-    """
-    manager = mount.cache_manager
-    unsized = [
-        rel
-        for rel, row in tree.items()
-        if row.type is FileType.FILE and row.size is None
-    ]
-    if manager is None or not unsized:
-        return tree
-    base = path.virtual.rstrip("/")
-    sizes = await manager.cached_sizes(
-        [PathSpec.from_str_path(f"{base}/{rel}") for rel in unsized]
-    )
-    found = {
-        rel: replace(tree[rel], size=size)
-        for rel, size in zip(unsized, sizes, strict=True)
-        if size is not None
-    }
-    return {rel: found.get(rel, row) for rel, row in tree.items()}
-
-
 def _appends_nothing(name: str, kwargs: dict[str, Any]) -> bool:
     """Whether a completed write op was an append of no bytes.
 
@@ -363,158 +324,6 @@ def _appends_nothing(name: str, kwargs: dict[str, Any]) -> bool:
     return name == "append" and not kwargs.get("data")
 
 
-async def _mkdir_on_read_only(
-    stat: Callable[[PathSpec], Awaitable[FileStat]],
-    prefix: str,
-    mode: MountMode,
-    path: PathSpec,
-    parents: bool,
-    caller: Caller,
-) -> None:
-    """Answer a mkdir on a read-only region the way the filesystem would.
-
-    A read-only filesystem refuses only a create it would really make,
-    so the answer is whatever the create runs into first, walking the
-    components from the mount root: a missing one is refused with EROFS,
-    a file in the chain is ENOTDIR, an existing leaf is EEXIST, and
-    ``mkdir -p`` of a directory that is already there succeeds. The
-    blamed path is the first component that would have been made, as
-    GNU's ``mkdir -p`` names it (``'/ro/n'`` for ``/ro/n/m``). Pinned
-    against GNU coreutils 9.7 on a read-only tmpfs.
-
-    Args:
-        stat (Callable[[PathSpec], Awaitable[FileStat]]): the
-            dispatcher's own stat, raising when nothing is there.
-        prefix (str): the mount prefix.
-        mode (MountMode): the mount's mode.
-        path (PathSpec): the directory to make.
-        parents (bool): ``-p``.
-        caller (Caller): who makes it, whose grants decide the blame.
-    """
-    base = prefix.rstrip("/")
-    leaf = path.virtual.rstrip("/") or "/"
-    if leaf != base and not leaf.startswith(base + "/"):
-        raise erofs(path.virtual)
-    parts = [part for part in leaf[len(base) :].split("/") if part]
-    chain = [
-        PathSpec.from_str_path(f"{base}/{'/'.join(parts[:depth])}")
-        for depth in range(1, len(parts) + 1)
-    ]
-    for index, component in enumerate(chain):
-        try:
-            row = await stat(component)
-        except FileNotFoundError as exc:
-            if not parents and index < len(chain) - 1:
-                raise enoent(path) from exc
-            blame = next(
-                (
-                    spec
-                    for spec in chain[index:]
-                    if effective_path_mode(
-                        spec.virtual,
-                        prefix,
-                        mode,
-                        session_access(caller.session),
-                    )
-                    == MountMode.READ
-                ),
-                path,
-            )
-            raise erofs(blame.virtual) from exc
-        if row.type is not FileType.DIRECTORY:
-            if index == len(chain) - 1:
-                raise eexist(path)
-            raise enotdir(component if parents else path)
-    if not parents:
-        raise eexist(path)
-
-
-async def _made_above(
-    stat: Callable[[PathSpec], Awaitable[FileStat]],
-    prefix: str,
-    path: PathSpec,
-) -> list[PathSpec]:
-    """The directories above ``path`` a ``mkdir -p`` makes, outermost
-    first: each missing name between the path and the nearest one that
-    exists on its mount. Asked before the create, since after it a
-    directory it made and one that was there look alike. A name that
-    answers anything but ENOENT (a file in the chain) ends the walk, and
-    the create names it.
-
-    Args:
-        stat (Callable[[PathSpec], Awaitable[FileStat]]): the
-            dispatcher's own stat, raising when nothing is there.
-        prefix (str): the mount prefix.
-        path (PathSpec): the directory to make.
-    """
-    base = prefix.rstrip("/")
-    made: list[PathSpec] = []
-    node = parent(path.virtual.rstrip("/"))
-    while node.startswith(base + "/"):
-        spec = PathSpec.from_str_path(node)
-        try:
-            await stat(spec)
-        except FileNotFoundError:
-            made.append(spec)
-            node = parent(node)
-            continue
-        except OSError as exc:
-            logger.debug("mkdir -p walk stops at %s: %s", node, exc)
-        break
-    return made[::-1]
-
-
-def _visible_entries(
-    entries: list[str], parent: str, vis: Visibility | None
-) -> list[str]:
-    """Drop listing entries the bound session hides.
-
-    Entry shapes vary by backend (bare names, trailing-slash names,
-    full paths), so each is keyed by its final segment against the
-    listed directory, the same normalization ``merge_readdir`` dedups
-    by.
-
-    Args:
-        entries (list[str]): the merged listing.
-        parent (str): the directory that was listed, as a virtual path.
-        vis (Visibility | None): the session's view.
-    """
-    if vis is None or vis.paths is None:
-        return entries
-    base = parent.rstrip("/")
-    return [
-        e
-        for e in entries
-        if path_visible(vis, f"{base}/{e.rstrip('/').rsplit('/', 1)[-1]}")
-    ]
-
-
-def _visible_answer(
-    name: str, vis: Visibility | None, path: PathSpec, result: Any
-) -> Any:
-    """A one-call read's answer without the entries the session hides.
-
-    What the walk the read stands in for would see, since every call it
-    makes reads a hidden path as absent: a ``read_tree`` answer keeps the
-    visible entries keyed below ``path``, and ``files_containing`` keeps
-    the visible files.
-
-    Args:
-        name (str): the op, one of ``HIDE_FILTERED_OPS``.
-        vis (Visibility | None): the session's visibility.
-        path (PathSpec): the directory the read answered for.
-        result (Any): the backend's answer.
-    """
-    if name == "read_tree":
-        base = path.virtual.rstrip("/")
-        return {
-            key: st
-            for key, st in result.items()
-            if path_visible(vis, f"{base}/{key}")
-        }
-    return [hit for hit in result if path_visible(vis, hit.virtual)]
-
-
 def _guards_walks(vfs: VFS, limit: int) -> bool:
     """Whether a mount may refuse a command that reads every file under a
     directory: its VFS defines ``before_full_walk``, or the command walks
@@ -525,67 +334,6 @@ def _guards_walks(vfs: VFS, limit: int) -> bool:
         limit (int): the command's ``walk_limit`` there, -1 for none.
     """
     return vfs.supports("before_full_walk") or limit >= 0
-
-
-def _answer_paths(result: Any) -> list[str] | None:
-    """The virtual path each item of a custom function's answer names,
-    None when the answer is not a list of paths or of records with a
-    ``path`` (an attribute, or a key of a mapping).
-
-    Args:
-        result (Any): the function's answer.
-    """
-    if not isinstance(result, (list, tuple)):
-        return None
-    named: list[str] = []
-    for item in result:
-        path: Any
-        if isinstance(item, PathSpec):
-            path = item
-        elif isinstance(item, Mapping):
-            path = item.get("path")
-        else:
-            path = getattr(item, "path", None)
-        if not isinstance(path, PathSpec):
-            return None
-        named.append(path.virtual)
-    return named
-
-
-def _fits_read_ahead(entry: FileStat | None, batched: bool) -> bool:
-    """Whether a read-ahead fetches a retained entry: a file its listing
-    sizes within ``READ_AHEAD_BYTES``, and where
-    the store reads a batch, also a file the listing does not size.
-
-    Args:
-        entry (FileStat | None): the retained index row, if any.
-        batched (bool): whether the store reads a batch.
-    """
-    if entry is not None and entry.type is FileType.DIRECTORY:
-        return False
-    if entry is None or entry.size is None:
-        return batched
-    return entry.size <= READ_AHEAD_BYTES
-
-
-async def _answered(
-    batch: Awaitable[dict[str, bytes]], virtual: str
-) -> bytes | None:
-    """The bytes a batch read answered for ``virtual``, None when it left
-    the file out. A failed batch is ``Unshared``: a read of the file that
-    joined the read-ahead fetches its own, since the file's own read can
-    succeed where the batch failed.
-
-    Args:
-        batch (Awaitable[dict[str, bytes]]): the batch read, shared by
-            every file it was asked for.
-        virtual (str): the file's virtual path.
-    """
-    try:
-        answers = await batch
-    except Exception as exc:
-        raise Unshared(f"read-ahead batch failed: {exc}") from exc
-    return answers.get(virtual)
 
 
 async def _is_directory(mount: MountEntry, path: PathSpec) -> bool:
@@ -625,58 +373,6 @@ def _record_of(
     )
 
 
-def _lists(listing: list[str], virtual: str) -> bool:
-    """Whether a backend listing holds the final name of `virtual`.
-
-    Compared on the final segment, because backends disagree on entry
-    shape: bare names, a trailing slash to mark a directory, or full
-    paths. The same normalization ``merge_readdir`` dedupes on.
-
-    Args:
-        listing (list[str]): the parent's entries.
-        virtual (str): the path whose name to look for.
-    """
-    name = virtual.rstrip("/").rsplit("/", 1)[-1]
-    return any(
-        str(entry).rstrip("/").rsplit("/", 1)[-1] == name for entry in listing
-    )
-
-
-class _Unheld(Enum):
-    """A call a staged unit's stage leaves to the store."""
-
-    UNHELD = "unheld"
-
-
-_UNHELD = _Unheld.UNHELD
-
-
-async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
-    """A streamed write's bytes, whole, for a unit to hold: a stream
-    longer than every unit may hold together refuses the write with
-    EDQUOT before the rest is read. Each chunk is copied as it comes, so a
-    producer that reuses its buffer does not change what is held.
-
-    Args:
-        data (ByteSource): the write's bytes.
-        limit (int): the workspace's ``staged_limit``.
-        path (PathSpec): the file written, for the refusal.
-    """
-    if isinstance(data, bytes):
-        return data
-    chunks: list[bytes] = []
-    size = 0
-    try:
-        async for chunk in data:
-            size += len(chunk)
-            if size > limit:
-                raise edquot(path)
-            chunks.append(bytes(chunk))
-    finally:
-        await close_quietly(data)
-    return b"".join(chunks)
-
-
 async def _folder_held(mount: MountEntry, path: str, name: str) -> Checked:
     """What ``mount``'s store holds at the folder ``name`` the namespace
     adds below ``path``: nothing there says the folder is the
@@ -700,273 +396,6 @@ async def _folder_held(mount: MountEntry, path: str, name: str) -> Checked:
     if held.type == FileType.DIRECTORY:
         return Checked.DIRECTORY
     return Checked.OTHER
-
-
-def _patched(row: FileStat, fields: StatFields) -> FileStat:
-    """``row`` with the fields the namespace sets on it, its modified time
-    written as the stamp a row carries.
-
-    Args:
-        row (FileStat): the row.
-        fields (StatFields): the namespace's fields.
-    """
-    modified = fields.get("modified")
-    if modified is not None:
-        fields["modified"] = epoch_to_iso(float(modified))
-    return replace(row, **fields)
-
-
-def _unfollowed(call: "_Call", result: Any) -> Any:
-    """``result``, unless it is a following stat's answer of a link the
-    store reports itself: only the namespace follows a link, so such a
-    link answers as one whose target is gone.
-
-    Args:
-        call (_Call): the call answered.
-        result (Any): the store's answer.
-    """
-    if (
-        call.name == "stat"
-        and not call.no_follow
-        and isinstance(result, FileStat)
-        and result.type is FileType.SYMLINK
-    ):
-        raise enoent(call.path.virtual)
-    return result
-
-
-def _seen_held(stage: Stage | None, call: "_Call", result: Any) -> Any:
-    """``result`` as the unit that holds files on its mount sees it: a
-    listing names the files it holds there, spelled as the listing spells
-    its own (``_spelled_under``).
-
-    Args:
-        stage (Stage | None): the unit's stage, None for a call that
-            lands at once.
-        call (_Call): the call answered.
-        result (Any): the store's answer.
-    """
-    if not stage or call.name != "readdir" or not isinstance(result, list):
-        return result
-    names = _spelled_under(
-        call,
-        [
-            virtual
-            for virtual in stage.names_in(call.path.virtual)
-            if not _lists(result, virtual)
-        ],
-    )
-    return [*result, *names] if names else result
-
-
-def _cut_short(files: list[StagedFile], mounts: dict[str, MountEntry]) -> bool:
-    """Whether a crash could cut a landing off with some of its files
-    written: it takes more than one request. One file takes one, and so
-    does one mount whose store writes every file in one batch.
-
-    Args:
-        files (list[StagedFile]): the files about to land.
-        mounts (dict[str, MountEntry]): their mounts, by prefix.
-    """
-    if len(files) == 1:
-        return False
-    if len(mounts) > 1:
-        return True
-    mount = next(iter(mounts.values()))
-    return not mount.batches_write() or any(held.appended for held in files)
-
-
-def _opened_path(path: PathSpec, caller: Caller) -> PathSpec:
-    """Where a descriptor's name leads (``/dev/stdout``): the file the
-    running command has open there, or its stream's entry in ``/dev``. Any
-    other path is itself.
-
-    Args:
-        path (PathSpec): the path an op names.
-        caller (Caller): who makes the op.
-
-    Raises:
-        FileNotFoundError: the command's stdout or stderr is closed.
-    """
-    opened = named_open(path.virtual, caller)
-    if opened is None:
-        if (
-            caller.enclosing is not None
-            and DESCRIPTOR_PATHS.get(path.virtual, FD_STDIN) != FD_STDIN
-        ):
-            raise enoent(path)
-        return path
-    if not isinstance(opened, PathSpec):
-        opened = PathSpec.from_str_path(
-            path.virtual.replace(
-                DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK, 1
-            )
-        )
-    return replace(opened, raw_path=path.raw_path)
-
-
-def _written_files(caller: Caller) -> list[FileDescription]:
-    """The files the redirects and the shells around a call write
-    (``Caller.streamed``), each once.
-
-    Args:
-        caller (Caller): the caller.
-    """
-    found: dict[int, FileDescription] = {}
-    for files in caller.streamed:
-        for file in files.descriptions():
-            found[id(file)] = file
-    return list(found.values())
-
-
-async def _await_all(work: Iterable[Awaitable[None]]) -> None:
-    """Await every write of a landing, then raise what the first that
-    failed raised: none outlives the names the landing holds, so a later
-    write to one of them never lands under an earlier one still running.
-
-    Args:
-        work (Iterable[Awaitable[None]]): the writes, started together.
-    """
-    results = await asyncio.gather(*work, return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
-
-
-def _landing_location(mount: MountEntry) -> str:
-    """Where a mount keeps the bytes a landing writes, as its storage
-    location names it; empty for a backend that names none (Box,
-    Dropbox), which a restart cannot tell from another account or folder
-    of the same service, so it writes nothing there.
-
-    Args:
-        mount (MountEntry): the mount.
-    """
-    return mount.vfs.storage_location() or ""
-
-
-def _opened(caller: Caller) -> list[OpenedStat]:
-    """The stats of the files the caller's redirects and its session's
-    ``exec`` opened to read.
-
-    Args:
-        caller (Caller): who makes the op.
-    """
-    held = list(caller.reading)
-    if caller.session is not None:
-        held.extend(
-            opened_stats(
-                slot.source for slot in caller.session.descriptors.values()
-            )
-        )
-    return held
-
-
-async def _losing_name(
-    reading: list[OpenedStat], src: str, to: str | None
-) -> list[tuple[OpenedStat, FileStat | None]]:
-    """The opened files an op is about to take the name from, each with
-    the stat it has while the name still leads to it: one the op
-    removes, itself or through a directory above, and one another file
-    is renamed over.
-
-    Args:
-        reading (list[OpenedStat]): the caller's opened files.
-        src (str): what the op renames or removes.
-        to (str | None): where a rename puts it, None for a removal.
-    """
-    taken = []
-    for stat in reading:
-        at = stat.where.virtual
-        removed = to is None and owner_prefix((src,), at) is not None
-        replaced = (
-            to is not None
-            and owner_prefix((src,), at) is None
-            and owner_prefix((to,), at) is not None
-        )
-        if removed or replaced:
-            taken.append((stat, await stat()))
-    return taken
-
-
-def _carry_opened(
-    reading: list[OpenedStat],
-    taken: list[tuple[OpenedStat, FileStat | None]],
-    src: str,
-    to: str | None,
-) -> None:
-    """Once the op ran: each opened file it took the name from keeps the
-    stat it had, and each a rename moved, itself or through a directory
-    above, is asked at its new name, as a descriptor holds its file
-    wherever the name goes.
-    shortcut: only the line's own ops are seen, as ``_carry`` sees them.
-
-    Args:
-        reading (list[OpenedStat]): the caller's opened files.
-        taken (list[tuple[OpenedStat, FileStat | None]]): the files
-            that lost their name, each with the stat it had.
-        src (str): what the op renamed or removed.
-        to (str | None): where a rename put it, None for a removal.
-    """
-    for stat, found in taken:
-        stat.keep(found)
-    if to is None:
-        return
-    for stat in reading:
-        at = stat.where.virtual
-        if owner_prefix((src,), at) is not None:
-            stat.where = PathSpec.from_str_path(to + at[len(src) :])
-
-
-def _session_id(caller: Caller) -> str:
-    """The id of the session a call acts as, empty for the unbound host
-    view; the same session the hides and modes above read.
-
-    Args:
-        caller (Caller): who makes the call.
-    """
-    return caller.session.session_id if caller.session is not None else ""
-
-
-def _read_window(kwargs: dict[str, Any]) -> tuple[int, int | None]:
-    return kwargs.get("offset", 0), kwargs.get("size")
-
-
-def _validate_read_window(path: PathSpec, kwargs: dict[str, Any]) -> None:
-    """Reject invalid byte windows before a read can fall back to a full fetch.
-
-    Args:
-        path (PathSpec): requested file.
-        kwargs (dict[str, Any]): dispatcher arguments before routing.
-    """
-    offset, size = _read_window(kwargs)
-    if (
-        type(offset) is not int
-        or not 0 <= offset < 2**53
-        or (
-            size is not None
-            and (
-                type(size) is not int
-                or not 0 <= size < 2**53
-                or offset + size > 2**53
-            )
-        )
-    ):
-        raise einval(path)
-
-
-def _whole_read(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """A read's keyword arguments with its range, and the version the
-    range is pinned to, dropped: the whole file.
-
-    Args:
-        kwargs (dict[str, Any]): the op's keyword arguments.
-    """
-    return {
-        k: v
-        for k, v in kwargs.items()
-        if k not in ("offset", "size", "version")
-    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -1051,135 +480,6 @@ def _facts_of(mount: MountEntry | None) -> CacheFacts:
     )
 
 
-def _judge(gate: EntryGate, *paths: PathSpec | None) -> None:
-    """Ask a command's gate once about each distinct path an op reaches.
-
-    Args:
-        gate (EntryGate): the gate the command was admitted under.
-        *paths (PathSpec | None): the spellings in the order the dispatcher
-            met them; None (no rename destination) is skipped.
-    """
-    for virtual in dict.fromkeys(
-        p.virtual for p in paths if isinstance(p, PathSpec)
-    ):
-        gate.check(virtual)
-
-
-def _index_walk_ops() -> dict[str, int]:
-    """Index each operation by all the path-walk rules it requires."""
-    ops: dict[str, int] = {}
-    for member, names in (
-        (WalkOps.NO_FOLLOW, NO_FOLLOW_OPS),
-        (WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS),
-        (WalkOps.DESTINATION, DESTINATION_OPS),
-        (WalkOps.COPY, COPY_OPS),
-        (WalkOps.FILE_CREATE, FILE_CREATE_OPS),
-        (WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS),
-        (WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS),
-    ):
-        for name in names:
-            ops[name] = ops.get(name, 0) | int(member)
-    return ops
-
-
-_WALK_OPS = _index_walk_ops()
-
-
-def _spelling(path: PathSpec) -> Spelling:
-    """A path's spellings as the walk reads them.
-
-    Args:
-        path (PathSpec): the path as the caller named it.
-    """
-    return (
-        path.virtual,
-        path.raw_path,
-        path.dotted,
-        path.walk_error is not None,
-    )
-
-
-def _refusal(code: int, subject: PathSpec | str) -> OSError:
-    """The error a walk refusal raises.
-
-    Args:
-        code (int): the refusal, a ``WalkRefusal``.
-        subject (PathSpec | str): what it names.
-    """
-    match WalkRefusal(code):
-        case WalkRefusal.ENOENT:
-            return enoent(subject)
-        case WalkRefusal.EACCES:
-            return eacces(subject)
-        case WalkRefusal.EISDIR:
-            return eisdir(subject)
-        case WalkRefusal.ENOTDIR:
-            return enotdir(subject)
-        case WalkRefusal.EINVAL:
-            return einval(subject)
-        case WalkRefusal.EEXIST:
-            return eexist(subject)
-        case WalkRefusal.ELOOP:
-            return eloop(subject)
-        case WalkRefusal.DOT_ENOENT:
-            return dot_walk_error(subject, FsCondition.ENOENT)
-        case WalkRefusal.DOT_ENOTDIR:
-            return dot_walk_error(subject, FsCondition.ENOTDIR)
-        case WalkRefusal.WALK:
-            return walk_refusal(cast(PathSpec, subject))
-
-
-def _subject_of(
-    subject: Subject, slots: dict[int, list[PathSpec]]
-) -> PathSpec | str:
-    """What a walk event names: an argument as typed, walked or followed,
-    or a spelling of its own.
-
-    Args:
-        subject (Subject): the event's subject.
-        slots (dict[int, list[PathSpec]]): each argument as typed, walked
-            and followed so far.
-    """
-    kind, named = subject
-    if kind == SubjectKind.TEXT:
-        return cast(str, named)
-    return slots[cast(int, named)][kind]
-
-
-def _apply_event(
-    event: WalkEventRow,
-    slots: dict[int, list[PathSpec]],
-    gate: EntryGate | None,
-) -> None:
-    """Apply one walk event that names arguments: the gate's question, a
-    refusal, or an argument's walked or followed spelling.
-
-    Args:
-        event (WalkEventRow): the event.
-        slots (dict[int, list[PathSpec]]): each argument as typed, walked
-            and followed so far, updated in place.
-        gate (EntryGate | None): the running command's gate.
-    """
-    tag = event[0]
-    if tag == WalkEvent.JUDGE:
-        if gate is not None:
-            subjects = cast(tuple[int, list[Subject]], event)[1]
-            _judge(
-                gate,
-                *(cast(PathSpec, _subject_of(s, slots)) for s in subjects),
-            )
-    elif tag == WalkEvent.REFUSE:
-        code, subject = cast(tuple[int, int, Subject], event)[1:]
-        raise _refusal(code, _subject_of(subject, slots))
-    elif tag == WalkEvent.WALKED:
-        which, text = cast(tuple[int, int, str], event)[1:]
-        slot = slots[which]
-        slot[1] = slot[2] = PathSpec.from_str_path(text)
-    elif tag == WalkEvent.FOLLOWED:
-        which, text = cast(tuple[int, int, str], event)[1:]
-        slots[which][2] = PathSpec.from_str_path(text)
-
-
 def _retracted(virtual: str) -> bool:
     """Whether the running line's newest word on ``virtual`` is that a
     change it made took the path's version (a copy, a move, a removal).
@@ -1196,33 +496,6 @@ def _retracted(virtual: str) -> bool:
         return False
     rec = recorder.index.newest_version(virtual)
     return rec is not None and rec.op in RETRACT_FINGERPRINT_OPS
-
-
-def _spelled_under(call: "_Call", entries: list[str]) -> list[str]:
-    """A listing's names spelled under the directory the caller asked for.
-
-    Listing a link to a directory, or a directory below one, lists the
-    directory it reaches, and readdir names its children under the path
-    it was handed, every link on it kept, as a walk through the links
-    spells them. A path typed with ``..`` may name another directory once
-    its links are followed first, so its children keep the walked name.
-
-    Args:
-        call (_Call): the readdir that ran.
-        entries (list[str]): its names, under the followed directory.
-    """
-    reached = call.path.virtual.rstrip("/")
-    asked = call.typed.virtual.rstrip("/")
-    if asked != reached and ".." in (call.typed.dotted or "").split("/"):
-        asked = (call.walked or call.path).virtual.rstrip("/")
-    if asked == reached:
-        return entries
-    return [
-        asked + entry[len(reached) :]
-        if entry.startswith(reached + "/")
-        else entry
-        for entry in entries
-    ]
 
 
 def _operands(name: str, kwargs: dict[str, Any]) -> list[tuple[str, PathSpec]]:
@@ -1242,299 +515,6 @@ def _operands(name: str, kwargs: dict[str, Any]) -> list[tuple[str, PathSpec]]:
         for key, value in kwargs.items()
         if isinstance(value, PathSpec)
     ]
-
-
-@dataclass(frozen=True, slots=True)
-class _SearchAnswer:
-    """What a grouped answer was asked under, which its rows are checked
-    against.
-
-    Args:
-        call (_Call): the search or read.
-        mount (MountEntry): the mount asked.
-        explicit (bool): the files were named, not searched for.
-        scope (str): the folder it covers.
-        prefix (str): the mount's prefix, without a trailing slash.
-        version (int | None): the store's version for named files, None for
-            a search.
-        count (int): the changes the workspace had seen.
-        links (Mapping[str, str]): the links it held.
-        covering (Callable[[], bool]): whether the answer may stand in for
-            listing the scope.
-        policy_generation (int): the policies it was admitted under.
-        let_go (Callable[[], None]): stop counting the rows, once the command
-            has dropped them.
-    """
-
-    call: "_Call"
-    mount: MountEntry
-    explicit: bool
-    scope: str
-    prefix: str
-    version: int | None
-    count: int
-    links: Mapping[str, str]
-    covering: Callable[[], bool]
-    policy_generation: int
-    let_go: Callable[[], None]
-
-
-@dataclass(slots=True)
-class _Call:
-    """One op on its way through the dispatcher, as the stages hand it on.
-
-    Args:
-        name (str): the dispatched op name.
-        path (PathSpec): the op's path: walked, then followed.
-        typed (PathSpec): the path as the caller named it.
-        dst (PathSpec | None): a rename's or a copy's walked
-            destination.
-        kwargs (dict[str, Any]): the op's arguments, forwarded to the
-            backend.
-        vis (Visibility | None): the session's view, read once at the
-            dispatcher.
-        caller (Caller): who makes the op.
-        rule_gate (EntryGate | None): the running command's gate.
-        report (OpReport | None): the caller's report.
-        no_follow (bool): whether the op acts on the final name itself.
-        write (bool): whether policy judges the op a write: its POSIX
-            name, or the effect the mount's VFS declares for it.
-        stream (bool): whether a read is answered as it is pulled.
-        consume_all (bool): the reader intends to drain this stream.
-        check_remaining (Callable | None): check bytes left in a direct copy.
-        direct (bool): whether a read skips the file cache, neither
-            served from it nor kept in it.
-        warm (bool): whether a read only asks whether the file cache
-            holds a copy: True once the caller's rule lets the read
-            through, else None; never the bytes, never the backend.
-        fresh (bool): whether a stat asks the backend past the mount's
-            index, through a throwaway store as a ``read: fresh`` probe
-            does, with the index's rows only as hints, and reconciles the
-            index and file cache with the answer; it runs under its path's
-            writer hold, so no write to the path lands between the two.
-        reuse_probe (bool): a size check may use this command's live
-            fingerprinted stat under the same writer hold.
-        reuse_listing (bool): a size check may take the size from a
-            listing this command fetched itself, as a ``fresh`` mount does.
-        walked (PathSpec | None): the path before a link at its final
-            name was followed, the one a listing's names are spelled
-            under; None when nothing was followed.
-        read_records (list[OpRecord]): this read's records, published after
-            its result gate.
-        seat (WriteSeat | None): a write's seat in the batch of writes
-            its caller makes together, None for a write on its own.
-        names_held (bool): whether the names the write holds are held
-            already, by the landing of a staged unit that runs it.
-        slots (dict[int, list[PathSpec]]): each path argument as typed,
-            walked and followed, by the walk's ``WHICH_*`` or position.
-        operands (list[tuple[str, PathSpec]]): a function's other path
-            arguments as typed, by keyword.
-        walk_args (tuple[int, Spelling, Spelling | None, list[Spelling]]):
-            the op as the walk was asked it.
-        vis_config (bytes | None): the session's visibility as the walk
-            compiles it.
-        follow_events (list[WalkEventRow] | None): what the follow of the
-            final name and the other arguments' walks found, to apply once
-            the op gets there; None to ask again.
-        remaining_depth (int): depth advice carried by this directory read.
-        metadata_fields (MetadataFields): fields observed by a built-in walk.
-        projected (bool): the provider was allowed to return partial metadata.
-    """
-
-    name: str
-    path: PathSpec
-    typed: PathSpec
-    dst: PathSpec | None
-    kwargs: dict[str, Any]
-    vis: Visibility | None
-    caller: Caller
-    rule_gate: EntryGate | None
-    report: OpReport | None
-    no_follow: bool
-    write: bool
-    stream: bool = False
-    consume_all: bool = False
-    check_remaining: Callable[[int], None] | None = None
-    direct: bool = False
-    warm: bool = False
-    fresh: bool = False
-    reuse_probe: bool = False
-    reuse_listing: bool = False
-    walked: PathSpec | None = None
-    read_records: list[OpRecord] = dataclasses.field(default_factory=list)
-    seat: WriteSeat | None = None
-    names_held: bool = False
-    slots: dict[int, list[PathSpec]] = dataclasses.field(default_factory=dict)
-    operands: list[tuple[str, PathSpec]] = dataclasses.field(
-        default_factory=list
-    )
-    walk_args: tuple[int, Spelling, Spelling | None, list[Spelling]] = (
-        0,
-        ("", "", None, False),
-        None,
-        [],
-    )
-    vis_config: bytes | None = None
-    follow_events: list[WalkEventRow] | None = None
-    remaining_depth: int = 1
-    metadata_fields: MetadataFields = MetadataFields.ALL
-    projected: bool = False
-
-    @property
-    def window(self) -> tuple[int, int | None]:
-        """The byte window a read asked for, whole file when none."""
-        return _read_window(self.kwargs)
-
-    def renders_read(self, mount: MountEntry) -> bool:
-        """Whether a filetype renderer answers this read on ``mount``.
-
-        Asked each time, since a renderer can land while the read runs.
-
-        Args:
-            mount (MountEntry): the mount serving the path.
-        """
-        filetype = (
-            self.kwargs["filetype"]
-            if "filetype" in self.kwargs
-            else get_extension(self.path.virtual)
-        )
-        return mount.renders(filetype)
-
-
-def _joined(call: _Call, data: bytes, token: str | None) -> None:
-    """Answer a whole read another cold read of its file fetched as a
-    warm hit is answered: from memory, counting the window it asked for,
-    recorded with the token that read kept, so the reader's session holds
-    the version it read.
-
-    Args:
-        call (_Call): the read that joined.
-        data (bytes): the whole file the other read fetched.
-        token (str | None): the token it kept them with.
-    """
-    moved = len(slice_window(data, *call.window))
-    _memory_answered(call.report, moved)
-    call.read_records = [
-        finish_record(
-            "read",
-            call.path.virtual,
-            VFSName.RAM,
-            moved,
-            start_op(),
-            fingerprint=token,
-        )
-    ]
-
-
-def _names(call: _Call) -> bool:
-    """Whether a lookup is of a path the running command's line names.
-
-    Under ``read: fresh`` such a path is checked against the backend the
-    first time the command looks it up (``Reconciler.reconcile_read``),
-    whatever it asks first (``ls`` lists its operand before it stats it):
-    a metadata command reads no bytes, so the cache gate never checks its
-    operand, and a copy the backend replaced would stay cached. The answer
-    is kept for the command, so its later lookups and the cache gate reuse
-    it. The entries a walk reaches are left to their listings.
-
-    Args:
-        call (_Call): the admitted op.
-    """
-    # A lookup meets no rule (``METADATA_OPS``), so the command's gate
-    # rides on its caller rather than on the call.
-    gate = call.caller.rule_gate
-    return (
-        call.name in ("stat", "readdir", "exists")
-        and not call.fresh
-        and gate is not None
-        and (call.path.virtual.rstrip("/") or "/") in gate.judged
-    )
-
-
-def _check_moved(
-    call: _Call, src: str, dst: str, names: Sequence[str] = ("",)
-) -> list[str]:
-    """Judge names in a folder a rename moves by both of their places,
-    and return those with something below them still to judge.
-
-    Refused is a name that would land where the session sees nothing, or
-    that a path rule covers at one of the two places only.
-
-    Args:
-        call (_Call): the rename.
-        src (str): absolute virtual path of the folder.
-        dst (str): absolute virtual path it moves to.
-        names (Sequence[str]): names in it the session sees; an empty one
-            is the folder itself.
-    """
-    below = landed_below(call.vis, src, dst, names)
-    if below is None:
-        raise eacces(call.path.virtual)
-    if call.rule_gate is not None:
-        below += call.rule_gate.check_moved(src, dst, names)
-    return list(dict.fromkeys(below))
-
-
-def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
-    """What the freshness probe of the running command got from the
-    backend for a stat's path, None when it asked nothing.
-
-    Under ``read: fresh`` the probe already asked the backend about the
-    command's operand; asking again resolves through listings the command
-    has not re-checked. A fresh stat asks again unless a size check can
-    pin the read to this command's probe. A cache drop or a write
-    retires that probe before it can answer.
-
-    Args:
-        call (_Call): the admitted op.
-        mount (MountEntry): the mount serving its path.
-    """
-    manager = mount.cache_manager
-    if call.name != "stat" or manager is None:
-        return None
-    if call.fresh and not (
-        call.reuse_probe
-        and mount.vfs._pins_ranges
-        and mount.reads_ranges(call.path.virtual)
-    ):
-        return None
-    row = manager.probed_stat(call.path)
-    if call.fresh and row is not None:
-        if not row.fingerprint or (
-            row.size == 0 and not mount.vfs._read_proves_file
-        ):
-            return None
-    return row
-
-
-async def _fill_alone(
-    manager: CacheManager,
-    mount: MountEntry,
-    path: PathSpec,
-    limiter: ConcurrencyLimiter,
-) -> None:
-    """Warm the read cache with one file's own read, holding a permit of
-    the mount's ``limiter`` while it reads.
-
-    Args:
-        manager (CacheManager): the mount's cache.
-        mount (MountEntry): the mount serving the file.
-        path (PathSpec): the file.
-        limiter (ConcurrencyLimiter): how many such reads run at once.
-    """
-    async with limiter.acquire():
-        await manager.fill(
-            path, functools.partial(mount.call, "read", path.virtual)
-        )
-
-
-def _without_content(entry: FileEntry) -> FileEntry:
-    """A search hit's row without its bytes, once they are served or let go.
-
-    Args:
-        entry (FileEntry): the hit.
-    """
-    return FileEntry(entry.path, entry.stat)
 
 
 AdmitWrite = Callable[[Caller], AbstractAsyncContextManager[Caller]]
@@ -1669,7 +649,7 @@ class Dispatcher:
         await boundary.admit(CALLS[name], path, write)
         _memory_answered(report)
         if name == "readdir" and isinstance(fallback, list):
-            fallback = _visible_entries(
+            fallback = visible_entries(
                 fallback, path.virtual, caller.visibility
             )
         return await boundary.complete(CALLS[name], path, write, fallback)
@@ -1731,11 +711,11 @@ class Dispatcher:
             if name in OPENING_OPS and path.virtual.startswith(
                 DESCRIPTOR_ROOTS
             ):
-                path = _opened_path(path, caller)
+                path = opened_path(path, caller)
             moved = None
-            reading = _opened(caller) if name in UNLINKING_OPS else []
+            reading = opened(caller) if name in UNLINKING_OPS else []
             taken: list[tuple[OpenedStat, FileStat | None]] = []
-            written = _written_files(caller)
+            written = written_files(caller)
             if written:
                 await self._hand_over(caller, written, name, path, kwargs)
             if (
@@ -1748,7 +728,7 @@ class Dispatcher:
                     self._spelled(path, last=False),
                     None if dst is None else self._spelled(dst, last=False),
                 )
-                taken = await _losing_name(reading, *moved)
+                taken = await losing_name(reading, *moved)
             if self._admit_write is None or name not in POLICY_WRITE_OPS:
                 answer = await run_with_system_clock(
                     system_clock,
@@ -1786,7 +766,7 @@ class Dispatcher:
                     )
             if moved is not None:
                 self._carry(written, *moved)
-                _carry_opened(reading, taken, *moved)
+                carry_opened(reading, taken, *moved)
             return answer
         finally:
             if name in POLICY_WRITE_OPS:
@@ -1919,7 +899,7 @@ class Dispatcher:
         token = bind_caller(caller.changed({"rule_gate": None}))
         try:
             if name == "read" and kwargs:
-                _validate_read_window(path, kwargs)
+                validate_read_window(path, kwargs)
             if (
                 name == "read"
                 and not kwargs.get("warm")
@@ -2327,7 +1307,7 @@ class Dispatcher:
                     and call.path.virtual in mount.revisions
                 )
                 or await self._namespace.registry.policies.wants_for(
-                    "post_vfs", _session_id(caller)
+                    "post_vfs", acting_session_id(caller)
                 )
             )
         ) or (name in READ_STAND_IN_OPS and await self._held(call, mount)):
@@ -2336,7 +1316,7 @@ class Dispatcher:
         if warm:
             held = await self._held(call, mount)
             if caller.rule_gate is not None:
-                _judge(caller.rule_gate, call.typed, call.walked, call.path)
+                judge(caller.rule_gate, call.typed, call.walked, call.path)
             _memory_answered(report)
             return (True if held else None), IOResult()
         if mount is None:
@@ -2402,7 +1382,7 @@ class Dispatcher:
         if name == "read" and call.kwargs:
             mount.refuse_keywords(name, call.kwargs)
         if looks_up:
-            await _mkdir_on_read_only(
+            await mkdir_on_read_only(
                 functools.partial(self._walk_stat, caller),
                 mount.prefix,
                 mount.mode,
@@ -2429,13 +1409,11 @@ class Dispatcher:
         )
         if stage is not None:
             held = await self._staged(call, mount, stage, boundary, mark)
-            if held is not _UNHELD:
+            if held is not UNHELD:
                 return held, IOResult()
         served = await self._serve_cached(call, mount, boundary, mark)
         if served is not None:
-            return _seen_held(
-                stage, call, _unfollowed(call, served)
-            ), IOResult()
+            return seen_held(stage, call, unfollowed(call, served)), IOResult()
         if search_policy_generation is not None or name == "files_containing":
             collect = functools.partial(
                 self._perform,
@@ -2472,7 +1450,7 @@ class Dispatcher:
             )
             listed = (call.path.virtual,)
             vis = call.vis
-            session_id = _session_id(caller)
+            session_id = acting_session_id(caller)
             coded_only = call.rule_gate is not None
 
             async def current() -> bool:
@@ -2499,7 +1477,7 @@ class Dispatcher:
                 result = WalkRows(result, current)
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
-        return _seen_held(stage, call, _unfollowed(call, result)), IOResult()
+        return seen_held(stage, call, unfollowed(call, result)), IOResult()
 
     async def _read_many(
         self,
@@ -2514,8 +1492,8 @@ class Dispatcher:
         generation = policies.generation
         if (
             caller.explaining is not None
-            or await policies.wants_for("pre_vfs", _session_id(caller))
-            or await policies.wants_for("post_vfs", _session_id(caller))
+            or await policies.wants_for("pre_vfs", acting_session_id(caller))
+            or await policies.wants_for("post_vfs", acting_session_id(caller))
         ):
             return None
         await self._prepare(caller)
@@ -2552,7 +1530,7 @@ class Dispatcher:
         ):
             metadata_fields = MetadataFields.ALL
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
-        admitted: dict[str, _Call] = {}
+        admitted: dict[str, Call] = {}
         for path in paths:
             if path.virtual in admitted:
                 continue
@@ -2594,7 +1572,7 @@ class Dispatcher:
 
     async def _batch_read_call(
         self, path: PathSpec, mount: MountEntry, caller: Caller, mark: VfsCall
-    ) -> _Call | None:
+    ) -> Call | None:
         """The read of ``path`` a grouped request to ``mount`` may fetch
         bytes for, walked and admitted now, or None to leave the path to
         its own read.
@@ -2650,7 +1628,7 @@ class Dispatcher:
             and (stage is None or not stage.open or not stage.under(virtual))
         )
 
-    def _can_confirm_missing(self, call: _Call, mount: MountEntry) -> bool:
+    def _can_confirm_missing(self, call: Call, mount: MountEntry) -> bool:
         """Whether a stored-key miss would be the namespace's answer too."""
         path = call.typed
         virtual = call.path.virtual
@@ -2683,7 +1661,7 @@ class Dispatcher:
 
     async def _file_batch(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         prune: bool,
         policy_generation: int,
@@ -2731,9 +1709,9 @@ class Dispatcher:
                 collector.let_go()
 
         async def ask() -> tuple[
-            _SearchAnswer, list[Any] | SearchCursor | None
+            SearchAnswer, list[Any] | SearchCursor | None
         ]:
-            answer = _SearchAnswer(
+            answer = SearchAnswer(
                 call,
                 mount,
                 explicit,
@@ -2773,10 +1751,10 @@ class Dispatcher:
             and not mount.retiring
             and self._namespace.try_mount_for(scope) is mount
             and not await policies.wants_for(
-                "pre_vfs", _session_id(current_caller())
+                "pre_vfs", acting_session_id(current_caller())
             )
             and not await policies.wants_for(
-                "post_vfs", _session_id(current_caller())
+                "post_vfs", acting_session_id(current_caller())
             )
         ):
             # The change landed while the mount searched, so the answer
@@ -2798,14 +1776,14 @@ class Dispatcher:
 
     def _held_batch(
         self,
-        answer: _SearchAnswer,
+        answer: SearchAnswer,
         rows: Sequence[FileEntry | MissingPathError],
         after: PageOrder | None = None,
     ) -> FileBatch | None:
         """Hold the rows of one answer, or of one page of it, for the walk.
 
         Args:
-            answer (_SearchAnswer): what the rows were asked under.
+            answer (SearchAnswer): what the rows were asked under.
             rows (Sequence[FileEntry | MissingPathError]): the rows.
             after (PageOrder | None): the rows before a page, which its rows
                 must follow: a page has let earlier files go unread, so a
@@ -2976,8 +1954,12 @@ class Dispatcher:
         async def fetchable(caller: Caller) -> bool:
             return not (
                 caller.explaining is not None
-                or await policies.wants_for("pre_vfs", _session_id(caller))
-                or await policies.wants_for("post_vfs", _session_id(caller))
+                or await policies.wants_for(
+                    "pre_vfs", acting_session_id(caller)
+                )
+                or await policies.wants_for(
+                    "post_vfs", acting_session_id(caller)
+                )
             )
 
         def known_size(virtual: str) -> int | None:
@@ -3047,7 +2029,7 @@ class Dispatcher:
             for virtual in fetched:
                 entry = held.get(virtual)
                 if isinstance(entry, FileEntry) and entry.content is not None:
-                    held[virtual] = _without_content(entry)
+                    held[virtual] = without_content(entry)
                     unread.add(virtual)
                     earliest = min(earliest, position[virtual])
             fetched.clear()
@@ -3104,14 +2086,14 @@ class Dispatcher:
             ):
                 return None
             if take and isinstance(entry, FileEntry):
-                held[path.virtual] = _without_content(entry)
+                held[path.virtual] = without_content(entry)
             answer = await self._batch_hit(
                 "read", path, entry, mount, candidates_current
             )
             if path.virtual in fetched and isinstance(entry, FileEntry):
                 fetched.remove(path.virtual)
                 if not take:
-                    held[path.virtual] = _without_content(entry)
+                    held[path.virtual] = without_content(entry)
             return answer if isinstance(answer, bytes) else None
 
         async def retained_read(path: PathSpec) -> bytes | None:
@@ -3179,7 +2161,7 @@ class Dispatcher:
 
     def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
         """Whether an output descriptor can replace a search answer."""
-        for file in _written_files(caller):
+        for file in written_files(caller):
             if under_path(self._followed(file.where.virtual), virtual):
                 return True
         return caller.output_file is not None and under_path(
@@ -3215,8 +2197,11 @@ class Dispatcher:
             or (
                 name == "stat"
                 and (
-                    (mount.read.policy is ReadPolicy.FRESH and _names(call))
-                    or _probed(call, mount) is not None
+                    (
+                        mount.read.policy is ReadPolicy.FRESH
+                        and line_names(call)
+                    )
+                    or probe_answer(call, mount) is not None
                 )
             )
         ):
@@ -3246,7 +2231,7 @@ class Dispatcher:
             if isinstance(held, bytes):
                 return None if await self._held(call, mount) else held
             row = await self._stat_row(
-                call, mount, await _sized(mount, call.path, held)
+                call, mount, await sized(mount, call.path, held)
             )
             return row if isinstance(row, FileStat) else None
 
@@ -3288,7 +2273,7 @@ class Dispatcher:
         name: str,
         kwargs: dict[str, Any],
         caller: Caller,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         boundary: Boundary,
         mark: VfsCall,
@@ -3299,7 +2284,7 @@ class Dispatcher:
             name (str): the op.
             kwargs (dict[str, Any]): its keywords.
             caller (Caller): who makes it.
-            call (_Call): the walked call.
+            call (Call): the walked call.
             mount (MountEntry): the mount that serves it.
             boundary (Boundary): the admission to complete.
             mark (VfsCall): the op's declaration.
@@ -3309,7 +2294,7 @@ class Dispatcher:
             or (call.write and name not in POLICY_WRITE_OPS)
         ) and name not in SERIAL_WRITE_OPS
         made = (
-            await _made_above(
+            await made_above(
                 functools.partial(self._walk_stat, caller),
                 mount.prefix,
                 call.path,
@@ -3391,10 +2376,10 @@ class Dispatcher:
                         and self._filler(call, mount) is not None
                     )
                     and not await policies.wants_for(
-                        "pre_vfs", _session_id(caller)
+                        "pre_vfs", acting_session_id(caller)
                     )
                     and not await policies.wants_for(
-                        "post_vfs", _session_id(caller)
+                        "post_vfs", acting_session_id(caller)
                     )
                     and current()
                 ):
@@ -3463,12 +2448,12 @@ class Dispatcher:
         return result
 
     def _observe_reads(
-        self, call: _Call, mount: MountEntry, *, delivered: bool
+        self, call: Call, mount: MountEntry, *, delivered: bool
     ) -> None:
         """Publish an admitted read's own records for its captured caller.
 
         Args:
-            call (_Call): the read that passed its result gate.
+            call (Call): the read that passed its result gate.
             mount (MountEntry): the mount that supplied its records.
             delivered (bool): the caller received bytes from this read.
         """
@@ -3486,12 +2471,12 @@ class Dispatcher:
                     manager.observe(rec, call.caller)
 
     async def _observe_stream(
-        self, call: _Call, mount: MountEntry, source: AsyncIterator[bytes]
+        self, call: Call, mount: MountEntry, source: AsyncIterator[bytes]
     ) -> AsyncIterator[bytes]:
         """Publish a read when its stream supplies bytes or completes empty.
 
         Args:
-            call (_Call): the admitted read.
+            call (Call): the admitted read.
             mount (MountEntry): the supplying mount.
             source (AsyncIterator[bytes]): its owned stream.
         """
@@ -3565,7 +2550,7 @@ class Dispatcher:
         policies = self._namespace.registry.policies
         if caller.explaining is not None or await policies.wants_for(
             "pre_vfs",
-            _session_id(caller),
+            acting_session_id(caller),
         ):
             return ReadBatch()
         await self._prepare(caller)
@@ -3575,20 +2560,20 @@ class Dispatcher:
         generation = policies.generation
         vis = caller.visibility
         links = self._namespace.symlink_targets()
-        judged = await policies.wants_for("post_vfs", _session_id(caller))
+        judged = await policies.wants_for(
+            "post_vfs", acting_session_id(caller)
+        )
         holdable = False
         alone: list[int] = []
         redirected = {
             self._followed(file.where.virtual)
-            for file in _written_files(caller)
+            for file in written_files(caller)
         }
         stage = caller.stage if caller.stage and caller.stage.open else None
         batches: dict[
             str, tuple[MountEntry, CacheManager, list[PathSpec]]
         ] = {}
-        to_hold: dict[
-            str, tuple[MountEntry, list[tuple[PathSpec, _Call]]]
-        ] = {}
+        to_hold: dict[str, tuple[MountEntry, list[tuple[PathSpec, Call]]]] = {}
         for path in typed:
             try:
                 call = await self._walk("read", path, {}, None, None, caller)
@@ -3686,7 +2671,7 @@ class Dispatcher:
                 wanted = [
                     p
                     for p in paths
-                    if _fits_read_ahead(
+                    if fits_read_ahead(
                         entries.get(p.virtual) or stats.get(p.virtual), batched
                     )
                     and not await manager.is_cached(p)
@@ -3707,10 +2692,10 @@ class Dispatcher:
                     asyncio.ensure_future(
                         manager.fill(
                             p,
-                            functools.partial(_answered, answers, p.virtual),
+                            functools.partial(answered, answers, p.virtual),
                         )
                         if together
-                        else _fill_alone(manager, mount, p, limiter)
+                        else fill_alone(manager, mount, p, limiter)
                     )
                     for p in wanted
                 ]
@@ -3748,7 +2733,7 @@ class Dispatcher:
     async def _read_held(
         self,
         mount: MountEntry,
-        pairs: list[tuple[PathSpec, _Call]],
+        pairs: list[tuple[PathSpec, Call]],
         stats: Mapping[str, FileStat],
         held_bytes: int,
     ) -> dict[str, HeldFile]:
@@ -3768,7 +2753,7 @@ class Dispatcher:
         Args:
             mount (MountEntry): the mount, which holds its data locally or
                 is a store in a workspace that keeps no reads.
-            pairs (list[tuple[PathSpec, _Call]]): each file as the caller
+            pairs (list[tuple[PathSpec, Call]]): each file as the caller
                 named it, with its walked and followed read.
             stats (Mapping[str, FileStat]): the caller's stats of them, by
                 the path it named.
@@ -3780,7 +2765,7 @@ class Dispatcher:
             [call.path.virtual for _, call in pairs]
         )
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
-        admitted: list[tuple[PathSpec, _Call, Boundary]] = []
+        admitted: list[tuple[PathSpec, Call, Boundary]] = []
         total = READ_AHEAD_BYTES - held_bytes
         room = total
         # A live source reads named files together (``read_many``), which
@@ -3867,7 +2852,7 @@ class Dispatcher:
         report: OpReport | None,
         caller: Caller,
         fresh: bool = False,
-    ) -> _Call:
+    ) -> Call:
         """Walk the op's path, as the kernel does before a call sees it.
 
         Hidden paths answer before anything else can: the typed path is
@@ -3899,17 +2884,17 @@ class Dispatcher:
         typed_dst = dst if isinstance(dst, PathSpec) else None
         operands = _operands(name, kwargs)
         args = (
-            _WALK_OPS.get(name, 0),
-            _spelling(path),
-            None if typed_dst is None else _spelling(typed_dst),
-            [_spelling(typed) for _, typed in operands],
+            WALK_OPS.get(name, 0),
+            spelling(path),
+            None if typed_dst is None else spelling(typed_dst),
+            [spelling(typed) for _, typed in operands],
         )
         config = visibility_config(vis)
         nofollow = bool(kwargs.get("nofollow"))
         nodes = self._namespace.nodes
         events = nodes.walk(*args, nofollow, config, [])
         if events and events[-1][0] == WalkEvent.PROBE:
-            events = await self._probed(
+            events = await self.probe_answer(
                 events,
                 lambda probed: nodes.walk(*args, nofollow, config, probed),
                 caller,
@@ -3932,7 +2917,7 @@ class Dispatcher:
             elif tag == WalkEvent.NO_FOLLOW:
                 no_follow = True
             else:
-                _apply_event(event, slots, rule_gate)
+                apply_event(event, slots, rule_gate)
         walked = slots[WHICH_PATH][1]
         walked_dst = slots[WHICH_DST][1] if typed_dst is not None else None
         if typed_dst is not None:
@@ -3940,7 +2925,7 @@ class Dispatcher:
         for checked in (walked, walked_dst):
             if checked is not None:
                 self._refuse_machine_changed(checked.virtual)
-        return _Call(
+        return Call(
             name=name,
             path=walked,
             typed=path,
@@ -3959,7 +2944,7 @@ class Dispatcher:
             follow_events=rest,
         )
 
-    async def _probed(
+    async def probe_answer(
         self,
         events: list[WalkEventRow],
         ask: Callable[[list[tuple[str, bool, bool]]], list[WalkEventRow]],
@@ -4005,7 +2990,7 @@ class Dispatcher:
         if mount is not None and mount.machine_changes is not None:
             mount.machine_changes.check(virtual)
 
-    async def _refuse_rename(self, call: _Call) -> None:
+    async def _refuse_rename(self, call: Call) -> None:
         """Refuse a rename the namespace forbids before any backend runs.
 
         A rename re-anchors everything below its source while the hides
@@ -4022,7 +3007,7 @@ class Dispatcher:
         promises ENOTEMPTY.
 
         Args:
-            call (_Call): the walked op.
+            call (Call): the walked op.
         """
         dst = call.dst
         if call.name != "rename" or dst is None:
@@ -4036,13 +3021,13 @@ class Dispatcher:
         if self._namespace.link_stats_below(dst.virtual):
             raise enotempty(dst.virtual)
 
-    async def _refuse_escapes(self, call: _Call, mount: MountEntry) -> None:
+    async def _refuse_escapes(self, call: Call, mount: MountEntry) -> None:
         """Refuse a rename that takes an entry of the folder out from under
         a path rule, or puts one under a rule or where it is hidden.
 
         The walk judged the folder's own two names, and everything in the
         folder changes its name with it. So each entry is judged by both
-        of its names too (``_check_moved``), from a listing the backend
+        of its names too (``check_moved``), from a listing the backend
         answers now: what a cached one leaves out would move unasked. A
         rename asks under its names' hold, so what a rename ahead of it
         put there is seen; a file another job writes there after the
@@ -4051,13 +3036,13 @@ class Dispatcher:
         cannot see is passed over, since a refusal would name it.
 
         Args:
-            call (_Call): the admitted op.
+            call (Call): the admitted op.
             mount (MountEntry): the mount serving both of its names.
         """
         dst = call.dst
         if call.name != "rename" or dst is None:
             return
-        if not _check_moved(call, call.path.virtual, dst.virtual):
+        if not check_moved(call, call.path.virtual, dst.virtual):
             return
         await self._changed(
             mount, call.path, FileChangeKind.UNKNOWN, times=False
@@ -4076,14 +3061,14 @@ class Dispatcher:
             )
             names = [
                 entry_name(entry)
-                for entry in _visible_entries(merged, folder, call.vis)
+                for entry in visible_entries(merged, folder, call.vis)
             ]
-            for name in _check_moved(call, folder, landing, names):
+            for name in check_moved(call, folder, landing, names):
                 child = PathSpec.from_str_path(f"{folder}/{name}")
                 if await _is_directory(mount, child):
                     pending.append((child.virtual, f"{landing}/{name}"))
 
-    def _follow(self, call: _Call) -> None:
+    def _follow(self, call: Call) -> None:
         """Follow the final name, unless the op acts on the name itself.
 
         ``nofollow`` is the caller's AT_SYMLINK_NOFOLLOW: an op that acts
@@ -4097,7 +3082,7 @@ class Dispatcher:
         destination of this same walk, after checking the typed path.
 
         Args:
-            call (_Call): the walked op; its ``path`` becomes the target.
+            call (Call): the walked op; its ``path`` becomes the target.
         """
         nofollow = bool(call.kwargs.pop("nofollow", False))
         events = call.follow_events
@@ -4117,7 +3102,7 @@ class Dispatcher:
             if event[0] == WalkEvent.OPERANDS:
                 call.follow_events = events[at:]
                 break
-            _apply_event(event, call.slots, call.rule_gate)
+            apply_event(event, call.slots, call.rule_gate)
         slot = call.slots[WHICH_PATH]
         if slot[2] is not slot[1]:
             call.walked = slot[1]
@@ -4133,14 +3118,14 @@ class Dispatcher:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
             self._refuse_machine_changed(call.dst.virtual)
 
-    async def _walk_operands(self, call: _Call) -> None:
+    async def _walk_operands(self, call: Call) -> None:
         """Walk and follow each other path argument as the path is.
 
         The same hides, spelling checks and rule gate apply, so a second
         path is no way around them; the followed spelling replaces it.
 
         Args:
-            call (_Call): the followed op; its path arguments are walked.
+            call (Call): the followed op; its path arguments are walked.
         """
         events = call.follow_events or []
         if not events or events[-1][0] not in (
@@ -4148,7 +3133,7 @@ class Dispatcher:
             WalkEvent.PROBE,
         ):
             for event in events[1:]:
-                _apply_event(event, call.slots, call.rule_gate)
+                apply_event(event, call.slots, call.rule_gate)
         else:
             # Each argument is judged before the next one's dots are
             # probed, as one walk after another judged them: a round goes
@@ -4173,7 +3158,7 @@ class Dispatcher:
                     if event[0] == WalkEvent.PROBE:
                         probe = cast(tuple[int, str, int], event)
                         break
-                    _apply_event(event, call.slots, call.rule_gate)
+                    apply_event(event, call.slots, call.rule_gate)
                     applied.append(event)
                 if probe is None:
                     break
@@ -4186,7 +3171,7 @@ class Dispatcher:
         for at, (key, _) in enumerate(call.operands):
             call.kwargs[key] = call.slots[at][2]
 
-    async def _answer_unmounted(self, call: _Call) -> Any:
+    async def _answer_unmounted(self, call: Call) -> Any:
         """Answer an op on a path no mount serves.
 
         The namespace may still know a directory there (a deeper mount,
@@ -4196,7 +3181,7 @@ class Dispatcher:
         exactly like the mounted overlay write.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
         """
         if call.name == "setattr":
             boundary = self._boundary(None, call.caller)
@@ -4214,14 +3199,12 @@ class Dispatcher:
             call.name, call.path, fallback, call.report, call.caller
         )
 
-    def _copy_target(
-        self, call: _Call, mount: MountEntry
-    ) -> MountEntry | None:
+    def _copy_target(self, call: Call, mount: MountEntry) -> MountEntry | None:
         """The mount a copy's destination is on, when that is another
         mount whose store may copy from this one's; None otherwise.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
             mount (MountEntry): the mount serving its path.
         """
         if call.name != "copy" or call.dst is None:
@@ -4236,7 +3219,7 @@ class Dispatcher:
         return other
 
     async def _copy_across(
-        self, call: _Call, mount: MountEntry, other: MountEntry
+        self, call: Call, mount: MountEntry, other: MountEntry
     ) -> None:
         """Copy a file onto another mount, store to store.
 
@@ -4249,7 +3232,7 @@ class Dispatcher:
         name is held, and its caches settled, on its own mount.
 
         Args:
-            call (_Call): the admitted copy.
+            call (Call): the admitted copy.
             mount (MountEntry): the mount serving its source.
             other (MountEntry): the mount serving its destination.
         """
@@ -4278,9 +3261,7 @@ class Dispatcher:
                 created=None,
             )
 
-    async def _refuse_cross_mount(
-        self, call: _Call, mount: MountEntry
-    ) -> None:
+    async def _refuse_cross_mount(self, call: Call, mount: MountEntry) -> None:
         """Answer EXDEV for a rename or a copy between two mounts.
 
         A mount is a filesystem boundary: rename(2) moves a name within
@@ -4292,7 +3273,7 @@ class Dispatcher:
         (ENOTDIR through a file) ahead of EXDEV.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
             mount (MountEntry): the mount serving its path.
         """
         dst = call.dst
@@ -4314,7 +3295,7 @@ class Dispatcher:
             if self._namespace.try_mount_for(other.virtual) is not mount:
                 raise exdev(other)
 
-    async def _declines(self, call: _Call) -> bool:
+    async def _declines(self, call: Call) -> bool:
         """Whether a one-call walk gives way to the caller's own walk.
 
         A backend's find, du, search, tree copy or tree removal answers
@@ -4337,7 +3318,7 @@ class Dispatcher:
         descriptor has open.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
         """
         if call.name not in NATIVE_WALK_OPS:
             return False
@@ -4367,23 +3348,25 @@ class Dispatcher:
                 call.dst is not None
                 and named_open(call.dst.virtual, call.caller) is not None
             ) or await self._namespace.registry.policies.wants_for(
-                "post_vfs", _session_id(call.caller)
+                "post_vfs", acting_session_id(call.caller)
             )
         # Inside a line the gate above answered for the profile's path
         # rules, scoped to these paths; only a coded hook is left to ask.
         policies = self._namespace.registry.policies
         return await policies.wants_for(
             "pre_vfs",
-            _session_id(call.caller),
+            acting_session_id(call.caller),
             coded_only=call.rule_gate is not None,
         ) or (
             call.name in {"dir_copy", "files_containing", "search_files"}
-            and await policies.wants_for("post_vfs", _session_id(call.caller))
+            and await policies.wants_for(
+                "post_vfs", acting_session_id(call.caller)
+            )
         )
 
     async def _admit(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         mark: VfsCall,
         judge_mode: bool = True,
@@ -4400,7 +3383,7 @@ class Dispatcher:
         it. A copy only reads its source.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
             mount (MountEntry): the mount serving its path.
             mark (VfsCall): what the mount's VFS declares for the call.
             judge_mode (bool): whether the mount's mode is judged here;
@@ -4442,7 +3425,7 @@ class Dispatcher:
             raise enotempty(call.path.virtual)
         return boundary
 
-    async def _held(self, call: _Call, mount: MountEntry | None) -> bool:
+    async def _held(self, call: Call, mount: MountEntry | None) -> bool:
         """Whether the file cache holds a copy of the call's path.
 
         Asked of the store without fetching the bytes or checking the
@@ -4450,7 +3433,7 @@ class Dispatcher:
         is served.
 
         Args:
-            call (_Call): the followed op.
+            call (Call): the followed op.
             mount (MountEntry | None): the mount serving its path.
         """
         manager = mount.cache_manager if mount is not None else None
@@ -4458,7 +3441,7 @@ class Dispatcher:
 
     async def _judge_held(
         self,
-        call: _Call,
+        call: Call,
         held: bytes | FileStat,
         *,
         current: Callable[[PathSpec], bool] | None = None,
@@ -4476,7 +3459,7 @@ class Dispatcher:
         bytes were recorded when they were fetched, so this is not.
 
         Args:
-            call (_Call): the walked read or stat.
+            call (Call): the walked read or stat.
             held (bytes | FileStat): what the caller would answer with.
             current (Callable[[PathSpec], bool] | None): recheck a search
                 hit's freshness across awaits.
@@ -4505,7 +3488,7 @@ class Dispatcher:
 
     async def _serve_cached(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         boundary: Boundary,
         mark: VfsCall,
@@ -4528,7 +3511,7 @@ class Dispatcher:
         of that version.
 
         Args:
-            call (_Call): the admitted op.
+            call (Call): the admitted op.
             mount (MountEntry): the mount serving its path.
             boundary (Boundary): the boundary the op completes through.
             mark (VfsCall): what the mount's VFS declares for the call.
@@ -4582,7 +3565,7 @@ class Dispatcher:
             self._observe_reads(call, mount, delivered=bool(result))
         return result
 
-    def _filler(self, call: _Call, mount: MountEntry) -> CacheManager | None:
+    def _filler(self, call: Call, mount: MountEntry) -> CacheManager | None:
         """The cache manager a cold read fills, or None to keep nothing.
 
         A cold read keeps the whole file it fetched for the next reader,
@@ -4596,7 +3579,7 @@ class Dispatcher:
         again before keeping any bytes.
 
         Args:
-            call (_Call): the admitted op.
+            call (Call): the admitted op.
             mount (MountEntry): the mount serving its path.
         """
         offset, size = call.window
@@ -4613,7 +3596,7 @@ class Dispatcher:
         return None
 
     async def _can_project_metadata(
-        self, call: _Call, mount: MountEntry
+        self, call: Call, mount: MountEntry
     ) -> bool:
         """Limit reduced metadata to unobserved walks without a reusable index."""
         if (
@@ -4629,13 +3612,13 @@ class Dispatcher:
         ):
             return False
         policies = self._namespace.registry.policies
-        session_id = _session_id(call.caller)
+        session_id = acting_session_id(call.caller)
         return not await policies.wants_for(
             "pre_vfs", session_id, coded_only=call.rule_gate is not None
         ) and not await policies.wants_for("post_vfs", session_id)
 
     async def _admit_directory_depth(
-        self, call: _Call, mount: MountEntry
+        self, call: Call, mount: MountEntry
     ) -> Callable[[], int] | None:
         path = call.path.virtual
         caller = call.caller
@@ -4653,8 +3636,8 @@ class Dispatcher:
         policies = registry.policies
         generation = policies.generation
         guarded = await policies.wants_for(
-            "pre_vfs", _session_id(caller), coded_only=gate is not None
-        ) or await policies.wants_for("post_vfs", _session_id(caller))
+            "pre_vfs", acting_session_id(caller), coded_only=gate is not None
+        ) or await policies.wants_for("post_vfs", acting_session_id(caller))
         if any(event.is_set() for event in caller.aborts or ()):
             raise MirageAbortError()
         if guarded:
@@ -4686,14 +3669,14 @@ class Dispatcher:
 
     async def _call(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         filler: CacheManager | None,
     ) -> Any:
         """Run the op on its mount and stamp what it moved.
 
         Args:
-            call (_Call): the admitted op.
+            call (Call): the admitted op.
             mount (MountEntry): the mount serving its path.
             filler (CacheManager | None): the manager a cold read fills.
 
@@ -4760,12 +3743,12 @@ class Dispatcher:
                             mount.call,
                             call.name,
                             call.path.virtual,
-                            **_whole_read(kwargs),
+                            **whole_read(kwargs),
                         ),
                     ),
                     keep=lambda: not call.renders_read(mount),
                     fresh=mount.read.policy is ReadPolicy.FRESH,
-                    joined=functools.partial(_joined, call),
+                    joined=functools.partial(joined, call),
                 )
                 result = (
                     kept
@@ -4783,7 +3766,7 @@ class Dispatcher:
                         call.path.virtual
                     )
                     or await self._namespace.registry.policies.wants_for(
-                        "post_vfs", _session_id(call.caller)
+                        "post_vfs", acting_session_id(call.caller)
                     )
                 )
             ):
@@ -4804,7 +3787,7 @@ class Dispatcher:
                     kwargs["files"] = await self._full_walk_files(mount, call)
                 if call.fresh:
                     kwargs["index"] = ListingCheckStore(hints=mount.index)
-                if _names(call):
+                if line_names(call):
                     await self._reconciler.reconcile_read(
                         mount, call.path.virtual
                     )
@@ -4833,7 +3816,7 @@ class Dispatcher:
                         "index": ListingCheckStore(),
                         WALK_METADATA_FIELDS: call.metadata_fields,
                     }
-                probed = _probed(call, mount)
+                probed = probe_answer(call, mount)
                 result = (
                     probed
                     if probed is not None
@@ -4851,10 +3834,10 @@ class Dispatcher:
                     )
                 if call.name == "stat":
                     result = await self._stat_row(
-                        call, mount, await _sized(mount, call.path, result)
+                        call, mount, await sized(mount, call.path, result)
                     )
                 elif call.name == "read_tree" and isinstance(result, dict):
-                    result = await _sized_tree(mount, call.path, result)
+                    result = await sized_tree(mount, call.path, result)
         except (FileNotFoundError, NotADirectoryError):
             result = (
                 await self._stat_row(call, mount, None)
@@ -4897,7 +3880,7 @@ class Dispatcher:
             scope.close()
         return result
 
-    async def _fresh_call(self, call: _Call, mount: MountEntry) -> Any:
+    async def _fresh_call(self, call: Call, mount: MountEntry) -> Any:
         """Run a fresh stat under its path's writer hold.
 
         No local write to the path lands between the backend's answer and
@@ -4908,7 +3891,7 @@ class Dispatcher:
         stops it between dropping a version and keeping it.
 
         Args:
-            call (_Call): the admitted fresh stat.
+            call (Call): the admitted fresh stat.
             mount (MountEntry): the mount serving its path.
         """
         prefix = mount.prefix.rstrip("/")
@@ -4936,7 +3919,7 @@ class Dispatcher:
         )
 
     async def _full_walk_files(
-        self, mount: MountEntry, call: _Call
+        self, mount: MountEntry, call: Call
     ) -> int | None:
         """The files a walk guard's path holds, once the command's own
         ``walk_limit`` lets the walk run: past it the walk is refused
@@ -4944,7 +3927,7 @@ class Dispatcher:
 
         Args:
             mount (MountEntry): the mount serving the path.
-            call (_Call): the guard's call.
+            call (Call): the guard's call.
 
         Raises:
             ValueError: the path holds more files than the limit.
@@ -4959,7 +3942,7 @@ class Dispatcher:
         return files
 
     async def _visible_files(
-        self, mount: MountEntry, call: _Call, limit: int
+        self, mount: MountEntry, call: Call, limit: int
     ) -> int | None:
         """How many files the session sees under a walk guard's path.
 
@@ -4978,7 +3961,7 @@ class Dispatcher:
 
         Args:
             mount (MountEntry): the mount serving the path.
-            call (_Call): the guard's call.
+            call (Call): the guard's call.
             limit (int): the command's ``walk_limit`` there, -1 for none.
         """
         root = call.path.virtual
@@ -5058,7 +4041,7 @@ class Dispatcher:
                         break
         return count
 
-    async def _streams(self, call: _Call, mount: MountEntry) -> bool:
+    async def _streams(self, call: Call, mount: MountEntry) -> bool:
         """Whether a read is answered as it is pulled.
 
         A whole read of stored bytes streams as the VFS's ``read``
@@ -5069,7 +4052,7 @@ class Dispatcher:
         inside commands and runtimes.
 
         Args:
-            call (_Call): the admitted read.
+            call (Call): the admitted read.
             mount (MountEntry): the mount serving its path.
         """
         if not (
@@ -5087,13 +4070,13 @@ class Dispatcher:
             return True
         return not (
             await self._namespace.registry.policies.wants_for(
-                "post_vfs", _session_id(call.caller)
+                "post_vfs", acting_session_id(call.caller)
             )
         )
 
     async def _open_stream(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         filler: CacheManager | None,
     ) -> AsyncIterator[bytes]:
@@ -5105,7 +4088,7 @@ class Dispatcher:
         it answers as a ``PipeStream``.
 
         Args:
-            call (_Call): the admitted read.
+            call (Call): the admitted read.
             mount (MountEntry): the mount serving its path.
             filler (CacheManager | None): the manager a cold read fills.
         """
@@ -5145,7 +4128,7 @@ class Dispatcher:
             return live
         return await _primed(stream, call.report)
 
-    async def _serial_write(self, call: _Call, mount: MountEntry) -> Any:
+    async def _serial_write(self, call: Call, mount: MountEntry) -> Any:
         """Run a write with its names held, one writer at a time per name.
 
         Held per VFS object and mount-relative name, so writes to one name
@@ -5164,7 +4147,7 @@ class Dispatcher:
         that rewrites the file.
 
         Args:
-            call (_Call): the admitted write.
+            call (Call): the admitted write.
             mount (MountEntry): the mount serving its path.
         """
         kwargs = call.kwargs
@@ -5262,7 +4245,7 @@ class Dispatcher:
         return result
 
     def _joins_batch(
-        self, call: _Call, mount: MountEntry, keys: set[str]
+        self, call: Call, mount: MountEntry, keys: set[str]
     ) -> bool:
         """Whether a write joins the batch its caller makes, or leaves it
         to land on its own.
@@ -5275,7 +4258,7 @@ class Dispatcher:
         holds every name of its batch itself, so its writes wait on none.
 
         Args:
-            call (_Call): the write about to run.
+            call (Call): the write about to run.
             mount (MountEntry): the mount it runs on.
             keys (set[str]): the names it holds while it runs.
         """
@@ -5325,14 +4308,14 @@ class Dispatcher:
 
     async def _staged(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         stage: Stage,
         boundary: Boundary,
         mark: VfsCall,
     ) -> Any:
         """Serve an admitted call on a staged mount from its unit's stage
-        where the stage answers it, ``_UNHELD`` where the store does.
+        where the stage answers it, ``UNHELD`` where the store does.
 
         A write of a file's bytes is held (``_hold``). Any other change
         lands at once, but only once the held files it touches have
@@ -5340,10 +4323,10 @@ class Dispatcher:
         file is the bytes the unit holds, and a read the store answers in
         a way of its own gives way to anything held under its path, so
         its caller reads plainly. A listing or a stat goes on to the store
-        and takes in what the unit holds after (``_seen_held``).
+        and takes in what the unit holds after (``seen_held``).
 
         Args:
-            call (_Call): the admitted call.
+            call (Call): the admitted call.
             mount (MountEntry): the staged mount serving it.
             stage (Stage): the unit's stage.
             boundary (Boundary): the admission to complete.
@@ -5357,9 +4340,9 @@ class Dispatcher:
                 call.caller,
                 [call.path, call.dst, call.kwargs.get("dst")],
             )
-            return _UNHELD
+            return UNHELD
         if not stage.under(call.path.virtual):
-            return _UNHELD
+            return UNHELD
         held = stage.held(call.path.virtual)
         if call.name in DISPATCH_READ_OPS and held is not None:
             offset, size = call.window
@@ -5391,7 +4374,7 @@ class Dispatcher:
         if call.name in HELD_DECLINED_OPS:
             _memory_answered(call.report)
             return None
-        return _UNHELD
+        return UNHELD
 
     async def _land_touched(
         self, stage: Stage, caller: Caller, touched: list[Any]
@@ -5430,7 +4413,7 @@ class Dispatcher:
 
     async def _hold(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         stage: Stage,
         boundary: Boundary,
@@ -5453,7 +4436,7 @@ class Dispatcher:
         before its bytes are made.
 
         Args:
-            call (_Call): the admitted write.
+            call (Call): the admitted write.
             mount (MountEntry): the staged mount serving it.
             stage (Stage): the unit's stage.
             boundary (Boundary): the admission to complete.
@@ -5477,7 +4460,7 @@ class Dispatcher:
             dst = call.dst if call.dst is not None else kwargs["dst"]
             name, path, data = "write", dst, copied
         if not isinstance(data, bytes):
-            data = await _collected(data, stage.limit, path)
+            data = await collected(data, stage.limit, path)
         async with stage.writing(path.virtual):
             await self._hold_one(call, mount, stage, name, path, data)
         receipt = call.caller.held_as
@@ -5492,7 +4475,7 @@ class Dispatcher:
 
     async def _hold_one(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         stage: Stage,
         name: str,
@@ -5503,7 +4486,7 @@ class Dispatcher:
         for the write (``Stage.writing``).
 
         Args:
-            call (_Call): the admitted write.
+            call (Call): the admitted write.
             mount (MountEntry): the staged mount serving it.
             stage (Stage): the unit's stage.
             name (str): the write: ``write``, ``append``, ``pwrite``,
@@ -5604,13 +4587,13 @@ class Dispatcher:
             raise edquot(path)
         return stored[:cap] + (b"" if held is None else held.data)
 
-    async def _holdable(self, call: _Call, path: PathSpec) -> FileStat | None:
+    async def _holdable(self, call: Call, path: PathSpec) -> FileStat | None:
         """What the store holds at a path a unit is about to hold a file
         at, None for nothing: refused as its write would be, EISDIR for a
         folder there and ENOENT or ENOTDIR for no folder to make it in.
 
         Args:
-            call (_Call): the write, whose caller stats.
+            call (Call): the write, whose caller stats.
             path (PathSpec): the file it writes.
         """
         try:
@@ -5773,7 +4756,7 @@ class Dispatcher:
         await self._unchanged(chosen, mounts)
         recorded = await self._commit(chosen, mounts)
         try:
-            await _await_all(
+            await await_all(
                 self._land(
                     mount,
                     [h for h in chosen if h.prefix == prefix],
@@ -5831,7 +4814,7 @@ class Dispatcher:
         memory = self._landings
         if memory is None or not memory.keeps_landings:
             return None
-        if not _cut_short(files, mounts):
+        if not cut_short(files, mounts):
             return None
         unit = uuid.uuid4().hex
         recorded = StagedLanding(unit, ())
@@ -5853,7 +4836,7 @@ class Dispatcher:
                     held.prefix,
                     before,
                     held.appended,
-                    _landing_location(mounts[held.prefix]),
+                    landing_location(mounts[held.prefix]),
                     kept_key(unit, at)
                     if keeps and before is not None
                     else None,
@@ -5950,7 +4933,7 @@ class Dispatcher:
                     mount is None
                     or mount.prefix != file.prefix
                     or not file.location
-                    or _landing_location(mount) != file.location
+                    or landing_location(mount) != file.location
                 ):
                     unfinished.append(file.path)
                 else:
@@ -5993,7 +4976,7 @@ class Dispatcher:
                         )
                     )
                 mounts = {mount.prefix: mount for _, mount in placed}
-                await _await_all(
+                await await_all(
                     self._land(mounts[prefix], held, caller)
                     for prefix, held in redo.items()
                 )
@@ -6105,7 +5088,7 @@ class Dispatcher:
         )
 
         async def one(held: StagedFile) -> None:
-            call = _Call(
+            call = Call(
                 name="append" if held.appended else "write",
                 path=held.path,
                 typed=held.path,
@@ -6133,7 +5116,7 @@ class Dispatcher:
 
         token = bind_caller(caller)
         try:
-            await _await_all(one(held) for held in files)
+            await await_all(one(held) for held in files)
         finally:
             reset_caller(token)
 
@@ -6155,13 +5138,13 @@ class Dispatcher:
             await manager.keep_version(path, version)
 
     async def _cached_before(
-        self, call: _Call, mount: MountEntry
+        self, call: Call, mount: MountEntry
     ) -> tuple[bytes, str | None] | None:
         """The cached copy an append may extend, read under its name's
         hold before the append runs: its bytes and their token.
 
         Args:
-            call (_Call): the write about to run.
+            call (Call): the write about to run.
             mount (MountEntry): the mount it runs on.
         """
         if call.name != "append" or not _facts_of(mount).cacheable:
@@ -6173,7 +5156,7 @@ class Dispatcher:
 
     async def _keep_written(
         self,
-        call: _Call,
+        call: Call,
         mount: MountEntry,
         records: list[OpRecord],
         before: tuple[bytes, str | None] | None,
@@ -6196,7 +5179,7 @@ class Dispatcher:
         writer could take while it waited.
 
         Args:
-            call (_Call): the write that ran.
+            call (Call): the write that ran.
             mount (MountEntry): the mount it ran on.
             records (list[OpRecord]): the records the write emitted.
             before (tuple[bytes, str | None] | None): an append's cached
@@ -6242,7 +5225,7 @@ class Dispatcher:
                 call.path, data, fingerprint
             )
 
-    def _filter(self, call: _Call, result: Any) -> Any:
+    def _filter(self, call: Call, result: Any) -> Any:
         """Merge the namespace into a backend answer and drop hidden names.
 
         A listing gains the child mounts and links the namespace holds
@@ -6251,7 +5234,7 @@ class Dispatcher:
         is the namespace's already (``_stat_row``).
 
         Args:
-            call (_Call): the op that ran.
+            call (Call): the op that ran.
             result (Any): the backend's answer.
         """
         if call.name == "readdir" or (
@@ -6259,9 +5242,9 @@ class Dispatcher:
             and call.kwargs.get("level")
             and isinstance(result, list)
         ):
-            return _spelled_under(
+            return spelled_under(
                 call,
-                _visible_entries(
+                visible_entries(
                     merge_readdir(
                         call.vis,
                         result,
@@ -6291,11 +5274,11 @@ class Dispatcher:
                 or hidden_under(call.vis, call.path.virtual)
             )
         ):
-            return _visible_answer(call.name, call.vis, call.path, result)
+            return visible_answer(call.name, call.vis, call.path, result)
         return result
 
     def _custom_answer(
-        self, call: _Call, mount: MountEntry, result: Any
+        self, call: Call, mount: MountEntry, result: Any
     ) -> Any:
         """A custom function's answer as the session may see it.
 
@@ -6306,13 +5289,13 @@ class Dispatcher:
         No answer reveals nothing.
 
         Args:
-            call (_Call): the function that ran.
+            call (Call): the function that ran.
             mount (MountEntry): the mount serving its path.
             result (Any): the function's answer.
         """
         if result is None:
             return result
-        named = _answer_paths(result)
+        named = answer_paths(result)
         if named is not None:
             return type(result)(
                 item
@@ -6386,7 +5369,7 @@ class Dispatcher:
             merged[rel] = row
         return merged
 
-    async def _stat_row(self, call: _Call, mount: MountEntry, row: Any) -> Any:
+    async def _stat_row(self, call: Call, mount: MountEntry, row: Any) -> Any:
         """A stat its store answered (``row``, None for a miss) as the
         dispatcher answers it: the fields the namespace sets laid over the
         row (``Namespace.stat_answer``), or the directory it makes where
@@ -6395,7 +5378,7 @@ class Dispatcher:
         asks for it.
 
         Args:
-            call (_Call): the stat.
+            call (Call): the stat.
             mount (MountEntry): the mount whose store answered it.
             row (Any): its answer.
         """
@@ -6428,10 +5411,10 @@ class Dispatcher:
             row = FileStat(
                 name="", type=FileType.DIRECTORY, modified=self._made.iso()
             )
-        return _patched(row, answer)
+        return patched(row, answer)
 
     def _tree_rows(
-        self, call: _Call, tree: dict[str, FileStat]
+        self, call: Call, tree: dict[str, FileStat]
     ) -> dict[str, FileStat]:
         """A subtree read with the fields the namespace sets on each row
         (``Namespace.tree_answer``): a link for each mount point a
@@ -6439,7 +5422,7 @@ class Dispatcher:
         one, the overlay, and the device.
 
         Args:
-            call (_Call): the read.
+            call (Call): the read.
             tree (dict[str, FileStat]): its answer, keyed below its path.
         """
         fields = self._namespace.tree_answer(
@@ -6451,7 +5434,7 @@ class Dispatcher:
             ],
         )
         return {
-            rel: _patched(row, held)
+            rel: patched(row, held)
             for (rel, row), held in zip(tree.items(), fields, strict=True)
         }
 
@@ -7070,7 +6053,7 @@ class Dispatcher:
             # fact the dispatcher was not allowed to check.
             return True, None, None
         return (
-            listing is not None and _lists(listing, path.virtual),
+            listing is not None and lists(listing, path.virtual),
             listing,
             None,
         )
@@ -7099,7 +6082,7 @@ class Dispatcher:
         return await self._parent_refusal(path, caller)
 
     async def _refuse_unspelled(
-        self, call: _Call, mount: MountEntry, path: PathSpec
+        self, call: Call, mount: MountEntry, path: PathSpec
     ) -> None:
         """Refuse a path with a name ``mount`` cannot hold
         (``MountEntry.unspelled``), as a walk down it meets that name.
@@ -7109,7 +6092,7 @@ class Dispatcher:
         those folders, and then names the one it cannot make.
 
         Args:
-            call (_Call): the admitted call.
+            call (Call): the admitted call.
             mount (MountEntry): the mount that serves it.
             path (PathSpec): the refused path, the call's own or its ``dst``.
         """
@@ -7203,7 +6186,7 @@ class Dispatcher:
         if row is not None:
             return row.type
         listing = await self._parent_listing(spec, caller)
-        if listing is not None and _lists(listing, virtual):
+        if listing is not None and lists(listing, virtual):
             return FileType.DIRECTORY
         return None
 
@@ -7572,7 +6555,7 @@ class Dispatcher:
         Args:
             caller (Caller): who made them.
             mount (MountEntry): the mount they are on.
-            made (list[PathSpec]): what :func:`_made_above` found
+            made (list[PathSpec]): what :func:`made_above` found
                 missing, outermost first.
             failed (bool): whether the create raised.
         """

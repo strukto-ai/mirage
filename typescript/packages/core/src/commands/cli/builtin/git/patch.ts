@@ -14,20 +14,26 @@
 
 import pako from 'pako'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
-import { FUNCNAME_START, GIT_SPACE, GITLINK_MODE } from './constants.ts'
+import {
+  FUNCNAME_START,
+  GIT_SPACE,
+  GITLINK_MODE,
+  DEV_NULL,
+  HUNK_CONTEXT,
+  BINARY_SNIFF,
+  FULL_SHA,
+  ZERO,
+} from './constants.ts'
 import { groupOpcodes, lineOpcodes, type Opcode } from './opcodes.ts'
 import { quotePath } from './render.ts'
 import { readBlobBytes, type Abbreviator, type Repo } from './repo.ts'
-import type { Cut } from './format.ts'
+import type { Cut } from './types.ts'
 import { readable } from './seen.ts'
-import { BINARY_SNIFF, gitlinkLine } from './summary.ts'
-import type { TreeEntry } from './tree.ts'
+import { gitlinkLine } from './summary.ts'
+import type { TreeEntry } from './types.ts'
 
-export const HUNK_CONTEXT = 3
 const FUNCNAME_BYTES = 80
 const HUNK_HEADER_BYTES = 128
-export const OID_HEX = 40
-export const DEV_NULL = '/dev/null'
 // How many bytes a line of a binary patch holds, and the letter that says how
 // many of them it has.
 const BINARY_LINE = 52
@@ -54,7 +60,7 @@ export function byteLines(data: Uint8Array): string[] {
  * gitlink's commit without the `-dirty` its work tree adds.
  */
 export function entryId(entry: TreeEntry | null): string {
-  return entry === null ? '0'.repeat(OID_HEX) : entry.oid.replace(/-dirty$/, '')
+  return entry === null ? ZERO : entry.oid.replace(/-dirty$/, '')
 }
 
 /** An entry's object id as it prints at `width`, zeros for a missing side. */
@@ -152,11 +158,11 @@ export async function filePatch(
   const old = await blobData(repo, before),
     fresh = await blobData(repo, after)
   const opaque = [old, fresh].some((data) => data.subarray(0, BINARY_SNIFF).includes(0))
-  if (binary && opaque) width = OID_HEX
+  if (binary && opaque) width = FULL_SHA
   // A gitlink whose repository only has changes of its own records the same
   // commit, and git names no ids for it.
   if (!(before?.mode === GITLINK_MODE && after !== null && entryId(before) === entryId(after))) {
-    await ids.learn(width < OID_HEX ? [entryId(before), entryId(after)] : [])
+    await ids.learn(width < FULL_SHA ? [entryId(before), entryId(after)] : [])
     head.push(
       `index ${shortOid(before, width, ids.cut)}..${shortOid(after, width, ids.cut)}` +
         (before && before.mode === after?.mode ? ` ${after.mode}` : ''),

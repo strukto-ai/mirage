@@ -24,8 +24,8 @@ from mirage.commands.cli.functions.constants import (
 from mirage.commands.cli.functions.types import ScriptFunction
 from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.core.render.json import ecma_json_text
 from mirage.io.types import IOResult

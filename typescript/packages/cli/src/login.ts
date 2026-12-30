@@ -18,17 +18,12 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Command } from 'commander'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import {
-  AUTHORIZATION_SERVER_PATH,
-  PROTECTED_RESOURCE_PATH,
-} from '@struktoai/mirage-server/auth/config'
+import { AUTHORIZATION_SERVER_PATH } from '@struktoai/mirage-server/auth/config'
 
 import { readDaemonTable } from '@struktoai/mirage-server/daemon_config'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 import { HOSTED, HOSTED_URL, LOCAL } from './constants.ts'
 import {
-  ContextError,
-  LoginError,
   checkName,
   chosenName,
   contextNames,
@@ -53,6 +48,8 @@ import {
 import { emit, fail, formatTable } from './output.ts'
 import { defaultLocalUrl, header, isLocalUrl, loadDaemonSettings, localUrl } from './settings.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { PROTECTED_RESOURCE_PATH } from '@struktoai/mirage-server/constants'
+import { ContextError, LoginError } from './errors.ts'
 
 const logger = getLogger('mirage.cli.login')
 

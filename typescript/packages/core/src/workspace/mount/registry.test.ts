@@ -16,7 +16,7 @@ import { CLIHandler } from '../../commands/cli/types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { CLI } from '../../commands/cli/types.ts'
-import { command, type CommandFn } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { VFS } from '../../vfs/base.ts'
@@ -25,14 +25,15 @@ import { isNoMount } from '../../errors/fs.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { MountEntry } from './mount.ts'
-import { MountCommandUnsupported, MountRegistry } from './registry.ts'
-import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
+import { MountRegistry } from './registry.ts'
+import { MountCommandAmbiguous, SharedStorageError, MountCommandUnsupported } from './errors.ts'
 import { SessionState } from '../session/session.ts'
 import { sessionAccess } from '../../context/session_context.ts'
 import { classifyPaths } from '../../utils/hidden.ts'
 import { BackendClient } from '../../core/api/base.ts'
 import { ResponseCache } from '../../core/api/responses.ts'
 import { onLog } from '../../test-utils.ts'
+import type { CommandFn } from '../../commands/types.ts'
 
 class StubVFS extends VFS {
   override readonly name = 'stub'
@@ -590,6 +591,20 @@ describe('MountRegistry.resolveMount: path-bound dispatch', () => {
     )
     await expect(reg.resolveMount('fallback-only', [path], '/limited')).rejects.toThrow(
       'fallback-only: /limited/file.txt: Operation not supported',
+    )
+  })
+
+  it('names the folder of a blank operand', async () => {
+    // The folder a bare `grep -r` reads is spelled as nothing.
+    const reg = pathBoundRegistryWithFallback()
+    const path = new PathSpec({
+      vfsPath: 'limited',
+      virtual: '/limited',
+      directory: '/',
+      rawPath: '',
+    })
+    await expect(reg.resolveMount('fallback-only', [path], '/limited')).rejects.toThrow(
+      'fallback-only: /limited: Operation not supported',
     )
   })
 

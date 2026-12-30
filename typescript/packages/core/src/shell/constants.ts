@@ -14,7 +14,7 @@
 
 import { compareCodePoints } from '../utils/sort.ts'
 import { Channel } from './console/types.ts'
-import { BuiltinGroup, NodeType, ShellBuiltin } from './types.ts'
+import { BuiltinGroup, NodeType, ShellBuiltin, NodeType as NT } from './types.ts'
 
 // A word that reads as itself in an argument list: no quoting, expansion,
 // glob, brace or tilde character, ASCII only. Its fields are its text, so the
@@ -503,3 +503,8 @@ export const CONTINUE_SIGNALS: ReadonlySet<number> = new Set([0, SIGCHLD, 18, 23
 
 // The job-control stops.
 export const STOP_SIGNALS: ReadonlySet<number> = new Set([SIGSTOP, 20, 21, 22])
+
+export const REDIRECT_NODE_TYPES: ReadonlySet<string> = new Set([
+  NT.FILE_REDIRECT,
+  NT.HERESTRING_REDIRECT,
+])

@@ -16,12 +16,11 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from typing import cast
 
 from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.constants import DISCORD_EPOCH
 from mirage.core.discord.paginate import after_id_pages
 from mirage.core.discord.types import DiscordMessage
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.time_range import TimeRange
-
-DISCORD_EPOCH = 1420070400000
 
 
 def snowflake_at(seconds: float) -> int:

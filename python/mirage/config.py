@@ -59,6 +59,7 @@ from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.core.graphql.spec import build_source as build_graphql_source
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
@@ -128,17 +129,16 @@ from mirage.utils.loader import (
 from mirage.utils.path import norm
 from mirage.utils.size import parse_limit
 from mirage.utils.yaml import parse_yaml
-from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
 from mirage.workspace.code_mode.config import CodeModeLimits
+from mirage.workspace.mount.constants import DEV_PREFIX
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
     coerce_read_ttl,
     resolve_read_spec,
 )
-from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
 from mirage.workspace.store import (

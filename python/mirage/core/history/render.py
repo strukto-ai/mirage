@@ -15,7 +15,7 @@
 from typing import Any
 
 from mirage.core.history.constants import HISTFILESIZE, HISTSIZE
-from mirage.observe.log_entry import EVENT_COMMAND
+from mirage.observe.constants import EVENT_COMMAND
 
 
 def render_bash_history(events: list[dict[str, Any]]) -> str:

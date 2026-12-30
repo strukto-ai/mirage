@@ -23,15 +23,13 @@ from mirage.commands.builtin.generic_bind.adapter import (
 from mirage.commands.builtin.generic_bind.builders import BUILDERS
 from mirage.commands.builtin.generic_bind.files import Reading, with_reading
 from mirage.commands.builtin.utils.paths import virtual_flags, virtual_key
-from mirage.commands.config import (
-    Command,
+from mirage.commands.registry import (
     CommandCatalog,
-    CommandFnResult,
-    Context,
     command,
     registered_commands,
 )
 from mirage.commands.spec import SPECS
+from mirage.commands.types import Command, CommandFnResult, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks

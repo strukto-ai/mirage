@@ -15,8 +15,8 @@
 from typing import Any
 
 from mirage.commands.cli.builtin.gws.format import output_format
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.gmail.messages import (
     _decode_body,
     _extract_header,

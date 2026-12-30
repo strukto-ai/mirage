@@ -24,8 +24,9 @@ import { mintKeyPair } from '@struktoai/mirage-server/ssh/keys'
 import { MAX_BUFFERED } from '@struktoai/mirage-server/ssh/stream'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DaemonClient, DaemonUnreachable } from './client.ts'
+import { DaemonClient } from './client.ts'
 import { carriesNoSsh, serveSshOverHttp, servesOverHttp } from './ssh_http.ts'
+import { DaemonUnreachable } from './errors.ts'
 
 const RAM = { config: { mounts: { '/': { vfs: 'ram', mode: 'WRITE' } } } }
 const HOST_KEY = mintKeyPair(ssh2.utils).private

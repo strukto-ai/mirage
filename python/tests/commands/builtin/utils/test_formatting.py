@@ -19,6 +19,7 @@ import pytest
 
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity
+from mirage.commands.builtin.utils.types import BlockSize
 from mirage.types import (
     DEVICE_NUMBERS_KEY,
     ContentType,
@@ -26,6 +27,7 @@ from mirage.types import (
     FileType,
     LsTimeKind,
 )
+from mirage.utils.clock import ManualClock, run_with_system_clock
 from mirage.utils.timezone import resolve_tz
 
 
@@ -45,6 +47,26 @@ def test_find_ls_and_ls_show_the_year_for_an_old_or_future_time():
     )
     assert formatting.format_find_ls(far, None).endswith(" Sep  6  2999 far")
     assert formatting.format_ls_long([far])[0].endswith(" Sep  6  2999 far")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ahead", "column"), [(0, "Jan  2 03:04"), (1, "Jan  2  2030")]
+)
+async def test_ls_shows_the_time_of_a_file_made_as_the_clock_reads(
+    ahead, column
+):
+    # A millisecond clock can read the same for the file and the listing.
+    made = FileStat(
+        name="f", modified="2030-01-02T03:04:00Z", type=FileType.FILE
+    )
+
+    async def listed() -> list[str]:
+        return formatting.format_ls_long([made])
+
+    now = datetime(2030, 1, 2, 3, 4, tzinfo=UTC).timestamp() - ahead
+    lines = await run_with_system_clock(ManualClock(now), listed())
+    assert lines[0].endswith(f" {column} f")
 
 
 def test_ls_and_find_ls_read_the_time_in_the_zone_tz_names():
@@ -72,27 +94,15 @@ def test_ls_and_find_ls_read_the_time_in_the_zone_tz_names():
 
 def test_scaled_size_rounds_up_like_gnu():
     # `ls -l --block-size=K` on 6 bytes prints 1K; =4 on 10 bytes prints 3.
+    assert formatting.scaled_size(6, BlockSize(1024, "K"), False) == "1K"
+    assert formatting.scaled_size(10, BlockSize(4, ""), False) == "3"
+    assert formatting.scaled_size(10, BlockSize(1000, "kB"), False) == "1kB"
     assert (
-        formatting.scaled_size(6, formatting.BlockSize(1024, "K"), False)
-        == "1K"
-    )
-    assert (
-        formatting.scaled_size(10, formatting.BlockSize(4, ""), False) == "3"
-    )
-    assert (
-        formatting.scaled_size(10, formatting.BlockSize(1000, "kB"), False)
-        == "1kB"
-    )
-    assert (
-        formatting.scaled_size(
-            1500, formatting.BlockSize(1000, "", 1000), False
-        )
+        formatting.scaled_size(1500, BlockSize(1000, "", 1000), False)
         == "1.5k"
     )
     assert (
-        formatting.scaled_size(
-            1500, formatting.BlockSize(1024, "", 1024), False
-        )
+        formatting.scaled_size(1500, BlockSize(1024, "", 1024), False)
         == "1.5K"
     )
     assert formatting.scaled_size(1500, None, True) == "1.5K"
@@ -330,7 +340,7 @@ def test_the_block_size_mirage_rs_answers_is_read_and_another_refused():
     assert formatting.block_size_of(None) is None
     assert formatting.block_size_of(
         {"divisor": "1024", "suffix": "K", "human_base": None}
-    ) == formatting.BlockSize(1024, "K", None)
+    ) == BlockSize(1024, "K", None)
     with pytest.raises(TypeError, match="read block size as '1K'"):
         formatting.block_size_of("1K")
     with pytest.raises(TypeError):
@@ -342,9 +352,9 @@ def test_the_block_size_mirage_rs_answers_is_read_and_another_refused():
 @pytest.mark.parametrize(
     ("block", "shown"),
     [
-        (formatting.BlockSize(1000, "", 1000), "1.5k"),
-        (formatting.BlockSize(1024, "", 1024), "1.5K"),
-        (formatting.BlockSize(1024, "K", None), "2K"),
+        (BlockSize(1000, "", 1000), "1.5k"),
+        (BlockSize(1024, "", 1024), "1.5K"),
+        (BlockSize(1024, "K", None), "2K"),
     ],
 )
 def test_a_size_scales_by_its_block_size(block, shown):

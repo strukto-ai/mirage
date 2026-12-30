@@ -27,7 +27,7 @@ import {
   fsStrerror,
 } from './fs.ts'
 import { formatFsError, fsErrorLine, revoiceFsErrorLine } from './render.ts'
-import { CycleError } from '../utils/path.ts'
+import { CycleError } from '../utils/errors.ts'
 import { FaultRAM } from '../test-utils.ts'
 import { MountMode } from '../types.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'

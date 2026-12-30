@@ -66,7 +66,7 @@ import { pathVisible } from '../../utils/hidden.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { CondRefused } from '../executor/builtins/condition/errors.ts'
 import { MountCommandAmbiguous } from '../mount/errors.ts'
-import { fileOperands, TEST_NAMES } from '../executor/builtins/condition/operands.ts'
+import { fileOperands } from '../executor/builtins/condition/operands.ts'
 import { followPaths } from '../executor/builtins/links/links.ts'
 import { contextWords, linePaths, readLine } from '../executor/command/reading.ts'
 import type { LineReading } from '../executor/command/types.ts'
@@ -102,6 +102,7 @@ import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
 import { wordValue, type Word } from './inner_lines.ts'
 import { occurrenceOf } from './occurrence.ts'
+import { TEST_NAMES } from '../executor/builtins/condition/constants.ts'
 
 /**
  * What the command plane prints when a line does not get to run: 126 for

@@ -29,7 +29,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls

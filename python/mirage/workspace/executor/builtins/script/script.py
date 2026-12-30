@@ -34,10 +34,9 @@ from mirage.shell.constants import (
 )
 from mirage.shell.escapes import ends_escaped
 from mirage.shell.types import NodeType as NT
-from mirage.types import FileType, PolicyDecision
+from mirage.types import FileType, PathSpec, PolicyDecision
 from mirage.utils.path import resolve_path
 from mirage.workspace.executor.builtins.alias import expanding_aliases
-from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.statement import (
     restore_status,
     snapshot_status,
@@ -106,7 +105,7 @@ async def read_script_bytes(
         sample (bool): read only the head bash samples (``SAMPLE_BYTES``)
             and stop the read there.
     """
-    scope = _to_scope(resolve_path(path, cwd))
+    scope = PathSpec.from_str_path(path, cwd=cwd)
     stat = await resolve_path_stat(dispatch, scope)
     if stat is not None and stat.type == FileType.DIRECTORY:
         raise eisdir(path)

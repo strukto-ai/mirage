@@ -14,39 +14,11 @@
 
 import fnmatch
 from collections.abc import Callable
-from dataclasses import dataclass
 
+from mirage.commands.builtin.types import FileGlob, WalkFilters
 from mirage.commands.spec.flag_view import FlagView
 from mirage.utils.filetype import name_matches
 from mirage.view.types import MountView
-
-
-@dataclass(frozen=True, slots=True)
-class FileGlob:
-    """One --include/--exclude rule: a basename glob and its verdict.
-
-    Args:
-        glob (str): the basename pattern, fnmatch wildcards.
-        admit (bool): True for --include, False for --exclude.
-    """
-
-    glob: str
-    admit: bool
-
-
-@dataclass(frozen=True, slots=True)
-class WalkFilters:
-    """GNU's file-selection flags, threaded as one value.
-
-    ``file_globs`` holds the --include/--exclude rules in command-line
-    order (the order decides ties, see ``file_admitted``), and
-    ``exclude_dir`` prunes directories from the -r walk. The empty value
-    admits everything, which is what every caller without the flags
-    passes.
-    """
-
-    file_globs: tuple[FileGlob, ...] = ()
-    exclude_dir: tuple[str, ...] = ()
 
 
 def parse_file_globs(fl: FlagView) -> tuple[FileGlob, ...]:

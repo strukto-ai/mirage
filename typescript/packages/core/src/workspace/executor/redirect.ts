@@ -13,13 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../shell/voice.ts'
-import type { Caller, RedirectResult } from '../../context/session_context.ts'
+import type { Caller } from '../../context/session_context.ts'
 import {
   currentCaller,
   runLanding,
   bindCaller,
   setRedirectPaths,
-  type RedirectGuard,
 } from '../../context/session_context.ts'
 import {
   enoent,
@@ -93,7 +92,7 @@ import { followedTarget } from '../../commands/builtin/utils/paths.ts'
 import { endsAtDot, ownerPrefix } from '../../utils/path.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { ExecuteFn } from '../expand/types.ts'
-import { DEV_PREFIX } from '../mount/registry.ts'
+import { DEV_PREFIX } from '../mount/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import { tildeHomes } from '../session/shell_dirs.ts'
 import { ExecutionNode } from '../types.ts'
@@ -107,7 +106,6 @@ import {
   OPEN_FOR_READING,
 } from './builtins/exec/constants.ts'
 import { ForkRoute, heldStream, settleHolds } from './builtins/exec/index.ts'
-import { toScope } from './builtins/scope.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
 import { createFile, FileWriters, openedStat, openRead, writeDescription } from './create.ts'
@@ -116,6 +114,7 @@ import { brokenPipe } from './broken_pipe.ts'
 import { answerClosed, fd0Binding, statementStdin, writeErrorLine } from './statement.ts'
 import { ignoredSignals, runExitTrap } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { RedirectResult, RedirectGuard } from '../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.executor.redirect')
 
@@ -1927,9 +1926,7 @@ function stdinDest(context: EvaluationContext): Fd | string {
 }
 
 function ensureScope(target: unknown): PathSpec {
-  if (target instanceof PathSpec) return target
-  if (typeof target === 'string') return toScope(target)
-  return toScope(String(target))
+  return PathSpec.fromStrPath(target instanceof PathSpec ? target : String(target))
 }
 
 /**

@@ -46,8 +46,6 @@ import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
 import { buildResourceStore, resolveResourceStore } from './resources/config.ts'
 import { StruktoSourceConfig, fetchStrukto } from './resources/strukto.ts'
 import {
-  CONFIGS_PREFIX,
-  OWNERS_PREFIX,
   resolveCeilings,
   resolveGracefulTimeout,
   resolveMaxSessions,
@@ -82,7 +80,7 @@ import {
   registerErrorHandlers,
   WorkspaceMissing,
 } from './errors.ts'
-import { RAW_BODIES } from './constants.ts'
+import { RAW_BODIES, CONFIGS_PREFIX, OWNERS_PREFIX } from './constants.ts'
 import { traceContextMiddleware } from './trace.ts'
 import { createSandboxWorkspace, isStopped } from './routers/workspaces.ts'
 import { ENV_E2B_PORT } from './env.ts'

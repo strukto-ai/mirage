@@ -23,15 +23,15 @@ from dulwich.repo import Repo
 
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.builtin.git import GIT
-from mirage.commands.cli.builtin.git.index_file import read_index
-from mirage.commands.cli.builtin.git.status import parse_flags
-from mirage.commands.cli.builtin.git.worktree import (
+from mirage.commands.cli.builtin.git.constants import (
     UNTRACKED_ALL,
     UNTRACKED_NO,
     UNTRACKED_NORMAL,
 )
+from mirage.commands.cli.builtin.git.index_file import read_index
+from mirage.commands.cli.builtin.git.status import parse_flags
 from mirage.commands.spec.flag_view import FlagView
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import Limit, MountMode, PathSpec
 from mirage.utils.clock import ManualClock, run_with_system_clock
 from mirage.vfs.disk import DiskVFS

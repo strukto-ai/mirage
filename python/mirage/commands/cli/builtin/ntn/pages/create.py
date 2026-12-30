@@ -17,9 +17,9 @@ from mirage.commands.cli.builtin.ntn.util import (
     notion_transport,
     pretty_json,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import create_page
 from mirage.io.types import ByteSource, IOResult

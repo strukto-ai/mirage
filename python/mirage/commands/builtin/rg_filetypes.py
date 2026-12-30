@@ -14,9 +14,9 @@
 
 import re
 from collections.abc import Sequence
-from typing import Literal
 
 from mirage.commands.builtin.rg_glob import Verdict, compile_glob
+from mirage.commands.builtin.types import TypeChange, TypeSelection
 from mirage.commands.errors import UsageError
 from mirage.utils.generated.rg_types import DEFAULT_TYPES
 
@@ -28,10 +28,6 @@ INVALID_DEFINITION = (
 )
 # The name that selects every type at once; it cannot be defined.
 ALL_TYPES = "all"
-
-
-TypeChange = tuple[Literal["clear", "add"], str]
-TypeSelection = tuple[str, bool]
 
 
 def _add_glob(defs: dict[str, list[str]], name: str, glob: str) -> None:

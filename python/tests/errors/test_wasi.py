@@ -17,7 +17,7 @@ import errno as host_errno
 from mirage.errors import FsCondition
 from mirage.errors.fs import no_mount
 from mirage.errors.wasi import WASI, errno_for, wasi_errno
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 EINVAL = wasi_errno(FsCondition.EINVAL)
 EIO = wasi_errno(FsCondition.EIO)

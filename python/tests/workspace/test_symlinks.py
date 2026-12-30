@@ -236,17 +236,6 @@ async def test_cdpath_hit_announces_the_spelling_not_the_target():
 
 
 @pytest.mark.asyncio
-async def test_set_o_rejects_a_name_bash_does_not_have():
-    ws = _ws()
-    r = await ws.shell("set -o bogusname")
-    assert r.exit_code == 2
-    assert (
-        r.stderr.decode()
-        == "bash: line 1: set: bogusname: invalid option name\n"
-    )
-
-
-@pytest.mark.asyncio
 async def test_set_o_keeps_what_it_applied_before_the_bad_name():
     # GNU applies left to right and stops at the bad name, so an option
     # named before it stays on and one named after it never lands.

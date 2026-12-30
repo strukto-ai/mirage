@@ -18,7 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from mirage.commands.cli.builtin.git.reflog import ZERO, entry, record
+from mirage.commands.cli.builtin.git.constants import ZERO
+from mirage.commands.cli.builtin.git.reflog import entry, record
 from mirage.types import PathSpec
 
 from .conftest import GITDIR

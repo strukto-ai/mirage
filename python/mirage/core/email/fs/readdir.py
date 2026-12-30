@@ -28,7 +28,8 @@ from mirage.core.hierarchy.fs.readdir import Listed, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.types import ContentType, DirListing, FileStat, FileType
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, sanitize_label
+from mirage.utils.constants import NAME_MAX_BYTES
+from mirage.utils.sanitize import byte_length, sanitize_label
 
 TITLE_MAX = 80
 EPOCH_DATE = "1970-01-01"

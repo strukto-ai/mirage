@@ -23,7 +23,11 @@ import time
 from functools import partial
 
 from mirage.bridge.sync import on_auxiliary_loop
-from mirage.mount.constants import OPEN_HANDLES, RESERVED_PORTS
+from mirage.mount.constants import (
+    NFS_MOUNT_TIMEOUT,
+    OPEN_HANDLES,
+    RESERVED_PORTS,
+)
 from mirage.mount.core import MountCore
 from mirage.mount.errors import classify_error
 from mirage.mount.types import MountAttrs
@@ -42,7 +46,6 @@ DARWIN_OPTIONS = (
     "vers=3,tcp,nolocks,soft,intr,timeo=50,retrans=2,deadtimeout=60,"
     "rdonly,noresvport"
 )
-MOUNT_TIMEOUT = 30
 
 
 def mount_args(
@@ -105,7 +108,7 @@ def mount_nfs(port: int, mountpoint: str) -> None:
         mount_args(port, mountpoint),
         capture_output=True,
         text=True,
-        timeout=MOUNT_TIMEOUT,
+        timeout=NFS_MOUNT_TIMEOUT,
     )
     if done.returncode == 0:
         return
@@ -124,7 +127,7 @@ def unmount_nfs(mountpoint: str) -> None:
     for args in unmount_args(mountpoint):
         try:
             done = subprocess.run(
-                args, capture_output=True, text=True, timeout=MOUNT_TIMEOUT
+                args, capture_output=True, text=True, timeout=NFS_MOUNT_TIMEOUT
             )
         except (subprocess.TimeoutExpired, OSError) as exc:
             logger.debug("nfs: %s failed: %r", " ".join(args), exc)

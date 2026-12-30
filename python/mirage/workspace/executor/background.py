@@ -54,7 +54,7 @@ from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, UnreadableInput
 from mirage.io.yield_budget import run_first
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
-from mirage.policy.builtin.output_cap import LINE_NAME
+from mirage.policy.constants import LINE_NAME
 from mirage.policy.decisions import Decisions, is_pending
 from mirage.policy.types import HandOff
 from mirage.runtime.types import DispatchFn
@@ -74,6 +74,7 @@ from mirage.shell.constants import (
     FORK_FAILED,
     FORK_FAILED_STATUS,
     OUTPUT_FDS,
+    REDIRECT_NODE_TYPES,
     SHELL_IGNORED_SIGNALS,
     SIGTERM,
     TIMEOUT_STATUS,
@@ -81,7 +82,6 @@ from mirage.shell.constants import (
 from mirage.shell.descriptors import named_descriptor
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.helpers import (
-    REDIRECT_NODE_TYPES,
     get_pipeline_stages,
     get_redirects,
     get_text,

@@ -53,7 +53,8 @@ from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, FileType, PathSpec, word_text
-from mirage.utils.path import CycleError, dotted_spelling
+from mirage.utils.errors import CycleError
+from mirage.utils.path import dotted_spelling
 from mirage.view.types import NamespaceLinks
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.shared import (

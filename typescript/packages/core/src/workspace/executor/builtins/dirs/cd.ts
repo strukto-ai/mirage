@@ -15,24 +15,25 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import { linkView } from '../../../../commands/builtin/utils/links.ts'
 import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/paths.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { fsStrerror, isEnoent } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { FileType, PathSpec, type StatFn } from '../../../../types.ts'
-import { CycleError, dottedSpelling, posixNormpath, resolvePath } from '../../../../utils/path.ts'
+import { FileType, PathSpec, type StatFn, wordText } from '../../../../types.ts'
+import { dottedSpelling, posixNormpath, resolvePath } from '../../../../utils/path.ts'
 import { classifyBarePath } from '../../../expand/classify/index.ts'
 import { Files } from '../../../files.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { changeDir, homeDir, logicalCwd } from '../../../session/shell_dirs.ts'
 import { ExecutionNode } from '../../../types.ts'
-import { scopePath, toScope } from '../scope.ts'
+import { scopePath } from '../scope.ts'
 import { builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import { CD_OPTIONS } from './constants.ts'
-import { joinRaw, resolveTarget, splitModeOptions, typedPath } from './dirs.ts'
+import { joinRaw, resolveTarget, splitModeOptions } from './dirs.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 function cdpathSearchable(target: string): boolean {
   if (target.startsWith('/') || target.startsWith('./') || target.startsWith('../')) {
@@ -111,13 +112,13 @@ export async function handleCd(
 ): Promise<RedirectResult> {
   const raw = scopePath(path)
   // bash's refusals quote an operand that does not show as it is.
-  const named = session.vars.shell.shown(typedPath(path))
+  const named = session.vars.shell.shown(wordText(path))
   // -L joins a relative operand to the name the shell is *spelling*, -P
   // to the one it resolves to: from a logical /data/lk whose target is
   // /data/deep/real, bash sends `cd -L ..` to /data and `cd -P ..` to
   // /data/deep.
   const base = physical ? session.cwd : logicalCwd(session)
-  const candidates = cdCandidates(typedPath(path), cdpathTarget, session, base)
+  const candidates = cdCandidates(wordText(path), cdpathTarget, session, base)
   let error: string | null = null
   for (const [candidate, announce, dotted] of candidates) {
     // bash simplifies `..` textually under -L, but only once each name in
@@ -159,7 +160,7 @@ export async function handleCd(
     if (resolved === '/') {
       return cdSuccess(session, '/', logical, spelled, raw, printPath || announce)
     }
-    const scope = toScope(resolved)
+    const scope = PathSpec.fromStrPath(resolved)
     let stat: { type?: string } | null = null
     let notFound = false
     try {

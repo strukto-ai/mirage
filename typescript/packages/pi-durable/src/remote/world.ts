@@ -21,7 +21,7 @@ import {
 } from '@struktoai/mirage-core/remote/client'
 import { BIN_PREFIX } from '@struktoai/mirage-core/shell/constants'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
-import { HISTORY_PREFIX } from '@struktoai/mirage-core/vfs/history/history'
+import { HISTORY_PREFIX } from '@struktoai/mirage-core/core/history/constants'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import type { EnvExecution, EnvWorld } from '../world.ts'
 

@@ -17,30 +17,24 @@ import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
 import { type FileStat, Follow, LineFacts, PathSpec, type LsTimeKind } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { IOResult, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { pathsScoped } from '../../../view/namespace_view.ts'
-import { ZERO_LENGTH_NAME } from '../../../errors/render.ts'
+import { ZERO_LENGTH_NAME } from '../../../errors/constants.ts'
 import { eacces, fsStrerror, isDotWalkError, isMissingPath } from '../../../errors/fs.ts'
 import { mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { respellOne, respellRaw } from '../../../utils/path.ts'
 import { lstripSlash, rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { atOffsets } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
-import {
-  fullIsoTime,
-  nanosecondsOf,
-  scaledSize,
-  blockSizeOf,
-  type BlockSize,
-} from '../utils/formatting.ts'
+import { fullIsoTime, nanosecondsOf, scaledSize, blockSizeOf } from '../utils/formatting.ts'
 import { gnuStrftime } from '../utils/strftime.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
 import { UTC_ZONE } from '../../../utils/timezone.ts'
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { isEisdir, isFsError } from '../../../errors/fs.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
-import { DIR_SIZE } from '../../../utils/stat_view.ts'
+import { DIR_SIZE } from '../../../utils/constants.ts'
 import { usageHint } from '../../spec/usage.ts'
 import { listedNames } from '../utils/files0.ts'
 import { stdinStream } from '../utils/stream.ts'
@@ -56,6 +50,7 @@ import { vfsStatPath, virtualKey } from '../utils/paths.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { anyTailMatcher } from '../../../rs/glob.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
+import type { BlockSize } from '../utils/types.ts'
 export type ComputeSize = (p: PathSpec) => Promise<number>
 export type DuEntries = [entries: [string, number][], total: number]
 export type ComputeEntries = (p: PathSpec) => Promise<DuEntries>

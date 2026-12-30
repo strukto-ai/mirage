@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../tests/fixtures/run_cli.ts'
 import { DaemonClient } from './client.ts'
-import { LoginError } from './credentials.ts'
+import { LoginError } from './errors.ts'
 import { buildProgram } from './main.ts'
 
 afterEach(() => {

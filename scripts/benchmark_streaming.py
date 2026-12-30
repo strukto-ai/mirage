@@ -16,7 +16,7 @@ from mirage.cache.manager import CacheManager
 from mirage.commands.builtin.generic.archive.walk import OperandWalk
 from mirage.commands.builtin.generic.gzip import GzipFlags, gzip_generic
 from mirage.commands.builtin.generic.tar.tar import TarFlags, parse_flags, tar
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, materialize
 from mirage.types import FileStat, FileType, PathSpec

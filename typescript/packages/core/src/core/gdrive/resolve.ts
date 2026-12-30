@@ -16,9 +16,9 @@ import type { GDriveClient } from './client.ts'
 import { SLASH } from './constants.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { eacces, enoent, enotdir } from '../../errors/fs.ts'
-import { GoogleApiError } from '../google/client.ts'
-import { MIME_TO_EXT } from '../google/drive.ts'
-import type { DriveFile } from '../google/drive.ts'
+import { GoogleApiError } from '../google/errors.ts'
+import { MIME_TO_EXT } from '../google/constants.ts'
+import type { DriveFile } from '../google/types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 
 // A resolved Drive item: enough identity to mutate it.

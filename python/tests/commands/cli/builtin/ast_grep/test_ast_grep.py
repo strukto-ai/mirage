@@ -26,9 +26,9 @@ from mirage.commands.cli.builtin.ast_grep import (
 )
 from mirage.commands.cli.builtin.ast_grep.config import AstGrepConfig
 from mirage.commands.cli.builtin.ast_grep.engine import Reply, Request, process
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.io.types import materialize
 from mirage.types import FileStat, MountMode, PathSpec

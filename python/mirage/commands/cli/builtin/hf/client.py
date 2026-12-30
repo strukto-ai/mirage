@@ -19,7 +19,7 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.constants import API_SEGMENTS, EMPTY_COMMIT_WARNING
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 

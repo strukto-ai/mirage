@@ -26,8 +26,9 @@ import { PathSpec } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import * as api from '../api.ts'
-import { DropboxApiError, type DropboxTokenManager } from '../transport.ts'
+import type { DropboxTokenManager } from '../transport.ts'
 import { copy, dirCopy } from './copy.ts'
+import { DropboxApiError } from '../errors.ts'
 
 function makeClient(): DropboxClient {
   return new DropboxClient({ tokenManager: {} as DropboxTokenManager })

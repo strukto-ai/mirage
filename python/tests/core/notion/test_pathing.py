@@ -22,7 +22,8 @@ from mirage.core.notion.normalize import (
     page_segment_name,
 )
 from mirage.core.notion.pathing import format_segment
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
+from mirage.utils.constants import NAME_MAX_BYTES
+from mirage.utils.sanitize import byte_length
 
 
 class TestPageDirname:

@@ -13,9 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 from collections.abc import AsyncGenerator, AsyncIterator
 
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.yield_budget import YieldBudget
-
-CHUNK_SIZE = 16 * 1024
 
 
 async def chunks(

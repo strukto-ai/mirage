@@ -9,7 +9,8 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.cooperative import chunks
 from mirage.types import MountMode
-from mirage.utils.abort import MirageAbortError, run_cancellable
+from mirage.utils.abort import run_cancellable
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 
 

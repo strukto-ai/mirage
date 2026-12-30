@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RetryPolicy } from '../api/client.ts'
+import type { RetryPolicy } from '../api/types.ts'
 
 // A body this long or longer is refused by a plain PUT and goes up as a
 // multipart upload instead; drive9's default inline threshold.

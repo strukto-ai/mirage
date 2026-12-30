@@ -20,3 +20,8 @@ export const HOSTED = 'strukto'
 export const HOSTED_URL = 'https://api.strukto.ai'
 export const DEFAULT_PORT = 8765
 export const CONTEXT_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/
+
+/** The help of an `<id>` argument. */
+export const ID_HELP = 'The ID, or the name: a name is unique, so it works as an ID.'
+
+export const DEFAULT_DAEMON_URL = 'http://127.0.0.1:8765'

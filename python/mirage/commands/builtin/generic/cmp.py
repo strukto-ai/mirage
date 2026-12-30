@@ -11,7 +11,6 @@ from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.stream import is_stdin, stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
@@ -19,6 +18,7 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import format_fs_error
 from mirage.io.cooperative import chunks
@@ -364,9 +364,7 @@ async def cmp_generic(
             (operands[0], operands[1]),
             {
                 **options,
-                "names": [
-                    byte_view(p.raw_path or p.virtual) for p in (p0, p1)
-                ],
+                "names": [byte_view(p.raw_path) for p in (p0, p1)],
                 "piped": [is_stdin(p0), is_stdin(p1)],
                 "skip": list(skip),
                 "sizes": sizes,

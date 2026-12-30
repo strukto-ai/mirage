@@ -14,8 +14,8 @@ from mirage.commands.builtin.generic.wc import (
     wc,
     wc_generic,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.errors.fs import enoent
 from mirage.io.types import PathRecord, materialize
 from mirage.rs.stream import reduce_stream

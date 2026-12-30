@@ -16,8 +16,8 @@ import asyncio
 
 import pytest
 
-from mirage.commands.config import Command
 from mirage.commands.spec import SPECS, CommandSpec
+from mirage.commands.types import Command
 from mirage.io.types import IOResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS

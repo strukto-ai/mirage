@@ -20,14 +20,15 @@ import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonlBytes } from '../../render/json.ts'
 import {
   fetchDatasetId,
-  LangfuseApiError,
   fetchDatasetRuns,
   fetchDatasets,
   fetchPrompts,
   fetchSessions,
   fetchTraces,
 } from '../transport.ts'
-import { detectScope, TOP_LEVEL_DIRS } from '../scope.ts'
+import { detectScope } from '../scope.ts'
+import { TOP_LEVEL_DIRS } from '../constants.ts'
+import { LangfuseApiError } from '../errors.ts'
 
 function sessionExtra(match: ScopeMatch): Record<string, string> {
   return { session_id: match.slots.session_id ?? '' }

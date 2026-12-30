@@ -1,10 +1,5 @@
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
-import {
-  ABORT_JOIN_MS,
-  atDeadline,
-  hasAborted,
-  runWithDeadline,
-} from '@struktoai/mirage-core/utils/abort'
+import { atDeadline, hasAborted, runWithDeadline } from '@struktoai/mirage-core/utils/abort'
 import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import { HttpError } from '../errors.ts'
@@ -14,6 +9,7 @@ import * as constants from './constants.ts'
 import { connectCode } from './errors.ts'
 import type { CommandEnd, DataHooks, EndCommand, LiveProcess, Sandbox } from './sandbox.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { ABORT_JOIN_MS } from '@struktoai/mirage-core/utils/constants'
 
 const logger = getLogger('mirage.server.e2b.stream')
 
