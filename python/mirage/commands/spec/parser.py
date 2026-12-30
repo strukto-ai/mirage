@@ -561,10 +561,16 @@ def _classify_operands(
     args: list[tuple[str, ValueType]] = []
     for index, word in enumerate(scan.raw_args):
         slot = slots[index] if index < len(slots) else cs.rest
-        if slot is not None:
+        # Expression syntax is an operand, which a rule may name, but never
+        # one of the declared kind: `find /d \( -name x \) ! -empty` starts
+        # at /d alone.
+        expression = word in scan.spec.ignore_tokens
+        if slot is not None and not expression:
             check_value(scan.refusals, cs, frozenset(), slot.names[0], word)
         kind: ValueType
-        if index < len(slots):
+        if expression:
+            kind = "str"
+        elif index < len(slots):
             kind = slots[index].type
         elif text_from is not None and index >= text_from:
             kind = "str"

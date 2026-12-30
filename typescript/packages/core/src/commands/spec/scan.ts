@@ -122,7 +122,7 @@ export class Scan {
   private unread: string | null = null
 
   constructor(
-    private readonly spec: CommandSpec,
+    readonly spec: CommandSpec,
     readonly cs: CompiledSpec,
     private readonly argv: readonly string[],
     old: OldStyleArgv | null,
@@ -171,14 +171,6 @@ export class Scan {
   }
 
   private read(word: string): void {
-    if (this.spec.ignoreTokens.has(word)) {
-      // Expression syntax, never an operand of the declared kind: `find
-      // /d \( -name x \) ! -empty` would otherwise classify "(", ")" and
-      // "!" as PATH operands, giving find three phantom start points on
-      // top of the real one.
-      this.at += 1
-      return
-    }
     if (this.endOfFlags || this.isMember(word)) {
       this.takeOperand(word)
       return

@@ -112,6 +112,20 @@ def test_optional_long_path_value_routes_attached_argument():
     assert parsed.path_flag_values == ["/data/staging"]
 
 
+def test_find_expression_words_are_text_operands():
+    # A rule may name them, and none is a start point.
+    parsed = parse_command(
+        SPECS["find"], ["d", "!", "(", "-name", "x", ")"], cwd="/w"
+    )
+    assert parsed.raw_operands == [
+        ("d", "path"),
+        ("!", "str"),
+        ("(", "str"),
+        (")", "str"),
+    ]
+    assert parsed.paths() == ["/w/d"]
+
+
 def test_grep_dash_e_and_dash_f_together():
     parsed = parse_command(
         SPECS["grep"], ["-e", "foo", "-f", "/p.txt", "/a.txt"], "/"

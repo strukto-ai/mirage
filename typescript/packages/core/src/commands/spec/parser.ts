@@ -491,8 +491,14 @@ function classifyOperands(
   return scan.rawArgs.map((word, index) => {
     const own = slots[index]
     const slot = own ?? cs.rest
-    if (slot !== null) checkValue(scan.refusals, cs, new Set(), slot.names[0] ?? '', word)
+    // Expression syntax is an operand, which a rule may name, but never one of
+    // the declared kind: `find /d \( -name x \) ! -empty` starts at /d alone.
+    const expression = scan.spec.ignoreTokens.has(word)
+    if (slot !== null && !expression) {
+      checkValue(scan.refusals, cs, new Set(), slot.names[0] ?? '', word)
+    }
     let kind = own?.type ?? (textFrom !== null && index >= textFrom ? 'str' : pastSlots)
+    if (expression) kind = 'str'
     if (stdinScript && kind === 'path' && word === '-') kind = 'str'
     const position = scan.rawIndices[index] ?? -1
     scan.wordKinds[position] = kind

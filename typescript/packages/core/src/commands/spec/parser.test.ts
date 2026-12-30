@@ -73,6 +73,20 @@ describe('parseCommand — positional classification', () => {
   })
 })
 
+describe('parseCommand on the expression words of find', () => {
+  it('takes them as text operands', () => {
+    // A rule may name them, and none is a start point.
+    const parsed = parseCommand(specOf('find'), ['d', '!', '(', '-name', 'x', ')'], '/w')
+    expect(parsed.rawOperands).toEqual([
+      ['d', 'path'],
+      ['!', 'str'],
+      ['(', 'str'],
+      [')', 'str'],
+    ])
+    expect(parsed.paths()).toEqual(['/w/d'])
+  })
+})
+
 describe('parseCommand — providedBy frees the positional slot', () => {
   // POSIX: `grep -e pat file` must behave like `grep pat file`. Without
   // providedBy, the pattern positional still consumed the first raw arg, so

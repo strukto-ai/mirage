@@ -178,13 +178,6 @@ class Scan:
         Args:
             word (str): the word.
         """
-        if word in self.spec.ignore_tokens:
-            # Expression syntax, never an operand of the declared kind:
-            # `find /d \( -name x \) ! -empty` would otherwise classify "(",
-            # ")" and "!" as PATH operands, giving find three phantom start
-            # points on top of the real one.
-            self.at += 1
-            return
         if self.end_of_flags or self._is_member(word):
             self._take_operand(word)
             return
