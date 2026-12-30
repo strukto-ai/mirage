@@ -105,7 +105,7 @@ class CalendarTools(Proxied, SignedIn, Jobs):
             upstream (httpx.AsyncClient): the mock, at its own address.
         """
         writes = CalendarWrites(self.admit, ToolGateway(self.clock), upstream)
-        gate = OwnReads("/calendar/", self.admit)
+        gate = OwnReads("/calendar/", self.enter)
         return Proxy(upstream, gate=gate, writes=writes)
 
     @staticmethod
@@ -172,6 +172,18 @@ class CalendarTools(Proxied, SignedIn, Jobs):
                     }
                 )
                 self.people[person.lower()] = person
+
+    async def enter(self, address: str) -> None:
+        """Let someone read their calendar past the proxy. Their ``gws``
+        signed in at Drive's mock, and this one honours only a sign-in of
+        its own.
+
+        Args:
+            address (str): their address, as their token spells it.
+        """
+        await self.admit(address)
+        if address not in self.signed_in:
+            await self.sign_in(address)
 
     async def seat(self, event: Row) -> None:
         """Let in every guest an event names who has an account, as the
