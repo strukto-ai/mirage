@@ -116,12 +116,15 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
     clock = GatewayClock()
     try:
         args = ("http://gateway:18765/mcp", FlakyDaemon(), clock)
-        services = ("gdrive", "slack", "gmail")
+        services = ("gdrive", "slack", "gmail", "gcal")
         config = MirageWorkspace(*args, services).config("pat@x.com", None)
         for name in ("slack", "gmail"):
             mount = config["mounts"][f"/{name}"]
             assert (mount["vfs"], mount["mode"]) == (name, "read")
-        assert {"slack", "gmail"} < {*config["network"]["allowed_domains"]}
+        assert "/gcal" not in config["mounts"]
+        assert {"slack", "gmail", "gcalendar"} < {
+            *config["network"]["allowed_domains"]
+        }
         assert config["mounts"]["/tmp"] == {"vfs": "ram", "mode": "write"}
         assert config["mounts"]["/slack"]["command_limits"] == {
             "@all": {"walk_limit": 10_000}
@@ -152,7 +155,6 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
         assert not kept & set(methods)
         assert commands["gws"] == {
             "docs": {"documents": {"get": GDRIVE_FILES}},
-            "calendar": "deny",
             "people": "deny",
         }
         gateway = commands["gateway"]
@@ -161,6 +163,7 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
             ("slack-send-message", "slack"),
             ("slack-remove-reaction", "slack"),
             ("gmail-send-message", "gws"),
+            ("gcal-create-event", "gws"),
         ):
             assert gateway[name] == {
                 "decision": "deny",
@@ -171,6 +174,7 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
             "slack-create-conversation",
             "slack-upload-file",
             "gmail-list-users",
+            "gcal-respond-to-event",
         } & set(gateway)
         assert "hubspot" not in commands
         bare = MirageWorkspace(*args, ()).config("pat@x.com", None)

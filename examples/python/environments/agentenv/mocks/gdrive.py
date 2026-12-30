@@ -33,7 +33,7 @@ from mocks.mock import Mock
 from mocks.notice import Notices, Share
 from mocks.proxy import Headers, Proxied, Proxy
 from pypdf import PdfReader
-from services import MOCK_PORT, PROXIED_PORT
+from services import HOSTS, MOCK_PORT, PROXIED_PORT
 
 # The role the mock grants a share that names none.
 DEFAULT_ROLE = "reader"
@@ -380,15 +380,19 @@ class GDrive(Proxied, Google):
 
     def proxy(self, upstream: httpx.AsyncClient) -> Proxy:
         """The mock's address for every caller, and Google's for ``gws``:
-        Gmail requests go on to the env that has those.
+        Gmail and Calendar requests go on to the envs that have those.
 
         Args:
             upstream (httpx.AsyncClient): the mock, at its own address.
         """
-        gmail = httpx.AsyncClient(
-            base_url=f"http://gmail:{MOCK_PORT}", timeout=LOAD_SECONDS
-        )
-        return Proxy(upstream, self.shared, no_pdf, {"/gmail/": gmail})
+        hosts = {"/calendar/": HOSTS["gcal"], "/gmail/": "gmail"}
+        elsewhere = {
+            path: httpx.AsyncClient(
+                base_url=f"http://{host}:{MOCK_PORT}", timeout=LOAD_SECONDS
+            )
+            for path, host in hosts.items()
+        }
+        return Proxy(upstream, self.shared, no_pdf, elsewhere)
 
     async def shared(
         self,

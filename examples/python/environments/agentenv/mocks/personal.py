@@ -21,6 +21,8 @@ from mocks.errors import Refused, ToolRefusal
 
 logger = logging.getLogger(__name__)
 
+# The one read Calendar takes as a POST.
+FREEBUSY = "/calendar/v3/freeBusy"
 READ_ONLY = json.dumps(
     {"error": {"code": 403, "message": "not supported here"}}
 )
@@ -59,7 +61,7 @@ async def signed_in(
 
 
 class OwnReads:
-    """What Gmail's proxy lets through: a sign-in, and a read
+    """What Gmail's or Calendar's proxy lets through: a sign-in, and a read
     of what the caller may see. What the CLI writes goes to the gateway
     before this (``GoogleWrites``).
 
@@ -95,7 +97,7 @@ class OwnReads:
         """
         if (method, path) == ("POST", "/token"):
             return headers
-        reads = method == "GET"
+        reads = method == "GET" or (method, path) == ("POST", FREEBUSY)
         inside = path.startswith(self.api) and ".." not in unquote(path)
         if not reads or not inside:
             raise Refused(403, READ_ONLY)

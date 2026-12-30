@@ -15,13 +15,15 @@
 import importlib
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import datetime
 from types import ModuleType
 from typing import Any, Self
 
 from mocks.notice import CLOCK, MAIL
 from mocks.roster import database
 from sqlalchemy import MetaData
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -111,3 +113,48 @@ class Company:
         own = self.accounts.accounts_table(MetaData())
         roster = self.accounts.GoogleRoster(self.engine.sync_engine, own)
         return roster.names(session, address)
+
+    async def tell(
+        self, met: Iterable[str], mails: Iterable[Row], at: datetime
+    ) -> None:
+        """Note who an event invites, and mail them, as the benchmark's
+        Calendar does: an address the company never met becomes a contact.
+        The event stands when the database fails, and only a log line says
+        so.
+
+        Args:
+            met (Iterable[str]): who the event invites.
+            mails (Iterable[Row]): each mail, as the benchmark's
+                ``Mailbox.notify`` takes one.
+            at (datetime): when.
+        """
+        try:
+            await self.run(self.note, list(met), list(mails), at)
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("an event's mail was not sent (%s)", type(exc))
+
+    def note(
+        self,
+        session: Session,
+        met: list[str],
+        mails: list[Row],
+        at: datetime,
+    ) -> None:
+        """``tell``'s rows.
+
+        Args:
+            session (Session): the transaction.
+            met (list[str]): who the event invites.
+            mails (list[Row]): the mails.
+            at (datetime): when.
+        """
+        token = self.clock.set_now_provider(lambda: at)
+        try:
+            self.contacts.ContactsRoster(
+                self.engine.sync_engine, component="gcal"
+            ).ensure_if_available(session, met)
+            box = self.mail.Mailbox(self.engine.sync_engine, component="gcal")
+            for mail in mails:
+                box.notify_if_available(session, **mail)
+        finally:
+            self.clock.reset_now_provider(token)

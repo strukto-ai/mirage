@@ -65,45 +65,12 @@ def cells(spreadsheet: str, span: str, verb: str = "") -> str:
     return f"{at}/{quote(span, safe='')}{verb}"
 
 
-class Google(Service):
-    """A part of the company's Google Workspace. Drive, Docs and Sheets
-    are one mock, which the ``gdrive`` env runs, and each loads its own
-    tables of it."""
-
-    # The table of the published data that lists the service's files.
-    table: ClassVar[str]
+class SignedIn(Service):
+    """A service on a Google mock, where a caller signs in first."""
 
     def __init__(self, mock: Mock) -> None:
         super().__init__(mock)
         self.signed_in: set[str] = set()
-
-    @classmethod
-    def running(cls) -> AbstractContextManager[Mock]:
-        """The mock the ``gdrive`` env runs."""
-        return nullcontext(Mock(f"http://gdrive:{MOCK_PORT}"))
-
-    async def load(self, data: dict) -> None:
-        """Replace the company's data of this service, and its accounts
-        on the roster the benchmark's Google servers share.
-
-        Args:
-            data (dict): the data as the benchmark publishes it.
-        """
-        await self.mock.replace(self.fixture(data))
-        await roster.record(self.name, self.accounts(data))
-
-    @classmethod
-    def accounts(cls, data: dict) -> Iterator[str]:
-        """The addresses the benchmark's server of this service puts on
-        the roster when it loads ``data``: who owns each of its files and
-        who each is shared with.
-
-        Args:
-            data (dict): the data as the benchmark publishes it.
-        """
-        for file in data.get(cls.table, []):
-            yield file["owner_email"]
-            yield from file["shared_with_emails"] or []
 
     async def request(
         self,
@@ -143,6 +110,51 @@ class Google(Service):
         await self.mock.sign_in(key(self.name, user))
         self.signed_in.add(user)
 
+    def local(self, value: str | None) -> str | None:
+        """A moment as the benchmark's Google servers write it.
+
+        Args:
+            value (str | None): the moment, in ISO 8601.
+        """
+        return wire_time(value, self.clock.timezone)
+
+
+class Google(SignedIn):
+    """A part of the company's Google Workspace. Drive, Docs and Sheets
+    are one mock, which the ``gdrive`` env runs, and each loads its own
+    tables of it."""
+
+    # The table of the published data that lists the service's files.
+    table: ClassVar[str]
+
+    @classmethod
+    def running(cls) -> AbstractContextManager[Mock]:
+        """The mock the ``gdrive`` env runs."""
+        return nullcontext(Mock(f"http://gdrive:{MOCK_PORT}"))
+
+    async def load(self, data: dict) -> None:
+        """Replace the company's data of this service, and its accounts
+        on the roster the benchmark's Google servers share.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        await self.mock.replace(self.fixture(data))
+        await roster.record(self.name, self.accounts(data))
+
+    @classmethod
+    def accounts(cls, data: dict) -> Iterator[str]:
+        """The addresses the benchmark's server of this service puts on
+        the roster when it loads ``data``: who owns each of its files and
+        who each is shared with.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        for file in data.get(cls.table, []):
+            yield file["owner_email"]
+            yield from file["shared_with_emails"] or []
+
     async def ready(self) -> None:
         """Learn what answering a file needs, before the first answer."""
 
@@ -154,14 +166,6 @@ class Google(Service):
             file (dict): the file as Drive's API answers it.
         """
         return file
-
-    def local(self, value: str | None) -> str | None:
-        """A moment as the benchmark's Google servers write it.
-
-        Args:
-            value (str | None): the moment, in ISO 8601.
-        """
-        return wire_time(value, self.clock.timezone)
 
     async def file(self, file_id: str) -> dict:
         """A Drive file.

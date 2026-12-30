@@ -27,6 +27,7 @@ from services import (
     CLIS,
     GATEWAY_KEPT,
     GATEWAY_TOOLS,
+    HOSTS,
     MOUNTED,
     MOUNTED_READS,
     MOUNTED_TOOLS,
@@ -94,7 +95,7 @@ class MirageWorkspace:
         tools = {GATEWAY: gateway}
         for name in self.services:
             cli = CLIS.get(name, name)
-            # Drive's address passes on what the Gmail env answers.
+            # Drive's address passes on what a Gmail or Calendar env answers.
             at = "gdrive" if cli == "gws" else name
             tools[cli] = {"source": {"cli": cli}, "config": account(at, user)}
         if "gdrive" in self.services:
@@ -149,7 +150,9 @@ class MirageWorkspace:
             "network": {
                 "allowed_domains": [
                     urlparse(self.gateway_url).hostname,
-                    *self.services,
+                    *dict.fromkeys(
+                        HOSTS.get(name, name) for name in self.services
+                    ),
                 ]
             },
         }

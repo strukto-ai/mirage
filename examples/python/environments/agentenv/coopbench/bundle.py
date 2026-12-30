@@ -33,8 +33,11 @@ OURS = {
     "coopbench-star-pm-v2-gsheets-server": "gsheets",
     "coopbench-star-pm-v1-slack-server": "slack",
     "coopbench-star-pm-v1-gmail-server": "gmail",
+    "coopbench-star-pm-v1-gcalendar-server": "gcalendar",
 }
-SERVICES = '["linear", "airtable", "hubspot", "gdrive", "slack", "gmail"]'
+SERVICES = (
+    '["linear", "airtable", "hubspot", "gdrive", "slack", "gmail", "gcal"]'
+)
 SSH_PORT = 2222
 # The name the agent knows the vfs env's SSH host key by, whatever address
 # it reaches it at (mirage-ssh's HostKeyAlias).
@@ -43,7 +46,7 @@ REF_ARG = "ARG MIRAGE_REF=main"
 BESIDE = '"coopbench-star-pm-v2-quickbooks-server",'
 # The benchmark's own delivery of a share into Gmail, from its Drive
 # server, which the Drive env's emails run (mocks/notice.py imports it as
-# ``mocks.benchmark``), and what the Gmail env shares with it
+# ``mocks.benchmark``), and what the Gmail and Calendar envs share with it
 # (mocks/company.py).
 DRIVE_SERVER = "coopbench-star-pm-v2-gdrive-server"
 MAIL_MODULES = (
@@ -234,7 +237,7 @@ def lay(bundle: Path, ref: str, mocks_ref: str | None = None) -> list[str]:
     for service in OURS.values():
         mock = env(bundle, f"mirage-{service}", service, "mocks/Dockerfile")
         pinned(mock / "mocks" / "Dockerfile", mocks_ref or ref)
-        if service in ("gdrive", "gmail"):
+        if service in ("gdrive", "gmail", "gcalendar"):
             mail(bundle, mock)
     multi(bundle)
     tasks = write_variants(bundle / "tasks")

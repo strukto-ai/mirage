@@ -55,6 +55,7 @@ class Settings(BaseSettings):
             "gdrive",
             "slack",
             "gmail",
+            "gcal",
         ]
     ] = []
     ssh_port: int | None = None
@@ -73,6 +74,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _google_with_drive(self) -> "Settings":
-        if "gmail" in self.services and "gdrive" not in self.services:
-            raise ValueError("gmail needs gdrive in VFS_SERVICES")
+        if {"gmail", "gcal"} & {*self.services} and (
+            "gdrive" not in self.services
+        ):
+            raise ValueError("gmail and gcal need gdrive in VFS_SERVICES")
         return self
