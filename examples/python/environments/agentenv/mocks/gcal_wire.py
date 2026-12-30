@@ -15,7 +15,7 @@
 import json
 import re
 from collections.abc import Callable, Iterable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from types import NoneType
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -446,6 +446,16 @@ def answer_of(event: Row, guest: str) -> str | None:
     return next(found, {}).get("responseStatus")
 
 
+def host_of(event: Row) -> str:
+    """What organizes an event, a person or a calendar someone made, empty
+    when the caller may not see it.
+
+    Args:
+        event (Row): the event.
+    """
+    return as_row(event.get("organizer")).get("email") or ""
+
+
 def busy_rule(calendar: str, owner: str) -> Row:
     """The rule by which everyone in a person's domain sees when they are
     busy, as on the benchmark's server.
@@ -510,16 +520,16 @@ def written(row: Row, host: str) -> Row:
     }
 
 
-def moment(at: Row) -> datetime:
-    """When an event starts or ends; a date begins in UTC, and one that is
-    gone has none.
+def moment(at: Row, where: tzinfo = UTC) -> datetime:
+    """When an event starts or ends; one that is gone has no time.
 
     Args:
         at (Row): its ``start`` or ``end``.
+        where (tzinfo): the zone a date begins in.
     """
     given = at.get("dateTime") or at.get("date") or "1970-01-01"
     found = datetime.fromisoformat(given)
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
+    return found if found.tzinfo else found.replace(tzinfo=where)
 
 
 def by_start(event: Row) -> tuple[datetime, str]:
@@ -531,15 +541,18 @@ def by_start(event: Row) -> tuple[datetime, str]:
     return moment(event["start"]), event["id"]
 
 
-def within(event: Row, after: str | None, before: str | None) -> bool:
+def within(
+    event: Row, after: str | None, before: str | None, where: tzinfo
+) -> bool:
     """Whether an event is in a span.
 
     Args:
         event (Row): the event.
         after (str | None): what it has to end after.
         before (str | None): what it has to start before.
+        where (tzinfo): the calendar's zone.
     """
-    start, end = moment(event["start"]), moment(event["end"])
+    start, end = (moment(event[at], where) for at in ("start", "end"))
     return (not after or end > moment({"dateTime": after})) and (
         not before or start < moment({"dateTime": before})
     )

@@ -351,7 +351,7 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         Args:
             event (Row): the event.
         """
-        host = wire.as_row(event.get("organizer")).get("email") or ""
+        host = wire.host_of(event)
         return self.owners.get(host, host)
 
     def written(self, event: Row) -> Row:
@@ -1074,7 +1074,8 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         calendar = await self.calendar(calendarId)
         event = await self.event(calendar, eventId)
         if not event.get("recurrence"):
-            held = wire.within(event, timeMin, timeMax)
+            where = wire.zone((await self.resource(calendar))["timeZone"])
+            held = wire.within(event, timeMin, timeMax, where)
             shown = showDeleted or event["status"] != CANCELLED
             found = [event] if held and shown else []
         else:
@@ -1234,7 +1235,8 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         before = await self.event(calendar, event_id)
         wire.check_event(body)
         await self.seat(body)
-        body = wire.hosted(body, before["organizer"]["email"])
+        # One with a hidden organizer is the API's to refuse.
+        body = wire.hosted(body, wire.host_of(before) or calendar)
         me = await self.me()
         after = await self.event(
             calendar, event_id, method=method, body=body, **WHOLE
@@ -1495,28 +1497,54 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         """
         own = given == PRIMARY or given.lower() == me.lower()
         if not own:
-            copy = await self.copy(me, event_id)
+            copy = await self.copy(me, given, event_id)
             if copy is not None:
                 return me, copy
         calendar = await self.calendar(given)
         return calendar, await self.event(calendar, event_id)
 
-    async def copy(self, me: str, event_id: str) -> Row | None:
-        """The caller's own copy of an event, None when they have none.
+    async def copy(self, me: str, given: str, event_id: str) -> Row | None:
+        """The caller's own copy of an event on another calendar, None when
+        they have none. Events of two calendars can have one ID, so who
+        organizes it tells them apart.
 
         Args:
             me (str): the caller.
-            event_id (str): the event's ID, on whichever calendar.
+            given (str): the other calendar.
+            event_id (str): the event's ID there.
+        """
+        theirs = await self.found(given, event_id) or {}
+        host = (wire.host_of(theirs) or given).lower()
+        same = await self.found(me, event_id)
+        if same is not None and wire.host_of(same).lower() == host:
+            return same
+        uid = theirs.get("iCalUID") or f"{event_id}@google.com"
+        _, held = await self.listing(me)
+        return next(
+            (
+                event
+                for event in held
+                if event.get("iCalUID") == uid
+                and wire.host_of(event).lower() == host
+            ),
+            None,
+        )
+
+    async def found(self, calendar: str, event_id: str) -> Row | None:
+        """An event, None for one that is not there or not the caller's to
+        see.
+
+        Args:
+            calendar (str): the calendar.
+            event_id (str): its ID.
         """
         try:
-            return await self.event(me, event_id)
+            return await self.event(calendar, event_id)
         except CalendarError as exc:
-            if exc.code != 404:
+            if exc.code not in (403, 404):
                 raise
-        _, held = await self.listing(me)
-        uid = f"{event_id}@"
-        found = (e for e in held if e.get("iCalUID", "").startswith(uid))
-        return next(found, None)
+            logger.debug("%s shows no such event (%s)", calendar, exc.said)
+            return None
 
     @tool()
     async def gcal_get_setting(self, setting: Literal["timezone"]) -> dict:

@@ -90,7 +90,12 @@ class Api:
             return self.refuse(404, "Not Found")
         held = self.calendars[named]
         if not rest:
-            return httpx.Response(200, json={"id": named, "summary": "Pat"})
+            row = {
+                "id": named,
+                "summary": "Pat",
+                "timeZone": "America/Chicago",
+            }
+            return httpx.Response(200, json=row)
         role = "owner" if named == PAT else self.role
         if request.method != "GET" and role not in wire.ROLES[2:]:
             return self.refuse(403, "You need to have writer access")
@@ -211,6 +216,23 @@ async def test_an_event_that_does_not_repeat_is_its_only_instance(
     asked, found
 ):
     env = calendar(Api({PAT: [event()]}))
+    listed = await env.gcal_list_instances("primary", "e1", **asked)
+    assert listed["totalResults"] == found
+
+
+@pytest.mark.parametrize(
+    ("asked", "found"),
+    [
+        # Chicago's July 8 is 05:00 UTC on the 8th to 05:00 on the 9th.
+        ({"timeMin": "2026-07-09T01:00:00Z"}, 1),
+        ({"timeMin": "2026-07-09T05:00:00Z"}, 0),
+        ({"timeMax": "2026-07-08T04:00:00Z"}, 0),
+        ({"timeMax": "2026-07-08T06:00:00Z"}, 1),
+    ],
+)
+async def test_a_whole_day_is_the_calendars_own(asked, found):
+    day = {"start": {"date": "2026-07-08"}, "end": {"date": "2026-07-09"}}
+    env = calendar(Api({PAT: [event(**day)]}))
     listed = await env.gcal_list_instances("primary", "e1", **asked)
     assert listed["totalResults"] == found
 
@@ -378,9 +400,50 @@ async def test_an_answer_goes_on_the_organizers_list_and_back_to_them():
     assert (met, mail["to"], mail["body"]) == ([], [PAT], "declined")
 
 
+@pytest.mark.parametrize("change", ["gcal_patch_event", "gcal_update_event"])
+async def test_a_change_to_a_hidden_event_is_refused(change):
+    hidden = event(visibility="private")
+    del hidden["organizer"]
+    env = calendar(Api({SAM: [hidden]}, "reader"))
+    body = {"summary": "y", "attendees": [{"email": VAL}]}
+    refused = said(await getattr(env, change)(SAM, "e1", body))
+    assert refused["code"] == 403
+
+
+@pytest.mark.parametrize("role", ["reader", "freeBusyReader"])
+async def test_an_answer_never_lands_on_another_event_of_the_same_id(role):
+    theirs = event("abcde", organizer={"email": SAM})
+    theirs["attendees"] = [{"email": PAT}]
+    copy = {**theirs, "id": "abcde_1"}
+    api = Api({PAT: [event("abcde", VAL), copy], SAM: [theirs]}, role)
+    await calendar(api).gcal_respond_to_event(SAM, "abcde", PAT, "accepted")
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/abcde_1"
+
+
+async def test_an_answer_with_no_copy_leaves_the_event_of_the_same_id():
+    theirs = event("abcde", organizer={"email": SAM})
+    api = Api({PAT: [event("abcde", VAL)], SAM: [theirs]}, "reader")
+    refused = said(
+        await calendar(api).gcal_respond_to_event(
+            SAM, "abcde", PAT, "accepted"
+        )
+    )
+    assert (refused["code"], api.calls) == (403, [])
+
+
+async def test_a_guest_answers_from_another_guests_calendar():
+    held = {"organizer": {"email": VAL}, "iCalUID": "o1@google.com"}
+    mine = event("p1", attendees=[{"email": PAT}], **held)
+    api = Api({PAT: [mine], SAM: [event("s1", **held)]}, "reader")
+    await calendar(api).gcal_respond_to_event(SAM, "s1", PAT, "accepted")
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/p1"
+
+
 async def test_a_guest_answers_on_a_calendar_they_cannot_read():
     copy = event("e1", organizer={"email": SAM}, attendees=[{"email": PAT}])
-    api = Api({PAT: [event("e0"), copy], SAM: [event()]}, "freeBusyReader")
+    api = Api({PAT: [event("e0"), copy], SAM: [copy]}, "freeBusyReader")
     env = calendar(api)
     done = await env.gcal_respond_to_event(SAM, "e1", PAT, "accepted")
     assert done["responseStatus"] == "accepted"
@@ -391,7 +454,8 @@ async def test_a_guest_answers_on_a_calendar_they_cannot_read():
 @pytest.mark.parametrize("role", ["freeBusyReader", "reader", "writer"])
 async def test_a_guest_answers_for_one_instance_on_their_own_copy(role):
     one = "e1_20260528T150000Z"
-    api = Api({PAT: [], SAM: [event(one)]}, role)
+    theirs = event(one, organizer={"email": SAM})
+    api = Api({PAT: [], SAM: [theirs]}, role)
     api.calendars[PAT] = [
         event("e0"),
         event(one, organizer={"email": SAM}, attendees=[{"email": PAT}]),
@@ -573,7 +637,8 @@ async def test_who_is_not_on_the_list_answers_their_own_event(where, host):
 async def test_a_published_copy_is_found_by_the_organizers_id():
     copy = event("e1_ab12", organizer={"email": SAM}, iCalUID="e1@google.com")
     copy["attendees"] = [{"email": PAT}]
-    api = Api({PAT: [event("e0"), copy], SAM: [event("e1")]})
+    theirs = event("e1", organizer={"email": SAM})
+    api = Api({PAT: [event("e0"), copy], SAM: [theirs]})
     await calendar(api).gcal_respond_to_event(SAM, "e1", PAT, "accepted")
     [(_, path, _)] = api.calls
     assert path == f"calendars/{PAT}/events/e1_ab12"
