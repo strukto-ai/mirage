@@ -432,6 +432,52 @@ async def test_an_answer_with_no_copy_leaves_the_event_of_the_same_id():
     assert (refused["code"], api.calls) == (403, [])
 
 
+def repeated(named: str, *days: str, series: bool = True) -> list[dict]:
+    """A daily event of Sam's that Pat is a guest of, and its instances.
+
+    Args:
+        named (str): the ID of the series on the calendar it is for.
+        *days (str): the days of July that are rows of their own.
+        series (bool): whether the series itself is there.
+    """
+    said = {
+        "organizer": {"email": SAM},
+        "attendees": [{"email": PAT}],
+        "iCalUID": "s1@google.com",
+    }
+    rows = [
+        event(
+            f"{named}_202607{day}T140000Z",
+            recurringEventId=named,
+            originalStartTime={"dateTime": f"2026-07-{day}T09:00:00-05:00"},
+            **said,
+        )
+        for day in days
+    ]
+    whole = event(named, recurrence=["RRULE:FREQ=DAILY"], **said)
+    return [*rows, whole] if series else rows
+
+
+@pytest.mark.parametrize("series", [True, False])
+@pytest.mark.parametrize(
+    ("asked", "answered"),
+    [("s1_20260709T140000Z", "c1_20260709T140000Z"), ("s1", "c1")],
+)
+async def test_an_answer_is_for_the_instance_or_the_series_named(
+    asked, answered, series
+):
+    mine = repeated("c1", "08", "09", series=series)
+    api = Api({PAT: mine, SAM: repeated("s1", "08", "09")}, "reader")
+    done = await calendar(api).gcal_respond_to_event(
+        SAM, asked, PAT, "accepted"
+    )
+    if answered not in [e["id"] for e in mine]:
+        assert (said(done)["code"], len(api.calls)) == (403, 1)
+        return
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/{answered}"
+
+
 async def test_a_guest_answers_from_another_guests_calendar():
     held = {"organizer": {"email": VAL}, "iCalUID": "o1@google.com"}
     mine = event("p1", attendees=[{"email": PAT}], **held)

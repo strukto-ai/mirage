@@ -1519,16 +1519,24 @@ class CalendarTools(Proxied, SignedIn, Jobs):
         if same is not None and wire.host_of(same).lower() == host:
             return same
         uid = theirs.get("iCalUID") or f"{event_id}@google.com"
-        _, held = await self.listing(me)
-        return next(
-            (
-                event
-                for event in held
-                if event.get("iCalUID") == uid
-                and wire.host_of(event).lower() == host
-            ),
-            None,
-        )
+        _, listed = await self.listing(me)
+        held = [
+            event
+            for event in listed
+            if event.get("iCalUID") == uid
+            and wire.host_of(event).lower() == host
+        ]
+        # A series and its instances share the iCalUID.
+        slot = wire.as_row(theirs.get("originalStartTime"))
+        original = slot.get("dateTime") or slot.get("date")
+        series = [event for event in held if event.get("recurrence")]
+        if original:
+            if series:
+                _, held = await self.listing(me, series[0]["id"], "instances")
+            held = wire.planned(held, original)
+        elif theirs and not theirs.get("recurringEventId"):
+            held = [e for e in held if not e.get("recurringEventId")]
+        return next(iter(held), None)
 
     async def found(self, calendar: str, event_id: str) -> Row | None:
         """An event, None for one that is not there or not the caller's to
