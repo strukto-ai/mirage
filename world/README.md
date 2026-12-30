@@ -1,7 +1,7 @@
 # simworld
 
 A sim is a local server that stands in for one service: GitHub, Slack,
-Google Workspace, Notion, Linear and others, 29 in all. Each one answers the
+Google Workspace, Notion, Linear and others, 30 in all. Each one answers the
 vendor's own HTTP API (and IMAP, SMTP or MCP where the vendor speaks it) from
 a SQLite file, so a test or an agent environment runs against something that
 behaves like the real service, with no account and no network.

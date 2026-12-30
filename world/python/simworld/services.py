@@ -168,6 +168,10 @@ class Outlook(ServiceConfig):
     service = "outlook"
 
 
+class QuickBooks(ServiceConfig):
+    service = "quickbooks"
+
+
 class S3Storage(ServiceConfig):
     service = "s3"
 

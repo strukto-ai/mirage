@@ -128,6 +128,7 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
   onedrive: async () => serviceOf((await import('../sims/onedrive/sim.ts')).onedriveSim),
   onenote: async () => serviceOf((await import('../sims/onenote/sim.ts')).onenoteSim),
   outlook: async () => serviceOf((await import('../sims/outlook/sim.ts')).outlookSim),
+  quickbooks: async () => serviceOf((await import('../sims/quickbooks/sim.ts')).quickbooksSim),
   s3: async () => serviceOf((await import('../sims/s3/sim.ts')).s3Sim),
   salesforce: async () => serviceOf((await import('../sims/salesforce/sim.ts')).salesforceSim),
   slack: async () => serviceOf((await import('../sims/slack/sim.ts')).slackSim),
