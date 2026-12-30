@@ -13,10 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { SeedError, create, exec, first, isObject, obj, str } from '../../engine/index.ts'
+import { SeedError, arr, create, exec, first, isObject, obj, str } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import {
   Books,
+  SETTLES,
   cents,
   instant,
   isDay,
@@ -249,7 +250,7 @@ function notThere(kind: string, id: string): Fault {
 }
 
 // Refuse a seeded record that names one the seed doesn't hold.
-function named(books: Books, { kind, id, data }: Row): void {
+function checkReferences(books: Books, { kind, id, data }: Row): void {
   const walk = (value: JsonValue): void => {
     if (Array.isArray(value)) value.forEach(walk)
     if (!isObject(value)) return
@@ -282,7 +283,8 @@ export function buildLedger(sql: DatabaseSync, tenant: string): void {
         above.add(at)
       }
     }
-  for (const kind of Object.keys(KINDS)) for (const row of books.all(kind)) named(books, row)
+  for (const kind of Object.keys(KINDS))
+    for (const row of books.all(kind)) checkReferences(books, row)
   for (const kind of TRANSACTIONS)
     for (const row of books.all(kind)) {
       const where = `${kind} ${row.id}`
@@ -290,9 +292,13 @@ export function buildLedger(sql: DatabaseSync, tenant: string): void {
       if (Number.isNaN(instant(row.updatedAt, zone)))
         throw new SeedError(`${where} has an updatedAt that is no time`)
       try {
-        const pays = kind === 'Payment' || kind === 'BillPayment'
-        if (pays && linesOf(row.data).some((line) => cents(line.Amount, 'Line.Amount') < 0))
-          throw new SeedError(`${where} pays less than 0`)
+        for (const line of SETTLES[kind] === undefined ? [] : linesOf(row.data)) {
+          if (cents(line.Amount, 'Line.Amount') < 0)
+            throw new SeedError(`${where} pays less than 0`)
+          const types = arr(line.LinkedTxn).map((one) => obj(one).TxnType)
+          if (types.join() !== SETTLES[kind])
+            throw new SeedError(`${where} needs one ${SETTLES[kind]} on each line`)
+        }
         post(books, row)
       } catch (err: unknown) {
         if (err instanceof Fault) throw new SeedError(`${where}: ${err.message}`)

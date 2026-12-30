@@ -2940,6 +2940,7 @@ async function seeds(): Promise<void> {
       ...(customer === '' ? {} : { Entity: { Type: 'Customer', EntityRef: ref(customer) } }),
     },
   })
+  const links = ['105', '777'].map((TxnId) => ({ TxnId, TxnType: 'Invoice' }))
   const debit = {
     Amount: 5,
     JournalEntryLineDetail: { PostingType: 'Debit', AccountRef: ref('1') },
@@ -2961,6 +2962,8 @@ async function seeds(): Promise<void> {
     ['a customer under nobody', '3', { ParentRef: ref('77') }],
     ['terms that are not there', '104', { SalesTermRef: ref('77') }],
     ['a payment of less than nothing', '108', { Line: [paying('105', -5)] }],
+    ['a payment on two at once', '108', { Line: [{ ...paying('105', 5), LinkedTxn: links }] }],
+    ["a customer's payment on a bill", '108', { Line: [paying('105', 5, 'Bill')] }],
     [
       'a sale of no item',
       '105',
