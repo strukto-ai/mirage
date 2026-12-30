@@ -15,7 +15,19 @@
 import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const TOKEN = 'pat-integ'
-export const PORTAL = 123456
+
+// The account where no settings row states otherwise, as HubSpot's docs show one.
+export const ACCOUNT = {
+  portalId: 123456,
+  accountType: 'STANDARD',
+  timeZone: 'US/Eastern',
+  companyCurrency: 'USD',
+  additionalCurrencies: [],
+  utcOffset: '-05:00',
+  utcOffsetMilliseconds: -18000000,
+  uiDomain: 'app.hubspot.com',
+  dataHostingLocation: 'na1',
+}
 
 export const config = parseConfig({
   service: 'hubspot',

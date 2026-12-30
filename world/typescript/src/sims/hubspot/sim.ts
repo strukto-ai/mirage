@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { SeedError, one } from '../../engine/index.ts'
 import type { Sim } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { hubspotRoutes } from './routes.ts'
@@ -19,5 +20,22 @@ import { hubspotRoutes } from './routes.ts'
 export const hubspotSim: Sim = {
   config,
   seedRoots: { records: 'HubSpotRecord', links: 'HubSpotLink', settings: 'HubSpotSetting' },
+  afterRows: (sql, tenant) => {
+    const bad = one<{ data: string }>(
+      sql,
+      "SELECT data FROM HubSpotSetting WHERE tenant = ? AND kind = 'account' AND (id <> 'account' OR " +
+        "CASE WHEN json_valid(data) THEN json_type(data) <> 'object' OR " +
+        "COALESCE(json_type(data, '$.portalId'), 'integer') <> 'integer' OR " +
+        "COALESCE(json_type(data, '$.uiDomain'), 'text') <> 'text' OR " +
+        "data ->> '$.uiDomain' = '' OR " +
+        "COALESCE(data ->> '$.uiDomain', '') GLOB '*[^A-Za-z0-9.-]*' ELSE TRUE END)",
+      tenant,
+    )
+    if (bad === null) return
+    throw new SeedError(
+      'the account is one row whose id is account: an object, its portalId a whole number and ' +
+        `its uiDomain a host: ${bad.data}`,
+    )
+  },
   routes: hubspotRoutes,
 }
