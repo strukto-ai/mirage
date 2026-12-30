@@ -16,6 +16,7 @@ import { beforeAll, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { Run, serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import type { HubSpotClient } from '../../../../core/hubspot/client.ts'
+import { OBJECT_TYPES } from '../../../../core/hubspot/constants.ts'
 import type { Row } from '../../../../core/hubspot/transport.ts'
 import type { IOResult } from '../../../../io/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -58,6 +59,7 @@ async function ran(leaf: string, piped: string, on: HubSpotClient): Promise<[Row
   return [lines.map((line) => JSON.parse(line) as Row), result[1]]
 }
 
+const SEARCH = '/crm/v3/objects/:kind/search'
 const BATCH = '/crm/v3/objects/:kind/batch/create'
 const LINK = '/crm/v4/objects/:kind/:id/associations/default/:to/:toId'
 const NOTE = '{"properties":{"hs_note_body":"x"}}\n'
@@ -144,6 +146,30 @@ it('searches, counts and reads records', async () => {
   await expect(run('objects get', contacts, [], '{x')).rejects.toThrow('has no id')
   await expect(run('objects search', { ...contacts, filter: ['a b'] })).rejects.toThrow('invalid')
   expect(await run('objects search', { type: 'notes', limit: 1 })).toContain('"hs_createdate"')
+})
+
+it('sorts a search by the creation date its type has', async () => {
+  const [on, fake] = await faulted()
+  const kinds = Object.keys(OBJECT_TYPES)
+  await fake.answerNext('POST', SEARCH, 200, { total: 0, results: [] }, kinds.length)
+  await fake.recordRequests()
+  for (const type of kinds) await run('objects search', { type }, [], undefined, on)
+  const sent = (await fake.bodies('POST', SEARCH)) as { sorts: { propertyName: string }[] }[]
+  expect(sent.map((body, n) => [kinds[n], body.sorts[0]?.propertyName])).toEqual([
+    ['contacts', 'createdate'],
+    ['companies', 'createdate'],
+    ['deals', 'createdate'],
+    ['tickets', 'createdate'],
+    ['products', 'createdate'],
+    ['line_items', 'createdate'],
+    ['quotes', 'hs_createdate'],
+    ['notes', 'hs_createdate'],
+    ['meetings', 'hs_createdate'],
+    ['calls', 'hs_createdate'],
+    ['emails', 'hs_createdate'],
+    ['tasks', 'hs_createdate'],
+  ])
+  await fake.close()
 })
 
 it('prints a page as a table or as one document', async () => {
