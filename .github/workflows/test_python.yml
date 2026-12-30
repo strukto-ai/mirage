@@ -448,6 +448,7 @@ jobs:
     env:
       WASI_BUILD: python-3.14.7-wasi_sdk-24
       QUICKJS_BUILD: v0.19.0
+      HERMES_REF: v0.23.3
     steps:
       - uses: actions/checkout@v7
 
@@ -635,18 +636,33 @@ jobs:
           PY
           done
 
+      # The API redirects to codeload.github.com, which counts requests by
+      # network address and answers a shared runner with 429 at times, with
+      # or without a token. So a run downloads the archive only when no entry
+      # holds it, and then retries for about four minutes. The entry is saved
+      # once the job has passed, so a broken archive never gets into one.
+      - name: Cache hermes' release archive
+        id: hermes-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/hermes.tar.gz
+          key: hermes-agent-${{ env.HERMES_REF }}
+
+      - name: Download hermes' release archive
+        if: steps.hermes-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 8 -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/hermes.tar.gz" \
+            "https://api.github.com/repos/NousResearch/hermes-agent/tarball/$HERMES_REF"
+
       # hermes builds no wheel, so its backend's tests run in hermes' own locked environment, at the release plugin.yaml floors.
       - name: hermes terminal backend against hermes' release
         working-directory: python
         env:
-          HERMES_REF: v0.23.3
           PYTHONSAFEPATH: "1"
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/hermes"
-          # github.com answers an unauthenticated archive download from a shared runner with 429 at times; the API takes the job's token.
-          curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/hermes.tar.gz" \
-            "https://api.github.com/repos/NousResearch/hermes-agent/tarball/$HERMES_REF"
           tar xzf "$RUNNER_TEMP/hermes.tar.gz" -C "$RUNNER_TEMP/hermes" --strip-components 1
           uv sync --frozen --project "$RUNNER_TEMP/hermes"
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
