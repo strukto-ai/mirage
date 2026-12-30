@@ -1299,6 +1299,120 @@ def test_a_loaded_hubspot_association_links_both_records(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("given", "read"),
+    (
+        ("2026-06-05", "2026-06-05T04:00:00.000Z"),
+        ("2026-01-05", "2026-01-05T05:00:00.000Z"),
+        ("2026-06-05T09:15:00-05:00", "2026-06-05T14:15:00.000Z"),
+        ("2026-06-05T09:15:00Z", "2026-06-05T09:15:00.000Z"),
+        ("2026-06-05T09:15:00", "2026-06-05T09:15:00.000Z"),
+        ("2026-06-05 09:15:00", "2026-06-05T09:15:00.000Z"),
+    ),
+)
+def test_a_loaded_hubspot_time_is_in_utc_and_a_day_begins_in_the_accounts_zone(
+    monkeypatch, given, read
+):
+    monkeypatch.setattr(
+        hubspot_module, "standard_settings", no_standard_settings
+    )
+    kinds = {"deals": "closedate", "notes": "createdate"}
+    data = {
+        "account_timezone": "America/New_York",
+        "properties": [
+            {"object_type": kind, "name": name, "type": form}
+            for kind, dated in kinds.items()
+            for name, form in (
+                (dated, "datetime"),
+                ("lead_date", "datetime"),
+                ("body", "string"),
+            )
+        ],
+        "objects": [
+            {
+                "id": kind,
+                "object_type": kind,
+                "properties": {
+                    name: given,
+                    "lead_date": "",
+                    "body": "2026-06-05",
+                    "type": "EMAIL",
+                },
+                "created_at": given,
+                "updated_at": given,
+            }
+            for kind, name in kinds.items()
+        ],
+    }
+
+    deal, email = HubSpot.fixture(data)["records"]
+
+    assert deal["properties"] == {
+        "closedate": read,
+        "body": "2026-06-05",
+        "type": "EMAIL",
+        **hubspot_pipelines.deal_flags(None),
+        "pipeline": "default",
+    }
+    assert email["properties"] == {
+        "hs_email_text": "2026-06-05",
+        "hs_timestamp": read,
+    }
+    for record in (deal, email):
+        assert (record["createdAt"], record["updatedAt"]) == (read, read)
+
+
+def test_the_hubspot_account_is_the_one_the_data_names(monkeypatch):
+    monkeypatch.setattr(
+        hubspot_module, "standard_settings", no_standard_settings
+    )
+    data = {"portal_id": 90210, "account_timezone": "America/New_York"}
+
+    named, unnamed = (
+        [s["data"] for s in settings if s["kind"] == "account"]
+        for settings in (
+            HubSpot.fixture(data)["settings"],
+            HubSpot.fixture({})["settings"],
+        )
+    )
+
+    assert named == [{"portalId": 90210, "timeZone": "America/New_York"}]
+    assert unnamed == []
+
+
+async def test_a_hubspot_filters_operator_is_taken_in_either_case(monkeypatch):
+    hubspot = HubSpot(mock=None)
+    sent = []
+
+    async def call(method, path, body):
+        sent.append(body["filterGroups"])
+        return {"results": [], "total": 0}
+
+    monkeypatch.setattr(hubspot, "call", call)
+    named = {"propertyName": "firstname", "value": "Ana"}
+    filters = [
+        {**named, "operator": "eq"},
+        {**named, "operator": "GTE"},
+        named,
+    ]
+
+    await hubspot.search_crm_objects(
+        "contacts", filterGroups=[{"filters": filters}]
+    )
+
+    assert sent == [
+        [
+            {
+                "filters": [
+                    {**named, "operator": "EQ"},
+                    {**named, "operator": "GTE"},
+                    named,
+                ]
+            }
+        ]
+    ]
+
+
 async def test_a_hubspot_record_the_mock_refuses_is_reported(monkeypatch):
     hubspot = HubSpot(mock=None)
     monkeypatch.setattr(hubspot, "call", refusing_a_property)

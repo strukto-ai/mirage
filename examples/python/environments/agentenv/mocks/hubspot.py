@@ -14,13 +14,17 @@
 
 import functools
 import json
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agentenv_protocol import environment_card, tool
 from mocks import hubspot_pipelines as pipelines
 from mocks.mock import MOCKS, Mock
 from mocks.service import Service
 
+# The account's time zone where the data names none.
+ACCOUNT_ZONE = "America/Chicago"
 # When the account's own settings were made.
 SETTINGS_STAMP = "2026-01-05T09:00:00.000Z"
 # Each object type's ID, as a record's link in the account spells it.
@@ -178,8 +182,21 @@ def minted_ids(data: dict) -> dict[str, str]:
     return out
 
 
-def moment(value: str) -> str:
-    return value if "T" in value else f"{value}T00:00:00.000Z"
+def moment(value: str, zone: ZoneInfo) -> str:
+    """A time of the published data in UTC, as HubSpot writes one.
+
+    Args:
+        value (str): a day, which begins at midnight in ``zone``, or a time,
+            in UTC unless it says otherwise.
+        zone (ZoneInfo): the account's time zone.
+    """
+    at = datetime.fromisoformat(value)
+    if at.tzinfo is None:
+        at = at.replace(
+            tzinfo=zone if len(value) == len("YYYY-MM-DD") else UTC
+        )
+    text = at.astimezone(UTC).isoformat(timespec="milliseconds")
+    return text.replace("+00:00", "Z")
 
 
 def properties(kind: str, given: dict, created: str) -> dict[str, str]:
@@ -280,6 +297,12 @@ class HubSpot(Service):
         mine = ("owners", "pipelines/deals", "pipelines/tickets")
         settings = [s for s in standard if s["kind"] not in mine]
         settings += pipelines.settings(SETTINGS_STAMP)
+        zone = ZoneInfo(data.get("account_timezone") or ACCOUNT_ZONE)
+        if data.get("portal_id"):
+            account = {"portalId": data["portal_id"], "timeZone": zone.key}
+            settings.append(
+                {"kind": "account", "id": "account", "data": account}
+            )
         minted = minted_ids(data)
         ids = {
             key.split(":", 1)[1]: value
@@ -304,13 +327,24 @@ class HubSpot(Service):
                 "archived": not owner["is_active"],
             }
             settings.append({"kind": "owners", "id": row["id"], "data": row})
+        times = {
+            (p["object_type"], p["name"])
+            for p in data.get("properties", [])
+            if p["type"] == "datetime"
+        }
         records, kinds = [], {}
         for item in data.get("objects", []):
-            given, kind = item["properties"], item["object_type"]
+            kind = item["object_type"]
+            given = {
+                name: moment(value, zone)
+                if value and (kind, name) in times
+                else value
+                for name, value in item["properties"].items()
+            }
             if kind == "notes":
                 kind = ACTIVITIES.get(given.get("type"), "notes")
             kinds[item["id"]] = kind
-            created = moment(item["created_at"])
+            created = moment(item["created_at"], zone)
             held = properties(kind, given, created)
             if given.get("hubspot_owner_id") in ids:
                 held["hubspot_owner_id"] = ids[given["hubspot_owner_id"]]
@@ -320,7 +354,7 @@ class HubSpot(Service):
                     "id": ids[item["id"]],
                     "properties": held,
                     "createdAt": created,
-                    "updatedAt": moment(item["updated_at"]),
+                    "updatedAt": moment(item["updated_at"], zone),
                 }
             )
         known = {(s["kind"], s["id"]) for s in settings}
@@ -416,7 +450,12 @@ class HubSpot(Service):
             kind (str): the type searched, as HubSpot's paths spell it.
             group (dict): ``{"filters", "associatedWith"}``.
         """
-        filters = list(group.get("filters") or [])
+        filters = [
+            {**f, "operator": str(f["operator"]).upper()}
+            if f.get("operator")
+            else f
+            for f in group.get("filters") or []
+        ]
         for entry in group.get("associatedWith") or []:
             other = kind_of(entry["objectType"])
             linked: set[str] = set()
