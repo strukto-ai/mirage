@@ -556,6 +556,7 @@ async def test_a_copy_cut_short_is_not_made_twice():
     env.drop = drop
     await env.contacts_copy_other_contact_to_my_contacts("a3")
     assert (await env.contacts_search_contacts("val@pools"))["total"] == 1
+    await env.contacts_delete_contact("a3")
     assert (await env.contacts_list_other_contacts())["total"] == 0
 
 

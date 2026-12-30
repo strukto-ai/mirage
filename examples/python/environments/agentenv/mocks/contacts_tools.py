@@ -327,7 +327,6 @@ class ContactsTools(SignedIn):
             "otherContacts",
             readMask=",".join(wire.OTHER_READ),
         )
-        # A copy cut short leaves both, and the contact is the one it made.
         for source, people in ((OTHER, others), (CONTACT, mine)):
             for person in people:
                 resource = person["resourceName"]
@@ -335,6 +334,9 @@ class ContactsTools(SignedIn):
                 row = wire.contact_row(person, own, source)
                 if not given:
                     row["owner_email"] = user
+                if own in found:
+                    # A copy cut short left the Other contact it was made of.
+                    await self.drop(found[own])
                 found[own] = Held(row, resource, person["etag"])
         return found
 
