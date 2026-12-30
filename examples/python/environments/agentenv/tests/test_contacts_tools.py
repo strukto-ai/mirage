@@ -543,7 +543,8 @@ async def test_a_copied_other_contact_is_one_of_the_contacts_alone():
 
 
 async def test_a_copy_cut_short_is_not_made_twice():
-    env = contacts(People())
+    api = People()
+    env = contacts(api)
     await env.contacts_get_contacts()
     drop = env.drop
 
@@ -554,7 +555,10 @@ async def test_a_copy_cut_short_is_not_made_twice():
     with pytest.raises(asyncio.CancelledError):
         await env.contacts_copy_other_contact_to_my_contacts("a3")
     env.drop = drop
-    await env.contacts_copy_other_contact_to_my_contacts("a3")
+    again = await env.contacts_copy_other_contact_to_my_contacts("a3")
+    assert said(again)["error"]["code"] == "invalid_field"
+    held = [r["id"] for r in api.rows if "/a3." in r["id"]]
+    assert held == ["people/a3.0"]
     assert (await env.contacts_search_contacts("val@pools"))["total"] == 1
     await env.contacts_delete_contact("a3")
     assert (await env.contacts_list_other_contacts())["total"] == 0
