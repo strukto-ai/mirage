@@ -116,11 +116,12 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
     clock = GatewayClock()
     try:
         args = ("http://gateway:18765/mcp", FlakyDaemon(), clock)
-        services = ("gdrive", "slack")
+        services = ("gdrive", "slack", "gmail")
         config = MirageWorkspace(*args, services).config("pat@x.com", None)
-        mount = config["mounts"]["/slack"]
-        assert (mount["vfs"], mount["mode"]) == ("slack", "read")
-        assert "slack" in config["network"]["allowed_domains"]
+        for name in ("slack", "gmail"):
+            mount = config["mounts"][f"/{name}"]
+            assert (mount["vfs"], mount["mode"]) == (name, "read")
+        assert {"slack", "gmail"} < {*config["network"]["allowed_domains"]}
         assert config["mounts"]["/tmp"] == {"vfs": "ram", "mode": "write"}
         assert config["mounts"]["/slack"]["command_limits"] == {
             "@all": {"walk_limit": 10_000}
@@ -151,21 +152,25 @@ async def test_messages_are_read_and_written_with_the_clis() -> None:
         assert not kept & set(methods)
         assert commands["gws"] == {
             "docs": {"documents": {"get": GDRIVE_FILES}},
-            "gmail": "deny",
             "calendar": "deny",
             "people": "deny",
         }
         gateway = commands["gateway"]
         assert gateway["slack-conversations-history"] == SLACK_FILES
-        for name in ("slack-send-message", "slack-remove-reaction"):
+        for name, cli in (
+            ("slack-send-message", "slack"),
+            ("slack-remove-reaction", "slack"),
+            ("gmail-send-message", "gws"),
+        ):
             assert gateway[name] == {
                 "decision": "deny",
-                "reason": "use the slack command",
+                "reason": f"use the {cli} command",
             }
         # What no CLI here does.
         assert not {
             "slack-create-conversation",
             "slack-upload-file",
+            "gmail-list-users",
         } & set(gateway)
         assert "hubspot" not in commands
         bare = MirageWorkspace(*args, ()).config("pat@x.com", None)

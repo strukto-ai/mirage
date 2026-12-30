@@ -94,10 +94,9 @@ class MirageWorkspace:
         tools = {GATEWAY: gateway}
         for name in self.services:
             cli = CLIS.get(name, name)
-            tools[cli] = {
-                "source": {"cli": cli},
-                "config": account(name, user),
-            }
+            # Drive's address passes on what the Gmail env answers.
+            at = "gdrive" if cli == "gws" else name
+            tools[cli] = {"source": {"cli": cli}, "config": account(at, user)}
         if "gdrive" in self.services:
             # Most of the company's Drive is PDFs.
             tools["pdftotext"] = {"source": {"cli": "pdftotext"}}
@@ -184,7 +183,11 @@ class MirageWorkspace:
                     MOUNTED_READS[name]
                 )
         if "gdrive" in self.services:
-            refused["gws"].update(dict.fromkeys(NOT_OURS, "deny"))
+            refused["gws"].update(
+                (name, "deny")
+                for name, service in NOT_OURS.items()
+                if service not in self.services
+            )
         config["profiles"] = {"default": {"commands": refused}}
         if now is not None:
             config["system_time"] = now

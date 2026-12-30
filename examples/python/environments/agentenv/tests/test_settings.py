@@ -58,3 +58,14 @@ def test_the_env_takes_every_service_its_image_names(
     monkeypatch.setenv("VFS_SERVICES", SERVICES)
 
     assert Settings(_env_file=None).services == json.loads(SERVICES)
+
+
+def test_mail_needs_the_drive_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VFS_MIRAGE_PYTHON", "python3")
+    monkeypatch.setenv("VFS_SERVICES", json.dumps(["gmail"]))
+    with pytest.raises(ValidationError, match="needs gdrive"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("VFS_SERVICES", json.dumps(["gmail", "gdrive"]))
+
+    assert Settings(_env_file=None).services == ["gmail", "gdrive"]
