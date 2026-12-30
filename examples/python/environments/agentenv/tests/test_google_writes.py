@@ -547,21 +547,19 @@ async def test_a_draft_is_not_moved_to_another_conversation(
     assert len(gateway.calls) == calls
 
 
-@pytest.mark.parametrize(
-    ("held", "status", "calls"), [(503, 503, 0), (404, 200, 1)]
-)
-async def test_a_draft_that_cannot_be_read_is_left_to_no_guess(
-    held, status, calls
-):
+@pytest.mark.parametrize("held", [404, 503])
+async def test_a_draft_that_cannot_be_read_is_not_changed(held):
     gateway = Gateway(GmailTools, gmail_update_draft=DRAFT)
     message = {"raw": raw(MIMEText("x"), To="ben@x.com"), "threadId": "t9"}
 
     answer = await gmail(gateway, lambda _: httpx.Response(held)).put(
-        f"{MAIL}/drafts/r1", json={"message": message}, headers=KEY
+        f"{MAIL}/drafts/ana%40x.com%2Fr1",
+        json={"message": message},
+        headers=KEY,
     )
 
-    assert answer.status_code == status
-    assert len(gateway.calls) == calls
+    assert answer.status_code == held
+    assert gateway.calls == []
 
 
 async def test_a_delivery_report_keeps_every_block():

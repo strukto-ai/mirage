@@ -25,6 +25,7 @@ from email.utils import parseaddr
 from functools import partial
 from typing import Any
 
+from mocks.errors import Refused
 from mocks.gmail_wire import RESERVED, line, named
 from mocks.google_writes import GoogleWrites, Handler, Row, Write, bad, known
 
@@ -236,18 +237,19 @@ class GmailWrites(GoogleWrites):
             write (Write): the write.
 
         Raises:
-            Refused: it names another conversation.
+            Refused: it names another conversation, or there is no such
+                draft.
         """
         body = known(write.sent(), "id", "message")
         args = letter(body.get("message", {}))
         asked = args.pop("thread_id", None)
         if asked:
             held = await self.read(write.user, f"{write.path}?format=minimal")
-            # The tool says itself that there is no such draft.
-            if held.status_code != 404:
-                held.raise_for_status()
-                if held.json()["message"]["threadId"] != asked:
-                    raise bad("a draft can't move to another conversation")
+            if held.status_code == 404:
+                raise Refused(404, held.text)
+            held.raise_for_status()
+            if held.json()["message"]["threadId"] != asked:
+                raise bad("a draft can't move to another conversation")
         args["draft_id"] = write.parts["id"]
         return draft_row(await self.made(write, "gmail_update_draft", args))
 
