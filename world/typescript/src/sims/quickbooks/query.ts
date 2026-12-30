@@ -453,10 +453,14 @@ function order(a: Side, b: Side, path: string): number {
   return a < b ? -1 : 1
 }
 
+// Each letter folded by itself, as a whole text can change its length.
+function letters(text: string): string[] {
+  return Array.from(text, (one) => one.toUpperCase())
+}
+
 // A pattern is the whole of a text, but on an account it is a part of one. Only
 // the last % is ever gone back to, so many of them cost no more than a few.
 function likeness(pattern: string, kind: string): (text: string) => boolean {
-  const letters = (text: string): string[] => Array.from(text, (one) => one.toUpperCase())
   const want = letters(kind === 'Account' ? `%${pattern}%` : pattern)
   return (text) => {
     const held = letters(text)
