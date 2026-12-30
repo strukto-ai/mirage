@@ -513,7 +513,7 @@
       "command": "hubspot objects search --type contacts --filter 'lifecyclestage=lead' | jq -c '{id}' > /scratch/in; hubspot objects update --type contacts --property hubspot_owner_id=72 --dry-run < /scratch/in > /scratch/p.json; hubspot objects update --type contacts --property hubspot_owner_id=72 --digest $(jq -r .digest /scratch/p.json) --confirm $(jq -r .target.id /scratch/p.json) < /scratch/in | jq -c '{id,ok}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"id\":\"900005\",\"ok\":true}\n{\"id\":\"900004\",\"ok\":true}\n{\"id\":\"103\",\"ok\":true}\n{\"id\":\"102\",\"ok\":true}\n",
+        "stdout": "{\"id\":\"123408984066\",\"ok\":true}\n{\"id\":\"965163049198\",\"ok\":true}\n{\"id\":\"103\",\"ok\":true}\n{\"id\":\"102\",\"ok\":true}\n",
         "stderr": ""
       }
     },
@@ -708,10 +708,10 @@
       "id": "hs_create_date_past_any_moment",
       "seq": 110000464,
       "targets": ["cli-hubspot"],
-      "command": "hubspot objects create --type deals --property dealname=Late --property closedate=8640000000000001 | jq -r .error.message | grep -o INVALID_LONG",
+      "command": "hubspot objects create --type deals --property dealname=Late --property closedate=8640000000000001 | jq -r .error.message | grep -o INVALID_DATE",
       "expect": {
         "exit": 0,
-        "stdout": "INVALID_LONG\n",
+        "stdout": "INVALID_DATE\n",
         "stderr": ""
       }
     },
@@ -974,6 +974,214 @@
         "exit": 2,
         "stdout": "",
         "stderr": "error: the argument '--dry-run' cannot be used multiple times\n\nUsage: hubspot objects create [OPTIONS] --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_type_names",
+      "seq": 110000483,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "for t in 0-1 contact CONTACTS; do hubspot objects list --type $t --limit 1 | jq -r .id; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n101\n101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_type_products",
+      "seq": 110000484,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "for t in products line_items quotes; do hubspot objects list --type $t --format json | jq -c '.data'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n[]\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_property_names_any_case",
+      "seq": 110000485,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects list --type contacts --limit 1 --properties EMAIL | jq -r .properties.email; hubspot properties get --type contacts EMAIL | jq -r .name",
+      "expect": {
+        "exit": 0,
+        "stdout": "rosa@example.com\nemail\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipeline_lifecycle",
+      "seq": 110000486,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot pipelines list --type contacts | jq -r '.id, .stages[0].id'",
+      "expect": {
+        "exit": 0,
+        "stdout": "contacts-lifecycle-pipeline\nsubscriber\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_associations_bad_id",
+      "seq": 110000487,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot associations list --from contacts:abc --to deals",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot associations list: HubSpot API error: 404 Object not found.  objectId are usually numeric.\n"
+      }
+    },
+    {
+      "id": "hs_search_number_forms",
+      "seq": 110000488,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects count --type deals --filter 'amount=1,395'; hubspot objects count --type deals --filter 'amount>abc'",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"object_type\":\"deals\",\"total\":1}\n",
+        "stderr": "hubspot objects count: HubSpot API error: 400 There was a problem with the request.\n"
+      }
+    },
+    {
+      "id": "hs_search_date_forms",
+      "seq": 110000489,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects count --type deals --filter 'createdate=2026-06-04T17:00:00+02:00'; hubspot objects count --type deals --filter 'createdate>06/04/2026'",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"object_type\":\"deals\",\"total\":1}\n",
+        "stderr": "hubspot objects count: HubSpot API error: 400 There was a problem with the request.\n"
+      }
+    },
+    {
+      "id": "hs_search_equal_wildcard",
+      "seq": 110000490,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects search --type contacts --filter 'email=RO*' | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_accents",
+      "seq": 110000491,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects create --type contacts --property lastname=Z\u00fcrn > /dev/null; hubspot objects search --type contacts --filter 'lastname~zurn' | jq -r .properties.lastname",
+      "expect": {
+        "exit": 0,
+        "stdout": "Z\u00fcrn\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_number_then_search",
+      "seq": 110000492,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "printf '%s\\n' '{\"properties\":{\"dealname\":\"Typed\",\"amount\":1500}}' | hubspot objects create --type deals | jq -c .data.properties.amount; hubspot objects search --type deals --filter 'amount=1500' --properties dealname | jq -r .properties.dealname",
+      "expect": {
+        "exit": 0,
+        "stdout": "\"1500\"\nTyped\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_option_added",
+      "seq": 110000493,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects create --type tickets --property subject=Two --property hs_pipeline_stage=1 --property hs_ticket_category='BILLING_ISSUE;PRODUCT_ISSUE' | jq -r .data.properties.hs_ticket_category; hubspot objects create --type tickets --property subject=One --property hs_pipeline_stage=1 --property hs_ticket_category=';BILLING_ISSUE' | jq -r .data.properties.hs_ticket_category",
+      "expect": {
+        "exit": 0,
+        "stdout": "BILLING_ISSUE;PRODUCT_ISSUE\nBILLING_ISSUE\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipeline_tasks",
+      "seq": 110000494,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot pipelines list --type tasks | jq -r '.label, (.stages[] | select(.metadata.isClosed == \"true\") | .label)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Task Pipeline\nCompleted\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_deal_closed",
+      "seq": 110000495,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects create --type deals --property dealname=Won --property dealstage=closedwon | jq -c '.data.properties | [.pipeline, (.closedate | type)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"default\",\"string\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_update_stage_back",
+      "seq": 110000496,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects update --type contacts 101 --property lifecyclestage=lead --dry-run > /scratch/p.json; hubspot objects update --type contacts 101 --property lifecyclestage=lead --digest $(jq -r .digest /scratch/p.json) --confirm 101 | jq -c '{ok,stage:.data.properties.lifecyclestage}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true,\"stage\":\"customer\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_email_twice",
+      "seq": 110000497,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "printf '%s\\n' '{\"properties\":{\"email\":\"zz@example.com\"}}' '{\"properties\":{\"email\":\"ZZ@example.com\"}}' | hubspot objects create --type contacts | jq -r '.error.message // .ok'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Contact already exists\nContact already exists\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_update_answer",
+      "seq": 110000498,
+      "targets": [
+        "cli-hubspot"
+      ],
+      "command": "hubspot objects update --type deals 302 --property description=Zz --dry-run > /scratch/p.json; hubspot objects update --type deals 302 --property description=Zz --digest $(jq -r .digest /scratch/p.json) --confirm 302 | jq -r '.data.properties | keys | join(\",\")'",
+      "expect": {
+        "exit": 0,
+        "stdout": "amount,createdate,dealstage,description,hs_lastmodifieddate,hs_object_id,pipeline\n",
+        "stderr": ""
       }
     }
   ]

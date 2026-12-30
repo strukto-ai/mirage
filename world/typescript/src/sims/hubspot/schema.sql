@@ -23,8 +23,9 @@ CREATE TABLE "HubSpotLink" (
   PRIMARY KEY ("tenant", "fromKind", "fromId", "toKind", "toId")
 );
 
--- What describes the account: kind is owners, properties/<type> or
--- pipelines/<type>.
+-- What describes the account: kind is owners, properties/<type>,
+-- pipelines/<type> or account. An account row's data goes over HubSpot's own
+-- example account, and its portalId, else 123456, is in every link.
 CREATE TABLE "HubSpotSetting" (
   "tenant" TEXT NOT NULL,
   "kind" TEXT NOT NULL,

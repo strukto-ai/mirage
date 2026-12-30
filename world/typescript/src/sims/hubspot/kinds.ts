@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PORTAL } from './config.ts'
+import type { ACCOUNT } from './config.ts'
 
-export interface Kind {
+// What a record's link needs of the account it is in.
+export type Account = Pick<typeof ACCOUNT, 'portalId' | 'uiDomain'>
+
+interface Kind {
   typeId: string
   // What HubSpot's messages call the type.
   legacy: string
@@ -103,9 +106,53 @@ export const KINDS: Record<string, Kind> = {
     searched: ['hs_task_body', 'hs_task_subject'],
     phones: [],
   },
+  products: {
+    typeId: '0-7',
+    legacy: 'PRODUCT',
+    shown: ['description', 'name', 'price'],
+    searched: ['name', 'description', 'price', 'hs_sku'],
+    phones: [],
+  },
+  // HubSpot names no searched property of a line item.
+  line_items: {
+    typeId: '0-8',
+    legacy: 'LINE_ITEM',
+    shown: ['amount', 'price', 'quantity'],
+    searched: [],
+    phones: [],
+  },
+  quotes: {
+    typeId: '0-14',
+    legacy: 'QUOTE',
+    shown: ['hs_expiration_date', 'hs_public_url_key', 'hs_status', 'hs_title'],
+    searched: [
+      'hs_sender_firstname',
+      'hs_sender_lastname',
+      'hs_proposal_slug',
+      'hs_title',
+      'hs_sender_company_name',
+      'hs_sender_email',
+      'hs_quote_number',
+      'hs_public_url_key',
+    ],
+    phones: [],
+  },
 }
 
-const RECORDS = new Set(['contacts', 'companies', 'deals', 'tickets'])
+// Each name a type goes by: its own, its ID, and the one HubSpot's messages use,
+// without its `_EVENT` too.
+const NAMES = new Map(
+  Object.entries(KINDS).flatMap(([kind, { typeId, legacy }]) =>
+    [kind, typeId, legacy.toLowerCase(), legacy.toLowerCase().replace('_event', '')].map(
+      (name): [string, string] => [name, kind],
+    ),
+  ),
+)
+
+/** The type a request names, in any case of letters. */
+export const kindOf = (name: string): string | undefined => NAMES.get(name.toLowerCase())
+
+const RECORDS = new Set(['contacts', 'companies', 'deals', 'tickets', 'products', 'line_items'])
 
 export const isRecord = (kind: string): boolean => RECORDS.has(kind)
 
@@ -127,6 +174,7 @@ export const LINK_TYPES: Record<string, Record<string, number>> = {
     emails: 197,
     meetings: 199,
     tasks: 203,
+    quotes: 70,
   },
   companies: {
     contacts: 280,
@@ -138,6 +186,7 @@ export const LINK_TYPES: Record<string, Record<string, number>> = {
     emails: 185,
     meetings: 187,
     tasks: 191,
+    quotes: 72,
   },
   deals: {
     contacts: 3,
@@ -149,6 +198,9 @@ export const LINK_TYPES: Record<string, Record<string, number>> = {
     emails: 209,
     meetings: 211,
     tasks: 215,
+    products: 630,
+    line_items: 19,
+    quotes: 63,
   },
   tickets: {
     contacts: 16,
@@ -190,6 +242,9 @@ export const LINK_TYPES: Record<string, Record<string, number>> = {
     meetings: 1093,
     tasks: 1309,
   },
+  products: { deals: 631 },
+  line_items: { deals: 20, quotes: 68 },
+  quotes: { line_items: 67, contacts: 69, companies: 71, deals: 64 },
 }
 
 export interface LinkType {
@@ -214,15 +269,15 @@ export const PRIMARY: Record<string, [LinkType, LinkType]> = {
 }
 
 /** The page HubSpot shows a record on; a meeting has none. */
-export function urlOf(kind: string, id: string): string {
-  const app = 'https://app.hubspot.com'
+export function urlOf(kind: string, id: string, { portalId, uiDomain }: Account): string {
+  const app = `https://${uiDomain}`
   const typeId = KINDS[kind]?.typeId ?? ''
   const filter = [{ property: 'hs_object_id', operator: 'EQ', value: id }]
   const filters = encodeURIComponent(JSON.stringify(filter))
-  if (isRecord(kind)) return `${app}/contacts/${PORTAL}/record/${typeId}/${id}`
-  if (kind === 'calls') return `${app}/calls/${PORTAL}/review/${id}`
-  if (kind === 'tasks') return `${app}/tasks/${PORTAL}/view/all/task/${id}`
-  if (kind === 'emails') return `${app}/contacts/${PORTAL}/objects/${typeId}?filters=${filters}`
+  if (isRecord(kind)) return `${app}/contacts/${portalId}/record/${typeId}/${id}`
+  if (kind === 'calls') return `${app}/calls/${portalId}/review/${id}`
+  if (kind === 'tasks') return `${app}/tasks/${portalId}/view/all/task/${id}`
+  if (kind === 'emails') return `${app}/contacts/${portalId}/objects/${typeId}?filters=${filters}`
   if (kind === 'meetings') return ''
-  return `${app}/contacts/${PORTAL}/objects/${typeId}/views/all/list?filters=${filters}`
+  return `${app}/contacts/${portalId}/objects/${typeId}/views/all/list?filters=${filters}`
 }
