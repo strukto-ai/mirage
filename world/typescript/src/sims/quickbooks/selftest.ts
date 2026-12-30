@@ -3058,6 +3058,24 @@ async function seeds(): Promise<void> {
     await report('BalanceSheet?date_macro=All'),
     await report('BalanceSheet'),
   )
+  const totals = async (when: string): Promise<string[]> => [
+    amountOf(await report(`BalanceSheet?${when}`), 'TOTAL ASSETS'),
+    amountOf(await report(`CustomerBalance?${when}`), 'TOTAL'),
+    ...(await report(`AgedReceivables?${when}`)).slice(-1),
+  ]
+  const [assets = ''] = await totals('date_macro=Today')
+  await post('invoice', { ...ONE, TxnDate: '2027-01-15' })
+  eq('an invoice dated ahead is not owed today', await totals('date_macro=Today'), [
+    assets,
+    '520.00',
+    'TOTAL|75.00|75.00|120.00|250.00|0.00|520.00',
+  ])
+  eq('but is on all dates, and not late', await totals('date_macro=All'), [
+    (Number(assets) + 75).toFixed(2),
+    '595.00',
+    'TOTAL|150.00|75.00|120.00|250.00|0.00|595.00',
+  ])
+  await reset()
   await post('account', { Id: '10', SyncToken: '0', sparse: true, Name: 'Kept Profit' })
   eq(
     'an empty balance sheet names the account past profit is kept in',

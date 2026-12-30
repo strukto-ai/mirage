@@ -220,21 +220,21 @@ class Report {
 
   // The day a report of what is owed is for, and what its header says of it.
   private asOf(fallback: string): { date: string; header: Fields; said: string } {
-    const said = this.query.get('report_date') ?? ''
-    if (said === '') {
+    const asked = this.query.get('report_date') ?? ''
+    if (asked === '') {
       const period = this.macro(fallback)
-      const date = period.macro === 'all' ? this.desk.today : period.end
-      return { date, header: spanOf(period), said: date }
+      const said = period.macro === 'all' ? this.desk.today : period.end
+      return { date: period.end, header: spanOf(period), said }
     }
-    const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(said) ?? []
-    if (year === undefined) throw missing(said, 'report_date')
+    const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(asked) ?? []
+    if (year === undefined) throw missing(asked, 'report_date')
     // A day its month doesn't have runs on into the next.
     const ms = new Date(0).setUTCFullYear(Number(year), Number(month) - 1, Number(day))
     const date = new Date(ms).toISOString()
     return {
       date: date.startsWith('+') ? ALWAYS.end : date.slice(0, 10),
-      header: { EndPeriod: said },
-      said,
+      header: { EndPeriod: asked },
+      said: asked,
     }
   }
 
@@ -652,8 +652,10 @@ class Report {
     const kind = name === 'AgedReceivables' ? 'Customer' : 'Vendor'
     const asOf = this.asOf('today')
     const columns = AGES.map(([title, key]) => column(title, 'Money', key))
+    // All dates takes in what is dated ahead, by its age today.
+    const from = asOf.header.DateMacro === ALWAYS.macro ? this.desk.today : asOf.date
     return this.owing(name, kind, asOf, columns, (day) => {
-      const late = (Date.parse(asOf.date) - Date.parse(day)) / 86_400_000
+      const late = (Date.parse(from) - Date.parse(day)) / 86_400_000
       return late <= 0 ? 0 : Math.min(Math.ceil(late / 30), 4)
     })
   }
@@ -661,7 +663,6 @@ class Report {
   balances(name: 'CustomerBalance' | 'VendorBalance'): Fields {
     const kind = name === 'CustomerBalance' ? 'Customer' : 'Vendor'
     const asOf = this.asOf('all')
-    if (asOf.header.DateMacro === ALWAYS.macro) asOf.date = ALWAYS.end
     return this.owing(name, kind, asOf, [], () => 0)
   }
 
