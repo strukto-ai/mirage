@@ -23,6 +23,31 @@ from mirage.server.ssh.config import SSHConfig
 from mirage.server.ssh.server import MirageSSHServer, start_ssh_server
 
 
+class SigningKeyPair(asyncssh.SSHKeyPair):
+    """A key pair that offers one key and signs with another.
+
+    Args:
+        offered (asyncssh.SSHKey): the key the server is asked to admit.
+        signer (asyncssh.SSHKey): the key that makes the signatures.
+    """
+
+    def __init__(
+        self, offered: asyncssh.SSHKey, signer: asyncssh.SSHKey
+    ) -> None:
+        super().__init__(
+            offered.algorithm,
+            offered.algorithm,
+            offered.sig_algorithms,
+            offered.sig_algorithms,
+            offered.public_data,
+            None,
+        )
+        self._signer = signer
+
+    def sign(self, data: bytes) -> bytes:
+        return self._signer.sign(data, self.sig_algorithm)
+
+
 @pytest.mark.asyncio
 async def test_an_authorized_key_logs_in(ssh):
     async with ssh.connect() as conn:
@@ -35,6 +60,34 @@ async def test_a_stranger_key_is_refused(ssh):
     stranger = asyncssh.generate_private_key("ssh-ed25519")
     with pytest.raises(asyncssh.PermissionDenied):
         async with ssh.connect(key=stranger):
+            pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        "ssh-ed25519",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "ssh-rsa",
+    ],
+)
+async def test_an_authorized_key_of_each_type_logs_in(ssh, algorithm):
+    key = asyncssh.generate_private_key(algorithm)
+    ssh.config.authorized_keys_file.write_bytes(key.export_public_key())
+    async with ssh.connect(key=key) as conn:
+        assert (await conn.run("echo in")).stdout == "in\n"
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_signature_is_refused(ssh):
+    async with ssh.connect(key=SigningKeyPair(ssh.key, ssh.key)):
+        pass
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    with pytest.raises(asyncssh.PermissionDenied):
+        async with ssh.connect(key=SigningKeyPair(ssh.key, other)):
             pass
 
 
