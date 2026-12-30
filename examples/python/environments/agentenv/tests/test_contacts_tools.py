@@ -564,6 +564,15 @@ async def test_a_copy_cut_short_is_not_made_twice():
     assert (await env.contacts_list_other_contacts())["total"] == 0
 
 
+async def test_only_what_a_copy_left_is_cleared():
+    api = People()
+    env = contacts(api)
+    env.company.rows.append(contact("c1", "Kim", "Oh"))
+    await env.contacts_add_new_contact("Ben", "Ortiz")
+    await env.contacts_get_contacts()
+    assert {"people/c1", "people/c1.0"} <= {r["id"] for r in api.rows}
+
+
 async def test_one_can_copy_the_other_contact_that_is_oneself():
     env = contacts(People())
     env.company.rows[0] = contact("a1", "", "", email=PAT, source=OTHER)

@@ -330,13 +330,15 @@ class ContactsTools(SignedIn):
         for source, people in ((OTHER, others), (CONTACT, mine)):
             for person in people:
                 resource = person["resourceName"]
-                own, _, given = resource.rpartition("/")[2].partition(".")
+                named = resource.rpartition("/")[2]
+                own, _, given = named.partition(".")
                 row = wire.contact_row(person, own, source)
                 if not given:
                     row["owner_email"] = user
-                if own in found:
+                left = found.get(own)
+                if left and left.resource == f"otherContacts/{named}":
                     # A copy cut short left the Other contact it was made of.
-                    await self.drop(found[own])
+                    await self.drop(left)
                 found[own] = Held(row, resource, person["etag"])
         return found
 
