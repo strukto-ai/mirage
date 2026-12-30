@@ -93,7 +93,7 @@ The envs `mirage-slack`, `mirage-gmail`, `mirage-gcalendar` and `mirage-contacts
 - Two of Slack's tools are missing, `slack_send_message_draft` and `slack_read_canvas`, as the mock keeps no drafts and no canvases.
 - Calendars are in the time zone the data gives them, America/Chicago. The benchmark's server puts every calendar in UTC, so there an agenda's days begin at UTC's midnight.
 - A guest has a copy of the event on their own calendar, and can answer there. The benchmark keeps an event on its organizer's calendar alone.
-- Everyone has contacts of their own, which start as the company's. An edit or a deletion is that person's alone, while the benchmark's published contacts are one list that everyone changes. An Other contact gets a new ID when it is copied to someone's contacts.
+- Everyone has contacts of their own, which start as the company's. An edit or a deletion is that person's alone, while the benchmark's published contacts are one list that everyone changes.
 - A refusal from Calendar says why in the API's own words where the mock has them, so some differ from the benchmark's.
 - An event whose time changes asks its guests again, as Google does: their answers go back to `needsAction`. The benchmark keeps the answers.
 - `gcal_search_events` and `gcal_list_calendars` cover the caller's calendar list. As on Google, a calendar shared with the whole domain is not on it, though it can be read by its ID.

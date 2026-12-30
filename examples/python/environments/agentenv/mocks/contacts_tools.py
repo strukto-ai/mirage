@@ -327,7 +327,8 @@ class ContactsTools(SignedIn):
             "otherContacts",
             readMask=",".join(wire.OTHER_READ),
         )
-        for source, people in ((CONTACT, mine), (OTHER, others)):
+        # A copy cut short leaves both, and the contact is the one it made.
+        for source, people in ((OTHER, others), (CONTACT, mine)):
             for person in people:
                 resource = person["resourceName"]
                 own, _, given = resource.rpartition("/")[2].partition(".")
@@ -729,7 +730,7 @@ class ContactsTools(SignedIn):
         self, contact_id: str
     ) -> dict:
         """Make an Other contact one of your contacts, where it can be
-        edited. It gets a new contact_id.
+        edited.
 
         Args:
             contact_id (str): its ID in contacts_list_other_contacts.
@@ -743,16 +744,22 @@ class ContactsTools(SignedIn):
                 f"{contact_id} is not an Other contact.",
                 "contact_id",
             )
-        # Google's own copy leaves out when the contact was made.
-        made = await self.api(
-            "POST", "people:createContact", wire.person_fields(held.row)
-        )
+        # Google's own copy has a new ID; the benchmark's keeps it.
+        fields = wire.person_fields(held.row)
+        fields["memberships"] = [wire.member(wire.MY_CONTACTS)]
+        made = {
+            "id": f"people/{held.resource.rpartition('/')[2]}",
+            "source": CONTACT,
+            "owner": self.user().strip(),
+            "fields": fields,
+            "updated": wire.seconds(await self.now()),
+        }
+        await self.mock.add({"persons": [made]})
         await self.drop(held)
-        copied = made["resourceName"].rpartition("/")[2]
         return {
-            "contact_id": copied,
+            "contact_id": contact_id,
             "message": "Contact copied to My Contacts.",
-            "contact": await self.reread(copied),
+            "contact": await self.reread(contact_id),
         }
 
     @tool()

@@ -430,7 +430,7 @@ async def test_copies_at_once_make_one_contact():
         env.contacts_copy_other_contact_to_my_contacts("a3"),
         env.contacts_copy_other_contact_to_my_contacts("a3"),
     )
-    assert said(copies[1])["error"]["code"] == "not_found"
+    assert said(copies[1])["error"]["code"] == "invalid_field"
     found = await env.contacts_search_contacts("val@pools")
     assert found["total"] == 1
 
@@ -538,9 +538,33 @@ async def test_a_copied_other_contact_is_one_of_the_contacts_alone():
     assert copied["contact"]["email"] == "val@pools.com"
     assert (await env.contacts_list_other_contacts())["total"] == 0
     found = await env.contacts_search_contacts("val@pools")
-    assert [r["contact_id"] for r in found["contacts"]] == [
-        copied["contact_id"]
-    ]
+    assert [r["contact_id"] for r in found["contacts"]] == ["a3"]
+    assert copied["contact_id"] == "a3"
+
+
+async def test_a_copy_cut_short_is_not_made_twice():
+    env = contacts(People())
+    await env.contacts_get_contacts()
+    drop = env.drop
+
+    async def cut(held: Any) -> None:
+        raise asyncio.CancelledError
+
+    env.drop = cut
+    with pytest.raises(asyncio.CancelledError):
+        await env.contacts_copy_other_contact_to_my_contacts("a3")
+    env.drop = drop
+    await env.contacts_copy_other_contact_to_my_contacts("a3")
+    assert (await env.contacts_search_contacts("val@pools"))["total"] == 1
+    assert (await env.contacts_list_other_contacts())["total"] == 0
+
+
+async def test_one_can_copy_the_other_contact_that_is_oneself():
+    env = contacts(People())
+    env.company.rows[0] = contact("a1", "", "", email=PAT, source=OTHER)
+    copied = await env.contacts_copy_other_contact_to_my_contacts("a1")
+    assert copied["contact"]["is_user"]
+    assert (await env.contacts_get_contacts())["total"] == 2
 
 
 async def test_an_edit_that_changes_nothing_is_not_a_change():
