@@ -56,6 +56,14 @@ describe('decodeAnsiC', () => {
     expect(decodeAnsiC(content)).toBe(expected)
   })
 
+  it.each([
+    ['\\cß', [0x03, 0x9f]],
+    ['\\cé', [0x03, 0xa9]],
+    ['\\c😀x', [0x10, 0x9f, 0x98, 0x80, 0x78]],
+  ])('masks the first byte of the operand of %j', (content, expected) => {
+    expect(encodeText(decodeAnsiC(content))).toEqual(new Uint8Array(expected))
+  })
+
   it('consumes an escaped backslash as one control operand', () => {
     // \c\\ is ctrl-backslash and both characters belong to the operand;
     // \c\n is ctrl-backslash followed by a literal n (bash 5.2).

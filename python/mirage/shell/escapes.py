@@ -141,10 +141,11 @@ def decode_ansi_c(content: str) -> str:
     bytes, \\u and \\U values UTF-8-encoded (surrogates and
     values past Unicode come out as raw UTF-8-shaped bytes), \\cX
     control characters (X of ``?`` is DEL, an escaped backslash counts
-    as one operand), and any other or incomplete escape kept verbatim,
-    backslash included. A NUL truncates the rest of this word segment,
-    the C-string behavior; the segment alone is cut, so ``x$'a\\0b'y``
-    still expands to ``xay``.
+    as one operand, and only the first byte of a longer character is
+    masked), and any other or incomplete escape kept verbatim, backslash
+    included. A NUL truncates the rest of this word segment, the C-string
+    behavior; the segment alone is cut, so ``x$'a\\0b'y`` still expands
+    to ``xay``.
 
     Args:
         content (str): the text between ``$'`` and the closing quote.
@@ -210,10 +211,11 @@ def decode_ansi_c(content: str) -> str:
                 # \c\\ spells an escaped backslash operand; both
                 # characters belong to it.
                 i += 1
-            value = 0x7F if operand == "?" else ord(operand.upper()) & 0x1F
+            first, *rest = encode_text(operand)
+            value = 0x7F if operand == "?" else first & 0x1F
             if value == 0:
                 return _as_text(out)
-            out.append(chr(value))
+            out.append(chr(value) + "".join(map(byte_char, rest)))
             continue
         out.append(char + marker)
         i += 2
