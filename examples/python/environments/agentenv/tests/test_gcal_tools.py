@@ -432,6 +432,43 @@ async def test_an_answer_with_no_copy_leaves_the_event_of_the_same_id():
     assert (refused["code"], api.calls) == (403, [])
 
 
+@pytest.mark.parametrize(
+    ("mine", "answered"),
+    [
+        ({}, True),
+        ({"organizer": {"email": PAT, "self": True}}, False),
+        ({"start": {"dateTime": "2026-07-08T07:00:00-05:00"}}, False),
+        ({"iCalUID": "other@google.com"}, False),
+    ],
+)
+async def test_a_guest_answers_from_a_calendar_that_hides_the_organizer(
+    mine, answered
+):
+    copy = event("v1", organizer={"email": VAL}, attendees=[{"email": PAT}])
+    busy = {**copy, "visibility": "private"}
+    del busy["organizer"], busy["attendees"]
+    api = Api({PAT: [{**copy, **mine}], SAM: [busy]}, "freeBusyReader")
+    done = await calendar(api).gcal_respond_to_event(
+        SAM, "v1", PAT, "accepted"
+    )
+    if answered:
+        [(_, path, _)] = api.calls
+        assert path == f"calendars/{PAT}/events/v1"
+    else:
+        assert (said(done)["code"], api.calls) == (404, [])
+
+
+async def test_an_answer_needs_the_same_icaluid_too():
+    held = {"organizer": {"email": SAM}, "attendees": [{"email": PAT}]}
+    other = event("abcde", iCalUID="x@google.com", **held)
+    copy = event("p1", iCalUID="y@google.com", **held)
+    theirs = event("abcde", iCalUID="y@google.com", **held)
+    api = Api({PAT: [other, copy], SAM: [theirs]}, "reader")
+    await calendar(api).gcal_respond_to_event(SAM, "abcde", PAT, "accepted")
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/p1"
+
+
 def repeated(named: str, *days: str, series: bool = True) -> list[dict]:
     """A daily event of Sam's that Pat is a guest of, and its instances.
 

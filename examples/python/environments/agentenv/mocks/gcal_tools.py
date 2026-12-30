@@ -1514,9 +1514,8 @@ class CalendarTools(Proxied, SignedIn, Jobs):
             event_id (str): the event's ID there.
         """
         theirs = await self.found(given, event_id) or {}
-        host = (wire.host_of(theirs) or given).lower()
         same = await self.found(me, event_id)
-        if same is not None and wire.host_of(same).lower() == host:
+        if same is not None and wire.same_event(same, theirs, given, me):
             return same
         uid = theirs.get("iCalUID") or f"{event_id}@google.com"
         _, listed = await self.listing(me)
@@ -1524,7 +1523,7 @@ class CalendarTools(Proxied, SignedIn, Jobs):
             event
             for event in listed
             if event.get("iCalUID") == uid
-            and wire.host_of(event).lower() == host
+            and wire.same_event(event, theirs, given, me)
         ]
         # A series and its instances share the iCalUID.
         slot = wire.as_row(theirs.get("originalStartTime"))

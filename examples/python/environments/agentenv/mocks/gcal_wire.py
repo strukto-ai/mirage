@@ -456,6 +456,30 @@ def host_of(event: Row) -> str:
     return as_row(event.get("organizer")).get("email") or ""
 
 
+def same_event(event: Row, theirs: Row, given: str, me: str) -> bool:
+    """Whether an event of the caller's is their copy of one on another
+    calendar. Two events can have one ID, and the iCalUID made from it.
+
+    Args:
+        event (Row): the caller's.
+        theirs (Row): the other, empty when the caller can't see it.
+        given (str): the calendar it is on.
+        me (str): the caller.
+    """
+    if theirs and event.get("iCalUID") != theirs.get("iCalUID"):
+        return False
+    host, named = host_of(event).lower(), host_of(theirs)
+    if named or not theirs:
+        return host == (named or given).lower()
+    # The organizer is hidden: theirs, or another guest's at the same time.
+    return host == given.lower() or (
+        host != me.lower()
+        and all(
+            moment(event[k]) == moment(theirs[k]) for k in ("start", "end")
+        )
+    )
+
+
 def busy_rule(calendar: str, owner: str) -> Row:
     """The rule by which everyone in a person's domain sees when they are
     busy, as on the benchmark's server.
