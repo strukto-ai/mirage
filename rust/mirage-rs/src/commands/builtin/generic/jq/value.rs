@@ -5,12 +5,12 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Deref;
 use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
-use foldhash::fast::RandomState;
+use foldhash::fast::{FixedState, RandomState};
 
 use super::meter::{self, Charge};
 
@@ -414,6 +414,13 @@ const BASE: usize = 16;
 /// Up to this many fields an object keeps no index: a lookup scans them,
 /// which costs about what hashing the key does and saves the table.
 const SCAN: usize = 8;
+/// The bytes a digest reads at each end of a string.
+const DIGESTED_BYTES: usize = 64;
+/// How many items of an array a digest reads. It looks inside the values of
+/// an object that has no more fields than this.
+const DIGESTED_ITEMS: usize = 8;
+/// An object with more fields than this is digested by their number alone.
+const DIGESTED_FIELDS: usize = 64;
 /// The most distinct keys a parse shares between the objects it builds.
 const SHARED_KEYS: usize = 4096;
 /// The longest key a parse shares, so the keys it keeps hold at most
@@ -1108,6 +1115,23 @@ impl Object {
         self.entries.get(at).map(|(k, v)| (k, v))
     }
 
+    /// Sums the digests of its fields, so their order does not matter.
+    fn digest(&self, depth: usize, budget: &mut u64) -> u64 {
+        let depth = if self.len() > DIGESTED_ITEMS {
+            0
+        } else {
+            depth
+        };
+        let mut sum = 0u64;
+        for (key, value) in self.iter() {
+            let mut hasher = FixedState::default().build_hasher();
+            digest_text(key, &mut hasher);
+            value.digest(depth, budget).hash(&mut hasher);
+            sum = sum.wrapping_add(hasher.finish());
+        }
+        sum
+    }
+
     pub(crate) fn sorted_keys(&self) -> Vec<&Key> {
         let mut keys: Vec<&Key> = self.entries.iter().map(|(k, _)| k).collect();
         keys.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
@@ -1376,6 +1400,35 @@ impl Value {
         }
     }
 
+    /// A hash that equal values share. It reads a bounded part of the value,
+    /// at most `depth` levels deep, and spends `budget` on it.
+    pub(crate) fn digest(&self, depth: usize, budget: &mut u64) -> u64 {
+        *budget = budget.saturating_sub(1);
+        let mut hasher = FixedState::default().build_hasher();
+        self.rank().hash(&mut hasher);
+        match self {
+            Self::Null | Self::False | Self::True => {}
+            // Adding zero turns -0 into 0.
+            Self::Number(number) => (number.value + 0.0).to_bits().hash(&mut hasher),
+            Self::String(text) => digest_text(text, &mut hasher),
+            Self::Array(items) => {
+                items.len().hash(&mut hasher);
+                if depth > 0 {
+                    for item in items.iter().take(DIGESTED_ITEMS) {
+                        item.digest(depth - 1, budget).hash(&mut hasher);
+                    }
+                }
+            }
+            Self::Object(fields) => {
+                fields.len().hash(&mut hasher);
+                if depth > 0 && fields.len() <= DIGESTED_FIELDS {
+                    fields.digest(depth - 1, budget).hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finish()
+    }
+
     pub(crate) fn truthy(&self) -> bool {
         !matches!(self, Self::Null | Self::False)
     }
@@ -1466,6 +1519,13 @@ impl Value {
         out.extend(delim);
         out
     }
+}
+
+fn digest_text(text: &str, hasher: &mut impl Hasher) {
+    let bytes = text.as_bytes();
+    bytes.len().hash(hasher);
+    bytes[..bytes.len().min(DIGESTED_BYTES)].hash(hasher);
+    bytes[bytes.len().saturating_sub(DIGESTED_BYTES)..].hash(hasher);
 }
 
 /// Write `text` as the inside of a JSON string: what needs no escape a run

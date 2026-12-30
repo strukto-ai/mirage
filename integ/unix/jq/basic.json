@@ -847,6 +847,25 @@
         "c",
         "n"
       ]
+    },
+    {
+      "id": "jq_subtraction_of_long_arrays",
+      "seq": 701231,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "timeout 5 jq -n '[range(1e5)] - [range(5e4; 15e4)] | length'; echo code=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "50000\ncode=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n"
+      ]
     }
   ]
 }

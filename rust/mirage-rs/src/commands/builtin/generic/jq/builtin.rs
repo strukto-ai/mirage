@@ -1135,32 +1135,72 @@ fn minus(a: &Value, b: &Value) -> Answer {
     }
 }
 
-/// One array subtraction in progress: binop_minus scans `b` for each item
-/// of `a`, which two long arrays make quadratic, so the scan stops when
-/// the step budget runs out and goes on at the next drain.
+/// One array subtraction in progress. It stops when the step budget runs
+/// out and goes on at the next drain.
 pub(crate) struct Subtracting {
     from: Arc<List>,
     without: Arc<List>,
+    digests: Digests,
     at: usize,
-    against: usize,
+    against: Option<usize>,
     kept: Vec<Value>,
     comparing: Option<Comparing>,
     charge: Charge,
 }
 
+/// The items of an array in chains by digest: an item can only equal those
+/// in its own chain. A link is an item's position plus one, and 0 ends a chain.
+struct Digests {
+    /// The first link of each chain; a power of two of them, for the mask.
+    heads: Vec<usize>,
+    next: Vec<usize>,
+    _charge: Charge,
+}
+
+impl Digests {
+    const DEPTH: usize = 2;
+
+    fn new(len: usize) -> Self {
+        let heads = len.next_power_of_two();
+        Self {
+            _charge: Charge::open((heads + len) * std::mem::size_of::<usize>()),
+            heads: vec![0; heads],
+            next: Vec::with_capacity(len),
+        }
+    }
+
+    fn chain(&self, item: &Value, budget: &mut u64) -> usize {
+        item.digest(Self::DEPTH, budget) as usize & (self.heads.len() - 1)
+    }
+
+    fn head(&self, item: &Value, budget: &mut u64) -> usize {
+        self.heads[self.chain(item, budget)]
+    }
+
+    fn push(&mut self, item: &Value, budget: &mut u64) {
+        let chain = self.chain(item, budget);
+        self.next.push(self.heads[chain]);
+        self.heads[chain] = self.next.len();
+    }
+}
+
 impl Subtracting {
-    /// The scan `_minus`'s operands ask for, when both are arrays.
+    /// The scan `_minus`'s operands ask for, when both are arrays and the
+    /// first is not empty.
     pub(crate) fn begin(args: &[Value]) -> Option<Subtracting> {
         match (args.get(1), args.get(2)) {
-            (Some(Value::Array(from)), Some(Value::Array(without))) => Some(Subtracting {
-                from: Arc::clone(from),
-                without: Arc::clone(without),
-                at: 0,
-                against: 0,
-                kept: Vec::new(),
-                comparing: None,
-                charge: Charge::open(0),
-            }),
+            (Some(Value::Array(from)), Some(Value::Array(without))) if !from.is_empty() => {
+                Some(Subtracting {
+                    from: Arc::clone(from),
+                    without: Arc::clone(without),
+                    digests: Digests::new(without.len()),
+                    at: 0,
+                    against: None,
+                    kept: Vec::new(),
+                    comparing: None,
+                    charge: Charge::open(0),
+                })
+            }
             _ => None,
         }
     }
@@ -1172,8 +1212,20 @@ impl Subtracting {
                 return None;
             }
             *budget -= 1;
+            if meter::should_pause() {
+                *budget = 0;
+                return None;
+            }
+            if let Some(other) = self.without.get(self.digests.next.len()) {
+                self.digests.push(other, budget);
+                continue;
+            }
             let item = &self.from[self.at];
-            if let Some(other) = self.without.get(self.against) {
+            let link = *self
+                .against
+                .get_or_insert_with(|| self.digests.head(item, budget));
+            if link > 0 {
+                let other = &self.without[link - 1];
                 if *budget == 0 {
                     *budget = 1;
                 }
@@ -1184,9 +1236,9 @@ impl Subtracting {
                 self.comparing = None;
                 if answer.is_ok_and(|order| order == Ordering::Equal) {
                     self.at += 1;
-                    self.against = 0;
+                    self.against = None;
                 } else {
-                    self.against += 1;
+                    self.against = Some(self.digests.next[link - 1]);
                 }
             } else {
                 self.kept.push(item.clone());
@@ -1197,7 +1249,7 @@ impl Subtracting {
                     return None;
                 }
                 self.at += 1;
-                self.against = 0;
+                self.against = None;
             }
         }
         self.charge.set(0);
@@ -3005,12 +3057,113 @@ mod tests {
         let from = Value::array(vec![Value::number(-1.0)]);
         let without = Value::array((0..100000).map(|i| Value::number(f64::from(i))).collect());
         let mut task = Subtracting::begin(&[Value::Null, from, without]).unwrap();
-        assert!(task.run(&mut 1).is_none());
-        assert_eq!(task.at, 0);
-        assert!(task.against <= 1);
-        assert!(task.kept.is_empty());
-        assert!(task.run(&mut 1).is_none());
-        assert_eq!(task.at, 0);
-        assert!(task.against <= 1);
+        for taken in 1..=2 {
+            assert!(task.run(&mut 1).is_none());
+            assert_eq!(task.at, 0);
+            assert_eq!(task.digests.next.len(), taken);
+            assert!(task.kept.is_empty());
+        }
+    }
+
+    #[test]
+    fn array_subtraction_stops_at_the_memory_limit() {
+        let meter = Arc::new(Meter::limited(60000));
+        let _installed = meter::install(&meter);
+        let numbers = Value::array((0..1000).map(|i| Value::number(f64::from(i))).collect());
+        let nulls = Value::array(vec![Value::Null; 1000]);
+        let args = [Value::Null, numbers, nulls];
+        assert!(!meter.exceeded());
+        let mut task = Subtracting::begin(&args).unwrap();
+        assert!(meter.exceeded());
+        assert!(task.run(&mut { u64::MAX }).is_none());
+        assert!(task.digests.next.is_empty());
+        drop(task);
+        drop(args);
+        assert_eq!(meter.live(), 0);
+    }
+
+    #[test]
+    fn array_subtraction_keeps_what_comparing_every_pair_does() {
+        let literal = |text| Value::Number(Number::literal(text));
+        let array = |items: &[Value]| Value::array(items.to_vec());
+        let object = |fields: &[(&str, Value)]| {
+            let mut object = Object::default();
+            for (key, value) in fields {
+                object.insert((*key).into(), value.clone());
+            }
+            Value::object(object)
+        };
+        let nan = array(&[Value::number(f64::NAN)]);
+        let long = |middle: &str| Value::string(["x".repeat(99), "y".repeat(99)].join(middle));
+        let nine = |last| [vec![Value::Null; 8], vec![last]].concat();
+        let scalars = [
+            Value::Null,
+            Value::False,
+            Value::True,
+            Value::number(0.0),
+            Value::number(-0.0),
+            literal("-0"),
+            literal("0.0"),
+            Value::number(1.0),
+            literal("1"),
+            literal("1.00000000000000000001"),
+            Value::number(1e20),
+            literal("100000000000000000001"),
+            literal("100000000000000000002"),
+            literal("1e1000"),
+            literal("1e1001"),
+            Value::number(f64::NAN),
+            Value::string(""),
+            Value::string("1"),
+            long("a"),
+            long("b"),
+        ];
+        let mut values = scalars.to_vec();
+        values.extend(scalars.iter().map(|item| array(std::slice::from_ref(item))));
+        values.extend(scalars.iter().map(|item| array(&nine(item.clone()))));
+        values.extend(scalars.iter().map(|item| object(&[("a", item.clone())])));
+        for keys in [
+            ["a", "b", "c", "d", "e", "f", "g", "h", "i"],
+            ["i", "h", "g", "f", "e", "d", "c", "b", "a"],
+        ] {
+            let wide = |item: &Value| object(&keys.map(|key| (key, item.clone())));
+            values.extend(scalars.iter().map(wide));
+        }
+        for last in [Value::Null, Value::True] {
+            let mut fields = Object::default();
+            for at in 0..64 {
+                fields.insert(at.to_string().as_str().into(), Value::Null);
+            }
+            fields.insert("last".into(), last);
+            values.push(Value::object(fields));
+        }
+        let deep = |item: &Value| array(&[array(&[array(std::slice::from_ref(item))])]);
+        values.extend(scalars.iter().map(deep));
+        values.extend([
+            nan.clone(),
+            nan,
+            array(&[]),
+            object(&[]),
+            object(&[("a", Value::Null), ("b", Value::True)]),
+            object(&[("b", Value::True), ("a", Value::Null)]),
+            object(&[("a", Value::True), ("b", Value::Null)]),
+        ]);
+        for step in 1..=values.len() {
+            let without: Vec<Value> = values.iter().step_by(step).cloned().collect();
+            let want: Vec<usize> = (0..values.len())
+                .filter(|&at| !without.iter().any(|other| values[at].equals(other)))
+                .collect();
+            let args = [Value::Null, array(&values), array(&without)];
+            for budget in [1, 5, u64::MAX] {
+                let mut task = Subtracting::begin(&args).unwrap();
+                let kept = loop {
+                    if let Some(answer) = task.run(&mut { budget }) {
+                        break answer.unwrap_or_else(|_| unreachable!());
+                    }
+                };
+                let want = want.iter().map(|&at| values[at].clone()).collect();
+                assert_eq!(format!("{kept:?}"), format!("{:?}", Value::array(want)));
+            }
+        }
     }
 }
