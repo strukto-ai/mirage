@@ -2317,12 +2317,13 @@ async function writes(at: string): Promise<void> {
     await each(['zz-0', 'zz-1'], async (pipeline) => {
       const row = (await create(at, 'deals', { pipeline, dealstage: 'zz-alike' })) as Row
       const moved = { pipeline: 'zz-0', dealstage: 'zz-alike' }
-      const [closed] = (await after('deals', row.id, moved, 'closedate')) as JsonValue[]
-      return [row.properties.closedate !== undefined, closed !== null]
+      const held = await after('deals', row.id, moved, 'pipeline', 'closedate')
+      const [now, closed] = held as JsonValue[]
+      return [row.properties.closedate !== undefined, now!, closed !== null]
     }),
     [
-      [true, true],
-      [false, true],
+      [true, 'zz-0', true],
+      [false, 'zz-0', true],
     ],
   )
   await ask(at, '/_world/rows', {
