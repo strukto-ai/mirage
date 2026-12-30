@@ -20,6 +20,8 @@ MOCK_PORT = 8090
 PROXIED_PORT = 8091
 # The one key Mirage's HubSpot mock takes.
 HUBSPOT_TOKEN = "pat-integ"
+# A key its QuickBooks mock takes, for the one set of books it holds.
+QUICKBOOKS_TOKEN = "simworld-default"
 # Google Workspace's services.
 GOOGLE = (
     "gdrive",
@@ -341,6 +343,8 @@ def key(service: str, user: str) -> str:
     """
     if service in GOOGLE:
         return f"default:{user}"
+    if service == "quickbooks":
+        return QUICKBOOKS_TOKEN
     return HUBSPOT_TOKEN if service == "hubspot" else user
 
 

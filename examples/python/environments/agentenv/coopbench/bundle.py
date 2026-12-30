@@ -35,6 +35,7 @@ OURS = {
     "coopbench-star-pm-v1-gmail-server": "gmail",
     "coopbench-star-pm-v1-gcalendar-server": "gcalendar",
     "coopbench-star-pm-v1-contacts-server": "contacts",
+    "coopbench-star-pm-v2-quickbooks-server": "quickbooks",
 }
 SERVICES = (
     '["linear", "airtable", "hubspot", "gdrive", "slack", "gmail", "gcal"]'
@@ -44,7 +45,7 @@ SSH_PORT = 2222
 # it reaches it at (mirage-ssh's HostKeyAlias).
 HOST_ALIAS = "mirage-vfs"
 REF_ARG = "ARG MIRAGE_REF=main"
-BESIDE = '"coopbench-star-pm-v2-quickbooks-server",'
+BESIDE = '"mirage-quickbooks",'
 # The benchmark's own delivery of a share into Gmail, from its Drive
 # server, which the Drive env's emails run (mocks/notice.py imports it as
 # ``mocks.benchmark``), and what the Gmail, Calendar and Contacts envs share

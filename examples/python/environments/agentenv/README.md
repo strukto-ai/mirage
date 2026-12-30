@@ -34,7 +34,7 @@ The workspaces live on a Mirage daemon that `main.py` runs beside the env, with 
 
 ## Services on Mirage's mocks
 
-`mocks/` serves Linear, Airtable, HubSpot, Slack and Google's Drive, Docs, Sheets, Gmail, Calendar and Contacts from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do. The agent reaches Linear, Airtable, HubSpot, Drive, Docs and Sheets through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). Slack, Gmail, Calendar and Contacts are below. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone. Since they write to the mocks past the workspace, each mount keeps what it read for a second at most (`READ_TTL`), rather than Mirage's default ten minutes, so the agent sees their changes on its next command.
+`mocks/` serves Linear, Airtable, HubSpot, Slack, QuickBooks and Google's Drive, Docs, Sheets, Gmail, Calendar and Contacts from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do. The agent reaches Linear, Airtable, HubSpot, Drive, Docs and Sheets through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). Slack, Gmail, Calendar, Contacts and QuickBooks are below. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone. Since they write to the mocks past the workspace, each mount keeps what it read for a second at most (`READ_TTL`), rather than Mirage's default ten minutes, so the agent sees their changes on its next command.
 
 Those tools answer as the benchmark's servers do, so a colleague or a judge reads what it would read there: the same rows and envelopes (a Linear issue with its status, labels and history, an Airtable select as its choice, a Drive file with its people's names), the same search and paging, the same IDs (HubSpot's minted from each record's key, Linear's and Drive's permissions derived as they are there), and times in the env's zone. The Google mocks also put their accounts on the roster the benchmark's Google servers share, which Contacts and Gmail check a caller against.
 
@@ -51,7 +51,10 @@ Those tools answer as the benchmark's servers do, so a colleague or a judge read
 | `mocks/slack.py`                                           | the published Slack as rows of Mirage's mock, and the gate its reads pass                               |
 | `mocks/personal.py`                                        | the gate the reads of a person's mailbox and calendars pass                                             |
 | `mocks/*_writes.py`, `mocks/gateway.py`                    | a CLI's write to Slack, Gmail or Calendar as the benchmark's tool's call at the gateway                 |
-| `mocks/*_tools.py`                                         | the benchmark's tools of Slack, Gmail, Calendar and Contacts, on Mirage's mocks                         |
+| `mocks/*_tools.py`                                         | the benchmark's tools of Slack, Gmail, Calendar, Contacts and QuickBooks, on Mirage's mocks             |
+| `mocks/quickbooks.py`                                      | QuickBooks' loader, its reads and its writes                                                            |
+| `mocks/quickbooks_books.py`                                | the mock's rows as the books the benchmark's server keeps, balances and postings included               |
+| `mocks/quickbooks_query.py`, `mocks/quickbooks_reports.py` | QuickBooks' searches and reports                                                                        |
 | `mocks/company.py`                                         | the database the benchmark's Google servers share: accounts, mail and contacts                          |
 | `mocks/jobs.py`                                            | the answers a tool that submits a job keeps for its caller                                              |
 | `mocks/landing.py`                                         | the Gmail tables the benchmark's other servers write their emails into                                  |
@@ -71,7 +74,7 @@ image = { dockerfile = "mocks/Dockerfile" }
 
 Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive", "slack", "gmail", "gcal"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`. `coopbench/bundle.py` does all of this (below).
 
-A gateway tool that does something no CLI or mount does stays too (`GATEWAY_KEPT` in `services.py`), such as uploading a Drive file's content or searching HubSpot for a word. QuickBooks stays on the benchmark's server, and the agent's `gws` refuses `people`, and `gmail` or `calendar` when `VFS_SERVICES` leaves it out. Scores on this setup don't compare with the public leaderboard's. `--mocks-ref` builds the mocks from another commit than the workspace's Mirage.
+A gateway tool that does something no CLI or mount does stays too (`GATEWAY_KEPT` in `services.py`), such as uploading a Drive file's content or searching HubSpot for a word. The agent's `gws` refuses `people`, and `gmail` or `calendar` when `VFS_SERVICES` leaves it out. Scores on this setup don't compare with the public leaderboard's. `--mocks-ref` builds the mocks from another commit than the workspace's Mirage.
 
 With services on mocks, the `vfs` env looks every second for lines an agent has run over SSH, and makes one `get_time` call at the gateway as them when there are new ones, because the judges take a message that came after a person's last logged call as one they never saw, and a line that only reads a mount or runs a service's CLI logs none.
 
@@ -97,6 +100,28 @@ The envs `mirage-slack`, `mirage-gmail`, `mirage-gcalendar` and `mirage-contacts
 - A refusal from Calendar says why in the API's own words where the mock has them, so some differ from the benchmark's.
 - An event whose time changes asks its guests again, as Google does: their answers go back to `needsAction`. The benchmark keeps the answers.
 - `gcal_search_events` and `gcal_list_calendars` cover the caller's calendar list. As on Google, a calendar shared with the whole domain is not on it, though it can be read by its ID.
+
+### QuickBooks
+
+The env `mirage-quickbooks` serves the benchmark's 51 QuickBooks tools under the same names, with the same arguments and answers. Mirage has no QuickBooks CLI or mount, so an agent calls them at the gateway, as it does Contacts. The books live in Mirage's QuickBooks Online mock, which takes every write through its API. The searches and the reports are worked out from the mock's rows by the benchmark's own rules, so a balance, an aging column or a ledger line reads as it does there.
+
+A few answers differ from the benchmark's:
+
+- A new customer or vendor with an opening balance is refused, as is a tax code other than `NON`, an exchange rate other than 1, and a bill payment that names no bill. An exchange rate of 1 is taken and not shown.
+- An account can't be made inactive while it holds money, and keeps the type it was made with.
+- A customer or an item that is inactive takes no change but being made active again.
+- QuickBooks' rules on text hold: a name has no colon and loses the spaces around it, and a field has a length limit, such as 500 characters for a customer's name and 21 for an invoice's number.
+- A field that holds text or an address takes nothing else, so an email address goes in `PrimaryEmailAddr.Address`.
+- Changing the total of a payment leaves the `SyncToken` of the invoice or bill it pays, or moves it by one, where the benchmark's moves it by two.
+- A `ParentRef` has its parent's name as it is now, where the benchmark's keeps the one it had.
+- Amounts are kept to the cent, so 33.335 is 33.34.
+- An item of the type `Category` is refused, as are an invoice line that is neither a sale nor a note, such as a discount, and a payment's line that names no transaction. A sale that names no item is of the first item the company sells.
+- A line added to a transaction takes a number after those it had, even when it replaces them all. A note has no amount.
+- A payment that names one invoice or bill twice shows one line, with both amounts added up. A line sent with no amount shows the amount it pays, and one that pays nothing isn't kept.
+- Lines written to a published invoice are numbered and followed by a subtotal, as a new invoice's are.
+- The fields of a record that was just written can come in another order, and so can the accounts of a balance sheet after a write.
+- A zero that the benchmark's reports print as `-0.00` is `0.00`.
+- Data with records of a kind the mock doesn't take, such as credit memos or estimates, is refused when it is loaded. The published company has none.
 
 ### Emails from Drive
 
@@ -146,7 +171,7 @@ A task deploys that env with `gateway_mode = "performance"`. `shell` is a tool c
 
 ## Cooperation Bench with Codex
 
-`coopbench/` runs the benchmark's published tasks with its Codex agent working in Mirage: the same Codex the leaderboard ran, with its commands running in the acting user's workspace over the daemon's SSH server instead of on the env gateway's MCP tools. Only the solver changes. The colleagues, the scripted events and the judges call the benchmark's tools as published, all but QuickBooks on Mirage's mocks.
+`coopbench/` runs the benchmark's published tasks with its Codex agent working in Mirage: the same Codex the leaderboard ran, with its commands running in the acting user's workspace over the daemon's SSH server instead of on the env gateway's MCP tools. Only the solver changes. The colleagues, the scripted events and the judges call the benchmark's tools as published, all on Mirage's mocks.
 
 | File                     |                                                                                                                                                                                                 |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

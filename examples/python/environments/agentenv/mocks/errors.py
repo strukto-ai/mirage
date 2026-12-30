@@ -48,3 +48,14 @@ class UnknownIdentity(ToolRefusal):
         super().__init__(
             json.dumps({"reason": "unknown_identity", "error": error})
         )
+
+
+class QuickBooksError(ValueError):
+    """What a QuickBooks tool answers in place of a result, after its own
+    words: by default QuickBooks' refusal, of which Intuit's server passes
+    on the status alone."""
+
+    def __init__(
+        self, said: str = "Error: Request failed with status code 400"
+    ) -> None:
+        super().__init__(said)
