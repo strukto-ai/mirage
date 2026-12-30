@@ -128,6 +128,54 @@ function extractExports(ts, jsText, filePath) {
   return { names: [...names].sort(), extStars }
 }
 
+// A chunk exports the value a name has once the chunk has loaded, so an
+// exported `let` may be set at the top level or in a static block, never later.
+function assertSetAtLoad(ts, filePath, text, label) {
+  if (!/^(?:export )?(?:let|var) /m.test(text)) return
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ES2022, false)
+  const variables = []
+  const exported = new Set()
+  for (const st of sf.statements) {
+    if (ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) === 0) {
+      const found = []
+      for (const d of st.declarationList.declarations) collectBindings(ts, d.name, found)
+      variables.push(...found)
+      if (st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+        for (const n of found) exported.add(n)
+    } else if (
+      ts.isExportDeclaration(st) &&
+      !st.moduleSpecifier &&
+      st.exportClause &&
+      ts.isNamedExports(st.exportClause)
+    ) {
+      for (const el of st.exportClause.elements) exported.add((el.propertyName ?? el.name).text)
+    }
+  }
+  const watched = new Set(variables.filter((n) => exported.has(n)))
+  const runsLater = (node) =>
+    ts.isFunctionLike(node) ||
+    (ts.isPropertyDeclaration(node) &&
+      !node.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword))
+  const visit = (node, later) => {
+    let target = null
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    )
+      target = node.left
+    else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+      target = node.operand
+    if (later && target && ts.isIdentifier(target) && watched.has(target.text)) {
+      throw new Error(
+        `${label}: ${filePath} sets its exported ${target.text} after it has loaded, which a bundled importer would miss`,
+      )
+    }
+    ts.forEachChild(node, (child) => visit(child, later || runsLater(node)))
+  }
+  if (watched.size > 0) visit(sf, false)
+}
+
 function applyEdits(text, edits) {
   if (edits.length === 0) return text
   let out = '',
@@ -552,6 +600,10 @@ export async function bundleEager({
             const raw = s.slice('mirage-chunk-ref:'.length)
             return toPosix(relative(mapDir, resolve(pkgRoot, raw)))
           }
+          if (s.startsWith('mirage-chunk-ns:')) {
+            if (hasContent) map.sourcesContent[i] = null
+            return s.slice('mirage-chunk-ns:'.length)
+          }
           if (s.startsWith('mirage-entry:')) {
             if (hasContent) map.sourcesContent[i] = null
             return fallbackSource ? toPosix(relative(mapDir, fallbackSource)) : ''
@@ -575,8 +627,8 @@ export async function bundleEager({
   const eagerList = [...eagerEntryFiles, ...[...eagerSet].filter((f) => !entryFirst.has(f)).sort()]
   const modId = new Map(eagerList.map((f, i) => [f, i]))
   const aliasOf = (f, n) => `__m${modId.get(f)}_${n}`
-  const makeStubText = (f, targetSpec) => {
-    const { names, extStars } = exportInfo.get(f)
+  const starLines = (f) => {
+    const { extStars } = exportInfo.get(f)
     for (const s of extStars) {
       if (s.startsWith('.')) {
         throw new Error(
@@ -584,7 +636,11 @@ export async function bundleEager({
         )
       }
     }
-    const lines = extStars.map((s) => `export * from ${JSON.stringify(s)}`)
+    return extStars.map((s) => `export * from ${JSON.stringify(s)}`)
+  }
+  const makeStubText = (f, targetSpec) => {
+    const { names } = exportInfo.get(f)
+    const lines = starLines(f)
     if (names.length > 0)
       lines.push(
         `export { ${names.map((n) => `${aliasOf(f, n)} as ${n}`).join(', ')} } from ${JSON.stringify(targetSpec)}`,
@@ -592,12 +648,40 @@ export async function bundleEager({
     else lines.push(`import ${JSON.stringify(targetSpec)}`)
     return lines.join('\n') + '\n'
   }
+  // V8 compiles a function when it is first called and looks up each name the
+  // function takes from its module: a plain variable by hash, an import or an
+  // export by trying them one by one. A chunk has thousands of those, and a
+  // first call inside one took twice as long for it. So names cross a chunk's
+  // edge through plain variables: it exports aliases, and takes what it needs
+  // off the other chunk's namespace.
+  const makeEntryText = (f) => {
+    const { names } = exportInfo.get(f)
+    if (names.length === 0) return `import ${JSON.stringify(f)}`
+    assertSetAtLoad(ts, f, readFileSync(f, 'utf8'), label)
+    const taken = names.map((n) => `${n} as ${aliasOf(f, n)}$`).join(', ')
+    const given = names.map((n) => `${aliasOf(f, n)} = ${aliasOf(f, n)}$`).join(', ')
+    return `import { ${taken} } from ${JSON.stringify(f)}\nexport const ${given}`
+  }
+  const makeRefText = (f, chunkSpec) => {
+    const { names } = exportInfo.get(f)
+    if (names.length === 0) return makeStubText(f, chunkSpec)
+    const lines = starLines(f)
+    lines.push(
+      `import { chunk } from ${JSON.stringify(`mirage-chunk-ns:${chunkSpec}`)}`,
+      `const { ${names.map((n) => `${aliasOf(f, n)}: ${n}$`).join(', ')} } = chunk`,
+      `export { ${names.map((n) => `${n}$ as ${n}`).join(', ')} }`,
+    )
+    return lines.join('\n') + '\n'
+  }
 
   const makePlugin = (name, outfile, mode, entryContents, bucketMask = 0) => ({
     name,
     setup(build) {
       build.onResolve({ filter: /.*/ }, (args) => {
-        if (args.namespace === 'mirage-chunk-ref') return { path: args.path, external: true }
+        if (args.path.startsWith('mirage-chunk-ns:'))
+          return { path: args.path.slice('mirage-chunk-ns:'.length), namespace: 'mirage-chunk-ns' }
+        if (args.namespace === 'mirage-chunk-ref' || args.namespace === 'mirage-chunk-ns')
+          return { path: args.path, external: true }
         if (args.kind === 'entry-point')
           return mode === 'eager'
             ? { path: 'entry:eager', namespace: 'mirage-entry' }
@@ -640,10 +724,15 @@ export async function bundleEager({
           resolveDir: pkgRoot,
         }))
         build.onLoad({ filter: /.*/, namespace: 'mirage-chunk-ref' }, (args) => ({
-          contents: makeStubText(
+          contents: makeRefText(
             args.path,
             relImport(outfile, chunkFileForMask(stratumMask.get(args.path))),
           ),
+          loader: 'js',
+          resolveDir: dirname(outfile),
+        }))
+        build.onLoad({ filter: /.*/, namespace: 'mirage-chunk-ns' }, (args) => ({
+          contents: `import * as chunk from ${JSON.stringify(args.path)}\nexport { chunk }\n`,
           loader: 'js',
           resolveDir: dirname(outfile),
         }))
@@ -680,12 +769,6 @@ export async function bundleEager({
   for (const [mask, bucketFiles] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
     const chunkFile = chunkFileForMask(mask)
     chunkMaskByFile.set(chunkFile, mask)
-    const entryLines = bucketFiles.map((f) => {
-      const { names } = exportInfo.get(f)
-      return names.length > 0
-        ? `export { ${names.map((n) => `${n} as ${aliasOf(f, n)}`).join(', ')} } from ${JSON.stringify(f)}`
-        : `import ${JSON.stringify(f)}`
-    })
     const chunkRes = await esbuild.build({
       ...commonEsbuild,
       entryPoints: ['entry:eager'],
@@ -695,7 +778,7 @@ export async function bundleEager({
           `mirage-eager-${bucketNameOfMask(mask) || 'all'}`,
           chunkFile,
           'eager',
-          `${entryLines.join('\n')}\n`,
+          `${bucketFiles.map(makeEntryText).join('\n')}\n`,
           mask,
         ),
       ],
@@ -762,6 +845,7 @@ export async function bundleEager({
     if (
       code.includes('mirage-entry:') ||
       code.includes('mirage-chunk-ref:') ||
+      code.includes('mirage-chunk-ns:') ||
       code.includes(pkgRoot) ||
       code.includes(pkgRootPosix)
     )

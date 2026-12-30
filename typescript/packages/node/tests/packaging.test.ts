@@ -681,6 +681,17 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(report.checked).toBe(rels.length)
   }, 120_000)
 
+  it('takes names from another chunk only off its namespace', () => {
+    // V8 tries a module's imports one by one for each name a function takes,
+    // so thousands of them doubled what a first command cost.
+    const chunks = listFiles(join(CORE_NODE, '_chunks'))
+    expect(chunks.length).toBeGreaterThan(5)
+    for (const chunk of chunks) {
+      const text = readFileSync(chunk, 'utf8')
+      expect(text.match(/import\s*\{[^}]*\}\s*from\s*"\.\/eager-[^"]*"/g), chunk).toBeNull()
+    }
+  })
+
   it('keeps lazy Wasm loaders and node secrets unloaded on root import', () => {
     const urls = runNodeJson(`
       import { registerHooks } from 'node:module'
@@ -882,7 +893,8 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       mkdirSync(dist, { recursive: true })
       const files: Record<string, string> = {
         'leaf.ts': 'export const LEAF = 1\n',
-        'shared.ts': "import { LEAF } from './leaf.ts'\nexport const SHARED = LEAF\n",
+        'shared.ts':
+          "import { LEAF } from './leaf.ts'\nexport const SHARED = LEAF\nexport let friend: () => number\nexport class Holder { static { friend = () => SHARED + 6 } }\n",
         'sub/asset_reader.ts':
           "import { readFileSync } from 'node:fs'\nexport function readAsset() { return readFileSync(new URL('./asset.txt', import.meta.url), 'utf8').trim() }\n",
         'registry.ts':
@@ -974,7 +986,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const effectSrc = join(src, 'effectful.ts')
       writeFileSync(
         effectSrc,
-        "import { SHARED } from './shared.ts'\nglobalThis.__STRAT_RAN = (globalThis.__STRAT_RAN ?? 0) + 1\nexport const EFFECT_VAL = SHARED + 10\n",
+        "import { SHARED, friend } from './shared.ts'\nglobalThis.__STRAT_RAN = (globalThis.__STRAT_RAN ?? 0) + 1\nexport const EFFECT_VAL = SHARED + 10\nexport const askFriend = () => friend()\n",
       )
       writeFileSync(
         join(dist, 'effectful.js'),
@@ -1005,16 +1017,37 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         const ranAfterPure = globalThis.__STRAT_RAN ?? 0
         const ef = await import(pathToFileURL(${JSON.stringify(join(stratOut, 'effectful.js'))}).href)
         const ranAfterEffect = globalThis.__STRAT_RAN ?? 0
-        console.log(JSON.stringify({ shared: sh.SHARED, effect: ef.EFFECT_VAL, ranAfterPure, ranAfterEffect }))
+        console.log(JSON.stringify({ shared: sh.SHARED, effect: ef.EFFECT_VAL, friend: ef.askFriend(), ranAfterPure, ranAfterEffect }))
       `,
         tmp,
-      ) as { shared: number; effect: number; ranAfterPure: number; ranAfterEffect: number }
+      ) as Record<string, number>
       expect(stratLoaded).toEqual({
         shared: 1,
         effect: 11,
+        friend: 7,
         ranAfterPure: 0,
         ranAfterEffect: 1,
       })
+
+      // An alias would keep the value an exported `let` had when its chunk loaded.
+      for (const late of [
+        'export let count = 0\nexport function bump() { count += 1 }\n',
+        'let count = 0\nexport const bump = () => count++\nexport { count as total }\n',
+      ]) {
+        writeFileSync(join(src, 'late.ts'), late)
+        writeFileSync(join(dist, 'late.js'), late)
+        await expect(
+          mod.bundleEager({
+            esbuild,
+            ts,
+            pkgRoot: tmp,
+            outDir: join(tmp, 'dist-late'),
+            eagerEntries: ['index.ts', 'late.ts'],
+            narrowEntries: ['leaf.ts'],
+            label: 'synthetic-late',
+          }),
+        ).rejects.toThrow(/sets its exported count after it has loaded/)
+      }
 
       // Verify relative `export *` across eager modules fails with a clear message.
       const starSrc = join(src, 'star_reexport.ts')
