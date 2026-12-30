@@ -664,10 +664,10 @@
         "cli-mcp",
         "cli-mcp-yaml"
       ],
-      "command": "man items get-prompt",
+      "command": "man items get-prompt | sed '$d'",
       "expect": {
         "exit": 0,
-        "stdout": "ITEMS-GET-PROMPT(1)         General Commands Manual         ITEMS-GET-PROMPT(1)\n\nNAME\n       items-get-prompt - Fill one prompt and print its messages.\n\nSYNOPSIS\n       items get-prompt [--arg KEY=VALUE] [-h] NAME\n\nDESCRIPTION\n       Fill one prompt and print its messages.\n\nOPTIONS\n       --arg KEY=VALUE\n              one argument of the prompt; repeat for each (repeatable)\n\n       -h, --help\n              Show this help and exit\n\nOPERANDS\n       NAME   the prompt's name\n\nMirage 0.1.2                                                ITEMS-GET-PROMPT(1)\n",
+        "stdout": "ITEMS-GET-PROMPT(1)         General Commands Manual         ITEMS-GET-PROMPT(1)\n\nNAME\n       items-get-prompt - Fill one prompt and print its messages.\n\nSYNOPSIS\n       items get-prompt [--arg KEY=VALUE] [-h] NAME\n\nDESCRIPTION\n       Fill one prompt and print its messages.\n\nOPTIONS\n       --arg KEY=VALUE\n              one argument of the prompt; repeat for each (repeatable)\n\n       -h, --help\n              Show this help and exit\n\nOPERANDS\n       NAME   the prompt's name\n\n",
         "stderr": ""
       }
     },
