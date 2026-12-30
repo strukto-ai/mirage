@@ -19,13 +19,12 @@ import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/t
 import type { ServerChannel } from 'ssh2'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
+import { MAX_TERMINAL_LINE } from './constants.ts'
 
 // How far the client may type or pipe ahead of whoever reads it before
 // the channel is paused and SSH flow control pushes back.
 export const MAX_BUFFERED = 1024 * 1024
 export const MAX_LINE = 1024 * 1024
-export const MAX_TERMINAL_LINE = 1024
-
 /** The interactive shell's prompt in `cwd`. */
 export function prompt(cwd: string): string {
   return `mirage:${cwd}$ `

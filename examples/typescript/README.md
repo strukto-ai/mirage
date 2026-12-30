@@ -14,8 +14,9 @@ cd typescript && pnpm --filter @struktoai/mirage-core build && pnpm --filter @st
 cd ../examples/typescript && pnpm install && pnpm exec tsx vfs/s3/s3.ts
 ```
 
-Naming: `<backend>.ts` uses the command surface, `<backend>_fuse.ts` adds a
-kernel mount, `<backend>_vfs.ts` stays fully virtual.
+Naming: `<backend>.ts` uses the command surface. `vfs/ram/` shows the other two
+as well, which work the same on every backend: `ram_fuse.ts` adds a kernel
+mount, `ram_vfs.ts` stays fully virtual.
 
 ## Code Mode
 

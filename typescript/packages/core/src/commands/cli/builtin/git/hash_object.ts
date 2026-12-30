@@ -19,7 +19,7 @@ import { fsStrerror, isEacces, isEisdir, isEnotdir, isMissingPath } from '../../
 import { sha1Hex } from '../../../../utils/hash.ts'
 import { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { OBJECT_TYPES } from './constants.ts'
 import { GitError, ObjectWriteReadOnlyError } from './errors.ts'

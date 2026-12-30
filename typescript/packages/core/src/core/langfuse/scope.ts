@@ -16,8 +16,6 @@ import { ContentType } from '../../types.ts'
 import { INT_JSON, JSON_NAME, JSONL_NAME } from '../hierarchy/codec.ts'
 import { Slot, Scope, makeDetectScope } from '../hierarchy/scope.ts'
 
-export const TOP_LEVEL_DIRS = ['traces', 'sessions', 'prompts', 'datasets']
-
 // One description of the tree: readdir, stat and read all classify through it,
 // so they cannot disagree about what a path means.
 export const SCOPES: readonly Scope[] = [

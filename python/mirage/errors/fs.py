@@ -37,7 +37,7 @@ from mirage.errors.types import (
     WalkDeclinedError,
 )
 from mirage.types import PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 E = TypeVar("E", bound=OSError)
 

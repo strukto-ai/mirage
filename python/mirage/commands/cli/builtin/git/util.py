@@ -18,6 +18,12 @@ from string import hexdigits
 
 from dulwich.config import ConfigFile
 
+from mirage.commands.cli.builtin.git.constants import (
+    MARKER,
+    STDERR,
+    STDOUT,
+    VALUE_ESCAPES,
+)
 from mirage.commands.cli.builtin.git.errors import (
     BadConfigValueError,
     BadNumericConfigError,
@@ -29,15 +35,12 @@ from mirage.commands.cli.builtin.git.errors import (
     UnrecognizedArgumentError,
     UsageError,
 )
-from mirage.commands.cli.refusal import (
-    HELP_SWITCH,
-    git_option_refusal,
-    git_usage,
-)
-from mirage.commands.config import Context
+from mirage.commands.cli.constants import HELP_SWITCH
+from mirage.commands.cli.refusal import git_option_refusal, git_usage
 from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_char, decode_text, encode_text, is_utf8
 from mirage.types import PathSpec
@@ -45,10 +48,6 @@ from mirage.utils.width import text_width
 from mirage.workspace.files import Files
 
 ROOT = "/"
-STDOUT = "stdout"
-STDERR = "stderr"
-# The end-of-options marker, which the parser consumes.
-MARKER = "--"
 TRUE_WORDS = (b"true", b"yes", b"on")
 FALSE_WORDS = (b"false", b"no", b"off", b"")
 # A config integer as git reads one: C-locale space, a number read the
@@ -65,9 +64,7 @@ CONFIG_OPTION = "-c"
 CONFIG_ENV_OPTION = "--config-env"
 VALUE_GLOBALS = ("-C", "--git-dir", "--work-tree")
 INT_BITS = 31
-WIDE_INT_BITS = 63
 COLOR_WORDS = ("always", "auto", "never")
-VALUE_ESCAPES = {"\n": "\\n", "\t": "\\t", '"': '\\"', "\\": "\\\\"}
 QUOTED_HEADER = re.compile(
     rb'\s*\[([A-Za-z0-9.-]+)\s+"((?:[^"\\\n]|\\.)*)"\s*\]'
 )

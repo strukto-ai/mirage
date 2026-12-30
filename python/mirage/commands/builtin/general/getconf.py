@@ -13,9 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.builtin.utils.paths import vfs_stat_path
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.memory import memory_budget
 from mirage.io.types import ByteSource, IOResult

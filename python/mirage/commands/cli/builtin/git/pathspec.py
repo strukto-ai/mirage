@@ -16,7 +16,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TypeVar
 
-from mirage.commands.cli.builtin.git.constants import WILDCARD
+from mirage.commands.cli.builtin.git.constants import LITERAL, TOP, WILDCARD
 from mirage.commands.cli.builtin.git.errors import (
     EmptyPathspecError,
     GitError,
@@ -39,10 +39,8 @@ SLASH = "/"
 # the path starts like one, or words between ``:(`` and ``)``.
 MAGIC = ":"
 MAGIC_WORDS = ":("
-TOP = "top"
 EXCLUDE = "exclude"
 GLOB = "glob"
-LITERAL = "literal"
 ICASE = "icase"
 LETTERS = {"/": TOP, "!": EXCLUDE, "^": EXCLUDE}
 # The rest of what git reads as a magic letter, and has no meaning for.

@@ -5,9 +5,9 @@ from mirage.shell.errors import ExitSignal
 from mirage.shell.variable import VarAttr
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.unset import handle_unset
-from mirage.workspace.session.functions import FunctionSite
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import seed_var, set_attr
+from mirage.workspace.session.types import FunctionSite
 
 
 def make_session() -> SessionState:

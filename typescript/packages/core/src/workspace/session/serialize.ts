@@ -26,18 +26,9 @@ import {
 } from '../../policy/types.ts'
 import type { Language } from '../../runtime/types.ts'
 import { ScriptSource } from '../../runtime/types.ts'
-import type { SecretRef } from '../../secrets/config.ts'
 import { snakeToCamel } from '../../utils/normalize.ts'
 import { OLDER_FORMAT } from './constants.ts'
-
-export interface RuleJSON {
-  reason: string
-  decision?: string
-  paths?: string[]
-  at?: string
-  mount?: string
-  commands?: string[]
-}
+import type { TreeJSON, ScriptJSON, DecisionJSON, RuleJSON } from './types.ts'
 
 /** The rule an approval is keyed on, as the session record stores it. */
 export function ruleToDict(rule: CommandRule): RuleJSON {
@@ -61,13 +52,6 @@ export function ruleFromDict(data: RuleJSON): CommandRule {
     mount: data.mount ?? '',
     commands: data.commands ?? [],
   }
-}
-
-/** One command tree of a session record, with the mount it belongs to. */
-export interface TreeJSON {
-  mount: string
-  commands: Record<string, unknown>
-  inline?: boolean
 }
 
 /**
@@ -102,16 +86,6 @@ export function commandsFromDict(
       inline: entry.inline ?? false,
     })),
   )
-}
-
-/** One of a session's policy programs as the record stores it (the Python spelling). */
-export interface ScriptJSON {
-  profile: string
-  language: string
-  source: string
-  runtime: string
-  config?: Record<string, unknown>
-  env?: Record<string, string | SecretRef>
 }
 
 export function scriptToDict(entry: ProfileScript): ScriptJSON {
@@ -150,21 +124,6 @@ export function scriptsFromDict(data: Record<string, ScriptJSON[]>): ProfileScri
   return Object.fromEntries(
     Object.entries(data).map(([key, entries]) => [snakeToCamel(key), entries.map(scriptFromDict)]),
   )
-}
-
-/** A decision record as the session record stores it (the Python spelling). */
-export interface DecisionJSON {
-  id: string
-  session_id: string
-  command: string
-  argv: string[]
-  cwd: string
-  paths: string[]
-  reason: string
-  rule: RuleJSON
-  outcome: string | null
-  scope: string
-  note: string
 }
 
 export function decisionToDict(record: Decision): DecisionJSON {

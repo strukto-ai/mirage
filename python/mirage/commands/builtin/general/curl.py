@@ -23,16 +23,17 @@ from mirage.commands.builtin.general.curl_write_out import render_write_out
 from mirage.commands.builtin.utils.constants import HTTP_TIMEOUT_SECONDS
 from mirage.commands.builtin.utils.cookie import CookieJar, same_origin
 from mirage.commands.builtin.utils.http import (
-    HttpResponse,
     delivered,
     http_form_request,
     http_request,
 )
 from mirage.commands.builtin.utils.paths import resolve_target
-from mirage.commands.config import Context, command
+from mirage.commands.builtin.utils.types import HttpResponse
 from mirage.commands.errors import UsageError
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -44,7 +45,7 @@ from mirage.io.stream import (
 )
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import decode_text, encode_text
-from mirage.types import PathSpec
+from mirage.types import PathSpec, word_text
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +262,7 @@ async def _save_cookies(
         bytes: what stdout gets, empty unless the file is ``-``.
     """
     text = jar.render().encode()
-    if (target.raw_path if isinstance(target, PathSpec) else target) == "-":
+    if word_text(target) == "-":
         return text
     if ctx.vfs is None:
         return b""
@@ -819,11 +820,7 @@ async def curl(
         result = blocks
     elif include:
         result = async_chain([blocks, body_out])
-    if (
-        isinstance(output, (PathSpec, str))
-        and (output.raw_path if isinstance(output, PathSpec) else output)
-        != "-"
-    ):
+    if isinstance(output, (PathSpec, str)) and word_text(output) != "-":
         refused = await _write_named(ctx, output, result, quiet)
         await close_quietly(result)
         await close_quietly(body_out)

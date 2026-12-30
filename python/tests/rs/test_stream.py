@@ -9,7 +9,7 @@ from collections.abc import Mapping
 import pytest
 
 from mirage._rs import Stream, StreamError
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import (

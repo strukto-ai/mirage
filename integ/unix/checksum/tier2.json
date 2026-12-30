@@ -129,6 +129,40 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "md5sum: gone.txt: No such file or directory\nmd5sum: junk.sums: no properly formatted checksum lines found\nmd5sum: nope.sums: No such file or directory\n"
       }
+    },
+    {
+      "id": "checksum_c_quotes_the_name_of_its_list",
+      "seq": 28160095,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "md5sum -c '/data/no list'; echo rc=$?; sha256sum -c \"/data/it's\"; echo rc=$?; printf 'x\\n' | md5sum -c; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\n",
+        "stderr": "md5sum: '/data/no list': No such file or directory\nsha256sum: \"/data/it's\": No such file or directory\nmd5sum: 'standard input': no properly formatted checksum lines found\n"
+      }
     }
   ]
 }

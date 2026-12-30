@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FileType, Follow, LineFacts, type FileStat, type PathSpec } from '../../../../types.ts'
-import { walk } from '../../generic/cp.ts'
+import { walk } from '../../generic/cp/walk.ts'
 import { goneEntries, removeTree, rmWithoutOperands } from '../../generic/rm_cmd.ts'
 import { formatOptionalRecords } from '../../utils/output.ts'
 import { mountPoints, operandsIo } from '../../utils/operands.ts'
@@ -33,7 +33,7 @@ import { operandSpelling } from '../../../../errors/render.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { classify } from '../../../../errors/classify.ts'
 import type { WalkDeclinedError } from '../../../../errors/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 import { dispatchOf, linksOf, mountsOf } from '../../utils/links.ts'

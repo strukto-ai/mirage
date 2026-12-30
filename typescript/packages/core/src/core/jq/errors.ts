@@ -29,3 +29,20 @@ export function loadFailure(name: string, err: unknown): string {
   if (isEisdir(err)) return `Could not open ${name}: It's a directory`
   return `Could not open ${name}: ${fsStrerror(err) ?? ''}`
 }
+
+/**
+ * An error no `try` caught, which ends one run: jq reports it and goes on
+ * with the next document.
+ */
+export interface JqError {
+  readonly kind: 'error'
+  /** The message as jq prints it: a string as it is, anything else in
+   * jq's own compact dump. */
+  readonly text: string
+  /** Whether the message was a string, which jq's report says when it
+   * was not. */
+  readonly string: boolean
+  /** Whether the program raised it with `error` itself, which jq never
+   * tells apart but gojq does. */
+  readonly own?: boolean
+}

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import { currentCaller } from '../../../context/session_context.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
@@ -21,7 +21,7 @@ import type { StreamName } from '../../../io/types.ts'
 import { materialize } from '../../../io/types.ts'
 import { boundDeadline } from '../../../utils/abort.ts'
 import { boundSystemClock } from '../../../utils/clock.ts'
-import { TZ_VAR } from '../../../utils/timezone.ts'
+import { TZ_VAR } from '../../../utils/constants.ts'
 import type { RuntimeFiles } from '../../files.ts'
 import type { OutputFn, Program, RunResult } from '../../types.ts'
 import { mainFilename } from '../execution.ts'

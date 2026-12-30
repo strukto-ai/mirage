@@ -28,13 +28,22 @@ from dulwich.repo import BaseRepo
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.builtin.git.add import entry_mode
 from mirage.commands.cli.builtin.git.constants import (
+    ADDED,
+    DELETED,
     GITLINK,
     HEAD_REF,
     IGNORE_ALL,
     IGNORE_DIRTY,
     IGNORE_NONE,
     IGNORE_UNTRACKED,
+    IGNORED,
+    MODIFIED,
+    RENAME_THRESHOLD,
     SYMLINK,
+    TYPE_CHANGED,
+    UNTRACKED,
+    UNTRACKED_NO,
+    UNTRACKED_NORMAL,
 )
 from mirage.commands.cli.builtin.git.embedded import (
     embedded_head,
@@ -58,19 +67,18 @@ from mirage.commands.cli.builtin.git.pathspec import decoded, visible_entries
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.rows import entry_path
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry, tree_entries
+from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     PathPattern,
     RepoLocation,
     StatusEntry,
+    StatusRow,
+    Tree,
+    TreeEntry,
     WorkTree,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_NO,
-    UNTRACKED_NORMAL,
-    scan,
-)
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -85,18 +93,7 @@ UNCHANGED = " "
 # What git diff adds to the commit of a gitlink whose repository has
 # changes of its own.
 DIRTY = "-dirty"
-MODIFIED = "M"
-ADDED = "A"
-DELETED = "D"
-TYPE_CHANGED = "T"
 RENAMED = "R"
-UNTRACKED = "?"
-IGNORED = "!"
-# git's own two rename knobs: a pair counts as a rename at 60% shared
-# content, and the search is abandoned entirely once the add-by-delete
-# matrix would exceed 200 by 200. Matching both is what makes mirage
-# give up exactly where git gives up rather than answer differently.
-RENAME_THRESHOLD = 60
 MAX_RENAME_FILES = 200
 
 # git spells an unmerged path by which of the three index stages it kept,
@@ -929,40 +926,6 @@ def merge(
     for path in sorted(untracked):
         rows.append(StatusEntry(path, UNTRACKED, UNTRACKED))
     return rows
-
-
-@dataclass(frozen=True, slots=True)
-class StatusRow:
-    """One path's status before renames pair, as the row ``status``
-    hands over.
-
-    An added and a deleted path stay two rows, so a hide drops either
-    alone and the renderer pairs only the renames the session sees.
-
-    Args:
-        path (PathSpec): where it sits in the session's tree.
-        name (str): Git's repository-relative name; a collapsed
-            untracked directory ends in ``/``.
-        index_status (str): HEAD against the index, ``?`` untracked and
-            ``!`` ignored.
-        tree_status (str): the index against the working tree.
-        end (tuple[int, bytes] | None): the file-type bits and blob id
-            of a staged add or delete, which a rename pairs by.
-        unmerged (bool): whether the two letters are a conflict code.
-        embedded (str | None): what changed in the repository a gitlink
-            records, as ``EmbeddedChange.note``.
-        tree_end (tuple[int, bytes] | None): ``end`` for the working
-            tree's own add or delete.
-    """
-
-    path: PathSpec
-    name: str
-    index_status: str
-    tree_status: str
-    end: tuple[int, bytes] | None = None
-    unmerged: bool = False
-    embedded: str | None = None
-    tree_end: tuple[int, bytes] | None = None
 
 
 def _untracked(row: StatusRow) -> bool:

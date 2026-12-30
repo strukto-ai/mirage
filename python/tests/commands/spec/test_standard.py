@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.commands.spec.builtins import registered_spec
 from mirage.commands.spec.standard import (

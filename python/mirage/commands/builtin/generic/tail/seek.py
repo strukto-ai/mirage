@@ -11,8 +11,9 @@ from mirage.commands.builtin.utils.stream import (
     regular_input,
     resolve_source,
 )
-from mirage.commands.config import Context
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.commands.types import Context
+from mirage.io.constants import CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.memory import memory_room
 from mirage.io.stream import slice_stream
 from mirage.io.types import ByteSource, SeekableInput, materialize

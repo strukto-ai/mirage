@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../../../io/constants.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { eacces, efbig, enoent, fsError, StaleReadError } from '../../../../errors/fs.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
 import { resolveSource } from '../../utils/stream.ts'

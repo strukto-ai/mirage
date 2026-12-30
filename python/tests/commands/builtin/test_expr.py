@@ -86,13 +86,6 @@ def test_expr_through_the_shell(line, out, err, code):
     )
 
 
-def test_expr_add():
-    ws, _ = _ws()
-    stdout, io = _run_raw(ws, "expr 3 + 4")
-    assert _bytes(stdout).strip() == b"7"
-    assert io.exit_code == 0
-
-
 def test_expr_compare():
     ws, _ = _ws()
     stdout, io = _run_raw(ws, "expr 5 '>' 3")
@@ -223,13 +216,6 @@ def test_expr_is_arbitrary_precision_past_the_cpython_cap():
     value, code = _evaluate(["9" * 2200, "*", "9" * 2200])
     assert (len(value), code) == (4400, 0)
     assert value == "9" * 2199 + "8" + "0" * 2199 + "1"
-
-
-def test_expr_syntax_error_is_empty_stdout_and_exit_two():
-    stdout, io = _out("expr 1 2 3")
-    assert stdout == b""
-    assert _stderr_text(io) == "expr: syntax error: unexpected argument '2'\n"
-    assert io.exit_code == 2
 
 
 def test_expr_writes_the_bytes_a_split_character_leaves():

@@ -34,7 +34,7 @@ from mirage.io.errors import PipeClosed
 from mirage.io.yield_budget import YIELD_SWITCHES
 from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.types import Limit, MountMode, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.evaluation import EvaluationContext

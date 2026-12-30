@@ -18,7 +18,7 @@ import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { parseFlags, xxdGeneric } from './xxd.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 

@@ -16,6 +16,7 @@ import { UsageError } from '../errors.ts'
 import { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { Verdict, compileGlob } from './rg_glob.ts'
+import type { TypeChange, TypeSelection } from './types.ts'
 
 // ripgrep's refusal of a --type-add it cannot read, whatever is wrong with it
 // (a missing glob, a bad name, `all`, an unknown include), exit 2 (ripgrep
@@ -59,11 +60,6 @@ export function addDefinition(defs: Map<string, string[]>, definition: string): 
   }
   throw new UsageError(INVALID_DEFINITION)
 }
-
-/** The --type-clear and --type-add values in line order. */
-export type TypeChange = readonly ['clear' | 'add', string]
-/** The -t and -T names in line order, each with whether it negates (-T). */
-export type TypeSelection = readonly [string, boolean]
 
 /**
  * ripgrep's -t/-T matcher (the ignore crate's `Types`). Types match a file's

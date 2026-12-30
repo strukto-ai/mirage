@@ -21,7 +21,7 @@ import { VFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { formatWcLines, numberWidth, parseFlags, wcGeneric } from './wc.ts'
 
 // GNU's word-choice refusal names the refused word quoted, so a byte

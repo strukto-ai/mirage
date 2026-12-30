@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TZ_ABBREVS } from './tz_abbrevs.ts'
-
-export const TZ_VAR = 'TZ'
+import { TZ_VAR } from './constants.ts'
 
 /** A wall-clock reading: the calendar fields a zone shows for an instant. */
 export interface WallParts {

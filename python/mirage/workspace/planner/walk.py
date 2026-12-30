@@ -18,7 +18,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import takewhile
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 from mirage.cache.index.constants import ROW_BYTES
 from mirage.errors.types import (
@@ -31,7 +31,7 @@ from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.types import (
     LinkView,
@@ -41,18 +41,16 @@ from mirage.view.types import (
     _DirectoryReadDepth,
 )
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
+from mirage.workspace.planner.types import (
+    ReadTree,
+    WalkCall,
+    WalkFileCharge,
+    WalkTree,
+)
 
 logger = logging.getLogger(__name__)
 
-ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
-WalkCall = Callable[..., Awaitable[Any]]
 _Stat = TypeVar("_Stat", bound=Callable[..., Awaitable[FileStat | None]])
-
-
-class WalkTree(Protocol):
-    def __call__(
-        self, path: PathSpec, limit: int | None = None
-    ) -> Awaitable[AsyncIterator[list[tuple[str, FileStat]]] | None]: ...
 
 
 def listing_options(
@@ -250,19 +248,6 @@ def dispatched_walk_tree(
             return None
 
     return walk_tree
-
-
-@dataclass(frozen=True, slots=True)
-class WalkFileCharge:
-    """The allowance of one walked file across candidate handlers.
-
-    Args:
-        check_owner (Callable): check a configured owner bound without charging.
-        charge_handler (Callable): count the file at the admitted handler's bound.
-    """
-
-    check_owner: Callable[[int], bool]
-    charge_handler: Callable[[int], bool]
 
 
 @dataclass(slots=True)

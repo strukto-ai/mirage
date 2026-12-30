@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Handed } from '../../vfs/types.ts'
-import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../policy/constants.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { GmailVFS } from '../../vfs/gmail/gmail.ts'
 import { Mount } from '../../workspace/mount/spec.ts'

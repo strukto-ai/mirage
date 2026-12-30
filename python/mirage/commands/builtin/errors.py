@@ -64,3 +64,8 @@ class HttpTimeoutError(HttpConnectError):
     def __init__(self, host: str, port: int, elapsed_ms: int) -> None:
         super().__init__(host, port)
         self.elapsed_ms = elapsed_ms
+
+
+class RandomSourceError(Exception):
+    """A ``--random-source`` file that could not hand out the bytes asked
+    for, worded as the command says it, without the trailing newline."""

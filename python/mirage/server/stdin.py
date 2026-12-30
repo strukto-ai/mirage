@@ -18,8 +18,7 @@ from collections import deque
 from typing import BinaryIO, Protocol
 
 from mirage.concurrency.limiter import on_loop, run_blocking
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.server.constants import MAX_STDIN_BYTES
 from mirage.server.errors import ErrorCode, HttpError
 
@@ -66,7 +65,7 @@ class UploadStdin:
     """
 
     def __init__(
-        self, capacity: int = CAPACITY, limit: int = MAX_STDIN_BYTES
+        self, capacity: int = PIPE_CAPACITY, limit: int = MAX_STDIN_BYTES
     ) -> None:
         self._capacity = capacity
         self._limit = limit

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.base import Runtime
 from mirage.runtime.binding import WorkspaceBinding, answer_of
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV

@@ -16,7 +16,8 @@ from mirage.server.e2b import constants
 from mirage.server.e2b.connect import StartCommand, encode_message, end_stream
 from mirage.server.e2b.sandbox import LiveProcess, Sandbox
 from mirage.server.errors import INTERNAL_MESSAGE
-from mirage.utils.abort import ABORT_JOIN_SECONDS, MirageAbortError
+from mirage.utils.constants import ABORT_JOIN_SECONDS
+from mirage.utils.errors import MirageAbortError
 
 logger = logging.getLogger(__name__)
 

@@ -17,6 +17,7 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass
 
+from mirage.commands.builtin.types import NextReads
 from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import run_first
 from mirage.types import FileStat, PathSpec
@@ -26,28 +27,6 @@ from mirage.types import FileStat, PathSpec
 # finding them: a file a search has answered for needs no read.
 NAMED_AHEAD = 96
 PASSED_AHEAD = 4 * NAMED_AHEAD
-
-
-@dataclass(frozen=True, slots=True)
-class NextReads:
-    """What a walk may do with the files it has yet to read.
-
-    Args:
-        open (Callable[[], bool]): whether the command still wants files read
-            ahead.
-        name (Callable[[PathSpec, FileStat | None], bool]): name a file the
-            walk reads next. False when it is not read ahead: the search has
-            its bytes, or its answer.
-        reached (Callable[[], None]): the command is at the next of the files
-            named, and past the one before.
-        room (Callable[[], bool]): whether the walk may go on: not past a
-            file that a limit may stop it at.
-    """
-
-    open: Callable[[], bool]
-    name: Callable[[PathSpec, FileStat | None], bool]
-    reached: Callable[[], None]
-    room: Callable[[], bool]
 
 
 @dataclass(frozen=True, slots=True)

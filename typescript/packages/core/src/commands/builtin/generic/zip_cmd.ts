@@ -24,7 +24,7 @@ import { SystemIdSource } from '../../../utils/ids.ts'
 import { respellOne } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
@@ -32,7 +32,6 @@ import { linksOf, mountView } from '../utils/links.ts'
 import { formatRecords } from '../utils/output.ts'
 import { hostedStream, StreamHost } from '../utils/stream_host.ts'
 import {
-  OTHER_FILESYSTEM,
   linkTime,
   recordedStamp,
   scanOperand,
@@ -40,6 +39,7 @@ import {
   type OperandWalk,
 } from './archive/walk.ts'
 import type { Entry } from './archive/types.ts'
+import { OTHER_FILESYSTEM } from '../constants.ts'
 
 // What Info-ZIP calls a path it could not reach. It does not distinguish
 // absent from unreadable, and a dangling symlink under the default follow

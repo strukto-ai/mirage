@@ -19,11 +19,11 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec, expand_long
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import usage_hint
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
@@ -37,6 +37,7 @@ from mirage.types import (
     LineFacts,
     PathSpec,
     PolymorphicReadFn,
+    word_text,
 )
 
 
@@ -108,9 +109,7 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
     """
     if edits_in_place(fl) or fl.raw("file") is not None:
         return LineFacts()
-    scripts = fl.as_list("expression") or [
-        w if isinstance(w, str) else w.raw_path for w in operands[:1]
-    ]
+    scripts = fl.as_list("expression") or [word_text(w) for w in operands[:1]]
     if not scripts:
         return LineFacts(writes=False)
     syntax = (

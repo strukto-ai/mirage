@@ -24,13 +24,13 @@ import { chunks } from '../../../../io/cooperative.ts'
 import { closeQuietly } from '../../../../io/stream.ts'
 import { Digest } from '../../../../utils/hash.ts'
 import { fromHex } from '../../../../utils/hex.ts'
-import type { Context } from '../../../config.ts'
-import { GITLINK_MODE } from './constants.ts'
+import type { Context } from '../../../types.ts'
+import { GITLINK_MODE, PEELED, SYMREF_PREFIX } from './constants.ts'
 import { discover } from './discover.ts'
-import { openPacks, storedEntry } from './fs.ts'
+import { openPacks, storedEntry } from './objects.ts'
 import { GitError, MissingRepositoryError } from './errors.ts'
 import { requireVfs } from './util.ts'
-import { loadRefs, readHead, SYMREF_PREFIX } from './refs.ts'
+import { loadRefs, readHead } from './refs.ts'
 import {
   rawObject,
   readCommit,
@@ -45,6 +45,7 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import type { Advertisement } from './types.ts'
 
 const ENC = new TextEncoder()
 const FLUSH = '0000'
@@ -63,23 +64,8 @@ const SCP_LIKE = /^[^/:]+:/
 // them.
 const REPO_SUFFIXES = ['/.git', '', '.git/.git', '.git']
 const SYMREF_HEAD = 'symref=HEAD:'
-export const PEELED = '^{}'
 const SHALLOW_LINE = 'shallow '
 const UNSHALLOW_LINE = 'unshallow '
-
-/** What a remote publishes before anything is fetched. */
-export interface Advertisement {
-  /** Every ref name and the object id it holds, `HEAD` included. */
-  readonly refs: Map<string, string>
-  /** The commit each annotated tag peels to. */
-  readonly peeled: Map<string, string>
-  /** The ref HEAD points at, null when detached or unsaid. */
-  readonly head: string | null
-  /** Every symbolic ref and its target, for a remote that says. */
-  readonly symrefs?: ReadonlyMap<string, string>
-  /** The remote accepts an object filter in an upload-pack request. */
-  readonly supportsFilter?: boolean
-}
 
 /** What one fetch brought back. */
 export interface Fetched {

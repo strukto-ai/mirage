@@ -38,10 +38,11 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { formatFsError } from '../../errors/render.ts'
 import type { MountEntry } from '../mount/mount.ts'
-import { MountCommandUnsupported, type MountRegistry } from '../mount/registry.ts'
+import type { MountRegistry } from '../mount/registry.ts'
 import { type Files, readerOf } from '../files.ts'
 import { lineFacts } from '../lookup/index.ts'
 import { framed, mountVoice } from './command/handler.ts'
+import { MountCommandUnsupported } from '../mount/errors.ts'
 
 const TRAVERSAL_CMDS: ReadonlySet<string> = new Set(['find', 'du'])
 

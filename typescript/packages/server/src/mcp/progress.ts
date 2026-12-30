@@ -6,10 +6,8 @@ import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_exec
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { ioToStr } from '@struktoai/mirage-core/workspace/agent/io_text'
-import {
-  MirageToolOperations,
-  type ToolResult,
-} from '@struktoai/mirage-core/workspace/agent/operations'
+import { MirageToolOperations } from '@struktoai/mirage-core/workspace/agent/operations'
+import type { ToolResult } from '@struktoai/mirage-core/workspace/agent/types'
 
 const logger = getLogger('mirage.server.mcp.progress')
 

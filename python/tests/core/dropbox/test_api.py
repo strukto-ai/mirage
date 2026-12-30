@@ -31,7 +31,8 @@ from mirage.core.dropbox.api import (
     move_path,
     search_files,
 )
-from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.errors import DropboxApiError
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.errors.types import StaleWriteError
 from mirage.types import PathSpec
 from tests.fixtures.write_context import KeptVersions

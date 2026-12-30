@@ -19,8 +19,8 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.refs import valid_ref_name
 from mirage.commands.cli.builtin.git.util import require_vfs, start_point
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult

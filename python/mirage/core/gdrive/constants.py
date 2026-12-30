@@ -14,3 +14,15 @@
 
 # U+2215, what a "/" in a Drive name lists as.
 SLASH = "∕"
+
+# Docs, Sheets and Slides: rendered to JSON rather than downloaded, and
+# carrying no content hash.
+NATIVE_RESOURCE_TYPES = frozenset(
+    {
+        "gdrive/gdoc",
+        "gdrive/gsheet",
+        "gdrive/gslide",
+    }
+)
+
+PARENTS_PER_QUERY = 40

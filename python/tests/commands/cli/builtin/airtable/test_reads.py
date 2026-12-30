@@ -17,7 +17,7 @@ import json
 import pytest
 
 from mirage.commands.cli.builtin.airtable import AIRTABLE
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from tests.fixtures.airtable_account import (
     DONE,
     DONE_FORMULA,

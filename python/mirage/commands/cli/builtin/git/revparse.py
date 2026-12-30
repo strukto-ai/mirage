@@ -26,10 +26,19 @@ from dulwich.repo import BaseRepo
 
 from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
     DWIM_RULES,
     HEAD,
     LOGS_DIR,
+    MINIMUM_ABBREV,
+    NEGATION,
+    RANGE,
     ROOT_REF,
+    SELECTOR_OPEN,
+    SYMREF_PREFIX,
+    TAG_PREFIX,
+    TAG_TYPE,
+    TREE_TYPE,
 )
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
@@ -49,14 +58,7 @@ from mirage.commands.cli.builtin.git.io import (
     read_optional,
 )
 from mirage.commands.cli.builtin.git.pathspec import visible_path
-from mirage.commands.cli.builtin.git.ref_fields import MINIMUM_ABBREV
-from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
-    SYMREF_PREFIX,
-    TAG_PREFIX,
-    mapped,
-    parse_refspec,
-)
+from mirage.commands.cli.builtin.git.refs import mapped, parse_refspec
 from mirage.commands.cli.builtin.git.repo import Repo, read_config
 from mirage.commands.cli.builtin.git.seen import (
     decoded,
@@ -84,26 +86,18 @@ SUFFIXES = (ANCESTOR, PARENT)
 PEEL_OPEN = "^{"
 PEEL_CLOSE = "}"
 PATH_MARK = ":"
-COMMIT = "commit"
-TREE = "tree"
-TAG = "tag"
 # Not a type any object reports: ``^{object}`` asks only that the name
 # resolve to something, and hands back whatever that is.
 OBJECT = "object"
 STAGED = re.compile(r"[0-3]:")
 # How a path read from the folder the line runs in starts.
 FROM_HERE = ("./", "../")
-# ``A..B`` hides A and walks B; a third dot walks both and hides only
-# what they share. A leading caret hides one revision on its own.
-RANGE = ".."
 SYMMETRIC_DOT = "."
-NEGATION = "^"
 # ``A^@``, ``A^!``, ``A^-`` and ``A^-n``: a commit with its parents.
 PARENT_SHORTHAND = re.compile(r"(.+)\^(@|!|-|-0*[1-9][0-9]*)", re.DOTALL)
 # ``@`` alone is HEAD, and ``<name>@{...}`` reads a reflog entry, an earlier
 # branch, or the ref a branch tracks.
 CURRENT = "@"
-SELECTOR_OPEN = "@{"
 SELECTOR_CLOSE = "}"
 UPSTREAM_WORDS = ("u", "upstream")
 PUSH_WORD = "push"
@@ -631,11 +625,11 @@ def _peeled(repo: BaseRepo, obj: ShaFile, want: str, revision: str) -> ShaFile:
         # it return the named object and nothing else, which for an
         # annotated tag is the tag rather than the commit behind it.
         return obj
-    if want != TAG:
+    if want != TAG_TYPE:
         obj = unwrapped(repo, obj, revision)
     if want == "":
         return obj
-    if want == TREE and isinstance(obj, Commit):
+    if want == TREE_TYPE and isinstance(obj, Commit):
         rooted(repo, obj.tree, revision)
         obj = _object_by_id(repo, obj.tree, revision)
     if obj.type_name.decode() != want:

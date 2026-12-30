@@ -17,10 +17,10 @@ import { PathSpec } from '../../../../types.ts'
 import git from 'isomorphic-git'
 
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { identity } from './commit.ts'
-import { HEAD } from './constants.ts'
+import { HEAD, TAG_PREFIX } from './constants.ts'
 import { dateClock } from './dates.ts'
 import {
   GitError,
@@ -41,7 +41,7 @@ import {
 } from './errors.ts'
 
 import type { ReadOnlyRefusal } from './types.ts'
-import { blockingRef, deleteRef, loadRefs, TAG_PREFIX, validRefName, writeRef } from './refs.ts'
+import { blockingRef, deleteRef, loadRefs, validRefName, writeRef } from './refs.ts'
 import { filterWords, listModeOption, refFilter, withoutFilterValues } from './ref_filter.ts'
 import { formatRefs, listingFormat, usedFields } from './ref_format.ts'
 import {

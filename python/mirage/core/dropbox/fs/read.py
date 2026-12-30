@@ -21,6 +21,7 @@ from mirage.core.dropbox.constants import (
     NOT_FILE_SUMMARY,
     RESULT_HEADER,
 )
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fingerprint import result_of, result_token
 from mirage.core.dropbox.paths import (
     check_path,
@@ -28,7 +29,6 @@ from mirage.core.dropbox.paths import (
     spelled_otherwise,
 )
 from mirage.core.dropbox.transport import (
-    DropboxApiError,
     dropbox_download,
     dropbox_download_stream,
 )

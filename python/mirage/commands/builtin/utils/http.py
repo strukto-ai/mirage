@@ -15,7 +15,7 @@
 import re
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
@@ -29,6 +29,7 @@ from mirage.commands.builtin.utils.cookie import (
     cookie_value,
     same_origin,
 )
+from mirage.commands.builtin.utils.types import HttpResponse
 from mirage.io.stream import (
     OutputStream,
     close_quietly,
@@ -41,29 +42,6 @@ from mirage.shell.bytes import SURROGATE_BASE, encode_text
 from mirage.utils.encoding import percent_encoded
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-@dataclass(frozen=True, slots=True)
-class HttpResponse:
-    status: int
-    reason: str
-    # Empty for every redirect hop, which is let go unread; the final
-    # hop's arrives as it is read when the request asked for a stream.
-    body: ByteSource
-    # The URL this hop was asked for and the method the client sent for
-    # it: a redirect can move both (a POST becomes a GET on 301, 302 and
-    # 303, in httpx as in curl).
-    url: str
-    # Wire order, names as the server spelled them, repeats kept.
-    headers: tuple[tuple[str, str], ...] = ()
-    method: str = "GET"
-    # The redirect responses followed on the way here, in order; empty
-    # when none was followed. curl -i and -v show every hop.
-    history: tuple["HttpResponse", ...] = ()
-
-    @property
-    def is_error(self) -> bool:
-        return self.status >= 400
 
 
 def _percent_bytes(url: str) -> str:

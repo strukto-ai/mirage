@@ -1,4 +1,3 @@
-import type { Occurrence } from '../../policy/types.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 
 /** Copy portable function definitions without parsing or executing them. */
@@ -14,34 +13,6 @@ export function functionSources(value: unknown = {}): Record<string, string> {
     result[name] = source
   }
   return result
-}
-
-/**
- * Where a function was defined, for the source it was defined as. The
- * body is parsed again from that source at every call, so its own rows
- * and offsets start at zero; the site puts them back where the
- * definition stood. A site whose source no longer matches the table (a
- * checkout, a stored session) is not the function's. `mark` is the parse
- * and row the body reads aliases at; `origin` the definition's place on
- * its line, which the body's approvals stand under, null outside a line;
- * `aliases` the aliases the body runs, as its definition saw them
- * (`aliasView`), absent or null to read them as they are when it runs;
- * `name` what the body's diagnostics name as their source, the file it was
- * sourced from, absent for `environment`; `row` the row the definition starts
- * on as its text was typed, which the body's `$LINENO` counts from, absent
- * for 0; `lines`, for a definition inside a body bash prints again (`$( )`),
- * the line each node of the body is numbered by and ends on, in order, from
- * the definition's own (`siteLines`), absent for the rows as typed. Mirrors
- * Python's FunctionSite.
- */
-export interface FunctionSite {
-  readonly source: string
-  readonly mark: readonly [number, number]
-  readonly origin: Occurrence | null
-  readonly aliases?: Readonly<Record<string, string>> | null
-  readonly name?: string
-  readonly row?: number
-  readonly lines?: readonly (readonly [number, number] | null)[] | null
 }
 
 /** A body's nodes, each before its children, in order. */

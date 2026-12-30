@@ -18,8 +18,8 @@ from typing import Any
 
 from mirage.auth.input import tool_input
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text

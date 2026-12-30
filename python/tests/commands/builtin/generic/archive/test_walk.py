@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from mirage.commands.builtin.constants import OTHER_FILESYSTEM
 from mirage.commands.builtin.generic.archive import walk as aw
 from mirage.commands.builtin.generic.archive.types import Walked
 from mirage.errors.fs import fs_error
@@ -13,8 +14,9 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, resolve_symlinks
+from mirage.utils.path import resolve_symlinks
 from mirage.view.types import LinkView, MountView
 from tests.fixtures.vfs_io import link_view as _links
 
@@ -371,7 +373,7 @@ async def test_a_link_across_a_mount_is_refused_not_followed():
         recurse=True,
     )
     assert [(p.path, p.reason) for p in scan.problems] == [
-        ("/d/away", aw.OTHER_FILESYSTEM)
+        ("/d/away", OTHER_FILESYSTEM)
     ]
 
 
@@ -385,7 +387,7 @@ async def test_a_link_across_a_mount_inside_a_followed_folder_is_refused():
     )
     assert [e.name_path for e in scan.entries] == ["/a", "/a/l", "/a/l/p"]
     assert [(p.path, p.reason, p.fatal) for p in scan.problems] == [
-        ("/a/l/away", aw.OTHER_FILESYSTEM, False)
+        ("/a/l/away", OTHER_FILESYSTEM, False)
     ]
 
 

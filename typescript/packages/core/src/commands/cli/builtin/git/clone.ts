@@ -17,9 +17,9 @@ import { startPoint, checkSwitches, configSection, verbUsage, requireVfs } from 
 import { PathSpec, FileType } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { DETACHED_ADVICE, switchTo } from './checkout.ts'
+import { switchTo } from './checkout.ts'
 import {
   CloneCheckoutError,
   CloneReadOnlyError,
@@ -33,20 +33,20 @@ import {
 import { configuredHeaders, fetchObjects, ignoreFunny, wanted } from './fetch.ts'
 import { layOut } from './init.ts'
 import { readNames, removeTree, statOf, writeFile } from './io.ts'
-import { append, entry, IDENTITY, ZERO } from './reflog.ts'
-import { DEFAULT_BRANCH } from './constants.ts'
-import { BRANCH_PREFIX, detachHead, setHead, TAG_PREFIX, validRefName, writeRef } from './refs.ts'
+import { append, entry } from './reflog.ts'
+import {
+  DEFAULT_BRANCH,
+  DETACHED_ADVICE,
+  IDENTITY,
+  ZERO,
+  BRANCH_PREFIX,
+  TAG_PREFIX,
+} from './constants.ts'
+import { detachHead, setHead, validRefName, writeRef } from './refs.ts'
 import { openRepo } from './repo.ts'
 import { commitEntries } from './tree.ts'
-import {
-  checkDepth,
-  isLocal,
-  openTransport,
-  transportDepth,
-  type Advertisement,
-  type Transport,
-} from './transport.ts'
-import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
+import { checkDepth, isLocal, openTransport, transportDepth, type Transport } from './transport.ts'
+import type { ReadOnlyRefusal, RepoLocation, Advertisement } from './types.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS } from '../../../../utils/ids.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'

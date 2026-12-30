@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE } from '../io/constants.ts'
 import { IOResult } from '../io/types.ts'
-import { STDOUT_TRUNCATE } from '../observe/log_entry.ts'
+import { STDOUT_TRUNCATE } from '../observe/constants.ts'
 import { OpRecord } from '../observe/record.ts'
 import { RAMObserverStore } from '../observe/store.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { MountMode } from '../types.ts'
-import { ABORT_JOIN_MS } from '../utils/abort.ts'
+import { ABORT_JOIN_MS } from '../utils/constants.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { Workspace } from './workspace/workspace.ts'
 

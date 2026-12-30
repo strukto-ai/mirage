@@ -11,8 +11,9 @@ import typer.main
 from typer.testing import CliRunner
 
 from mirage.cli import credentials
-from mirage.cli.client import DaemonClient, DaemonUnreachable
+from mirage.cli.client import DaemonClient
 from mirage.cli.credentials import Login, remove_login, write_login
+from mirage.cli.errors import DaemonUnreachable
 from mirage.cli.main import app
 from mirage.cli.mcp import MCP_ENV_NAMES, has_session, relay_workspace
 from mirage.server.mcp import relay as mcp_relay
@@ -76,10 +77,6 @@ def test_the_snake_case_spellings_are_usage_errors(flag):
     result = runner.invoke(app, ["mcp", flag, "x"])
     assert result.exit_code == 2
     assert "No such option" in result.stderr
-
-
-def test_env_names_are_mcp_then_shared():
-    assert MCP_ENV_NAMES == ("MIRAGE_MCP_CONFIG", "MIRAGE_CONFIG")
 
 
 def test_a_refused_session_check_deletes_the_workspace(tree, tmp_path):

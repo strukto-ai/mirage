@@ -17,8 +17,8 @@ from unittest.mock import MagicMock
 
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.types import Command
 from mirage.version import __version__
 from mirage.workspace.executor.builtins.man import (
     ManPage,

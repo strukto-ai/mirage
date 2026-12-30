@@ -18,8 +18,9 @@ from collections.abc import AsyncIterator
 
 from starlette.types import Receive, Scope
 
+from mirage.server.constants import MAX_REQUEST_PART
 from mirage.server.errors import HttpError
-from mirage.server.multipart import MAX_REQUEST_PART, PartEvent, part_events
+from mirage.server.multipart import PartEvent, part_events
 from mirage.server.workers.types import Peeked
 
 logger = logging.getLogger(__name__)

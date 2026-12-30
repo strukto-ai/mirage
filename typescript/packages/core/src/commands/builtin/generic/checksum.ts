@@ -27,7 +27,7 @@ import { usageExitCode, usageHint, wordRefusalError } from '../../spec/usage.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { IOResult, materialize, type ByteSource, type CommandOutput } from '../../../io/types.ts'
 import { PathSpec, type ReadStreamFn, type StatFn } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import {
   enoent,
   fsStrerror,
@@ -43,6 +43,7 @@ import { eachOperand, inOrder } from '../utils/operands.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { mountRoot } from '../utils/links.ts'
+import { shellQuote } from '../../../utils/quote.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { fatal: false })
@@ -491,11 +492,10 @@ class ListedFiles {
 // reports the literal "read error" (its open succeeds and the read fails),
 // anything else its strerror. Mirrors Python's `_check_list_error`.
 function checkListError(name: string, p: PathSpec, error: unknown): string {
-  const label = p.rawPath !== '' ? p.rawPath : p.virtual
   const detail = isEisdir(error)
     ? 'read error'
     : (fsStrerror(error) ?? (error instanceof Error ? error.message : String(error)))
-  return `${name}: ${label}: ${detail}`
+  return `${name}: ${shellQuote(p.rawPath)}: ${detail}`
 }
 
 // What the lists read so far leave for the next one: the form their first
@@ -548,9 +548,7 @@ async function hashCheck(
   const name = parsed.prog
   // A list read from stdin names files on the mount the command runs on.
   const mountPrefix = isStdin(p) ? mountRoot(ctx) : mountPrefixOf(p.virtual, p.vfsPath)
-  // GNU quotes its stdin name, which holds a space.
-  const checkLabel =
-    p.rawPath === '-' ? `'${STDIN_HEADER_NAME}'` : p.rawPath !== '' ? p.rawPath : p.virtual
+  const checkLabel = shellQuote(p.rawPath === '-' ? STDIN_HEADER_NAME : p.rawPath)
   const output = new ByteSpool()
   const errors = new ByteSpool()
   let verified = 0

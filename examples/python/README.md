@@ -12,8 +12,9 @@ same name. Run them from the repo root with the venv interpreter so
 ./python/.venv/bin/python examples/python/vfs/s3/s3.py
 ```
 
-Naming: `<backend>.py` uses the command surface, `<backend>_fuse.py` adds a
-kernel mount, `<backend>_vfs.py` stays fully virtual.
+Naming: `<backend>.py` uses the command surface. `vfs/ram/` shows the other two
+as well, which work the same on every backend: `ram_fuse.py` adds a kernel
+mount, `ram_vfs.py` stays fully virtual.
 
 ## Code Mode
 

@@ -20,8 +20,8 @@ from mirage.commands.cli.builtin.linear.util import (
     resolve_label_id,
 )
 from mirage.commands.cli.operand import first_text
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.transport import (
     get_issue,

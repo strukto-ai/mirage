@@ -13,15 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type PathSpec, FileType, type FileStat } from '../../../../types.ts'
-import {
-  dispatchedReadTree,
-  type ReadTree,
-  treeWalk,
-  type WalkCall,
-} from '../../../../workspace/planner/walk.ts'
+import { dispatchedReadTree, treeWalk } from '../../../../workspace/planner/walk.ts'
 import { linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
 import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
-import { GIT_DIR } from './constants.ts'
+import { GIT_DIR, UNTRACKED_NO, UNTRACKED_NORMAL, UNTRACKED_ALL, GITIGNORE } from './constants.ts'
 import { WorkTreeLimitError } from './errors.ts'
 import {
   covers,
@@ -34,7 +29,7 @@ import {
   stemOf,
   under,
 } from './pathspec.ts'
-import { GITIGNORE, type IgnoreStack, loadIgnores } from './ignore.ts'
+import { type IgnoreStack, loadIgnores } from './ignore.ts'
 import { embeddedLocation } from './embedded.ts'
 import { readNames, readOptional, statOf } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
@@ -44,15 +39,7 @@ import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
-
-// git's three untracked modes. "normal" names an untracked directory once
-// instead of everything inside it, "all" names every file, and "no" leaves them
-// out and is the reason the mode is threaded into the walk rather than filtered
-// afterwards: not reporting them means not looking for them, which is the whole
-// saving.
-export const UNTRACKED_NO = 'no'
-export const UNTRACKED_NORMAL = 'normal'
-export const UNTRACKED_ALL = 'all'
+import type { ReadTree, WalkCall } from '../../../../workspace/planner/types.ts'
 
 /**
  * Every directory that holds a tracked path, at any depth.

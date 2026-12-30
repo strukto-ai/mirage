@@ -13,9 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { GDriveClient } from '../client.ts'
-import type { DriveFile } from '../../google/drive.ts'
-
-export const PARENTS_PER_QUERY = 40
+import type { DriveFile } from '../../google/types.ts'
+import { PARENTS_PER_QUERY } from '../constants.ts'
 
 /**
  * The children of each folder of one level of a walk, by folder id.

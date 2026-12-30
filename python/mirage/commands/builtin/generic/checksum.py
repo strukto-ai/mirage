@@ -27,7 +27,6 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -37,6 +36,7 @@ from mirage.commands.spec.usage import (
     usage_hint,
     word_refusal_error,
 )
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
@@ -50,6 +50,7 @@ from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
 from mirage.utils.key_prefix import mount_key, mount_prefix_of
 from mirage.utils.path import resolve_path
+from mirage.utils.quote import shell_quote
 
 
 @dataclass(frozen=True, slots=True)
@@ -706,13 +707,12 @@ def _check_list_error(prog: str, path: PathSpec, exc: BaseException) -> bytes:
         path (PathSpec): the list operand as resolved.
         exc (BaseException): the failure raised by the list read.
     """
-    label = path.raw_path or path.virtual
     detail = (
         "read error"
         if isinstance(exc, IsADirectoryError)
         else (fs_strerror(exc) or str(exc))
     )
-    return encode_text(f"{prog}: {label}: {detail}\n")
+    return encode_text(f"{prog}: {shell_quote(path.raw_path)}: {detail}\n")
 
 
 async def _hash_check(
@@ -730,11 +730,8 @@ async def _hash_check(
         if is_stdin(path)
         else mount_prefix_of(path.virtual, path.vfs_path)
     )
-    # GNU quotes its stdin name, which holds a space.
-    check_label = (
-        f"'{STDIN_HEADER_NAME}'"
-        if path.raw_path == "-"
-        else path.raw_path or path.virtual
+    check_label = shell_quote(
+        STDIN_HEADER_NAME if path.raw_path == "-" else path.raw_path
     )
     lines = ByteSpool()
     stderr_lines = ByteSpool()

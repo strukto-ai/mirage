@@ -22,10 +22,11 @@ import type {
   WorkspaceStateStoreOverrides,
 } from '@struktoai/mirage-core/workspace/store/base'
 import { RedisConnection } from '../../optional_peer.ts'
-import { CAS_SCRIPT, RedisNamespaceStore } from '../mount/namespace/redis.ts'
+import { RedisNamespaceStore, CAS_SCRIPT } from '../mount/namespace/redis.ts'
 import type { ExecutionStore } from '@struktoai/mirage-core/execution/base'
 import { RedisExecutionStore } from '../../execution/redis.ts'
-import { DEFAULT_STATE_ROOT, DiskWorkspaceStateStore } from './disk.ts'
+import { DiskWorkspaceStateStore } from './disk.ts'
+import { DEFAULT_STATE_ROOT } from './constants.ts'
 
 export interface RedisWorkspaceStateStoreOptions extends WorkspaceStateStoreOverrides {
   url?: string

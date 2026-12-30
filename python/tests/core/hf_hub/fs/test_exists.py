@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.fs.exists import exists
 from mirage.core.hf_hub.fs.readdir import readdir
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import PathSpec
 from tests.core.hf_hub.conftest import ps
 from tests.fixtures.handed import call

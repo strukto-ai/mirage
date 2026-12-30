@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../../../policy/constants.ts'
 import { type FileStat, Limit, MountMode, type PathSpec } from '../../../../types.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'

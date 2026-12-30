@@ -116,3 +116,5 @@ FSPROTO_READ_OPS = frozenset(
         "listxattr",
     }
 )
+
+NFS_MOUNT_TIMEOUT = 30

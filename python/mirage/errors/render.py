@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.errors.constants import OPERAND_CONDITIONS, READ_FAILURES
+from mirage.errors.constants import (
+    OPERAND_CONDITIONS,
+    READ_FAILURES,
+    ZERO_LENGTH_NAME,
+)
 from mirage.errors.fs import (
     error_virtual_path,
     fs_error,
@@ -204,12 +208,6 @@ _STDIN_ONLY_STEPS: dict[str, str] = {
     "tee": "read error",
     "tr": "read error",
 }
-
-
-# wc and du vet every name the way their --files0-from reader does, and
-# refuse an empty one in these words before any open could answer ENOENT
-# for it.
-ZERO_LENGTH_NAME = "invalid zero-length file name"
 
 
 _VETS_EMPTY_NAMES = frozenset({"du", "wc"})

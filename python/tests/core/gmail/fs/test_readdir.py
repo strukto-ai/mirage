@@ -27,7 +27,7 @@ from mirage.core.gmail.fs.readdir import (
 )
 from mirage.core.gmail.fs.readdir import readdir as gmail_readdir
 from mirage.core.gmail.messages import message_json_bytes
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.gmail import GmailVFS

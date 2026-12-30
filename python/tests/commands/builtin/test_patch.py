@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage.commands.builtin.generic.patch import patch_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.workspace.files import Files

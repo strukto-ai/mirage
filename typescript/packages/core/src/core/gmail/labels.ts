@@ -12,14 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AskFn } from '../api/client.ts'
+import type { AskFn } from '../api/types.ts'
 import { type TokenManager, gmailBase, googleGet } from '../google/client.ts'
-
-export interface GmailLabel {
-  id: string
-  name?: string
-  type?: string
-}
+import type { GmailLabel } from './types.ts'
 
 export async function listLabels(tokenManager: TokenManager, ask?: AskFn): Promise<GmailLabel[]> {
   const url = `${gmailBase(tokenManager)}/users/me/labels`

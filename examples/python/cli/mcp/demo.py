@@ -26,7 +26,7 @@ import mcp_to_mirage
 from mcp_to_cli import check_names, fetch_tools, fill
 
 from mirage import CLI, RAMVFS, MountMode, Workspace
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 # Converts demo_server.py both ways, then runs the same lines through the
 # real CLI (a subprocess) and the virtual CLI (inside a workspace) and

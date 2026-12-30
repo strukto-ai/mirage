@@ -16,18 +16,9 @@ from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 
-from mirage.commands.builtin.generic import (
-    cp,
-    diff,
-    du,
-    head,
-    ls,
-    sort,
-    uniq,
-    wc,
-)
+from mirage.commands.builtin.generic import diff, du, head, ls, sort, uniq, wc
+from mirage.commands.builtin.generic.cp import flags as cp
 from mirage.commands.builtin.generic.tail import tail
-from mirage.commands.config import Context
 from mirage.commands.spec import (
     CommandSpec,
     flag_kwarg_name,
@@ -55,6 +46,7 @@ from mirage.commands.spec.usage import (
     unknown_option_error,
     usage_hint,
 )
+from mirage.commands.types import Context
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path

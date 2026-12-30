@@ -14,6 +14,9 @@
 
 # GNU `file -i` reports a symlink by its inode type, never by whatever
 # the target would have sniffed as; a broken one carries no charset.
+
+from mirage.errors.types import FsCondition
+
 MIME_SYMLINK = "inode/symlink; charset=binary"
 MIME_BROKEN_SYMLINK = "inode/symlink"
 
@@ -73,3 +76,43 @@ HOSTNAME = "mirage"
 # at a time, and no host detail leaks.
 CPUS = 1
 MACHINE = "x86_64"
+
+# A mount boundary is a filesystem boundary, so both archivers stop at
+# one and say so in GNU tar's --one-file-system wording. Descending would
+# archive by accident exactly what the mount-root refusal forbids on
+# purpose.
+OTHER_FILESYSTEM = "file is on a different filesystem; not dumped"
+
+# The commands whose program files the executor reads before routing and
+# lowers to their inline form. jq reads its -f file itself, after its
+# option loop (OWN_OPTION_LOOP), so an option it refuses is reported
+# first; PROGRAM_PROGRAM_FILE_KEYS still names its dest, so routing leaves the file out.
+PROGRAM_FILE_COMMANDS = frozenset({"grep", "rg", "zgrep", "sed", "awk"})
+# The dest each command's spec gives its program file.
+PROGRAM_FILE_KEYS = {
+    "grep": "file",
+    "rg": "file",
+    "zgrep": "file",
+    "sed": "file",
+    "awk": "f",
+    "jq": "from_file",
+}
+
+# What ripgrep says when a line that named no path searched nothing,
+# exit 2 (14.1.1).
+NOTHING_SEARCHED = (
+    "rg: No files were searched, which means ripgrep probably applied a "
+    "filter you didn't expect.\nRunning with --debug will show why files "
+    "are being skipped."
+)
+
+# GNU grep's INITIAL_BUFSIZE: the window it examines before printing from it.
+PROBE_BLOCK_BYTES = 96 * 1024
+
+# The destination verdicts met at the destination's own stat, before any
+# create or rename: a plain file in its chain, a link loop in it, or a
+# refused stat, a store's or a policy's. cp and mv both word them
+# ``cannot stat 'DST'``.
+STAT_REFUSALS = frozenset(
+    {FsCondition.ENOTDIR, FsCondition.ELOOP, FsCondition.EACCES}
+)

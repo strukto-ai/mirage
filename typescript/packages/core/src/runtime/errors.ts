@@ -37,3 +37,11 @@ export class FunctionError extends Error {
     this.name = 'FunctionError'
   }
 }
+
+/** No quickjs module could be found or fetched where the runtime looks. */
+export class QuickJsUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = 'QuickJsUnavailableError'
+  }
+}

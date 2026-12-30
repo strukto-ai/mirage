@@ -22,7 +22,7 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.commit import identity
-from mirage.commands.cli.builtin.git.constants import HEAD
+from mirage.commands.cli.builtin.git.constants import HEAD, TAG_PREFIX
 from mirage.commands.cli.builtin.git.dates import date_clock
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
@@ -62,7 +62,6 @@ from mirage.commands.cli.builtin.git.ref_list import (
     sorts_named,
 )
 from mirage.commands.cli.builtin.git.refs import (
-    TAG_PREFIX,
     blocking_ref,
     delete_ref,
     valid_ref_name,
@@ -81,8 +80,8 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text

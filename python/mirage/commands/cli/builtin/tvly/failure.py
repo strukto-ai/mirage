@@ -25,10 +25,10 @@ from mirage.commands.cli.builtin.tvly.render import (
     sanitize_control,
     truthy,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.tavily.client import TavilyClient
-from mirage.core.tavily.transport import (
+from mirage.core.tavily.errors import (
     TavilyAPIError,
     TavilyKeylessLimit,
     TavilyUnanswered,

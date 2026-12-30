@@ -18,9 +18,9 @@ from mirage.commands.cli.builtin.hf.client import (
     require_token,
     text_out,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.hf_hub.admin import create_repo, create_tag, list_tags
 from mirage.core.hf_hub.admin import delete_tag as delete_tag_api
 from mirage.core.hf_hub.client import HfAccountClient

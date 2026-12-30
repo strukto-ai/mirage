@@ -25,32 +25,14 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import { type LinkView, type MountRoot, type MountView, WalkRows } from '../../view/types.ts'
-import { CycleError } from '../../utils/path.ts'
+import { CycleError } from '../../utils/errors.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { WalkTree, WalkFileCharge, ReadTree, WalkCall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.planner.walk')
-
-export type ReadTree = (
-  path: PathSpec,
-  limit?: number,
-  level?: boolean,
-  remainingDepth?: number,
-) => Promise<Map<string, FileStat> | null>
-
-export type WalkTree = (
-  path: PathSpec,
-  limit?: number,
-) => Promise<AsyncIterable<[string, FileStat][]> | null>
-
-export type WalkCall<R> = (
-  path: PathSpec,
-  nofollow?: boolean,
-  limit?: number,
-  remainingDepth?: number,
-) => Promise<R>
 
 type DirectoryLevel = [Map<string, FileStat>, string[] | undefined, number | undefined] | null
 type LevelOutcome = { answer: DirectoryLevel } | { error: unknown }
@@ -199,12 +181,6 @@ export function dispatchedWalkTree(
       return null
     }
   }
-}
-
-/** The allowance of one walked file across candidate handlers. */
-export interface WalkFileCharge {
-  checkOwner: (limit: number) => boolean
-  chargeHandler: (limit: number) => boolean
 }
 
 /**

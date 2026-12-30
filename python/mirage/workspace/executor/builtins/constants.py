@@ -14,8 +14,8 @@
 
 import re
 
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.shell.constants import BIN_PREFIX
-from mirage.vfs.history import HISTORY_PREFIX
 
 # Mirage's own views of its programs and its history: paths, as they are
 # on any machine, and no filesystem for ``df`` or ``mount`` to list.
@@ -42,3 +42,8 @@ MAX_PID_OPERAND = 2**53 - 1
 EXEC_BYTES = 2097152
 UNUSED_BYTES = 2048
 STANDARD_WIDTH = 131072
+
+AMBIGUOUS_SPEC = "ambiguous job spec"
+
+# The header of the column that says which machine a row is about.
+MACHINE_HEADER = "MACHINE"

@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
 import * as z from '@struktoai/mirage-core/zod'
 import { expect, test } from 'vitest'
@@ -118,7 +118,7 @@ test('controls live commands within a sandbox', async () => {
       expect(missing.statusCode).toBe(404)
       const wrongSignal = await control('SendSignal', { process, signal: 15 })
       expect(wrongSignal.json<{ code: string }>().code).toBe('unimplemented')
-      const excess = Buffer.alloc(CAPACITY + 1).toString('base64')
+      const excess = Buffer.alloc(PIPE_CAPACITY + 1).toString('base64')
       const tooLarge = await control('SendInput', { process, input: { stdin: excess } })
       expect(tooLarge.json<{ code: string }>().code).toBe('resource_exhausted')
       const written = await control('SendInput', { process, input: { stdin: 'AP8K' } })

@@ -24,8 +24,8 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
+from mirage.utils.constants import FIFO_MODE
 from mirage.utils.path import norm
-from mirage.utils.stat_view import FIFO_MODE
 
 
 def key_stat(client: RAMState, p: str) -> FileStat | None:

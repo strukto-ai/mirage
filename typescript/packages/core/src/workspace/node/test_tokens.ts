@@ -20,11 +20,6 @@ const CONTAINER_TYPES = new Set<string>([
   NT.NEGATION_EXPRESSION,
   NT.PARENTHESIZED_EXPRESSION,
 ])
-// A comparison's right side is a pattern the run renders in its matcher's
-// dialect (quoted segments escaped, `=~`'s quotes kept apart), never the
-// word a reader of the line holds.
-export const PATTERN_OPS: ReadonlySet<string> = new Set(['=', '==', '!=', '=~'])
-
 /** One token of a `[[ ]]` expression: an operator's text, or an operand node. */
 export type ExprToken =
   | { readonly op: string; readonly operand: null }

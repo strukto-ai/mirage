@@ -24,7 +24,8 @@ from mirage.core.email.search import (
     files_containing,
 )
 from mirage.types import PathSpec
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
+from mirage.utils.constants import NAME_MAX_BYTES
+from mirage.utils.sanitize import byte_length
 
 CJK_SUBJECT = "会議の記録" * 40
 

@@ -32,11 +32,13 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from websockets.asyncio.client import unix_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from mirage.server.constants import SERVER_FULL_FIX
+from mirage.server.constants import (
+    COUNTED_HEADER,
+    MAX_REQUEST_PART,
+    SERVER_FULL_FIX,
+)
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.host_validation import HostHeaderMiddleware
-from mirage.server.multipart import MAX_REQUEST_PART
-from mirage.server.rate_limit import COUNTED_HEADER
 from mirage.server.workers.constants import AUTH_PROBE, UNAVAILABLE
 from mirage.server.workers.http import (
     answered,

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { command, type CommandFn } from '../../../config.ts'
+import { command } from '../../../registry.ts'
 import { SPECS } from '../../../spec/index.ts'
 import { duGeneric, parseFlags } from '../du.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -21,6 +21,7 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { eacces } from '../../../../errors/fs.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import type { CommandFn } from '../../../types.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()

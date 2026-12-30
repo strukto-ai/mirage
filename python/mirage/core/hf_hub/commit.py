@@ -24,8 +24,8 @@ from mirage.core.hf_hub.constants import (
     DEFAULT_COMMIT_MESSAGE,
     PREUPLOAD_SAMPLE_BYTES,
 )
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.transport import (
-    HfHubError,
     api_url,
     hub_post,
     hub_post_ndjson,

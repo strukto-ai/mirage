@@ -19,18 +19,19 @@ from dataclasses import dataclass, replace
 from dulwich.index import IndexEntry
 
 from mirage.commands.cli.builtin.git.changes import (
-    ADDED,
-    DELETED,
-    MODIFIED,
-    TYPE_CHANGED,
     embedded_change,
     head_entries,
     work_changes,
 )
 from mirage.commands.cli.builtin.git.constants import (
+    ADDED,
+    DELETED,
     GIT_DIR,
     GITLINK,
     IGNORE_NONE,
+    MODIFIED,
+    TYPE_CHANGED,
+    UNTRACKED_NO,
 )
 from mirage.commands.cli.builtin.git.discover import follow_gitfile
 from mirage.commands.cli.builtin.git.embedded import embedded_location
@@ -84,20 +85,20 @@ from mirage.commands.cli.builtin.git.submodules import (
     stage_modules,
     submodules,
 )
-from mirage.commands.cli.builtin.git.tree import Tree
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     PathPattern,
     RepoLocation,
+    Tree,
     WorkTree,
 )
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
 )
-from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text

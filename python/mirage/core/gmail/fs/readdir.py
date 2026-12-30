@@ -24,20 +24,23 @@ from mirage.core.gmail.date_query import (
     span_to_gmail_query,
 )
 from mirage.core.gmail.messages import (
-    GmailMessageRaw,
-    GmailMessageStub,
-    GmailPayload,
     _extract_attachments,
     _extract_header,
     message_json_bytes,
 )
 from mirage.core.gmail.scope import detect_scope
+from mirage.core.gmail.types import (
+    GmailMessageRaw,
+    GmailMessageStub,
+    GmailPayload,
+)
 from mirage.core.hierarchy.fs.readdir import Listed, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.types import ContentType, DirListing, FileStat, FileType
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.glob_walk import glob_span, has_glob_span
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, sanitize_label
+from mirage.utils.sanitize import byte_length, sanitize_label
 
 TITLE_MAX = 80
 MSG_SUFFIX = ".gmail.json"

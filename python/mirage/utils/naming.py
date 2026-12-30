@@ -14,8 +14,8 @@
 
 import re
 
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.sanitize import (
-    NAME_MAX_BYTES,
     byte_length,
     path_safe_name,
     sanitize_name,

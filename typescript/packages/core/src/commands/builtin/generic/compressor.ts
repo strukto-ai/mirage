@@ -22,13 +22,12 @@ import { concat } from '../../../utils/bytes.ts'
 import { type JsonValue, LineFacts, PathSpec, type StatFn } from '../../../types.ts'
 import {
   type CodecNotes,
-  GzipDataError,
   type GzipFacts,
   decodeStream,
   encodeStream,
 } from '../../../utils/compress.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { CommandFnResult } from '../../config.ts'
+import type { CommandFnResult } from '../../types.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import type { LinkResolver } from '../utils/links.ts'
@@ -43,6 +42,7 @@ import {
   removeInput,
   replaceOutput,
 } from './decompress.ts'
+import { GzipDataError } from '../../../utils/errors.ts'
 
 // The keys a program's table answers, one for each way an input is refused.
 // OPEN_TESTED is an input to test that will not open, for a program that

@@ -57,9 +57,9 @@ from mirage.core.mcp.constants import (
 from mirage.core.mcp.types import ListSkillsRequest, ListSkillsResult, Skill
 from mirage.io.gateway import live_egress
 from mirage.io.network import NetworkRule, network_bound, run_with_network
+from mirage.machine.constants import STREAM_LIMIT
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
-from mirage.machine.program import STREAM_LIMIT
 from mirage.observe.trace import fail_operation, operation_span
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue

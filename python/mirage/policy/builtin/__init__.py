@@ -19,18 +19,18 @@ from mirage.utils.loader import lazy_exports
 if TYPE_CHECKING:
     from mirage.policy.builtin.mount_root import MountRootPolicy
     from mirage.policy.builtin.output_cap import (
-        ALL_COMMANDS,
         DEFAULT_COMMAND_LIMITS,
         resolve_limit,
         resolve_producer,
     )
     from mirage.policy.builtin.permissions import PermissionsPolicy
     from mirage.policy.builtin.route import RoutePolicy
+    from mirage.policy.constants import ALL_COMMANDS
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.policy.builtin.mount_root": ("MountRootPolicy",),
+    "mirage.policy.constants": ("ALL_COMMANDS",),
     "mirage.policy.builtin.output_cap": (
-        "ALL_COMMANDS",
         "DEFAULT_COMMAND_LIMITS",
         "resolve_limit",
         "resolve_producer",

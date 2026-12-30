@@ -1,13 +1,14 @@
 from collections.abc import AsyncIterator
 
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY, BytePipe
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream
 from mirage.shell.console import Channel, JobConsole
 
 
 class ProcessInput:
-    def __init__(self, capacity: int = CAPACITY) -> None:
+    def __init__(self, capacity: int = PIPE_CAPACITY) -> None:
         self.pipe = BytePipe(capacity)
         self.closed = False
 
@@ -39,7 +40,7 @@ class ProcessInput:
 
 class ProcessOutput(JobConsole):
     def __init__(
-        self, merge_stderr: bool = False, buffer_bytes: int = CAPACITY
+        self, merge_stderr: bool = False, buffer_bytes: int = PIPE_CAPACITY
     ) -> None:
         super().__init__()
         self.merge_stderr = merge_stderr

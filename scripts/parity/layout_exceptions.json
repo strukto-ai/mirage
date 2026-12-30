@@ -23,7 +23,6 @@
    "agents/pi": "Ecosystem split: pi is an npm-only coding agent.",
    "agents/pi_durable": "Ecosystem split: Pi Durable is an npm-only agent runtime.",
    "agents/pi_durable/remote": "Ecosystem split: Pi Durable is an npm-only agent runtime, and this is its entry for a workspace a Mirage server holds, which keeps the in-process workspace out of a Worker's bundle.",
-   "workspace/agent/read_file": "Constants (the MIME tables) of the TypeScript-only read_file tool; see modules.workspace/agent.typescript_only.read_file.",
    "io/web": "The network gateway for hosts whose only way out is fetch (the browser and edge runtimes, which share it): it judges and counts each request at fetch and routes it by URL. Python's gateway (io/gateway, io/network) watches sockets in its one host, as node's io/gateway does.",
    "vfs/direct": "The backends core wires for a host that holds their credential and reaches the service with fetch (node and cloudflare), apart from core's own table because the browser builds the same backends through a proxy that holds the token. Python has one host, which always holds the credential, so each python vfs/x/x.py is already this class and there is no second wiring to mirror.",
    "remote": "The HTTP client for a Mirage server's workspace API (shell, sessions, VFS calls) that the npm-only agent harnesses (dsh, Pi Durable) use to run where nothing is mounted, such as a Cloudflare Worker. No Python harness runs against a remote workspace, so there is nothing to mirror.",
@@ -34,11 +33,6 @@
   "rs": {
    "typescript_only": {
     "module": "How a `#mirage-*-wasm` import becomes a compiled module: at once for the two synchronous code runs on, awaited on first use for the rest. Python imports mirage-rs as a native PyO3 module, so it has nothing to compile."
-   }
-  },
-  "runtime/js/quickjs": {
-   "typescript_only": {
-    "errors": "QuickJsUnavailableError, raised when no qjs-wasi.wasm is found or no worker can start, which the interpreter command answers 127 for. Python raises FileNotFoundError at construction, so it has no error module."
    }
   },
   "utils": {
@@ -95,10 +89,6 @@
    }
   },
   "commands/cli/builtin/git": {
-   "python_only": {
-    "lazyfile": "dulwich's object store is synchronous, so Python serves a mount path as block-cached positional reads marshalled onto the workspace loop from a worker thread; the TypeScript twin reads packfile ranges asynchronously in fs.ts (readBlocks).",
-    "objects": "dulwich's object store is synchronous, so Python hand-builds a lazy BaseObjectStore over the dispatcher (loose objects fetched by id, packs read an object at a time through LazyFile, writes stored loose); isomorphic-git is async and reads loose objects and packs itself through fs.ts."
-   },
    "typescript_only": {
     "fs": "isomorphic-git reaches a repository only through a PromiseFsClient, and this is that client over the dispatcher plus the config readers built on isomorphic-git's GitConfigManager; dulwich takes an object store and a refs container instead, which Python builds in objects.py and refs.py.",
     "similarity": "A port of dulwich's _similarity_score, which Python's rename detection calls directly (changes.py, diff_output.py); isomorphic-git has no rename scoring, and the two must agree digit for digit at the 60% threshold."

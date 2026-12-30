@@ -14,27 +14,7 @@
 
 import { currentCaller } from '../../context/session_context.ts'
 import type { RecentChanges } from '../../mount/changes.ts'
-
-// The most bytes a read-ahead fetches for one file, as its listing sizes it,
-// and the most one held batch holds. A larger file is left to the read that
-// names it, and so is a file the listing does not size, unless its store reads
-// a batch (`batchRead`) or named files together (`readMany`), which leaves out
-// what passes this itself.
-export const READ_AHEAD_BYTES = 1 << 20
-
-// How many files a whole read reads ahead on a mount whose bytes the
-// read-ahead hands over (`ReadBatch`): one that holds its data locally, or a
-// store in a workspace that keeps no reads.
-export const READ_AHEAD_HELD = 64
-
-/**
- * A file a read-ahead read for its caller: the virtual path the read reached,
- * links followed, and the file's stored bytes. Mirrors Python's `HeldFile`.
- */
-export interface HeldFile {
-  readonly followed: string
-  readonly data: Uint8Array
-}
+import type { HeldFile } from './types.ts'
 
 /**
  * What a read-ahead (`batch_read`) answers.

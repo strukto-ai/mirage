@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.io.spool import MEMORY_LIMIT
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode
 from mirage.vfs.base import VFS
@@ -165,11 +165,11 @@ async def test_a_native_pwrite_gets_the_offset_and_index():
     [
         ([], [(b"", 3)]),
         (
-            [b"x" * MEMORY_LIMIT, b"x" * MEMORY_LIMIT + b"!"],
+            [b"x" * SPOOL_MEMORY_LIMIT, b"x" * SPOOL_MEMORY_LIMIT + b"!"],
             [
-                (b"x" * MEMORY_LIMIT, 3),
-                (b"x" * MEMORY_LIMIT, 3 + MEMORY_LIMIT),
-                (b"!", 3 + 2 * MEMORY_LIMIT),
+                (b"x" * SPOOL_MEMORY_LIMIT, 3),
+                (b"x" * SPOOL_MEMORY_LIMIT, 3 + SPOOL_MEMORY_LIMIT),
+                (b"!", 3 + 2 * SPOOL_MEMORY_LIMIT),
             ],
         ),
     ],

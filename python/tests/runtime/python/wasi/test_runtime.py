@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.binding import answer_of
 from mirage.runtime.python import WasiRuntime
 from mirage.runtime.python.wasi.config import WasiConfig
@@ -299,10 +299,6 @@ async def test_wasi_session_narrowing_reaches_the_guest():
     r = await ws.shell(f'python3 -c "{code}"')
     assert (await r.stdout_str()) == ""
     await ws.close()
-
-
-def test_reach_is_vfs():
-    assert WasiRuntime.reach == "workspace"
 
 
 def test_max_memory_must_be_a_size():

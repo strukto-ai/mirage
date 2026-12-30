@@ -17,7 +17,7 @@ import { answered, type MCPClient, refusal, timedOut } from '../../../core/mcp/c
 import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, jsonObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'

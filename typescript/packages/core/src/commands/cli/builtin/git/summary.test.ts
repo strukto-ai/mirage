@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { statTable, type FileStat } from './summary.ts'
+import { statTable } from './summary.ts'
+import type { DiffStat } from './types.ts'
 
 const stat = (
   path: string,
@@ -23,9 +24,9 @@ const stat = (
   binary = false,
   oldSize = 0,
   newSize = 0,
-): FileStat => ({ path, insertions, deletions, binary, oldSize, newSize })
+): DiffStat => ({ path, insertions, deletions, binary, oldSize, newSize })
 
-const render = (stats: readonly FileStat[], width?: number): string =>
+const render = (stats: readonly DiffStat[], width?: number): string =>
   statTable(stats, width)
     .map((row) => `${row}\n`)
     .join('')
@@ -92,7 +93,7 @@ describe('statTable', () => {
 
   // Tables measured with git 2.50.1 and 2.47.3 (`git diff --stat=<width>`,
   // piped): each case's stats and what git prints at each width.
-  const probes: Record<string, [FileStat[], Record<number, string>]> = {
+  const probes: Record<string, [DiffStat[], Record<number, string>]> = {
     // graphs scaled into a narrow share, the smaller side first
     scaled: [
       [

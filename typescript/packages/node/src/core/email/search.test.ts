@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { NAME_MAX_BYTES, byteLength } from '@struktoai/mirage-core/utils/sanitize'
+import { byteLength } from '@struktoai/mirage-core/utils/sanitize'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ClientModule from '@struktoai/mirage-core/core/email/transport'
 
@@ -32,6 +32,7 @@ import {
   buildVfsPath,
   filesContaining,
 } from '@struktoai/mirage-core/core/email/search'
+import { NAME_MAX_BYTES } from '@struktoai/mirage-core/utils/constants'
 
 const { parseSearchCriteria } = client
 const uids = vi.mocked(client.listMessageUids)

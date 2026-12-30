@@ -17,12 +17,13 @@ import type { DropboxClient } from '../client.ts'
 import { publishRead, writesConditioned } from '../../../cache/context.ts'
 import { record, recordStream, startOp } from '../../../observe/context.ts'
 import { type FileStat, type PathSpec } from '../../../types.ts'
-import { DropboxApiError, dropboxDownload, dropboxDownloadStream } from '../transport.ts'
+import { dropboxDownload, dropboxDownloadStream } from '../transport.ts'
 import { MISS_SUMMARIES, NOT_FILE_SUMMARY, RESULT_HEADER } from '../constants.ts'
 import { resultOf, resultToken } from '../fingerprint.ts'
 import { checkPath, dropboxPathOf, spelledOtherwise } from '../paths.ts'
 import { eisdir, enoent, StaleReadError } from '../../../errors/fs.ts'
 import { windowFor } from '../../../utils/ranges.ts'
+import { DropboxApiError } from '../errors.ts'
 
 /**
  * What a download Dropbox refused means, or null. Only a miss is ENOENT (a

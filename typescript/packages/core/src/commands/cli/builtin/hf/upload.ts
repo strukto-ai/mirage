@@ -15,7 +15,7 @@
 // Warns as huggingface_hub 1.16.4's `hf upload` does (Apache-2.0; see
 // licenses/third_party/huggingface_hub.txt).
 
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/index.ts'
 import type { Files } from '../../../../workspace/files.ts'

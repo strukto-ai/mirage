@@ -27,7 +27,10 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import cast
 
-from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
+from mirage.commands.builtin.constants import (
+    NOTHING_SEARCHED,
+    OPERAND_CONCURRENCY,
+)
 from mirage.commands.builtin.generic.crossmount.fanout.exit import (
     combined_exit,
 )
@@ -55,7 +58,6 @@ from mirage.commands.builtin.generic.grep import (
     search_target_admitted,
 )
 from mirage.commands.builtin.generic.rg import (
-    NOTHING_SEARCHED,
     RgResult,
     filters_files,
     haystacks,
@@ -75,7 +77,6 @@ from mirage.commands.builtin.generic.rg import (
 from mirage.commands.builtin.generic.rg import (
     parse_flags as parse_rg_flags,
 )
-from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import (
     compile_pattern,
     pattern_arg,
@@ -91,8 +92,9 @@ from mirage.commands.builtin.rg_scan import (
     walk_error_line,
     walk_haystacks,
 )
-from mirage.commands.builtin.rg_search import RgFlags, Totals, split_footer
+from mirage.commands.builtin.rg_search import Totals, split_footer
 from mirage.commands.builtin.rg_stream import format_totals, open_rg
+from mirage.commands.builtin.types import GrepFlags, RgFlags
 from mirage.commands.builtin.utils.links import (
     LinkResolver,
     link_view,

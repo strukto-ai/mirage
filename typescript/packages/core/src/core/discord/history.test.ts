@@ -15,7 +15,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { ALICE, DAY, DiscordGuild, GENERAL, MESSAGES } from '../../../tests/core/discord/guild.ts'
-import { DISCORD_EPOCH, fetchRecentMessages, getHistoryJsonl, snowflakeAt } from './history.ts'
+import { fetchRecentMessages, getHistoryJsonl, snowflakeAt } from './history.ts'
+import { DISCORD_EPOCH } from './constants.ts'
 
 let origin = ''
 let guild: DiscordGuild

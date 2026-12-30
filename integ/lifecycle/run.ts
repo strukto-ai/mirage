@@ -15,7 +15,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { readFileSync } from 'node:fs'
 import type { ShellExecution } from '@struktoai/mirage-core'
-import type { CommandFn } from '@struktoai/mirage-core/commands/config'
+import type { CommandFn, Context } from '@struktoai/mirage-core/commands/types'
 import {
   Workspace as NodeWorkspace,
   buildVfs as buildNodeVfs,
@@ -68,14 +68,14 @@ import { answered as answeredCall, checked } from '@struktoai/mirage-server/io_s
 import { VFS_CALL_BY_NAME } from '@struktoai/mirage-server/vfs_calls'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { CLI, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
-import { command, type Context } from '@struktoai/mirage-core/commands/config'
+import { command } from '@struktoai/mirage-core/commands/registry'
 import { flagOccurrences } from '@struktoai/mirage-core/commands/spec/flag_view'
 import { Argument, CommandSpec, type FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
 import { type ByteSource, IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { sleep } from '@struktoai/mirage-core/utils/abort'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
-import type { CommandFnResult } from '@struktoai/mirage-core/commands/config'
+import type { CommandFnResult } from '@struktoai/mirage-core/commands/types'
 import { setCurrentSession } from '@struktoai/mirage-core/context/session_context'
 import { applyStateDict, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'

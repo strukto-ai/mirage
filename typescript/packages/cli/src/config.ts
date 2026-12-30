@@ -13,10 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { ALLOWED_KEYS, DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
+import { DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
 import type { Command } from 'commander'
 import { emit, fail } from './output.ts'
 import { getConfig, listConfig, resolvedConfig, setConfig, unsetConfig } from './settings.ts'
+import { DAEMON_CONFIG_KEYS } from '@struktoai/mirage-server/constants'
 
 function mask(key: string, value: string): string {
   if (key === 'auth_token' && value !== '') return '***'
@@ -60,7 +61,7 @@ function listFile(): void {
     return
   }
   const keys = Object.keys(table).sort(compareCodePoints)
-  const unknown = keys.filter((k) => !ALLOWED_KEYS.has(k))
+  const unknown = keys.filter((k) => !DAEMON_CONFIG_KEYS.has(k))
   if (unknown.length > 0) {
     process.stderr.write(
       'warning: unknown [daemon] keys (daemon will refuse to ' + `start): ${unknown.join(', ')}\n`,

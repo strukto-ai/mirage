@@ -19,12 +19,11 @@ import { Relay } from '../../commands/builtin/general/interpreter.ts'
 import { checkMemory } from '../../io/memory.ts'
 import { guardIO } from '../../commands/builtin/utils/limit.ts'
 import { isSearchCommand } from '../../commands/spec/builtins.ts'
-import { missingProgram, type RedirectResult } from '../../context/session_context.ts'
+import { missingProgram } from '../../context/session_context.ts'
 import type { Stage } from '../../cache/staged/stage.ts'
 import { isAborting, isFsError, strerrorOf } from '../../errors/fs.ts'
 import {
   type Caller,
-  type RedirectRunner,
   currentCaller,
   isProgramInvocation,
   noteDecision,
@@ -79,7 +78,7 @@ import { PathSpec, wordText } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { globPattern, unmarkGlobs } from '../../utils/glob_walk.ts'
-import { CycleError, globPrefixMatch, parent, resolvePath } from '../../utils/path.ts'
+import { globPrefixMatch, parent, resolvePath } from '../../utils/path.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { guardDispatch } from '../abort.ts'
 import type { CLIInstall } from '../tools/types.ts'
@@ -170,11 +169,13 @@ import {
 import { ExecutionNode } from '../types.ts'
 import { admit, Admitted, admitRedirect, classifiedWords, type Refused } from './admission.ts'
 import { speak } from './diagnostics.ts'
-import { UNREADABLE_LINES } from './explain.ts'
+import { UNREADABLE_LINES } from './constants.ts'
 import { programLines, runsFunction, type Word, wordLiteral, wordValue } from './inner_lines.ts'
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
 import type { ExpandedWords } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { CycleError } from '../../utils/errors.ts'
+import type { RedirectResult, RedirectRunner } from '../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.node.command_dispatch')
 

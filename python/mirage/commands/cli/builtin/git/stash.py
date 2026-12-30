@@ -10,7 +10,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UnrecognizedArgumentError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.format import LogFormat
 from mirage.commands.cli.builtin.git.history import (
     bare_option,
     displayed,
@@ -22,11 +21,13 @@ from mirage.commands.cli.builtin.git.revparse import (
     resolve_commit,
 )
 from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.types import LogFormat
 from mirage.commands.cli.builtin.git.util import require_vfs, split_marked
-from mirage.commands.cli.refusal import HELP_SWITCH, git_usage
-from mirage.commands.config import Context
+from mirage.commands.cli.constants import HELP_SWITCH
+from mirage.commands.cli.refusal import git_usage
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

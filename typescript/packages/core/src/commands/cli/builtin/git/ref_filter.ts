@@ -16,8 +16,8 @@ import git from 'isomorphic-git'
 
 import { compileSpec, expandGitLong } from '../../../spec/compile.ts'
 import { GIT_LONG_OPTIONS } from '../../constants.ts'
-import type { Context } from '../../../config.ts'
-import { HEAD } from './constants.ts'
+import type { Context } from '../../../types.ts'
+import { HEAD, COMMIT_TYPE, TAG_TYPE } from './constants.ts'
 import {
   GitError,
   MalformedMergeFilterError,
@@ -26,7 +26,8 @@ import {
 } from './errors.ts'
 import { peelToCommit } from './history.ts'
 import { commitFacts, rawObject, repoArgs, type Repo } from './repo.ts'
-import { COMMIT, TAG, resolveObject, tagObject, unwrapped } from './revparse.ts'
+import { resolveObject, tagObject, unwrapped } from './revparse.ts'
+import type { RefFilter } from './types.ts'
 
 const CONTAINS = '--contains'
 const NO_CONTAINS = '--no-contains'
@@ -49,17 +50,6 @@ export interface FilterWord {
    * detached value of an optional-value option lands.
    */
   readonly operand: boolean
-}
-
-/** The commits and objects a listing is narrowed by, resolved. */
-export interface RefFilter {
-  readonly contains: readonly string[]
-  readonly noContains: readonly string[]
-  /** Every commit reachable from a `--merged` commit, null without one. */
-  readonly merged: ReadonlySet<string> | null
-  /** Every commit reachable from a `--no-merged` commit, null without one. */
-  readonly noMerged: ReadonlySet<string> | null
-  readonly pointsAt: readonly string[]
 }
 
 /**
@@ -169,7 +159,7 @@ async function objectFor(repo: Repo, word: FilterWord): Promise<{ oid: string; t
 /** The commit a commit filter names, tags peeled. */
 async function commitFor(repo: Repo, word: FilterWord): Promise<string> {
   const found = await unwrapped(repo, await objectFor(repo, word), word.value)
-  if (found.type === COMMIT) return found.oid
+  if (found.type === COMMIT_TYPE) return found.oid
   const reason =
     word.option === MERGED || word.option === NO_MERGED
       ? `option \`${word.option.slice(2)}' must point to a commit`
@@ -261,7 +251,7 @@ async function reaches(
 async function pointsAt(repo: Repo, oid: string, objects: readonly string[]): Promise<boolean> {
   if (objects.includes(oid)) return true
   const { type } = await rawObject(repo, oid)
-  if (type !== TAG) return false
+  if (type !== TAG_TYPE) return false
   return objects.includes((await git.readTag({ ...repoArgs(repo), oid })).tag.object)
 }
 

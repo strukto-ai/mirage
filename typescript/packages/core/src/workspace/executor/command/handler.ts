@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandFnResult } from '../../../commands/config.ts'
+import type { CommandFnResult } from '../../../commands/types.ts'
 import { currentCaller } from '../../../context/session_context.ts'
 import { UsageError } from '../../../commands/errors.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -33,10 +33,11 @@ import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
-import { ABORT_JOIN_MS, runCancellable, stopSignal } from '../../../utils/abort.ts'
+import { runCancellable, stopSignal } from '../../../utils/abort.ts'
 import { readerOf, type Files } from '../../files.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { ABORT_JOIN_MS } from '../../../utils/constants.ts'
 
 const logger = getLogger('mirage.workspace.executor.command.handler')
 

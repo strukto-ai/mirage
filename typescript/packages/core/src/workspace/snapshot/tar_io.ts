@@ -23,7 +23,8 @@ import { HostFile } from '../../vfs/types.ts'
 import { fileChunks, fileSize, regularChunks, stagedPath, writeStreamToFile } from './fs.ts'
 import { MountKey, StateKey, VFSStateKey } from './keys.ts'
 import { resolveManifest } from './manifest.ts'
-import { BLOB_REF_KEY, isSafeBlobPath } from './utils.ts'
+import { isSafeBlobPath } from './utils.ts'
+import { BLOB_REF_KEY } from './constants.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { fatal: false })

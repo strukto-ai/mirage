@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import { currentCaller, bindCaller, runsInPlace } from '../context/session_context.ts'
 import { isAborting } from '../errors/fs.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'

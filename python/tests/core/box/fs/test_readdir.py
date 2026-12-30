@@ -14,8 +14,8 @@
 
 import pytest
 
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fs.readdir import readdir
-from mirage.core.box.transport import BoxApiError
 from mirage.types import FileType, PathSpec
 from tests.fixtures.handed import entry_at
 

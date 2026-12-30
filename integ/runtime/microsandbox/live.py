@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 
 from mirage import RAMVFS, MountMode, PathSpec, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.machine.microsandbox import MicrosandboxMachine
 from mirage.runtime.binding import answer_of
 

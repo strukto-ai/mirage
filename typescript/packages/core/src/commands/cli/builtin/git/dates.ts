@@ -13,17 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { gnuStrftime, winningPad } from '../../../builtin/utils/strftime.ts'
-import {
-  TZ_VAR,
-  posixTransitions,
-  posixZone,
-  zoneFromEnv,
-  type Zone,
-} from '../../../../utils/timezone.ts'
+import { posixTransitions, posixZone, zoneFromEnv, type Zone } from '../../../../utils/timezone.ts'
 import { DateFormatColonError, UnknownDateFormatError } from './errors.ts'
 import { DateKind, type DateMode } from './types.ts'
 import { MONTHS } from '../../../builtin/utils/constants.ts'
 import { systemNow } from '../../../../utils/clock.ts'
+import { TZ_VAR } from '../../../../utils/constants.ts'
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 

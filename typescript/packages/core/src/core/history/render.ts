@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { EVENT_COMMAND } from '../../observe/log_entry.ts'
+import { EVENT_COMMAND } from '../../observe/constants.ts'
 import type { JsonObject } from '../../types.ts'
 import { HISTFILESIZE, HISTSIZE } from './constants.ts'
 

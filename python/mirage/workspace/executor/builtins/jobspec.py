@@ -31,12 +31,11 @@ from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.machine.constants import RUN_WATCH_SECONDS
 from mirage.shell.bytes import encode_text
+from mirage.workspace.executor.builtins.constants import AMBIGUOUS_SPEC
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
 T = TypeVar("T")
-
-AMBIGUOUS_SPEC = "ambiguous job spec"
 
 JobMarks = tuple[int | None, int | None]
 

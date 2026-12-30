@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'

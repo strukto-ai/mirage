@@ -23,7 +23,6 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.rg import messages_silenced
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.config import Context, WalkScopeCharge
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
@@ -32,6 +31,7 @@ from mirage.commands.spec.usage import (
     input_fail_exit_code,
     read_fail_exit_code,
 )
+from mirage.commands.types import Context, WalkScopeCharge
 from mirage.context.session_context import (
     clear_program_invocation,
     reset_caller,
@@ -67,7 +67,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import Limit, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.view.types import FollowOperands
 from mirage.workspace.code_mode.limits import ProgramBudget
 from mirage.workspace.evaluation import EvaluationContext
@@ -83,7 +83,7 @@ from mirage.workspace.mount import (
 )
 from mirage.workspace.mount.errors import MountCommandAmbiguous
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.planner.walk import WalkFileCharge
+from mirage.workspace.planner.types import WalkFileCharge
 from mirage.workspace.session import (
     SessionState,
     env_snapshot,

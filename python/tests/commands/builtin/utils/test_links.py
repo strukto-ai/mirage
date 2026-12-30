@@ -31,7 +31,7 @@ from mirage.commands.builtin.utils.links import (
     stdin_walk,
     typed_link,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.types import DotWalkLoop
 from mirage.io.async_line_iterator import SharedInput
@@ -52,7 +52,7 @@ from mirage.types import (
     PathSpec,
     Visibility,
 )
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import LinkView
 from mirage.workspace.files import Files
 from mirage.workspace.types import MountRow

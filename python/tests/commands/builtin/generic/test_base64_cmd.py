@@ -6,7 +6,7 @@ from mirage.commands.builtin.generic.base64_cmd import (
     Base64Flags,
     base64_generic,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 
 

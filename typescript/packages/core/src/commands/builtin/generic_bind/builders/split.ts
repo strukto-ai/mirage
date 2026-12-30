@@ -14,7 +14,7 @@
 
 import { type util } from 'zod'
 
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { IOResult } from '../../../../io/types.ts'

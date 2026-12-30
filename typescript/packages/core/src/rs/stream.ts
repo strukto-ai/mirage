@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
-import { CHUNK_SIZE, SEALED, chunks } from '../io/cooperative.ts'
+import { SEALED, chunks } from '../io/cooperative.ts'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
@@ -21,6 +21,7 @@ import { StreamRefusal } from './errors.ts'
 import { compileSync, type ModuleSource } from './module.ts'
 import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
 import { getLogger } from '../utils/log.ts'
+import { CHUNK_SIZE } from '../io/constants.ts'
 
 interface Exports {
   readonly memory: WebAssembly.Memory

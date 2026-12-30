@@ -35,13 +35,13 @@ import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES, STDIN_PATHS } from '../../../../
 import { ArithError } from '../../../../shell/errors.ts'
 import { FileType, MountMode, PathSpec, wordText, type FileStat } from '../../../../types.ts'
 import { isoTimestamp } from '../../../../utils/dates.ts'
-import { CycleError, dottedSpelling, resolvePath } from '../../../../utils/path.ts'
+import { dottedSpelling, resolvePath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { elementIsSet, namerefTarget } from '../../../session/state.ts'
 import { followPaths } from '../links/links.ts'
-import { scopePath, toScope } from '../scope.ts'
+import { scopePath } from '../scope.ts'
 import { TARGET_RE } from '../constants.ts'
 import { absPath } from '../shared.ts'
 import {
@@ -55,6 +55,7 @@ import {
 } from './constants.ts'
 import { CondError } from './errors.ts'
 import { type CondContext } from './types.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.condition.operators')
 
@@ -72,7 +73,7 @@ function operandScope(ctx: CondContext, val: string | PathSpec): PathSpec {
     val instanceof PathSpec
       ? (val.dotted ?? val.virtual)
       : (dottedSpelling(val, ctx.session.cwd) ?? resolvePath(val, ctx.session.cwd))
-  return toScope(ctx.links !== undefined ? ctx.links.resolve(spelled) : spelled)
+  return PathSpec.fromStrPath(ctx.links !== undefined ? ctx.links.resolve(spelled) : spelled)
 }
 
 /** What `pathKind` names a file by. */

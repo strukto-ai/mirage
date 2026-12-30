@@ -15,7 +15,6 @@
 import {
   bindCaller,
   type Caller,
-  type ListingRead,
   callerSignal,
   currentCaller,
   liveCallers,
@@ -43,6 +42,7 @@ import { IndexView } from './index/view.ts'
 import { type Measured, OwnRead } from './types.ts'
 import { type VersionHistory, VersionScope } from './versions.ts'
 import { getLogger } from '../utils/log.ts'
+import type { ListingRead } from '../context/types.ts'
 
 const logger = getLogger('mirage.cache.manager')
 

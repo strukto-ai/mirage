@@ -23,7 +23,7 @@ import pytest
 
 from mirage.cli import main as main_module
 from mirage.cli import stream
-from mirage.cli.client import DaemonUnreachable
+from mirage.cli.errors import DaemonUnreachable
 from mirage.server.daemon_config import DaemonConfigError
 from mirage.version import __version__
 

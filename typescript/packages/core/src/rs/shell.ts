@@ -561,14 +561,6 @@ export function printShellFunction(
   return printed('print_function', [name, source, [...aliases]])
 }
 
-export function printParsedFunction(
-  name: string,
-  node: ShellTreeNode,
-  aliases: ReadonlyMap<string, string>,
-): string {
-  return printed('print_parsed_function', [name, node.tree.handle, node.index, [...aliases]])
-}
-
 /** Split one `read` line into at most `slots` fields on `ifs`, 0 for every field. */
 export function readFields(text: string, ifs: string, slots: number, raw: boolean): string[] {
   return texts(engine('shell', 'read_fields', [text, ifs, slots, raw]))
@@ -1299,19 +1291,6 @@ export class Shell {
 
   leave(outer: number | null): void {
     this.call('leave', outer)
-  }
-
-  inFunction(): boolean {
-    return this.call('in_function') as boolean
-  }
-
-  isLocal(name: string): boolean {
-    return this.call('is_local', name) as boolean
-  }
-
-  /** The names the running function made local, sorted. */
-  locals(): string[] {
-    return this.call('locals') as string[]
   }
 
   /**

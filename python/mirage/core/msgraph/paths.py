@@ -14,7 +14,8 @@
 
 from typing import Any, Protocol
 
-from mirage.core.msgraph.client import GraphError, graph_get
+from mirage.core.msgraph.client import graph_get
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.sharepoint.client import SharePointClient
 from mirage.errors.fs import enoent

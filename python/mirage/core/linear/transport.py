@@ -18,8 +18,7 @@
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
 from collections.abc import AsyncGenerator
-from enum import Enum
-from typing import Any, Literal, NotRequired, Required, TypedDict
+from typing import Any, Literal, NotRequired, Required
 
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
@@ -58,6 +57,7 @@ from mirage.core.linear.queries import (
     USER_LOOKUP_QUERY,
     VIEWER_QUERY,
 )
+from mirage.core.linear.types import IssueFields, RelationType
 from mirage.errors.fs import enoent, is_aborting
 from mirage.utils.records import as_array, as_object, string_of
 
@@ -249,18 +249,6 @@ async def resolve_user_id(client: LinearClient, assignee_email: str) -> str:
     return _lookup_id(data.get("users"), assignee_email)
 
 
-class IssueFields(TypedDict, total=False):
-    """The fields a create and an update both set, as Linear names them."""
-
-    stateId: str
-    assigneeId: str | None
-    projectId: str | None
-    priority: int
-    labelIds: list[str]
-    dueDate: str | None
-    parentId: str | None
-
-
 class IssueCreateInput(IssueFields):
     teamId: Required[str]
     title: Required[str]
@@ -381,13 +369,6 @@ async def search_issues(
     ):
         raise LinearAPIError("unexpected response from searchIssues")
     return nodes
-
-
-class RelationType(str, Enum):
-    BLOCKS = "blocks"
-    BLOCKED_BY = "blocked-by"
-    RELATED = "related"
-    DUPLICATE = "duplicate"
 
 
 RELATION_DIRECTIONS = {

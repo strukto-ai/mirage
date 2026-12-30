@@ -26,8 +26,8 @@ import typer
 import yaml
 
 from mirage.cli.client import DaemonClient, make_client
+from mirage.cli.constants import ID_HELP
 from mirage.cli.output import (
-    ID_HELP,
     OUTPUT,
     Output,
     emit,

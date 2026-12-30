@@ -1,7 +1,7 @@
 import { makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { OutputPipe } from '../io/output.ts'
-import { CAPACITY } from '../io/pipe.ts'
+import { PIPE_CAPACITY } from '../io/constants.ts'
 import type { OutputEvent } from '../io/types.ts'
 import { JobConsole } from '../shell/console/job_console.ts'
 import { Channel } from '../shell/console/types.ts'
@@ -83,7 +83,7 @@ export class ShellExecution {
     run: (sink: JobConsole, signal: AbortSignal, scope: LineHandle) => Promise<ExecuteResult>,
     scope: LineHandle,
     signal?: AbortSignal,
-    bufferBytes = CAPACITY,
+    bufferBytes = PIPE_CAPACITY,
   ) {
     this.output = new ShellOutput(bufferBytes)
     this.events = new ShellEvents(this, this.output)

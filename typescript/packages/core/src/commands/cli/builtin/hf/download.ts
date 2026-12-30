@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { OpReport, type PathRecord } from '../../../../io/types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/index.ts'
@@ -32,10 +32,10 @@ import {
   snapshotDir,
   snapshotPath,
 } from '../../../../core/hf_hub/cache.ts'
-import { HfHubError, hubBytes, resolveUrl } from '../../../../core/hf_hub/transport.ts'
+import { hubBytes, resolveUrl } from '../../../../core/hf_hub/transport.ts'
 import { Absence, classifyAbsence, headCommit, revisionUrl } from '../../../../core/hf_hub/repo.ts'
 import { ABSENT_STATUSES, MAX_DOWNLOAD_WORKERS } from '../../../../core/hf_hub/constants.ts'
-import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
+import { GLOB_CHARS } from '../../../../utils/constants.ts'
 import { boundSystemClock, SystemClock } from '../../../../utils/clock.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
@@ -50,6 +50,7 @@ import {
   textOut,
 } from './client.ts'
 import { ensureDir } from '../../operand.ts'
+import { HfHubError } from '../../../../core/hf_hub/errors.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.hf.download')
 

@@ -22,7 +22,7 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { headGeneric as generic, parseFlags } from './head.ts'
 

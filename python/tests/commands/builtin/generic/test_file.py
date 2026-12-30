@@ -5,7 +5,7 @@ from mirage.commands.builtin.constants import (
     FILE_TAIL_BYTES,
 )
 from mirage.commands.builtin.generic.file import file_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

@@ -15,8 +15,9 @@
 from functools import partial
 from typing import Literal
 
-from mirage.commands.builtin.generic.cp import cp_generic as generic_cp
-from mirage.commands.builtin.generic.cp import facts, parse_flags
+from mirage.commands.builtin.generic.cp.cp import cp_generic as generic_cp
+from mirage.commands.builtin.generic.cp.cp import facts
+from mirage.commands.builtin.generic.cp.flags import parse_flags
 from mirage.commands.builtin.generic.crossmount.utils import transfer_links_of
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
@@ -28,9 +29,9 @@ from mirage.commands.builtin.utils.links import (
     serves,
     typed_link,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.context import session_umask
 from mirage.core.api.base import BackendClient
 from mirage.core.generic.find import walk_find
@@ -172,4 +173,4 @@ async def cp(
     )
 
 
-BUILDER = GenericCommand("cp", cp, write=True, facts=facts)
+BUILDER: GenericCommand = GenericCommand("cp", cp, write=True, facts=facts)

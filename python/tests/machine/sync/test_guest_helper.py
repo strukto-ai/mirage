@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.sql.client import SqlClient
 from mirage.core.sql.fs.read import read
 from mirage.core.sql.fs.readdir import read_tree

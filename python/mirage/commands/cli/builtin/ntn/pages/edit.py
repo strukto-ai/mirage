@@ -18,8 +18,8 @@ from mirage.commands.cli.builtin.ntn.util import (
     notion_transport,
     pretty_json,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import replace_page_markdown
 from mirage.io.types import ByteSource, IOResult

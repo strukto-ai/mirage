@@ -72,3 +72,31 @@ export const FIND_LS_ESCAPES: Readonly<Record<string, string>> = {
   '\f': '\\f',
   '\v': '\\v',
 }
+
+// FileStat.extra key marking an `ls` row whose stat failed: the listing
+// named the entry, so GNU keeps its row, and every fact only a stat
+// supplies prints as UNKNOWN_STAT_FIELD. Its type is a directory's when
+// the listing slash-marked it, and unknown otherwise.
+export const STAT_FAILED_KEY = 'stat_failed'
+
+// What a column prints for a fact nothing reports, such as another
+// session's owner in ps.
+export const UNKNOWN_NAME = '-'
+
+// What stat prints for an id the user database holds no name for.
+export const UNKNOWN_ID_NAME = 'UNKNOWN'
+
+/** The start of the notice a command's capped output ends its stderr with. */
+export const TRUNCATION_NOTICE = 'output truncated at limit'
+
+// The number glibc's strtod reads in the C locale, and strtold with it:
+// blanks (isspace, so CR and TAB count), a sign, then a hex float, a decimal
+// float, inf or infinity, or nan with an optional (chars) tag, any case. The
+// groups are the sign, the hex float, the decimal float, inf and nan. A match
+// is the longest number at the front of a word, which is what strtod
+// consumes; a GNU tool that reads its value through xstrtod refuses any
+// leftover, trailing blanks included.
+export const STRTOD =
+  /^[ \t\n\v\f\r]*([+-]?)(?:(0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?)|((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|([iI][nN][fF](?:[iI][nN][iI][tT][yY])?)|([nN][aA][nN](?:\([0-9A-Za-z_]*\))?))/
+
+export const INT_MAX = 2n ** 31n - 1n

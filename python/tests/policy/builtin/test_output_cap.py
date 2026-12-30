@@ -18,7 +18,6 @@ import pytest
 from pydantic import ValidationError
 
 from mirage.policy.builtin.output_cap import (
-    ALL_COMMANDS,
     DEFAULT_COMMAND_LIMITS,
     LINE_TIMEOUT_SECONDS,
     check_command_limits,
@@ -27,6 +26,7 @@ from mirage.policy.builtin.output_cap import (
     resolve_limit,
     resolve_producer,
 )
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import Limit, OnExceed, Producer
 
 

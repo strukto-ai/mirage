@@ -17,7 +17,7 @@ import httpx
 from mirage.cli.client import DaemonClient, request_failed
 from mirage.cli.output import error_message, exit_code_from_response
 from mirage.cli.settings import is_local_url
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.types import Matched, PolicyDecision
 from mirage.workspace.agent.io_text import decision_line

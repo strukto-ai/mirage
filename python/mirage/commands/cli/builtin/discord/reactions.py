@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.react import message_reactions
 from mirage.core.render.json import compact_json_bytes

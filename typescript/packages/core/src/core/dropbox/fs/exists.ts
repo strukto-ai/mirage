@@ -14,7 +14,7 @@
 
 import type { DropboxClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
-import { DropboxApiError } from '../transport.ts'
+import { DropboxApiError } from '../errors.ts'
 import { getMetadata } from '../api.ts'
 import { dropboxPathOf } from '../paths.ts'
 

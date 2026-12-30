@@ -21,6 +21,7 @@ from mirage.shell.types import (
     NodeType,
     ShellBuiltin,
 )
+from mirage.shell.types import NodeType as NT
 
 # A word that reads as itself in an argument list: no quoting, expansion,
 # glob, brace or tilde character, ASCII only. Its fields are its text, so
@@ -497,3 +498,10 @@ CONTINUE_SIGNALS = frozenset({0, SIGCHLD, 18, 23, 28})
 
 # The job-control stops.
 STOP_SIGNALS = frozenset({SIGSTOP, 20, 21, 22})
+
+REDIRECT_NODE_TYPES = frozenset(
+    {
+        NT.FILE_REDIRECT,
+        NT.HERESTRING_REDIRECT,
+    }
+)

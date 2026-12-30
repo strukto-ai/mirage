@@ -46,11 +46,8 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.gateway import run_with_egress
 from mirage.observe.trace import operation_span, tool_span
-from mirage.policy.builtin.output_cap import (
-    LINE_NAME,
-    line_timeout,
-    resolve_limit,
-)
+from mirage.policy.builtin.output_cap import line_timeout, resolve_limit
+from mirage.policy.constants import LINE_NAME
 from mirage.policy.decisions import op_question
 from mirage.policy.policies import post_command_gate, post_execute_gate
 from mirage.policy.types import (

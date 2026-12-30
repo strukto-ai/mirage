@@ -101,12 +101,12 @@ LEFT_MARK = "<"
 RIGHT_MARK = ">"
 BOUNDARY_MARK = "-"
 
-# The rules a short ref name is tried against, in the order
-# gitrevisions(7) lists them.
 # The names git reads as a file in the git directory rather than under
 # refs/: FETCH_HEAD, ORIG_HEAD, MERGE_HEAD and their kind.
 ROOT_REF = re.compile(r"[A-Z_]+_HEAD")
 
+# The rules a short ref name is tried against, in the order
+# gitrevisions(7) lists them.
 DWIM_RULES = (
     "{}",
     "refs/{}",
@@ -129,3 +129,141 @@ GITDIR_FILE = "gitdir"
 # What makes a word a pattern git reads as a path unseen: one of these with
 # no backslash before it (git 2.50.1).
 WILDCARD = re.compile(r"(?:[^\\]|\\.)*?[*?\[]", re.DOTALL)
+
+# How a status row and ``--diff-filter`` letter each kind of change.
+MODIFIED = "M"
+ADDED = "A"
+DELETED = "D"
+TYPE_CHANGED = "T"
+UNTRACKED = "?"
+IGNORED = "!"
+
+# git's own two rename knobs: a pair counts as a rename at 60% shared content,
+# and the search is abandoned entirely once the add-by-delete matrix would
+# exceed 200 by 200. Matching both is what makes mirage give up exactly where
+# git gives up rather than answer differently.
+RENAME_THRESHOLD = 60
+
+# git's three untracked modes. "normal" names an untracked directory once
+# instead of everything inside it, "all" names every file, and "no" leaves
+# them out and is the reason the mode is threaded into the walk rather than
+# filtered afterwards: not reporting them means not looking for them, which is
+# the whole saving.
+UNTRACKED_NO = "no"
+UNTRACKED_NORMAL = "normal"
+UNTRACKED_ALL = "all"
+
+# A folder's own ignore file, and the repository's under its git directory.
+GITIGNORE = ".gitignore"
+INFO_EXCLUDE = "info/exclude"
+
+# The hex digits of a whole object id, the fewest an abbreviated one keeps,
+# whatever width is asked, and the id that stands for no object.
+FULL_SHA = 40
+MINIMUM_ABBREV = 4
+ZERO = b"0" * FULL_SHA
+
+# What a move of HEAD or a new branch records in the reflog. There is no
+# committer there, only a ref moving, so the stated identity commit uses is
+# reused.
+IDENTITY = b"mirage <mirage@localhost>"
+
+# Where refs live under the git directory, the prefix of each kind, and what a
+# symbolic ref's file starts with. git follows five of those in a row before
+# it gives up.
+REFS_DIR = "refs"
+BRANCH_PREFIX = "refs/heads/"
+TAG_PREFIX = "refs/tags/"
+REMOTE_PREFIX = "refs/remotes/"
+SYMREF_PREFIX = "ref: "
+MAX_SYMREF_DEPTH = 5
+
+# What a remote adds to a tag's name to list the commit under it.
+PEELED = "^{}"
+
+# The object types a revision can be asked to peel to.
+COMMIT_TYPE = "commit"
+TREE_TYPE = "tree"
+TAG_TYPE = "tag"
+
+# ``A..B`` hides A and walks B; a third dot walks both and hides only what
+# they share. A leading caret hides one revision on its own, and ``@{`` opens
+# a reflog selector.
+RANGE = ".."
+NEGATION = "^"
+SELECTOR_OPEN = "@{"
+
+# The options that name refs rather than one revision, and those that change
+# how the revisions after them walk: ``unsorted`` is the order ``--no-walk``
+# may be asked to keep.
+ALL_REFS = "--all"
+EXCLUDE_OPTION = "--exclude"
+NOT_OPTION = "--not"
+NO_WALK = "--no-walk"
+DO_WALK = "--do-walk"
+UNSORTED = "unsorted"
+
+# The pathspec magic words ``ls-files --exclude`` reads apart.
+TOP = "top"
+LITERAL = "literal"
+
+# The side of a patch that does not exist, and the lines a hunk shows around a
+# change.
+DEV_NULL = "/dev/null"
+HUNK_CONTEXT = 3
+
+# What a combined diff's mode line starts with; ``log --graph`` prints that
+# line with no graph in front of it.
+COMBINED_MODE = "mode "
+
+# A diffstat is 80 columns wide when the output is not a terminal, and a file
+# reads as binary when its first 8000 bytes hold a NUL.
+STAT_WIDTH = 80
+BINARY_SNIFF = 8000
+
+# How ``status`` and ``branch`` name a HEAD on no branch, and what ``commit``
+# says for a first commit when it prints the report.
+DETACHED_AT = "HEAD detached at "
+DETACHED_FROM = "HEAD detached from "
+NO_BRANCH = "Not currently on any branch."
+INITIAL_COMMIT = "Initial commit"
+
+# git's word-for-word warning when HEAD leaves a branch, kept verbatim. It is
+# the only thing telling a caller that commits made from here become
+# unreachable once HEAD moves again, and an agent that has read this text
+# before should not have to read a paraphrase of it.
+DETACHED_ADVICE = """You are in 'detached HEAD' state. You can look around, \
+make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+"""
+
+# What git says of a remote it could not reach.
+UNREACHABLE = (
+    "fatal: Could not read from remote repository.\n\n"
+    "Please make sure you have the correct access rights\n"
+    "and the repository exists."
+)
+
+# The stream a usage block is printed on.
+STDOUT = "stdout"
+STDERR = "stderr"
+
+# The end-of-options marker, which the parser consumes.
+MARKER = "--"
+
+# How a config file escapes a value, and the bits of the integer ``config
+# --type=int`` prints.
+VALUE_ESCAPES = {"\n": "\\n", "\t": "\\t", '"': '\\"', "\\": "\\\\"}
+WIDE_INT_BITS = 63

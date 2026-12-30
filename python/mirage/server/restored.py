@@ -21,7 +21,7 @@ from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.commands.cli.types import CLI
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
-from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
+from mirage.io.constants import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.policy.profile import profile_from_dict
 from mirage.policy.types import Grammar
 from mirage.runtime.constants import CODE_MODE, IN_PROCESS
@@ -45,6 +45,7 @@ from mirage.workspace.session.resolve import (
 )
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.validate import BUILTIN_GRAMMARS
+from mirage.workspace.snapshot.constants import TOOL_SOURCES
 from mirage.workspace.snapshot.keys import (
     CacheKey,
     MountKey,
@@ -54,7 +55,6 @@ from mirage.workspace.snapshot.keys import (
     VFSStateKey,
 )
 from mirage.workspace.snapshot.state import (
-    TOOL_SOURCES,
     check_format_version,
     check_saved_entries,
     saved_tool_config,

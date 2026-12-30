@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { facts, gzipGeneric, parseFlags } from '../../generic/gzip.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 

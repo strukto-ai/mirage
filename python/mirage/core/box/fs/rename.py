@@ -22,6 +22,7 @@ from mirage.core.box.api import (
     list_folder_items,
 )
 from mirage.core.box.client import BoxClient
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fs.copy import (
     held_file,
     place,
@@ -31,7 +32,7 @@ from mirage.core.box.fs.copy import (
 )
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.resolve import live_item_of, parent_folder, path_parts
-from mirage.core.box.transport import BoxApiError, BoxTokenManager
+from mirage.core.box.transport import BoxTokenManager
 from mirage.errors.fs import eisdir, enoent, enotdir, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec

@@ -139,6 +139,40 @@
         "stdout": "d/\nd/e/\nd/e/g\nd/\nd/e/g\nrc=0\nrc=2\n",
         "stderr": "tar: e: Not found in archive\ntar: Exiting with failure status due to previous errors\n"
       }
+    },
+    {
+      "id": "arch_tar_a_missing_list_ends_the_line_before_its_files",
+      "seq": 28160096,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && tar -cf - -T no-such-list a.txt | wc -c; tar -cf - -T no-such-list a.txt; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\nrc=2\n",
+        "stderr": "tar: no-such-list: Cannot stat: No such file or directory\ntar: Error is not recoverable: exiting now\ntar: no-such-list: Cannot stat: No such file or directory\ntar: Error is not recoverable: exiting now\n"
+      }
     }
   ]
 }

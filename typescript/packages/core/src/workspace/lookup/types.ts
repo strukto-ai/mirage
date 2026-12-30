@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Runtime } from '../../runtime/base.ts'
-import type { FunctionSite } from '../session/functions.ts'
+import type { FunctionSite } from '../session/types.ts'
 
 /**
  * The layer that consumes a command: a command belongs to the layer

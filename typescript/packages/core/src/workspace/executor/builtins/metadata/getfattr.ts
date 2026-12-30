@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readdirOp } from '../../../../commands/builtin/generic/crossmount/utils.ts'
-import { dispatchedReadTree, treeWalk, WalkBudget, type WalkCall } from '../../../planner/walk.ts'
-import { depthFirst, type Nested } from '../../../../commands/builtin/utils/tree.ts'
+import { dispatchedReadTree, treeWalk, WalkBudget } from '../../../planner/walk.ts'
+import { depthFirst } from '../../../../commands/builtin/utils/tree.ts'
 import { specOf } from '../../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../../commands/spec/parser.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
 import { classify } from '../../../../errors/index.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -32,6 +32,8 @@ import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { result } from '../shared.ts'
 import { attrError, attrOperands, attrUsageRefusal, GETFATTR_USAGE } from './xattr.ts'
+import type { WalkCall } from '../../../planner/types.ts'
+import type { Nested } from '../../../../commands/builtin/utils/types.ts'
 
 const ENCODINGS = new Set(['text', 'hex', 'base64'])
 const DEFAULT_MATCH = '^user\\.'
@@ -234,7 +236,7 @@ export async function handleGetfattr(
   if (refused !== null) return refused
   const fl = new FlagView(parseToKwargs(parsed), spec)
   const encoding = fl.asStr('encoding') ?? null
-  const targets = attrOperands(parsed)
+  const targets = attrOperands(parsed, session.cwd)
   if ((encoding !== null && !ENCODINGS.has(encoding)) || targets.length === 0) {
     return result('getfattr', { exitCode: 2, stderr: GETFATTR_USAGE })
   }

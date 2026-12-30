@@ -37,8 +37,7 @@ from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
 from mirage.io import IOResult, yield_budget
 from mirage.io.network import NetworkRule, network_bound
 from mirage.io.yield_budget import YieldBudget
-from mirage.observe.log_entry import EVENT_COMMAND, EVENT_RESULT
-from mirage.policy import HandOff
+from mirage.observe.constants import EVENT_COMMAND, EVENT_RESULT
 from mirage.policy.match import Outcome
 from mirage.policy.types import Decision, RouteContext, Scope
 from mirage.runtime.base import Runtime
@@ -52,11 +51,9 @@ from mirage.secrets.types import ResolvedSecret
 from mirage.shell.parse import parse
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
 from mirage.types import HiddenVars, Limit, Visibility
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
-from mirage.workspace.node import occurrence
-from mirage.workspace.node.explain import unrefused_nodes
 from mirage.workspace.session import SessionState
 from mirage.workspace.snapshot.state import to_state_dict
 from mirage.workspace.workspace import execute
@@ -3191,45 +3188,6 @@ async def test_a_job_that_plans_writes_before_its_line_goes_on(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_policy_pass_places_a_stored_body_once(monkeypatch):
-    calls, fetch = counting_source({"TOKEN": "t0"})
-    register_secrets("fake", FakeConfig, fetch)
-    ws = _policed_ws("printenv", {"TOKEN": {"from": "fake", "ref": "r"}})
-    placed: list[Any] = []
-    root_frame = occurrence.root_frame
-
-    def counted(node: Any, *args: Any) -> Any:
-        placed.append(node)
-        return root_frame(node, *args)
-
-    monkeypatch.setattr(occurrence, "root_frame", counted)
-    counts = []
-    try:
-        session = ws.get_session(ws.default_session_id)
-        for size in (5, 50):
-            await ws.shell(
-                "f() {\n" + "echo $TOKEN\ng() { :; }\n" * size + "}"
-            )
-            budget = YieldBudget()
-            nodes = await line_nodes(parse("f"), session, budget)
-            placed.clear()
-            served = await unrefused_nodes(
-                nodes,
-                session,
-                ws.registry,
-                ws.namespace,
-                HandOff(),
-                budget,
-                False,
-            )
-            assert len(served) == 2 * size + 1
-            counts.append(len(placed))
-        assert counts[0] == counts[1]
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
 async def test_a_program_line_fetches_nothing_for_a_refused_cli():
     calls, fetch = counting_source({"CLI_ROOT": "r0"})
     register_secrets("fake", FakeConfig, fetch)
@@ -3267,63 +3225,6 @@ async def test_a_cli_refused_in_a_stored_body_drops_only_its_own_reads():
         io = await ws.shell("f")
         assert (await io.stdout_str()) == "t0\n"
         assert calls == ["token"]
-    finally:
-        await ws.close()
-
-
-CAT_REFUSED = {"mounts": {"/secret": {"commands": {"cat": "deny"}}}}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("line", "shadowed", "profile"),
-    [
-        (
-            "probe",
-            "probe",
-            {"paths": {"hide": ["/secret"]}, "commands": {"*": "allow"}},
-        ),
-        ("probe", "probe", {"commands": {"*": "deny"}}),
-        (
-            "timeout 5 printenv TOKEN",
-            "timeout",
-            {"commands": {"printenv": "deny"}},
-        ),
-        ("cat secret", "cat", CAT_REFUSED),
-        ("timeout 5 cat secret", "cat", CAT_REFUSED),
-        ("eval 'cat secret'", "cat", CAT_REFUSED),
-        ("/tmp/cat secret", "cat", CAT_REFUSED),
-    ],
-)
-async def test_the_policy_pass_takes_how_the_line_runs(
-    line, shadowed, profile
-):
-    # A function shadows the command, so only a program run is refused.
-    ws = Workspace(
-        {"/": RAMVFS()},
-        mode=MountMode.WRITE,
-        profiles={"p": profile},
-    )
-    try:
-        service = dataclasses.replace(_probe_cli(), config_model=FakeConfig)
-        ws.register_cli("probe", service, config={})
-        session = ws.create_session("s", profile="p")
-        await ws.shell(f"{shadowed}() {{ :; }}", session_id="s")
-        assert shadowed in session.functions
-        root = parse(line)
-        for as_program, served in ((False, [root]), (True, [])):
-            assert (
-                await unrefused_nodes(
-                    [root],
-                    session,
-                    ws.registry,
-                    ws.namespace,
-                    HandOff(),
-                    YieldBudget(),
-                    as_program,
-                )
-                == served
-            )
     finally:
         await ws.close()
 

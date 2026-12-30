@@ -33,11 +33,11 @@ from mirage.cache.types import (
     WriteKind,
 )
 from mirage.context.session_context import (
-    ListingRead,
     bind_caller,
     current_caller,
     reset_caller,
 )
+from mirage.context.types import ListingRead
 from mirage.errors.fs import enotsup, stale_write
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import mark_lost

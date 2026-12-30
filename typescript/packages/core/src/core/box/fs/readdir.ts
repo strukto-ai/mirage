@@ -18,9 +18,10 @@ import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { enotdir, enoent } from '../../../errors/fs.ts'
-import { absentOn404, listFolderItems, type BoxItem } from '../api.ts'
+import { absentOn404, listFolderItems } from '../api.ts'
 import { SHA1 } from '../constants.ts'
 import { tokenOf } from '../fingerprint.ts'
+import type { BoxItem } from '../types.ts'
 
 export function resourceTypeFor(item: BoxItem): string {
   if (item.type === 'folder') return 'box/folder'

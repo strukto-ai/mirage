@@ -15,7 +15,7 @@
 import { headerAggregate } from '../../aggregators.ts'
 import { parseFlags, tailGeneric } from '../../generic/tail/tail.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, fileSize, resolveOrEmpty } from '../files.ts'
 

@@ -40,3 +40,69 @@ export const RACY_WINDOW_NS = 2_000_000_000n
 // The same for a time another host's clock gave, judged by this one's: the
 // racy window plus the drift two clocks kept by NTP stay well within.
 export const REMOTE_RACY_WINDOW_NS = 60_000_000_000n
+
+/** How long a cancelled tree gets to unwind before the caller is released anyway. */
+export const ABORT_JOIN_MS = 250
+
+// What a quoted glob character is carried as until the pattern is matched,
+// and what opens an extended glob.
+export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries(
+  ['*', '?', '[', '@', '+', '!', '(', ')', '|'].map((ch, i) => [
+    String.fromCharCode(0xfdd0 + i),
+    ch,
+  ]),
+)
+export const EXTGLOB_RE = /[@?*+!]\(/
+
+export const GLOB_CHARS = ['*', '?', '[']
+
+// What a folder and a file are created with before the umask takes its bits.
+export const DEFAULT_DIR_MODE = 0o755
+export const DEFAULT_FILE_MODE = 0o644
+
+// The links Linux follows in one path before it answers ELOOP.
+export const MAX_SYMLINK_HOPS = 40
+
+// POSIX NAME_MAX on ext4 and APFS alike, and it counts BYTES. Truncating by
+// characters is the same number only for ASCII: a 100-character CJK title is
+// 300 bytes.
+export const NAME_MAX_BYTES = 255
+
+// The one spelling of "a directory looks like drwxr-xr-x and a file
+// like -rw-r--r--" for every stat translator (FUSE attrs, guest
+// st_mode).
+export const S_IFMT = 0o170000
+export const S_IFDIR = 0o040000
+export const S_IFCHR = 0o020000
+export const S_IFREG = 0o100000
+export const S_IFLNK = 0o120000
+export const CHAR_MODE = S_IFCHR | 0o666
+export const DIR_MODE = S_IFDIR | 0o755
+export const FILE_MODE = S_IFREG | 0o644
+// S_IFIFO; a pipe is created rw------- (GNU: `stat -L -c %A <(true)`).
+export const FIFO_MODE = 0o010000 | 0o600
+// A link is always lrwxrwxrwx: the bits on a symlink are not consulted
+// by any POSIX system, so this is the one mode every translator reports
+// for one (the FUSE attr fold, find's -type l row, a guest's lstat).
+export const LINK_MODE = S_IFLNK | 0o777
+
+// A directory is one ext4 block, the st_size GNU tools show for one,
+// whatever aggregate a backend reports; ls, stat, find and FUSE all
+// report this, so find -size agrees with what the listing shows.
+export const DIR_SIZE = 4096
+
+// The block size every stat translator reports: a backend has none of its
+// own, and 4 KiB is what the kernel adapters answer. st_blocks counts in
+// BLOCK_UNIT whatever the block size, as POSIX has it.
+export const BLKSIZE = 4096
+export const BLOCK_UNIT = 512
+
+// The bits chmod sets: permissions plus setuid, setgid and sticky,
+// everything but the file type.
+export const ALL_MODE_BITS = 0o7777
+
+// The largest id a uid_t or gid_t holds. chown and chgrp refuse it, which
+// the kernel reads as "leave it unchanged".
+export const ID_MAX = 0xffffffff
+
+export const TZ_VAR = 'TZ'

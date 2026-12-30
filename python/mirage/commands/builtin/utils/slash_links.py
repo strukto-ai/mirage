@@ -15,7 +15,7 @@
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.types import FileType, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import LinkView
 
 

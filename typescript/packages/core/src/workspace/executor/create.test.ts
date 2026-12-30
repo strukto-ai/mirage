@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { chunks } from '../../io/cooperative.ts'
-import { MEMORY_LIMIT } from '../../io/spool.ts'
+import { SPOOL_MEMORY_LIMIT } from '../../io/constants.ts'
 import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
@@ -80,7 +80,7 @@ describe('createFile', () => {
 
 async function* aBlockThenAByte(): AsyncGenerator<Uint8Array> {
   await Promise.resolve()
-  yield new Uint8Array(MEMORY_LIMIT)
+  yield new Uint8Array(SPOOL_MEMORY_LIMIT)
   yield new Uint8Array(1)
 }
 
@@ -96,7 +96,7 @@ describe('writeDescription', () => {
         const [parts, offset] = args as [AsyncIterable<Uint8Array>, number]
         expect(offset).toBe(3)
         await materialize(parts)
-        if (report !== undefined) report.bytes = MEMORY_LIMIT - 7
+        if (report !== undefined) report.bytes = SPOOL_MEMORY_LIMIT - 7
         throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
       }
       return [null, new IOResult()]
@@ -107,7 +107,7 @@ describe('writeDescription', () => {
     await expect(
       writeDescription(dispatch, new SessionState({ sessionId: 's' }), file, aBlockThenAByte()),
     ).rejects.toThrow('ENOSPC')
-    expect(file.offset).toBe(3 + MEMORY_LIMIT - 7)
+    expect(file.offset).toBe(3 + SPOOL_MEMORY_LIMIT - 7)
   })
 
   it.each([
@@ -128,7 +128,7 @@ describe('writeDescription', () => {
     file.opened = true
     await writeDescription(dispatch, new SessionState({ sessionId: 's' }), file, aBlockThenAByte())
     expect(calls).toEqual(ops)
-    expect(file.offset).toBe(MEMORY_LIMIT + 1)
+    expect(file.offset).toBe(SPOOL_MEMORY_LIMIT + 1)
   })
 
   it('sends a second first write meanwhile through the windows', async () => {
@@ -169,7 +169,7 @@ describe('writeDescription', () => {
     }
     await writing
     expect(ops).toEqual(['stat', 'write', 'pwrite'])
-    expect([first.offset, second.offset]).toEqual([MEMORY_LIMIT + 1, 2])
+    expect([first.offset, second.offset]).toEqual([SPOOL_MEMORY_LIMIT + 1, 2])
   })
 
   it('leaves the offset at what landed when a first write fails', async () => {

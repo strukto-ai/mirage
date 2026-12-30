@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from '../../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
@@ -24,8 +24,8 @@ import { MountMode } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
-import { ABORT_JOIN_MS } from '../../../utils/abort.ts'
-import type { Context } from '../../config.ts'
+import { ABORT_JOIN_MS } from '../../../utils/constants.ts'
+import type { Context } from '../../types.ts'
 import { Relay, lineOutput, runInterpreter, runOutput } from './interpreter.ts'
 
 const ENC = new TextEncoder()

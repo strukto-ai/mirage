@@ -74,9 +74,7 @@ async def handle_chown(
         if not operands:
             error = missing_operand_error("chown", None)
             return fail("chown", f"{error}\n", error.exit_code)
-        found = await reference_stat(
-            namespace.session_links(session), dispatch, "chown", reference
-        )
+        found = await reference_stat(dispatch, "chown", reference)
         if not isinstance(found, FileStat):
             return found
         return await change_owner(

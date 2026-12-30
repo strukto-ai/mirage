@@ -22,7 +22,8 @@ from mirage.commands.spec.usage import missing_operand_error, usage_hint
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.mode import DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, parse_chmod
+from mirage.utils.constants import DEFAULT_DIR_MODE, DEFAULT_FILE_MODE
+from mirage.utils.mode import parse_chmod
 from mirage.utils.quote import shell_quote_always
 from mirage.workspace.executor.builtins.metadata.metadata import (
     before_recursive_change,
@@ -215,7 +216,7 @@ async def handle_chmod(
         if not operands:
             error = missing_operand_error("chmod", None)
             return fail("chmod", f"{error}\n", error.exit_code)
-        source = await reference_stat(links, dispatch, "chmod", reference)
+        source = await reference_stat(dispatch, "chmod", reference)
         if not isinstance(source, FileStat):
             return source
         copied = (
@@ -243,7 +244,7 @@ async def handle_chmod(
     for target in await expand_operands(namespace, dispatch, operands):
         if recursive and walk == "P" and links.is_link(target.virtual):
             if report == "verbose":
-                out.append(link_line(target.raw_path or target.virtual))
+                out.append(link_line(target.raw_path))
             continue
         found = await resolve_operand(links, dispatch, "chmod", target, errors)
         if found is None:

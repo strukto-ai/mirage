@@ -66,12 +66,7 @@ const ESCAPES: Record<number, string> = {
 }
 
 const ON_BRANCH = 'On branch '
-export const DETACHED_AT = 'HEAD detached at '
-export const DETACHED_FROM = 'HEAD detached from '
-export const NO_BRANCH = 'Not currently on any branch.'
 const NO_COMMITS = 'No commits yet'
-// What `commit` says in its place, when it prints the report.
-export const INITIAL_COMMIT = 'Initial commit'
 const BRANCH_MARK = '## '
 const NO_COMMITS_BRANCH = 'No commits yet on '
 

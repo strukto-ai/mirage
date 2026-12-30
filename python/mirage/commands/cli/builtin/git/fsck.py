@@ -19,8 +19,8 @@ from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.seen import decoded
 from mirage.commands.cli.builtin.git.session import located
 from mirage.commands.cli.builtin.git.util import fatal
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror

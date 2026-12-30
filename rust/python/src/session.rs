@@ -507,19 +507,6 @@ impl Shell {
         Ok(())
     }
 
-    fn in_function(&self) -> PyResult<bool> {
-        Ok(self.store()?.in_function())
-    }
-
-    fn is_local(&self, name: &str) -> PyResult<bool> {
-        Ok(self.store()?.is_local(name))
-    }
-
-    /// The names the running function made local, sorted.
-    fn locals(&self) -> PyResult<Vec<String>> {
-        Ok(self.store()?.locals())
-    }
-
     /// Set the caller's record aside before a `local` shadows it; with
     /// `inherit` (`local -I`) a `LINENO` or `BASHPID` stays special.
     fn shadow(&mut self, name: &str, inherit: bool) -> PyResult<()> {

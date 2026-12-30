@@ -25,14 +25,14 @@ import type { McpEndpoint } from '../mcp/http.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import { errorResponse as httpError, HttpError } from '../errors.ts'
-import { RPC_INTERNAL_ERROR, RPC_INVALID_REQUEST, RPC_PARSE_ERROR } from './constants.ts'
 import {
+  RPC_INTERNAL_ERROR,
+  RPC_INVALID_REQUEST,
+  RPC_PARSE_ERROR,
   CANCEL_REQUEST,
-  errorResponse,
-  MirageRpcServer,
   RPC_REQUEST_CANCELLED,
-  RpcError,
-} from './server.ts'
+} from './constants.ts'
+import { errorResponse, MirageRpcServer, RpcError } from './server.ts'
 
 const RPC_PATH = '/v1/workspaces/:workspaceId/rpc'
 

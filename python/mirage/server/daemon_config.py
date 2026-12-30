@@ -16,60 +16,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-ALLOWED_KEYS = frozenset(
-    {
-        "url",
-        "auth_token",
-        "auth_mode",
-        "allowed_hosts",
-        "forwarded_allow_ips",
-        "jwt_alg",
-        "jwt_issuer",
-        "jwt_audience",
-        "jwt_pubkey",
-        "jwt_pubkey_file",
-        "jwt_jwks_url",
-        "jwt_clock_skew_seconds",
-        "jwt_authorized_parties",
-        "login_client_id",
-        "idle_grace_seconds",
-        "graceful_timeout",
-        "max_workspaces",
-        "max_sessions",
-        "max_memory",
-        "max_env",
-        "max_processes",
-        "max_line_seconds",
-        "rate_limits",
-        "policy_file",
-        "resource_store",
-        "port",
-        "ssh_port",
-        "ssh_host",
-        "ssh_host_key_file",
-        "ssh_authorized_keys",
-        "workers",
-        "worker_type",
-    }
-)
-NUMERIC_KEYS = frozenset(
-    {
-        "idle_grace_seconds",
-        "graceful_timeout",
-        "jwt_clock_skew_seconds",
-        "max_workspaces",
-        "max_sessions",
-        "max_processes",
-        "max_line_seconds",
-        "port",
-        "ssh_port",
-        "workers",
-    }
-)
+from mirage.server.constants import DAEMON_CONFIG_KEYS, NUMERIC_CONFIG_KEYS
+
 # Keys that take a size: a whole number of bytes, or a string such as
 # "256MB".
 SIZE_KEYS = frozenset({"max_memory", "max_env"})
-DEFAULT_RATE_LIMITS = "ip=1000/minute"
 
 
 class DaemonConfigError(Exception):
@@ -85,7 +36,7 @@ def validate_daemon_table(table: dict[str, Any]) -> None:
     Raises:
         DaemonConfigError: naming every offending key.
     """
-    unknown = sorted(set(table) - ALLOWED_KEYS)
+    unknown = sorted(set(table) - DAEMON_CONFIG_KEYS)
     if unknown:
         raise DaemonConfigError(
             "config.toml: the following [daemon] keys don't match any "
@@ -94,9 +45,11 @@ def validate_daemon_table(table: dict[str, Any]) -> None:
     bad_types = sorted(
         k
         for k, v in table.items()
-        if (k in NUMERIC_KEYS and not isinstance(v, (int, float)))
+        if (k in NUMERIC_CONFIG_KEYS and not isinstance(v, (int, float)))
         or (k in SIZE_KEYS and not isinstance(v, (int, str)))
-        or (k not in NUMERIC_KEYS | SIZE_KEYS and not isinstance(v, str))
+        or (
+            k not in NUMERIC_CONFIG_KEYS | SIZE_KEYS and not isinstance(v, str)
+        )
     )
     if bad_types:
         raise DaemonConfigError(

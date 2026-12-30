@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest_asyncio
 
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.gmail.config import GmailConfig
 from mirage.vfs.gmail.gmail import GmailVFS

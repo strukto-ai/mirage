@@ -18,7 +18,7 @@ import shutil
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.execution.types import MachineName
 from mirage.machine.program import (
     Children,

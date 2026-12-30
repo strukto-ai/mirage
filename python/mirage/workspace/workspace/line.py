@@ -17,11 +17,11 @@ from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
 from mirage.commands.builtin.utils.limit import guard_io, run_with_timeout
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import expire_caller
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
-from mirage.policy.builtin.output_cap import LINE_NAME
+from mirage.policy.constants import LINE_NAME
 from mirage.policy.types import RouteContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin

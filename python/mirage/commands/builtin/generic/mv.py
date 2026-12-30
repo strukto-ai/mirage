@@ -18,42 +18,50 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
-from mirage.commands.builtin.generic.cp import (
-    Keeper,
-    TransferLinks,
-    TransferPolicy,
-    backup_displaces,
+from mirage.commands.builtin.constants import STAT_REFUSALS
+from mirage.commands.builtin.generic.cp.attributes import Keeper
+from mirage.commands.builtin.generic.cp.flags import (
     backup_raw,
-    copy_entries,
-    dest_kind,
-    dest_stat,
-    files_of,
-    just_created_error,
+    suffix_flag,
+    target_flags,
+    update_mode,
+)
+from mirage.commands.builtin.generic.cp.links import (
     link_stat,
-    make_backup,
-    overwrite_gate,
-    overwrite_type_error,
-    prompter,
     rename_link,
     renamed,
+)
+from mirage.commands.builtin.generic.cp.messages import (
+    just_created_error,
+    overwrite_type_error,
     same_file_error,
+    stderr_of,
+    transfer_line,
+    type_mismatch_error,
+)
+from mirage.commands.builtin.generic.cp.operands import (
+    dest_kind,
     slash_refuses_file,
     source_kind,
     split_operands,
-    stderr_of,
-    suffix_flag,
     target_dir_error,
-    target_flags,
-    transfer_line,
-    type_mismatch_error,
-    update_gates,
-    update_mode,
-    walk,
 )
+from mirage.commands.builtin.generic.cp.overwrite import (
+    backup_displaces,
+    dest_stat,
+    overwrite_gate,
+    prompter,
+    update_gates,
+)
+from mirage.commands.builtin.generic.cp.tree import copy_entries, make_backup
+from mirage.commands.builtin.generic.cp.types import (
+    TransferLinks,
+    TransferPolicy,
+)
+from mirage.commands.builtin.generic.cp.walk import files_of, walk, within
 from mirage.commands.builtin.utils.backup import backup_control, sibling_path
 from mirage.commands.builtin.utils.constants import DEFAULT_BACKUP_SUFFIX
 from mirage.commands.builtin.utils.copy import (
-    STAT_REFUSALS,
     backend_key_default,
     copy_targets,
     path_exists,
@@ -92,7 +100,7 @@ from mirage.utils.path import dotted_spelling, parent
 from mirage.utils.stat_view import is_fifo
 from mirage.view.types import MountIsRoot
 
-_logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # Bound on the --exchange staging-name probe.
 _HOLDING_ATTEMPTS = 100
@@ -201,7 +209,7 @@ async def _target_is_fifo(stat: StatFn, target: PathSpec) -> bool:
     try:
         info = await stat(target)
     except FS_ERRORS as exc:
-        _logger.debug("mv: target %s gave no stat: %s", target.virtual, exc)
+        logger.debug("mv: target %s gave no stat: %s", target.virtual, exc)
         return False
     return is_fifo(info)
 
@@ -373,7 +381,7 @@ async def _undo_exchange(
             await strategy.rename(src, target)
         await strategy.rename(holding, src)
     except FS_ERRORS as exc:
-        _logger.debug(
+        logger.debug(
             "mv --exchange rollback failed for %s: %s", src.virtual, exc
         )
         return False
@@ -419,6 +427,11 @@ async def _exchange_pair(
         return
     if not await path_exists(stat, src) or not await path_exists(stat, target):
         errors.append(f"{refused}: {posix_phrase(FsCondition.ENOENT)}")
+        return
+    if within(src.virtual, target.virtual) or within(
+        target.virtual, src.virtual
+    ):
+        errors.append(_into_itself(src, target))
         return
     holding = await _holding_path(stat, target)
     if holding is None:

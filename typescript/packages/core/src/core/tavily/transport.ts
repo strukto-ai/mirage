@@ -19,7 +19,6 @@ import type { TavilyClient } from './client.ts'
 import { callerSignal } from '../../context/session_context.ts'
 import type { JsonValue } from '../../types.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
 import { numberText } from '../render/json.ts'
 import { isRecord } from '../../utils/records.ts'
 import {
@@ -28,37 +27,10 @@ import {
   DEFAULT_TIMEOUT,
   KEYLESS_CLIENT_SOURCE,
 } from './constants.ts'
+import { TavilyAPIError, TavilyKeylessLimit, TavilyUnanswered } from './errors.ts'
 
 /** The longest delay Node's timers hold; one past it fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1
-
-/** A call the Tavily API refused. */
-export class TavilyAPIError extends ApiError {
-  constructor(message: string, status: number) {
-    super(message, status)
-    this.name = 'TavilyAPIError'
-  }
-}
-
-/** The keyless fair-use cap, with the envelope the API sends for it. */
-export class TavilyKeylessLimit extends TavilyAPIError {
-  constructor(
-    message: string,
-    status: number,
-    readonly error: Record<string, JsonValue>,
-  ) {
-    super(message, status)
-    this.name = 'TavilyKeylessLimit'
-  }
-}
-
-/** A call Tavily never answered: it timed out or did not connect. */
-export class TavilyUnanswered extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'TavilyUnanswered'
-  }
-}
 
 /** `JSON.stringify(value)`: compact. */
 export function compactJson(value: unknown): string {

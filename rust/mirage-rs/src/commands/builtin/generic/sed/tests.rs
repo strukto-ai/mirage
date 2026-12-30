@@ -1769,3 +1769,15 @@ fn a_print_range_reads_standard_input_through() {
     assert_eq!(run.out, "line 1\nline 2\n");
     assert_eq!(run.stdin, "");
 }
+
+#[test]
+fn a_filter_that_wrote_stderr_goes_to_the_host() {
+    let run = |script: &str, input: &str| {
+        let config = json!({"pieces": expressions(&[script])}).to_string();
+        crate::run_filter("sed", config.as_bytes(), true, input.into())
+    };
+    assert_eq!(run("s/a/b/", "a"), Some((0, b"b".to_vec())));
+    for input in ["a\n", "a", "a\nb"] {
+        assert_eq!(run("w /dev/stderr", input), None, "{input:?}");
+    }
+}

@@ -1,6 +1,6 @@
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { CLI } from '../commands/cli/types.ts'
-import type { Command } from '../commands/config.ts'
+import type { Command } from '../commands/types.ts'
 import type { FileStat, MetadataFields } from '../types.ts'
 
 /** The two registration forms a backend hands to a mount. */

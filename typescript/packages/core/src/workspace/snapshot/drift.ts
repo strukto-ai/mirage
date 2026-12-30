@@ -14,13 +14,7 @@
 
 import { FingerprintKey } from './keys.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
-import {
-  CONTENT_CHANGING_OPS,
-  RETRACT_FINGERPRINT_OPS,
-  STAMP_FINGERPRINT_OPS,
-  SUBTREE_RETRACT_OPS,
-  type OpRecord,
-} from '../../observe/record.ts'
+import type { OpRecord } from '../../observe/record.ts'
 import type { FileStat } from '../../types.ts'
 import { DriftPolicy } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
@@ -28,6 +22,12 @@ import { rstripSlash } from '../../utils/slash.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { FingerprintEntrySnapshot, WorkspaceStateDict } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import {
+  CONTENT_CHANGING_OPS,
+  RETRACT_FINGERPRINT_OPS,
+  STAMP_FINGERPRINT_OPS,
+  SUBTREE_RETRACT_OPS,
+} from '../../observe/constants.ts'
 
 const logger = getLogger('mirage.workspace.snapshot.drift')
 

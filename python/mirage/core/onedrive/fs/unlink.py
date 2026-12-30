@@ -12,7 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.msgraph.client import GraphError, graph_delete
+from mirage.core.msgraph.client import graph_delete
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.msgraph.paths import check_item
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.onedrive.transport import drive_loc, item_url

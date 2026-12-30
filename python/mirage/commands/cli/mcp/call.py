@@ -22,8 +22,8 @@ from mcp import types
 
 from mirage.commands.cli.operand import flag_object, json_object
 from mirage.commands.cli.types import FlagInput
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.mcp.client import MCPClient, answered, refusal, timed_out
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult

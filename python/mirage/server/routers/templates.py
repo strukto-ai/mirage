@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from mirage.resources.base import ResourceStore
 from mirage.resources.errors import ResourceError, ResourceErrorCode
 from mirage.resources.types import Template, TemplateInput
+from mirage.server.constants import NO_WORKSPACE_ID
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.schemas import (
     CreateTemplateRequest,
@@ -33,13 +34,6 @@ CODE: dict[ResourceErrorCode, ErrorCode] = {
     "conflict": ErrorCode.CONFLICT,
     "invalid": ErrorCode.INVALID_REQUEST,
 }
-
-# Every workspace made from a template would claim one id, which a worker
-# proxy cannot see without reading the template; the create names it.
-NO_WORKSPACE_ID = (
-    "a template's config cannot set workspace_id; give the id when you "
-    "create from it"
-)
 
 
 def require_one_account(request: Request) -> None:

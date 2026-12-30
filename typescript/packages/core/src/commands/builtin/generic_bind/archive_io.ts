@@ -24,14 +24,10 @@ import { readdirOp, statOp } from '../generic/crossmount/utils.ts'
 import type { DirProbe, OperandWalk, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
-import {
-  SiblingReads,
-  treeWalk,
-  type ReadTree,
-  type WalkCall,
-} from '../../../workspace/planner/walk.ts'
+import { SiblingReads, treeWalk } from '../../../workspace/planner/walk.ts'
 import { callerSignal } from '../../../context/session_context.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.archive_io')
 

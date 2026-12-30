@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.core.api.base import ConfigClient
 from mirage.types import MountMode, PathSpec

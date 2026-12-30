@@ -400,16 +400,6 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             .map(Item::Raw)
             .map_err(|error| error.to_string());
     }
-    if op == "print_parsed_function" {
-        let name = args.bytes()?;
-        let handle = args.handle()?;
-        let node = size(args.int()?)?;
-        let aliases = alias_pairs(args)?;
-        let tree = shell_tree(handle).ok_or_else(|| format!("no tree {handle}"))?;
-        return printer::parsed_function(&name, &tree, node, &aliases, SlotWhitespace::JavaScript)
-            .map(Item::Raw)
-            .map_err(|error| error.to_string());
-    }
     if op == "print_node" {
         let handle = args.handle()?;
         let node = size(args.int()?)?;
@@ -885,9 +875,6 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             shell.store_mut()?.leave(outer);
             Item::Nil
         }
-        "in_function" => Item::Bool(shell.store()?.in_function()),
-        "is_local" => Item::Bool(shell.store()?.is_local(&args.string()?)),
-        "locals" => Item::list(shell.store()?.locals().into_iter().map(Item::text)),
         "shadow" => {
             let name = args.string()?;
             shell.store_mut()?.shadow(&name, args.flag()?);

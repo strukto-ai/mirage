@@ -94,11 +94,8 @@ from mirage.workspace.agent.descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.agent.operations import (
-    MCPTool,
-    MirageToolOperations,
-    ToolResult,
-)
+from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.workspace import Session, Workspace
 
 logger = logging.getLogger(__name__)

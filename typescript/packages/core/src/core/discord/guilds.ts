@@ -14,12 +14,7 @@
 
 import type { DiscordClient } from './client.ts'
 import { afterIdPages } from './paginate.ts'
-
-export interface DiscordGuild {
-  id: string
-  name?: string
-  [key: string]: unknown
-}
+import type { DiscordGuild } from './types.ts'
 
 function listGuildsStream(
   client: DiscordClient,

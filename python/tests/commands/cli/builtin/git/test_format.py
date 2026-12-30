@@ -23,7 +23,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UnsupportedPrettyError,
 )
 from mirage.commands.cli.builtin.git.format import (
-    LogFormat,
     abbrev_length,
     message_block,
     oneline,
@@ -31,6 +30,7 @@ from mirage.commands.cli.builtin.git.format import (
     reads_commit,
     subject,
 )
+from mirage.commands.cli.builtin.git.types import MEDIUM, LogFormat
 from mirage.shell.bytes import encode_text
 
 AUTHOR = b"Dev Person <dev@example.com>"
@@ -253,7 +253,7 @@ def test_needs_decorations_scans_for_d_placeholders():
     assert not git_format.needs_decorations(git_format.parse_pretty("%h %s"))
     # %% consumes both characters, so %%d is a literal percent then text.
     assert not git_format.needs_decorations(git_format.parse_pretty("%%d"))
-    assert not git_format.needs_decorations(git_format.MEDIUM)
+    assert not git_format.needs_decorations(MEDIUM)
 
 
 def test_an_ident_without_an_email_is_all_name():

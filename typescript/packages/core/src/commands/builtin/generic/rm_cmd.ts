@@ -15,13 +15,14 @@
 import { IOResult } from '../../../io/types.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../types.ts'
 import { isEnoent, isFsError } from '../../../errors/fs.ts'
-import type { CommandFnResult } from '../../config.ts'
+import type { CommandFnResult } from '../../types.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 import { descendantPath } from '../utils/paths.ts'
-import { depthFirst, type Nested } from '../utils/tree.ts'
+import { depthFirst } from '../utils/tree.ts'
 import { parent } from '../../../utils/path.ts'
 import type { MountView } from '../../../view/types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import type { Nested } from '../utils/types.ts'
 
 // rm's answer to a line with no operand, in GNU's words: nothing at all under
 // -f, and a missing-operand usage error otherwise (coreutils 9.7). Mirrors

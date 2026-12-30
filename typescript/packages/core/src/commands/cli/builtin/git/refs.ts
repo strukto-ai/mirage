@@ -14,32 +14,32 @@
 
 import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { GITDIR_FILE, HEAD, WORKTREES } from './constants.ts'
+import {
+  GITDIR_FILE,
+  HEAD,
+  WORKTREES,
+  REFS_DIR,
+  SYMREF_PREFIX,
+  BRANCH_PREFIX,
+  TAG_PREFIX,
+  REMOTE_PREFIX,
+  ALL_REFS,
+  MAX_SYMREF_DEPTH,
+} from './constants.ts'
 import { BadRefNameUpdateError } from './errors.ts'
 import { isDirectory, readFile, readNames, readOptional, removeFile, writeFile } from './io.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
-import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
+import { GLOB_CHARS } from '../../../../utils/constants.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import type { HeadRef, Refspec, RepoLocation, SymbolicEnd } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
-export const HEAD_FILE = 'HEAD'
 const PACKED_REFS = 'packed-refs'
-export const REFS_DIR = 'refs'
-export const MAX_SYMREF_DEPTH = 5
 const SAFE_ONE_LEVEL = /^[A-Z_]+$/
 const HEX_ID = /^[0-9a-f]{40}$/
-export const SYMREF_PREFIX = 'ref: '
-export const BRANCH_PREFIX = 'refs/heads/'
-export const REMOTE_PREFIX = 'refs/remotes/'
-export const TAG_PREFIX = 'refs/tags/'
-// The options that name refs rather than one revision, and where the ones that
-// name a kind of ref look.
-export const ALL_REFS = '--all'
 const GLOB_OPTION = '--glob'
-export const EXCLUDE_OPTION = '--exclude'
 const REF_NAMESPACES = new Map([
   ['--branches', BRANCH_PREFIX],
   ['--tags', TAG_PREFIX],
@@ -113,7 +113,7 @@ export function listedRefs(
  * which is what git shows for a checked-out tag or remote-tracking ref.
  */
 export async function readHead(vfs: Files, gitdir: PathSpec): Promise<HeadRef> {
-  const text = decodeText(await readFile(vfs, gitdir.join(HEAD_FILE))).trim()
+  const text = decodeText(await readFile(vfs, gitdir.join(HEAD))).trim()
   if (!text.startsWith(SYMREF_PREFIX)) {
     return { branch: null, ref: null, commit: text === '' ? null : text }
   }
@@ -229,12 +229,12 @@ export async function deleteRef(vfs: Files, commondir: PathSpec, ref: string): P
 
 /** Point HEAD at a branch, symbolically. */
 export async function setHead(vfs: Files, gitdir: PathSpec, ref: string): Promise<void> {
-  await writeFile(vfs, gitdir.join(HEAD_FILE), encodeText(`${SYMREF_PREFIX}${ref}\n`))
+  await writeFile(vfs, gitdir.join(HEAD), encodeText(`${SYMREF_PREFIX}${ref}\n`))
 }
 
 /** Point HEAD straight at a commit, detaching it from any branch. */
 export async function detachHead(vfs: Files, gitdir: PathSpec, sha: string): Promise<void> {
-  await writeFile(vfs, gitdir.join(HEAD_FILE), ENC.encode(`${sha}\n`))
+  await writeFile(vfs, gitdir.join(HEAD), ENC.encode(`${sha}\n`))
 }
 
 /**
@@ -278,8 +278,8 @@ export async function loadRefs(
     await walkLooseRefs(vfs, gitdir.join(REFS_DIR), REFS_DIR, refs)
   }
   const head = await readHead(vfs, gitdir)
-  if (head.ref !== null) refs.set(HEAD_FILE, `${SYMREF_PREFIX}${head.ref}`)
-  else if (head.commit !== null) refs.set(HEAD_FILE, head.commit)
+  if (head.ref !== null) refs.set(HEAD, `${SYMREF_PREFIX}${head.ref}`)
+  else if (head.commit !== null) refs.set(HEAD, head.commit)
   return refs
 }
 
@@ -310,10 +310,10 @@ export async function otherHeads(
   const heads: [string, PathSpec, string][] = []
   for (const [name, gitdir] of checkouts) {
     if (gitdir.virtual === location.gitdir.virtual) continue
-    let value = await rawRef(vfs, gitdir, new Map(), HEAD_FILE)
+    let value = await rawRef(vfs, gitdir, new Map(), HEAD)
     if (value?.startsWith(SYMREF_PREFIX) === true)
       value = await rawRef(vfs, gitdir, table, value.slice(SYMREF_PREFIX.length).trim())
-    if (value !== null && HEX_ID.test(value)) heads.push([`${name}/${HEAD_FILE}`, gitdir, value])
+    if (value !== null && HEX_ID.test(value)) heads.push([`${name}/${HEAD}`, gitdir, value])
   }
   return heads
 }

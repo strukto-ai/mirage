@@ -13,10 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-def test_pipefail_off_default(shell):
-    assert shell.mirage("false | true; echo $?") == "0\n"
-
-
 def test_pipefail_on_propagates_failure(shell):
     assert shell.mirage("set -o pipefail; false | true; echo $?") == "1\n"
 

@@ -11,8 +11,8 @@ from mirage.commands.cli.mcp import MCPToolsError
 from mirage.config import load_config
 from mirage.policy import Decision, Outcome
 from mirage.secrets.types import ResolvedSecret
+from mirage.server.constants import WORKSPACE_CONFIG_CANDIDATES
 from mirage.server.workspace_config import (
-    WORKSPACE_CONFIG_CANDIDATES,
     build_workspace_from_config,
     resolve_workspace_config,
 )

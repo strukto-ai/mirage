@@ -27,7 +27,7 @@ describe('attr helpers', () => {
 
   it('resolve operands against the cwd and keep the typed word', () => {
     const parsed = parseCommand(specOf('getfattr'), ['-d', 'd/f', '/abs'], '/r', 'getfattr')
-    expect(attrOperands(parsed).map((p) => [p.virtual, p.rawPath])).toEqual([
+    expect(attrOperands(parsed, '/r').map((p) => [p.virtual, p.rawPath])).toEqual([
       ['/r/d/f', 'd/f'],
       ['/abs', '/abs'],
     ])

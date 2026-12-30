@@ -18,7 +18,7 @@ import pytest_asyncio
 from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.stat import stat
 from mirage.core.gmail.messages import message_json_bytes
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mount_key

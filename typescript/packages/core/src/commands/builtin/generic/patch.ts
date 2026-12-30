@@ -20,7 +20,7 @@ import { mountKey } from '../../../utils/key_prefix.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { extraOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
 import { classify } from '../../../errors/classify.ts'
@@ -38,9 +38,10 @@ import { refused } from '../../../rs/scan.ts'
 import { openStream, openStreamSync, serveRequests, type Served } from '../../../rs/stream.ts'
 import { byteView, encodeText, textView } from '../../../shell/bytes.ts'
 import { linkLocation, linksOf, mountRoot, nameLocation } from '../utils/links.ts'
-import { CycleError, resolvePath } from '../../../utils/path.ts'
+import { resolvePath } from '../../../utils/path.ts'
 import type { LinkView } from '../../../view/types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.patch')
 
@@ -332,7 +333,7 @@ async function directory(
 
 /** An operand typed relative, read from the directory `-d` left. */
 function moved(spec: PathSpec, cwd: string, root: string): PathSpec {
-  const typed = spec.rawPath !== '' ? spec.rawPath : spec.virtual
+  const typed = spec.rawPath
   if (typed.startsWith('/') || typed === '-') return spec
   return PathSpec.fromStrPath(typed, mountKey(resolvePath(typed, cwd), root), cwd)
 }

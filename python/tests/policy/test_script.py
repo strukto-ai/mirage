@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from mirage.commands.config import Context
 from mirage.commands.spec.types import WordKind
+from mirage.commands.types import Context
 from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.context.session_context import session_access
 from mirage.policy.constants import (

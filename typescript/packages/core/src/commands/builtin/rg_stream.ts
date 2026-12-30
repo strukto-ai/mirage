@@ -9,7 +9,8 @@ import { drained, openStream, openStreamSync } from '../../rs/stream.ts'
 import { byteView, encodeText } from '../../shell/bytes.ts'
 import type { JsonValue } from '../../types.ts'
 import { UsageError } from '../errors.ts'
-import { foldsCase, type RgFlags, type Tally, type Totals } from './rg_search.ts'
+import { foldsCase, type Totals } from './rg_search.ts'
+import type { RgFlags, Tally } from './types.ts'
 
 const TALLY = z.object({
   selected: z.boolean(),

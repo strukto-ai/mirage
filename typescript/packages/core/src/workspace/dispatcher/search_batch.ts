@@ -29,6 +29,7 @@ import { byteLength } from '../../utils/sanitize.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareComponents } from '../../utils/sort.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
+import type { SearchPage } from './types.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 
@@ -163,13 +164,6 @@ export class SearchRowsHeld {
   private check(): void {
     checkMemory(this.pages.reduce((sum, page) => sum + page, this.whole))
   }
-}
-
-/** One page of an index's answer. */
-export interface SearchPage {
-  readonly rows: readonly FileEntry[]
-  /** Whether the index has sent all it has. */
-  readonly last: boolean
 }
 
 /** Validate and collect file rows within the command’s memory budget. */

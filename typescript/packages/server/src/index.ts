@@ -28,9 +28,9 @@ export {
 export {
   buildWorkspaceFromConfig,
   resolveWorkspaceConfig,
-  WORKSPACE_CONFIG_CANDIDATES,
   type WorkspaceConfigResolutionOptions,
 } from './workspace_config.ts'
+export { WORKSPACE_CONFIG_CANDIDATES } from './constants.ts'
 export {
   AuthMode,
   ENV_AUTH_MODE,
@@ -54,13 +54,15 @@ export {
   type JWTConfig,
 } from './auth/index.ts'
 export { ENV_ALLOWED_HOSTS, ENV_DAEMON_PORT, ENV_IDLE_GRACE_SECONDS } from './env.ts'
-export { LOOPBACK_HOSTS } from './host_validation_constants.ts'
+export { LOOPBACK_HOSTS } from './constants.ts'
 export {
-  ALLOWED_KEYS,
   DaemonConfigError,
-  NUMERIC_KEYS,
   parseDaemonTable,
   readDaemonTable,
   validateDaemonTable,
 } from './daemon_config.ts'
+export {
+  DAEMON_CONFIG_KEYS as ALLOWED_KEYS,
+  NUMERIC_CONFIG_KEYS as NUMERIC_KEYS,
+} from './constants.ts'
 export { mirageHome, pidFilePath } from './paths.ts'

@@ -21,7 +21,8 @@ from mirage.cache.context import (
 )
 from mirage.cache.types import OwnRead, ReplaceRequest, RewriteWriteFn
 from mirage.errors.fs import eexist, einval, eisdir, enotsup
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource

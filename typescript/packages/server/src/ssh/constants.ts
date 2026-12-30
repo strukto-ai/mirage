@@ -104,3 +104,5 @@ export const SSH_ENV_KEYS = {
   ssh_host_key_file: ENV_SSH_HOST_KEY_FILE,
   ssh_authorized_keys: ENV_SSH_AUTHORIZED_KEYS,
 } as const
+
+export const MAX_TERMINAL_LINE = 1024

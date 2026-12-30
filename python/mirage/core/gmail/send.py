@@ -14,7 +14,7 @@
 
 import base64
 import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -22,7 +22,6 @@ from email.policy import SMTP
 from typing import Any
 
 from mirage.core.gmail.messages import (
-    GmailPayload,
     _base64_url_decode_to_bytes,
     _extract_header,
     _parse_address,
@@ -30,6 +29,7 @@ from mirage.core.gmail.messages import (
     get_message_raw,
     process_message,
 )
+from mirage.core.gmail.types import GmailAttachment, GmailExtras, GmailPayload
 from mirage.core.google.client import (
     TokenManager,
     gmail_base,
@@ -39,34 +39,13 @@ from mirage.core.google.client import (
 from mirage.shell.bytes import lossy_text
 from mirage.utils.filetype import mime_type_for
 
-
-@dataclass(frozen=True)
-class Attachment:
-    """One file a message carries."""
-
-    filename: str
-    mime_type: str
-    data: bytes
-
-
-@dataclass(frozen=True)
-class Extras:
-    """What a message carries beyond its body: more recipients, as
-    comma-separated addresses, and files."""
-
-    to: str = ""
-    cc: str = ""
-    bcc: str = ""
-    attachments: tuple[Attachment, ...] = ()
-
-
-NO_EXTRAS = Extras()
+NO_EXTRAS = GmailExtras()
 
 # One address of a header's list, whose quoted name may hold a comma.
 MAILBOX = re.compile(r'(?:"(?:\\.|[^"\\])*"|[^,"])+')
 
 
-def _attachment_part(attachment: Attachment) -> MIMEBase:
+def _attachment_part(attachment: GmailAttachment) -> MIMEBase:
     name = lossy_text(attachment.filename)
     mime_type = attachment.mime_type or mime_type_for(name)
     maintype, _, subtype = mime_type.partition("/")
@@ -86,7 +65,7 @@ def _joined(*values: str) -> str:
 
 
 def _build_mime(
-    headers: dict[str, str], body: str, extras: Extras = NO_EXTRAS
+    headers: dict[str, str], body: str, extras: GmailExtras = NO_EXTRAS
 ) -> bytes:
     mime: MIMEBase = MIMEText(body, policy=SMTP)
     if extras.attachments:
@@ -115,7 +94,7 @@ async def send_message(
     to: str,
     subject: str,
     body: str,
-    extras: Extras = NO_EXTRAS,
+    extras: GmailExtras = NO_EXTRAS,
 ) -> dict[str, Any]:
     """Send a new email.
 
@@ -124,7 +103,7 @@ async def send_message(
         to (str): recipient email address.
         subject (str): email subject.
         body (str): plain-text email body.
-        extras (Extras): more recipients and files.
+        extras (GmailExtras): more recipients and files.
 
     Returns:
         dict: API response with sent message metadata.
@@ -146,13 +125,13 @@ def _email(mailbox: str) -> str:
 
 
 def _reply_recipients(
-    headers: list[dict[str, str]], extras: Extras, own: str | None
+    headers: list[dict[str, str]], extras: GmailExtras, own: str | None
 ) -> dict[str, str]:
     """The To, Cc and Bcc of a reply, each address in the first that has it.
 
     Args:
         headers (list[dict]): the headers of the message answered.
-        extras (Extras): the recipients the caller adds.
+        extras (GmailExtras): the recipients the caller adds.
         own (str | None): the account's address when everyone is answered,
             who it is left out of; None to answer the sender alone.
     """
@@ -193,7 +172,7 @@ async def _reply(
     token_manager: TokenManager,
     message_id: str,
     body: str,
-    extras: Extras,
+    extras: GmailExtras,
     own: str | None,
 ) -> dict[str, Any]:
     raw_msg = await get_message_raw(token_manager, message_id)
@@ -227,7 +206,7 @@ async def reply_message(
     token_manager: TokenManager,
     message_id: str,
     body: str,
-    extras: Extras = NO_EXTRAS,
+    extras: GmailExtras = NO_EXTRAS,
 ) -> dict[str, Any]:
     """Reply to a message (preserves threading).
 
@@ -235,7 +214,7 @@ async def reply_message(
         token_manager (TokenManager): manages OAuth2 tokens.
         message_id (str): ID of the message to reply to.
         body (str): plain-text reply body.
-        extras (Extras): more recipients and files.
+        extras (GmailExtras): more recipients and files.
 
     Returns:
         dict: API response with sent message metadata.
@@ -247,7 +226,7 @@ async def reply_all_message(
     token_manager: TokenManager,
     message_id: str,
     body: str,
-    extras: Extras = NO_EXTRAS,
+    extras: GmailExtras = NO_EXTRAS,
 ) -> dict[str, Any]:
     """Reply to everyone on a message but the account itself.
 
@@ -255,7 +234,7 @@ async def reply_all_message(
         token_manager (TokenManager): manages OAuth2 tokens.
         message_id (str): ID of the message to reply to.
         body (str): plain-text reply body.
-        extras (Extras): more recipients and files.
+        extras (GmailExtras): more recipients and files.
 
     Returns:
         dict: API response with sent message metadata.
@@ -266,20 +245,20 @@ async def reply_all_message(
     return await _reply(token_manager, message_id, body, extras, own)
 
 
-def _inline_files(payload: GmailPayload) -> list[Attachment]:
+def _inline_files(payload: GmailPayload) -> list[GmailAttachment]:
     """The files whose bytes came with the message, so have no ID.
 
     Args:
         payload (GmailPayload): the message, or one part of it.
     """
-    found: list[Attachment] = []
+    found: list[GmailAttachment] = []
     for part in payload.get("parts", []):
         name, body = part.get("filename"), part.get("body", {})
         if not name:
             found += _inline_files(part)
         elif body.get("data") and not body.get("attachmentId"):
             data = _base64_url_decode_to_bytes(body["data"])
-            found.append(Attachment(name, part.get("mimeType", ""), data))
+            found.append(GmailAttachment(name, part.get("mimeType", ""), data))
     return found
 
 
@@ -288,7 +267,7 @@ async def forward_message(
     message_id: str,
     to: str,
     body: str = "",
-    extras: Extras = NO_EXTRAS,
+    extras: GmailExtras = NO_EXTRAS,
 ) -> dict[str, Any]:
     """Forward a message with the files it carries.
 
@@ -297,7 +276,7 @@ async def forward_message(
         message_id (str): ID of the message to forward.
         to (str): recipient email address.
         body (str): a note above the forwarded message.
-        extras (Extras): more recipients and files.
+        extras (GmailExtras): more recipients and files.
 
     Returns:
         dict: API response with sent message metadata.
@@ -316,7 +295,7 @@ async def forward_message(
         f"{processed.get('body_text', '')}"
     )
     carried = [
-        Attachment(
+        GmailAttachment(
             found["filename"],
             found["mime_type"],
             await get_attachment(

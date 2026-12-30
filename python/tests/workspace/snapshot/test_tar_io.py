@@ -22,9 +22,9 @@ import tarfile
 import pytest
 
 from mirage.types import VFSName
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY
 from mirage.workspace.snapshot.keys import MountKey, StateKey, VFSStateKey
 from mirage.workspace.snapshot.tar_io import read_tar, write_tar
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 
 
 def _disk_manifest(blob: str) -> dict:

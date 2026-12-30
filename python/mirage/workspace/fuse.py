@@ -23,11 +23,8 @@ from threading import Thread
 from uuid import uuid4
 
 from mirage.bridge.sync import blocking
-from mirage.fuse.backend import (
-    FSKIT_MOUNT_ROOT,
-    check_mountpoint,
-    prepare_backend,
-)
+from mirage.fuse.backend import check_mountpoint, prepare_backend
+from mirage.fuse.constants import FSKIT_MOUNT_ROOT
 from mirage.fuse.mount import (
     canonical_mountpoint,
     mount_background,

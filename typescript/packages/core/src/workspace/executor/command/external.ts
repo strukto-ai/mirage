@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import type { ExecutionKind, OutputFn, RunResult } from '../../../runtime/types.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'

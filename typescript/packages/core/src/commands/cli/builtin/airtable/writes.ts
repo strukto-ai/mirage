@@ -33,7 +33,7 @@ import { IOResult } from '../../../../io/types.ts'
 import type { JsonObject } from '../../../../types.ts'
 import { isRecord } from '../../../../utils/records.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import {

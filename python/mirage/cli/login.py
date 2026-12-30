@@ -33,9 +33,7 @@ import typer
 from mirage.cli.constants import HOSTED, HOSTED_URL, LOCAL
 from mirage.cli.credentials import (
     Context,
-    ContextError,
     Login,
-    LoginError,
     check_name,
     chosen_name,
     context_names,
@@ -55,6 +53,7 @@ from mirage.cli.credentials import (
     write_current,
     write_login,
 )
+from mirage.cli.errors import ContextError, LoginError
 from mirage.cli.output import emit, fail, format_table
 from mirage.cli.settings import (
     default_local_url,
@@ -63,10 +62,8 @@ from mirage.cli.settings import (
     load_daemon_settings,
     local_url,
 )
-from mirage.server.auth.config import (
-    AUTHORIZATION_SERVER_PATH,
-    PROTECTED_RESOURCE_PATH,
-)
+from mirage.server.auth.config import AUTHORIZATION_SERVER_PATH
+from mirage.server.constants import PROTECTED_RESOURCE_PATH
 from mirage.server.daemon_config import read_daemon_table
 from mirage.server.paths import mirage_home
 from mirage.types import JsonValue

@@ -24,11 +24,11 @@ import { refused, scan } from '../../../rs/scan.ts'
 import { LineFacts, PathSpec } from '../../../types.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
-import { RandomSource, RandomSourceError } from '../utils/random_source.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
+import { RandomSource } from '../utils/random_source.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { ByteSpool } from '../../../io/spool.ts'
-import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { chunks } from '../../../io/cooperative.ts'
 import { OutputStream, closeQuietly, primeStream, rechunk } from '../../../io/stream.ts'
 import {
   closeStream,
@@ -42,6 +42,8 @@ import { YieldBudget } from '../../../io/yield_budget.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
+import { RandomSourceError } from '../errors.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.shuf')
 
@@ -103,7 +105,7 @@ export function parseFlags(bag: Record<string, FlagValue>): ShufFlags | IOResult
   const words = new Map(
     (['output', 'random_source'] as const).map((option) => [
       option as string,
-      fl.asPaths(option).map((p) => (p.rawPath !== '' ? p.rawPath : p.virtual)),
+      fl.asPaths(option).map((p) => p.rawPath),
     ]),
   )
   const typed = fl
@@ -371,7 +373,7 @@ export async function shufGeneric(
     const extra = paths[0]
     if (extra !== undefined) {
       // GNU: -i names the input, so a file operand is one too many.
-      const word = extra.rawPath !== '' ? extra.rawPath : extra.virtual
+      const word = extra.rawPath
       return [
         null,
         new IOResult({
@@ -407,7 +409,7 @@ export async function shufGeneric(
     const extra = paths[1]
     if (extra !== undefined) {
       // GNU: shuf reads one input, so a second file is one too many.
-      const word = extra.rawPath !== '' ? extra.rawPath : extra.virtual
+      const word = extra.rawPath
       return [
         null,
         new IOResult({

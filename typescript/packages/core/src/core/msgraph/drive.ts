@@ -36,7 +36,6 @@ import {
   cancelUpload,
   graphBatch,
   graphDelete,
-  GraphError,
   graphGet,
   graphGetBytes,
   graphList,
@@ -53,6 +52,7 @@ import type { resolveMsGraphConfig } from './config.ts'
 import { BATCH_LIMIT } from './constants.ts'
 import { checkItem } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
+import { GraphError } from './errors.ts'
 
 const logger = getLogger('mirage.core.msgraph.drive')
 

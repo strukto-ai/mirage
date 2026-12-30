@@ -82,8 +82,9 @@ from mirage.commands.builtin.generic_bind.builders import zcat
 from mirage.commands.builtin.generic_bind.builders import zcompare
 from mirage.commands.builtin.generic_bind.builders import zgrep
 from mirage.commands.builtin.generic_bind.builders import zip_cmd
+from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 
-BUILDERS = (
+BUILDERS: tuple[GenericCommand, ...] = (
     awk.BUILDER,
     *base64.BUILDERS,
     basename.BUILDER,

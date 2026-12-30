@@ -27,7 +27,7 @@ from mirage.runtime.wasm.stat import (
     pack_filestat,
     pack_prestat,
 )
-from mirage.utils.stat_view import CHAR_MODE, DIR_MODE, FILE_MODE, LINK_MODE
+from mirage.utils.constants import CHAR_MODE, DIR_MODE, FILE_MODE, LINK_MODE
 
 
 def test_record_sizes_match_the_preview1_layouts():

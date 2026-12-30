@@ -17,12 +17,13 @@ import { eacces, eisdir, enoent, enotdir } from '../../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { landThenRetire } from '../../api/replace.ts'
-import { GoogleApiError } from '../../google/client.ts'
-import { FOLDER_MIME, type DriveFile } from '../../google/drive.ts'
+import { GoogleApiError } from '../../google/errors.ts'
+import type { DriveFile } from '../../google/types.ts'
 import type { DriveApi } from '../api.ts'
 import { liveBeside, statFromItem } from './readdir.ts'
 import type { DriveNode } from '../resolve.ts'
 import { driveTargetName, eaccesOnDenied, nodeFromItem, nodeOf, parentFolder } from '../resolve.ts'
+import { FOLDER_MIME } from '../../google/constants.ts'
 
 async function copyChildren(drive: DriveApi, src: DriveNode, dstFolderId: string): Promise<void> {
   const children = await drive.listFiles({ folderId: src.id, driveId: src.driveId })

@@ -27,7 +27,7 @@ import type {
   ObjectStoreConnection,
   ObjectStoreDriver,
   TreeEntry,
-} from '@struktoai/mirage-core/core/object_store/driver'
+} from '@struktoai/mirage-core/core/object_store/types'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { toIsoZ } from '@struktoai/mirage-core/utils/dates'
 import type { GridFSClient } from './client.ts'

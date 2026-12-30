@@ -16,13 +16,11 @@ import { pathChanges } from './no_index.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { headEntries, indexEntries, stagedEntries, workEntries } from './changes.ts'
 import { readIndex, refuseUnresolved } from './index_file.ts'
-import { commitEntries, treeEntries, type TreeEntry } from './tree.ts'
+import { commitEntries, treeEntries } from './tree.ts'
 import {
-  type Change,
   changedEntries,
   compare,
   differs,
-  type DiffFlags,
   filtered,
   limited,
   narrowed,
@@ -30,12 +28,12 @@ import {
   renderChanges,
   withUnmerged,
 } from './diff_output.ts'
-import { HEAD } from './constants.ts'
+import { HEAD, STDERR } from './constants.ts'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   GitError,
@@ -58,22 +56,25 @@ import {
   wildcard,
 } from './pathspec.ts'
 import { Abbreviator, configValues, readCommit, type Repo } from './repo.ts'
-import { type Delta, deltas, shownSides, type Side } from './rows.ts'
+import { deltas, shownSides } from './rows.ts'
 import { shownEntries } from './seen.ts'
 import { opened, requireWorkTree, withoutRepository } from './session.ts'
 import { mergeBases, rangeCommits, resolveCommit, resolveObject, treeId } from './revparse.ts'
-import {
-  loneHelp,
-  optionOperand,
-  splitMarked,
-  startPoint,
-  STDERR,
-  verbUsage,
-  requireVfs,
-} from './util.ts'
+import { loneHelp, optionOperand, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { IndexEntry, IndexState, PathPattern, RepoLocation } from './types.ts'
-import { checkChanges, parseRules, type WhitespaceRules } from './whitespace.ts'
+import type {
+  IndexEntry,
+  IndexState,
+  PathPattern,
+  RepoLocation,
+  TreeEntry,
+  Change,
+  DiffFlags,
+  Delta,
+  Side,
+  WhitespaceRules,
+} from './types.ts'
+import { checkChanges, parseRules } from './whitespace.ts'
 
 type Tree = Map<string, TreeEntry>
 

@@ -18,9 +18,9 @@ import type { ConfigOf, SecretSchema } from '../secrets/schema.ts'
 import { type FieldNormalizer, normalizedKey, normalizeFields } from '../utils/normalize.ts'
 import { isRecord } from '../utils/records.ts'
 
-export { type ConfigOf, type SecretSchema, secretSchema, secretStr } from '../secrets/schema.ts'
-
 export const REDACTED_SECRET = '<REDACTED>' as const
+
+export { type ConfigOf, type SecretSchema, secretSchema, secretStr } from '../secrets/schema.ts'
 
 /**
  * The python spellings a config schema takes, registered beside the schema

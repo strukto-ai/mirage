@@ -26,8 +26,8 @@ from langfuse.api.core.api_error import ApiError as SdkError
 from langfuse.api.core.pydantic_utilities import parse_obj_as
 
 from mirage.core.api.errors import PaginationStalledError
+from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.core.langfuse.transport import (
-    LangfuseApiError,
     fetch_dataset_runs,
     fetch_prompts,
     fetch_sessions,

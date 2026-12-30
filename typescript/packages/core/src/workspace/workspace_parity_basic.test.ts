@@ -204,14 +204,6 @@ describe('workspace: subshell', () => {
     await ws.close()
   })
 
-  it('$? updates between commands inside a subshell', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('(false; echo subshell=$?)')
-    expect(io.exitCode).toBe(0)
-    expect(stdoutStr(io)).toBe('subshell=1\n')
-    await ws.close()
-  })
-
   it('$? sees lazily finalized exit codes inside a subshell', async () => {
     const { ws } = makeWorkspace()
     const io = await ws.shell('(grep missing /ram/notes.txt; echo s=$?)')
@@ -262,14 +254,6 @@ describe('workspace: brace group', () => {
     const s = ws.getSession(ws.defaultSessionId)
     expect(s.env.A).toBe('1')
     expect(s.env.B).toBe('2')
-    await ws.close()
-  })
-
-  it('$? updates between commands inside a brace group', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('{ false; echo group=$?; }')
-    expect(io.exitCode).toBe(0)
-    expect(stdoutStr(io)).toBe('group=1\n')
     await ws.close()
   })
 

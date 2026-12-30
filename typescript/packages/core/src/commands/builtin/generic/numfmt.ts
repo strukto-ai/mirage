@@ -1,7 +1,7 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { closeStream, openStream, streamOutputChunks, type OpenStream } from '../../../rs/stream.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'

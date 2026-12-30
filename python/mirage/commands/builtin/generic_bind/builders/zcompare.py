@@ -18,7 +18,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     dir_aware_stream,
 )
-from mirage.commands.config import CommandFn, Context
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -47,7 +47,7 @@ def _comparer(command: str) -> CommandFn:
     return compare
 
 
-BUILDERS = tuple(
+BUILDERS: tuple[GenericCommand, ...] = tuple(
     GenericCommand(name, _comparer(name), read=True, streams=True)
     for name in ("zcmp", "zdiff")
 )

@@ -52,8 +52,6 @@ import {
   WRITE_INPUT,
 } from '@struktoai/mirage-core/workspace/agent/descriptions'
 import type {
-  ToolResult,
-  MCPTool,
   MirageToolOperations,
   MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/agent/operations'
@@ -65,6 +63,7 @@ import { answered, bodyOf, checked, explanationToDict } from '../io_serde.ts'
 import { VFS_CALLS, schemaOf, type VfsCall } from '../vfs_calls.ts'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
 import { toFinding } from '../routers/machines.ts'
+import type { ToolResult, MCPTool } from '@struktoai/mirage-core/workspace/agent/types'
 
 // Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
 // written whole, as a Worker's node:console cannot build a Console.

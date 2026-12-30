@@ -21,20 +21,14 @@ import jwt as pyjwt
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mirage.concurrency.limiter import run_blocking
-from mirage.server.auth.config import (
-    PROTECTED_RESOURCE_PATH,
-    AuthConfig,
-    AuthMode,
-)
+from mirage.server.auth.config import AuthConfig, AuthMode
 from mirage.server.auth.jwt import JWTVerificationError, verify_jwt
+from mirage.server.constants import PUBLIC_PATHS
 from mirage.server.errors import ErrorCode, error_response
 
 logger = logging.getLogger(__name__)
 
 BEARER_PREFIX = "Bearer "
-PUBLIC_PATHS: frozenset[str] = frozenset(
-    {"/v1/health", "/v1/daemon/ready", PROTECTED_RESOURCE_PATH}
-)
 _JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 
 

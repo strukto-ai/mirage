@@ -1,10 +1,9 @@
 from mirage.commands.builtin.grep_select import (
-    FileGlob,
-    WalkFilters,
     excluded_by,
     file_admitted,
     parse_file_globs,
 )
+from mirage.commands.builtin.types import FileGlob, WalkFilters
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.view.types import MountView

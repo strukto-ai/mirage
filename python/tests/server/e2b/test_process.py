@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import PIPE_CAPACITY
 from tests.server.routers.e2b_test_support import (
     KEY,
     PROCESS,
@@ -128,7 +128,7 @@ async def test_live_process_controls(tmp_path):
                 "SendSignal", {**selector, "signal": 15}
             )
             assert wrong_signal.json()["code"] == "unimplemented"
-            excess = base64.b64encode(b"x" * (CAPACITY + 1)).decode()
+            excess = base64.b64encode(b"x" * (PIPE_CAPACITY + 1)).decode()
             too_large = await control(
                 "SendInput",
                 {

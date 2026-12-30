@@ -15,7 +15,7 @@
 import type { StatPath } from '../../view/types.ts'
 import type { FileStat } from '../../types.ts'
 import { isoTimestamp } from '../../utils/dates.ts'
-import { CycleError } from '../../utils/path.ts'
+import { CycleError } from '../../utils/errors.ts'
 import { classifyBarePath } from '../expand/classify/index.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'

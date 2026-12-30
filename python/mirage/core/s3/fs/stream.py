@@ -19,7 +19,11 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from mirage.core.s3.client import S3StorageClient
-from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
+from mirage.core.s3.constants import (
+    DEFAULT_CHUNK_SIZE,
+    LAST_WINDOW,
+    PREFETCH_WINDOW,
+)
 from mirage.core.s3.fs.read import _fp_rev_from_s3_response, _total
 from mirage.core.s3.transport import (
     closing_body,
@@ -31,7 +35,7 @@ from mirage.core.s3.transport import (
 )
 from mirage.errors.fs import StaleReadError, eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.observe.context import record_stream, revision_for
 from mirage.types import PathSpec
 from mirage.utils.ranges import (
@@ -39,8 +43,6 @@ from mirage.utils.ranges import (
     range_header,
     window_sizes,
 )
-
-DEFAULT_CHUNK_SIZE = 8192
 
 logger = logging.getLogger(__name__)
 

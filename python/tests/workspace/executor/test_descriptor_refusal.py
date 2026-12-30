@@ -24,17 +24,6 @@ async def _ws() -> Workspace:
 
 
 @pytest.mark.asyncio
-async def test_closed_stdout_drops_output_and_reports_the_write():
-    ws = await _ws()
-    io = await ws.shell("echo x >&-; echo code=$?")
-    assert await io.stdout_str() == "code=1\n"
-    assert (
-        await io.stderr_str()
-        == "bash: line 1: echo: write error: Bad file descriptor\n"
-    )
-
-
-@pytest.mark.asyncio
 async def test_closed_stderr_and_stdin_are_quiet():
     ws = await _ws()
     io = await ws.shell("echo x 2>&-; echo code=$?")

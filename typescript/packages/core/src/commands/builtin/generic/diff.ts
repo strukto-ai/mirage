@@ -40,7 +40,7 @@ import {
 } from '../../../types.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import type { LinkView, StatPath } from '../../../view/types.ts'
 import { formatFsError } from '../../../errors/render.ts'
 import { ApiError } from '../../../core/api/errors.ts'
@@ -51,7 +51,7 @@ import { followedStat } from '../../../view/namespace_view.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { isStdin, stdinStat, stdinStream } from '../utils/stream.ts'
 import { UsageError } from '../../errors.ts'
-import { beforeFullWalk, depthFirst, type Nested } from '../utils/tree.ts'
+import { beforeFullWalk, depthFirst } from '../utils/tree.ts'
 import { CommandName, type FlagValue, type ParsedFlagValue } from '../../spec/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
@@ -63,6 +63,7 @@ import { linksOf, dispatchOf } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { systemDate } from '../../../utils/clock.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.diff')
 
@@ -164,7 +165,7 @@ function typedOptions(
   for (const option of WORDS) {
     words.set(
       option,
-      fl.asPaths(option).map((p) => (p.rawPath !== '' ? p.rawPath : p.virtual)),
+      fl.asPaths(option).map((p) => p.rawPath),
     )
   }
   const options: [string, string | null][] = []

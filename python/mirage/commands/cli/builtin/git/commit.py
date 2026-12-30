@@ -45,18 +45,18 @@ from mirage.commands.cli.builtin.git.refs import (
     write_ref,
 )
 from mirage.commands.cli.builtin.git.repo import config_bool, short_id
-from mirage.commands.cli.builtin.git.rows import Delta, deltas, shown_sides
+from mirage.commands.cli.builtin.git.rows import deltas, shown_sides
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.status import report_rows
 from mirage.commands.cli.builtin.git.summary import report
-from mirage.commands.cli.builtin.git.types import IndexState
+from mirage.commands.cli.builtin.git.types import Delta, IndexState
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
     start_point,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text, is_utf8

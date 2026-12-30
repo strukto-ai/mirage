@@ -38,3 +38,15 @@ WRITE_RETRY_STATUSES = frozenset({403, 429})
 RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 MAX_RETRIES = 3
 MAX_BACKOFF = 32.0
+
+MIME_TO_EXT = {
+    "application/vnd.google-apps.document": ".gdoc.json",
+    "application/vnd.google-apps.spreadsheet": ".gsheet.json",
+    "application/vnd.google-apps.presentation": ".gslide.json",
+}
+
+FOLDER_MIME = "application/vnd.google-apps.folder"
+ITEM_FIELDS = (
+    "id,name,mimeType,driveId,size,quotaBytesUsed,"
+    "createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed"
+)

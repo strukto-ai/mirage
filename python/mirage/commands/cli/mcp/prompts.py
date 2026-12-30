@@ -14,9 +14,9 @@
 
 from mirage.commands.cli.mcp.call import failed, listed, shown
 from mirage.commands.cli.mcp.constants import GET_PROMPT, LIST_PROMPTS
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.core.mcp.client import MCPClient
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text, lossy_text

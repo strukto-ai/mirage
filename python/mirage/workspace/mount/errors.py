@@ -41,3 +41,18 @@ class MountCommandAmbiguous(ValueError):
             f"{candidates}\n"
             "cd into the target mount to disambiguate."
         )
+
+
+class MountCommandUnsupported(Exception):
+    """Raised when a path-bound command is unsupported by its backend.
+
+    Rendered in the GNU shape ``<cmd>: <operand>: <reason>`` with the
+    EOPNOTSUPP strerror, naming the offending path like coreutils does;
+    the backend name stays on the exception for programmatic use (#394).
+    """
+
+    def __init__(self, cmd_name: str, backend: str, operand: str) -> None:
+        self.cmd_name = cmd_name
+        self.backend = backend
+        self.operand = operand
+        super().__init__(f"{cmd_name}: {operand}: Operation not supported")

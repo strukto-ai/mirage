@@ -24,8 +24,8 @@ import { concat } from '../utils/bytes.ts'
 import { MountMode } from '../types.ts'
 import { getExtension } from '../utils/filetype.ts'
 import { hiddenWithin } from '../utils/hidden.ts'
-import { CycleError, posixNormpath } from '../utils/path.ts'
-import { S_IFDIR, S_IFMT } from '../utils/stat_view.ts'
+import { posixNormpath } from '../utils/path.ts'
+import { S_IFDIR, S_IFMT } from '../utils/constants.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import {
@@ -42,6 +42,7 @@ import type { MountAttrs, ServedPrefix } from './types.ts'
 import { overlaps } from './changes.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import { getLogger } from '../utils/log.ts'
+import { CycleError } from '../utils/errors.ts'
 
 const logger = getLogger('mirage.mount.fsproto')
 

@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { formatSegment } from './pathing.ts'
-import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
+import { byteLength } from '../../utils/sanitize.ts'
+import { NAME_MAX_BYTES } from '../../utils/constants.ts'
 
 describe('formatSegment', () => {
   it('joins sanitized title and raw id with double underscore', () => {

@@ -13,8 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import stat
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Sequence
+from dataclasses import replace
 
 from dulwich.objects import Commit, ObjectID
 from dulwich.objects import Tree as GitTree
@@ -27,10 +27,16 @@ from mirage.commands.cli.builtin.git.changes import (
 )
 from mirage.commands.cli.builtin.git.combined import combined_lines
 from mirage.commands.cli.builtin.git.constants import (
+    BINARY_SNIFF,
+    COMBINED_MODE,
+    DEV_NULL,
+    FULL_SHA,
     GITLINK,
+    HUNK_CONTEXT,
     IGNORE_ALL,
     IGNORE_UNTRACKED,
     RIGHT_MARK,
+    STAT_WIDTH,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
     UNMERGED,
@@ -42,51 +48,48 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.format import (
     CommitDisplay,
-    Cut,
-    Decorations,
-    ReflogEntry,
     abbrev_width,
     abbreviated_ids,
     commit_header,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.patch import (
-    DEV_NULL,
-    HUNK_CONTEXT,
-    OID_HEX,
     blob_data,
     entry_id,
     file_patch,
     short_oid,
 )
 from mirage.commands.cli.builtin.git.pathspec import pathspec_selects
-from mirage.commands.cli.builtin.git.pickaxe import Pickaxe, matches
+from mirage.commands.cli.builtin.git.pickaxe import matches
 from mirage.commands.cli.builtin.git.render import quote_path
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     config_bool,
     read_config,
 )
-from mirage.commands.cli.builtin.git.rows import (
-    Delta,
-    Side,
-    deltas,
-    shown_sides,
-)
+from mirage.commands.cli.builtin.git.rows import deltas, shown_sides
 from mirage.commands.cli.builtin.git.seen import (
     decoded,
     readable,
     shown_entries,
 )
-from mirage.commands.cli.builtin.git.summary import (
-    BINARY_SNIFF,
-    STAT_WIDTH,
-    FileStat,
-    diffstat,
-    stat_table,
+from mirage.commands.cli.builtin.git.summary import diffstat, stat_table
+from mirage.commands.cli.builtin.git.tree import tree_entries
+from mirage.commands.cli.builtin.git.types import (
+    Change,
+    Cut,
+    Decorations,
+    Delta,
+    DiffFlags,
+    DiffStat,
+    PathPattern,
+    Pickaxe,
+    ReflogEntry,
+    RepoLocation,
+    Side,
+    Tree,
+    TreeEntry,
 )
-from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry, tree_entries
-from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
 from mirage.commands.cli.builtin.git.util import maybe_bool, multivar
 from mirage.commands.spec.constants import INT_VALUE
 from mirage.commands.spec.flag_view import FlagView
@@ -96,57 +99,6 @@ from mirage.workspace.files import Files
 RENAME_SCORE = 50
 MAX_CONTEXT = 2**31 - 1
 CHANGE_CLASSES = "ACDMRTUXB"
-# What a combined diff's mode line starts with; ``log --graph`` prints
-# that line with no graph in front of it.
-COMBINED_MODE = "mode "
-
-
-@dataclass(frozen=True, slots=True)
-class DiffFlags:
-    """One interpretation of Git diff options, shared by all tree readers."""
-
-    name_only: bool = False
-    name_status: bool = False
-    stat: bool = False
-    stat_width: int = STAT_WIDTH
-    stat_name_width: int = 0
-    stat_count: int = 0
-    ignore: str = ""
-    numstat: bool = False
-    shortstat: bool = False
-    summary: bool = False
-    patch: bool = False
-    no_patch: bool = False
-    check: bool = False
-    terminator: str = "\n"
-    renames: int | None = None
-    merge: str = "off"
-    raw: bool = False
-    abbrev: bool = False
-    function_context: bool = False
-    force_text: bool = False
-    context: int = HUNK_CONTEXT
-    quote_path_fully: bool = True
-    pathspecs: tuple[PathPattern, ...] = ()
-    pickaxe: Pickaxe | None = None
-    diff_filter: tuple[frozenset[str], bool] | None = None
-    prefixes: tuple[str, str] = ("a/", "b/")
-    index_width: int | None = None
-    raw_width: int | None = None
-    work_tree: bool = False
-    reversed_sides: bool = False
-    relative: str = ""
-    binary: bool = False
-    submodules: str = IGNORE_UNTRACKED
-    same_as_index: frozenset[bytes] = frozenset()
-    unmerged: Mapping[
-        bytes,
-        tuple[
-            TreeEntry | None,
-            TreeEntry | None,
-            TreeEntry | None,
-        ],
-    ] = field(default_factory=dict)
 
 
 def diff_filter_of(spelled: str | None) -> tuple[frozenset[str], bool] | None:
@@ -454,7 +406,7 @@ def parse_diff_flags(
     abbreviations = fl.occurrences("abbrev", "no_abbrev")
     option, requested = abbreviations[-1] if abbreviations else ("", None)
     named = (
-        abbrev_width(requested, OID_HEX)
+        abbrev_width(requested, FULL_SHA)
         if isinstance(requested, str)
         else None
     )
@@ -495,8 +447,8 @@ def parse_diff_flags(
         ignore=ignore,
         diff_filter=diff_filter_of(fl.as_str("diff_filter")),
         prefixes=_prefixes_of(fl, prefix_settings or {}),
-        index_width=OID_HEX if fl.as_bool("full_index") else named,
-        raw_width=OID_HEX if option == "no_abbrev" else named,
+        index_width=FULL_SHA if fl.as_bool("full_index") else named,
+        raw_width=FULL_SHA if option == "no_abbrev" else named,
         reversed_sides=fl.as_bool("R"),
         relative=relative,
         binary=fl.as_bool("binary"),
@@ -520,31 +472,6 @@ def parse_diff_flags(
         abbrev=porcelain or requested is True,
         quote_path_fully=quote_path_fully,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class Change:
-    """A paired tree delta; every output format consumes these same rows.
-
-    Args:
-        path (bytes): the path the change is listed by.
-        old_path (bytes): the path it had, a rename's source.
-        old (TreeEntry | None): the old (mode, id).
-        new (TreeEntry | None): the new (mode, id).
-        status (str): the change's letter.
-        score (int): a rename's similarity.
-        names (tuple[bytes, bytes] | None): the two files ``--no-index``
-            compares, ``/dev/null`` for a side with none; None for a change
-            to one path.
-    """
-
-    path: bytes
-    old_path: bytes
-    old: TreeEntry | None
-    new: TreeEntry | None
-    status: str
-    score: int = 0
-    names: tuple[bytes, bytes] | None = None
 
 
 def compare(
@@ -743,11 +670,11 @@ def render_changes(
         if flags.raw_width is not None
         else abbrev_for(repo)
         if flags.abbrev
-        else OID_HEX
+        else FULL_SHA
     )
     fully = flags.quote_path_fully
     lines: list[str] = []
-    stats: list[FileStat] = []
+    stats: list[DiffStat] = []
     numbers: list[str] = []
     summaries: list[str] = []
     patches: list[bytes] = []
@@ -757,7 +684,7 @@ def render_changes(
         for row in (
             rows
             if flags.raw
-            and width < OID_HEX
+            and width < FULL_SHA
             and not (flags.name_only or flags.name_status)
             else []
         )
@@ -797,7 +724,7 @@ def render_changes(
         display = rename_name(first, second, fully) if paired else shown
         if flags.stat or flags.numstat or flags.shortstat:
             stats.append(
-                FileStat(
+                DiffStat(
                     quote_path(decode_text(row.path), False, fully),
                     0,
                     0,
@@ -909,7 +836,7 @@ def _mode(entry: TreeEntry | None) -> int:
     return entry[0] if entry else 0
 
 
-def _unchanged(row: Change, stat: FileStat) -> bool:
+def _unchanged(row: Change, stat: DiffStat) -> bool:
     return (
         row.status == "M"
         and _mode(row.old) != GITLINK
@@ -938,7 +865,7 @@ def differs(
 
 def _row_stat(
     repo: BaseRepo, row: Change, display: str, ignore: str = ""
-) -> FileStat:
+) -> DiffStat:
     """The diffstat row for one change, named the way git prints it.
 
     Args:
@@ -1345,7 +1272,7 @@ def commit_result(
     )
     maps = [{row.path: row for row in rows} for rows in comparisons]
     common = _combined_paths(maps, common, flags)
-    width = flags.raw_width or (abbrev_for(repo) if flags.abbrev else OID_HEX)
+    width = flags.raw_width or (abbrev_for(repo) if flags.abbrev else FULL_SHA)
     names = flags.name_only or flags.name_status
     stat = (
         render_changes(
@@ -1365,7 +1292,7 @@ def commit_result(
     ids.learn_blocking(
         entry_id(end)
         for path in (
-            common if flags.raw and not names and width < OID_HEX else []
+            common if flags.raw and not names and width < FULL_SHA else []
         )
         for end in (*(m[path].old for m in maps), maps[0][path].new)
     )
@@ -1512,7 +1439,7 @@ def combined_patch(
         shown = None if work_tree else new
         ids.learn_blocking(
             [entry_id(entry) for entry in (*old, shown)]
-            if width < OID_HEX
+            if width < FULL_SHA
             else []
         )
         out.append(
@@ -1690,7 +1617,7 @@ def commit_entry(
             ),
             *(commit.parents if merged else []),
         ]
-        if width < OID_HEX
+        if width < FULL_SHA
         else []
     )
     header = commit_header(
@@ -1709,7 +1636,7 @@ def commit_entry(
         header,
         commit_output(repo, ids, commit, diff, sides),
         display.pretty.kind,
-        width if display.abbrev_commit else OID_HEX,
+        width if display.abbrev_commit else FULL_SHA,
         ids.cut,
         diff,
         empty_summary,

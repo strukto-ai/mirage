@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { basename as basenameFn } from '../../generic/basename.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 
 const basename: CommandFn = (client, paths, texts, ctx) => basenameFn(client, paths, texts, ctx)

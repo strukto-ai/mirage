@@ -17,7 +17,7 @@ import { lookupError } from '../../ram/fs/dest.ts'
 import { keyStat as ramKeyStat } from '../../ram/fs/stat.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
 import { DEVICE_NUMBERS_KEY, FileStat, FileType, LIVE_KEY, type PathSpec } from '../../../types.ts'
-import { FIFO_MODE } from '../../../utils/stat_view.ts'
+import { FIFO_MODE } from '../../../utils/constants.ts'
 import { DEV_RDEV } from '../constants.ts'
 import { activeDevice, activePipe } from '../device.ts'
 

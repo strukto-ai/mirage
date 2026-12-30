@@ -21,7 +21,8 @@ from urllib.parse import parse_qsl
 import pytest_asyncio
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
+from mirage.core.discord.constants import DISCORD_EPOCH
+from mirage.core.discord.history import snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
 from tests.fixtures.simworld_server import FIXTURES, Run

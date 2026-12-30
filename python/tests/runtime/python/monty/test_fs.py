@@ -24,7 +24,7 @@ import pytest
 
 import mirage.runtime.python.monty.fs as monty_fs
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory

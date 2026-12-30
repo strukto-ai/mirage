@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 from collections.abc import AsyncIterator
 
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import task_turn

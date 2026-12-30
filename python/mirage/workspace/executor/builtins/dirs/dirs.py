@@ -90,24 +90,6 @@ def join_raw(path: str, cwd: str) -> str:
     return cwd.rstrip("/") + "/" + path
 
 
-def typed_path(val: str | PathSpec) -> str:
-    """The operand as typed, which is what ``-P`` has to resolve.
-
-    A relative operand arrives as a PathSpec whose ``virtual`` was already
-    normalized against cwd (`expand/classify/relative.py`), so it has lost
-    its ``..`` before ``cd`` is reached. ``raw_path`` keeps the spelling.
-
-    Args:
-        val (str | PathSpec): The operand handed to ``cd``.
-
-    Returns:
-        str: The typed spelling, or the resolved path when there is none.
-    """
-    if isinstance(val, PathSpec):
-        return val.raw_path or val.virtual
-    return val
-
-
 def resolve_target(
     combined: str, follow: Callable[[str], str], physical: bool
 ) -> str:

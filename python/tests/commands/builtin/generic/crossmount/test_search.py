@@ -34,8 +34,8 @@ from mirage.commands.builtin.generic.rg import RgResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.builtin.rg_search import Totals
 from mirage.commands.builtin.rg_stream import format_totals
-from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Command
 from mirage.errors.fs import enoent, enotdir
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy.base import Policy

@@ -26,18 +26,19 @@ import {
 } from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { embeddedChange, headEntries, workChanges } from './changes.ts'
 import {
+  GIT_DIR,
+  GITLINK,
+  IGNORE_NONE,
   ADDED,
   DELETED,
-  embeddedChange,
-  headEntries,
   MODIFIED,
   TYPE_CHANGED,
-  workChanges,
-} from './changes.ts'
-import { GIT_DIR, GITLINK, IGNORE_NONE } from './constants.ts'
+  UNTRACKED_NO,
+} from './constants.ts'
 import { followGitfile } from './discover.ts'
 import { embeddedLocation } from './embedded.ts'
 import {
@@ -75,7 +76,6 @@ import {
   stageModules,
   submodules,
 } from './submodules.ts'
-import type { TreeEntry } from './tree.ts'
 import type {
   IndexEntry,
   IndexState,
@@ -83,10 +83,11 @@ import type {
   RepoLocation,
   StagedEntry,
   WorkTree,
+  TreeEntry,
 } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, requireVfs } from './util.ts'
-import { scan, UNTRACKED_NO } from './worktree.ts'
+import { scan } from './worktree.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'

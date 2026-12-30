@@ -28,7 +28,7 @@ from mirage.commands.builtin.generic.ls import (
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of, mounts_of
-from mirage.commands.config import CommandFn, Context
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.stream import OutputStream
@@ -146,7 +146,7 @@ def _listing(program: str) -> CommandFn:
     return listing
 
 
-BUILDER = GenericCommand("ls", _listing("ls"), facts=facts)
+BUILDER: GenericCommand = GenericCommand("ls", _listing("ls"), facts=facts)
 DIR_BUILDER = GenericCommand(
     "dir", _listing("dir"), facts=partial(facts, program="dir")
 )

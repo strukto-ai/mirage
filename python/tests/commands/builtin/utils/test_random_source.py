@@ -14,10 +14,8 @@
 
 import pytest
 
-from mirage.commands.builtin.utils.random_source import (
-    RandomSource,
-    RandomSourceError,
-)
+from mirage.commands.builtin.errors import RandomSourceError
+from mirage.commands.builtin.utils.random_source import RandomSource
 from mirage.types import PathSpec
 
 SOURCE = PathSpec.from_str_path("/r")

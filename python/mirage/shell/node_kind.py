@@ -16,11 +16,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from mirage.shell.helpers import (
-    REDIRECT_NODE_TYPES,
-    get_pipeline_stages,
-    get_redirects,
-)
+from mirage.shell.constants import REDIRECT_NODE_TYPES
+from mirage.shell.helpers import get_pipeline_stages, get_redirects
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 

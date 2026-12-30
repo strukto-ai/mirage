@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.paths import resolve_path_stat
 from mirage.commands.builtin.utils.stream import stdin_target
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
 from mirage.errors.fs import eloop, enoent
 from mirage.io.cooperative import chunks
@@ -44,7 +44,8 @@ from mirage.types import (
     PathSpec,
     StatFn,
 )
-from mirage.utils.path import CycleError, resolve_path
+from mirage.utils.errors import CycleError
+from mirage.utils.path import resolve_path
 from mirage.view.types import FollowOperands, LinkView, MountView
 from mirage.workspace.files import Files, operands_of, reader_of
 
@@ -88,7 +89,7 @@ def name_location(links: LinkView, path: PathSpec, cwd: str) -> str | None:
         path (PathSpec): the operand, whether the router followed it or not.
         cwd (str): the directory a relative name resolves against.
     """
-    typed = path.raw_path or path.virtual
+    typed = path.raw_path
     if (
         path.walk_error is not None
         or typed.endswith("/")

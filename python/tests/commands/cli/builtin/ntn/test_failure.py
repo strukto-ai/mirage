@@ -24,8 +24,8 @@ from mirage.commands.cli.builtin.ntn.failure import (
     source_hint,
 )
 from mirage.commands.cli.types import CLIHandler
-from mirage.commands.config import Context
-from mirage.core.notion.transport import NotionAPIError
+from mirage.commands.types import Context
+from mirage.core.notion.errors import NotionAPIError
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
 

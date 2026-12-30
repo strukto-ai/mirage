@@ -24,11 +24,11 @@ from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.slack.channels import list_channels
 from mirage.core.slack.client import SlackClient
+from mirage.core.slack.errors import SlackApiError
 from mirage.core.slack.events.payload import day_of
 from mirage.core.slack.fs.readdir import readdir
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
-from mirage.core.slack.transport import SlackApiError
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.record_search import record_queries

@@ -12,28 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { UNMERGED } from './constants.ts'
-import { type Change, shownPath } from './diff_output.ts'
+import { UNMERGED, BINARY_SNIFF } from './constants.ts'
+import { shownPath } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { blobData, byteLines } from './patch.ts'
 import type { Repo } from './repo.ts'
-import { BINARY_SNIFF } from './summary.ts'
+import type { WhitespaceRules, Change } from './types.ts'
 
 const BLANK_END = /[ \t\r]+$/
 const BLANK_LINE = /^[ \t\r\n]*$/
 const MARKER = /^(<{7}|={7}|>{7}|\|{7})([ \t\r]|$)/
-
-/** What `core.whitespace` has git call an error. */
-export interface WhitespaceRules {
-  readonly atEol: boolean
-  readonly atEof: boolean
-  readonly beforeTab: boolean
-  readonly spaces: boolean
-  readonly tabs: boolean
-  readonly cr: boolean
-  readonly tabWidth: number
-}
 
 const DEFAULTS: WhitespaceRules = {
   atEol: true,

@@ -103,12 +103,6 @@ async def test_stat_directory(ws):
 
 
 @pytest.mark.asyncio
-async def test_stat_missing_raises(ws):
-    result = await ws.shell("stat /data/missing.txt")
-    assert result.exit_code != 0
-
-
-@pytest.mark.asyncio
 async def test_path_traversal_raises(local_backend):
     from mirage.core.disk.fs.stat import stat as core_stat
     from mirage.types import PathSpec

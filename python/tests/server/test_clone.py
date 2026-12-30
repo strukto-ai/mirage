@@ -19,10 +19,10 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 
 from mirage import Mount, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.io import IOResult
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.registry import register_secrets
 from mirage.secrets.types import ResolvedSecret

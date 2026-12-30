@@ -22,12 +22,12 @@ from mirage.cache.index.scope import command_scope, command_started
 from mirage.cache.manager import CacheManager
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.errors.fs import eacces, enoent
 from mirage.io import IOResult
 from mirage.policy import Policy
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.policy.mixin import SessionScopedMixin
 from mirage.types import (
     FileRead,

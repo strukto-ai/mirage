@@ -22,6 +22,8 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
 import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
+import { SlackApiError } from './errors.ts'
+import type { SlackResponse } from './types.ts'
 
 const logger = getLogger('mirage.core.slack.transport')
 
@@ -32,28 +34,6 @@ export const REFUSED_ERRORS: ReadonlySet<string> = new Set([
   'is_archived',
   'not_authed',
 ])
-
-export interface SlackResponse {
-  ok: boolean
-  error?: string
-  needed?: string
-  provided?: string
-  [key: string]: unknown
-}
-
-export class SlackApiError extends ApiError {
-  constructor(
-    public readonly endpoint: string,
-    public readonly slackError: string,
-    public readonly needed: string | null = null,
-    public readonly provided: string | null = null,
-    status: number | null = null,
-    public readonly payload: SlackResponse | null = null,
-  ) {
-    super(formatSlackErrorMessage(endpoint, slackError, needed, provided), status)
-    this.name = 'SlackApiError'
-  }
-}
 
 /**
  * Report a conversation Slack will not show as permission denied.
@@ -73,18 +53,6 @@ export async function refusalsDenied<T>(pathSpec: PathSpec, run: () => Promise<T
     }
     throw err
   }
-}
-
-function formatSlackErrorMessage(
-  endpoint: string,
-  slackError: string,
-  needed: string | null,
-  provided: string | null,
-): string {
-  const base = `Slack API error (${endpoint}): ${slackError}`
-  if (slackError !== 'missing_scope' || needed === null || needed === '') return base
-  const providedRepr = provided !== null && provided !== '' ? provided : '(none)'
-  return `${base} (needed: ${needed}; provided: ${providedRepr})`
 }
 
 // Slack reports failures as ok:false payloads, usually with a 200; a

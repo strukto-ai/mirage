@@ -19,7 +19,7 @@ import {
   type OutgoingHttpHeaders,
   type ServerResponse,
 } from 'node:http'
-import { COUNTED_HEADER } from '../rate_limit.ts'
+import { COUNTED_HEADER } from '../constants.ts'
 import { HOP_BY_HOP } from './constants.ts'
 import type { Answer } from './types.ts'
 import type { HttpError } from '../errors.ts'

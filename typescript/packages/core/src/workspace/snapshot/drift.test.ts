@@ -13,14 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import {
-  CONTENT_CHANGING_OPS,
-  OpLog,
-  OpRecord,
-  RETRACT_FINGERPRINT_OPS,
-  STAMP_FINGERPRINT_OPS,
-  SUBTREE_RETRACT_OPS,
-} from '../../observe/record.ts'
+import { OpLog, OpRecord } from '../../observe/record.ts'
 import { DriftPolicy, FileStat, FileType } from '../../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { VFS } from '../../vfs/base.ts'
@@ -34,6 +27,12 @@ import {
   liveOnlyMountPrefixes,
 } from './drift.ts'
 import type { FingerprintEntrySnapshot } from './types.ts'
+import {
+  CONTENT_CHANGING_OPS,
+  RETRACT_FINGERPRINT_OPS,
+  STAMP_FINGERPRINT_OPS,
+  SUBTREE_RETRACT_OPS,
+} from '../../observe/constants.ts'
 
 interface RegistryLike {
   tryMountFor(path: string): MountEntry | null

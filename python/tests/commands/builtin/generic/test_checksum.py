@@ -22,7 +22,7 @@ from mirage.commands.builtin.generic.checksum import (
     parse_cksum,
     parse_sum,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
 from mirage.rs.errors import StreamRefusal

@@ -16,7 +16,7 @@ import type { ByteSource } from '../../io/types.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import type { TokenManager } from '../google/client.ts'
 import * as drive from '../google/drive.ts'
-import type { DriveChange, DriveFile, SharedDrive } from '../google/drive.ts'
+import type { DriveChange, DriveFile, SharedDrive } from '../google/types.ts'
 
 /**
  * Every Drive request the Google backends make, as one object. A core op

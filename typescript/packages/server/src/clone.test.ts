@@ -32,7 +32,7 @@ import type { ServerHost } from './routes.ts'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
-import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
+import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/constants'
 
 const AccountConfig = z.strictObject({ account: z.string().default('default') })
 type AccountConfig = z.infer<typeof AccountConfig>

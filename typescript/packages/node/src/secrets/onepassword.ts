@@ -14,13 +14,10 @@
 
 import type { Client } from '@1password/sdk'
 import type { OnePasswordConfig } from '@struktoai/mirage-core/secrets/config'
-import {
-  INTEGRATION_NAME,
-  readOnepassword,
-  serviceAccountToken,
-} from '@struktoai/mirage-core/secrets/onepassword'
+import { readOnepassword, serviceAccountToken } from '@struktoai/mirage-core/secrets/onepassword'
 import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
 import { VERSION } from '../version.ts'
+import { INTEGRATION_NAME } from '@struktoai/mirage-core/secrets/constants'
 
 /**
  * Authenticate a 1Password SDK client.

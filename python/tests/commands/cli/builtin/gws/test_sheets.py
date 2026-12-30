@@ -21,7 +21,7 @@ from mirage.commands.cli.builtin.gws import google_api_client
 from mirage.commands.cli.builtin.gws.docs.write import write as docs_write
 from mirage.commands.cli.builtin.gws.sheets.append import append
 from mirage.commands.cli.builtin.gws.sheets.read import read
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.google.config import GoogleConfig
 from mirage.core.gsheets.api import SheetsClient
 from mirage.io.types import materialize

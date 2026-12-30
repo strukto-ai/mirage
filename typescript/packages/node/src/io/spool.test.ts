@@ -13,7 +13,7 @@ import { ByteSpool } from '@struktoai/mirage-core/io/spool'
 import { IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { shufGeneric } from '@struktoai/mirage-core/commands/builtin/generic/shuf'
 import { FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
-import type { Context } from '@struktoai/mirage-core/commands/config'
+import type { Context } from '@struktoai/mirage-core/commands/types'
 import { SeededIdSource } from '@struktoai/mirage-core/utils/ids'
 import './spool.ts'
 

@@ -20,7 +20,7 @@ import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import type { StaleWriteError } from '../../../errors/types.ts'
 import { asideName, landThenRetire, setAside } from '../../api/replace.ts'
-import { DropboxApiError, type DropboxTokenManager } from '../transport.ts'
+import type { DropboxTokenManager } from '../transport.ts'
 import {
   copyPath,
   deletePath,
@@ -34,6 +34,7 @@ import {
 import { MISSING_SOURCE, TAKEN, TAKEN_BY_FOLDER } from '../constants.ts'
 import { liveOf, tokenOf } from '../fingerprint.ts'
 import { checkPath, dropboxPathOf } from '../paths.ts'
+import { DropboxApiError } from '../errors.ts'
 
 /**
  * The refusal for a copy or move whose cleared destination came back. The

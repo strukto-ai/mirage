@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 import { DevicePipe } from './pipe.ts'
 import { PipeClosed } from '../../io/errors.ts'
-import { BytePipe, CAPACITY, writesTo } from '../../io/pipe.ts'
+import { BytePipe, writesTo } from '../../io/pipe.ts'
 import { PathSpec } from '../../types.ts'
+import { PIPE_CAPACITY } from '../../io/constants.ts'
 
 const PATH = PathSpec.fromStrPath('/dev/fd/63')
 const ENC = new TextEncoder()
@@ -69,7 +70,7 @@ it('cancelled reader leaves its chunk to the next reader', async () => {
 it('a reader past its own leaves the rest to the next', async () => {
   const endpoint = new DevicePipe(true)
   await endpoint.pipe.write(ENC.encode('a'))
-  const out = new BytePipe(CAPACITY, false, null, true)
+  const out = new BytePipe(PIPE_CAPACITY, false, null, true)
   out.feeders.push(endpoint.pipe)
   out.closeReader()
   await out.settled

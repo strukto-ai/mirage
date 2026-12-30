@@ -67,7 +67,7 @@ from mirage.errors.types import (
     StaleWriteError,
 )
 from mirage.types import PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 
 @pytest.mark.parametrize(

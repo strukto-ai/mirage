@@ -246,7 +246,8 @@ def test_resolve_symlinks_hands_back_a_plain_unlinked_path(path, resolved):
 def test_resolve_symlinks_cycle_raises():
     import pytest
 
-    from mirage.utils.path import CycleError, resolve_symlinks
+    from mirage.utils.errors import CycleError
+    from mirage.utils.path import resolve_symlinks
 
     links = {"/a": "/b", "/b": "/a"}
     with pytest.raises(CycleError):

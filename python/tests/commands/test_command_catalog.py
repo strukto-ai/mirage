@@ -17,8 +17,9 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
-from mirage.commands.config import Command, CommandCatalog, command
+from mirage.commands.registry import CommandCatalog, command
 from mirage.commands.spec import CommandSpec
+from mirage.commands.types import Command
 
 
 async def _handler(client, paths, texts, opts):

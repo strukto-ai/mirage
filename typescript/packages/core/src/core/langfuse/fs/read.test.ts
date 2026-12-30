@@ -16,8 +16,9 @@ import { describe, expect, it } from 'vitest'
 import { LangfuseClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { LangfuseApiError, type LangfuseTransport } from '../transport.ts'
+import type { LangfuseTransport } from '../transport.ts'
 import { read, readStream, firstLines } from './read.ts'
+import { LangfuseApiError } from '../errors.ts'
 
 const DEC = new TextDecoder()
 

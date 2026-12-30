@@ -16,7 +16,28 @@ import git, { Errors } from 'isomorphic-git'
 import { RegexError, SearchLimit } from '../../../../rs/errors.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { LineRegex, posixRegex, type PosixRegex } from '../../../../rs/regex.ts'
-import { BOUNDARY_MARK, GRAFTED, HEAD, LEFT_MARK, RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
+import {
+  BOUNDARY_MARK,
+  GRAFTED,
+  HEAD,
+  LEFT_MARK,
+  RIGHT_MARK,
+  TEMPLATE_KINDS,
+  NOT_OPTION,
+  NO_WALK,
+  DO_WALK,
+  UNSORTED,
+  HUNK_CONTEXT,
+  ALL_REFS,
+  BRANCH_PREFIX,
+  EXCLUDE_OPTION,
+  MAX_SYMREF_DEPTH,
+  REMOTE_PREFIX,
+  SYMREF_PREFIX,
+  TAG_PREFIX,
+  MARKER,
+  NEGATION,
+} from './constants.ts'
 
 import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -39,43 +60,36 @@ import {
   UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
-import {
-  type CommitFacts,
-  type LogFormat,
-  MEDIUM,
-  needsDecorations,
-  parsePretty,
-  type ReflogEntry,
-} from './format.ts'
-import { entries, shows, type DiffFlags } from './diff_output.ts'
-import { HUNK_CONTEXT } from './patch.ts'
-import type { Pickaxe } from './pickaxe.ts'
-import {
-  ALL_REFS,
-  BRANCH_PREFIX,
-  EXCLUDE_OPTION,
-  excludedRef,
-  listedRefs,
-  loadRefs,
-  MAX_SYMREF_DEPTH,
-  otherHeads,
-  REMOTE_PREFIX,
-  resolveSymbolic,
-  SYMREF_PREFIX,
-  TAG_PREFIX,
-} from './refs.ts'
+import { needsDecorations, parsePretty } from './format.ts'
+import { entries, shows } from './diff_output.ts'
+import { excludedRef, listedRefs, loadRefs, otherHeads, resolveSymbolic } from './refs.ts'
 import { commitFacts, configBool, configValues, repoArgs, type Repo } from './repo.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { sha1Hex } from '../../../../utils/hash.ts'
 import { loadMailmap, mappedIdentity, useMailmap } from './mailmap.ts'
 import { dateClock, parseDateMode } from './dates.ts'
-import { MARKER, maybeBool, splitMarked, startPoint } from './util.ts'
+import { maybeBool, splitMarked, startPoint } from './util.ts'
 import { namedFile, opensMagic, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { exists } from './io.ts'
-import { headBranch, NEGATION, resolveCommit, splitRevision } from './revparse.ts'
-import type { Context } from '../../../config.ts'
-import { type PathPattern, Decoration, type DateMode, type MailmapEntry } from './types.ts'
+import { headBranch, resolveCommit, splitRevision } from './revparse.ts'
+import type { Context } from '../../../types.ts'
+import {
+  type PathPattern,
+  Decoration,
+  type MailmapEntry,
+  type LogFlags,
+  type WalkEnds,
+  type Walk,
+  type WalkStep,
+  type LinePattern,
+  type CommitFacts,
+  type LogFormat,
+  MEDIUM,
+  type ReflogEntry,
+  type DiffFlags,
+  type Pickaxe,
+} from './types.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.history')
@@ -127,150 +141,10 @@ const PLACED_OPTIONS = [
   'no_walk',
   'do_walk',
 ]
-export const NOT_OPTION = '--not'
-export const NO_WALK = '--no-walk'
-export const DO_WALK = '--do-walk'
 const SORTED = 'sorted'
-export const UNSORTED = 'unsorted'
 // What `log` and `show` label while the config names no other set.
 const LABELLED = [HEAD, 'refs/stash']
 const LABELLED_PREFIXES = [BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX]
-/** A `--grep`, `--author` or `--committer` pattern, compiled by mirage-rs. */
-export type LinePattern = LineRegex | PosixRegex
-
-/** The parsed shape of a `git log` invocation. */
-export interface LogFlags {
-  /** `--author` patterns, any of which may match. */
-  readonly authors: readonly LinePattern[]
-  /** `--grep` patterns, any of which may match a line of the message. */
-  readonly greps: readonly LinePattern[]
-  /** `--all-match`, each of which has to. */
-  readonly allMatch: boolean
-  /** `--committer` patterns, any of which may match. */
-  readonly committers: readonly LinePattern[]
-  /** The worktree `.mailmap`, which `%aN`-style placeholders always read. */
-  readonly mailmap: readonly MailmapEntry[]
-  /**
-   * `log.mailmap` or `--[no-]mailmap`: map the header identities and what
-   * `--author` and `--committer` match.
-   */
-  readonly useMailmap: boolean
-  /** `-i`, which folds case for `--grep`, `--author` and `-S` alike. */
-  readonly ignoreCase: boolean
-  readonly minParents: number | null
-  readonly maxParents: number | null
-  readonly firstParent: boolean
-  readonly date: DateMode
-  /**
-   * How commits are labelled with their refs; parseFlags leaves it off, and
-   * `decorationFor` settles it once the repository's config can be read.
-   */
-  readonly decorate: Decoration
-  /** `-n`/`--max-count`, how many commits to print; null when unlimited. */
-  readonly maxCount: number | null
-  /** `--skip`, how many commits to pass by before that. */
-  readonly skip: number
-  /** `--oneline`, one abbreviated row per commit. */
-  readonly oneline: boolean
-  /** `--reverse`, oldest first. */
-  readonly reverse: boolean
-  /** `-S` or `-G`, null for neither. */
-  readonly pickaxe: Pickaxe | null
-  /** `--since` as an epoch second. */
-  readonly since: number | null
-  /** `--until` as an epoch second. */
-  readonly until: number | null
-  /**
-   * How each commit renders; medium unless `--oneline` or
-   * `--pretty`/`--format` said otherwise.
-   */
-  readonly pretty: LogFormat
-  /**
-   * Print abbreviated ids, which `--abbrev-commit` asks for, `--oneline` implies
-   * and `--pretty=oneline` alone does not.
-   */
-  readonly abbrevCommit: boolean
-  /** `--graph`, draw the history beside the commits. */
-  readonly graph: boolean
-  /**
-   * The walk order: newest first (`default`), `topo` (`--topo-order`, which
-   * `--graph` implies) or `date` (`--date-order`).
-   */
-  readonly order: 'default' | 'topo' | 'date'
-  /** `--boundary`, print the commits the walk stops at after the ones it shows. */
-  readonly boundary: boolean
-  /** `--left-right`, print each commit's mark. */
-  readonly leftRight: boolean
-  /** The mark of the one side `--left-only` or `--right-only` shows, null for both. */
-  readonly side: string | null
-  /** The pathspecs the history is limited to, none for the whole tree. */
-  readonly pathspecs: readonly PathPattern[]
-  /** The line's abort, which a long `--grep`, `--author` or `--committer` search stops at. */
-  readonly signal?: AbortSignal
-  /**
-   * Whether `-m` or a `--diff-merges` asks for merges' diffs against their
-   * parents, though a later option takes the format back. Only then does a path
-   * walk keep merges' whole history; the first-parent diff `--first-parent`
-   * implies leaves it simplified (git 2.47.3 and 2.50.1).
-   */
-  readonly mergeDiffs: boolean
-}
-
-/** Where a walk starts and stops. */
-export interface WalkEnds {
-  /**
-   * The commits the line names, in its order, what a range hides before what it
-   * shows.
-   */
-  readonly tips: readonly CommitFacts[]
-  /**
-   * The ids of the ones whose whole history is left out, the `A` of `A..B`; the
-   * rest are walked from.
-   */
-  readonly hidden: ReadonlySet<string>
-  /** The ids of the `A` of each `A...B`. */
-  readonly left: ReadonlySet<string>
-  /**
-   * `--no-walk`: show the tips alone, newest first (`sorted`) or as typed
-   * (`unsorted`); null to walk.
-   */
-  readonly noWalk: string | null
-}
-
-/** One commit of a walk: drawn by `--graph` always, printed unless `-S` passed it by. */
-export interface WalkStep {
-  readonly commit: CommitFacts
-  readonly shown: boolean
-}
-
-/** The commits a log walks, in order, and the ones a graph may draw an edge to. */
-export interface Walk {
-  readonly steps: readonly WalkStep[]
-  /**
-   * Every commit in the walk that no filter leaves out, which is what makes
-   * it a parent `--graph` draws a line to. Filled only for an ordered walk.
-   */
-  readonly interesting: ReadonlySet<string>
-  /** The `--boundary` commits, in the order they print after the walk. */
-  readonly boundary: readonly CommitFacts[]
-  /**
-   * The parents a path-limited walk prints each of its commits with: under
-   * `--graph` the nearest shown commits along the history it kept, otherwise
-   * the ones it followed; empty when the walk is not limited.
-   */
-  readonly parents: ReadonlyMap<string, readonly string[]>
-  /**
-   * What `%m` prints for a commit on the left side of an `A...B` and for a
-   * boundary one; every other commit is on the right.
-   */
-  readonly marks: ReadonlyMap<string, string>
-  /**
-   * The commits on the left side, boundary ones too, which `--count` tells from
-   * the rest.
-   */
-  readonly left: ReadonlySet<string>
-}
-
 /**
  * Read a date flag as an epoch second, refusing what it cannot read.
  *

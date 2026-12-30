@@ -14,7 +14,7 @@
 
 import { findLayout } from '../../../rs/find.ts'
 import { recurses } from '../../../commands/builtin/generic/grep.ts'
-import { FILE_KEYS } from '../../../commands/builtin/generic/program.ts'
+import { PROGRAM_FILE_KEYS } from '../../../commands/builtin/constants.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { isBuiltinGrammar, isSearchCommand } from '../../../commands/spec/builtins.ts'
@@ -233,7 +233,7 @@ export function pathFlagScopes(cmdName: string, argv: string[], cwd: string): Pa
   // A program file and a dispatched option's file are read or written through the
   // dispatcher, not on the line's mount. A pair's name slots are words, never
   // resolved paths, so they match nothing here.
-  for (const key of [FILE_KEYS[cmdName], ...(DISPATCH_FLAG_KEYS[cmdName] ?? [])]) {
+  for (const key of [PROGRAM_FILE_KEYS[cmdName], ...(DISPATCH_FLAG_KEYS[cmdName] ?? [])]) {
     if (key === undefined) continue
     const value = kwargs[key]
     for (const item of Array.isArray(value) ? value : [value]) {

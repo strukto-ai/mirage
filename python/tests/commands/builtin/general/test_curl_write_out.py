@@ -5,8 +5,8 @@ import pytest
 from mirage.commands.builtin.errors import HttpTimeoutError
 from mirage.commands.builtin.general.curl import curl
 from mirage.commands.builtin.general.wget import wget
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files

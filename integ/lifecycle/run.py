@@ -30,9 +30,10 @@ from typing import Any
 
 from mirage import ShellExecution
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec.flag_view import flag_occurrences
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
+from mirage.commands.types import Context
 from mirage.config import load_config
 from mirage.context import reset_caller, set_current_session
 from mirage.errors import classify
@@ -64,7 +65,7 @@ from mirage.server import io_serde
 from mirage.server.vfs_calls import VFS_CALL_BY_NAME
 from mirage.shell.console import Channel, JobConsole
 from mirage.types import Limit, MountMode, PathSpec, PolicyDecision
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.registry import build_vfs, register_vfs
 from mirage.workspace import Session, Workspace

@@ -41,12 +41,12 @@ from mirage.cache.types import Measured, OwnRead
 from mirage.cache.versions import VersionScope
 from mirage.context.session_context import (
     Caller,
-    ListingRead,
     bind_caller,
     current_caller,
     reset_caller,
     with_caller,
 )
+from mirage.context.types import ListingRead
 from mirage.errors.fs import is_aborting
 from mirage.observe.context import line_version
 from mirage.observe.record import OpRecord

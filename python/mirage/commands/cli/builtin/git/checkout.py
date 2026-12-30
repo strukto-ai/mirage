@@ -31,14 +31,20 @@ from mirage.commands.cli.builtin.git.branch import (
     set_up_tracking,
     track_mode,
 )
-from mirage.commands.cli.builtin.git.changes import (
+from mirage.commands.cli.builtin.git.changes import head_entries, work_changes
+from mirage.commands.cli.builtin.git.constants import (
     ADDED,
+    BRANCH_PREFIX,
     DELETED,
+    DETACHED_ADVICE,
+    GITLINK,
+    HEAD,
+    IDENTITY,
     MODIFIED,
-    head_entries,
-    work_changes,
+    UNTRACKED_ALL,
+    UNTRACKED_NO,
+    ZERO,
 )
-from mirage.commands.cli.builtin.git.constants import GITLINK, HEAD
 from mirage.commands.cli.builtin.git.errors import (
     BadStartPointError,
     BranchExistsError,
@@ -85,16 +91,9 @@ from mirage.commands.cli.builtin.git.pathspec import (
     visible_entries,
     wildcard,
 )
-from mirage.commands.cli.builtin.git.reflog import (
-    IDENTITY,
-    ZERO,
-    append,
-    logged,
-    record,
-)
+from mirage.commands.cli.builtin.git.reflog import append, logged, record
 from mirage.commands.cli.builtin.git.reflog import entry as log_entry
 from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
     blocking_ref,
     detach_head,
     read_head,
@@ -122,15 +121,12 @@ from mirage.commands.cli.builtin.git.revparse import (
     resolve_commit,
 )
 from mirage.commands.cli.builtin.git.session import index_locked, opened
-from mirage.commands.cli.builtin.git.tree import (
-    Tree,
-    commit_entries,
-    valid_path,
-)
+from mirage.commands.cli.builtin.git.tree import commit_entries, valid_path
 from mirage.commands.cli.builtin.git.types import (
     HeadRef,
     RepoLocation,
     Track,
+    Tree,
     WorkTree,
 )
 from mirage.commands.cli.builtin.git.util import (
@@ -139,13 +135,9 @@ from mirage.commands.cli.builtin.git.util import (
     split_marked,
     start_point,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_ALL,
-    UNTRACKED_NO,
-    scan,
-)
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.types import InvalidNameError
 from mirage.io.types import ByteSource, IOResult
@@ -153,27 +145,6 @@ from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import system_now
 from mirage.workspace.files import Files
-
-# git's word-for-word warning when HEAD leaves a branch, kept verbatim.
-# It is the only thing telling a caller that commits made from here
-# become unreachable once HEAD moves again, and an agent that has read
-# this text before should not have to read a paraphrase of it.
-DETACHED_ADVICE = """You are in 'detached HEAD' state. You can look around, \
-make experimental
-changes and commit them, and you can discard any commits you make in this
-state without impacting any branches by switching back to a branch.
-
-If you want to create a new branch to retain commits you create, you may
-do so (now or later) by using -c with the switch command. Example:
-
-  git switch -c <new-branch-name>
-
-Or undo this operation with:
-
-  git switch -
-
-Turn off this advice by setting config variable advice.detachedHead to false
-"""
 
 
 def _conflicts(before: Tree, after: Tree, dirty: set[str]) -> list[str]:

@@ -31,10 +31,10 @@ from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import OutputStream
 from mirage.io.types import IOResult, materialize
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.rs.diff_types import DiffOptions, PairResult
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.timezone import resolve_tz
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

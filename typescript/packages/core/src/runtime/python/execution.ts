@@ -15,10 +15,8 @@
 import type { PathSpec } from '../../types.ts'
 import type { Program } from '../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { PAYLOAD_ARGV0, STDIN_ARGV0 } from '../constants.ts'
 
-// argv[0] for the two entry points that do not read it off the command line.
-export const PAYLOAD_ARGV0 = '-c'
-export const STDIN_ARGV0 = '-'
 const STDIN_FILENAME = '<stdin>'
 
 /**
@@ -42,7 +40,7 @@ export function mainFilename(program: Program, cwd: PathSpec | null): string | n
   if (script === undefined) {
     return program.prog === '' || program.prog === STDIN_ARGV0 ? STDIN_FILENAME : null
   }
-  const typed = script.rawPath !== '' ? script.rawPath : script.virtual
+  const typed = script.rawPath
   if (typed.startsWith('/')) return typed
   if (cwd === null) return script.virtual
   return `${rstripSlash(cwd.virtual)}/${typed}`

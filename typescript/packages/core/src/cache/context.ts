@@ -16,12 +16,7 @@ import { enotsup, staleWrite } from '../errors/fs.ts'
 import type { FsError, StaleWriteError } from '../errors/types.ts'
 import { markLost } from '../observe/context.ts'
 import type { PathSpec } from '../types.ts'
-import {
-  currentCaller,
-  liveCallers,
-  bindCaller,
-  type ListingRead,
-} from '../context/session_context.ts'
+import { currentCaller, liveCallers, bindCaller } from '../context/session_context.ts'
 import { keyPath, underPath } from '../utils/key_prefix.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import {
@@ -38,6 +33,7 @@ import {
   type WriteKind,
 } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import type { ListingRead } from '../context/types.ts'
 
 const logger = getLogger('mirage.cache.context')
 

@@ -25,6 +25,7 @@ from mirage.core.s3.constants import (
     CONCURRENT_READS,
     CONDITION_SUPPORT,
     CUSTOM_CONDITION_SUPPORT,
+    DEFAULT_CHUNK_SIZE,
     MD5_ETAG_STORES,
 )
 from mirage.core.s3.fs.checksum import checksum as _checksum
@@ -42,7 +43,6 @@ from mirage.core.s3.fs.rename import rename as _rename
 from mirage.core.s3.fs.rm import rm_r as _rm_r
 from mirage.core.s3.fs.rmdir import rmdir as _rmdir
 from mirage.core.s3.fs.stat import stat as _stat
-from mirage.core.s3.fs.stream import DEFAULT_CHUNK_SIZE
 from mirage.core.s3.fs.stream import read_stream as _read_stream
 from mirage.core.s3.fs.truncate import truncate as _truncate
 from mirage.core.s3.fs.unlink import unlink as _unlink

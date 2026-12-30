@@ -20,8 +20,9 @@ from mirage.io.types import ByteSource
 from mirage.runtime.binding import restricted_mounts_for
 from mirage.runtime.machine import RemoteRuntime
 from mirage.types import MountMode, PathSpec
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, norm
+from mirage.utils.path import norm
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount import MountRegistry

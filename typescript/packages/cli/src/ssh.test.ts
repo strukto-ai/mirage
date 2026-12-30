@@ -25,8 +25,9 @@ import type { MirageApp } from '@struktoai/mirage-server'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../tests/fixtures/run_cli.ts'
-import { DaemonClient, DaemonUnreachable } from './client.ts'
+import { DaemonClient } from './client.ts'
 import { proxySsh } from './ssh_http.ts'
+import { DaemonUnreachable } from './errors.ts'
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const RAM = { config: { mounts: { '/': { vfs: 'ram', mode: 'WRITE' } } } }

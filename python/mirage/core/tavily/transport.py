@@ -27,45 +27,16 @@ from typing import Any
 import aiohttp
 
 from mirage.core.api.client import api_request, api_stream
-from mirage.core.api.errors import ApiError
 from mirage.core.render.json import number_text, stringify
 from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.constants import CLIENT_SOURCE, KEYLESS_CLIENT_SOURCE
+from mirage.core.tavily.errors import (
+    TavilyAPIError,
+    TavilyKeylessLimit,
+    TavilyUnanswered,
+)
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
-
-
-class TavilyAPIError(ApiError):
-    """A call the Tavily API refused.
-
-    Args:
-        message (str): the message the API's body carries.
-        status (int): the HTTP status.
-    """
-
-
-class TavilyKeylessLimit(TavilyAPIError):
-    """The keyless fair-use cap, with the envelope the API sends for it.
-
-    Args:
-        message (str): the envelope's message, or its code.
-        status (int): the HTTP status.
-        error (dict[str, JsonValue]): the envelope's ``error`` object.
-    """
-
-    def __init__(
-        self, message: str, status: int, error: dict[str, JsonValue]
-    ) -> None:
-        super().__init__(message, status)
-        self.error = error
-
-
-class TavilyUnanswered(Exception):
-    """A call Tavily never answered: it timed out or did not connect.
-
-    Args:
-        message (str): the SDK's wording for what happened.
-    """
 
 
 def compact_json(value: JsonValue) -> str:

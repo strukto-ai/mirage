@@ -16,10 +16,6 @@ import type { ValueType } from '../../../../commands/spec/types.ts'
 import { FILE_PAIR_BINARY, FILE_UNARY } from './constants.ts'
 import { flatLeaves, flatShape } from './shape.ts'
 
-// The names test's words are read under: `test`, `[` (a command word, as in
-// `command [ -e x ]`, or the shell's own `[ ]`) and the leaves of `[[ ]]`.
-export const TEST_NAMES: ReadonlySet<string> = new Set(['test', '[', '[['])
-
 /**
  * Which of a test's words name a file, as the kinds a classifier reads, by
  * test's own reading of them (`flatShape`): the operand of a file operator

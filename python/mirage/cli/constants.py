@@ -21,3 +21,7 @@ HOSTED = "strukto"
 HOSTED_URL = "https://api.strukto.ai"
 DEFAULT_PORT = 8765
 CONTEXT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+
+ID_HELP = "The ID, or the name: a name is unique, so it works as an ID."
+
+DEFAULT_DAEMON_URL = "http://127.0.0.1:8765"

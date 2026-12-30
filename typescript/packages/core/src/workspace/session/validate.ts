@@ -14,7 +14,6 @@
 
 import { findChild } from '../../commands/cli/walk.ts'
 import { argumentDest, compileSpec } from '../../commands/spec/compile.ts'
-import { SPECS } from '../../commands/spec/index.ts'
 import type { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { PolicyError } from '../../policy/errors.ts'
 import { noGrammar, unreadNames } from '../../policy/match/grammar.ts'
@@ -26,10 +25,7 @@ import {
 } from '../../policy/types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { NOT_INSTALLABLE } from '../lookup/constants.ts'
-
-export const BUILTIN_GRAMMARS: ReadonlyMap<string, Grammar> = new Map(
-  Object.entries(SPECS).map(([name, spec]) => [name, { spec, tree: false, passthrough: false }]),
-)
+import { SPECS } from '../../commands/spec/index.ts'
 
 const RESERVED_WORDS: ReadonlySet<string> = new Set([
   'decision',
@@ -283,3 +279,7 @@ export function renormalized(
   }))
   return new AdmissionRules(trees, unreadNames(trees, grammars))
 }
+
+export const BUILTIN_GRAMMARS: ReadonlyMap<string, Grammar> = new Map(
+  Object.entries(SPECS).map(([name, spec]) => [name, { spec, tree: false, passthrough: false }]),
+)

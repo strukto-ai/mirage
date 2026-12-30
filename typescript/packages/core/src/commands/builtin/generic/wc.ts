@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { fsStrerror, isEbadf, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
-import { fsErrorLine, ZERO_LENGTH_NAME } from '../../../errors/render.ts'
+import { fsErrorLine } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import {
   IOResult,
@@ -29,7 +29,7 @@ import { DESCRIPTOR_ROOTS } from '../../../shell/constants.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { UsageError } from '../../errors.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -43,6 +43,7 @@ import { chunks } from '../../../io/cooperative.ts'
 import { atOffsets, eachOperand } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, regularInput, resolveSource, stdinStream } from '../utils/stream.ts'
+import { ZERO_LENGTH_NAME } from '../../../errors/constants.ts'
 
 const decoder = new TextDecoder()
 

@@ -19,7 +19,8 @@ import { fsError } from '../../../errors/fs.ts'
 import { type FileStat, MountMode, type PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { depthFirst, type Nested } from './tree.ts'
+import { depthFirst } from './tree.ts'
+import type { Nested } from './types.ts'
 
 // A RAM mount that refuses every full walk, keeping its reads. Twin of
 // Python's GuardedRAM.

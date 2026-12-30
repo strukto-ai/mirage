@@ -65,3 +65,5 @@ ERROR_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.]{0,63}")
 # Most requests a batch read sends at once: 16 line windows reserve a
 # quarter of the batch's byte budget.
 BATCH_READS = 16
+
+DEFAULT_CHUNK_SIZE = 8192

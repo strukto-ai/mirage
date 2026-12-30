@@ -16,3 +16,22 @@ export interface DiscordMessage extends Record<string, unknown> {
   id: string
   attachments?: { id: string; [key: string]: unknown }[]
 }
+
+export interface DiscordChannel {
+  id: string
+  name?: string
+  type?: number
+  last_message_id?: string
+  [key: string]: unknown
+}
+
+export interface DiscordGuild {
+  id: string
+  name?: string
+  [key: string]: unknown
+}
+
+export interface DiscordMember {
+  user?: { id: string; username?: string }
+  [key: string]: unknown
+}

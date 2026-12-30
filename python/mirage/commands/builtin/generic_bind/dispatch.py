@@ -20,8 +20,8 @@ from mirage.commands.builtin.utils.paths import (
     virtual_flags,
     virtual_key,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.context.session_context import (
     Caller,
     bind_caller,

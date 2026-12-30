@@ -22,9 +22,9 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.io import IOResult
 from mirage.runtime.errors import FunctionError

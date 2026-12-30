@@ -16,7 +16,8 @@ import asyncio
 
 import pytest
 
-from mirage.io.spool import MEMORY_LIMIT, ByteSlice, ByteSpool
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSlice, ByteSpool
 from mirage.io.types import materialize
 from mirage.runtime.handles import file_handle
 from mirage.runtime.handles.file_handle import (
@@ -121,7 +122,7 @@ async def test_run_stream_leaves_what_the_folded_run_holds():
 async def test_run_stream_lays_each_window_with_the_writes_that_reach_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    data = bytes(range(256)) * (3 * MEMORY_LIMIT // 256)
+    data = bytes(range(256)) * (3 * SPOOL_MEMORY_LIMIT // 256)
     seen: list[int] = []
 
     async def counted(
@@ -133,7 +134,7 @@ async def test_run_stream_lays_each_window_with_the_writes_that_reach_it(
     monkeypatch.setattr(file_handle, "window_writes", counted)
     async with ByteSpool() as spool:
         await spool.append(data)
-        edits = [(10, b"a"), (2 * MEMORY_LIMIT + 5, b"b")]
+        edits = [(10, b"a"), (2 * SPOOL_MEMORY_LIMIT + 5, b"b")]
         group = [
             (0, ByteSlice(spool, 0, len(data))),
             *((at, bytearray(edit)) for at, edit in edits),

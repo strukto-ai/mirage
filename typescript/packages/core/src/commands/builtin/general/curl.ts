@@ -16,16 +16,10 @@ import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { OutputStream, asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { PathSpec } from '../../../types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
-import {
-  type HttpResponse,
-  delivered,
-  httpFormRequest,
-  httpRequest,
-  isHttpError,
-} from '../utils/http.ts'
+import { delivered, httpFormRequest, httpRequest, isHttpError } from '../utils/http.ts'
 import { HTTP_TIMEOUT_SECONDS } from '../utils/constants.ts'
 import { CookieJar, sameOrigin } from '../utils/cookie.ts'
 import { resolveTarget } from '../utils/paths.ts'
@@ -40,6 +34,8 @@ import { renderWriteOut } from './curl_write_out.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
+import type { HttpResponse } from '../utils/types.ts'
 
 const ENC = new TextEncoder()
 

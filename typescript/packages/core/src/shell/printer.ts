@@ -12,49 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  type PrintMode,
-  printParsedFunction,
-  printShellFunction,
-  printShellJob,
-  printShellNode,
-} from '../rs/shell.ts'
+import { type PrintMode, printShellFunction, printShellJob, printShellNode } from '../rs/shell.ts'
 import { shellNode } from './parse/program.ts'
-import type { ParseScope } from './parse/scope.ts'
-import { NodeType, type TSNodeLike } from './types.ts'
-
-interface Aliases {
-  readonly values: ReadonlyMap<string, string>
-  readonly parse: (line: string) => TSNodeLike
-}
+import type { TSNodeLike } from './types.ts'
 
 /** Render a stored function as `declare -f` and `type` print it. */
 export function storedFunctionText(
   name: string,
   source: string,
-  parser?: ParseScope,
   aliases: ReadonlyMap<string, string> = new Map(),
 ): string {
-  if (parser === undefined) throw new Error('function rendering requires a parse scope')
-  if (typeof parser.fork !== 'function') throw new TypeError('parser.fork is not a function')
   return printShellFunction(name, source, aliases)
-}
-
-/** Render a function from its parsed body. */
-export function functionText(
-  name: string,
-  body: readonly TSNodeLike[],
-  aliases: Aliases | null = null,
-): string {
-  const first = body[0]
-  if (first === undefined) throw new Error('function: empty body')
-  let native = shellNode(first)
-  if (native === null && first.type === NodeType.REDIRECTED_STATEMENT && !first.parent) {
-    const child = first.children[0]
-    if (child !== undefined) native = shellNode(child)
-  }
-  if (native === null) throw new Error('shell printer requires a parsed node')
-  return printParsedFunction(name, native, aliases?.values ?? new Map())
 }
 
 function liveText(node: TSNodeLike, mode: PrintMode): string {

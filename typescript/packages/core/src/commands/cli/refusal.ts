@@ -22,7 +22,7 @@ import {
 } from '../spec/compile.ts'
 import { flagKwargName, OPERAND } from '../spec/constants.ts'
 import { FlagView } from '../spec/flag_view.ts'
-import { COMMANDER_EXIT, missingValue, unknownOption } from './commander.ts'
+import { missingValue, unknownOption } from './commander.ts'
 import {
   CLAP_EXIT,
   CLICK_EXIT,
@@ -35,6 +35,9 @@ import {
   HELP_EXIT,
   POPPLER_EXIT,
   USAGE_EXIT,
+  ARGPARSE_EXIT,
+  HELP_SWITCH,
+  COMMANDER_EXIT,
 } from './constants.ts'
 import {
   popplerHelp,
@@ -52,12 +55,9 @@ import { encodeText } from '../../shell/bytes.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { FsCondition } from '../../errors/types.ts'
 
-export const ARGPARSE_EXIT = 2
 const LONG_PREFIX = '--'
 const NEGATION = '--no-'
 const END_OF_OPTIONS = '--'
-export const HELP_SWITCH = '-h'
-
 /** Click usage and rows shared by help and man, as in hf 1.16.4. */
 export function clickParts(
   name: string,

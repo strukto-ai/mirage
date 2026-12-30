@@ -19,7 +19,7 @@ import { inRequest } from '@struktoai/mirage-core/io/web/request'
 import { isStopped, registerApi } from '@struktoai/mirage-server/api'
 import { errorResponse, HttpError } from '@struktoai/mirage-server/errors'
 import { AuthMode, resolveAuthConfig, type AuthConfig } from '@struktoai/mirage-server/auth/config'
-import { authenticator, PUBLIC_PATHS } from '@struktoai/mirage-server/auth/middleware'
+import { authenticator } from '@struktoai/mirage-server/auth/middleware'
 import {
   resolveCeilings,
   resolveMaxSessions,
@@ -32,6 +32,7 @@ import { CLOUDFLARE_MAX_SESSIONS } from './constants.ts'
 import { cloudflareHost, RAMRecordClient } from './host.ts'
 import { WebRoutes } from './router.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { PUBLIC_PATHS } from '@struktoai/mirage-server/constants'
 
 const logger = getLogger('mirage.cloudflare.app')
 

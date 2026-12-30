@@ -24,27 +24,6 @@ pub fn print_shell_function<'py>(
 }
 
 #[pyfunction]
-pub fn print_parsed_function<'py>(
-    py: Python<'py>,
-    name: &[u8],
-    node: &ShellNode,
-    aliases: Vec<(Vec<u8>, Vec<u8>)>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let printed = py
-        .detach(|| {
-            printer::parsed_function(
-                name,
-                &node.tree,
-                node.index as usize,
-                &aliases,
-                SlotWhitespace::Python,
-            )
-        })
-        .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    Ok(PyBytes::new(py, &printed))
-}
-
-#[pyfunction]
 pub fn print_shell_node<'py>(
     py: Python<'py>,
     node: &ShellNode,
@@ -241,11 +220,6 @@ impl ShellHeredoc {
     #[getter]
     fn body<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.heredoc.body)
-    }
-
-    #[getter]
-    fn terminated(&self) -> bool {
-        self.heredoc.terminated
     }
 
     /// Where its `<` stands in the tree's source.

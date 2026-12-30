@@ -28,7 +28,7 @@ import { YieldBudget } from '../../../io/yield_budget.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { isFsError } from '../../../errors/fs.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { gnuStrftime, strftimeStream } from '../utils/strftime.ts'
 import { quoteText } from '../../quote.ts'
@@ -39,6 +39,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { UTC_ZONE, zoneFromEnv, type Zone } from '../../../utils/timezone.ts'
 import { systemDate } from '../../../utils/clock.ts'
 import { byteView, encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const ENC = new TextEncoder()
 

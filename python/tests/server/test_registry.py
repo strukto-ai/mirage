@@ -44,7 +44,7 @@ from mirage.server.registry import (
     resolve_policy_file,
 )
 from mirage.types import Ceilings
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.record.disk import DiskRecordClient
 from mirage.workspace.store import RAMWorkspaceStateStore
 

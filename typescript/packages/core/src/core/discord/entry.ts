@@ -16,10 +16,10 @@ import { ContentType, FileStat, FileType } from '../../types.ts'
 import { epochToIso, utcDateFolder } from '../../utils/dates.ts'
 import { makeIdName } from '../../utils/naming.ts'
 import { compactJsonBytes } from '../render/json.ts'
-import type { DiscordChannel } from './channels.ts'
-import type { DiscordGuild } from './guilds.ts'
-import { DISCORD_EPOCH } from './history.ts'
-import type { DiscordMember } from './members.ts'
+import type { DiscordChannel } from './types.ts'
+import type { DiscordGuild } from './types.ts'
+import { DISCORD_EPOCH } from './constants.ts'
+import type { DiscordMember } from './types.ts'
 
 export function guildDirname(g: { id: string; name?: string }): string {
   return makeIdName(g.name ?? '', g.id, true)

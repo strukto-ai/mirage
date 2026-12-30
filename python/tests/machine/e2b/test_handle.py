@@ -36,7 +36,7 @@ from e2b import (
 )
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.config import load_config
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable

@@ -18,7 +18,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { helpPage, versionLine } from '../../spec/standard.ts'
 import { type FlagValue } from '../../spec/types.ts'
-import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { chunks } from '../../../io/cooperative.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import type { ByteSource } from '../../../io/types.ts'
@@ -26,7 +26,7 @@ import { IOResult } from '../../../io/types.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { fsStrerror, isEisdir, isEnoent, isFsError } from '../../../errors/fs.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { namesOutput } from '../utils/operands.ts'
 import { isStdin, resolveSource, stdinStream, streamOutput } from '../utils/stream.ts'
 import type { util } from 'zod'
@@ -37,6 +37,7 @@ import { asyncChain } from '../../../io/stream.ts'
 import { extraOperandError, inputFailExitCode } from '../../spec/usage.ts'
 import { CommandName } from '../../spec/types.ts'
 import { byteView, encodeText } from '../../../shell/bytes.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 
 const ENC = new TextEncoder()
 
@@ -262,7 +263,7 @@ async function seeked(
  */
 function outputFailure(target: PathSpec, err: unknown): Uint8Array {
   const reason = fsStrerror(err) ?? String(err)
-  return encodeText(`xxd: ${target.rawPath || target.virtual}: ${reason}\n`)
+  return encodeText(`xxd: ${target.rawPath}: ${reason}\n`)
 }
 
 /**

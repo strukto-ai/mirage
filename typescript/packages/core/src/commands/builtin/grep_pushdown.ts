@@ -24,11 +24,15 @@ import {
   type StatFn,
 } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { NextReads } from './look_ahead.ts'
-import type { GrepFlags } from './grep_binary.ts'
 import type { IgnoreRules } from './rg_glob.ts'
-import type { RgFlags } from './rg_search.ts'
-import { RegexSyntax } from './types.ts'
+import {
+  RegexSyntax,
+  type FolderSearch,
+  type EnterFolder,
+  type NextReads,
+  type GrepFlags,
+  type RgFlags,
+} from './types.ts'
 
 const SearchHints = z.object({
   texts: z.array(z.string()),
@@ -112,14 +116,6 @@ export function rgOriginals(
   ])
 }
 
-/** The folders below an operand, listed from a search index's pages. */
-export interface FolderListing {
-  /** A folder's entries, as the pages reach them. */
-  children(folder: string): AsyncIterable<string>
-  /** The names in a folder up to `last` that the page at hand knows, before its first entry. */
-  namesUpTo(folder: string, last: string): Promise<readonly string[]>
-}
-
 /**
  * How a message names a folder operand: as typed, or `.` where the line named
  * none. A typed empty path, which names no file, stays empty.
@@ -127,29 +123,6 @@ export interface FolderListing {
 export function folderName(folder: PathSpec): string {
   return folder.rawPath === '' && folder.walkError === null ? '.' : folder.rawPath
 }
-
-/** Its mount refused the search or its index failed: report `message` and go on. */
-export interface FolderRefused {
-  readonly kind: 'refused'
-  readonly message: string
-}
-
-/** Only an index may search it, by its mount's walk limit, and none did. */
-export interface FolderOverLimit {
-  readonly kind: 'overLimit'
-}
-
-/** Walk it, as a search index's pages list it, or with `readdir` where `listing` is null. */
-export interface FolderWalk {
-  readonly kind: 'walk'
-  readonly listing: FolderListing | null
-}
-
-/** What a walk does with a folder operand. */
-export type FolderSearch = FolderRefused | FolderOverLimit | FolderWalk
-
-/** Takes a walk into a folder operand, leaves the one before and answers what to do there. */
-export type EnterFolder = (folder: string) => Promise<FolderSearch>
 
 /** Lists every operand with `readdir`. */
 export const listFolder: EnterFolder = () => Promise.resolve({ kind: 'walk', listing: null })

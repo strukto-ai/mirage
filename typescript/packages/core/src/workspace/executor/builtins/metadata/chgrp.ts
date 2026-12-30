@@ -14,7 +14,7 @@
 
 import { groupId, type Identity } from '../../../../commands/builtin/utils/identity.ts'
 import { missingOperandError } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileStat, type PathSpec } from '../../../../types.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
@@ -44,7 +44,7 @@ export async function handleChgrp(
       const error = missingOperandError('chgrp', null)
       return fail('chgrp', `${error.message}\n`, error.exitCode)
     }
-    const found = await referenceStat(namespace.sessionLinks(session), dispatch, 'chgrp', reference)
+    const found = await referenceStat(dispatch, 'chgrp', reference)
     if (!(found instanceof FileStat)) return found
     return changeOwner(
       namespace,

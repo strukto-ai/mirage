@@ -24,7 +24,7 @@ import { defaultDirectory, remoteHead } from './clone.ts'
 import { GIT } from './index.ts'
 import { ensureDir } from './io.ts'
 import type * as PackModule from './pack.ts'
-import type { Advertisement } from './transport.ts'
+import type { Advertisement } from './types.ts'
 
 const failing = vi.hoisted(() => ({ on: false }))
 

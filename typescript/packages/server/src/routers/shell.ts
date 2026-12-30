@@ -30,12 +30,13 @@ import { Buffer } from 'node:buffer'
 import { explanationToDict, ioResultToDict } from '../io_serde.ts'
 import type { LineRequest, RequestTable } from '../requests.ts'
 import { refused } from '../metrics.ts'
-import { MAX_REQUEST_PART, partEvents, type PartEvent } from '../multipart.ts'
+import { partEvents, type PartEvent } from '../multipart.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { UploadStdin } from '../stdin.ts'
 import { shellResponse } from '../stream.ts'
 import { failure, queryFlag, requireEntry, sessionOf } from './vfs.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { MAX_REQUEST_PART } from '../constants.ts'
 
 const logger = getLogger('mirage.server.routers.shell')
 

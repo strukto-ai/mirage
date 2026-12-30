@@ -18,19 +18,14 @@
 
 import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import { callerSignal, currentCaller, withCaller } from '../../../../context/session_context.ts'
-import {
-  TavilyAPIError,
-  TavilyUnanswered,
-  tavilyRequest,
-  tavilyStream,
-} from '../../../../core/tavily/transport.ts'
+import { tavilyRequest, tavilyStream } from '../../../../core/tavily/transport.ts'
 import { RESEARCH_GET_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import { isMissingPath } from '../../../../errors/fs.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import { sleep } from '../../../../utils/abort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { UsageStyle } from '../../../spec/types.ts'
 import { findChild, nodeHelp } from '../../walk.ts'
@@ -49,6 +44,7 @@ import {
   utf16Slice,
 } from './render.ts'
 import { lossyText } from '../../../../shell/bytes.ts'
+import { TavilyAPIError, TavilyUnanswered } from '../../../../core/tavily/errors.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

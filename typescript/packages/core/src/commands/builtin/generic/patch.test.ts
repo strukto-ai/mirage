@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { ByteSpool, setSpoolFactory } from '../../../io/spool.ts'
 import { turn, YieldBudget } from '../../../io/yield_budget.ts'
 import { OpenStream } from '../../../rs/stream.ts'

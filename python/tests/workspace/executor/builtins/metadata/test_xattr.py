@@ -38,7 +38,7 @@ def test_attr_operands_resolve_against_the_cwd_and_keep_the_typed_word():
     parsed = parse_command(
         SPECS["getfattr"], ["-d", "d/f", "/abs"], "/r", "getfattr"
     )
-    found = [(p.virtual, p.raw_path) for p in attr_operands(parsed)]
+    found = [(p.virtual, p.raw_path) for p in attr_operands(parsed, "/r")]
     assert found == [("/r/d/f", "d/f"), ("/abs", "/abs")]
 
 

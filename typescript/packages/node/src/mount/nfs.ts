@@ -19,7 +19,7 @@ import { promisify } from 'node:util'
 import { NFSEngine, type NFSRequest } from '@struktoai/mirage-core/rs/nfs'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { OPEN_HANDLES, RESERVED_PORTS } from './constants.ts'
+import { OPEN_HANDLES, RESERVED_PORTS, NFS_MOUNT_TIMEOUT } from './constants.ts'
 import type { MountCore } from '@struktoai/mirage-core/mount/core'
 import { classifyErrno } from './errors.ts'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
@@ -33,8 +33,6 @@ export const LINUX_OPTIONS =
   'retrans=2,ro,addr=127.0.0.1,mountaddr=127.0.0.1'
 export const DARWIN_OPTIONS =
   'vers=3,tcp,nolocks,soft,intr,timeo=50,retrans=2,deadtimeout=60,rdonly,noresvport'
-export const MOUNT_TIMEOUT = 30
-
 /**
  * The system command that mounts the server on `port` at `mountpoint`:
  * read-only and soft, so an I/O against a server that went away fails rather
@@ -79,7 +77,7 @@ export function unmountArgs(mountpoint: string, platform: string = process.platf
 export async function mountNfs(port: number, mountpoint: string): Promise<void> {
   const [command = '', ...rest] = mountArgs(port, mountpoint)
   try {
-    await promisify(execFile)(command, rest, { timeout: MOUNT_TIMEOUT * 1000 })
+    await promisify(execFile)(command, rest, { timeout: NFS_MOUNT_TIMEOUT * 1000 })
   } catch (err) {
     const failure = err as { stderr?: string; code?: number | string }
     let reason = failure.stderr?.trim() ?? ''
@@ -95,7 +93,7 @@ export async function mountNfs(port: number, mountpoint: string): Promise<void> 
 export async function unmountNfs(mountpoint: string): Promise<void> {
   for (const [command = '', ...rest] of unmountArgs(mountpoint)) {
     try {
-      await promisify(execFile)(command, rest, { timeout: MOUNT_TIMEOUT * 1000 })
+      await promisify(execFile)(command, rest, { timeout: NFS_MOUNT_TIMEOUT * 1000 })
       return
     } catch (err) {
       logger.debug?.(`nfs: ${command} ${rest.join(' ')} failed: ${String(err)}`)

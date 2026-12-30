@@ -21,7 +21,7 @@ import {
   StoreError,
   WalkLimitError,
 } from '../../../../errors/types.ts'
-import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../../../io/constants.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { PolicyError } from '../../../../policy/errors.ts'

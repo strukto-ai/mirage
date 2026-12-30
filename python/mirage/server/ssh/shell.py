@@ -39,7 +39,7 @@ from mirage.server.stdin import LoopStdin
 from mirage.server.trace import request_context
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import INTERRUPTED_STATUS
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.executor.statement import record_status
 
 logger = logging.getLogger(__name__)

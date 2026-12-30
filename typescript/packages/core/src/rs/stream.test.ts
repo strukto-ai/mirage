@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE } from '../io/constants.ts'
 import { encodeBase64 } from '../utils/base64.ts'
 import { concat } from '../utils/bytes.ts'
 import { StreamRefusal } from './errors.ts'

@@ -14,19 +14,9 @@
 
 import git, { Errors, type CommitObject } from 'isomorphic-git'
 
-import { abbrevLength, FULL_SHA, type CommitFacts } from './format.ts'
+import { abbrevLength } from './format.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
-import {
-  FANOUT_SIZE,
-  gitFs,
-  IDX_MAGIC,
-  packedObject,
-  packLayout,
-  repositoryLines,
-  SHA_BYTES,
-  type Packed,
-  type Packs,
-} from './fs.ts'
+import { gitFs, repositoryLines } from './fs.ts'
 import { readNames, readOptional, readRange, removeFile, rewriting, writeFile } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
@@ -41,11 +31,21 @@ import {
   PACK_DIR,
   SHALLOW_FILE,
   TREE_MODE,
+  FULL_SHA,
 } from './constants.ts'
 import { GitError } from './errors.ts'
-import type { RefObject, RepoLocation, TreeItem } from './types.ts'
+import type { RefObject, RepoLocation, TreeItem, CommitFacts } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import {
+  FANOUT_SIZE,
+  IDX_MAGIC,
+  packedObject,
+  packLayout,
+  SHA_BYTES,
+  type Packed,
+  type Packs,
+} from './objects.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.repo')
 

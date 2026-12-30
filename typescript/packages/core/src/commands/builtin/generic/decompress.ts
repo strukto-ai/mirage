@@ -22,12 +22,7 @@ import {
   type SetAttrFields,
   type StatFn,
 } from '../../../types.ts'
-import {
-  gunzipStream,
-  GzipDataError,
-  readGzipFacts,
-  type GzipFacts,
-} from '../../../utils/compress.ts'
+import { gunzipStream, readGzipFacts, type GzipFacts } from '../../../utils/compress.ts'
 import { systemNow } from '../../../utils/clock.ts'
 import { epochToIso, isoTimestamp } from '../../../utils/dates.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
@@ -48,9 +43,11 @@ import { pathExists } from '../utils/copy.ts'
 import type { LinkResolver } from '../utils/links.ts'
 import { descendantPath } from '../utils/paths.ts'
 import { stdinStream } from '../utils/stream.ts'
-import { beforeFullWalk, depthFirst, type Nested } from '../utils/tree.ts'
+import { beforeFullWalk, depthFirst } from '../utils/tree.ts'
 import { rstripChars } from '../../../utils/text.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { GzipDataError } from '../../../utils/errors.ts'
+import type { Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.decompress')
 

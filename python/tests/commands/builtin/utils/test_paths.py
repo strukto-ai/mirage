@@ -31,7 +31,7 @@ from mirage.commands.builtin.utils.paths import (
 from mirage.errors.fs import confirm_missing
 from mirage.io import IOResult
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 
 class _Dispatch:

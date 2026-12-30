@@ -14,8 +14,8 @@
 
 from mirage.core.dropbox.api import get_metadata
 from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.paths import dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 

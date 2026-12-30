@@ -21,7 +21,7 @@ import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
-import { DIR_SIZE, type PrintfKind } from '../../utils/stat_view.ts'
+import type { PrintfKind } from '../../utils/stat_view.ts'
 import { followedStat } from '../../view/namespace_view.ts'
 import type { LinkView } from '../../view/types.ts'
 import {
@@ -41,6 +41,7 @@ import {
 import { type FindArgs, type FindEntry, type PredNode } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { walkKey } from '../object_store/fs/readdir.ts'
+import { DIR_SIZE } from '../../utils/constants.ts'
 
 const logger = getLogger('mirage.core.generic.find')
 

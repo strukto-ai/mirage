@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { JqCompileError } from './errors.ts'
-import type { JqError, JqHalt } from './types.ts'
+import { JqCompileError, type JqError } from './errors.ts'
+import type { JqHalt } from './types.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { memoryRoom } from '../../io/memory.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
 import { closeStream, openStream, type OpenStream } from '../../rs/stream.ts'
-import { TZ_VAR } from '../../utils/timezone.ts'
+import { TZ_VAR } from '../../utils/constants.ts'
 import { systemNow } from '../../utils/clock.ts'
 
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })

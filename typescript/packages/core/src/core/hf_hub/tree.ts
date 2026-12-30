@@ -14,9 +14,10 @@
 
 import type { HfHubClient } from './client.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { HfHubError, apiUrl, hubPost, revSegment } from './transport.ts'
+import { apiUrl, hubPost, revSegment } from './transport.ts'
 import { pageParams, truncated, walkPages } from './paginate.ts'
 import { collect, type TreeEntry } from './tree_entry.ts'
+import { HfHubError } from './errors.ts'
 
 /**
  * The tree endpoint for a revision and the mount's key prefix: the mount's

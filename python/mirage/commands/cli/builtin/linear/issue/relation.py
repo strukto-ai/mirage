@@ -22,14 +22,13 @@ from collections.abc import Awaitable
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.normalize import normalize_relation
 from mirage.core.linear.transport import (
-    RelationType,
     check_issue_scope,
     filtered_teams,
     get_relation_issue,
@@ -38,6 +37,7 @@ from mirage.core.linear.transport import (
     list_issue_relations,
     relation_input,
 )
+from mirage.core.linear.types import RelationType
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 

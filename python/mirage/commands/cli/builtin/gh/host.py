@@ -25,15 +25,12 @@ from mirage.commands.cli.builtin.gh.constants import (
     GITHUB_HOST,
 )
 from mirage.commands.cli.cobra import cobra_refusal, sets_value_flag
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec, FlagValue
+from mirage.commands.types import Context
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.constants import API_BASE
-from mirage.core.github.transport import (
-    GitHubApiError,
-    GitHubConnectionError,
-    upload_attachment,
-)
+from mirage.core.github.errors import GitHubApiError, GitHubConnectionError
+from mirage.core.github.transport import upload_attachment
 from mirage.core.jq import (
     Ending,
     Engine,
@@ -54,7 +51,7 @@ from mirage.rs.stream import (
     serve_requests,
 )
 from mirage.shell.bytes import encode_text, lossy_text
-from mirage.types import JsonValue, PathSpec
+from mirage.types import JsonValue, PathSpec, word_text
 from mirage.utils.abort import sleep
 from mirage.utils.clock import system_now
 from mirage.version import __version__
@@ -119,7 +116,7 @@ async def read_cli_file(ctx: Context, raw: FlagValue, option: str) -> bytes:
     """
     if not isinstance(raw, (str, PathSpec)):
         raise ValueError(f"{option} expects a file")
-    path = raw.raw_path if isinstance(raw, PathSpec) else raw
+    path = word_text(raw)
     if path == "-":
         if ctx.stdin is None:
             raise ValueError(f"{option} needs standard input")
@@ -317,7 +314,7 @@ def _flag_value(value: FlagValue) -> JsonValue:
         value (FlagValue): the flag's value.
     """
     if isinstance(value, PathSpec):
-        return {"path": lossy_text(value.raw_path or value.virtual)}
+        return {"path": lossy_text(value.raw_path)}
     if isinstance(value, str):
         return lossy_text(value)
     if isinstance(value, list):

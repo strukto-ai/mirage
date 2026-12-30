@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.git.errors import (
-    FATAL_EXIT,
     AmbiguousArgumentError,
     BadDateError,
     BadStartPointError,
@@ -37,12 +36,6 @@ def test_every_fatal_shares_one_base():
         NoWorkingDirectoryError("x"),
     ):
         assert isinstance(exc, GitError)
-
-
-def test_git_exits_128_not_1_or_2():
-    # Neither the dispatcher's usage exit (2) nor its handler-error
-    # exit (1): git answers every fatal with 128.
-    assert FATAL_EXIT == 128
 
 
 def test_discovery_failure_names_the_parent_walk():

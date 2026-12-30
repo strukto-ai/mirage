@@ -22,7 +22,7 @@ import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { getExtension, nameMatches } from '../../../utils/filetype.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
-import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
+import { globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
 import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { mountKey, underPath } from '../../../utils/key_prefix.ts'
@@ -45,37 +45,38 @@ import {
   type StatFn,
   type FileSearchQuery,
 } from '../../../types.ts'
-import { READ_AHEAD_BYTES, READ_AHEAD_HELD } from '../../../workspace/dispatcher/read_batch.ts'
 import {
   type FileBatch,
   indexFailure,
   SearchCursor,
 } from '../../../workspace/dispatcher/search_batch.ts'
-import type { CommandFnResult, Context, WalkCharge } from '../../config.ts'
+import type { CommandFnResult, Context, WalkCharge } from '../../types.ts'
 import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { readerOf } from '../../../workspace/files.ts'
 
 import { OPERAND_CONCURRENCY } from '../constants.ts'
-import type { GrepFlags } from '../grep_binary.ts'
-import type { RgFlags } from '../rg_search.ts'
 import { UsageError } from '../../errors.ts'
 import { walkFilter } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
 import { lastRuleName } from '../rg_scan.ts'
-import {
-  type CompiledHints,
-  type SearchOriginals,
-  type SearchHints,
-  type FolderListing,
-  type FolderSearch,
-  type SearchInputs,
-  type SearchBinding,
-  type SearchLookup,
+import type {
+  CompiledHints,
+  SearchOriginals,
+  SearchHints,
+  SearchInputs,
+  SearchBinding,
+  SearchLookup,
 } from '../grep_pushdown.ts'
-import type { NextReads } from '../look_ahead.ts'
-import type { SearchTerms } from '../types.ts'
+import type {
+  SearchTerms,
+  GrepFlags,
+  RgFlags,
+  FolderListing,
+  FolderSearch,
+  NextReads,
+} from '../types.ts'
 import {
   crossesMounts,
   linksOf,
@@ -85,7 +86,11 @@ import {
   ownOutput,
 } from '../utils/links.ts'
 import { TreeCursor } from '../../../core/generic/find.ts'
-import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
+import {
+  WALK_ROWS,
+  READ_AHEAD_BYTES,
+  READ_AHEAD_HELD,
+} from '../../../workspace/planner/constants.ts'
 import {
   deferSubtrees,
   listsLocally,
@@ -98,6 +103,7 @@ import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 

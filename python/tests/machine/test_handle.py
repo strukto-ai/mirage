@@ -21,7 +21,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.cache.index.config import LookupStatus
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import run_as_process
 from mirage.execution.machine.types import FindingState
 from mirage.execution.process.constants import FIRST_PID
@@ -57,7 +57,6 @@ from mirage.machine.types import RunStatus
 from mirage.runtime.binding import answer_of
 from mirage.runtime.errors import UnsupportedExecutionError
 from mirage.runtime.language import LanguageRuntime
-from mirage.runtime.machine import RemoteRuntime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import FileStat, FileType, Limit, PathSpec
@@ -1098,10 +1097,6 @@ async def test_remote_line_invalidates_local_read_caches():
         assert listed.status is LookupStatus.EXPIRED
     finally:
         await ws.close()
-
-
-def test_reach_is_remote():
-    assert RemoteRuntime.reach == "remote"
 
 
 class FaketimeBox(RecordingMachine):

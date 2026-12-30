@@ -25,12 +25,13 @@ import {
 } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
 import { compareCodePoints, sortedJson } from '../../utils/sort.ts'
-import { GoogleApiError } from '../google/client.ts'
-import { FOLDER_MIME, type DriveFile } from '../google/drive.ts'
+import { GoogleApiError } from '../google/errors.ts'
+import type { DriveFile } from '../google/types.ts'
 import type { DriveApi } from './api.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/readdir.ts'
 import { rootContext } from './resolve.ts'
 import { getLogger } from '../../utils/log.ts'
+import { FOLDER_MIME } from '../google/constants.ts'
 
 const logger = getLogger('mirage.core.gdrive.events')
 
@@ -457,7 +458,7 @@ class Shares {
   }
 }
 
-/** Encode the state the next read starts from. Mirrors Python's `_checkpoint`. */
+/** Encode the state the next read starts from. Mirrors Python's `checkpoint`. */
 function encode(
   token: string,
   top: string,

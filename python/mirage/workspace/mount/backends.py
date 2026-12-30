@@ -15,7 +15,8 @@
 import importlib
 from dataclasses import replace
 
-from mirage.commands.config import Command, registered_commands
+from mirage.commands.registry import registered_commands
+from mirage.commands.types import Command
 from mirage.vfs.base import VFS
 
 # The module holding each builtin VFS class's shell commands (its

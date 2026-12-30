@@ -24,7 +24,7 @@ import { mountKey } from '../../../../utils/key_prefix.ts'
 import { isEnotdir, isFsError, isMissingPath, isRefusal } from '../../../../errors/fs.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { statEpoch } from '../../../../utils/dates.ts'
-import { CycleError } from '../../../../utils/path.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 import { posixMode } from '../../../../utils/stat_view.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
 import type { Entry, MemberKind, Problem, Scan, Walked } from './types.ts'
@@ -35,14 +35,9 @@ import { getLogger } from '../../../../utils/log.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
 import type { SiblingReads } from '../../../../workspace/planner/walk.ts'
+import { OTHER_FILESYSTEM } from '../../constants.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
-
-// A mount boundary is a filesystem boundary, so both archivers stop at
-// one and say so in GNU tar's --one-file-system wording. Descending
-// would archive by accident exactly what the mount-root refusal forbids
-// on purpose.
-export const OTHER_FILESYSTEM = 'file is on a different filesystem; not dumped'
 
 export type WalkFn = (path: PathSpec, findType: string) => Promise<Walked>
 export type DirProbe = (path: PathSpec) => Promise<boolean>

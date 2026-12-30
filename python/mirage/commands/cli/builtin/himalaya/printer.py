@@ -17,10 +17,10 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any
 
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
-from mirage.core.email.transport import MailboxNotFound
+from mirage.core.email.errors import MailboxNotFound
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

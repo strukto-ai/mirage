@@ -12,16 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import NotRequired, TypedDict, cast
+from typing import cast
 
-from mirage.core.api.client import AskFn
+from mirage.core.api.types import AskFn
+from mirage.core.gmail.types import GmailLabel
 from mirage.core.google.client import TokenManager, gmail_base, google_get
-
-
-class GmailLabel(TypedDict):
-    id: str
-    name: NotRequired[str]
-    type: NotRequired[str]
 
 
 async def list_labels(

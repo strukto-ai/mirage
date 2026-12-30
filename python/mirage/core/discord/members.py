@@ -13,16 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator
-from typing import NotRequired, TypedDict
 
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
+from mirage.core.discord.types import DiscordMember
 from mirage.core.hierarchy.fs.readdir import held_pages
-
-
-class DiscordMember(TypedDict):
-    user: NotRequired[dict[str, str]]
-    nick: NotRequired[str | None]
 
 
 def list_members_stream(

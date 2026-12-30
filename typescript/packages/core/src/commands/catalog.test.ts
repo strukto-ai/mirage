@@ -13,9 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CommandCatalog, Command } from './config.ts'
+import { CommandCatalog } from './registry.ts'
 import { CommandSpec } from './spec/types.ts'
 import { GENERIC_COMMANDS } from './builtin/generic_bind/factory.ts'
+import { Command } from './types.ts'
 
 const SPEC = new CommandSpec()
 const FN = () => Promise.resolve([null, { exitCode: 0 } as never] as [null, never])

@@ -14,7 +14,7 @@
 
 import { onMount, readers } from '../../test-utils.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
-import { type Context, type Command } from '../../commands/config.ts'
+import type { Context, Command } from '../../commands/types.ts'
 import { describe, expect, it } from 'vitest'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
@@ -30,7 +30,7 @@ import {
   MountMode,
 } from '../../types.ts'
 import { setMountGate } from '../../context/session_context.ts'
-import { CycleError } from '../../utils/path.ts'
+import { CycleError } from '../../utils/errors.ts'
 import { UsageError } from '../../commands/errors.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 const RAM_TAR = GENERIC_COMMANDS.filter((c) => c.name === 'tar' && c.filetype == null)

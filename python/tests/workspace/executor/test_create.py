@@ -22,14 +22,13 @@ import asyncio
 
 import pytest
 
-from mirage.io.spool import MEMORY_LIMIT
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import materialize
 from mirage.shell.descriptors import FileDescription
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.create import (
     FileWriters,
     create_file,
@@ -58,7 +57,9 @@ class _Dispatch:
 @pytest.mark.asyncio
 async def test_default_umask_never_probes_or_sets_a_mode():
     dispatch = _Dispatch(exists=False)
-    await create_file(dispatch, SessionState("s"), _to_scope("/data/f"), b"x")
+    await create_file(
+        dispatch, SessionState("s"), PathSpec.from_str_path("/data/f"), b"x"
+    )
     assert dispatch.ops == ["write"]
 
 
@@ -67,7 +68,9 @@ async def test_a_created_file_takes_the_masked_mode():
     dispatch = _Dispatch(exists=False)
     session = SessionState("s")
     session.umask = 0o077
-    await create_file(dispatch, session, _to_scope("/data/f"), b"x")
+    await create_file(
+        dispatch, session, PathSpec.from_str_path("/data/f"), b"x"
+    )
     assert dispatch.ops == ["stat", "write", "setattr"]
     assert dispatch.calls[-1][1]["mode"] == 0o600
 
@@ -77,7 +80,9 @@ async def test_an_existing_file_keeps_its_mode():
     dispatch = _Dispatch(exists=True)
     session = SessionState("s")
     session.umask = 0o077
-    await create_file(dispatch, session, _to_scope("/data/f"), b"x")
+    await create_file(
+        dispatch, session, PathSpec.from_str_path("/data/f"), b"x"
+    )
     assert dispatch.ops == ["stat", "write"]
 
 
@@ -97,7 +102,7 @@ async def test_both_redirect_forms_agree_end_to_end():
 
 
 async def _a_block_then_a_byte():
-    yield b"a" * MEMORY_LIMIT
+    yield b"a" * SPOOL_MEMORY_LIMIT
     yield b"b"
 
 
@@ -112,16 +117,18 @@ async def test_a_failed_write_leaves_the_offset_after_what_landed():
             assert kwargs["offset"] == 3
             async for _ in kwargs["data"]:
                 pass
-            kwargs["report"].bytes = MEMORY_LIMIT - 7
+            kwargs["report"].bytes = SPOOL_MEMORY_LIMIT - 7
             raise OSError(28, "No space left on device")
         return None, None
 
-    file = FileDescription(_to_scope("/data/f"), opened=True, offset=3)
+    file = FileDescription(
+        PathSpec.from_str_path("/data/f"), opened=True, offset=3
+    )
     with pytest.raises(OSError):
         await write_description(
             dispatch, SessionState("s"), file, _a_block_then_a_byte()
         )
-    assert file.offset == 3 + MEMORY_LIMIT - 7
+    assert file.offset == 3 + SPOOL_MEMORY_LIMIT - 7
 
 
 @pytest.mark.asyncio
@@ -141,12 +148,12 @@ async def test_a_first_write_into_an_empty_file_lands_as_one_stream(size, ops):
             await materialize(kwargs["data"])
         return None, None
 
-    file = FileDescription(_to_scope("/data/f"), opened=True)
+    file = FileDescription(PathSpec.from_str_path("/data/f"), opened=True)
     await write_description(
         dispatch, SessionState("s"), file, _a_block_then_a_byte()
     )
     assert calls == ops
-    assert file.offset == MEMORY_LIMIT + 1
+    assert file.offset == SPOOL_MEMORY_LIMIT + 1
 
 
 @pytest.mark.asyncio
@@ -166,8 +173,8 @@ async def test_a_second_first_write_meanwhile_takes_the_windows():
             await materialize(kwargs["data"])
         return None, None
 
-    first = FileDescription(_to_scope("/data/f"), opened=True)
-    second = FileDescription(_to_scope("/data/f"), opened=True)
+    first = FileDescription(PathSpec.from_str_path("/data/f"), opened=True)
+    second = FileDescription(PathSpec.from_str_path("/data/f"), opened=True)
     writing = asyncio.create_task(
         write_description(
             dispatch, SessionState("s"), first, _a_block_then_a_byte()
@@ -183,7 +190,7 @@ async def test_a_second_first_write_meanwhile_takes_the_windows():
         release.set()
     await writing
     assert ops == ["stat", "write", "pwrite"]
-    assert (first.offset, second.offset) == (MEMORY_LIMIT + 1, 2)
+    assert (first.offset, second.offset) == (SPOOL_MEMORY_LIMIT + 1, 2)
 
 
 @pytest.mark.asyncio
@@ -202,7 +209,7 @@ async def test_a_failed_first_write_leaves_the_offset_at_what_landed():
                 raise OSError(28, "No space left on device")
         return None, None
 
-    file = FileDescription(_to_scope("/data/f"), opened=True)
+    file = FileDescription(PathSpec.from_str_path("/data/f"), opened=True)
     with pytest.raises(OSError):
         await write_description(
             dispatch, SessionState("s"), file, _a_block_then_a_byte()
@@ -230,7 +237,7 @@ async def test_a_write_refused_unread_closes_what_feeds_it(append):
     async def close() -> None:
         closed.append(True)
 
-    file = FileDescription(_to_scope("/data/f"), append=append)
+    file = FileDescription(PathSpec.from_str_path("/data/f"), append=append)
     with pytest.raises(PermissionError):
         await write_description(
             _refusing_dispatch,
@@ -252,10 +259,10 @@ async def test_an_opened_stat_asks_the_name_the_file_has_until_kept():
         asked.append(f"{op} {path.virtual}")
         return FileStat(name="f", type=FileType.FILE, size=len(asked)), None
 
-    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/f"), None)
     assert asked == []
     first = await fstat()
-    fstat.where = _to_scope("/data/g")
+    fstat.where = PathSpec.from_str_path("/data/g")
     named = fstat.named()
     second = await fstat()
     fstat.keep(second)
@@ -275,7 +282,7 @@ async def test_an_opened_stat_names_the_file_its_links_lead_to():
     def follow(path: str) -> str:
         return path.replace("/data/link", "/data/real")
 
-    fstat = opened_stat(dispatch, _to_scope("/data/link"), follow)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/link"), follow)
     assert fstat.where.virtual == "/data/real"
 
 
@@ -284,7 +291,7 @@ async def test_an_opened_stat_answers_none_where_nothing_does():
     async def dispatch(op, path, **kwargs):
         raise FileNotFoundError(path.virtual)
 
-    fstat = opened_stat(dispatch, _to_scope("/data/gone"), None)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/gone"), None)
     assert await fstat() is None
 
 
@@ -310,7 +317,7 @@ def _measured(
 async def test_an_opened_stat_vouches_for_a_length_the_backend_still_gives():
     found = FileStat(name="f", type=FileType.FILE, size=5, mode=0o644)
     dispatch, asked = _measured(found)
-    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/f"), None)
     assert await fstat.size() == 5
     assert asked == ["stat", "warm", "fresh"]
 
@@ -341,7 +348,7 @@ async def test_an_opened_stat_vouches_for_no_length_it_cannot_trust(
     found, warm, now
 ):
     dispatch, _ = _measured(found, warm=warm, now=now)
-    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/f"), None)
     assert await fstat.size() is None
 
 
@@ -349,7 +356,7 @@ async def test_an_opened_stat_vouches_for_no_length_it_cannot_trust(
 async def test_an_opened_stat_vouches_for_no_length_once_kept():
     found = FileStat(name="f", type=FileType.FILE, size=5)
     dispatch, asked = _measured(found)
-    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    fstat = opened_stat(dispatch, PathSpec.from_str_path("/data/f"), None)
     fstat.keep(found)
     assert await fstat.size() is None
     assert asked == []

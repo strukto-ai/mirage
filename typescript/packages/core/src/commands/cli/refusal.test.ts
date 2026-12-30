@@ -16,7 +16,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type * as Parser from '../spec/parser.ts'
 import { parseCommand } from '../spec/parser.ts'
 import {
-  ARGPARSE_EXIT,
   clapArgumentRefusal,
   clapConflict,
   clapMissing,
@@ -37,6 +36,7 @@ import { optionError, parseFlags } from '../../workspace/executor/command/flags.
 import { HIMALAYA } from './builtin/himalaya/index.ts'
 import { GroupedCommand } from './types.ts'
 import { findNode, leafParse, walk } from './walk.ts'
+import { ARGPARSE_EXIT } from './constants.js'
 
 // Every parse still runs; the spy only counts how many a refusal makes.
 vi.mock('../spec/parser.ts', async (importOriginal) => {

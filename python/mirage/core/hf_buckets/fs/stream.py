@@ -18,8 +18,9 @@ from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.fs.read import is_missing
 from mirage.core.hf_buckets.hub import read_token, resolve_url
 from mirage.core.hf_hub.constants import REFUSED_STATUSES
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.lookup import refusals_denied
-from mirage.core.hf_hub.transport import HfHubError, hub_stream
+from mirage.core.hf_hub.transport import hub_stream
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec

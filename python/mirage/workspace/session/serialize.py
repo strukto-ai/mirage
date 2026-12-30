@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Mapping, Sequence
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 from mirage.policy.profile import command_tree, tree_doc
 from mirage.policy.types import (
@@ -29,44 +29,12 @@ from mirage.policy.types import (
 from mirage.runtime.types import ScriptSource
 from mirage.secrets.config import SecretRef
 from mirage.workspace.session.constants import OLDER_FORMAT
-
-
-class RuleJSON(TypedDict):
-    reason: str
-    decision: NotRequired[str]
-    paths: list[str]
-    at: NotRequired[str]
-    mount: NotRequired[str]
-    commands: NotRequired[list[str]]
-
-
-class TreeJSON(TypedDict):
-    mount: str
-    commands: dict[str, Any]
-    inline: NotRequired[bool]
-
-
-class ScriptJSON(TypedDict):
-    profile: str
-    language: str
-    source: str
-    runtime: str
-    config: NotRequired[dict[str, Any]]
-    env: NotRequired[dict[str, str | dict[str, Any]]]
-
-
-class DecisionJSON(TypedDict):
-    id: str
-    session_id: str
-    command: str
-    argv: list[str]
-    cwd: str
-    paths: list[str]
-    reason: str
-    rule: RuleJSON
-    outcome: str | None
-    scope: str
-    note: str
+from mirage.workspace.session.types import (
+    DecisionJSON,
+    RuleJSON,
+    ScriptJSON,
+    TreeJSON,
+)
 
 
 def rule_to_dict(rule: CommandRule) -> RuleJSON:

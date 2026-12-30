@@ -16,18 +16,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { type ByteSource, materialize } from '../../../io/types.ts'
-import {
-  delivered,
-  httpFormRequest,
-  httpRequest,
-  type HttpResponse,
-  isHttpError,
-  registerHostFetch,
-} from './http.ts'
+import { delivered, httpFormRequest, httpRequest, isHttpError, registerHostFetch } from './http.ts'
 import { CookieJar } from './cookie.ts'
 import { setCurrentEvaluation } from '../../../context/session_context.ts'
 import { EvaluationContext } from '../../../workspace/evaluation.ts'
 import { SessionState } from '../../../workspace/session/session.ts'
+import type { HttpResponse } from './types.ts'
 
 const ENC = new TextEncoder()
 

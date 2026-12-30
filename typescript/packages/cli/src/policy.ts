@@ -16,17 +16,9 @@ import { POLICY_NAME } from '@struktoai/mirage-core/resources/constants'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
-import {
-  emit,
-  fail,
-  formatTable,
-  handleResponse,
-  ID_HELP,
-  outputOf,
-  show,
-  type Output,
-} from './output.ts'
+import { emit, fail, formatTable, handleResponse, outputOf, show, type Output } from './output.ts'
 import { rstripNewlines } from '@struktoai/mirage-core/utils/text'
+import { ID_HELP } from './constants.ts'
 
 interface PolicyName {
   name: string

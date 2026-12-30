@@ -8,8 +8,8 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.context import reset_caller
 from mirage.io import IOResult
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY
 from mirage.io.types import materialize
 from mirage.rs.stream import OpenStream
 from mirage.shell.console.job_console import JobConsole
@@ -1534,7 +1534,9 @@ async def test_parallel_abort_waits_for_the_input_and_joins_started_commands():
 
 
 async def _fails_past_the_pipe(line, **kwargs):
-    return IOResult(stdout=b"x" * CAPACITY * 2, stderr=b"oops\n", exit_code=1)
+    return IOResult(
+        stdout=b"x" * PIPE_CAPACITY * 2, stderr=b"oops\n", exit_code=1
+    )
 
 
 @pytest.mark.asyncio

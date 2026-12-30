@@ -26,11 +26,11 @@ import {
   LineDiscipline,
   MAX_BUFFERED,
   MAX_LINE,
-  MAX_TERMINAL_LINE,
   Mark,
   channelStdin,
   deliver,
 } from './stream.ts'
+import { MAX_TERMINAL_LINE } from './constants.ts'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()

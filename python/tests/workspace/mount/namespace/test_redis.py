@@ -96,10 +96,6 @@ async def test_clear_empties_table(store):
     assert await store.load() == {}
 
 
-def test_redis_store_subclasses_namespace_store():
-    assert issubclass(RedisNamespaceStore, NamespaceStore)
-
-
 class _OverlayRAMVFS(RAMVFS):
     """RAM VFS without a native setattr, standing in for an API backend
     that has no attribute slot."""

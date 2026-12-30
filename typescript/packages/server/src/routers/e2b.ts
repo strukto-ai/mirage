@@ -6,7 +6,7 @@ import { SYSTEM_IDS } from '@struktoai/mirage-core/utils/ids'
 import * as z from '@struktoai/mirage-core/zod'
 import { withCaller } from '@struktoai/mirage-core/workspace/files'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { RAW_BODIES } from '../constants.ts'
+import { RAW_BODIES, MAX_REQUEST_PART } from '../constants.ts'
 import { bodyChunks, parseJson, readBody, readJsonBody, unaryContentType } from '../e2b/body.ts'
 import * as constants from '../e2b/constants.ts'
 import { CONNECT_STATUS, FileError, connectCode, fileError } from '../e2b/errors.ts'
@@ -28,7 +28,7 @@ import {
 } from '../e2b/sandbox.ts'
 import { verifyAccess } from '../e2b/routing.ts'
 import { errorOf, HttpError } from '../errors.ts'
-import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
+import { partEvents } from '../multipart.ts'
 import {
   headersOf,
   type RouteApp,

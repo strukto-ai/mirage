@@ -20,7 +20,7 @@ import { byteView } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
 import { StreamHost, hostedStream } from '../../../builtin/utils/stream_host.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 

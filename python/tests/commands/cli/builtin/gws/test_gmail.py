@@ -25,8 +25,8 @@ from mirage.commands.cli.builtin.gws.gmail.reply import reply
 from mirage.commands.cli.builtin.gws.gmail.reply_all import reply_all
 from mirage.commands.cli.builtin.gws.gmail.send import send
 from mirage.commands.cli.builtin.gws.gmail.triage import triage
-from mirage.commands.config import Context
-from mirage.core.gmail.send import Attachment, Extras
+from mirage.commands.types import Context
+from mirage.core.gmail.types import GmailAttachment, GmailExtras
 from mirage.core.google.config import GoogleConfig
 from mirage.io.types import materialize
 
@@ -58,7 +58,7 @@ async def test_send_builds_a_token_manager_from_the_config(monkeypatch):
     )
     assert io.exit_code == 0
     assert json.loads(await materialize(out)) == {"id": "sent1"}
-    extras = Extras(cc="ann@example.com")
+    extras = GmailExtras(cc="ann@example.com")
     assert calls == [(CONFIG, "bob@example.com", "Hello", "Hi Bob!", extras)]
 
 
@@ -75,7 +75,7 @@ async def test_send_reads_an_attachment_from_the_workspace(monkeypatch):
         )
         assert result.exit_code == 0
         assert request.await_args.args[-1].attachments == (
-            Attachment("report.txt", "text/plain", b"note"),
+            GmailAttachment("report.txt", "text/plain", b"note"),
         )
     finally:
         await ws.close()
@@ -292,19 +292,19 @@ async def test_triage_summarizes_each_unread_message(monkeypatch):
             reply,
             "reply_message",
             {"message_id": "m1", "body": "ok", "to": "d@x"},
-            ("m1", "ok", Extras(to="d@x")),
+            ("m1", "ok", GmailExtras(to="d@x")),
         ),
         (
             reply_all,
             "reply_all_message",
             {"message_id": "m1", "body": "all"},
-            ("m1", "all", Extras()),
+            ("m1", "all", GmailExtras()),
         ),
         (
             forward,
             "forward_message",
             {"message_id": "m1", "to": "c@x", "body": "fyi"},
-            ("m1", "c@x", "fyi", Extras()),
+            ("m1", "c@x", "fyi", GmailExtras()),
         ),
     ],
     ids=["reply", "reply-all", "forward"],

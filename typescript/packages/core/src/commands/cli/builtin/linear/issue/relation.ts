@@ -19,7 +19,6 @@
 
 import type { LinearClient } from '../../../../../core/linear/client.ts'
 import {
-  RelationType,
   checkIssueScope,
   filteredTeams,
   getRelationIssue,
@@ -31,11 +30,12 @@ import {
 import { normalizeRelation } from '../../../../../core/linear/normalize.ts'
 import { LinearApiError } from '../../../../../core/linear/errors.ts'
 import { errorVirtualPath, isEnoent } from '../../../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { UsageError } from '../../../../errors.ts'
+import { RelationType } from '../../../../../core/linear/types.ts'
 
 const ENC = new TextEncoder()
 

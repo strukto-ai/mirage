@@ -24,7 +24,7 @@ import asyncssh
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.server.rpc.constants import (
     RPC_INTERNAL_ERROR,
     RPC_INVALID_PARAMS,

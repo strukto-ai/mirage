@@ -22,6 +22,7 @@ from mirage.types import (
     ShownPaths,
     Visibility,
 )
+from mirage.utils.errors import CycleError
 from mirage.utils.hidden import (
     classify_paths,
     hidden_under,
@@ -33,7 +34,7 @@ from mirage.utils.hidden import (
     var_hidden,
     visible_links,
 )
-from mirage.utils.path import CycleError, resolve_symlinks
+from mirage.utils.path import resolve_symlinks
 
 
 def _vis(hide: list[str], show: tuple[ShowEntry, ...] = ()) -> Visibility:

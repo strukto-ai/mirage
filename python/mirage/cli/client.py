@@ -27,13 +27,13 @@ from urllib.parse import urlparse
 import httpx
 
 from mirage.cli.credentials import (
-    LoginError,
     fresh_token,
     login_command,
     login_path,
     read_login,
 )
 from mirage.cli.env import ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT
+from mirage.cli.errors import DaemonUnreachable, LoginError
 from mirage.cli.output import error_of
 from mirage.cli.settings import (
     DaemonSettings,
@@ -54,10 +54,6 @@ logger = logging.getLogger(__name__)
 # What a server on its way out says: the code of the error it answers a
 # request with, and its status at ``/v1/daemon/ready``.
 SHUTTING_DOWN = "shutting_down"
-
-
-class DaemonUnreachable(RuntimeError):
-    pass
 
 
 def request_failed(url: str | httpx.URL) -> DaemonUnreachable:

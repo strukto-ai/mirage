@@ -27,7 +27,7 @@ import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/pat
 import { beforeFullWalk } from '../../../../commands/builtin/utils/tree.ts'
 import { UsageError } from '../../../../commands/errors.ts'
 import type { FlagView } from '../../../../commands/spec/flag_view.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
 import {
   fsStrerror,
@@ -47,16 +47,18 @@ import type { FileStat, SetAttrFields } from '../../../../types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import { systemDate } from '../../../../utils/clock.ts'
 import { parseIso } from '../../../../utils/dates.ts'
-import { ancestors, CycleError } from '../../../../utils/path.ts'
+import { ancestors } from '../../../../utils/path.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
-import { ID_MAX, idNumber } from '../../../../utils/stat_view.ts'
+import { idNumber } from '../../../../utils/stat_view.ts'
 import type { MountView, NamespaceLinks } from '../../../../view/types.ts'
 import type { NamespaceReader } from '../../../dispatcher/reader.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { expandOperands, result } from '../shared.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { ID_MAX } from '../../../../utils/constants.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.metadata.metadata')
 
@@ -506,16 +508,15 @@ export function rootRefusal(
 // The stat --reference copies from, link-followed, or GNU's refusal, exit 1.
 // Mirrors Python's reference_stat.
 export async function referenceStat(
-  links: NamespaceLinks,
   dispatch: DispatchFn,
   cmd: string,
   reference: PathSpec,
 ): Promise<FileStat | RedirectResult> {
   try {
-    const [stat] = await dispatch('stat', PathSpec.fromStrPath(links.follow(reference.virtual)))
+    const [stat] = await dispatch('stat', reference)
     return stat as FileStat
   } catch (err) {
-    if (!(err instanceof CycleError) && !isFsError(err)) throw err
+    if (!isFsError(err)) throw err
     const named = shellQuoteAlways(reference.rawPath)
     const stderr = `${cmd}: failed to get attributes of ${named}: ${fsStrerror(err) ?? ''}\n`
     return result(cmd, { exitCode: 1, stderr })

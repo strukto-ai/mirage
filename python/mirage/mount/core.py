@@ -27,7 +27,8 @@ from mirage.core.generic.rewrite import append_through_spool
 from mirage.errors import FsCondition, classify
 from mirage.errors.fs import ebadf, eexist, einval, eisdir, enoent, enotdir
 from mirage.errors.types import NoMountError, OperationNotSupportedError
-from mirage.io.spool import MEMORY_LIMIT, ByteSlice, ByteSpool
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSlice, ByteSpool
 from mirage.io.types import ByteSource
 from mirage.mount.constants import (
     FSTAT_ROW_SECONDS,
@@ -946,7 +947,7 @@ class MountCore:
         """Keep a write on its handle: one that starts inside the last run
         or right at its end folds into it, so a stream of writes stays
         one run; any other starts a run of its own, laid over the earlier
-        ones in order. Past ``MEMORY_LIMIT`` held in memory, the handle's
+        ones in order. Past ``SPOOL_MEMORY_LIMIT`` held in memory, the handle's
         runs move to its spool, and a stream goes on at the spool's end.
         A spool append starts before this yields, so it is queued in the
         spool ahead of any read of the window it publishes.
@@ -992,7 +993,7 @@ class MountCore:
     @staticmethod
     async def _spill(ctx: Handle, growth: int) -> None:
         """Move a handle's runs held in memory to its spool once they hold
-        more than ``MEMORY_LIMIT``. Each takes its place in the spool
+        more than ``SPOOL_MEMORY_LIMIT``. Each takes its place in the spool
         before the spool has its bytes, in one append, so a write or a
         read meanwhile finds the run where it will be.
 
@@ -1002,7 +1003,7 @@ class MountCore:
         """
         if ctx.buffered_bytes is not None:
             ctx.buffered_bytes += growth
-            if ctx.buffered_bytes <= MEMORY_LIMIT:
+            if ctx.buffered_bytes <= SPOOL_MEMORY_LIMIT:
                 return
         held = [
             (index, run)
@@ -1010,7 +1011,7 @@ class MountCore:
             if isinstance(run, bytearray)
         ]
         ctx.buffered_bytes = sum(len(run) for _, run in held)
-        if ctx.buffered_bytes <= MEMORY_LIMIT:
+        if ctx.buffered_bytes <= SPOOL_MEMORY_LIMIT:
             return
         retired = None
         if ctx.spool is None or (

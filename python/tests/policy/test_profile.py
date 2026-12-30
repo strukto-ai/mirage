@@ -22,8 +22,9 @@ from pydantic import ValidationError
 from mirage.bridge.sync import handed
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.specs import cli_spec_for
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.execution.job.table import JobTable
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.types import IOResult
@@ -62,7 +63,7 @@ from mirage.types import (
     PathSpec,
     ShowEntry,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.agent.io_text import with_decision

@@ -19,13 +19,13 @@ import {
   extractHeader,
   getAttachment,
   getMessageRaw,
-  type GmailPayload,
   parseAddress,
   processMessage,
 } from './messages.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
 import { rstripChars } from '../../utils/text.ts'
 import { lossyText } from '../../shell/bytes.ts'
+import type { GmailAttachment, GmailExtras, GmailPayload } from './types.ts'
 
 const ENC = new TextEncoder()
 
@@ -33,25 +33,7 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return rstripChars(encodeBase64(bytes), '=').replace(/\+/g, '-').replace(/\//g, '_')
 }
 
-/** One file a message carries. */
-export interface Attachment {
-  filename: string
-  mimeType: string
-  data: Uint8Array
-}
-
-/**
- * What a message carries beyond its body: more recipients, as comma-separated
- * addresses, and files.
- */
-export interface Extras {
-  to: string
-  cc: string
-  bcc: string
-  attachments: Attachment[]
-}
-
-const NO_EXTRAS: Extras = { to: '', cc: '', bcc: '', attachments: [] }
+const NO_EXTRAS: GmailExtras = { to: '', cc: '', bcc: '', attachments: [] }
 
 // One address of a header's list, whose quoted name may hold a comma.
 const MAILBOX = /(?:"(?:\\.|[^"\\])*"|[^,"])+/gu
@@ -82,7 +64,7 @@ function filenameParameter(name: string): string {
   return `filename*=utf-8''${escaped}`
 }
 
-function attachmentPart(attachment: Attachment): string[] {
+function attachmentPart(attachment: GmailAttachment): string[] {
   const name = lossyText(attachment.filename)
   return [
     `Content-Type: ${attachment.mimeType || mimeTypeFor(name)}`,
@@ -100,7 +82,7 @@ function joined(...values: string[]): string {
 function buildMime(
   headers: Record<string, string>,
   body: string,
-  extras: Extras = NO_EXTRAS,
+  extras: GmailExtras = NO_EXTRAS,
 ): string {
   const lines: string[] = ['MIME-Version: 1.0']
   const recipients = {
@@ -127,7 +109,7 @@ export async function sendMessage(
   to: string,
   subject: string,
   body: string,
-  extras: Extras = NO_EXTRAS,
+  extras: GmailExtras = NO_EXTRAS,
 ): Promise<unknown> {
   const mime = buildMime({ To: to, Subject: subject }, body, extras)
   const raw = base64UrlEncode(ENC.encode(mime))
@@ -150,7 +132,7 @@ function email(mailbox: string): string {
  */
 function replyRecipients(
   headers: Parameters<typeof extractHeader>[0],
-  extras: Extras,
+  extras: GmailExtras,
   own: string | null,
 ): { to: string; cc: string; bcc: string } {
   const sender = extractHeader(headers, 'From')
@@ -189,7 +171,7 @@ async function reply(
   tokenManager: TokenManager,
   messageId: string,
   body: string,
-  extras: Extras,
+  extras: GmailExtras,
   own: string | null,
 ): Promise<unknown> {
   const rawMsg = await getMessageRaw(tokenManager, messageId)
@@ -217,7 +199,7 @@ export async function replyMessage(
   tokenManager: TokenManager,
   messageId: string,
   body: string,
-  extras: Extras = NO_EXTRAS,
+  extras: GmailExtras = NO_EXTRAS,
 ): Promise<unknown> {
   return reply(tokenManager, messageId, body, extras, null)
 }
@@ -227,7 +209,7 @@ export async function replyAllMessage(
   tokenManager: TokenManager,
   messageId: string,
   body: string,
-  extras: Extras = NO_EXTRAS,
+  extras: GmailExtras = NO_EXTRAS,
 ): Promise<unknown> {
   const url = `${gmailBase(tokenManager)}/users/me/profile`
   const profile = (await googleGet(tokenManager, url)) as { emailAddress: string }
@@ -235,7 +217,7 @@ export async function replyAllMessage(
 }
 
 /** The files whose bytes came with the message, so have no ID. */
-function inlineFiles(payload: GmailPayload | undefined): Attachment[] {
+function inlineFiles(payload: GmailPayload | undefined): GmailAttachment[] {
   return (payload?.parts ?? []).flatMap((part) => {
     const { filename = '', mimeType = '', body } = part
     if (filename === '') return inlineFiles(part)
@@ -249,7 +231,7 @@ export async function forwardMessage(
   messageId: string,
   to: string,
   body = '',
-  extras: Extras = NO_EXTRAS,
+  extras: GmailExtras = NO_EXTRAS,
 ): Promise<unknown> {
   const raw = await getMessageRaw(tokenManager, messageId)
   const processed = processMessage(raw)
@@ -262,7 +244,7 @@ export async function forwardMessage(
     `Date: ${processed.date}\n` +
     `Subject: ${processed.subject}\n\n` +
     processed.body_text
-  const carried: Attachment[] = []
+  const carried: GmailAttachment[] = []
   for (const found of processed.attachments) {
     const data = await getAttachment(tokenManager, messageId, found.id, found.size)
     carried.push({ filename: found.filename, mimeType: found.mime_type, data })

@@ -14,7 +14,7 @@
 
 import type { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
-import { Command } from '../../commands/config.ts'
+import { Command } from '../../commands/types.ts'
 import { DEV_COMMANDS } from '../../commands/builtin/dev/index.ts'
 
 // The shell commands of each builtin VFS class, kept on the class itself:

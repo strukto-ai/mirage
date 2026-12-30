@@ -34,13 +34,13 @@ from mirage.server.metrics import refused
 from mirage.server.registry import WorkspaceEntry, WorkspaceRegistry
 from mirage.server.requests import RequestTable
 from mirage.server.rpc.constants import (
+    CANCEL_REQUEST,
     RPC_INTERNAL_ERROR,
     RPC_INVALID_REQUEST,
     RPC_PARSE_ERROR,
+    RPC_REQUEST_CANCELLED,
 )
 from mirage.server.rpc.server import (
-    CANCEL_REQUEST,
-    RPC_REQUEST_CANCELLED,
     Message,
     MirageRpcServer,
     RpcError,

@@ -1650,10 +1650,10 @@ def selftest_plan_run() -> None:
     )
 
 
-# A consistency case whose target cannot build a shadow workspace used to be
-# skipped with one stderr line and exit 0 on the typescript host only; python
-# has no skip arm. The seam is probed directly because no committed case/target
-# pair lacks a shadow any more, which is exactly when a regression would hide.
+# A consistency case whose target cannot build a shadow workspace fails on both
+# hosts, never a skip with exit 0. The seam is probed directly because no
+# committed case and target lack a shadow, which is when a regression would
+# hide.
 NO_SHADOW_PROBE = (
     "Promise.all([import('./runners/typescript/harness.ts'),\n"
     "  import('./runners/typescript/execution.ts')]).then(async ([m, e]) => {\n"

@@ -38,7 +38,7 @@ from mirage.core.sql.inode import (
 from mirage.core.sql.path import not_listable, target, walk
 from mirage.io.memory import memory_room
 from mirage.types import DirListing, FileStat, MetadataFields, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.types import ReadDirOptions
 
 logger = logging.getLogger(__name__)

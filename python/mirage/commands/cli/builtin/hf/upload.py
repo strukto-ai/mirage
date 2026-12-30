@@ -31,9 +31,9 @@ from mirage.commands.cli.builtin.hf.selection import (
     filter_repo_paths,
     repo_files,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.hf_hub.admin import create_repo
 from mirage.core.hf_hub.client import HfAccountClient, hub_for
 from mirage.core.hf_hub.commit import Addition, commit

@@ -14,8 +14,8 @@
 
 import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '@struktoai/mirage-core/io/cooperative'
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { CHUNK_SIZE } from '@struktoai/mirage-core/io/constants'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { UploadStdin } from './stdin.ts'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
@@ -42,7 +42,7 @@ describe('UploadStdin', () => {
     expect(got.map((c) => Buffer.from(c).toString())).toEqual(['a', 'b'])
   })
 
-  it.each([CAPACITY, CAPACITY * 2])(
+  it.each([PIPE_CAPACITY, PIPE_CAPACITY * 2])(
     'spools a %i-byte upload without waiting for the reader',
     async (capacity) => {
       const upload = new UploadStdin(capacity)
@@ -67,7 +67,7 @@ describe('UploadStdin', () => {
 
   it('discards spooled bytes and drops the rest', async () => {
     const upload = new UploadStdin()
-    for (let i = 0; i < CAPACITY / CHUNK_SIZE; i++)
+    for (let i = 0; i < PIPE_CAPACITY / CHUNK_SIZE; i++)
       await upload.feed(new Uint8Array(CHUNK_SIZE).fill(i))
     await upload.feed(Buffer.from('next'))
     await upload.discard()

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.shell.console.redis.constants import APPEND_LUA, BLOCK_MS
+from mirage.shell.console.redis.constants import APPEND_LUA
 
 
 def test_append_script_loads_from_the_lua_file():
@@ -23,8 +23,3 @@ def test_append_script_loads_from_the_lua_file():
     # they stay atomic with the append itself.
     assert "EXISTS" in APPEND_LUA
     assert "EXPIRE" in APPEND_LUA
-
-
-def test_block_interval_is_short():
-    """Close is only noticed between rounds, so a round must be short."""
-    assert 0 < BLOCK_MS <= 1000

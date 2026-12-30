@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 from mirage.commands.builtin.generic_bind.factory import generic_reading
 from mirage.commands.builtin.utils.links import mount_root
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.dev.constants import ZERO_CHUNK_SIZE
 from mirage.types import PathSpec
 from mirage.workspace.files import Files

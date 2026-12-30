@@ -18,8 +18,8 @@ from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mirage.core.s3.client import S3StorageClient
-from mirage.core.s3.fs.stream import DEFAULT_CHUNK_SIZE
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.core.s3.constants import DEFAULT_CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3VFS, S3Config
 from tests.e2e.s3_mock import S3_SESSION

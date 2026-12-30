@@ -17,8 +17,7 @@ import threading
 
 import pytest
 
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.server.errors import HttpError
 from mirage.server.stdin import LoopStdin, UploadStdin
 
@@ -34,7 +33,7 @@ async def test_an_upload_reads_back_in_order_then_ends():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capacity", [CAPACITY, CAPACITY * 2])
+@pytest.mark.parametrize("capacity", [PIPE_CAPACITY, PIPE_CAPACITY * 2])
 async def test_a_full_upload_spools_without_waiting_for_the_reader(capacity):
     upload = UploadStdin(capacity)
     for i in range(capacity // CHUNK_SIZE):
@@ -57,7 +56,7 @@ async def test_a_full_upload_spools_without_waiting_for_the_reader(capacity):
 @pytest.mark.asyncio
 async def test_discard_drops_spooled_input_and_the_rest():
     upload = UploadStdin()
-    for i in range(CAPACITY // CHUNK_SIZE):
+    for i in range(PIPE_CAPACITY // CHUNK_SIZE):
         await upload.feed(bytes([i]) * CHUNK_SIZE)
     await asyncio.wait_for(upload.feed(b"next"), 5)
     await upload.discard()

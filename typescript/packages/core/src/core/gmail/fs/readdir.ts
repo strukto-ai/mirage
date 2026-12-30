@@ -14,17 +14,18 @@
 
 import type { GmailServiceClient } from '../client.ts'
 import { boundedMap } from '../../../concurrency/limiter.ts'
-import { NAME_MAX_BYTES, byteLength, sanitizeLabel } from '../../../utils/sanitize.ts'
+import { byteLength, sanitizeLabel } from '../../../utils/sanitize.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
 import { makeReaddir, type Listed } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
-import type { GmailMessageRaw } from '../messages.ts'
+import type { GmailMessageRaw } from '../types.ts'
 import { extractAttachments, extractHeader, messageJsonBytes } from '../messages.ts'
 import { detectScope } from '../scope.ts'
 import { globSpan, hasGlobSpan } from '../../../utils/glob_walk.ts'
 import { dateDirToGmailQuery, spanToGmailQuery } from '../date_query.ts'
+import { NAME_MAX_BYTES } from '../../../utils/constants.ts'
 
 const TITLE_MAX = 80
 export const MSG_SUFFIX = '.gmail.json'

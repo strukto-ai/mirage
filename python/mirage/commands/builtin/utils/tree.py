@@ -15,6 +15,7 @@
 import logging
 from collections.abc import AsyncGenerator, Iterable
 
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.errors import UsageError
 from mirage.errors.classify import classify
 from mirage.errors.types import FsCondition
@@ -22,10 +23,6 @@ from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
-
-# A walk that yields what it finds, and for a directory below it the walk
-# of that directory.
-type Nested[T] = AsyncGenerator[T | Nested[T], None]
 
 # The conditions under which a guard's path reaches no directory to walk.
 _REPORTED_BY_WALK = (

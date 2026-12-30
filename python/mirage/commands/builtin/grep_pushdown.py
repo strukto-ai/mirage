@@ -12,17 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 from pydantic import TypeAdapter
 
-from mirage.commands.builtin.grep_binary import GrepFlags
-from mirage.commands.builtin.look_ahead import NextReads
 from mirage.commands.builtin.rg_glob import IgnoreRules
-from mirage.commands.builtin.rg_search import RgFlags
-from mirage.commands.builtin.types import RegexSyntax
+from mirage.commands.builtin.types import (
+    EnterFolder,
+    FolderSearch,
+    FolderWalk,
+    GrepFlags,
+    NextReads,
+    RegexSyntax,
+    RgFlags,
+)
 from mirage.rs.stream import OpenStream
 from mirage.types import (
     PathSpec,
@@ -130,28 +135,6 @@ def rg_originals(
     )
 
 
-class FolderListing(Protocol):
-    """The folders below an operand, listed from a search index's pages."""
-
-    def children(self, folder: str) -> AsyncGenerator[str, None]:
-        """A folder's entries, as the pages reach them.
-
-        Args:
-            folder (str): the folder's virtual path.
-        """
-        ...
-
-    async def names_up_to(self, folder: str, last: str) -> list[str]:
-        """The names in a folder up to a last one that the page at hand
-        knows, before its first entry.
-
-        Args:
-            folder (str): the folder's virtual path.
-            last (str): the last name wanted.
-        """
-        ...
-
-
 def folder_name(folder: PathSpec) -> str:
     """How a message names a folder operand: as typed, or ``.`` where the
     line named none. A typed empty path, which names no file, stays empty.
@@ -161,44 +144,6 @@ def folder_name(folder: PathSpec) -> str:
     """
     unnamed = folder.raw_path == "" and folder.walk_error is None
     return "." if unnamed else folder.raw_path
-
-
-@dataclass(frozen=True, slots=True)
-class FolderRefused:
-    """A folder operand whose mount refused the search or whose index failed:
-    it is reported and the search goes on.
-
-    Args:
-        message (str): what the mount or its index said.
-    """
-
-    message: str
-
-
-@dataclass(frozen=True, slots=True)
-class FolderOverLimit:
-    """A folder operand only an index may search, by its mount's walk limit,
-    and none did."""
-
-
-@dataclass(frozen=True, slots=True)
-class FolderWalk:
-    """A folder operand to walk.
-
-    Args:
-        listing (FolderListing | None): how a search index's pages list it,
-            None to list with ``readdir``.
-    """
-
-    listing: FolderListing | None
-
-
-# What a walk does with a folder operand.
-type FolderSearch = FolderRefused | FolderOverLimit | FolderWalk
-
-# Takes a walk into a folder operand, leaves the one before and answers what to
-# do there.
-type EnterFolder = Callable[[str], Awaitable[FolderSearch]]
 
 
 async def list_folder(folder: str) -> FolderSearch:

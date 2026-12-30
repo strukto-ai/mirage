@@ -18,14 +18,9 @@ import { type OpTimer, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
-import {
-  type ExistsFn,
-  type ObjectStoreDriver,
-  type PairFn,
-  refused,
-  requireHook,
-} from '../driver.ts'
+import { refused, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
+import type { ExistsFn, ObjectStoreDriver, PairFn } from '../types.ts'
 
 /**
  * Account for a copy onto `dst`: the change is recorded, so a snapshot drops

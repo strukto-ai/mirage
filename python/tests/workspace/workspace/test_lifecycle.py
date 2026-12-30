@@ -30,8 +30,8 @@ from mirage.cache.index.config import (
     RedisIndexConfig,
 )
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Command
 from mirage.commands.spec import Argument, CommandSpec
+from mirage.commands.types import Command
 from mirage.core.api.client import SessionPool
 from mirage.execution.job import JobState
 from mirage.execution.ram import RAMExecutionStore
@@ -57,7 +57,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

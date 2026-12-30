@@ -22,6 +22,14 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.config import global_sources
+from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
+    IDENTITY,
+    REMOTE_PREFIX,
+    TAG_PREFIX,
+    UNREACHABLE,
+    ZERO,
+)
 from mirage.commands.cli.builtin.git.errors import (
     FetchHeadReadOnlyError,
     GitError,
@@ -34,16 +42,8 @@ from mirage.commands.cli.builtin.git.objects import (
     add_shallow,
 )
 from mirage.commands.cli.builtin.git.pack import store_pack
-from mirage.commands.cli.builtin.git.reflog import (
-    IDENTITY,
-    ZERO,
-    append,
-    entry,
-)
+from mirage.commands.cli.builtin.git.reflog import append, entry
 from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
-    REMOTE_PREFIX,
-    TAG_PREFIX,
     delete_ref,
     mapped,
     parse_refspec,
@@ -60,7 +60,6 @@ from mirage.commands.cli.builtin.git.repo import (
 from mirage.commands.cli.builtin.git.revparse import refs_named
 from mirage.commands.cli.builtin.git.session import prepared
 from mirage.commands.cli.builtin.git.transport import (
-    Advertisement,
     HttpTransport,
     LocalTransport,
     check_depth,
@@ -69,7 +68,11 @@ from mirage.commands.cli.builtin.git.transport import (
     open_transport,
     transport_depth,
 )
-from mirage.commands.cli.builtin.git.types import Refspec, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    Advertisement,
+    Refspec,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     columns,
@@ -77,8 +80,8 @@ from mirage.commands.cli.builtin.git.util import (
     require_vfs,
     start_point,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
@@ -100,11 +103,6 @@ REFCOL_MIN = 10
 # column at core.abbrev=12 as well, and a 24-character one at neither.
 ROW_LEAD = len(" * ") + 2 * 7 + 3 + len(" ")
 ROW_ARROW = len(" -> ")
-UNREACHABLE = (
-    "fatal: Could not read from remote repository.\n\n"
-    "Please make sure you have the correct access rights\n"
-    "and the repository exists."
-)
 NO_REMOTE = (
     "No remote repository specified.  Please, specify either a URL "
     "or a\nremote name from which new revisions should be fetched."

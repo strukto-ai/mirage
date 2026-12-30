@@ -88,12 +88,3 @@ export function joinRaw(path: string, cwd: string): string {
   while (end > 0 && cwd[end - 1] === '/') end -= 1
   return `${cwd.slice(0, end)}/${path}`
 }
-
-// The operand as typed, which is what -P has to resolve. A relative operand
-// arrives as a PathSpec whose `virtual` was already normalized against cwd
-// (expand/classify/relative.ts), losing its `..` before cd is reached;
-// `rawPath` keeps the spelling.
-export function typedPath(val: string | PathSpec): string {
-  if (typeof val === 'string') return val
-  return val.rawPath || val.virtual
-}

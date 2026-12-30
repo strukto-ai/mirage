@@ -13,19 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_BODY_BYTES } from '../../io/memory.ts'
+import { MAX_BODY_BYTES } from '../../io/constants.ts'
 import { ResponseTooLargeError } from '../api/errors.ts'
-import { ERROR_BODY_BYTES } from '../api/client.ts'
+import { ERROR_BODY_BYTES } from '../api/constants.ts'
 import { GitHubClient } from './client.ts'
 import { API_VERSION } from './constants.ts'
 import { login } from './repo.ts'
-import {
-  GitHubApiError,
-  GitHubConnectionError,
-  graphqlUrl,
-  HttpGitHubTransport,
-  uploadAttachment,
-} from './transport.ts'
+import { graphqlUrl, HttpGitHubTransport, uploadAttachment } from './transport.ts'
+import { GitHubApiError, GitHubConnectionError } from './errors.ts'
 
 interface Seen {
   url: string

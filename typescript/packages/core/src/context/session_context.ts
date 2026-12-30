@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { eacces, enoent, enotsup, erofs } from '../errors/fs.ts'
-import type { ByteSource, IOResult, OpenedStat, OpReport } from '../io/types.ts'
+import type { IOResult, OpenedStat, OpReport } from '../io/types.ts'
 import type { OpRecord } from '../observe/record.ts'
 import type {
   CommandContext,
@@ -44,8 +44,9 @@ import { rstripSlash } from '../utils/slash.ts'
 import type { SessionAccess } from '../view/types.ts'
 import type { EvaluationContext } from '../workspace/evaluation.ts'
 import type { SessionState } from '../workspace/session/session.ts'
-import type { ExecutionNode } from '../workspace/types.ts'
 import { getLogger } from '../utils/log.ts'
+import type { ListingRead, RedirectRunner } from './types.ts'
+import { ENOENT_REASON, DEFAULT_UMASK } from './constants.ts'
 
 const logger = getLogger('mirage.context.session_context')
 
@@ -57,26 +58,6 @@ export abstract class SessionOwner {
 
 /** Where a refusal an entry point raises is noted for the line running it. */
 export type DecisionSink = (decision: PolicyDecision) => void
-
-/** Runs a prepared command under ordered redirects, gating each target. */
-export type RedirectResult = [ByteSource | null, IOResult, ExecutionNode]
-export type RedirectRun = (
-  stdin: ByteSource | null,
-  sink: JobConsole | undefined,
-  paths: readonly PathSpec[],
-) => Promise<RedirectResult>
-/** The gate is shown the redirect that opens the last target, null when no one redirect does. */
-export type RedirectGuard = (
-  paths: readonly PathSpec[],
-  stdin: ByteSource | null,
-  opening: Redirect | null,
-) => Promise<RedirectResult | null>
-export type RedirectRunner = (
-  run: RedirectRun,
-  guard: RedirectGuard | undefined,
-  name: string,
-  args: readonly string[],
-) => Promise<RedirectResult>
 
 /**
  * One running line: its signal and the sessions its statements stamp
@@ -126,17 +107,6 @@ export interface PinnedHead {
 /** Identity for scratch data shared only by calls within one command. */
 export interface CommandKey {
   readonly started: number
-}
-
-/** Whether this read may use a listing and whether it did. */
-export interface ListingRead {
-  /**
-   * Ask the service, for what it holds now, past what the running command
-   * keeps of its earlier answers.
-   */
-  readonly direct: boolean
-  readonly path?: string
-  reused: boolean
 }
 
 /**
@@ -256,10 +226,6 @@ export type CallerDispatchFn = (
   report?: OpReport,
   caller?: Caller,
 ) => Promise<[unknown, IOResult]>
-
-// Why execvp could not run a program it found no file for, as a program that
-// execs one reports it.
-export const ENOENT_REASON = 'No such file or directory'
 
 const UNBOUND: Caller = {
   session: null,
@@ -786,8 +752,6 @@ function sessionMode(mountPrefix: string): MountMode {
   return mode
 }
 
-export const DEFAULT_UMASK = 0o022
-
 /** The owner's creation mask, or the ambient mask when no owner is supplied.
  * Unbound browser calls OR every live session's mask so an overlapping
  * wider session cannot relax permissions. No live session means bash's default. */
@@ -1039,7 +1003,7 @@ export function noteDecision(decision: PolicyDecision): void {
  * Selected among every live binding by the path itself, the longest prefix
  * covering it winning as the mount table routes, so on the fallback storage
  * a concurrent command on another mount cannot lend its probe to this one.
- * Mirrors Python's get_walk_probe.
+ * Mirrors Python's walk_probe_for.
  */
 export function walkProbeFor(virtual: string): WalkProbe | null {
   const v = norm(virtual)

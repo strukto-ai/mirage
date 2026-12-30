@@ -26,8 +26,8 @@ from mirage.commands.builtin.general.interpreter import (
     run_output,
     runtime_version,
 )
-from mirage.commands.config import Context
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.commands.types import Context
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import IOResult, materialize

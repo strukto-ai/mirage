@@ -16,12 +16,7 @@ import { fsStrerror, isEisdir, isFsError } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
-
-/**
- * A `--random-source` file that could not hand out the bytes asked for,
- * worded as the command says it, without the trailing newline.
- */
-export class RandomSourceError extends Error {}
+import { RandomSourceError } from '../errors.ts'
 
 /**
  * The bytes a `--random-source` file hands out, in order, read only as they

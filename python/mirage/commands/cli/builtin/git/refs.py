@@ -27,9 +27,16 @@ from dulwich.refs import (
 )
 
 from mirage.commands.cli.builtin.git.constants import (
+    ALL_REFS,
+    BRANCH_PREFIX,
     GITDIR_FILE,
     HEAD,
     HEAD_REF,
+    MAX_SYMREF_DEPTH,
+    REFS_DIR,
+    REMOTE_PREFIX,
+    SYMREF_PREFIX,
+    TAG_PREFIX,
     WORKTREES,
 )
 from mirage.commands.cli.builtin.git.errors import BadRefNameUpdateError
@@ -48,31 +55,20 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
+from mirage.utils.constants import GLOB_CHARS
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.glob_walk import GLOB_CHARS
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
-HEAD_FILE = "HEAD"
 PACKED_REFS = "packed-refs"
-REFS_DIR = "refs"
-SYMREF_PREFIX = "ref: "
-BRANCH_PREFIX = "refs/heads/"
-TAG_PREFIX = "refs/tags/"
-REMOTE_PREFIX = "refs/remotes/"
-# The options that name refs rather than one revision, and where the
-# ones that name a kind of ref look.
-ALL_REFS = "--all"
 GLOB_OPTION = "--glob"
-EXCLUDE_OPTION = "--exclude"
 REF_NAMESPACES = {
     "--branches": BRANCH_PREFIX,
     "--tags": TAG_PREFIX,
     "--remotes": REMOTE_PREFIX,
 }
-MAX_SYMREF_DEPTH = 5
 SAFE_ONE_LEVEL = re.compile(r"[A-Z_]+")
 HEX_ID = re.compile(r"[0-9a-f]{40}")
 
@@ -148,7 +144,7 @@ async def read_head(vfs: Files, gitdir: PathSpec) -> HeadRef:
         vfs (Files): the session's files.
         gitdir (PathSpec): absolute virtual path of the ``.git`` directory.
     """
-    raw = await read_file(vfs, gitdir.join(HEAD_FILE))
+    raw = await read_file(vfs, gitdir.join(HEAD))
     text = decode_text(raw).strip()
     if not text.startswith(SYMREF_PREFIX):
         return HeadRef(branch=None, ref=None, commit=text or None)
@@ -293,7 +289,7 @@ async def set_head(vfs: Files, gitdir: PathSpec, ref: str) -> None:
     """
     await write_file(
         vfs,
-        gitdir.join(HEAD_FILE),
+        gitdir.join(HEAD),
         encode_text(f"{SYMREF_PREFIX}{ref}\n"),
     )
 
@@ -307,7 +303,7 @@ async def detach_head(vfs: Files, gitdir: PathSpec, sha: bytes) -> None:
             directory.
         sha (bytes): hex object id to check out.
     """
-    await write_file(vfs, gitdir.join(HEAD_FILE), sha + b"\n")
+    await write_file(vfs, gitdir.join(HEAD), sha + b"\n")
 
 
 class RefTable(DictRefsContainer):
@@ -407,12 +403,12 @@ async def other_heads(
     for name, gitdir in checkouts:
         if gitdir.virtual == location.gitdir.virtual:
             continue
-        value = await raw_ref(vfs, gitdir, RefTable({}), HEAD_FILE)
+        value = await raw_ref(vfs, gitdir, RefTable({}), HEAD)
         if value is not None and value.startswith(SYMREF_PREFIX):
             branch = value.removeprefix(SYMREF_PREFIX).strip()
             value = await raw_ref(vfs, gitdir, table, branch)
         if value is not None and HEX_ID.fullmatch(value):
-            heads.append((f"{name}/{HEAD_FILE}", gitdir, value.encode()))
+            heads.append((f"{name}/{HEAD}", gitdir, value.encode()))
     return heads
 
 

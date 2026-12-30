@@ -21,7 +21,7 @@ import { strategyFor } from '../commands/builtin/generic/crossmount/detect.ts'
 import { Strategy } from '../commands/builtin/generic/crossmount/types.ts'
 import { generic, GENERIC_COMMANDS } from '../commands/builtin/generic_bind/factory.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { type CommandFn, type CommandFnResult, type Context, command } from '../commands/config.ts'
+import type { CommandFn, CommandFnResult, Context } from '../commands/types.ts'
 import { FlagView } from '../commands/spec/flag_view.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
@@ -34,6 +34,7 @@ import { Dispatcher } from './dispatcher/dispatcher.ts'
 import { Files } from './files.ts'
 import { Workspace } from './workspace/workspace.ts'
 import { buildRuntime } from '../runtime/table.ts'
+import { command } from '../commands/registry.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

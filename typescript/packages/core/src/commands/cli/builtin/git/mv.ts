@@ -20,7 +20,7 @@ import { sessionVisibility } from '../../../../context/session_context.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { eacces, isRefusal } from '../../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GIT_DIR, GITLINK } from './constants.ts'
 import {
@@ -47,8 +47,8 @@ import {
 import type { Repo } from './repo.ts'
 import { checkPlace, checkRules, refuseEscapes } from './seen.ts'
 import { opened } from './session.ts'
-import { checkModules, editSection, type Links, links, relink, stageModules } from './submodules.ts'
-import type { IndexState, RepoLocation, StagedEntry } from './types.ts'
+import { checkModules, editSection, links, relink, stageModules } from './submodules.ts'
+import type { IndexState, RepoLocation, StagedEntry, SubmoduleLinks } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { moveReveals } from '../../../../utils/hidden.ts'
@@ -116,7 +116,7 @@ export class Move {
   /** A folder that lands beyond a symlink, where git moves no file. */
   beyond = false
   /** What names a submodule's folder. */
-  links: Links = { places: [], warned: [], fault: null }
+  links: SubmoduleLinks = { places: [], warned: [], fault: null }
   /** A rename that failed, which `-k` goes on past. */
   failed = false
 

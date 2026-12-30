@@ -18,7 +18,7 @@ import posixpath
 from collections.abc import Sequence
 from functools import partial
 
-from mirage.commands.builtin.generic.cp import dest_kind
+from mirage.commands.builtin.generic.cp.operands import dest_kind
 from mirage.commands.builtin.utils.paths import dispatch_stat, walk_spelling
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
@@ -28,7 +28,7 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import DotWalkLoop, FsCondition
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileType, Follow, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import FollowOperands, NamespaceLinks
 from mirage.workspace.executor.builtins.shared import fail
 from mirage.workspace.executor.builtins.types import Result

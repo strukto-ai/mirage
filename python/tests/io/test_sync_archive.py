@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.errors import SyncArchiveError
 from mirage.io.sync_archive import (
     ArchiveBody,

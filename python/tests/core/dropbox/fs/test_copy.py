@@ -14,8 +14,8 @@
 
 import pytest
 
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fs.copy import copy, dir_copy
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 COPY_ROUTE = "/2/files/copy_v2"

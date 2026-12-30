@@ -14,7 +14,7 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import { usageHint } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { isProgramInvocation } from '../../../../context/session_context.ts'
 import { OutputStream } from '../../../../io/stream.ts'
 import { IOResult } from '../../../../io/types.ts'

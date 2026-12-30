@@ -17,8 +17,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage.core.langfuse.client import LangfuseClient
+from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.core.langfuse.fs.stat import stat
-from mirage.core.langfuse.transport import LangfuseApiError
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig

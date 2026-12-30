@@ -15,8 +15,8 @@
 import type { DiscordClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
-import { TEXT_CHANNEL_TYPES, type DiscordChannel } from './channels.ts'
-import { DiscordApiError } from './transport.ts'
+import type { DiscordChannel } from './types.ts'
+import { DiscordApiError } from './errors.ts'
 import {
   CHANNEL_EVENTS,
   CHAT_FILE,
@@ -26,6 +26,7 @@ import {
   MESSAGE_EVENTS,
   REACTION_EVENTS,
   THREAD_TYPES,
+  TEXT_CHANNEL_TYPES,
 } from './constants.ts'
 import { channelDirname, guildDirname, snowflakeToDate } from './entry.ts'
 import { fileBlobName, isListed } from './files.ts'

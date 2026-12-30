@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import (
     Caller,
     awaits_as,

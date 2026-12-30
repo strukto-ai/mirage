@@ -13,10 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.gdrive.fingerprint import (
-    NATIVE_RESOURCE_TYPES,
-    drive_fingerprint,
-)
+from mirage.core.gdrive.constants import NATIVE_RESOURCE_TYPES
+from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.read import file_entry
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import FileStat, PathSpec

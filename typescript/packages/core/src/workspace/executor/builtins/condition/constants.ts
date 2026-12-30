@@ -70,3 +70,7 @@ export const FILE_UNARY = new Set([
 ])
 export const BINARY_OPS = new Set([...STRING_BINARY, ...NUMERIC_BINARY, ...FILE_PAIR_BINARY])
 export const UNARY_OPS = new Set([...STRING_UNARY, ...SESSION_UNARY, ...FILE_UNARY])
+
+// The names test's words are read under: `test`, `[` (a command word, as in
+// `command [ -e x ]`, or the shell's own `[ ]`) and the leaves of `[[ ]]`.
+export const TEST_NAMES: ReadonlySet<string> = new Set(['test', '[', '[['])

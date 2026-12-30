@@ -26,17 +26,9 @@ from mirage.config import (
     resolve_secrets,
 )
 from mirage.policy import AskHandler
+from mirage.server.constants import WORKSPACE_CONFIG_CANDIDATES
 from mirage.utils.ids import new_workspace_id
 from mirage.workspace.workspace import Workspace
-
-WORKSPACE_CONFIG_CANDIDATES = (
-    ".mirage/workspace.yaml",
-    ".mirage/workspace.yml",
-    "workspace.yaml",
-    "workspace.yml",
-    "mirage.yaml",
-    "mirage.yml",
-)
 
 DEFAULT_ENV_NAMES = ("MIRAGE_CONFIG",)
 

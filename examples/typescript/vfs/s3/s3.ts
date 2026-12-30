@@ -123,7 +123,7 @@ async function keyPrefixMount(): Promise<void> {
   await run('grep -n queue-operation /deep/example.jsonl | head -n 1')
   await run('grep -v queue-operation /deep/example.jsonl | wc -l')
 
-  // ── rg (the formerly-broken double-prefix case) ──
+  // ── rg ──
   console.log('\n[rg]')
   await run('rg -l mirage /deep')
   await run('rg -c mirage /deep/example.json')

@@ -15,7 +15,7 @@
 import type { GmailServiceClient } from './client.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
-import { GoogleApiError } from '../google/client.ts'
+import { GoogleApiError } from '../google/errors.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
 import { readdir } from './fs/readdir.ts'

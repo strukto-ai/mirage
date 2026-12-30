@@ -43,29 +43,25 @@ from mirage.server.mcp.server import (
     tool_response,
 )
 from mirage.server.rpc.constants import (
+    CANCEL_REQUEST,
     RPC_INTERNAL_ERROR,
     RPC_INVALID_PARAMS,
     RPC_INVALID_REQUEST,
     RPC_METHOD_NOT_FOUND,
     RPC_NOT_FOUND,
     RPC_PARSE_ERROR,
+    RPC_REQUEST_CANCELLED,
 )
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall
 from mirage.types import JsonValue
-from mirage.workspace.agent.operations import (
-    MCPTool,
-    MirageToolOperations,
-    ToolResult,
-)
+from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.workspace import Workspace
 from mirage.workspace.workspace.workspace import Session
 
 logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "1"
-CANCEL_REQUEST = "$/cancelRequest"
-RPC_REQUEST_CANCELLED = -32800
-
 T = TypeVar("T")
 Params = Mapping[str, JsonValue]
 Message = Mapping[str, JsonValue]

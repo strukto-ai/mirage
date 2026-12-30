@@ -19,7 +19,7 @@ from contextlib import aclosing
 from functools import partial
 from typing import Any
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import settle
 from mirage.context.session_context import (
     current_caller,
@@ -423,7 +423,7 @@ def exec_refusal(
         )
         if allowed:
             return None
-        display = script.raw_path or script.virtual
+        display = script.raw_path
         return _failed(
             label, f"{display}: not in EXEC mode", CANNOT_EXECUTE_STATUS
         )

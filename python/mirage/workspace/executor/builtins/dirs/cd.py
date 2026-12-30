@@ -25,20 +25,15 @@ from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.voice import shell_voice
-from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import (
-    CycleError,
-    dotted_spelling,
-    posix_normpath,
-    resolve_path,
-)
+from mirage.types import FileStat, FileType, PathSpec, word_text
+from mirage.utils.errors import CycleError
+from mirage.utils.path import dotted_spelling, posix_normpath, resolve_path
 from mirage.workspace.executor.builtins.dirs.dirs import (
     join_raw,
     resolve_target,
     split_mode_options,
-    typed_path,
 )
-from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
+from mirage.workspace.executor.builtins.scope import scope_path
 from mirage.workspace.executor.builtins.shared import builtin_usage
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.expand.classify import classify_bare_path
@@ -167,15 +162,15 @@ async def handle_cd(
     follow: Callable[[str], str] | None = None,
     physical: bool = False,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    raw = _scope_path(path)
+    raw = scope_path(path)
     # bash's refusals quote an operand that does not show as it is.
-    named = session.vars.shell.shown(typed_path(path))
+    named = session.vars.shell.shown(word_text(path))
     # `-L` joins a relative operand to the name the shell is *spelling*,
     # `-P` to the one it resolves to: from a logical /data/lk whose target
     # is /data/deep/real, bash sends `cd -L ..` to /data and `cd -P ..` to
     # /data/deep.
     base = session.cwd if physical else logical_cwd(session)
-    candidates = _cd_candidates(typed_path(path), cdpath_target, session, base)
+    candidates = _cd_candidates(word_text(path), cdpath_target, session, base)
     error: str | None = None
     for candidate, announce, dotted in candidates:
         # bash simplifies `..` textually under `-L`, but only once each
@@ -219,7 +214,7 @@ async def handle_cd(
             return _cd_success(
                 session, "/", logical, spelled, raw, print_path or announce
             )
-        scope = _to_scope(resolved)
+        scope = PathSpec.from_str_path(resolved)
         s = None
         not_found = False
         try:

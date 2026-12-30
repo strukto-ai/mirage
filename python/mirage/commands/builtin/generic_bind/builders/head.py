@@ -25,7 +25,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.builtin.utils.links import mounts_of
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.observe.context import revision_for
@@ -113,7 +113,7 @@ async def head(
     )
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "head",
     head,
     aggregate=header_aggregate,

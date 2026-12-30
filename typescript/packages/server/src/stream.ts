@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { CHUNK_SIZE } from '@struktoai/mirage-core/io/cooperative'
+import { CHUNK_SIZE } from '@struktoai/mirage-core/io/constants'
 import type { StreamName } from '@struktoai/mirage-core/io/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import type { LineRequest, RequestTable } from './requests.ts'

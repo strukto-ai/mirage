@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.commands.cli.builtin.git.changes import DELETED, MODIFIED
+from mirage.commands.cli.builtin.git.constants import DELETED, MODIFIED
 from mirage.commands.cli.builtin.git.errors import (
     NotRecursiveError,
     PathspecError,

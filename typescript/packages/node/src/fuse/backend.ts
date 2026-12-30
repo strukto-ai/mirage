@@ -17,15 +17,9 @@ import { KERNEL_BACKENDS, MountBackend, MountMode } from '@struktoai/mirage-core
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { FSKIT_MOUNT_ROOT } from './constants.ts'
 
 const logger = getLogger('mirage.fuse.backend')
-
-/**
- * FSKit mounts only under /Volumes. Anywhere else the mount fails with an
- * opaque driver error, so the rule is enforced up front rather than
- * discovered at run time (github.com/strukto-ai/mirage#82).
- */
-export const FSKIT_MOUNT_ROOT = '/Volumes'
 
 /**
  * Coerce a user-supplied backend name into a MountBackend.

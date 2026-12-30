@@ -21,13 +21,14 @@ import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { ManualClock, runWithSystemClock } from '@struktoai/mirage-core/utils/clock'
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
-import * as ClientModule from '@struktoai/mirage-core/core/hf_hub/transport'
+import type * as ClientModule from '@struktoai/mirage-core/core/hf_hub/transport'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { downloadCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 const hubBytesMock = vi.hoisted(() => vi.fn())
 const fetchTreeMock = vi.hoisted(() => vi.fn())
@@ -335,7 +336,7 @@ describe('what a download refuses and prints', () => {
     }
   })
 
-  const gone = new ClientModule.HfHubError('gone', 404, 'RevisionNotFound')
+  const gone = new HfHubError('gone', 404, 'RevisionNotFound')
   it.each([
     { revision: sha, heads: [sha], previous: false },
     { revision: 'main', heads: [''], previous: false },
@@ -379,9 +380,9 @@ describe('what a download refuses and prints', () => {
   )
 
   it.each([
-    new ClientModule.HfHubError('denied', 403, 'RevisionNotFound'),
-    new ClientModule.HfHubError('missing', 404),
-    new ClientModule.HfHubError('unavailable', 503),
+    new HfHubError('denied', 403, 'RevisionNotFound'),
+    new HfHubError('missing', 404),
+    new HfHubError('unavailable', 503),
     new Error('timeout'),
   ])('propagates other errors during the ref recheck (%s)', async (error) => {
     fetchTreeMock.mockResolvedValue(tree())

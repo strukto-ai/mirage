@@ -12,16 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// The number glibc's strtod reads in the C locale, and strtold with it:
-// blanks (isspace, so CR and TAB count), a sign, then a hex float, a decimal
-// float, inf or infinity, or nan with an optional (chars) tag, any case. The
-// groups are the sign, the hex float, the decimal float, inf and nan. A match
-// is the longest number at the front of a word, which is what strtod
-// consumes; a GNU tool that reads its value through xstrtod refuses any
-// leftover, trailing blanks included.
-export const STRTOD =
-  /^[ \t\n\v\f\r]*([+-]?)(?:(0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?)|((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|([iI][nN][fF](?:[iI][nN][iI][tT][yY])?)|([nN][aA][nN](?:\([0-9A-Za-z_]*\))?))/
-
 // A hex float such as 0x1.8p3, rounded once from its exact mantissa to the
 // nearest double, ties to even, as Python's float.fromhex rounds it, and
 // an infinity past the range. Mirrors Python's _hex_double.

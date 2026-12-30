@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
+import { OPERAND_CONDITIONS, READ_FAILURES, ZERO_LENGTH_NAME } from './constants.ts'
 import { errorVirtualPath, fsError, fsStrerror, isUnopened, virtualOf } from './fs.ts'
 import { posixPhrase } from './posix.ts'
 import { encodeText } from '../shell/bytes.ts'
@@ -167,11 +167,6 @@ const STDIN_ONLY_STEPS: ReadonlyMap<string, string> = new Map([
   ['tee', 'read error'],
   ['tr', 'read error'],
 ])
-
-// wc and du vet every name the way their --files0-from reader does, and
-// refuse an empty one in these words before any open could answer ENOENT
-// for it. Mirrors Python's ZERO_LENGTH_NAME.
-export const ZERO_LENGTH_NAME = 'invalid zero-length file name'
 
 const VETS_EMPTY_NAMES: ReadonlySet<string> = new Set(['du', 'wc'])
 

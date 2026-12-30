@@ -18,6 +18,7 @@ from mirage.workspace.snapshot.api import (
     snapshot,
 )
 from mirage.workspace.snapshot.config import MountArgs
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY, FORMAT_VERSION
 from mirage.workspace.snapshot.drift import (
     ContentDriftError,
     DriftQueue,
@@ -37,11 +38,7 @@ from mirage.workspace.snapshot.state import (
     to_state_dict,
 )
 from mirage.workspace.snapshot.tar_io import read_tar, write_tar
-from mirage.workspace.snapshot.utils import (
-    BLOB_REF_KEY,
-    FORMAT_VERSION,
-    is_safe_blob_path,
-)
+from mirage.workspace.snapshot.utils import is_safe_blob_path
 
 __all__ = [
     "snapshot",

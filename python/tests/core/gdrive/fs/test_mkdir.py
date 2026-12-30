@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.gdrive.fs.mkdir import mkdir
 from mirage.core.gdrive.fs.readdir import readdir
-from mirage.core.google.drive import FOLDER_MIME
+from mirage.core.google.constants import FOLDER_MIME
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.workspace import Workspace

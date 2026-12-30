@@ -6,7 +6,7 @@ import { PathSpec } from '../../types.ts'
 import { GraphDrive } from '../../../tests/fixtures/graph_drive.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { driveLoc } from '../onedrive/transport.ts'
-import { GraphError } from './client.ts'
+import { GraphError } from './errors.ts'
 import { resolveMsGraphConfig } from './config.ts'
 import { DriveLoc, batchTree, copyTree, deltaTree, renameReplace } from './drive.ts'
 

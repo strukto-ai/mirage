@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+export const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource'
+
 // The sessions each workspace holds when the host names no cap: with each
 // session's 128 processes, what a shared host can carry per workspace.
 export const MAX_SESSIONS = 16
@@ -49,3 +51,101 @@ export const SERVER_FULL_FIX = 'stop a workspace, or raise max_workspaces'
 
 // The fix a workspace at its max_sessions names.
 export const SESSION_LIMIT_FIX = 'close a session, or raise max_sessions'
+
+// The routes answered without a credential.
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  '/v1/health',
+  '/v1/daemon/ready',
+  PROTECTED_RESOURCE_PATH,
+])
+
+// The keys the daemon's config file may hold, and the ones read as numbers.
+export const DAEMON_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  'url',
+  'auth_token',
+  'auth_mode',
+  'allowed_hosts',
+  'forwarded_allow_ips',
+  'jwt_alg',
+  'jwt_issuer',
+  'jwt_audience',
+  'jwt_pubkey',
+  'jwt_pubkey_file',
+  'jwt_jwks_url',
+  'jwt_clock_skew_seconds',
+  'jwt_authorized_parties',
+  'login_client_id',
+  'idle_grace_seconds',
+  'graceful_timeout',
+  'max_workspaces',
+  'max_sessions',
+  'max_memory',
+  'max_env',
+  'max_processes',
+  'max_line_seconds',
+  'rate_limits',
+  'policy_file',
+  'resource_store',
+  'port',
+  'ssh_port',
+  'ssh_host',
+  'ssh_host_key_file',
+  'ssh_authorized_keys',
+  'workers',
+  'worker_type',
+])
+export const NUMERIC_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  'idle_grace_seconds',
+  'graceful_timeout',
+  'jwt_clock_skew_seconds',
+  'max_workspaces',
+  'max_sessions',
+  'max_processes',
+  'max_line_seconds',
+  'port',
+  'ssh_port',
+  'workers',
+])
+export const DEFAULT_RATE_LIMITS = 'ip=1000/minute'
+
+// What the host check reads: the names of this machine, a Host header's host
+// and port, and the Sec-Fetch-Site values of a page's own request.
+export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1']
+
+export const HOST_PATTERN = /^(?:\[([^\]]+)\]|([^:]+))(?::\d+)?$/
+
+export const SAME_ORIGIN_FETCH_SITES: ReadonlySet<string> = new Set(['same-origin', 'none'])
+
+// The most a multipart body's JSON part and its snapshot part may hold.
+export const MAX_REQUEST_PART = 1024 * 1024
+export const MAX_SNAPSHOT_PART = 1024 * 1024 * 1024
+
+/**
+ * The header on a request the daemon already counted, when it runs
+ * workers: its value is the workers' `$MIRAGE_WORKER_TOKEN`.
+ */
+export const COUNTED_HEADER = 'x-mirage-counted'
+
+// Under the daemon's state root: one record per workspace id naming the
+// account that owns it.
+export const OWNERS_PREFIX = 'owners'
+// Beside it: one record per workspace id holding the config it was created
+// from, as written, which `start` builds again.
+export const CONFIGS_PREFIX = 'configs'
+
+/**
+ * Every workspace made from a template would claim one id, which a worker
+ * proxy cannot see without reading the template; the create names it.
+ */
+export const NO_WORKSPACE_ID =
+  "a template's config cannot set workspace_id; give the id when you create from it"
+
+// Where a workspace config is looked for, first match first.
+export const WORKSPACE_CONFIG_CANDIDATES = [
+  '.mirage/workspace.yaml',
+  '.mirage/workspace.yml',
+  'workspace.yaml',
+  'workspace.yml',
+  'mirage.yaml',
+  'mirage.yml',
+]

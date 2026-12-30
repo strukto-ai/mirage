@@ -19,7 +19,7 @@ from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.types import DotWalkLoop, FsCondition
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import NamespaceLinks
 
 

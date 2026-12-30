@@ -14,8 +14,8 @@
 
 from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation

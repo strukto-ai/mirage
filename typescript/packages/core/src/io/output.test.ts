@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { concat } from '../utils/bytes.ts'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE } from './constants.ts'
 import { PipeClosed } from './errors.ts'
 import { OutputPipe } from './output.ts'
-import { CAPACITY } from './pipe.ts'
+import { PIPE_CAPACITY } from './constants.ts'
 import type { OutputEvent } from './types.ts'
 
 const enc = new TextEncoder()
@@ -29,18 +29,18 @@ describe('OutputPipe', () => {
 
   it('bounds large output and preserves stream order', async () => {
     const pipe = new OutputPipe()
-    const data = enc.encode('a\0'.repeat(CAPACITY))
+    const data = enc.encode('a\0'.repeat(PIPE_CAPACITY))
     const writing = (async () => {
       await pipe.write('stdout', data)
       await pipe.write('stderr', enc.encode('warning'))
       await pipe.write('stdout', enc.encode('tail'))
       pipe.end()
     })()
-    await expect.poll(() => pipe.bufferedBytes).toBe(CAPACITY)
+    await expect.poll(() => pipe.bufferedBytes).toBe(PIPE_CAPACITY)
     const events: OutputEvent[] = []
     for await (const event of pipe.events()) {
       expect(event.data.byteLength).toBeLessThanOrEqual(CHUNK_SIZE)
-      expect(pipe.bufferedBytes).toBeLessThanOrEqual(CAPACITY)
+      expect(pipe.bufferedBytes).toBeLessThanOrEqual(PIPE_CAPACITY)
       events.push(event)
     }
     await writing
@@ -54,7 +54,7 @@ describe('OutputPipe', () => {
 
   it('close before reading unblocks a saturated writer', async () => {
     const pipe = new OutputPipe()
-    await pipe.write('stdout', new Uint8Array(CAPACITY))
+    await pipe.write('stdout', new Uint8Array(PIPE_CAPACITY))
     const writing = pipe.write('stderr', enc.encode('pending'))
     const refused = expect(writing).rejects.toBeInstanceOf(PipeClosed)
     await Promise.resolve()
@@ -91,7 +91,7 @@ describe('OutputPipe', () => {
 
   it('ending the writer preserves accepted tags and rejects a pending write', async () => {
     const pipe = new OutputPipe()
-    await pipe.write('stdout', new Uint8Array(CAPACITY))
+    await pipe.write('stdout', new Uint8Array(PIPE_CAPACITY))
     const writing = pipe.write('stderr', enc.encode('pending'))
     const refused = expect(writing).rejects.toBeInstanceOf(PipeClosed)
     await Promise.resolve()
@@ -99,7 +99,7 @@ describe('OutputPipe', () => {
     await refused
     const events: OutputEvent[] = []
     for await (const event of pipe.events()) events.push(event)
-    expect(events.reduce((size, event) => size + event.data.byteLength, 0)).toBe(CAPACITY)
+    expect(events.reduce((size, event) => size + event.data.byteLength, 0)).toBe(PIPE_CAPACITY)
     expect(events.every((event) => event.stream === 'stdout')).toBe(true)
   })
 
@@ -119,7 +119,7 @@ describe('OutputPipe', () => {
 
   it('abandoning events unblocks the writer', async () => {
     const pipe = new OutputPipe()
-    const writing = pipe.write('stdout', new Uint8Array(CAPACITY * 3))
+    const writing = pipe.write('stdout', new Uint8Array(PIPE_CAPACITY * 3))
     const refused = expect(writing).rejects.toBeInstanceOf(PipeClosed)
     for await (const event of pipe.events()) {
       expect(event.data.byteLength).toBe(CHUNK_SIZE)
@@ -131,8 +131,8 @@ describe('OutputPipe', () => {
 
   it('keeps concurrent writes in acceptance order', async () => {
     const pipe = new OutputPipe()
-    const first = pipe.write('stdout', new Uint8Array(CAPACITY * 2))
-    await expect.poll(() => pipe.bufferedBytes).toBe(CAPACITY)
+    const first = pipe.write('stdout', new Uint8Array(PIPE_CAPACITY * 2))
+    await expect.poll(() => pipe.bufferedBytes).toBe(PIPE_CAPACITY)
     const second = pipe.write('stderr', enc.encode('warning'))
     const finishing = Promise.all([first, second]).then(() => {
       pipe.end()
@@ -142,7 +142,7 @@ describe('OutputPipe', () => {
     await finishing
     expect(events.slice(0, -1).every((event) => event.stream === 'stdout')).toBe(true)
     expect(events.slice(0, -1).reduce((size, event) => size + event.data.byteLength, 0)).toBe(
-      CAPACITY * 2,
+      PIPE_CAPACITY * 2,
     )
     expect(events.at(-1)).toEqual({ stream: 'stderr', data: enc.encode('warning') })
   })

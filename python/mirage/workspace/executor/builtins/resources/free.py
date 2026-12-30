@@ -29,9 +29,9 @@ from mirage.io.types import ByteSource, OutputState
 from mirage.runtime.constants import WORKSPACE_PROVIDERS
 from mirage.shell.bytes import encode_text
 from mirage.view.types import SessionView
+from mirage.workspace.executor.builtins.constants import MACHINE_HEADER
 from mirage.workspace.executor.builtins.jobspec import job_result
 from mirage.workspace.executor.builtins.machine_view import (
-    MACHINE_HEADER,
     MachineScope,
     machine_scope,
     option_refusal,

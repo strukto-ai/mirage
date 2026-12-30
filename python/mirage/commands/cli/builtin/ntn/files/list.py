@@ -18,8 +18,8 @@ from mirage.commands.cli.builtin.ntn.util import (
     pretty_json,
     upload_row,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.file_uploads import list_file_uploads
 from mirage.io.types import ByteSource, IOResult

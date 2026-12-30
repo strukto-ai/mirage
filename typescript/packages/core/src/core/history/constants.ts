@@ -18,3 +18,5 @@ export const HISTSIZE = 500
 // /.bash_history shows and the entries the history API returns, as GNU's
 // HISTFILESIZE bounds the history file.
 export const HISTFILESIZE = 10_000
+
+export const HISTORY_PREFIX = '/.bash_history'

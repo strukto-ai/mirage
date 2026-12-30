@@ -41,10 +41,10 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { runs } from '../../policy/match/allow.ts'
 import { closed } from '../../policy/match/reads.ts'
 import type { MountEntry } from '../mount/mount.ts'
-import { DEV_PREFIX } from '../mount/registry.ts'
+import { DEV_PREFIX } from '../mount/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
-import { INTERPRETERS } from './constants.ts'
+import { INTERPRETERS, DEFAULT_READ_LIMIT } from './constants.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
 import { type ToolEntry, searchTools, sources } from '../tools/catalog.ts'
 import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
@@ -63,29 +63,10 @@ import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, lineWindow, replaceText } from './io_text.ts'
 import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { ToolResult, MCPTool, CodeTool } from './types.ts'
 
 const logger = getLogger('mirage.workspace.agent.operations')
 const codeInputCount = createAsyncContext<number | null>()
-
-export interface ToolResult {
-  [key: string]: unknown
-  content: { type: 'text'; text: string }[]
-  isError?: boolean
-  cellId?: string
-  mcp?: Record<string, JsonValue>
-}
-
-/** One operation, with its MCP name, input schema and session-bound handler. */
-export interface MCPTool {
-  readonly definition?: Readonly<Record<string, JsonValue>>
-  readonly name: string
-  readonly description: string
-  readonly inputSchema: Readonly<Record<string, JsonValue>>
-  readonly execute: (
-    args: Readonly<Record<string, unknown>>,
-    signal?: AbortSignal,
-  ) => Promise<ToolResult>
-}
 
 export function sameOperation(
   fn: ToolFunction | undefined,
@@ -98,14 +79,6 @@ export function sameOperation(
     fn.words.length === words.length &&
     fn.words.every((word, i) => word === words[i])
   )
-}
-
-/** A session's code tool for SDKs that accept JSON Schema and a handler. */
-export interface CodeTool extends MCPTool {
-  readonly name: 'code_execute'
-  readonly rawJs: boolean
-  readonly wait: MCPTool
-  readonly inputSchema: ReturnType<typeof codeExecuteInput>
 }
 
 /** What a tool table acts through: one session's entry points (`Session`). */
@@ -252,8 +225,6 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
     return false
   }
 }
-
-const DEFAULT_READ_LIMIT = 2000
 
 /**
  * Whether a session may write anywhere: a mount it can see whose mode,

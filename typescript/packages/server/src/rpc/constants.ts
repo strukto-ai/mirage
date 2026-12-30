@@ -18,3 +18,6 @@ export const RPC_METHOD_NOT_FOUND = -32601
 export const RPC_INVALID_PARAMS = -32602
 export const RPC_INTERNAL_ERROR = -32603
 export const RPC_NOT_FOUND = -32004
+
+export const CANCEL_REQUEST = '$/cancelRequest'
+export const RPC_REQUEST_CANCELLED = -32800

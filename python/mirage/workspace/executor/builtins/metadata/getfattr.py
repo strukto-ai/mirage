@@ -18,7 +18,8 @@ import re
 from dataclasses import dataclass
 
 from mirage.commands.builtin.generic_bind.files import dispatched_call
-from mirage.commands.builtin.utils.tree import Nested, depth_first
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.spec import SPECS, parse_command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_to_kwargs
@@ -37,9 +38,9 @@ from mirage.workspace.executor.builtins.metadata.xattr import (
 from mirage.workspace.executor.builtins.shared import result
 from mirage.workspace.executor.builtins.types import Result
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.planner.types import WalkCall
 from mirage.workspace.planner.walk import (
     WalkBudget,
-    WalkCall,
     dispatched_read_tree,
     tree_walk,
 )
@@ -228,7 +229,7 @@ async def handle_getfattr(
         return refused
     fl = FlagView(parse_to_kwargs(parsed), spec=spec)
     encoding = fl.as_str("encoding")
-    targets = attr_operands(parsed)
+    targets = attr_operands(parsed, session.cwd)
     if (encoding is not None and encoding not in _ENCODINGS) or not targets:
         return result("getfattr", exit_code=2, stderr=GETFATTR_USAGE)
     pattern = fl.as_str("match")
@@ -266,7 +267,7 @@ async def handle_getfattr(
         functools.partial(dispatched_call, dispatch, "stat", nofollow=True),
     )
     for target in targets:
-        typed = target.raw_path or target.virtual
+        typed = target.raw_path
         entries = [(target, typed)]
         budget = WalkBudget(target, mounts)
         if fl.as_bool("recursive"):

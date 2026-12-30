@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.execution.machine.types import FindingState
 from mirage.machine.constants import (
     CGROUP_LINE,

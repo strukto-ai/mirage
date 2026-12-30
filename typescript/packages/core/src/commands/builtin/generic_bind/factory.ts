@@ -24,19 +24,14 @@ import {
 import { encodeText } from '../../../shell/bytes.ts'
 import { inheritPipeReader } from '../../../shell/console/pipe.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
-import {
-  type CommandFn,
-  type Command,
-  CommandCatalog,
-  command,
-  type Context,
-} from '../../config.ts'
+import type { CommandFn, Command, Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import type { FactsFn, GenericCommand, FilterStreamFn } from './adapter.ts'
 import { BUILDERS } from './builders/index.ts'
 import { type Reading, withReading } from './files.ts'
 import { virtualFlags, virtualKey } from '../utils/paths.ts'
+import { CommandCatalog, command } from '../../registry.ts'
 
 /** Standard input cut into pieces with a yield between them; one read from a
  * regular file keeps answering that file's stat, and a device, a directory or

@@ -5,7 +5,7 @@ import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { encodeBase64 } from '../../../utils/base64.ts'
 import { base64Generic, parseFlags } from './base64_cmd.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { CommandName } from '../../spec/types.ts'
 
 const ENC = new TextEncoder()

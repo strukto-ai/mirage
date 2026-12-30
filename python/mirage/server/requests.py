@@ -26,7 +26,7 @@ from mirage.execution.line.types import LineState
 from mirage.execution.types import LineId
 from mirage.io.pipe import BytePipe
 from mirage.types import JsonValue
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 
 logger = logging.getLogger(__name__)
 

@@ -16,6 +16,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from mirage.server import build_app
+from mirage.server.constants import LOOPBACK_HOSTS
 from mirage.server.host_validation import (
     is_cross_origin,
     is_host_allowed,
@@ -24,7 +25,6 @@ from mirage.server.host_validation import (
     resolve_allowed_hosts,
     strip_port,
 )
-from mirage.server.host_validation_constants import LOOPBACK_HOSTS
 
 LOOPBACK = list(LOOPBACK_HOSTS)
 

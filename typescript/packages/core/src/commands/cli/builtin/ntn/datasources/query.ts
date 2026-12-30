@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../../spec/flag_view.ts'
-import { NotionAPIError, type NotionTransport } from '../../../../../core/notion/transport.ts'
+import type { NotionTransport } from '../../../../../core/notion/transport.ts'
 import { HintedAPIError, sourceHint } from '../failure.ts'
 import {
   getDataSource,
@@ -21,7 +21,7 @@ import {
   queryDataSourcePage,
 } from '../../../../../core/notion/pages.ts'
 import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import type { Files } from '../../../../../workspace/files.ts'
 import {
@@ -35,6 +35,7 @@ import {
 } from '../util.ts'
 import { asObject, stringOf } from '../../../../../utils/records.ts'
 import { compareCodePoints } from '../../../../../utils/sort.ts'
+import { NotionAPIError } from '../../../../../core/notion/errors.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

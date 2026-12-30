@@ -25,10 +25,6 @@ _CONTAINER_TYPES = (
     NT.NEGATION_EXPRESSION,
     NT.PARENTHESIZED_EXPRESSION,
 )
-# A comparison's right side is a pattern the run renders in its matcher's
-# dialect (quoted segments escaped, `=~`'s quotes kept apart), never the
-# word a reader of the line holds.
-PATTERN_OPS = frozenset({"=", "==", "!=", "=~"})
 
 
 # One token of a ``[[ ]]`` expression: an operator's text, or an operand

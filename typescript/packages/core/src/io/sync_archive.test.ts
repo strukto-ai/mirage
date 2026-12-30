@@ -24,7 +24,7 @@ import {
   decodeArchive,
   encodeArchive,
 } from './sync_archive.ts'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE } from './constants.ts'
 import { YIELD_CALLS } from './yield_budget.ts'
 
 interface Part {

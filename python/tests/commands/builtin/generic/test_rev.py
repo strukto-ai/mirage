@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from mirage.commands.builtin.generic.rev import rev_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.cooperative import chunks
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec

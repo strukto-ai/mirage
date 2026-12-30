@@ -9,10 +9,10 @@ from mirage.commands.builtin.generic.sed import (
     facts,
     sed_generic,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS

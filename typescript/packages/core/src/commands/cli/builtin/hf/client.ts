@@ -18,7 +18,7 @@ import { yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { API_SEGMENTS, EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
-import { HfHubError } from '../../../../core/hf_hub/transport.ts'
+import { HfHubError } from '../../../../core/hf_hub/errors.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const DEFAULT_REPO_TYPE = 'model'

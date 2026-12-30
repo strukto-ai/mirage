@@ -19,14 +19,14 @@ from dulwich.objects import Blob
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.add import entry_mode
-from mirage.commands.cli.builtin.git.changes import (
+from mirage.commands.cli.builtin.git.changes import pair_renames
+from mirage.commands.cli.builtin.git.constants import (
     ADDED,
     DELETED,
+    DEV_NULL,
     MODIFIED,
     TYPE_CHANGED,
-    pair_renames,
 )
-from mirage.commands.cli.builtin.git.diff_output import Change
 from mirage.commands.cli.builtin.git.errors import (
     InaccessiblePathError,
     UnhashableFileError,
@@ -38,8 +38,7 @@ from mirage.commands.cli.builtin.git.io import (
     stat_of,
 )
 from mirage.commands.cli.builtin.git.objects import VfsObjectStore
-from mirage.commands.cli.builtin.git.patch import DEV_NULL
-from mirage.commands.cli.builtin.git.tree import TreeEntry
+from mirage.commands.cli.builtin.git.types import Change, TreeEntry
 from mirage.commands.cli.builtin.git.worktree import FileCount
 from mirage.errors.fs import fs_strerror
 from mirage.shell.bytes import decode_text, encode_text

@@ -22,8 +22,8 @@ import httpx
 import typer
 
 from mirage.cli.client import make_client
+from mirage.cli.constants import ID_HELP
 from mirage.cli.output import (
-    ID_HELP,
     OUTPUT,
     Output,
     emit,

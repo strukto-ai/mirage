@@ -25,14 +25,9 @@ import pytest
 from typer.testing import CliRunner
 
 from mirage.cli import credentials
-from mirage.cli.client import DaemonClient, DaemonUnreachable
-from mirage.cli.credentials import (
-    Login,
-    LoginError,
-    read_login,
-    remove_login,
-    write_login,
-)
+from mirage.cli.client import DaemonClient
+from mirage.cli.credentials import Login, read_login, remove_login, write_login
+from mirage.cli.errors import DaemonUnreachable, LoginError
 from mirage.cli.main import app
 from mirage.cli.settings import DaemonSettings
 from mirage.server.auth import storage as auth_storage

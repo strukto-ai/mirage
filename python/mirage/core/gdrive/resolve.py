@@ -19,8 +19,8 @@ from typing import Any, ParamSpec, TypeVar
 
 from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.constants import SLASH
-from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT
+from mirage.core.google.constants import FOLDER_MIME, MIME_TO_EXT
+from mirage.core.google.errors import GoogleApiError
 from mirage.errors.fs import eacces, enoent, enotdir
 from mirage.types import FileStat, FileType, PathSpec
 

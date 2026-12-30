@@ -29,12 +29,12 @@ from mirage.commands.cli.builtin.ntn.pages.get import get
 from mirage.commands.cli.builtin.ntn.pages.trash import trash
 from mirage.commands.cli.builtin.ntn.util import notion_transport
 from mirage.commands.cli.builtin.ntn.whoami import whoami, whoami_row
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.constants import API_VERSION
-from mirage.core.notion.transport import NotionAPIError
+from mirage.core.notion.errors import NotionAPIError
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS

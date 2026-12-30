@@ -25,12 +25,14 @@ from mirage.core.gdrive.constants import SLASH
 from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
-from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
+from mirage.core.google.constants import FOLDER_MIME, MIME_TO_EXT
+from mirage.core.google.errors import GoogleApiError
+from mirage.core.google.types import DriveFile
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
+from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.filetype import content_type_for_path
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, truncate_bytes
+from mirage.utils.sanitize import byte_length, truncate_bytes
 
 logger = logging.getLogger(__name__)
 

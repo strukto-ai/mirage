@@ -999,6 +999,11 @@ const SECRET_HELPERS = new Set(['secretStr', 'secretSchema'])
  */
 export function fieldDoc(field: FieldShape, packagesRoot: string): FieldDoc {
   const doc: FieldDoc = { description: undefined, default: undefined, secret: false }
+  // A default reads as the value it holds, whatever module names it.
+  const held = (value: ts.Expression, at: ts.SourceFile): string => {
+    const found = declaration(value, at, field.env, packagesRoot)
+    return found === undefined ? value.getText(at) : found.expr.getText(found.source)
+  }
   let node = field.expr
   let source = field.source
   for (let step = 0; node !== undefined && step < 64; step++) {
@@ -1032,7 +1037,7 @@ export function fieldDoc(field: FieldShape, packagesRoot: string): FieldDoc {
     const method = callee.name.text
     if (method === 'describe' && arg !== undefined && ts.isStringLiteralLike(arg))
       doc.description ??= arg.text
-    if (method === 'default' && arg !== undefined) doc.default ??= arg.getText(source)
+    if (method === 'default' && arg !== undefined) doc.default ??= held(arg, source)
     const meta =
       method === 'meta' && arg !== undefined
         ? declaration(arg, source, field.env, packagesRoot)
@@ -1043,7 +1048,7 @@ export function fieldDoc(field: FieldShape, packagesRoot: string): FieldDoc {
         const key = propertyKey(prop, meta.source)
         if (key === 'description' && ts.isStringLiteralLike(prop.initializer))
           doc.description ??= prop.initializer.text
-        if (key === 'default') doc.default ??= prop.initializer.getText(meta.source)
+        if (key === 'default') doc.default ??= held(prop.initializer, meta.source)
       }
     }
     node = callee.expression

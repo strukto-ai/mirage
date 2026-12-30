@@ -14,7 +14,7 @@
 
 import type { SqlClient } from './client.ts'
 import { eisdir, einval, enoent, enotdir, listingError } from '../../errors/fs.ts'
-import { ARCHIVE_PATH_BYTES, fitsArchive } from '../../io/sync_archive.ts'
+import { fitsArchive } from '../../io/sync_archive.ts'
 import type { FsError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
@@ -22,6 +22,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import { INODE_COLUMNS, MAX_COLUMNS, MAX_PARAMS, ROOT_INO } from './constants.ts'
 import { byIno, inodeOf, isDir, isLink, type Inode, type InoRef } from './inode.ts'
 import type { SqlDriver } from '../../vfs/sql/types.ts'
+import { ARCHIVE_PATH_BYTES } from '../../io/constants.ts'
 
 /**
  * A mount path resolved one name at a time from the mount's folder.

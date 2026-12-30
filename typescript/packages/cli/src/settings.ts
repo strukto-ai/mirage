@@ -17,10 +17,7 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { CONFIG_ENV_KEYS, JWT_KEY_ENVS } from '@struktoai/mirage-server/auth/config'
 import { defaultTokenFile, readTokenFile } from '@struktoai/mirage-server/auth/storage'
 import {
-  ALLOWED_KEYS,
   DaemonConfigError,
-  DEFAULT_RATE_LIMITS,
-  NUMERIC_KEYS,
   parseDaemonTable,
   readDaemonTable,
 } from '@struktoai/mirage-server/daemon_config'
@@ -42,7 +39,12 @@ import {
   ENV_WORKER_TYPE,
   ENV_WORKERS,
 } from '@struktoai/mirage-server/env'
-import { LOOPBACK_HOSTS } from '@struktoai/mirage-server/host_validation_constants'
+import {
+  LOOPBACK_HOSTS,
+  DAEMON_CONFIG_KEYS,
+  DEFAULT_RATE_LIMITS,
+  NUMERIC_CONFIG_KEYS,
+} from '@struktoai/mirage-server/constants'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 import { defaultSSHDir } from '@struktoai/mirage-server/ssh/config'
 import {
@@ -53,25 +55,17 @@ import {
 } from '@struktoai/mirage-server/ssh/constants'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { DEFAULT_PORT, LOCAL } from './constants.ts'
-import {
-  ContextError,
-  currentName,
-  loginPath,
-  readContext,
-  readLogin,
-  type Login,
-} from './credentials.ts'
+import { DEFAULT_PORT, LOCAL, DEFAULT_DAEMON_URL } from './constants.ts'
+import { currentName, loginPath, readContext, readLogin, type Login } from './credentials.ts'
 import { ENV_DAEMON_URL, ENV_TOKEN, ENV_WORKSPACE } from './env.ts'
 import { fail } from './output.ts'
+import { ContextError } from './errors.ts'
 
 export const WORKSPACE = [
   '-w, --workspace <id>',
   'Workspace id; the current workspace when left out',
 ] as const
 export const SESSION = ['-s, --session <id>', 'Session id'] as const
-
-export const DEFAULT_DAEMON_URL = 'http://127.0.0.1:8765'
 
 /**
  * The URL `local` follows when it keeps none of its own: config.toml's
@@ -274,7 +268,7 @@ export function resolvedConfig(
   const table = readDaemonTable(home)
   const envKey = JWT_KEY_ENVS.some((name) => (env[name] ?? '').trim() !== '')
   const out: Record<string, [string, string]> = {}
-  for (const key of [...ALLOWED_KEYS].sort(compareCodePoints)) {
+  for (const key of [...DAEMON_CONFIG_KEYS].sort(compareCodePoints)) {
     const envName = ENV_FOR_KEY[key]
     if (envName !== undefined) {
       const envValue = env[envName]
@@ -298,15 +292,15 @@ export function resolvedConfig(
 }
 
 function checkKey(key: string): void {
-  if (!ALLOWED_KEYS.has(key)) {
+  if (!DAEMON_CONFIG_KEYS.has(key)) {
     throw new DaemonConfigError(
-      `unknown config key: '${key}'; allowed: ${[...ALLOWED_KEYS].sort(compareCodePoints).join(', ')}`,
+      `unknown config key: '${key}'; allowed: ${[...DAEMON_CONFIG_KEYS].sort(compareCodePoints).join(', ')}`,
     )
   }
 }
 
 function formatValue(key: string, value: string): string {
-  if (NUMERIC_KEYS.has(key)) return value
+  if (NUMERIC_CONFIG_KEYS.has(key)) return value
   const escaped = value
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')

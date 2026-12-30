@@ -29,7 +29,7 @@ import {
   snowflakeAt,
 } from '../../../../tests/core/discord/guild.ts'
 import { mountDiscord } from '../../../../tests/workspace/fixtures/chat_fixture.ts'
-import { DiscordApiError } from '../transport.ts'
+import { DiscordApiError } from '../errors.ts'
 import { dateRange, readdir } from './readdir.ts'
 import { snowflakeToDate } from '../entry.ts'
 import { compactJsonBytes, jsonlBytes } from '../../render/json.ts'

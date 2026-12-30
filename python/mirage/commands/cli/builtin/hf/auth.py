@@ -18,8 +18,8 @@ from mirage.commands.cli.builtin.hf.client import (
     result_text,
     text_out,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.hf_hub.account import whoami
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.constants import API_BASE

@@ -26,9 +26,6 @@ from mirage.commands.spec.compile import (
 )
 from mirage.commands.spec.types import Argument, CommandSpec
 
-# tvly exits 2 for every refusal commander raises (src/cli.ts maps each
-# CommanderError to it); commander left alone exits 1.
-COMMANDER_EXIT = 2
 MAX_DISTANCE = 3
 MIN_SIMILARITY = 0.4
 HELP_LONG = "--help"

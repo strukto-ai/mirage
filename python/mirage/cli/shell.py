@@ -21,7 +21,8 @@ from urllib.parse import quote, urlencode
 
 import typer
 
-from mirage.cli.client import DaemonUnreachable, make_client
+from mirage.cli.client import make_client
+from mirage.cli.errors import DaemonUnreachable
 from mirage.cli.output import emit, fail
 from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
 

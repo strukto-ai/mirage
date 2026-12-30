@@ -14,17 +14,10 @@
 
 from dataclasses import dataclass
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.generic.types import Ids
 from mirage.utils.stat_view import id_number
 from mirage.view.types import SessionView
-
-# What a column prints for a fact nothing reports, such as another
-# session's owner in ps.
-UNKNOWN_NAME = "-"
-
-# What stat prints for an id the user database holds no name for.
-UNKNOWN_ID_NAME = "UNKNOWN"
 
 ROOT_ID = 0
 # The first id Debian's adduser hands a person, which a profile's user

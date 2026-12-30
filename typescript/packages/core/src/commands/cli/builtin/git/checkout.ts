@@ -17,7 +17,7 @@ import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
 import { InvalidNameError } from '../../../../errors/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   branchUpstream,
@@ -28,7 +28,7 @@ import {
   trackMode,
 } from './branch.ts'
 import { quotePath, trackingLines } from './render.ts'
-import { ADDED, DELETED, headEntries, MODIFIED, workChanges } from './changes.ts'
+import { headEntries, workChanges } from './changes.ts'
 import {
   BadStartPointError,
   BranchExistsError,
@@ -45,7 +45,21 @@ import {
   UnknownPathspecError,
   UnresolvableSourceError,
 } from './errors.ts'
-import { GITLINK_MODE, HEAD } from './constants.ts'
+import {
+  GITLINK_MODE,
+  HEAD,
+  DETACHED_ADVICE,
+  ADDED,
+  DELETED,
+  MODIFIED,
+  IDENTITY,
+  ZERO,
+  BRANCH_PREFIX,
+  GITIGNORE,
+  UNTRACKED_ALL,
+  UNTRACKED_NO,
+  UNTRACKED_NORMAL,
+} from './constants.ts'
 import { subject } from './format.ts'
 import { assumed, readIndex, refuseUnresolved, writeIndex, withFingerprint } from './index_file.ts'
 import {
@@ -62,9 +76,8 @@ import {
   uncreatable,
 } from './io.ts'
 
-import { append, entry, IDENTITY, logged, record, ZERO } from './reflog.ts'
+import { append, entry, logged, record } from './reflog.ts'
 import {
-  BRANCH_PREFIX,
   blockingRef,
   detachHead,
   loadRefs,
@@ -79,35 +92,23 @@ import { indexLocked, opened } from './session.ts'
 import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
 import { restorePaths, sourceTree } from './restore.ts'
 import { restored } from './reset.ts'
-import { commitEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
-import type { HeadRef, IndexEntry, ReadOnlyRefusal, StagedEntry, Track, WorkTree } from './types.ts'
+import { commitEntries, validPath } from './tree.ts'
+import type {
+  HeadRef,
+  IndexEntry,
+  ReadOnlyRefusal,
+  StagedEntry,
+  Track,
+  WorkTree,
+  Tree,
+  TreeEntry,
+} from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, splitMarked, startPoint as lineStart, requireVfs } from './util.ts'
-import { GITIGNORE } from './ignore.ts'
-import { scan, UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
+import { scan } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-
-// git's word-for-word warning when HEAD leaves a branch, kept verbatim. It is
-// the only thing telling a caller that commits made from here become unreachable
-// once HEAD moves again, and an agent that has read this text before should not
-// have to read a paraphrase of it.
-export const DETACHED_ADVICE = `You are in 'detached HEAD' state. You can look around, make experimental
-changes and commit them, and you can discard any commits you make in this
-state without impacting any branches by switching back to a branch.
-
-If you want to create a new branch to retain commits you create, you may
-do so (now or later) by using -c with the switch command. Example:
-
-  git switch -c <new-branch-name>
-
-Or undo this operation with:
-
-  git switch -
-
-Turn off this advice by setting config variable advice.detachedHead to false
-`
 
 /**
  * Which uncommitted changes the switch would overwrite.

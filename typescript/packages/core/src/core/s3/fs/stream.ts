@@ -29,11 +29,9 @@ import {
   s3Key,
 } from '../transport.ts'
 import { openReadClient } from '../read_client.ts'
-import { LAST_WINDOW, PREFETCH_WINDOW } from '../constants.ts'
+import { LAST_WINDOW, PREFETCH_WINDOW, DEFAULT_CHUNK_SIZE } from '../constants.ts'
 import { fpRevFromS3Response, read, total } from './read.ts'
 import { eacces, enoent, fsError, StaleReadError } from '../../../errors/fs.ts'
-
-const DEFAULT_CHUNK_SIZE = 8192
 
 const logger = getLogger('mirage.core.s3.fs.stream')
 

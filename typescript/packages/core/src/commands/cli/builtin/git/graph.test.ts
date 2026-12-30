@@ -14,7 +14,7 @@
 
 import { expect, it } from 'vitest'
 
-import type { CommitFacts } from './format.ts'
+import type { CommitFacts } from './types.ts'
 import { CommitGraph } from './graph.ts'
 
 // Every expected graph below is what git 2.47.3 prints for the same history,

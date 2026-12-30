@@ -19,7 +19,7 @@ import pytest
 
 from mirage import Workspace
 from mirage.commands.cli.graphql.call import call_operation
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError

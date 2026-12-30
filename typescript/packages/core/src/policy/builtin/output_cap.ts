@@ -14,9 +14,9 @@
 
 import { Limit, OnExceed, type Producer } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import { ALL_COMMANDS } from '../constants.ts'
 
-const DEFAULT_MAX_LINES = 2000
-const UNLIMITED_WALK_DEFAULT = new Limit({ walkLimit: -1 })
+export const DEFAULT_MAX_LINES = 2000
 
 // Null prototype: command names are script-controlled, so a name like
 // `toString` must fall through to the fallback instead of resolving an
@@ -31,21 +31,13 @@ export const DEFAULT_COMMAND_LIMITS: Record<string, Limit> = Object.assign(
   ),
 )
 
+const UNLIMITED_WALK_DEFAULT = new Limit({ walkLimit: -1 })
+
 /** The line's time limit when no `@line` entry names one. Mirrors Python's LINE_TIMEOUT_SECONDS. */
 export const LINE_TIMEOUT_SECONDS = 600
 
-/**
- * The entry naming every command in a limit table, a group spelled with the
- * `@` a runtime's captures use for theirs, so no command name can clash.
- * Mirrors Python's ALL_COMMANDS.
- */
-export const ALL_COMMANDS = '@all'
-
 /** The entry naming the whole line, whose `timeoutSeconds` is its one time limit. Mirrors Python's LINE. */
 export const LINE = '@line'
-
-/** What a line past its time limit is called: `line: timed out after Ns`. Mirrors Python's LINE_NAME. */
-export const LINE_NAME = 'line'
 
 interface LimitMount {
   commandLimits: Map<string, Limit>

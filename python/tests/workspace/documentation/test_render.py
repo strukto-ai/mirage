@@ -22,10 +22,10 @@ from pydantic import BaseModel
 from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.cli.mcp import MCPSource, MCPTool, build_cli
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import (
     FileStat,
     FileType,

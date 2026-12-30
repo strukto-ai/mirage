@@ -3,12 +3,12 @@ from functools import partial
 import pytest
 
 from mirage.types import PathSpec
-from mirage.utils.path import CycleError, resolve_symlinks
+from mirage.utils.errors import CycleError
+from mirage.utils.path import resolve_symlinks
 from mirage.workspace.executor.builtins.dirs.dirs import (
     join_raw,
     resolve_target,
     split_mode_options,
-    typed_path,
 )
 
 
@@ -43,12 +43,6 @@ def test_split_mode_options_reads_a_pathspec_operand():
 def test_join_raw():
     assert join_raw("x/..", "/data") == "/data/x/.."
     assert join_raw("/abs", "/data") == "/abs"
-
-
-def test_typed_path_keeps_the_spelling():
-    spec = PathSpec.from_str_path("/data/x")
-    assert typed_path(spec) == (spec.raw_path or spec.virtual)
-    assert typed_path("y") == "y"
 
 
 def test_resolve_target_logical_vs_physical():

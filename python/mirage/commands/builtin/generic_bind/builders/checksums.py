@@ -29,8 +29,8 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stream,
     resolve_or_empty,
 )
-from mirage.commands.config import CommandFn, Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -88,6 +88,6 @@ def _checksum(command: str) -> CommandFn:
     return checksum
 
 
-BUILDERS = tuple(
+BUILDERS: tuple[GenericCommand, ...] = tuple(
     GenericCommand(name, _checksum(name), read=True) for name in NAMES
 )

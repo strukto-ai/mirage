@@ -17,7 +17,7 @@ import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { QueryError } from './query.ts'
 import { searchEnvelopes } from './search.ts'
 

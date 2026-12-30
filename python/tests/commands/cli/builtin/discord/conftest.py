@@ -15,8 +15,8 @@
 import json
 
 from mirage.commands.cli.builtin.discord import DISCORD
-from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import ByteSource, materialize
 from mirage.types import JsonValue
 from tests.fixtures.discord_guild import (

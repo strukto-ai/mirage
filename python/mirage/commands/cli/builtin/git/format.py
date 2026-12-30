@@ -14,13 +14,14 @@
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Protocol, cast
 
 from dulwich.objects import Commit
 
 from mirage.commands.cli.builtin.git.constants import (
     BOUNDARY_MARK,
+    FULL_SHA,
     RIGHT_MARK,
     TEMPLATE_KINDS,
 )
@@ -31,19 +32,22 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.mailmap import mapped_identity
 from mirage.commands.cli.builtin.git.types import (
+    DEFAULT_DATE,
+    Cut,
     DateKind,
     DateMode,
     Decoration,
+    Decorations,
+    LogFormat,
     MailmapEntry,
+    ReflogEntry,
 )
 from mirage.commands.spec.types import FlagValue
 from mirage.shell.bytes import byte_char, decode_text, encode_text
 
 SHORT_SHA = 7
-FULL_SHA = 40
 ABBREV_FLOOR = 4
 INDENT = "    "
-DEFAULT_DATE = DateMode()
 RAW_DATE = DateMode(kind=DateKind.RAW)
 
 # The ident date placeholders that name a style of their own, whatever
@@ -71,48 +75,6 @@ OPEN_COLOR = "%C("
 ENTRY_PLACEHOLDER = re.compile(
     rf"%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{{2}})|{COLOR.pattern}"
 )
-
-Decorations = dict[bytes, list[str]]
-
-
-@dataclass(frozen=True, slots=True)
-class LogFormat:
-    """The parsed value of ``--pretty``/``--format``.
-
-    Args:
-        kind (str): a preset name, or ``format``/``tformat`` for a
-            placeholder template. ``format`` separates entries with a
-            newline; ``tformat`` terminates each entry with one, and is
-            what a bare ``%`` string means.
-        template (str | None): the placeholder string, None for presets.
-    """
-
-    kind: str
-    template: str | None = None
-
-
-MEDIUM = LogFormat(kind="medium")
-
-
-@dataclass(frozen=True, slots=True)
-class ReflogEntry:
-    """One move of a ref, as a log prints it beside its commit.
-
-    Args:
-        oid (bytes): the id the ref moved to.
-        when (int): the epoch second it did.
-        who (str): who moved it, ``Name <email>``.
-        message (str): why.
-        selector (str): the entry as the line names its ref, ``main@{0}``.
-        short (str): the same with the ref's name shortened.
-    """
-
-    oid: bytes
-    when: int
-    who: str
-    message: str
-    selector: str
-    short: str
 
 
 class CommitDisplay(Protocol):
@@ -262,9 +224,6 @@ def abbrev_length(packed: int) -> int:
     return max(SHORT_SHA, -(-packed.bit_length() // 2))
 
 
-# An id cut to a width as git prints it: lengthened until no other
-# object shares the prefix (``Abbreviator.cut``).
-Cut = Callable[[bytes, int], str]
 # An id as one command prints it, at its width (``Cut`` bound to one).
 Abbreviate = Callable[[bytes], str]
 

@@ -1,7 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field
 
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 
 
 class IOConfig(BaseModel):
@@ -10,5 +9,5 @@ class IOConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     buffer_bytes: int = Field(
-        default=CAPACITY, strict=True, ge=CHUNK_SIZE, le=2**53 - 1
+        default=PIPE_CAPACITY, strict=True, ge=CHUNK_SIZE, le=2**53 - 1
     )

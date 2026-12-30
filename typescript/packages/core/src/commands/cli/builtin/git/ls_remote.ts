@@ -17,12 +17,12 @@ import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { configKey } from './config.ts'
 import { dateClock } from './dates.ts'
 import { GitError, MissingRepositoryError, UsageError } from './errors.ts'
-import { UNREACHABLE, configuredHeaders } from './fetch.ts'
+import { configuredHeaders } from './fetch.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { rewriteUrl, urlRules } from './inspect.ts'
 import { readOptional } from './io.ts'
@@ -32,13 +32,14 @@ import { refListing, refObject, sortKeys } from './ref_list.ts'
 import { readHead } from './refs.ts'
 import type { Repo } from './repo.ts'
 import { inside, opened } from './session.ts'
-import { PEELED, displayUrl, openTransport, type Advertisement } from './transport.ts'
+import { displayUrl, openTransport } from './transport.ts'
 import {
   RefKind,
   type RefContext,
   type RefItem,
   type RefSortKey,
   type RepoLocation,
+  type Advertisement,
 } from './types.ts'
 import {
   commandLineConfig,
@@ -49,6 +50,7 @@ import {
   verbUsage,
 } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { UNREACHABLE, PEELED } from './constants.ts'
 
 const NOTHING_CONFIGURED = 'No remote configured to list refs from.'
 const HEADS_NAMESPACE = 'refs/heads/'

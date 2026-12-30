@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from functools import cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-TZ_VAR = "TZ"
+from mirage.utils.constants import TZ_VAR
 
 _HOUR = 3600
 _DAY = timedelta(days=1)

@@ -14,9 +14,9 @@
 
 from mirage.commands.builtin.generic.dirname import dirname as generic_dirname
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -32,4 +32,4 @@ async def dirname(
     return await generic_dirname(*texts, zero=fl.as_bool("zero"))
 
 
-BUILDER = GenericCommand("dirname", dirname)
+BUILDER: GenericCommand = GenericCommand("dirname", dirname)

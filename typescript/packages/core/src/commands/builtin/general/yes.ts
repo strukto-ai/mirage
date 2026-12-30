@@ -15,10 +15,11 @@
 import type { PathSpec } from '../../../types.ts'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const BLOCK_SIZE = 64 * 1024
 

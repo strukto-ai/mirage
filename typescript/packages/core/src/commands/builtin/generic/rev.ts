@@ -14,7 +14,7 @@
 
 import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { stdinStat, stdinStream } from '../utils/stream.ts'
 import {
   errorsFirst,

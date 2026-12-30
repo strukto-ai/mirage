@@ -19,7 +19,7 @@ from yarl import URL
 
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.config import DiscordConfig
-from mirage.core.discord.transport import DiscordApiError
+from mirage.core.discord.errors import DiscordApiError
 
 BASE = "https://discord.com/api/v10"
 

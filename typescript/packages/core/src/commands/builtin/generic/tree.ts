@@ -30,7 +30,7 @@ import {
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../errors/fs.ts'
 import { StoreError } from '../../../errors/types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import type { LinkResolve, MountView } from '../../../view/types.ts'
 import { decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { charWidth } from '../../../io/async_line_iterator.ts'
@@ -41,7 +41,7 @@ import { formatRecords } from '../utils/output.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
-import { depthFirst, type Nested } from '../utils/tree.ts'
+import { depthFirst } from '../utils/tree.ts'
 import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { AnyTailMatcher } from '../../../rs/glob.ts'
@@ -52,6 +52,7 @@ import { isoTimestamp } from '../../../utils/dates.ts'
 import { contentSize, posixMode } from '../../../utils/stat_view.ts'
 import { rstripChars } from '../../../utils/text.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.tree')
 
@@ -240,7 +241,7 @@ export function parseFlags(bag: Record<string, FlagValue>): TreeFlags | IOResult
 }
 
 // One drawn entry: its row, what it counts as, and below it, for a directory
-// the walk opened, the entries drawn under it. Mirrors Python's `_Node`.
+// the walk opened, the entries drawn under it. Mirrors Python's `Node`.
 interface TreeNode {
   readonly spec: PathSpec
   readonly stat: FileStat
@@ -1225,7 +1226,7 @@ async function* rendered(
   let anyError = false
   const stopped: string[] = []
   for (const p of targets) {
-    let label = p.rawPath !== '' ? p.rawPath : p.virtual
+    let label = p.rawPath
     // -f names every entry from the operand, which drops the operand's
     // trailing slashes first (tree 2.2.1).
     if (flags.fullPath) label = rstripSlash(label) || '/'

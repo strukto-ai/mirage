@@ -26,7 +26,7 @@ import type {
 import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { flagKwargName } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, readOperand } from '../operand.ts'

@@ -14,8 +14,8 @@
 
 import pytest
 
+from mirage.server.constants import DAEMON_CONFIG_KEYS
 from mirage.server.daemon_config import (
-    ALLOWED_KEYS,
     DaemonConfigError,
     read_daemon_table,
     validate_daemon_table,
@@ -48,8 +48,8 @@ def test_read_daemon_table_malformed_toml(tmp_path):
 
 
 def test_allowed_keys_contents():
-    assert "port" in ALLOWED_KEYS
-    assert "MIRAGE_HOME" not in ALLOWED_KEYS
+    assert "port" in DAEMON_CONFIG_KEYS
+    assert "MIRAGE_HOME" not in DAEMON_CONFIG_KEYS
 
 
 def test_validate_accepts_known_keys():

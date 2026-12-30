@@ -26,7 +26,7 @@ from mirage.errors.fs import eacces, enoent, enotdir, enotsup, walk_declined
 from mirage.errors.types import WalkLimitError
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.types import LinkView, MountView, _DirectoryReadDepth
 from mirage.workspace.planner import walk

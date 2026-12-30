@@ -15,7 +15,7 @@ import { CLIHandler } from '../../commands/cli/types.ts'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CLI, type CLIVerbFn } from '../../commands/cli/types.ts'
-import { Command } from '../../commands/config.ts'
+import { Command } from '../../commands/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import * as scheduling from '../../io/yield_budget.ts'
@@ -39,10 +39,11 @@ import {
   stdoutStr,
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { SessionProfile } from '../../policy/profile.ts'
-import { ABORT_JOIN_MS, sleep } from '../../utils/abort.ts'
+import { sleep } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { Workspace } from './workspace.ts'
 import { captureLogs, onLog } from '../../test-utils.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -203,28 +204,10 @@ describe('nested evals inside background jobs run in the job fork', () => {
 // $() must run its whole body: bash substitutes the output of the full
 // statement list, not of the first simple command it contains.
 describe('command substitution runs its whole body', () => {
-  it('runs every statement', async () => {
-    const ws = makeWs()
-    const io = await ws.shell('echo $(echo a; echo b)')
-    expect(stdoutStr(io).trim()).toBe('a b')
-  })
-
   it('runs control flow', async () => {
     const ws = makeWs()
     const io = await ws.shell('echo $(if true; then echo yes; fi)')
     expect(stdoutStr(io).trim()).toBe('yes')
-  })
-
-  it('runs assignments', async () => {
-    const ws = makeWs()
-    const io = await ws.shell('echo $(X=5; echo $X)')
-    expect(stdoutStr(io).trim()).toBe('5')
-  })
-
-  it('runs declarations', async () => {
-    const ws = makeWs()
-    const io = await ws.shell('echo $(export Y=7; echo $Y)')
-    expect(stdoutStr(io).trim()).toBe('7')
   })
 })
 

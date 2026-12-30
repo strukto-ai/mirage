@@ -17,10 +17,11 @@ import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { eexist } from '../../../errors/fs.ts'
 import { uploadStat } from '../../../utils/upload.ts'
-import { createFolder, type BoxItem } from '../api.ts'
-import { BoxApiError } from '../transport.ts'
+import { createFolder } from '../api.ts'
+import { BoxApiError } from '../errors.ts'
 import { statFromItem } from './readdir.ts'
 import { parentFolder, pathParts } from '../resolve.ts'
+import type { BoxItem } from '../types.ts'
 
 /**
  * Make one folder inside the folder its parent path names. `mkdir -p` reaches

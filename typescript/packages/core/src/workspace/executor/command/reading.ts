@@ -24,7 +24,6 @@ import { PathSpec } from '../../../types.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import type { NamespaceLinks, SessionAccess } from '../../../view/types.ts'
 import { followPaths } from '../builtins/links/links.ts'
-import { toScope } from '../builtins/scope.ts'
 import { SLASH_KEEPS_LAST } from '../../lookup/index.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import { commandTree } from './routing.ts'
@@ -75,7 +74,7 @@ function findWrites(argv: readonly string[], cwd: string): PathSpec[] {
     logger.debug?.(`find's words read by their actions: ${error.message}`)
     files = argv.slice(1).filter((_, at) => FIND_WRITES.has(argv[at] ?? ''))
   }
-  return files.map((file) => toScope(resolvePath(file, cwd)))
+  return files.map((file) => PathSpec.fromStrPath(resolvePath(file, cwd)))
 }
 
 /**
@@ -121,7 +120,7 @@ export function readLine(
         if (item instanceof PathSpec && !typed.has(item.virtual)) supplied.push(item)
       }
     }
-    supplied.push(...leaf.suppliedPathValues.map((v) => toScope(v)))
+    supplied.push(...leaf.suppliedPathValues.map((v) => PathSpec.fromStrPath(v)))
     tokens = [...program, ...result.argv]
     const group = flagFacts(result.groupFlags, result.present)
     const inner: CommandRead = spoken.passthrough
@@ -139,7 +138,7 @@ export function readLine(
     } else {
       const parsed = parseCommand(spec, [...argv], cwd, name)
       grammar = leafGrammar(parsed, argv, cwd, false)
-      supplied.push(...parsed.suppliedPathValues.map((v) => toScope(v)))
+      supplied.push(...parsed.suppliedPathValues.map((v) => PathSpec.fromStrPath(v)))
       if (name === 'find') supplied.push(...findWrites(argv, cwd))
       spoken = { spec, tree: false, passthrough: false }
       read = leafRead([name], parsed)
@@ -171,9 +170,7 @@ export function contextWords(
   return [
     new CommandWord(name, WordKind.NAME),
     ...reading.words,
-    ...redirects.map(
-      (p) => new CommandWord(p.rawPath !== '' ? p.rawPath : p.virtual, WordKind.REDIRECT, null, p),
-    ),
+    ...redirects.map((p) => new CommandWord(p.rawPath, WordKind.REDIRECT, null, p)),
   ]
 }
 
@@ -213,7 +210,7 @@ export function linePaths(
   }
   add(named.filter((w) => w.kind === WordKind.OPTION).map((w) => w.path))
   add(reading.supplied)
-  if (name.includes('/')) scopes.unshift(toScope(resolvePath(name, cwd)))
+  if (name.includes('/')) scopes.unshift(PathSpec.fromStrPath(resolvePath(name, cwd)))
   if (links !== null) {
     const operands = named.filter((w) => w.kind === WordKind.OPERAND).map((w) => w.path)
     const options = named.filter((w) => w.kind !== WordKind.OPERAND).map((w) => w.path)

@@ -18,9 +18,10 @@ import { liftLost, lostCount, record, startOp } from '../../../observe/context.t
 import type { PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
-import { type BoxItem, deleteFile, refused } from '../api.ts'
+import { deleteFile, refused } from '../api.ts'
 import { liveOf } from '../fingerprint.ts'
 import { itemOf, liveItem } from '../resolve.ts'
+import type { BoxItem } from '../types.ts'
 
 /**
  * Delete a resolved file, held to the version read, else the one found.

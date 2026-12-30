@@ -19,7 +19,7 @@ import { stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { BackendClient, ConfigClient } from '../core/api/base.ts'
 import { RAMState } from '../core/ram/client.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { command, type Command, type Context } from '../commands/config.ts'
+import { command } from '../commands/registry.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import { RuntimeFiles } from '../runtime/files.ts'
@@ -36,6 +36,7 @@ import { RAMStore } from './ram/store.ts'
 import { vfsStateRequiresOverride } from './secrets.ts'
 import type { Handed } from './types.ts'
 import { type VFSOptions } from './base.ts'
+import type { Command, Context } from '../commands/types.ts'
 
 const ENC = new TextEncoder()
 

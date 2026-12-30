@@ -19,7 +19,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.builtin.general.date import _each_line
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
 from mirage.types import PathSpec

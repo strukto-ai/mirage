@@ -18,12 +18,14 @@ import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { GoogleApiError } from '../google/client.ts'
-import { type DriveFile, FOLDER_MIME } from '../google/drive.ts'
+import { GoogleApiError } from '../google/errors.ts'
+import type { DriveFile } from '../google/types.ts'
 import { rootContext } from './resolve.ts'
 import { listedNames, vfsName } from './fs/readdir.ts'
-import { PARENTS_PER_QUERY, listLevel } from './fs/tree.ts'
+import { listLevel } from './fs/tree.ts'
 import { getLogger } from '../../utils/log.ts'
+import { FOLDER_MIME } from '../google/constants.ts'
+import { PARENTS_PER_QUERY } from './constants.ts'
 
 const logger = getLogger('mirage.core.gdrive.search')
 

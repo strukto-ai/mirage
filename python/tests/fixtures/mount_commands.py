@@ -17,8 +17,8 @@ import pkgutil
 from collections.abc import Mapping, Sequence
 
 import mirage.commands.builtin as builtin
-from mirage.commands.config import Command, Context
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Command, Context
 from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
 from mirage.workspace import Workspace

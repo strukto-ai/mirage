@@ -11,9 +11,15 @@ from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
     BOUNDARY_MARK,
+    EXCLUDE_OPTION,
+    FULL_SHA,
     GIT_DIR,
     HEAD,
+    MARKER,
+    NEGATION,
+    RANGE,
     RIGHT_MARK,
+    SELECTOR_OPEN,
     SHALLOW_FILE,
 )
 from mirage.commands.cli.builtin.git.discover import in_git_dir
@@ -32,7 +38,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import (
-    FULL_SHA,
     abbrev_width,
     abbreviated_ids,
     needs_decorations,
@@ -42,8 +47,6 @@ from mirage.commands.cli.builtin.git.format import (
 )
 from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
-    LogFlags,
-    Walk,
     bare_option,
     decorations,
     in_print_order,
@@ -69,7 +72,6 @@ from mirage.commands.cli.builtin.git.ref_list import (
     unique_abbreviations,
 )
 from mirage.commands.cli.builtin.git.refs import (
-    EXCLUDE_OPTION,
     listed_refs,
     load_refs,
     resolve_symbolic,
@@ -78,9 +80,6 @@ from mirage.commands.cli.builtin.git.refs import (
 )
 from mirage.commands.cli.builtin.git.repo import Abbreviator, Repo, config_bool
 from mirage.commands.cli.builtin.git.revparse import (
-    NEGATION,
-    RANGE,
-    SELECTOR_OPEN,
     expand_selector,
     merge_bases,
     parent_rows,
@@ -90,9 +89,8 @@ from mirage.commands.cli.builtin.git.revparse import (
     resolve_object,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import LogFlags, RepoLocation, Walk
 from mirage.commands.cli.builtin.git.util import (
-    MARKER,
     check_operands,
     check_switches,
     escaped,
@@ -104,16 +102,12 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.cli.constants import (
-    GIT_LONG_OPTIONS,
-)
+from mirage.commands.cli.constants import GIT_LONG_OPTIONS, HELP_SWITCH
 from mirage.commands.cli.refusal import (
-    HELP_SWITCH,
     git_option_refusal,
     git_usage,
     leaf_refusal,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_command, parse_to_kwargs
 from mirage.commands.spec.types import (
@@ -122,6 +116,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     UsageStyle,
 )
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text

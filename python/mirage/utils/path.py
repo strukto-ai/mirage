@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import errno
-import os
 import posixpath
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
+from mirage.utils.constants import MAX_SYMLINK_HOPS
+from mirage.utils.errors import CycleError
 from mirage.utils.fnmatch import fnmatch
 
 
@@ -283,9 +283,6 @@ def walk_nodes(
     return entered
 
 
-MAX_SYMLINK_HOPS = 40
-
-
 @dataclass(frozen=True, slots=True)
 class LinkFollow:
     path: str
@@ -308,20 +305,6 @@ class LinkHopLimit:
 
 
 LinkStep: TypeAlias = LinkFollow | LinkEnter | LinkLanding | LinkHopLimit
-
-
-class CycleError(OSError):
-    """Raised when symlink resolution exceeds the maximum hop count.
-
-    Mirrors POSIX ELOOP (a loop such as ``a -> b -> a`` or an unbounded
-    expansion such as ``a -> a/x``) as the OSError the kernel raises.
-
-    Args:
-        path (str): the path whose resolution looped.
-    """
-
-    def __init__(self, path: str) -> None:
-        super().__init__(errno.ELOOP, os.strerror(errno.ELOOP), path)
 
 
 def resolve_symlinks(path: str, links: Mapping[str, str]) -> str:

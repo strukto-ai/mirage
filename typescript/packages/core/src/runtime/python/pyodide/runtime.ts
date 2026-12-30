@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { currentCaller, bindCaller } from '../../../context/session_context.ts'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { Activity } from '../../../utils/activity.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'

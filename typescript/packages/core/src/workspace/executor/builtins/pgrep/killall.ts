@@ -14,7 +14,7 @@
 
 import { SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import { versionLine } from '../../../../commands/spec/standard.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import type { ProcessHandle } from '../../../../execution/process/handle.ts'
 import { isProgram, type Process, shownPid } from '../../../../execution/process/types.ts'

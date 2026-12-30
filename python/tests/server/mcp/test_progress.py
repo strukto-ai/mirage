@@ -15,7 +15,7 @@ from mirage.server.mcp.progress import (
     collect_execution,
 )
 from mirage.shell.console.types import Channel
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.shell_execution import ShellExecution
 
 

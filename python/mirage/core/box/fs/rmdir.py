@@ -30,10 +30,11 @@ from mirage.core.box.api import (
 )
 from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONFLICT_STATUS, GONE_STATUS, LOST_STATUS
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.unlink import delete_resolved
 from mirage.core.box.resolve import live_item_of, path_parts
-from mirage.core.box.transport import BoxApiError, BoxTokenManager
+from mirage.core.box.transport import BoxTokenManager
 from mirage.errors.fs import enoent, enotdir, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec

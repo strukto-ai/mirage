@@ -29,10 +29,8 @@ from mirage.workspace.mount.namespace.redis import (
 )
 from mirage.workspace.mount.namespace.store import NamespaceStore
 from mirage.workspace.store.base import WorkspaceFields, WorkspaceStateStore
-from mirage.workspace.store.disk import (
-    DEFAULT_STATE_ROOT,
-    DiskWorkspaceStateStore,
-)
+from mirage.workspace.store.constants import DEFAULT_STATE_ROOT
+from mirage.workspace.store.disk import DiskWorkspaceStateStore
 
 
 def _history_root(root: str, url: str, key_prefix: str) -> str:

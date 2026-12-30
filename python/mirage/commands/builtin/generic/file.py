@@ -29,10 +29,10 @@ from mirage.commands.builtin.utils.stream import (
     is_stdin,
     resolve_source,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.io.async_line_iterator import AsyncLineIterator
@@ -50,10 +50,10 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from mirage.view.types import LinkView
 
-_logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # The name GNU file gives standard input: the link it opens.
 _STDIN_FILE = "/dev/stdin"
@@ -150,7 +150,7 @@ async def _tail(
             )
         )
     except FS_ERRORS as exc:
-        _logger.debug("file: may not read the end of %s: %s", path, exc)
+        logger.debug("file: may not read the end of %s: %s", path, exc)
         return None
 
 
@@ -416,11 +416,11 @@ async def file_generic(
                 else await _header(stream, read_range, p)
             )
         except PermissionError as exc:
-            _logger.debug("file: may not read %s: %s", p.virtual, exc)
+            logger.debug("file: may not read %s: %s", p.virtual, exc)
             said(p, NO_READ_PERMISSION, False)
             continue
         except Exception as exc:
-            _logger.debug(
+            logger.debug(
                 "file: failed to read header for %s: %s", p.virtual, exc
             )
             header = b""

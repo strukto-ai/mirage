@@ -62,3 +62,10 @@ PROGRAM_MEMORY: dict[str, str] = {"monty": "10M", "wasi": "128M"}
 # The environment variable a policy program reads its context from, as
 # JSON; the same text arrives on stdin.
 CTX_ENV = "MIRAGE_POLICY_CTX"
+
+# The groups a limit table names besides commands, spelled with the `@`
+# a runtime's captures use for theirs, so no command name can clash.
+ALL_COMMANDS = "@all"
+
+# What a line past its time limit is called: `line: timed out after Ns`.
+LINE_NAME = "line"

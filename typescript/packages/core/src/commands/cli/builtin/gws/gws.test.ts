@@ -45,6 +45,7 @@ import { GWS, googleApiClient } from './index.ts'
 import '../../../../clis/gws.ts'
 import { GWS_METHODS } from './methods.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import { GoogleApiError } from '../../../../core/google/errors.ts'
 
 const DEC = new TextDecoder()
 
@@ -920,7 +921,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGetStream)
       .mockReset()
       .mockImplementation(async function* (_tm, _url, onResponse) {
-        if (code === 1) throw new client.GoogleApiError('File not found', 404, 'notFound')
+        if (code === 1) throw new GoogleApiError('File not found', 404, 'notFound')
         onResponse?.({ 'content-type': 'application/pdf' })
         yield await Promise.resolve(new TextEncoder().encode('%PDF'))
       })

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
-import type { Context } from '../../../commands/config.ts'
+import type { Context } from '../../../commands/types.ts'
 import type { Program, RunAnswer } from '../../types.ts'
 import { PyodideWorkerClient } from './client.ts'
 import { describe, expect, it, vi } from 'vitest'

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Context } from '../../../src/commands/config.ts'
+import type { Context } from '../../../src/commands/types.ts'
 import { IOResult, materialize, type ByteSource } from '../../../src/io/types.ts'
 import { MountCore } from '../../../src/mount/core.ts'
 import type { Runtime } from '../../../src/runtime/base.ts'

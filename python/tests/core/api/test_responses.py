@@ -21,11 +21,11 @@ import pytest
 
 from mirage.cache.index.scope import command_scope
 from mirage.context.session_context import (
-    ListingRead,
     bind_caller,
     current_caller,
     reset_caller,
 )
+from mirage.context.types import ListingRead
 from mirage.core.api.responses import (
     CommandAnswers,
     FoundPaths,

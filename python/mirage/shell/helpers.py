@@ -24,6 +24,7 @@ from mirage.shell.constants import (
     FD_STDERR,
     FD_STDIN,
     FD_STDOUT,
+    REDIRECT_NODE_TYPES,
 )
 from mirage.shell.escapes import (
     decode_ansi_c,
@@ -655,13 +656,6 @@ def is_backgrounded(node: TSNodeLike) -> bool:
     sibling = node.next_sibling
     return sibling is not None and sibling.type == NT.BACKGROUND
 
-
-REDIRECT_NODE_TYPES = frozenset(
-    {
-        NT.FILE_REDIRECT,
-        NT.HERESTRING_REDIRECT,
-    }
-)
 
 # RAW_STRING (single quotes) belongs here alongside STRING (double
 # quotes): quoting a redirect target is purely syntactic in bash, so

@@ -20,14 +20,13 @@ from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.errors import BadDateError, GitError
 from mirage.commands.cli.builtin.git.format import subject
 from mirage.commands.cli.builtin.git.history import (
-    WalkEnds,
     _hits,
     _Simplifier,
     decoration_style,
     parse_flags,
     select,
 )
-from mirage.commands.cli.builtin.git.types import Decoration
+from mirage.commands.cli.builtin.git.types import Decoration, WalkEnds
 from mirage.commands.spec import parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
 from tests.commands.cli.builtin.git.conftest import (

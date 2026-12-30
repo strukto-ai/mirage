@@ -16,25 +16,7 @@ import { nameMatches } from '../../utils/filetype.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
 import type { MountView } from '../../view/types.ts'
 import type { FlagView } from '../spec/flag_view.ts'
-
-/** One --include/--exclude rule: a basename glob and its verdict. */
-export interface FileGlob {
-  glob: string
-  admit: boolean
-}
-
-/**
- * GNU's file-selection flags, threaded as one value.
- *
- * `fileGlobs` holds the --include/--exclude rules in command-line
- * order (the order decides ties, see `fileAdmitted`), and `excludeDir`
- * prunes directories from the -r walk. The empty value admits
- * everything, which is what every caller without the flags passes.
- */
-export interface WalkFilters {
-  fileGlobs: readonly FileGlob[]
-  excludeDir: readonly string[]
-}
+import type { WalkFilters, FileGlob } from './types.ts'
 
 /**
  * The --include/--exclude rules a line typed, in line order, an

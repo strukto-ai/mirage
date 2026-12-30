@@ -37,7 +37,7 @@ import { ELSE_PLACE, QUIT_PLACE } from '../../core/generic/types.ts'
 import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
-import { CHUNK_SIZE } from '../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../io/constants.ts'
 import { closeQuietly, drain, ensureStream, OutputStream, SharedStdin } from '../../io/stream.ts'
 import {
   type ByteSource,
@@ -420,7 +420,7 @@ async function deleteRow(
   statPath: StatPath | null,
   registry: MountRegistry,
 ): Promise<boolean> {
-  const path = ps.rawPath || ps.virtual
+  const path = ps.rawPath
   if (dispatch === null) {
     errors.push(encodeText('find: -delete requires an operation dispatcher\n'))
     return false
@@ -460,7 +460,7 @@ async function rowStat(
   errors: Uint8Array[],
   utf8 = false,
 ): Promise<FileStat | null> {
-  const shown = ps.rawPath || ps.virtual
+  const shown = ps.rawPath
   if (statPath === null) {
     errors.push(encodeText(`find: ${quoteArg(shown, utf8)}: no stat function\n`))
     return null
@@ -486,7 +486,7 @@ async function rowStat(
 
 /** Render one accepted row in `find -ls`'s own layout. */
 function lsRow(ps: PathSpec, st: FileStat, identity: Identity | null, zone: Zone): Uint8Array {
-  const path = ps.rawPath || ps.virtual
+  const path = ps.rawPath
   return encodeText(`${formatFindLs(st.with({ name: path }), identity, zone)}\n`)
 }
 
@@ -524,7 +524,7 @@ async function printfRow(
           uid: st.uid,
           gid: st.gid,
         }
-  return renderPrintf(formatter, ps.rawPath || ps.virtual, base, facts, identity, signal)
+  return renderPrintf(formatter, ps.rawPath, base, facts, identity, signal)
 }
 
 /** Whether an action reads the row's stat: `-ls`, and a `-printf` whose
@@ -909,11 +909,7 @@ export async function applyFindActions(
   // The rows arrive in operand order, each naming the start point it was
   // found under, whose spelling it carries.
   const matches: (PathRecord | undefined)[] = reorders
-    ? records.sort(
-        (a, b) =>
-          a.run - b.run ||
-          depthFirstOrder(a.path.rawPath || a.path.virtual, b.path.rawPath || b.path.virtual),
-      )
+    ? records.sort((a, b) => a.run - b.run || depthFirstOrder(a.path.rawPath, b.path.rawPath))
     : records
   // An expression with no action of its own prints, which is the one
   // implicit action -depth reorders.
@@ -1052,9 +1048,9 @@ export async function applyFindActions(
       // %P and %d measure from the start point's spelling; with no operand,
       // the working directory find walked, which prints as `.`.
       const start = starts[record.run]
-      const base = start === undefined ? '.' : start.rawPath || start.virtual
+      const base = start === undefined ? '.' : start.rawPath
       signal?.throwIfAborted()
-      const path = match.rawPath || match.virtual
+      const path = match.rawPath
       if (inDirs.size > 0 && batches.size > 0) {
         // The reference runs a directory's -execdir batch as its walk leaves
         // the directory, ahead of the next row's actions.

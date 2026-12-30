@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.commands.builtin.dev import COMMANDS as DEV_COMMANDS
-from mirage.commands.config import command, registered_commands
+from mirage.commands.registry import command, registered_commands
 from mirage.commands.spec import SPECS
 from mirage.io.types import IOResult
 from mirage.vfs.base import VFS

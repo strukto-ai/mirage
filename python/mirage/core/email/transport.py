@@ -20,6 +20,7 @@ from typing import Any, Literal, cast
 
 from mirage.core.email._parse import parse_rfc822, parse_with_payloads
 from mirage.core.email.client import EmailClient
+from mirage.core.email.errors import MailboxNotFound
 from mirage.core.email.imap import IMAPClient, IMAPResponse
 
 logger = logging.getLogger(__name__)
@@ -137,21 +138,6 @@ async def list_folder_entries(
         if parsed is not None:
             entries.append(parsed)
     return entries
-
-
-class MailboxNotFound(FileNotFoundError):
-    """A mailbox the server refused, with the server's own answer.
-
-    Args:
-        folder (str): the mailbox.
-        detail (str): the server's status and text.
-        verb (str): the command the server refused.
-    """
-
-    def __init__(self, folder: str, detail: str, verb: str = "SELECT") -> None:
-        super().__init__(f"no such mailbox {folder!r}")
-        self.detail = detail
-        self.verb = verb
 
 
 def _server_text(response: IMAPResponse) -> str:

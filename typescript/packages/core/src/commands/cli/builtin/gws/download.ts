@@ -14,7 +14,7 @@
 
 import { followedTarget } from '../../../builtin/utils/paths.ts'
 import { render } from './format.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { googleGetStream, type TokenManager } from '../../../../core/google/client.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { posixErrno, posixPhrase } from '../../../../errors/posix.ts'

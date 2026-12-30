@@ -20,13 +20,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.core.object_store.driver import TreeEntry
 from mirage.core.object_store.fs.readdir import (
     make_read_tree,
     make_readdir,
     make_walk_tree,
     walk_key,
 )
+from mirage.core.object_store.types import TreeEntry
 from mirage.errors.types import OperationNotSupportedError
 from mirage.types import DirListing, FileStat, FileType
 from tests.core.object_store.conftest import (

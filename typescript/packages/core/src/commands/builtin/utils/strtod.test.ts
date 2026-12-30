@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { STRTOD, strtodDouble } from './strtod.ts'
+import { strtodDouble } from './strtod.ts'
+import { STRTOD } from './constants.ts'
 
 function double(text: string): number {
   const found = STRTOD.exec(text)

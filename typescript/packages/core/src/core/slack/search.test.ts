@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SlackClient } from './client.ts'
-import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../policy/constants.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { Handed } from '../../vfs/types.ts'

@@ -23,7 +23,7 @@ from mirage.commands.cli.builtin.tvly.failure import (
     keyless_cap_text,
 )
 from mirage.commands.cli.builtin.tvly.output import Streams
-from mirage.core.tavily.transport import (
+from mirage.core.tavily.errors import (
     TavilyAPIError,
     TavilyKeylessLimit,
     TavilyUnanswered,

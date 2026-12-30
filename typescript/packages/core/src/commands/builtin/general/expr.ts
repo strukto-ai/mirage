@@ -16,12 +16,13 @@ import type { PathSpec } from '../../../types.ts'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { openStream, closeStream } from '../../../rs/stream.ts'
 import { UsageError } from '../../errors.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 /** Evaluate byte views, or text under a UTF-8 locale, through the shared core. */
 export async function exprEval(

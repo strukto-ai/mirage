@@ -14,7 +14,7 @@
 
 import { concatAggregate } from '../../aggregators.ts'
 import { catGeneric, parseFlags, wantsDisplay } from '../../generic/cat.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 

@@ -19,35 +19,7 @@ import { closeStream, openStream, streamOutputChunks, type OpenStream } from '..
 import { byteView, textView } from '../shell/bytes.ts'
 import type { JsonValue } from '../types.ts'
 import { materialize } from '../io/types.ts'
-
-/** Why a decoder refused one input, in its program's words; `progress`
- * holds, for each reason, the input an xz decoder had taken and the output
- * it had made when it said it, which `xz -v` frames the line with, null
- * for a line xz says bare, and stays empty from the other codecs. Mirrors
- * Python's `GzipDataError`. */
-export class GzipDataError extends Error {
-  readonly reasons: readonly string[]
-  readonly fatal: boolean
-
-  constructor(
-    reasons: readonly string[],
-    fatal: boolean,
-    readonly exitCode = 1,
-    readonly keepsOutput = false,
-    readonly firstHeader = false,
-    readonly progress: readonly (readonly [number, number] | null)[] = [],
-  ) {
-    super(reasons.join('\n'))
-    this.name = 'GzipDataError'
-    this.reasons = reasons
-    this.fatal = fatal
-  }
-
-  /** gzip's lines for the failure, the input named `label`. */
-  render(label: string): string {
-    return this.reasons.map((reason) => `${reason.split('{}').join(label)}\n`).join('')
-  }
-}
+import { GzipDataError } from './errors.ts'
 
 const gzipFailure = z
   .object({

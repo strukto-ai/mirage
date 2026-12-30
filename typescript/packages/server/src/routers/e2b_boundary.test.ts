@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from '@modelcontextprotocol/server'
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
 import { SignJWT } from 'jose'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -396,7 +396,7 @@ describe('E2B body reads', () => {
 
 it.each([
   [MOVE, DEFAULT_MAX_REQUEST_BODY_SIZE],
-  [CONTROL, 2 * CAPACITY],
+  [CONTROL, 2 * PIPE_CAPACITY],
 ] as const)('enforces the JSON body format and byte limit on %s', async (path, limit) => {
   const { app } = await setup()
   const sandbox = await create(app)

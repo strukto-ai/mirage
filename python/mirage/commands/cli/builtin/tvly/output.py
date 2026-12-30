@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from mirage.commands.cli.operand import ensure_dir
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text

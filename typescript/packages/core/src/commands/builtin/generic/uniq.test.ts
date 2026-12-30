@@ -15,7 +15,7 @@ import { MountMode, PathSpec } from '../../../types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { describe, expect, it } from 'vitest'
 
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { uniqFlags, uniqGeneric } from './uniq.ts'

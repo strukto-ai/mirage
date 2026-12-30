@@ -22,11 +22,12 @@ import {
   startOp,
 } from '../../../observe/context.ts'
 import type { DriveApi } from '../api.ts'
-import { NATIVE_RESOURCE_TYPES, driveFingerprint } from '../fingerprint.ts'
+import { driveFingerprint } from '../fingerprint.ts'
 import { Digest, md5HexAsync } from '../../../utils/hash.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { sliceWindow, windowFor } from '../../../utils/ranges.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { NATIVE_RESOURCE_TYPES } from '../constants.ts'
 
 const logger = getLogger('mirage.core.gdrive.fs.read')
 

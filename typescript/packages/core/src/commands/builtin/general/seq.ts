@@ -18,13 +18,14 @@ import { IOResult } from '../../../io/types.ts'
 import { openStream, type OpenStream } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { byteView } from '../../../shell/bytes.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { UsageError } from '../../errors.ts'
 import { CommandName } from '../../spec/types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { streamOutput } from '../utils/stream.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 async function seq(
   _client: BackendClient,

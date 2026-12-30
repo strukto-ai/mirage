@@ -17,7 +17,7 @@ import { BoxClient } from './client.ts'
 import { FileChangeKind, PathSpec, type Delta, type JsonValue } from '../../types.ts'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import type { BoxEvent, BoxItem } from './api.ts'
+import type { BoxEvent, BoxItem } from './types.ts'
 import type { BoxTokenManager } from './transport.ts'
 import { BoxDeltaHook, BoxEventHook } from './events.ts'
 

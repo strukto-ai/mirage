@@ -21,7 +21,8 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
-from mirage.core.api.client import NO_RETRY, ReadMode, api_request, api_stream
+from mirage.core.api.client import NO_RETRY, api_request, api_stream
+from mirage.core.api.types import ReadMode
 from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import (
     DatabricksVolumeCredentialError,

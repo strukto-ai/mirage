@@ -16,7 +16,6 @@ import { asObject, records } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { HfAccountClient } from './client.ts'
 import {
-  HfHubError,
   hubGet,
   hubPost,
   apiUrl,
@@ -26,6 +25,7 @@ import {
   WRITE_RETRY,
 } from './transport.ts'
 import { DEFAULT_REVISION, HTTP_CONFLICT } from './constants.ts'
+import { HfHubError } from './errors.ts'
 
 /**
  * The organization and name halves the repo endpoints take.

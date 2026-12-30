@@ -19,7 +19,7 @@ import {
   RETRACT_FINGERPRINT_OPS,
   STAMP_FINGERPRINT_OPS,
   SUBTREE_RETRACT_OPS,
-} from '../observe/record.ts'
+} from '../observe/constants.ts'
 import { underPath } from '../utils/key_prefix.ts'
 import { type Measured, OwnRead } from './types.ts'
 

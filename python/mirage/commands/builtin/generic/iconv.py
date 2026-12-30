@@ -6,9 +6,9 @@ from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import fs_strerror
 from mirage.io.async_line_iterator import AsyncLineIterator
@@ -107,7 +107,14 @@ async def iconv_generic(
     if output_path is not None:
         async with ByteSpool() as spool:
             await spool.fill(converted)
-            await write_bytes(output_path, spool.stream())
+            try:
+                await write_bytes(output_path, spool.stream())
+            except FS_ERRORS as exc:
+                await report(
+                    encode_text(
+                        f"iconv: {output_path.raw_path}: {fs_strerror(exc)}\n"
+                    )
+                )
         return None, io
     return converted, io
 

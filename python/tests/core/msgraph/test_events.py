@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.core.msgraph.client import GraphError
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.msgraph.events import DeltaTarget, GraphDeltaHook
 from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.types import FileChangeKind, PathSpec

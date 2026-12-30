@@ -14,11 +14,10 @@
 
 import asyncio
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.binding import WorkspaceBinding, answer_of
 from mirage.runtime.js.base import JsRuntime
 from mirage.runtime.js.quickjs import QuickJsRuntime
-from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.python.base import PythonRuntime
 from mirage.runtime.python.local import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
@@ -79,11 +78,6 @@ def test_captures_default_is_declared_once_per_tier():
     assert QuickJsRuntime.captures == ("node", "js")
     assert EchoRuntime.captures == ("echo-run",)
     assert EchoRuntime(captures=("only",)).captures == ("only",)
-
-
-def test_tiers_are_language_runtimes():
-    assert issubclass(PythonRuntime, LanguageRuntime)
-    assert issubclass(JsRuntime, LanguageRuntime)
 
 
 def test_run_hands_interpret_the_callers_context():

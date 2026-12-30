@@ -56,8 +56,8 @@ from mirage.commands.cli import CLI
 from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.types import StructuredSource
 from mirage.commands.cli.walk import owns_argv
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import on_loop, owned_task, settle
 from mirage.context import (
     Caller,
@@ -73,7 +73,7 @@ from mirage.context import (
     set_program_invocation,
 )
 from mirage.context.session_context import run_as_process, session_access
-from mirage.core.history.constants import HISTFILESIZE
+from mirage.core.history.constants import HISTFILESIZE, HISTORY_PREFIX
 from mirage.core.mcp.config import MCPConfig
 from mirage.errors.fs import enoent
 from mirage.events.base import EventRuntime
@@ -109,7 +109,8 @@ from mirage.execution.types import (
 )
 from mirage.io import IOResult
 from mirage.io.config import IOConfig
-from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY, MemoryBudget
+from mirage.io.constants import MAX_BODY_BYTES, MAX_MEMORY
+from mirage.io.memory import MemoryBudget
 from mirage.io.network import NetworkSetting, network_rule, run_with_network
 from mirage.io.types import ByteSource, materialize
 from mirage.io.yield_budget import YieldBudget
@@ -127,7 +128,7 @@ from mirage.machine.sync.validation import (
     validate_sync_prefixes,
     validate_sync_profile,
 )
-from mirage.observe.log_entry import EVENT_COMMAND, EVENT_RESULT, EVENT_VFS
+from mirage.observe.constants import EVENT_COMMAND, EVENT_RESULT, EVENT_VFS
 from mirage.observe.observer import Observer
 from mirage.observe.record import OpLog
 from mirage.observe.store import ObserverStore
@@ -219,7 +220,7 @@ from mirage.types import (
     parse_mount_mode,
     under_ceiling,
 )
-from mirage.utils.abort import MirageAbortError, run_cancellable
+from mirage.utils.abort import run_cancellable
 from mirage.utils.clock import (
     Clock,
     ShiftedClock,
@@ -227,6 +228,7 @@ from mirage.utils.clock import (
     parse_system_time,
     system_now,
 )
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource, check_name
 from mirage.utils.key_prefix import mount_key
@@ -234,7 +236,7 @@ from mirage.utils.path import parent
 from mirage.utils.size import parse_limit
 from mirage.vfs.base import VFS
 from mirage.vfs.bin import BinViewVFS
-from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
+from mirage.vfs.history import HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
@@ -267,14 +269,13 @@ from mirage.workspace.mount.write_policy import (
     coerce_write_policy,
 )
 from mirage.workspace.node.explain import (
-    JudgmentMode,
     explain_line,
     explain_redirects,
     explained_line,
-    holds,
-    line_judgments,
-    off_line_refusal,
 )
+from mirage.workspace.node.judgment import JudgmentMode
+from mirage.workspace.node.prejudge import line_judgments, off_line_refusal
+from mirage.workspace.node.verdict import holds
 from mirage.workspace.session import SessionManager, SessionState
 from mirage.workspace.session.budget import check_env_fits
 from mirage.workspace.session.constants import DEFAULT_PROFILE, MAX_ENV
@@ -286,10 +287,7 @@ from mirage.workspace.session.resolve import (
 )
 from mirage.workspace.session.session import vars_from_entries, vars_from_env
 from mirage.workspace.session.state import env_snapshot, session_view
-from mirage.workspace.session.validate import (
-    BUILTIN_GRAMMARS,
-    renormalized,
-)
+from mirage.workspace.session.validate import BUILTIN_GRAMMARS, renormalized
 from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.snapshot import (
     DriftQueue,
@@ -301,6 +299,7 @@ from mirage.workspace.snapshot import (
 )
 from mirage.workspace.snapshot import snapshot as _write_snapshot
 from mirage.workspace.snapshot.config import index_config_dump
+from mirage.workspace.snapshot.constants import QUIESCE_SECONDS
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
     ToolOverrides,
@@ -311,7 +310,6 @@ from mirage.workspace.snapshot.state import (
     reusable_tools,
 )
 from mirage.workspace.snapshot.tar_io import Writable
-from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
 from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.errors import ToolNotFoundError

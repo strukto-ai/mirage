@@ -14,8 +14,9 @@
 
 import pytest
 
-from mirage.commands.config import Command, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
+from mirage.commands.types import Command
 from mirage.io.types import IOResult
 
 

@@ -17,7 +17,8 @@ import type { JsonObject } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import type { HostFile } from '../../vfs/types.ts'
 import { CacheKey, JobKey, MountKey, StateKey, VFSStateKey } from './keys.ts'
-import { BLOB_REF_KEY, isSafeBlobPath } from './utils.ts'
+import { isSafeBlobPath } from './utils.ts'
+import { BLOB_REF_KEY } from './constants.ts'
 
 class BlobAllocator {
   readonly blobs: Record<string, Uint8Array | HostFile> = {}

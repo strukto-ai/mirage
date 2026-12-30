@@ -26,7 +26,7 @@ import { MCPClient } from '../../core/mcp/client.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
-import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
+import { lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { operationSpan, toolSpan } from '../../observe/trace.ts'
@@ -72,6 +72,7 @@ import { type ToolRegistry, type ToolRevision, sourceOf, toolName } from './regi
 import type { Activity } from '../../utils/activity.ts'
 import type { IdSource } from '../../utils/ids.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
+import { LINE_NAME } from '../../policy/constants.ts'
 
 const logger = getLogger('mirage.workspace.tools.functions')
 const DEC = new TextDecoder()

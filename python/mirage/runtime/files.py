@@ -26,7 +26,7 @@ from mirage.commands.builtin.utils.links import (
     link_view,
     mount_view,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context.session_context import (
     Caller,
@@ -56,11 +56,11 @@ from mirage.runtime.handles.mode import OpenMode
 from mirage.runtime.resolver import MountResolver
 from mirage.runtime.types import DispatchFn, VFSEntry, VFSStat
 from mirage.types import FileStat, PathSpec
-from mirage.utils.path import CycleError, norm, resolve_path
+from mirage.utils.constants import DIR_MODE, DIR_SIZE
+from mirage.utils.errors import CycleError
+from mirage.utils.path import norm, resolve_path
 from mirage.utils.remnants import entry_name
 from mirage.utils.stat_view import (
-    DIR_MODE,
-    DIR_SIZE,
     atime_ns,
     block_count,
     content_size,
@@ -72,7 +72,8 @@ from mirage.utils.stat_view import (
 )
 from mirage.view.types import LinkResolve
 from mirage.workspace.files import Files
-from mirage.workspace.planner.walk import ReadTree, dispatched_read_tree
+from mirage.workspace.planner.types import ReadTree
+from mirage.workspace.planner.walk import dispatched_read_tree
 
 logger = logging.getLogger(__name__)
 

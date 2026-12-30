@@ -18,7 +18,7 @@ import { byteView } from '../../../../shell/bytes.ts'
 import { PathSpec } from '../../../../types.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { markGlobs } from '../../../../utils/glob_walk.ts'
-import { WILDCARD } from './constants.ts'
+import { WILDCARD, TOP, LITERAL } from './constants.ts'
 import {
   EmptyPathspecError,
   GitError,
@@ -35,10 +35,8 @@ const SLASH = '/'
 // path starts like one, or words between `:(` and `)`.
 const MAGIC = ':'
 const MAGIC_WORDS = ':('
-export const TOP = 'top'
 const EXCLUDE = 'exclude'
 const GLOB = 'glob'
-export const LITERAL = 'literal'
 const ICASE = 'icase'
 const LETTERS: Readonly<Record<string, string>> = { '/': TOP, '!': EXCLUDE, '^': EXCLUDE }
 // The rest of what git reads as a magic letter, and has no meaning for.

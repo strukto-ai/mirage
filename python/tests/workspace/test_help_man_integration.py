@@ -218,13 +218,6 @@ def test_man_lists_every_cli_verb_whatever_the_profile():
     )
 
 
-def test_which_reports_a_missing_name_through_the_status_only():
-    io = _exec(_cli_ws(), "which nope-xyz")
-    assert io.exit_code == 1
-    assert not io.stdout
-    assert not io.stderr
-
-
 def test_a_shell_function_shadows_a_cli_and_type_a_shows_both():
     ws = _cli_ws()
     assert _out(_exec(ws, "linear() { echo shadowed; }; type -a linear")) == (

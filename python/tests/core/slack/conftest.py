@@ -20,7 +20,7 @@ import pytest
 import mirage.core.slack.fs.read as read_mod
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.transport import HttpSlackTransport
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS
 from mirage.workspace.workspace import Workspace

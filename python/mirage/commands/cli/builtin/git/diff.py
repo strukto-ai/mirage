@@ -26,9 +26,8 @@ from mirage.commands.cli.builtin.git.changes import (
     staged_entries,
     work_entries,
 )
+from mirage.commands.cli.builtin.git.constants import STDERR
 from mirage.commands.cli.builtin.git.diff_output import (
-    Change,
-    DiffFlags,
     changed_entries,
     compare,
     differs,
@@ -72,11 +71,7 @@ from mirage.commands.cli.builtin.git.revparse import (
     resolve_object,
     tree_id,
 )
-from mirage.commands.cli.builtin.git.rows import (
-    Delta,
-    deltas,
-    shown_sides,
-)
+from mirage.commands.cli.builtin.git.rows import deltas, shown_sides
 from mirage.commands.cli.builtin.git.seen import shown_entries
 from mirage.commands.cli.builtin.git.session import (
     opened,
@@ -85,12 +80,15 @@ from mirage.commands.cli.builtin.git.session import (
 )
 from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import (
+    Change,
+    Delta,
+    DiffFlags,
     IndexState,
     PathPattern,
     RepoLocation,
+    WhitespaceRules,
 )
 from mirage.commands.cli.builtin.git.util import (
-    STDERR,
     lone_help,
     option_operand,
     require_vfs,
@@ -99,12 +97,11 @@ from mirage.commands.cli.builtin.git.util import (
     verb_usage,
 )
 from mirage.commands.cli.builtin.git.whitespace import (
-    WhitespaceRules,
     check_changes,
     parse_rules,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text

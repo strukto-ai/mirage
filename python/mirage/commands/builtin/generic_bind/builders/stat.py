@@ -16,9 +16,9 @@
 from mirage.commands.builtin.generic.stat import facts, stat_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import MetadataFields, PathSpec
@@ -57,4 +57,4 @@ async def stat(
     return await stat_generic(resolved, ctx, files.stat, files.read_many)
 
 
-BUILDER = GenericCommand("stat", stat, facts=facts)
+BUILDER: GenericCommand = GenericCommand("stat", stat, facts=facts)

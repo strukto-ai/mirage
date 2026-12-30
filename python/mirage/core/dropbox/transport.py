@@ -21,13 +21,9 @@ from typing import Any
 import aiohttp
 
 from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
-from mirage.core.api.client import (
-    ApiResponse,
-    ReadMode,
-    api_request,
-    lowered_headers,
-)
-from mirage.core.api.errors import ApiError, error_body
+from mirage.core.api.client import api_request, lowered_headers
+from mirage.core.api.errors import error_body
+from mirage.core.api.types import ApiResponse, ReadMode
 from mirage.core.dropbox.constants import (
     DROPBOX_API_BASE,
     DROPBOX_CONTENT_BASE,
@@ -36,6 +32,7 @@ from mirage.core.dropbox.constants import (
     TOKEN_BUFFER_SECONDS,
     UPLOAD_CHUNK,
 )
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource
 from mirage.types import JsonValue
@@ -43,17 +40,6 @@ from mirage.utils.ranges import ByteWindow
 from mirage.utils.records import string_of
 from mirage.vfs.dropbox.config import DropboxConfig
 from mirage.vfs.secrets import reveal_secret
-
-
-class DropboxApiError(ApiError):
-    """A Dropbox call that failed; ``summary`` is its ``error_summary``,
-    such as ``path/not_found/..`` or ``path/conflict/folder/..``."""
-
-    def __init__(
-        self, message: str, status: int | None = None, summary: str = ""
-    ) -> None:
-        super().__init__(message, status)
-        self.summary = summary
 
 
 def summary_of(text: str) -> str:

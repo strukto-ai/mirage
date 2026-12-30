@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   LOGIN_MAX_AGE_SECONDS,
-  LoginError,
   freshToken,
   readLogin,
   removeLogin,
@@ -27,6 +26,7 @@ import {
   writeLogin,
   type Login,
 } from './credentials.ts'
+import { LoginError } from './errors.ts'
 
 function jwt(claims: Record<string, unknown>): string {
   const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')

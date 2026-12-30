@@ -28,7 +28,7 @@ from mirage import (
     Workspace,
 )
 from mirage.commands.builtin.utils.links import link_view
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import (
     get_current_session,
     get_current_session_for,

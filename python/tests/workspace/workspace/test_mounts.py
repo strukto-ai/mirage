@@ -20,6 +20,7 @@ from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.cache.index.redis import RedisIndexCacheStore
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import (
     Limit,
@@ -30,7 +31,6 @@ from mirage.types import (
     WritePolicy,
 )
 from mirage.vfs.gridfs import GridFSConfig, GridFSVFS
-from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace.mount.registry import MountRegistry

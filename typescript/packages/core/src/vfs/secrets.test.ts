@@ -19,12 +19,12 @@ import {
   FIELD_NORMALIZERS,
   hasRedactedSecret,
   parseConfigWithSchema,
-  REDACTED_SECRET,
   redactedConfigDump,
   refuseRepeatedFields,
   refuseUnknownKeys,
   secretSchema,
   secretStr,
+  REDACTED_SECRET,
 } from './secrets.ts'
 
 const Schema = z.object({ apiKey: z.string(), teamIds: z.array(z.string()).optional() })

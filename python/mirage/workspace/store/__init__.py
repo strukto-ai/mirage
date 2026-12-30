@@ -14,10 +14,8 @@
 
 from mirage.utils.loader import lazy_exports
 from mirage.workspace.store.base import WorkspaceFields, WorkspaceStateStore
-from mirage.workspace.store.disk import (
-    DEFAULT_STATE_ROOT,
-    DiskWorkspaceStateStore,
-)
+from mirage.workspace.store.constants import DEFAULT_STATE_ROOT
+from mirage.workspace.store.disk import DiskWorkspaceStateStore
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
 
 __all__ = [

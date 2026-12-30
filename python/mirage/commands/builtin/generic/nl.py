@@ -4,10 +4,10 @@ from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.operands import reported_stream
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, chain_output, open_stream

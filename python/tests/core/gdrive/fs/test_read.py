@@ -24,7 +24,7 @@ from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.read import read, read_file_versioned, read_stream
 from mirage.core.gdrive.fs.readdir import readdir, stat_from_item
 from mirage.core.gdrive.fs.stat import stat
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.observe.context import RecordingScope, recording_active
 from mirage.types import FileStat, FileType, JsonValue, MountMode, PathSpec
 from mirage.utils.clock import ManualClock

@@ -31,7 +31,7 @@ SRC = pathlib.Path(__file__).resolve().parents[2] / "mirage"
 # it, or routes it through `view.mark` instead.
 ALLOWED = {
     (
-        "mirage/workspace/node/explain.py",
+        "mirage/workspace/node/walk.py",
         "_seeded",
     ): "the line pass's preview of a command's own prefix, on a fork of "
     "the walked session that only policies read and nothing runs in; the "

@@ -22,15 +22,8 @@ from urllib.parse import quote
 import aiohttp
 from pydantic import SecretStr
 
-from mirage.core.api.client import (
-    ApiResponse,
-    ErrorOf,
-    RetryPolicy,
-    api_request,
-    api_stream,
-    status_error,
-)
-from mirage.core.api.errors import ApiError
+from mirage.core.api.client import api_request, api_stream, status_error
+from mirage.core.api.types import ApiResponse, ErrorOf, RetryPolicy
 from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.constants import (
     API_BASE,
@@ -39,6 +32,7 @@ from mirage.core.hf_hub.constants import (
     RESOLVE_SEGMENTS,
     RETRY_STATUSES,
 )
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
@@ -57,26 +51,6 @@ RETRY = RetryPolicy(
 # Hub answers before it acts. A dropped connection may come after the write
 # landed, and a resent commit would land twice.
 WRITE_RETRY = replace(RETRY, retry_transport=False)
-
-
-class HfHubError(ApiError):
-    """A Hub call that answered with a status the caller cannot use.
-
-    Args:
-        message (str): what the Hub said, its own wording where it gave one.
-        status (int): the HTTP status.
-        error_code (str): the Hub's ``X-Error-Code``, "" when it sent
-            none. The status alone cannot tell its refusals apart: a
-            missing repository, a missing revision and a missing file
-            are all 404, and only this header says which
-            (``RepoNotFound`` / ``RevisionNotFound`` / ``EntryNotFound``).
-    """
-
-    def __init__(
-        self, message: str, status: int, error_code: str = ""
-    ) -> None:
-        super().__init__(message, status)
-        self.error_code = error_code
 
 
 def hub_headers(token: SecretStr | None) -> dict[str, str]:

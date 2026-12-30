@@ -23,9 +23,9 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import CommandFn, Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
+from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view
@@ -97,7 +97,7 @@ def _hexdump(program: str) -> CommandFn:
     return hexdump
 
 
-BUILDERS = tuple(
+BUILDERS: tuple[GenericCommand, ...] = tuple(
     GenericCommand(
         program, _hexdump(program), read=True, streams=True, gives_back=True
     )

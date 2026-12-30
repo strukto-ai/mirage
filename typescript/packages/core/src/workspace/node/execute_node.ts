@@ -16,12 +16,11 @@ import { caseHead, loopHead } from '../../shell/printer.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { traceLine } from '../../shell/xtrace.ts'
 import { commandScope } from '../../cache/index/scope.ts'
-import type { RedirectGuard, RedirectResult } from '../../context/session_context.ts'
+import type { RedirectGuard, RedirectResult, RedirectRunner } from '../../context/types.ts'
 import {
   currentCaller,
   isProgramInvocation,
   redirectPathsFor,
-  type RedirectRunner,
   redirectRunnerFor,
   redirectSyntaxFor,
   runsInPlace,

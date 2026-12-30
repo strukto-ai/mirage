@@ -775,6 +775,12 @@ it.each([
     0,
   ],
   ['printf a > f; printf b > g; mv --exchange f g; echo rc=$?; cat f g', 'rc=0\nba', '', 0],
+  [
+    'mkdir -p d/c; mv --exchange -T d/c d; echo rc=$?; mv --exchange -T d d/c; echo rc=$?; ls d',
+    'rc=1\nrc=1\nc\n',
+    "mv: cannot move 'd/c' to a subdirectory of itself, 'd'\nmv: cannot move 'd' to a subdirectory of itself, 'd/c'\n",
+    0,
+  ],
   ['printf a > f; mv --no-copy f g; echo rc=$?; cat g', 'rc=0\na', '', 0],
   ['printf a > f; mkdir d; mv --strip-trailing-slashes f d/; echo rc=$?; ls d', 'rc=0\nf\n', '', 0],
   ['printf a > f; printf b > g; mv -f f g; echo rc=$?; cat g', 'rc=0\na', '', 0],

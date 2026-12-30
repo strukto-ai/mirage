@@ -16,35 +16,10 @@ import type { PathSpec } from '../../../../types.ts'
 import { readOptional } from './io.ts'
 
 import type { Files } from '../../../../workspace/files.ts'
-import type { RepoLocation } from './types.ts'
+import type { RepoLocation, IgnoreRule, IgnoreFile } from './types.ts'
 import { rstripChars } from '../../../../utils/text.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
-
-export const GITIGNORE = '.gitignore'
-export const INFO_EXCLUDE = 'info/exclude'
-
-/** One parsed `.gitignore` line. */
-export interface Rule {
-  /** Matches the named path itself. */
-  readonly self: RegExp
-  /** True for a `!` line, which un-ignores what the lines above caught. */
-  readonly negated: boolean
-  /** True for a trailing `/`, which can only match a directory itself. */
-  readonly dirOnly: boolean
-  /** The line's number, from one. */
-  readonly line: number
-  /** The pattern as the file spells it. */
-  readonly text: string
-}
-
-/** One ignore file's rules and where they came from. */
-export interface IgnoreFile {
-  /** The directory the rules govern, repository-relative, empty at the root. */
-  readonly prefix: string
-  /** The file's name as `check-ignore` reports it. */
-  readonly source: string
-  readonly rules: readonly Rule[]
-}
+import { GITIGNORE, INFO_EXCLUDE } from './constants.ts'
 
 /**
  * Translate one gitignore pattern to a regular expression.
@@ -110,8 +85,8 @@ function translate(pattern: string, anchored: boolean): string {
 }
 
 /** Parse one `.gitignore` file's contents into rules, in file order, past a byte order mark. */
-export function parseRules(text: string): Rule[] {
-  const rules: Rule[] = []
+export function parseRules(text: string): IgnoreRule[] {
+  const rules: IgnoreRule[] = []
   for (const [index, raw] of text
     .replace(/^\uFEFF/, '')
     .split('\n')
@@ -169,11 +144,11 @@ function relative(prefix: string, path: string): string {
  *   `build/` pattern can match it
  */
 function deciding(
-  rules: readonly Rule[],
+  rules: readonly IgnoreRule[],
   prefix: string,
   path: string,
   isDir: boolean,
-): Rule | undefined {
+): IgnoreRule | undefined {
   const own = relative(prefix, path)
   return [...rules].reverse().find((rule) => rule.self.test(own) && (!rule.dirOnly || isDir))
 }
@@ -189,7 +164,7 @@ export function lastMatch(
   files: readonly IgnoreFile[],
   path: string,
   isDir: boolean,
-): [IgnoreFile, Rule] | null {
+): [IgnoreFile, IgnoreRule] | null {
   for (const found of [...files].reverse()) {
     const rule = deciding(found.rules, found.prefix, path, isDir)
     if (rule !== undefined) return [found, rule]
@@ -207,11 +182,11 @@ export function lastMatch(
  * shallower one, so the search runs from the end.
  */
 export class IgnoreStack {
-  private readonly filters: readonly [string, Rule[]][]
+  private readonly filters: readonly [string, IgnoreRule[]][]
 
-  private readonly commandLine: Rule[]
+  private readonly commandLine: IgnoreRule[]
 
-  constructor(filters: readonly [string, Rule[]][] = [], commandLine: Rule[] = []) {
+  constructor(filters: readonly [string, IgnoreRule[]][] = [], commandLine: IgnoreRule[] = []) {
     this.filters = filters
     this.commandLine = commandLine
   }
@@ -246,7 +221,7 @@ export class IgnoreStack {
    * @param isDir whether the path names a directory
    */
   isIgnored(path: string, isDir = false): boolean {
-    const filters: readonly [string, Rule[]][] = [...this.filters, ['', this.commandLine]]
+    const filters: readonly [string, IgnoreRule[]][] = [...this.filters, ['', this.commandLine]]
     for (const [prefix, rules] of [...filters].reverse()) {
       const rule = deciding(rules, prefix, path, isDir)
       if (rule !== undefined) return !rule.negated

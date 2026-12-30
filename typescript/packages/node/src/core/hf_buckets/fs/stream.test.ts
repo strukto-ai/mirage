@@ -16,7 +16,7 @@ import { recordingActive, recordingScope } from '@struktoai/mirage-core/observe/
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { HfBucketsClient } from '../client.ts'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 import { serve } from '../../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket } from '../../../../tests/fixtures/hf_bucket.ts'
 import { readStream } from './stream.ts'

@@ -20,7 +20,7 @@ import pytest
 
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.io.types import ByteSource
-from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS

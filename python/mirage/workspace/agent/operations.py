@@ -19,7 +19,6 @@ import posixpath
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, field
 from typing import (
     Any,
     Concatenate,
@@ -44,7 +43,7 @@ from mirage.utils.activity import Activity
 from mirage.utils.clock import Clock
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
-from mirage.workspace.agent.constants import INTERPRETERS
+from mirage.workspace.agent.constants import DEFAULT_READ_LIMIT, INTERPRETERS
 from mirage.workspace.agent.descriptions import (
     CODE_WAIT_DESCRIPTION,
     CODE_WAIT_INPUT,
@@ -60,12 +59,13 @@ from mirage.workspace.agent.io_text import (
     line_window,
     replace_text,
 )
+from mirage.workspace.agent.types import CodeTool, MCPTool, ToolResult
 from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.code_mode.execution import CodeCells, Observation
 from mirage.workspace.code_mode.input import checked_number, parse_source
 from mirage.workspace.files import Files, path_mode
+from mirage.workspace.mount.constants import DEV_PREFIX
 from mirage.workspace.mount.mount import MountEntry
-from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
@@ -88,8 +88,6 @@ from mirage.workspace.tools.types import (
 )
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_READ_LIMIT = 2000
 
 _code_input_count = ContextVar[int | None](
     "mirage_code_input_count", default=None
@@ -167,49 +165,10 @@ class SessionLike(Protocol):
     async def _reads(self) -> FileVersionTracker: ...
 
 
-@dataclass(frozen=True, slots=True)
-class ToolResult:
-    """One tool's answer, before any framework's result shape.
-
-    The two servers spell the failure flag differently -- MCP puts
-    `isError` on the wire, the Claude Agent SDK takes `is_error` -- so
-    the shared layer carries the fact and each server renders it.
-
-    Args:
-        text (str): The text handed back to the agent.
-        is_error (bool): True when the call failed.
-    """
-
-    text: str
-    is_error: bool = False
-    mcp: dict[str, JsonValue] | None = None
-    cell_id: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MCPTool:
-    """One operation, with its MCP name, input schema and session-bound handler."""
-
-    description: str
-    input_schema: dict[str, JsonValue]
-    execute: Callable[[Mapping[str, Any]], Awaitable[ToolResult]]
-    name: str
-    definition: Mapping[str, JsonValue] | None = None
-
-
 def same_operation(
     fn: ToolFunction | None, owner: Activity | None, words: tuple[str, ...]
 ) -> TypeGuard[ToolFunction]:
     return fn is not None and fn.owner is owner and fn.words == words
-
-
-@dataclass(frozen=True, slots=True)
-class CodeTool(MCPTool):
-    """A session's code tool for SDKs that accept JSON Schema and a handler."""
-
-    name: str = "code_execute"
-    raw_js: bool = False
-    wait: MCPTool = field(kw_only=True)
 
 
 def _code_result(result: Observation) -> ToolResult:

@@ -15,11 +15,12 @@
 import type { HubSpotClient } from './client.ts'
 import type { JsonObject } from '../../types.ts'
 import { stringOf } from '../../utils/records.ts'
-import { apiRequest, type RetryPolicy } from '../api/client.ts'
+import { apiRequest } from '../api/client.ts'
 import { errorBody } from '../api/errors.ts'
 import { MAX_BATCH, PAGE_SIZE } from './constants.ts'
 import { HubSpotApiError } from './errors.ts'
 import { lossyText } from '../../shell/bytes.ts'
+import type { RetryPolicy } from '../api/types.ts'
 
 export type Row = JsonObject
 

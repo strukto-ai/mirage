@@ -27,6 +27,7 @@ from mirage.shell.constants import SHOPT_DEFAULTS
 from mirage.shell.errors import DiscardSignal, TooManyMatches
 from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.errors import CycleError
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import (
     glob_level,
@@ -41,7 +42,6 @@ from mirage.utils.glob_walk import (
     unmark_globs,
 )
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError
 from mirage.view.namespace_view import child_mount_names, namespace_names
 from mirage.view.types import NamespaceLinks
 from mirage.workspace.mount import MountRegistry

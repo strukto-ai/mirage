@@ -14,6 +14,7 @@ import {
   timeOf,
 } from './formatting.ts'
 import { resolveTz } from '../../../utils/timezone.ts'
+import { ManualClock, runWithSystemClock } from '../../../utils/clock.ts'
 
 it.each([
   [null, '2020-01-02T03:04:00Z', '- Jan  2  2020'],
@@ -39,6 +40,18 @@ it('renders full-iso with the stamp digits in the zone', () => {
     '2026-03-04 13:06:07.123456789 +0800',
   )
   expect(fullIsoTime(null, resolveTz('UTC-8'))).toBe('1970-01-01 08:00:00.000000000 +0800')
+})
+
+// A millisecond clock can read the same for the file and the listing.
+it.each([
+  [0, 'Jan  2 03:04'],
+  [1, 'Jan  2  2030'],
+])('shows the time of a file made as the clock reads, %d s ahead', async (ahead, column) => {
+  const modified = '2030-01-02T03:04:00Z'
+  const made = new FileStat({ name: 'f', type: FileType.FILE, modified })
+  const clock = new ManualClock(Date.parse(modified) / 1000 - ahead)
+  const lines = await runWithSystemClock(clock, () => Promise.resolve(formatLsLong([made])))
+  expect(lines[0]?.endsWith(` ${column} f`)).toBe(true)
 })
 
 it('reads ls and find -ls times in the zone TZ names', () => {

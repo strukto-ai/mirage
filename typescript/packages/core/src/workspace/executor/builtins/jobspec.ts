@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedirectResult } from '../../../context/session_context.ts'
+import type { RedirectResult } from '../../../context/types.ts'
 import { IOResult } from '../../../io/types.ts'
 import { FIRST_PID } from '../../../execution/process/constants.ts'
 import { shownMachine, shownPid, type Process } from '../../../execution/process/types.ts'
@@ -28,6 +28,7 @@ import { encodeText } from '../../../shell/bytes.ts'
 import type { JobHandle } from '../../../execution/job/index.ts'
 import type { SessionState } from '../../session/session.ts'
 import { ExecutionNode } from '../../types.ts'
+import { AMBIGUOUS_SPEC } from './constants.ts'
 
 /** A job builtin's refusal: nothing on stdout, `msg` on stderr. */
 export function jobResult(cmdStr: string, msg: string, code: number): RedirectResult {
@@ -174,8 +175,6 @@ export function savedOnMachine(
   if (codes.length > 1) return [null, true]
   return [codes[0]?.[1] ?? null, false]
 }
-
-export const AMBIGUOUS_SPEC = 'ambiguous job spec'
 
 export type JobMarks = readonly [number | null, number | null]
 

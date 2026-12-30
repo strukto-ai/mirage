@@ -19,13 +19,14 @@ import { hasGlob, markEscapedGlobs } from '../../utils/glob_walk.ts'
 import { patternShape } from '../../utils/fnmatch.ts'
 import { parseBashArgs } from '../executor/builtins/script/bash.ts'
 import { BASH_LONG_OPTIONS } from '../executor/builtins/script/constants.ts'
-import { CondParser, PATTERN_OPS, condLeaves, condTokens } from './test_tokens.ts'
+import { CondParser, condLeaves, condTokens } from './test_tokens.ts'
 import { readWrapper } from '../lookup/constants.ts'
 import { lookup, pathProgram } from '../lookup/lookup.ts'
 import { Consumer } from '../lookup/types.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
+import { HOOK_VARS, PATTERN_OPS } from './constants.ts'
 
 /**
  * One word of a line as the gate reads it: `raw` as typed, `text` what
@@ -162,14 +163,6 @@ const FIND_EXEC: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-ok
 const ENV_FLAGS: ReadonlySet<string> = new Set(['-i', '--ignore-environment', '-0', '--null', '-'])
 const ENV_VALUED = ['unset', 'chdir', 'argv0'] as const
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-// Variables a whole line's shell expands or sources on its own.
-export const HOOK_VARS: ReadonlySet<string> = new Set([
-  'PS4',
-  'BASH_ENV',
-  'BASH_CMDS',
-  'BASH_ALIASES',
-])
-
 /**
  * Whether a variable sets what a whole line's shell runs on its own: one it
  * expands or sources (`HOOK_VARS`), or a function bash imports from the

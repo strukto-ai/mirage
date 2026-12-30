@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.gdrive.fs.copy import copy
 from mirage.core.gdrive.fs.readdir import readdir
-from mirage.core.google.client import GoogleApiError
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.handed import call, entry_at
 

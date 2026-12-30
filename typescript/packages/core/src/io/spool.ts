@@ -1,11 +1,9 @@
 import { OutputStream, closeQuietly } from './stream.ts'
-import { CHUNK_SIZE, chunks } from './cooperative.ts'
+import { chunks } from './cooperative.ts'
 import { concat } from '../utils/bytes.ts'
 import { checkMemory } from './memory.ts'
 import type { ByteSource } from './types.ts'
-
-export const MEMORY_LIMIT = 1024 * 1024
-export const IO_BUFFER_SIZE = 256 * 1024
+import { SPOOL_MEMORY_LIMIT, IO_BUFFER_SIZE, CHUNK_SIZE } from './constants.ts'
 
 export interface SpoolStore {
   write(offset: number, data: Uint8Array): Promise<void>
@@ -48,7 +46,7 @@ export class ByteSpool {
   private turn: Promise<void> = Promise.resolve()
 
   constructor(
-    readonly memoryLimit = MEMORY_LIMIT,
+    readonly memoryLimit = SPOOL_MEMORY_LIMIT,
     readonly bufferSize = IO_BUFFER_SIZE,
   ) {
     if (!Number.isSafeInteger(memoryLimit) || memoryLimit < 0) {

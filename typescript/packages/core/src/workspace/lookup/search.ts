@@ -12,18 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  ENOENT_REASON,
-  isProgramInvocation,
-  takesPinnedHead,
-} from '../../context/session_context.ts'
+import { isProgramInvocation, takesPinnedHead } from '../../context/session_context.ts'
 import { isFsError, isNoMount } from '../../errors/fs.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { DispatchFn, RouteDecision } from '../../runtime/types.ts'
 import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/constants.ts'
 import { FileType, PathSpec, WritePolicy, type FileStat } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { CycleError, parent, resolvePath } from '../../utils/path.ts'
+import { parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -35,6 +31,8 @@ import { BASH_BUILTINS, KEYWORDS } from './constants.ts'
 import { execs, lookup, program } from './lookup.ts'
 import { Consumer, OffPath, type FoundFile } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { CycleError } from '../../utils/errors.ts'
+import { ENOENT_REASON } from '../../context/constants.ts'
 
 const logger = getLogger('mirage.workspace.lookup.search')
 

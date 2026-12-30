@@ -15,71 +15,18 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from mirage.observe.constants import OP_LOG_RECORDS
+from mirage.observe.constants import (
+    CONTENT_CHANGING_OPS,
+    OP_LOG_RECORDS,
+    RETRACT_FINGERPRINT_OPS,
+    STAMP_FINGERPRINT_OPS,
+    SUBTREE_RETRACT_OPS,
+)
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.key_prefix import under_path
 
-# Ops whose record carries a token describing the bytes it moved, split
-# by direction: the file cache stores bytes from either `IOResult.reads`
-# or `IOResult.writes` and must ask about the side it took, since one
-# line can carry both for a path.
-#
-# `create` and `truncate` stamp a token on their own record too, but
-# neither ever hands bytes to the cache: no command builder can ask for
-# a create (`Operation` has no member for it) and truncate's command
-# returns an empty IOResult, so no created or truncated path is ever
-# listed in `IOResult.cache`. A script runtime can still issue either
-# through `RuntimeFiles`, and those ops bubble into the enclosing line's
-# records, which is exactly why admitting them here could only pair one
-# op's token with another op's bytes.
-# "append" is absent because no object store implements it and the
-# backends that record one stamp no token.
-# `truncate` would also need its record's `bytes` corrected before it
-# could join: it reports 0 while its token describes `length` bytes, so
-# the size check in the dispatcher's `_keep_written` would refuse every
-# one.
-READ_FINGERPRINT_OPS = frozenset({"read"})
-WRITE_FINGERPRINT_OPS = frozenset({"write"})
-
-# What snapshot drift capture asks instead, and it is a different question
-# from the cache's, so these are deliberately not the two sets above.
-# `STAMP_FINGERPRINT_OPS` is a superset: capture reads the record, not the
-# bytes, so it has none of the pairing problem that narrowed
-# `WRITE_FINGERPRINT_OPS` to one member. The three overlap on purpose --
-# a write both describes and changes, and whether it carries a token is
-# what tells capture which.
-#
-# All three hold the op names a `record()` call spells, not the op-table
-# slots: the recursive delete is the `rm_recursive` slot but records as
-# "rm_r", the rename op records as "rename" or "rename_prefix"
-# depending on which of its two paths ran, and a copy of a whole folder
-# in one request as "copy_prefix".
-STAMP_FINGERPRINT_OPS = frozenset({"read", "write", "create", "truncate"})
-CONTENT_CHANGING_OPS = frozenset(
-    {"write", "create", "truncate", "append", "pwrite"}
-)
-RETRACT_FINGERPRINT_OPS = frozenset(
-    {
-        "unlink",
-        "rm_r",
-        "rmdir",
-        "rename",
-        "rename_prefix",
-        "copy",
-        "copy_prefix",
-    }
-)
-# The subset that leaves no file at the path: the session saw it gone.
-REMOVAL_OPS = frozenset({"unlink", "rm_r", "rmdir"})
 # Stamps name the bytes at a path; retracts mean the line no longer knows them.
 VERSION_OPS = STAMP_FINGERPRINT_OPS | RETRACT_FINGERPRINT_OPS
-# The subset that moved a whole prefix, and so takes every pin beneath
-# it. Membership is what the op *did*, never what it could have done:
-# rename has two code paths and only one of them is a prefix walk, so it
-# spells them with two names. A point op must not take a subtree: it
-# touched one key, and on a keyed store the keys beneath its path are
-# objects of their own.
-SUBTREE_RETRACT_OPS = frozenset({"rm_r", "rename_prefix", "copy_prefix"})
 
 
 @dataclass

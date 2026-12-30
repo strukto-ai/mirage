@@ -15,7 +15,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   ancestors,
-  CycleError,
   endsAtDot,
   expandTilde,
   globPrefixMatch,
@@ -31,6 +30,7 @@ import {
   resolveSymlinks,
   dropTrailingSegments,
 } from './path.ts'
+import { CycleError } from './errors.ts'
 
 describe('resolveSymlinks', () => {
   it.each([

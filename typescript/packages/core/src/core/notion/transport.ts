@@ -18,10 +18,12 @@ import { maskValues } from '../../secrets/summary.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject, isRecord, pickString, stringOf } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
-import { apiRequest, mergeHeaders, type RetryPolicy } from '../api/client.ts'
-import { ApiError, errorBody, headerSecrets } from '../api/errors.ts'
+import { apiRequest, mergeHeaders } from '../api/client.ts'
+import { errorBody, headerSecrets } from '../api/errors.ts'
 import type { NotionConfig } from './config.ts'
 import { API_VERSION, DEFAULT_API_BASE_URL } from './constants.ts'
+import { NotionAPIError } from './errors.ts'
+import type { RetryPolicy } from '../api/types.ts'
 
 const logger = getLogger('mirage.core.notion.transport')
 
@@ -133,17 +135,6 @@ export class MCPNotionTransport implements NotionTransport {
       throw new NotionMCPError('failed to parse tool result', { raw: text })
     }
     return parsed
-  }
-}
-
-export class NotionAPIError extends ApiError {
-  constructor(
-    message: string,
-    status: number | null = null,
-    public readonly code: string | null = null,
-  ) {
-    super(message, status)
-    this.name = 'NotionAPIError'
   }
 }
 

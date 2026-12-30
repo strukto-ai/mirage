@@ -21,10 +21,8 @@ from mirage.cache.index.scope import command_scope
 from mirage.core.api.errors import ApiError
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.config import SlackConfig
-from mirage.core.slack.transport import (
-    SlackApiError,
-    download_file,
-)
+from mirage.core.slack.errors import SlackApiError
+from mirage.core.slack.transport import download_file
 from mirage.types import DEFAULT_READ_SPEC
 
 BASE = "https://slack.com/api"

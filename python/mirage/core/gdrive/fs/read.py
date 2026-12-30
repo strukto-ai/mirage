@@ -19,10 +19,8 @@ from contextlib import aclosing
 
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.gdrive.fingerprint import (
-    NATIVE_RESOURCE_TYPES,
-    drive_fingerprint,
-)
+from mirage.core.gdrive.constants import NATIVE_RESOURCE_TYPES
+from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import (
     record,

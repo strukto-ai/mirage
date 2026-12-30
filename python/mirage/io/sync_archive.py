@@ -26,7 +26,8 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.constants import ARCHIVE_PATH_BYTES, CHUNK_SIZE
+from mirage.io.cooperative import chunks
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource
@@ -34,12 +35,6 @@ from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, close_stream, open_stream
 
-# The most entries one archive may hold.
-ARCHIVE_ENTRY_LIMIT = 50_000
-# The most header bytes one archive may hold, its end record's included.
-ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
-# The most UTF-8 bytes in a root-relative path (msync's PATH_BYTES).
-ARCHIVE_PATH_BYTES = 4096
 # The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
 _REPLICA_NAME_BYTES = 255
 # The longest link target, in UTF-8 bytes, a Linux replica holds

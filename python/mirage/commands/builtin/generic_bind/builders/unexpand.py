@@ -19,7 +19,7 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stream,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import CommandOutput
 from mirage.types import PathSpec
@@ -37,4 +37,6 @@ async def unexpand(
     return unexpand_generic(resolved, ctx, dir_aware_stream(files, ctx))
 
 
-BUILDER = GenericCommand("unexpand", unexpand, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand(
+    "unexpand", unexpand, read=True, streams=True
+)

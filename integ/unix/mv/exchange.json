@@ -212,6 +212,42 @@
         "b",
         "n"
       ]
+    },
+    {
+      "id": "mv_exchange_refuses_a_folder_and_one_inside_it",
+      "seq": 28160097,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mxn/c && echo x > /data/mxn/c/x && mv --exchange -T /data/mxn/c /data/mxn; echo rc=$?; mv --exchange -T /data/mxn /data/mxn/c; echo rc=$?; find /data/mxn; rm -r /data/mxn",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n/data/mxn\n/data/mxn/c\n/data/mxn/c/x\n",
+        "stderr": "mv: cannot move '/data/mxn/c' to a subdirectory of itself, '/data/mxn'\nmv: cannot move '/data/mxn' to a subdirectory of itself, '/data/mxn/c'\n"
+      },
+      "flags": [
+        "exchange",
+        "T"
+      ]
     }
   ]
 }

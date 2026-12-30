@@ -31,7 +31,7 @@ import {
 import { parseShellOptions, SHELL_SPECS, type ShellParse } from '../../../../commands/spec/shell.ts'
 import { SHELL_SYNOPSES, SYNOPSES } from '../../../../commands/spec/synopsis.ts'
 import { type CommandSpec, UsageStyle } from '../../../../commands/spec/types.ts'
-import { type RedirectResult, sessionAccess } from '../../../../context/session_context.ts'
+import { sessionAccess } from '../../../../context/session_context.ts'
 import { RegexError } from '../../../../rs/errors.ts'
 import { type PosixRegex, posixRegex } from '../../../../rs/regex.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
@@ -40,7 +40,7 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import { VERSION } from '../../../../version.ts'
 import type { SessionAccess } from '../../../../view/types.ts'
 import { BASH_BUILTINS, EXEC_WRAPPERS } from '../../../lookup/constants.ts'
-import { DEV_PREFIX, type MountRegistry } from '../../../mount/registry.ts'
+import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { envSnapshot } from '../../../session/state.ts'
 import { envWidth, fill, optionRows, paragraphs, summary } from '../help/help.ts'
@@ -60,6 +60,8 @@ import {
   WHATIS_WIDTH,
 } from './constants.ts'
 import type { ManPage, ManSection } from './types.ts'
+import { DEV_PREFIX } from '../../../mount/constants.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 const SHELL_WORDS: ReadonlySet<string> = new Set(Object.values(ShellBuiltin))
 

@@ -21,7 +21,7 @@ from mirage.core.machine.fs.pwrite import pwrite
 from mirage.core.machine.fs.truncate import truncate
 from mirage.core.machine.fs.write import write, write_command
 from mirage.errors.types import OperationNotSupportedError
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from tests.fixtures.machine import (
     InputlessMachine,
     ScriptedMachine,

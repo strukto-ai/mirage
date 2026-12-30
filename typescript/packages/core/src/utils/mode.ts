@@ -17,9 +17,6 @@ const MODE_PERM_BITS: Record<string, number> = { r: 0o444, w: 0o222, x: 0o111 }
 const MODE_CLAUSE_RE = /^([ugoa]*)((?:[+\-=][rwx]*)+)$/
 const MODE_ACTION_RE = /([+\-=])([rwx]*)/g
 
-export const DEFAULT_DIR_MODE = 0o755
-export const DEFAULT_FILE_MODE = 0o644
-
 // Parse a chmod MODE argument (octal or symbolic). Symbolic supports the
 // common grammar: `[ugoa...]` followed by one or more `[+-=][rwx...]`
 // actions applied in order, clauses joined by commas (`u+x`, `go-w`,

@@ -10,7 +10,13 @@ from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
 from mirage.commands.builtin.grep_pushdown import search_terms
 from mirage.commands.builtin.types import SearchTerms
-from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
+from mirage.commands.cli.builtin.git.constants import (
+    BINARY_SNIFF,
+    EXECUTABLE,
+    GITIGNORE,
+    REGULAR,
+    UNTRACKED_ALL,
+)
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
     AmbiguousArgumentError,
@@ -24,7 +30,7 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
     WorkTreeLimitError,
 )
-from mirage.commands.cli.builtin.git.ignore import GITIGNORE, IgnoreStack
+from mirage.commands.cli.builtin.git.ignore import IgnoreStack
 from mirage.commands.cli.builtin.git.index_file import (
     assumed,
     intent_to_add,
@@ -55,12 +61,8 @@ from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import place_named, shown_entries
 from mirage.commands.cli.builtin.git.session import opened, require_work_tree
-from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
-from mirage.commands.cli.builtin.git.tree import (
-    Tree,
-    resolve_tree,
-    tree_entries,
-)
+from mirage.commands.cli.builtin.git.tree import resolve_tree, tree_entries
+from mirage.commands.cli.builtin.git.types import Tree
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
@@ -68,13 +70,9 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.cli.builtin.git.worktree import (
-    UNTRACKED_ALL,
-    FileCount,
-    scan,
-)
-from mirage.commands.config import Context
+from mirage.commands.cli.builtin.git.worktree import FileCount, scan
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget

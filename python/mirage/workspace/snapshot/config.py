@@ -20,7 +20,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.config import IndexConfig, IndexType, RedisIndexConfig
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
-from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
+from mirage.io.constants import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
 from mirage.policy.profile import SessionProfile
 from mirage.runtime.constants import CODE_MODE

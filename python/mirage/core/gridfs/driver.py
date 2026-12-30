@@ -35,7 +35,7 @@ from mirage.core.gridfs.transport import (
     retag,
     trashed,
 )
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.types import (
     ChildEntry,
     ObjectMeta,
     ObjectStoreDriver,

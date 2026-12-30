@@ -14,13 +14,16 @@
 
 import logging
 import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone, tzinfo
 from stat import filemode
 
 from mirage.commands.builtin.utils import constants
-from mirage.commands.builtin.utils.identity import (
+from mirage.commands.builtin.utils.constants import (
+    STAT_FAILED_KEY,
     UNKNOWN_NAME,
+)
+from mirage.commands.builtin.utils.identity import (
     Identity,
     group_id,
     group_label,
@@ -30,6 +33,7 @@ from mirage.commands.builtin.utils.identity import (
     owner_name,
 )
 from mirage.commands.builtin.utils.strftime import gnu_strftime
+from mirage.commands.builtin.utils.types import BlockSize, LsColumns
 from mirage.shell.bytes import encode_text
 from mirage.types import (
     DEVICE_NUMBERS_KEY,
@@ -40,10 +44,9 @@ from mirage.types import (
     LsTimeKind,
 )
 from mirage.utils.clock import system_now
+from mirage.utils.constants import ALL_MODE_BITS, BLOCK_UNIT
 from mirage.utils.dates import parse_iso
 from mirage.utils.stat_view import (
-    ALL_MODE_BITS,
-    BLOCK_UNIT,
     block_count,
     content_size,
     link_count,
@@ -59,58 +62,6 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 LS_BLOCK = 1024
 # The fraction of a second as the stamp spells it.
 _FRACTION = re.compile(r"\d\d:\d\d:\d\d\.(\d+)")
-
-
-@dataclass(frozen=True, slots=True)
-class BlockSize:
-    """How ``--block-size`` scales the size column.
-
-    Args:
-        divisor (int): bytes per printed unit; sizes round up.
-        suffix (str): what GNU prints after the count (``K``, ``kB``,
-            nothing for a bare number).
-        human_base (int | None): 1024 for ``human-readable``, 1000 for
-            ``si``, None for a fixed divisor.
-    """
-
-    divisor: int = 1
-    suffix: str = ""
-    human_base: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class LsColumns:
-    """Which columns an ``ls`` row carries and how its time is spelled.
-
-    Args:
-        owner (bool): the owner column; ``-g`` drops it.
-        group (bool): the group column; ``-o`` drops it.
-        numeric (bool): ``-n``: print the owner and group as ids.
-        inode (bool): ``-i``; a VFS has no inode, so the column is ``?``,
-            the answer ``stat %i`` already gives.
-        blocks (bool): ``-s``: the blocks each entry takes, in the
-            ``--block-size`` unit, 1K by default.
-        context (bool): ``-Z``; no security context here either, so ``?``
-            as GNU prints it on a filesystem without one.
-        time_kind (LsTimeKind): which timestamp the time column shows.
-        time_style (str): ``locale`` (GNU's default six-month rule),
-            ``full-iso``, ``long-iso``, ``iso``, or ``+FORMAT``.
-        block_size (BlockSize | None): ``--block-size``, None for bytes.
-        zone (tzinfo): the zone the command's ``TZ`` names, which the
-            time column reads in; UTC when ``TZ`` is unset.
-    """
-
-    owner: bool = True
-    group: bool = True
-    numeric: bool = False
-    author: bool = False
-    inode: bool = False
-    blocks: bool = False
-    context: bool = False
-    time_kind: LsTimeKind = LsTimeKind.MTIME
-    time_style: str = "locale"
-    block_size: BlockSize | None = None
-    zone: tzinfo = timezone.utc
 
 
 DEFAULT_COLUMNS = LsColumns()
@@ -157,12 +108,6 @@ def scaled_size(n: int, block: BlockSize | None, human: bool) -> str:
 # What a stat field a VFS cannot know renders as, in `stat -c` and in
 # the inode and block columns of `find -ls`.
 UNKNOWN_STAT_FIELD = "?"
-
-# FileStat.extra key marking an `ls` row whose stat failed: the listing
-# named the entry, so GNU keeps its row, and every fact only a stat
-# supplies prints as UNKNOWN_STAT_FIELD. Its type is a directory's when
-# the listing slash-marked it, and unknown otherwise.
-STAT_FAILED_KEY = "stat_failed"
 
 
 def human_scaled(n: int, base: int, units: tuple[str, ...]) -> str:
@@ -243,7 +188,8 @@ def _on_clock(when: datetime, zone: tzinfo | None) -> datetime:
 
 def _is_recent(when: float, *, find_rule: bool) -> bool:
     """GNU's "recent" test: within the last half year and not in the
-    future for ls, findutils' wider window for ``find -ls``.
+    future for ls, findutils' wider window for ``find -ls``. A time the
+    clock still reads is not ahead of it.
 
     Args:
         when (float): the timestamp as epoch seconds.
@@ -256,7 +202,7 @@ def _is_recent(when: float, *, find_rule: bool) -> bool:
             now > when + constants.FIND_OLD_SECONDS
             or when > now + constants.FIND_FUTURE_SECONDS
         )
-    return now - constants.LS_RECENT_SECONDS < when < now
+    return now - constants.LS_RECENT_SECONDS < when <= now
 
 
 def _ls_time_string(

@@ -14,11 +14,12 @@
 import logging
 import re
 
-from mirage.commands.config import Context, command
 from mirage.commands.quote import quote_text
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror

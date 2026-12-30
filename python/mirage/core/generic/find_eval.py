@@ -57,11 +57,12 @@ from mirage.types import (
     MetadataFields,
     PathSpec,
 )
+from mirage.utils.constants import DIR_SIZE
 from mirage.utils.dates import in_mtime_window, iso_timestamp
+from mirage.utils.errors import CycleError
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.path import CycleError, respell_one
+from mirage.utils.path import respell_one
 from mirage.utils.stat_view import (
-    DIR_SIZE,
     TYPE_CHARS,
     PrintfKind,
     id_number,

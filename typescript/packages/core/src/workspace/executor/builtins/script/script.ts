@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { resolvePathStat } from '../../../../commands/builtin/utils/paths.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
 import type { SharedInput } from '../../../../io/async_line_iterator.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
@@ -32,7 +32,7 @@ import {
   STDIN_PATHS,
 } from '../../../../shell/constants.ts'
 import { NodeType as NT } from '../../../../shell/types.ts'
-import { FileType } from '../../../../types.ts'
+import { FileType, PathSpec } from '../../../../types.ts'
 import type { PolicyDecision } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { resolvePath } from '../../../../utils/path.ts'
@@ -40,7 +40,6 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { restoreStatus, snapshotStatus } from '../../statement.ts'
 import { expandingAliases } from '../alias/alias.ts'
-import { toScope } from '../scope.ts'
 
 /**
  * A diagnostic from a shell that never got as far as running.
@@ -91,7 +90,7 @@ export async function readScriptBytes(
   cwd: string,
   sample = false,
 ): Promise<Uint8Array> {
-  const scope = toScope(resolvePath(path, cwd))
+  const scope = PathSpec.fromStrPath(path, undefined, cwd)
   const stat = await resolvePathStat(dispatch, scope)
   if (stat !== null && stat.type === FileType.DIRECTORY) throw eisdir(path)
   if (sample) {

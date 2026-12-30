@@ -17,20 +17,9 @@ import type { PathSpec } from '../../types.ts'
 import { asArray, asObject } from '../../utils/records.ts'
 import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
 import { apiRequest, buildUrl } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
 import { cursorPages } from '../api/paginate.ts'
 import { DEFAULT_HOST, PAGE_SIZE } from './constants.ts'
-
-export class LangfuseApiError extends ApiError {
-  constructor(
-    message: string,
-    public readonly errors: readonly unknown[] = [],
-    status: number | null = null,
-  ) {
-    super(message, status)
-    this.name = 'LangfuseApiError'
-  }
-}
+import { LangfuseApiError } from './errors.ts'
 
 /**
  * Await a Langfuse fetch, translating a 404 into ENOENT.

@@ -20,7 +20,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import missing_program
 from mirage.errors.fs import fs_strerror
 from mirage.execution.types import MachineName

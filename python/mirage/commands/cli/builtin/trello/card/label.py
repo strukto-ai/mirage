@@ -14,8 +14,8 @@
 
 from mirage.commands.cli.builtin.trello.scope import require_card
 from mirage.commands.cli.builtin.trello.util import required_flag
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.render.json import compact_json_bytes
 from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import normalize_card

@@ -36,10 +36,11 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.builtin.utils.tree import Nested, depth_first
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -52,14 +53,16 @@ from mirage.types import (
     PathSpec,
     ReaddirFn,
 )
+from mirage.utils.constants import BLOCK_UNIT
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import under_path
-from mirage.utils.path import CycleError, respell_one
-from mirage.utils.stat_view import BLOCK_UNIT, block_count
+from mirage.utils.path import respell_one
+from mirage.utils.stat_view import block_count
 from mirage.view.types import LinkView, MountView
+from mirage.workspace.planner.types import WalkCall
 from mirage.workspace.planner.walk import (
     SiblingReads,
     WalkBudget,
-    WalkCall,
     lists_locally,
     tree_walk,
 )
@@ -564,4 +567,4 @@ async def du(
         )
 
 
-BUILDER = GenericCommand("du", du, facts=facts)
+BUILDER: GenericCommand = GenericCommand("du", du, facts=facts)

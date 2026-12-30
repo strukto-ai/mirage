@@ -17,7 +17,7 @@ import {
   sessionUid,
   type Identity,
 } from '../../../../commands/builtin/utils/identity.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { ExecutionNode } from '../../../types.ts'

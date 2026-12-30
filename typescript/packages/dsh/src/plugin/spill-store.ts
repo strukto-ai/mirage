@@ -14,4 +14,4 @@
 
 // The dsh loader entry: a plugin module's default export is what a
 // cordis.patch.yml row's name resolves to.
-export { MirageSpillStore as default } from '../spill-store.ts'
+export { MirageSpillStore as default } from '../spill_store.ts'

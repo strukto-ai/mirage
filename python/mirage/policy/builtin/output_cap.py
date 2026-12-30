@@ -15,24 +15,22 @@
 from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol
 
+from mirage.policy.constants import ALL_COMMANDS
 from mirage.types import JsonValue, Limit, Producer
 
-_DEFAULT_MAX_LINES = 2000
-_UNLIMITED_WALK_DEFAULT = Limit(walk_limit=-1)
+DEFAULT_MAX_LINES = 2000
 
 DEFAULT_COMMAND_LIMITS: dict[str, Limit] = {
-    name: Limit(max_lines=_DEFAULT_MAX_LINES)
+    name: Limit(max_lines=DEFAULT_MAX_LINES)
     for name in ("cat", "grep", "rg", "head", "tail")
 }
 
+
+_UNLIMITED_WALK_DEFAULT = Limit(walk_limit=-1)
+
 LINE_TIMEOUT_SECONDS = 600.0
 
-# The groups a limit table names besides commands, spelled with the `@`
-# a runtime's captures use for theirs, so no command name can clash.
-ALL_COMMANDS = "@all"
 LINE = "@line"
-# What a line past its time limit is called: `line: timed out after Ns`.
-LINE_NAME = "line"
 
 
 class LimitMount(Protocol):

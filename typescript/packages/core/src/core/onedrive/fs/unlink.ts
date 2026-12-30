@@ -17,8 +17,9 @@ import type { OneDriveClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { GraphError, graphDelete } from '../../msgraph/client.ts'
+import { graphDelete } from '../../msgraph/client.ts'
 import { driveLoc, itemUrl } from '../transport.ts'
+import { GraphError } from '../../msgraph/errors.ts'
 
 export async function unlink(client: OneDriveClient, path: PathSpec): Promise<void> {
   await checkItem(client.config, driveLoc(client.config, path.vfsPath), path.virtual)

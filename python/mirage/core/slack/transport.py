@@ -16,21 +16,23 @@ import logging
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from functools import partial
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import aiohttp
 
 from mirage.core.api.client import (
-    ReadMode,
     SessionPool,
     api_request,
     api_stream,
     status_error,
 )
-from mirage.core.api.errors import ApiError, error_body, mask_error
+from mirage.core.api.errors import error_body, mask_error
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.types import ReadMode
 from mirage.core.slack.config import SlackConfig
+from mirage.core.slack.errors import SlackApiError, format_slack_error_message
+from mirage.core.slack.types import SlackResponse
 from mirage.errors.fs import eacces
 from mirage.secrets.summary import mask_values
 from mirage.shell.bytes import lossy_text
@@ -51,50 +53,6 @@ REFUSED_ERRORS = frozenset(
 )
 
 
-class SlackResponse(TypedDict, total=False):
-    ok: bool
-    error: str
-    needed: str
-    provided: str
-
-
-class SlackApiError(ApiError):
-    """A Slack call that failed: an ``ok: false`` payload, or a status
-    that carried none.
-
-    Args:
-        message (str): the failure, in Slack's words where it gave any.
-        status (int | None): the HTTP status, None for an ``ok: false``
-            payload.
-        slack_error (str): Slack's ``error`` code (``not_in_channel``),
-            '' when the reply carried none.
-        payload (dict | None): the response for ``slack api``.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        status: int | None = None,
-        slack_error: str = "",
-        payload: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message, status)
-        self.slack_error = slack_error
-        self.payload = payload
-
-
-def _format_slack_error_message(method: str, data: SlackResponse) -> str:
-    err = data.get("error", "unknown_error")
-    base = f"Slack API error ({method}): {err}"
-    if err != "missing_scope":
-        return base
-    needed = data.get("needed") or ""
-    if not needed:
-        return base
-    provided = data.get("provided") or "(none)"
-    return f"{base} (needed: {needed}; provided: {provided})"
-
-
 def _error_of(
     resp: aiohttp.ClientResponse,
     text: str,
@@ -107,7 +65,7 @@ def _error_of(
     data = mask_error(error_body(text), secrets)
     if "ok" in data:
         return SlackApiError(
-            _format_slack_error_message(method, cast(SlackResponse, data)),
+            format_slack_error_message(method, cast(SlackResponse, data)),
             resp.status,
             str(data.get("error", "unknown_error")),
             payload=data,
@@ -124,7 +82,7 @@ def _checked(
     if payload.get("ok") is not True:
         payload = mask_error(payload, secrets)
         raise SlackApiError(
-            _format_slack_error_message(method, cast(SlackResponse, payload)),
+            format_slack_error_message(method, cast(SlackResponse, payload)),
             slack_error=str(payload.get("error", "unknown_error")),
             payload=payload,
         )

@@ -21,8 +21,8 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage.cache.flight import StreamFlight
-from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.spool import MEMORY_LIMIT, ByteSpool
+from mirage.io.constants import CHUNK_SIZE, SPOOL_MEMORY_LIMIT
+from mirage.io.spool import ByteSpool
 
 
 class _Source:
@@ -86,9 +86,9 @@ async def test_a_late_reader_replays_what_is_buffered_and_the_file_is_kept() -> 
 
 @pytest.mark.asyncio
 async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing() -> None:
-    chunks = [bytes([c]) * (MEMORY_LIMIT // 2 + 1) for c in b"abcdefgh"]
+    chunks = [bytes([c]) * (SPOOL_MEMORY_LIMIT // 2 + 1) for c in b"abcdefgh"]
     source = _Source(*chunks)
-    flight, kept, left = _flight(source, budget=MEMORY_LIMIT)
+    flight, kept, left = _flight(source, budget=SPOOL_MEMORY_LIMIT)
     fast, slow = flight.reader(), flight.reader()
     for gate in source.gates:
         gate.set()
@@ -105,7 +105,7 @@ async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing() -> None:
 
 @pytest.mark.asyncio
 async def test_replay_retires_segments_while_both_readers_advance() -> None:
-    size = MEMORY_LIMIT + 1
+    size = SPOOL_MEMORY_LIMIT + 1
     chunks = [bytes([c]) * size for c in b"abcdef"]
     source = _Source(*chunks)
     flight, _, _ = _flight(source, budget=0)
@@ -152,7 +152,7 @@ async def test_last_reader_cancellation_does_not_wait_for_replay_io(
         monkeypatch.setattr(ByteSpool, "_read", blocked_read)
     else:
         monkeypatch.setattr(ByteSpool, "_write", blocked_write)
-    source = _Source(b"a" * (MEMORY_LIMIT + 1), b"b")
+    source = _Source(b"a" * (SPOOL_MEMORY_LIMIT + 1), b"b")
     flight, _, _ = _flight(source, budget=0)
     fast, slow = flight.reader(), flight.reader()
     for gate in source.gates:

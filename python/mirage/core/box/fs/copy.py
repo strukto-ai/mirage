@@ -38,6 +38,7 @@ from mirage.core.box.api import (
 )
 from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONFLICT_STATUS, GONE_STATUS
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.fs.rmdir import delete_empty_folder
@@ -48,7 +49,7 @@ from mirage.core.box.resolve import (
     parent_folder,
     path_parts,
 )
-from mirage.core.box.transport import BoxApiError, BoxTokenManager
+from mirage.core.box.transport import BoxTokenManager
 from mirage.errors.fs import eisdir, enoent, enotdir
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import (

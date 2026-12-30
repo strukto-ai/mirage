@@ -57,11 +57,11 @@ from mirage.types import (
 )
 from mirage.utils.compress import (
     CodecNotes,
-    GzipDataError,
     GzipFacts,
     decode_stream,
     encode_stream,
 )
+from mirage.utils.errors import GzipDataError
 
 # The keys a program's table answers, one for each way an input is refused.
 # OPEN_TESTED is an input to test that will not open, for a program that

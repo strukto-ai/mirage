@@ -14,14 +14,8 @@
 
 import { Glob, globMatcher } from '../rs/glob.ts'
 import { makeAbortError } from './abort.ts'
+import { EXTGLOB_RE } from './constants.ts'
 
-export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries(
-  ['*', '?', '[', '@', '+', '!', '(', ')', '|'].map((ch, i) => [
-    String.fromCharCode(0xfdd0 + i),
-    ch,
-  ]),
-)
-export const EXTGLOB_RE = /[@?*+!]\(/
 // The most steps one Wasm call takes while the event loop waits. A match can
 // take as many as the text's length times the pattern's, and reading the
 // pattern as many as its own length squared.

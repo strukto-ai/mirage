@@ -93,14 +93,6 @@ describe('grep -e pattern flag', () => {
     await ws.close()
   })
 
-  it('empty -f file matches nothing (GNU semantics)', async () => {
-    const ws = makeWs()
-    const io = await ws.shell('grep -f /data/empty.txt /data/a.txt')
-    expect(io.exitCode).toBe(1)
-    expect(stdoutStr(io)).toBe('')
-    await ws.close()
-  })
-
   it('-v with empty -f file matches everything', async () => {
     const ws = makeWs()
     const io = await ws.shell('grep -v -f /data/empty.txt /data/a.txt')

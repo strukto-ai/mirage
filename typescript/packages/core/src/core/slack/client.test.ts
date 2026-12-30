@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { SlackClient } from './client.ts'
-import type { SlackResponse, SlackTransport } from './transport.ts'
+import type { SlackTransport } from './transport.ts'
+import type { SlackResponse } from './types.ts'
 
 class FakeTransport implements SlackTransport {
   public readonly calls: { endpoint: string; params?: Record<string, string>; body?: unknown }[] =

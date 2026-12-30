@@ -20,12 +20,9 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.signals import process_status
 from mirage.shell.voice import shell_voice
 from mirage.view.types import SessionView
+from mirage.workspace.executor.builtins.constants import AMBIGUOUS_SPEC
 from mirage.workspace.executor.builtins.jobs import constants
-from mirage.workspace.executor.builtins.jobspec import (
-    AMBIGUOUS_SPEC,
-    job_of_spec,
-    session_of,
-)
+from mirage.workspace.executor.builtins.jobspec import job_of_spec, session_of
 from mirage.workspace.executor.builtins.shared import builtin_usage
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode

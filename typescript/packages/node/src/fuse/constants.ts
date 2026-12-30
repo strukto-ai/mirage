@@ -23,3 +23,10 @@ export const [XATTR_CREATE, XATTR_REPLACE] = process.platform === 'darwin' ? [0x
 // mount still listed after UNMOUNT_TIMEOUT_MS.
 export const UNMOUNT_POLL_MS = 20
 export const UNMOUNT_TIMEOUT_MS = 10_000
+
+/**
+ * FSKit mounts only under /Volumes. Anywhere else the mount fails with an
+ * opaque driver error, so the rule is enforced up front rather than
+ * discovered at run time (github.com/strukto-ai/mirage#82).
+ */
+export const FSKIT_MOUNT_ROOT = '/Volumes'

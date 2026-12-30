@@ -22,13 +22,12 @@ from yarl import URL
 from mirage.core.tavily import transport
 from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.config import TavilyConfig
-from mirage.core.tavily.transport import (
+from mirage.core.tavily.errors import (
     TavilyAPIError,
     TavilyKeylessLimit,
     TavilyUnanswered,
-    tavily_request,
-    tavily_stream,
 )
+from mirage.core.tavily.transport import tavily_request, tavily_stream
 
 BASE = "https://api.tavily.com"
 SEARCH = f"{BASE}/search"

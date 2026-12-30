@@ -34,13 +34,13 @@ from mirage.cache.types import (
 from mirage.concurrency.limiter import owned_task
 from mirage.context.session_context import current_caller
 from mirage.core.api.errors import PaginationStalledError
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.errors import ConditionLostError
+from mirage.core.object_store.types import (
     ChildEntry,
     ObjectMeta,
     ObjectStoreDriver,
     TreeEntry,
 )
-from mirage.core.object_store.errors import ConditionLostError
 from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.constants import (
     CONDITION_LOST_CODES,
@@ -64,8 +64,9 @@ from mirage.errors.types import MoveError
 from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.types import ByteSource
-from mirage.utils.abort import ABORT_JOIN_SECONDS, MirageAbortError
+from mirage.utils.constants import ABORT_JOIN_SECONDS
 from mirage.utils.dates import to_iso_z
+from mirage.utils.errors import MirageAbortError
 
 logger = logging.getLogger(__name__)
 

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { STRTOD, strtodDouble } from '../../../../commands/builtin/utils/strtod.ts'
-import { boundedDecimal, INT_MAX } from '../../../../commands/builtin/utils/strtol.ts'
+import { strtodDouble } from '../../../../commands/builtin/utils/strtod.ts'
+import { boundedDecimal } from '../../../../commands/builtin/utils/strtol.ts'
 import { quoteText } from '../../../../commands/quote.ts'
 import { renderHelp } from '../../../../commands/spec/help.ts'
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
@@ -26,12 +26,8 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
-import {
-  currentCaller,
-  ENOENT_REASON,
-  setProgramInvocation,
-} from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
+import { currentCaller, setProgramInvocation } from '../../../../context/session_context.ts'
 import { ensureStream, OutputStream, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize, OutputState } from '../../../../io/types.ts'
@@ -41,7 +37,7 @@ import { ProcessTable } from '../../../../execution/process/table.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
-import { CAPACITY } from '../../../../io/pipe.ts'
+import { PIPE_CAPACITY } from '../../../../io/constants.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   CONTINUE_SIGNALS,
@@ -81,6 +77,8 @@ import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { FORK_FAILED, SELF_KILLING_SIGNALS, SIGNAL_ALIASES, TIMEOUT_NAMES } from './constants.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { STRTOD, INT_MAX } from '../../../../commands/builtin/utils/constants.ts'
+import { ENOENT_REASON } from '../../../../context/constants.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.timeout.timeout')
 
@@ -418,7 +416,7 @@ export async function handleTimeout(
   const judged =
     registry !== null && (await registry.policies.wantsFor('postExecute', session.sessionId))
   const sink = new PipeConsole(
-    CAPACITY,
+    PIPE_CAPACITY,
     null,
     statement,
     statement !== undefined,

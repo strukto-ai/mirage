@@ -13,10 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { compileSpec } from './spec/compile.ts'
 import { describe, expect, it } from 'vitest'
-import { command, Command } from './config.ts'
+import { command } from './registry.ts'
 import { CommandSpec } from './spec/types.ts'
 import { IOResult, materialize } from '../io/types.ts'
 import { context } from '../../tests/workspace/fixtures/context.ts'
+import { Command } from './types.ts'
 
 const noopFn = (): Promise<[Uint8Array, IOResult]> =>
   Promise.resolve([new Uint8Array(), new IOResult()])

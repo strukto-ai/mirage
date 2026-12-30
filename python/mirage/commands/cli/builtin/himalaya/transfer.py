@@ -13,8 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.himalaya.printer import notice
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.transport import copy_messages, move_messages
 from mirage.io.types import ByteSource, IOResult

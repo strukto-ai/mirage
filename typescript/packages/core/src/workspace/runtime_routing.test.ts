@@ -14,7 +14,7 @@
 
 import '../runtime/engines.ts'
 import { describe, expect, it } from 'vitest'
-import { Command, type Context } from '../commands/config.ts'
+import { Command, type Context } from '../commands/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import type { Policy } from '../policy/base.ts'

@@ -22,8 +22,9 @@ import pytest
 import yaml
 
 from mirage import EXTERNAL_COMMANDS, RAMVFS, Limit, MountMode, Workspace
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.config import _build_machines
 from mirage.io import IOResult
 from mirage.io.types import materialize

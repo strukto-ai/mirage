@@ -65,7 +65,6 @@ from mirage.commands.cli.types import (
     DefaultCommandRoot,
     GroupedCommand,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import flag_kwarg_name
 from mirage.commands.spec.compile import argument_dest, compile_spec
@@ -76,6 +75,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     UsageStyle,
 )
+from mirage.commands.types import Context
 from mirage.context.session_context import current_caller
 from mirage.core.api.base import ConfigClient
 from mirage.errors.classify import classify
@@ -89,9 +89,9 @@ from mirage.shell.bytes import encode_text
 from mirage.types import FileType, JsonValue, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
+from mirage.workspace.planner.types import WalkCall
 from mirage.workspace.planner.walk import (
     WalkBudget,
-    WalkCall,
     dispatched_read_tree,
     tree_walk,
 )
@@ -962,7 +962,7 @@ async def _rules(
         )
         sources.append({"yaml": inline, "id": None})
     elif rule is not None:
-        name = rule.raw_path or rule.virtual
+        name = rule.raw_path
         text = await _file_text(vfs, rule, READ_RULE, name, max_memory)
         parsed.append(await _parse_rules(text, name, _stem(rule), max_memory))
         sources.append({"yaml": text, "id": _stem(rule)})
@@ -1209,10 +1209,7 @@ async def execute(
         try:
             stat = await vfs.stat(root)
         except FS_ERRORS as exc:
-            warn(
-                f"ERROR: {root.raw_path or root.virtual}: "
-                f"{os_error_text(exc)}\n"
-            )
+            warn(f"ERROR: {root.raw_path}: {os_error_text(exc)}\n")
             continue
         roots.append(root)
         if stat.type == FileType.DIRECTORY:
@@ -1399,7 +1396,7 @@ async def execute(
                 raise UsageError(f"Error: {_UNREADABLE}", 1) from exc
     else:
         for root in roots:
-            shown = (root.raw_path or root.virtual) if paths else "."
+            shown = root.raw_path if paths else "."
             async for path, display in _files(
                 vfs,
                 root,

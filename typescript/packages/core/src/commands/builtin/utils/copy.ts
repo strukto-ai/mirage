@@ -16,15 +16,6 @@ import { descendantPath } from './paths.ts'
 import { FileType, type PathSpec, type StatFn } from '../../../types.ts'
 import { eacces, eloop, enoent, enotdir, isMissingPath } from '../../../errors/fs.ts'
 
-// The destination verdicts GNU meets at the destination's own stat, before
-// any create or rename: a plain file in its chain, a link loop in it, or a
-// refused stat, a store's or a policy's. cp and mv both word them `cannot stat 'DST'`
-// (coreutils 9.7). Mirrors Python's STAT_REFUSALS.
-export const STAT_REFUSALS: ReadonlySet<FsCondition> = new Set<FsCondition>([
-  'ENOTDIR',
-  'ELOOP',
-  'EACCES',
-])
 import { rstripSlash } from '../../../utils/slash.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
 import { parent } from '../../../utils/path.ts'

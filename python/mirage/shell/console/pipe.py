@@ -16,8 +16,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 
 from mirage.io.async_line_iterator import SharedInput, pipe_reader_of
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.io.memory import check_memory
-from mirage.io.pipe import CAPACITY, BytePipe, reads_pipe
+from mirage.io.pipe import BytePipe, reads_pipe
 from mirage.io.types import ByteSource
 from mirage.shell.console.job_console import JobConsole, Outside
 from mirage.shell.console.types import Channel, OwnedStream
@@ -84,7 +85,7 @@ class PipeConsole(JobConsole):
 
     def __init__(
         self,
-        buffer_bytes: int = CAPACITY,
+        buffer_bytes: int = PIPE_CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
         errors: JobConsole | None = None,
         ordered: bool = False,

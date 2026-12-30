@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ByteSlice, MEMORY_LIMIT, type ByteSpool } from '../../io/spool.ts'
+import { ByteSlice, type ByteSpool } from '../../io/spool.ts'
+import { SPOOL_MEMORY_LIMIT } from '../../io/constants.ts'
 
 /** Where the file ends after the buffered writes. Mirrors Python's `write_end`. */
 export function writeEnd(
@@ -153,18 +154,18 @@ export async function* runStream(
   const start = first[0]
   const end = writeEnd(group, start)
   const windows = Array.from(
-    { length: Math.ceil((end - start) / MEMORY_LIMIT) },
+    { length: Math.ceil((end - start) / SPOOL_MEMORY_LIMIT) },
     (): [number, Uint8Array | ByteSlice][] => [],
   )
   for (const write of group) {
     const [at, run] = write
-    const last = Math.floor((at + run.byteLength - 1 - start) / MEMORY_LIMIT)
-    for (let index = Math.floor((at - start) / MEMORY_LIMIT); index <= last; index++)
+    const last = Math.floor((at + run.byteLength - 1 - start) / SPOOL_MEMORY_LIMIT)
+    for (let index = Math.floor((at - start) / SPOOL_MEMORY_LIMIT); index <= last; index++)
       windows[index]?.push(write)
   }
   for (const [index, writes] of windows.entries()) {
-    const offset = start + index * MEMORY_LIMIT
-    const size = Math.min(MEMORY_LIMIT, end - offset)
+    const offset = start + index * SPOOL_MEMORY_LIMIT
+    const size = Math.min(SPOOL_MEMORY_LIMIT, end - offset)
     yield overlaid(new Uint8Array(), offset, size, await windowWrites(writes, offset, size))
   }
 }

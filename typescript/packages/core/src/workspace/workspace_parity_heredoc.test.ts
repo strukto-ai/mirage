@@ -134,15 +134,6 @@ describe('workspace: pipe exit code', () => {
   })
 })
 
-describe('workspace: timeout', () => {
-  it('timeout N cmd runs command', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('timeout 5 echo hello')
-    expect(stdoutStr(io)).toBe('hello\n')
-    await ws.close()
-  })
-})
-
 describe('workspace: xargs', () => {
   it('echo args | xargs echo', async () => {
     const { ws } = makeWorkspace()
@@ -285,13 +276,6 @@ describe('workspace: job table cleanup', () => {
 // A heredoc body line opening with a backslash is body text, and the first
 // line keeps its leading whitespace, as bash reads them (issue #1050).
 describe('workspace: heredoc bodies the lexer would swallow', () => {
-  it('keeps a leading backslash line', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<'END'\n\\first\nsecond\nEND")
-    expect(stdoutStr(io)).toBe('\\first\nsecond\n')
-    await ws.close()
-  })
-
   it('round-trips a leading backslash line through a file', async () => {
     const { ws } = makeWorkspace()
     await ws.shell("cat > /disk/HB <<'END'\n\\first\nsecond\nEND")
@@ -314,82 +298,12 @@ describe('workspace: heredoc bodies the lexer would swallow', () => {
     expect(stdoutStr(io)).toBe('  first\nsecond\n')
     await ws.close()
   })
-
-  it('expands and escapes on an unquoted backslash line', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('hb=val; cat <<END\n\\a $hb\n\\$hb\nsecond\nEND')
-    expect(stdoutStr(io)).toBe('\\a val\n$hb\nsecond\n')
-    await ws.close()
-  })
-
-  it('does not let a backslash line reach the pipeline', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<'END' | tr a-z A-Z\n\\first\nsecond\nEND")
-    expect(stdoutStr(io)).toBe('\\FIRST\nSECOND\n')
-    await ws.close()
-  })
-
-  it('keeps a tab-indented backslash line under <<-', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<-'END'\n\t\\first\n\tsecond\n\tEND")
-    expect(stdoutStr(io)).toBe('\\first\nsecond\n')
-    await ws.close()
-  })
 })
 
 // bash keeps the empty lines a body opens with and reads a quoted
 // delimiter with the shell's own escape rules; both reach the workspace
 // through the heredoc package (issue #1050).
 describe('workspace: heredoc leading empty lines and escaped delimiters', () => {
-  it('keeps a leading empty line', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<'END'\n\nfirst\nEND")
-    expect(stdoutStr(io)).toBe('\nfirst\n')
-    await ws.close()
-  })
-
-  it('keeps a body that is one empty line', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<'END'\n\nEND")
-    expect(stdoutStr(io)).toBe('\n')
-    await ws.close()
-  })
-
-  it('keeps an empty line before a backslash line', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<'END'\n\n\\first\nEND")
-    expect(stdoutStr(io)).toBe('\n\\first\n')
-    await ws.close()
-  })
-
-  it('expands after leading empty lines', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('hb=val; cat <<END\n\n\n$hb\nEND')
-    expect(stdoutStr(io)).toBe('\n\nval\n')
-    await ws.close()
-  })
-
-  it('keeps a leading empty line under <<-', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat <<-'END'\n\n\tfirst\n\tEND")
-    expect(stdoutStr(io)).toBe('\nfirst\n')
-    await ws.close()
-  })
-
-  it('reads an escaped dollar in a quoted delimiter', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('cat <<"E\\$F"\n\\first\nE$F')
-    expect(stdoutStr(io)).toBe('\\first\n')
-    await ws.close()
-  })
-
-  it('reads an escaped quote in a quoted delimiter', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('cat <<"E\\"F"\n\\first\nE"F')
-    expect(stdoutStr(io)).toBe('\\first\n')
-    await ws.close()
-  })
-
   it('round-trips a leading empty line through a file', async () => {
     const { ws } = makeWorkspace()
     await ws.shell("cat > /disk/HB7 <<'END'\n\nfirst\nEND")

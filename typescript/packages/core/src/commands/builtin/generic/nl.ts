@@ -14,7 +14,7 @@
 
 import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { chainOutput, closeStream, openStream, type OpenStream } from '../../../rs/stream.ts'
 import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'

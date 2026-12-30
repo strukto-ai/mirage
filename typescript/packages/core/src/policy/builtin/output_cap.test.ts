@@ -15,16 +15,16 @@
 import { describe, expect, it } from 'vitest'
 import { Limit, OnExceed } from '../../types.ts'
 import {
-  ALL_COMMANDS,
   checkCommandLimits,
-  DEFAULT_COMMAND_LIMITS,
   excludeBound,
   LINE,
   LINE_TIMEOUT_SECONDS,
   lineTimeout,
   resolveProducer,
   resolveLimit,
+  DEFAULT_COMMAND_LIMITS,
 } from './output_cap.ts'
+import { ALL_COMMANDS } from '../constants.ts'
 
 describe('Limit', () => {
   it('defaults to no limit + truncate', () => {

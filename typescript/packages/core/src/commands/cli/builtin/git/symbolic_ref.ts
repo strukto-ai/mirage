@@ -15,10 +15,10 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { identity } from './commit.ts'
-import { HEAD } from './constants.ts'
+import { HEAD, ZERO, SYMREF_PREFIX } from './constants.ts'
 import {
   BadRefNameUpdateError,
   DeleteHeadError,
@@ -35,7 +35,7 @@ import {
 import { removeFile, writeFile } from './io.ts'
 
 import { shortenRef } from './ref_fields.ts'
-import { append, entry, logged, ZERO } from './reflog.ts'
+import { append, entry, logged } from './reflog.ts'
 import { LOGS_DIR } from './constants.ts'
 import {
   blockingRef,
@@ -44,7 +44,6 @@ import {
   rawRef,
   resolveSymbolic,
   safeRefName,
-  SYMREF_PREFIX,
   wholeRefName,
 } from './refs.ts'
 import type { Repo } from './repo.ts'

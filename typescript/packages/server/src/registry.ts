@@ -64,13 +64,6 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.server.registry')
 
-// Under the daemon's state root: one record per workspace id naming the
-// account that owns it.
-export const OWNERS_PREFIX = 'owners'
-// Beside it: one record per workspace id holding the config it was created
-// from, as written, which `start` builds again.
-export const CONFIGS_PREFIX = 'configs'
-
 /** What a create's claim on an id found. */
 export enum Claim {
   New = 'new',

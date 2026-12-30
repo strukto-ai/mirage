@@ -13,5 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export { DaemonClient, makeClient } from './client.ts'
-export { DEFAULT_DAEMON_URL, loadDaemonSettings, type DaemonSettings } from './settings.ts'
+export { loadDaemonSettings, type DaemonSettings } from './settings.ts'
+export { DEFAULT_DAEMON_URL } from './constants.ts'
 export { emit, fail, handleResponse } from './output.ts'

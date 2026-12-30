@@ -14,3 +14,13 @@
 
 // U+2215, what a '/' in a Drive name lists as.
 export const SLASH = '∕'
+
+// Docs, Sheets and Slides: rendered to JSON rather than downloaded, and
+// carrying no content hash.
+export const NATIVE_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'gdrive/gdoc',
+  'gdrive/gsheet',
+  'gdrive/gslide',
+])
+
+export const PARENTS_PER_QUERY = 40

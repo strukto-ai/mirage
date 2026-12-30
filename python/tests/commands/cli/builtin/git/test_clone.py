@@ -22,7 +22,7 @@ from mirage.commands.cli.builtin.git.clone import (
     default_directory,
     remote_head,
 )
-from mirage.commands.cli.builtin.git.transport import Advertisement
+from mirage.commands.cli.builtin.git.types import Advertisement
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

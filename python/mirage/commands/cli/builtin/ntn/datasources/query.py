@@ -22,16 +22,17 @@ from mirage.commands.cli.builtin.ntn.util import (
     pretty_json,
     property_cell,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
+from mirage.core.notion.errors import NotionAPIError
 from mirage.core.notion.pages import (
     get_data_source,
     get_database,
     query_data_source_page,
 )
-from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 from mirage.workspace.files import Files

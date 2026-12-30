@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { BackendClient } from '../../api/base.ts'
-import type { ExistsFn, StatFn } from '../driver.ts'
+import type { ExistsFn, StatFn } from '../types.ts'
 
 /** Build the boolean existence probe over the backend's stat. */
 export function makeExists<A extends BackendClient>(stat: StatFn<A>): ExistsFn<A> {

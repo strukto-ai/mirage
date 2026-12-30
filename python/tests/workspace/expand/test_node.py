@@ -18,8 +18,8 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.types import ByteSource, IOResult, materialize

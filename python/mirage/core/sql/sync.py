@@ -45,11 +45,10 @@ from mirage.core.sql.fs.capacity import invalidate_usage
 from mirage.core.sql.fs.stream import read_inode_stream
 from mirage.core.sql.inode import Inode, drop_inodes
 from mirage.core.sql.path import paths_below
+from mirage.io.constants import ARCHIVE_ENTRY_LIMIT, ARCHIVE_HEADER_BYTES
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
-    ARCHIVE_ENTRY_LIMIT,
-    ARCHIVE_HEADER_BYTES,
     ArchiveBody,
     ArchiveControl,
     ArchiveDirectory,

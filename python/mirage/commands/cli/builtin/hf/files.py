@@ -20,8 +20,8 @@ from mirage.commands.cli.builtin.hf.client import (
     text_out,
 )
 from mirage.commands.cli.builtin.hf.selection import deletions_for, repo_files
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.hf_hub.client import HfAccountClient, hub_for
 from mirage.core.hf_hub.commit import commit
 from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING

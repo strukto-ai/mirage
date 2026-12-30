@@ -17,100 +17,9 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from mirage.commands.builtin.rg_filetypes import TypeChange, TypeSelection
-from mirage.commands.builtin.rg_glob import IgnoreSources
+from mirage.commands.builtin.types import RgFlags, Tally
 
 _REPETITION = re.compile(r"\{[0-9]*(,[0-9]*)?\}")
-
-
-@dataclass(frozen=True, slots=True)
-class RgFlags:
-    """Normalized rg options, mirrored by TypeScript's RgFlags.
-
-    parse_flags resolves mutually overriding options in command-line order.
-    max_depth counts children at depth 1. null terminates filenames;
-    null_data selects NUL-delimited records. type_changes preserves add/clear
-    order; type_selections pairs each type name with an exclusion bit.
-    threads is -j, None when the line left ripgrep to pick. text is -a,
-    which turns binary detection off; binary is -a, --binary or -uuu,
-    which also searches the files a walk would skip as binary. encoding is
-    -E: auto, none, or the WHATWG name of the encoding a label named.
-    regex_size_limit and dfa_size_limit are ripgrep's compile limits in
-    bytes, None for its own. ignore_sources is which ignore files the walk
-    reads, after --no-ignore and its kin. no_ignore_messages silences what
-    the ignore files say about themselves. mmap is --mmap or --no-mmap,
-    None when the line left ripgrep to pick.
-    """
-
-    ignore_case: bool
-    smart_case: bool
-    invert: bool
-    whole_word: bool
-    line_regexp: bool
-    fixed_string: bool
-    line_numbers: bool
-    column: bool
-    vimgrep: bool
-    byte_offsets: bool
-    only_matching: bool
-    replace: str | None
-    trim: bool
-    max_columns: int | None
-    max_columns_preview: bool
-    null: bool
-    path_separator: str | None
-    quiet: bool
-    count_only: bool
-    count_matches: bool
-    include_zero: bool
-    files_only: bool
-    files_without_match: bool
-    list_files: bool
-    type_list: bool
-    with_filename: bool
-    no_filename: bool
-    heading: bool
-    passthru: bool
-    max_count: int | None
-    stop_on_nonmatch: bool
-    context_after: int
-    context_before: int
-    context_separator: str | None
-    field_match_separator: str
-    field_context_separator: str
-    globs: tuple[str, ...]
-    iglobs: tuple[str, ...]
-    glob_case_insensitive: bool
-    type_changes: tuple[TypeChange, ...]
-    type_selections: tuple[TypeSelection, ...]
-    hidden: bool
-    ignore_sources: IgnoreSources
-    max_depth: int | None
-    max_filesize: int | None
-    follow: bool
-    one_file_system: bool
-    binary: bool
-    sort: str | None
-    sort_reverse: bool
-    no_messages: bool
-    null_data: bool = False
-    no_ignore_messages: bool = False
-    crlf: bool = False
-    multiline: bool = False
-    multiline_dotall: bool = False
-    stats: bool = False
-    json: bool = False
-    search_zip: bool = False
-    pre: str | None = None
-    pre_globs: tuple[str, ...] = ()
-    engine: str = "default"
-    threads: int | None = None
-    text: bool = False
-    unicode: bool = True
-    encoding: str = "auto"
-    regex_size_limit: int | None = None
-    dfa_size_limit: int | None = None
-    mmap: bool | None = None
 
 
 def record_end(f: RgFlags) -> bytes:
@@ -269,34 +178,6 @@ def folds_case(patterns: list[str], fixed: bool, f: RgFlags) -> bool:
     return f.ignore_case or (
         f.smart_case and smart_case_folds(patterns, fixed)
     )
-
-
-@dataclass(slots=True)
-class Tally:
-    """What one haystack's search selected, beside what it printed.
-
-    Args:
-        selected (bool): a line was selected.
-        binary (bool): a binary-file notice stood in for the lines.
-        skipped (bool): a walked binary file was left, which no count or
-            listing names but --files-without-match's status counts.
-        matches (int): the matches in the selected lines, counted for
-            --stats and --json.
-        matched_lines (int): the selected lines, counted for them.
-        searched (int): the bytes read before the search stopped.
-        nul (int | None): the first NUL's offset, a binary file's.
-        error (str | None): what ended the search early, in ripgrep's
-            words: a -P search that gave up at the backtracking limit.
-    """
-
-    selected: bool = False
-    binary: bool = False
-    skipped: bool = False
-    matches: int = 0
-    matched_lines: int = 0
-    searched: int = 0
-    nul: int | None = None
-    error: str | None = None
 
 
 @dataclass(slots=True)

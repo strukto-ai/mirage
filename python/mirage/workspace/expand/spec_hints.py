@@ -26,8 +26,8 @@ from mirage.commands.spec.types import CommandSpec, ValueType, WordKind
 from mirage.rs.find import find_layout
 from mirage.shell.errors import DiscardSignal
 from mirage.types import PathSpec
+from mirage.utils.errors import CycleError
 from mirage.utils.glob_walk import unmark_globs
-from mirage.utils.path import CycleError
 from mirage.view.types import SessionAccess
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.classify.path import classify_bare_path

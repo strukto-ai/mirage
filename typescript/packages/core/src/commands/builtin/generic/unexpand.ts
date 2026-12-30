@@ -17,7 +17,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { CommandOutput } from '../../../io/types.ts'
 import type { PathSpec, ReadStreamFn } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { convertTabs } from './expand.ts'
 
 interface UnexpandFlags {

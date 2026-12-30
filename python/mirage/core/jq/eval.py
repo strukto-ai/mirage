@@ -17,15 +17,15 @@ import re
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 
-from mirage.core.jq.errors import JqCompileError
-from mirage.core.jq.types import JqError, JqHalt
+from mirage.core.jq.errors import JqCompileError, JqError
+from mirage.core.jq.types import JqHalt
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import memory_room
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, close_stream, open_stream
 from mirage.utils.clock import system_now
-from mirage.utils.timezone import TZ_VAR
+from mirage.utils.constants import TZ_VAR
 
 FRAME_OUTPUT = 1
 FRAME_ERROR = 2

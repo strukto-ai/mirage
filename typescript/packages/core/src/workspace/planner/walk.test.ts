@@ -21,14 +21,12 @@ import { IOResult } from '../../io/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { onLog } from '../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { CycleError } from '../../utils/path.ts'
+import { CycleError } from '../../utils/errors.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import type { LinkView, MountView } from '../../view/types.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
 import {
-  type ReadTree,
   SiblingReads,
-  type WalkTree,
   WalkBudget,
   deferSubtrees,
   dispatchedReadTree,
@@ -37,6 +35,7 @@ import {
   pagedSubtrees,
   treeWalk,
 } from './walk.ts'
+import type { ReadTree, WalkTree } from './types.ts'
 
 const FILE = FileType.FILE
 const DIR = FileType.DIRECTORY

@@ -18,11 +18,7 @@ from typing import Any
 from mirage.rs.document import from_units
 from mirage.rs.stream import open_stream
 from mirage.types import JsonValue
-
-# POSIX NAME_MAX on ext4 and APFS alike, and it counts BYTES. Truncating by
-# characters is the same number only for ASCII: a 100-character CJK title is
-# 300 bytes.
-NAME_MAX_BYTES = 255
+from mirage.utils.constants import NAME_MAX_BYTES
 
 
 def _sanitize(text: str, config: dict[str, JsonValue]) -> Any:

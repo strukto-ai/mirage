@@ -23,7 +23,8 @@ from mirage.errors.fs import eacces, erofs
 from mirage.errors.types import GlobLimitError
 from mirage.shell.escapes import unescape_unquoted
 from mirage.types import FileStat, FileType, HiddenPaths, PathSpec, Visibility
-from mirage.utils.fnmatch import QUOTED_CHARS, fnmatch
+from mirage.utils.constants import QUOTED_CHARS
+from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import (
     escape_glob,
     expand_pattern,

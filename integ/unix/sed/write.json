@@ -648,6 +648,40 @@
         "stdout": "7032ce21c39af391502328b217396c3e13960a88d04616579fcd83dea5672c8a  -\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sed_w_stderr_keeps_a_last_line_with_no_newline",
+      "seq": 28160094,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "x=$(printf 'a' | sed 'w /dev/stderr'); echo \"[$x]\"; for i in 1 2; do printf 'a' | sed -n 'w /dev/stderr'; done; printf 'a\\nb' | sed -z 'w /dev/stderr'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[a]\na\nb",
+        "stderr": "aaaa\nb"
+      }
     }
   ]
 }

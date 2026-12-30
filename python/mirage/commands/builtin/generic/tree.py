@@ -24,11 +24,12 @@ from mirage.commands.builtin.utils.paths import (
     vfs_readdir_path,
     vfs_stat_path,
 )
-from mirage.commands.builtin.utils.tree import Nested, depth_first
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import eisdir, enoent
 from mirage.errors.types import StoreError
@@ -1407,7 +1408,7 @@ async def _rendered(
     total_files = 0
     failed = False
     for path in paths:
-        root_label = path.raw_path or path.virtual
+        root_label = path.raw_path
         # -f names every entry from the operand, which drops the operand's
         # trailing slashes first (tree 2.2.1).
         if flags.full_path:

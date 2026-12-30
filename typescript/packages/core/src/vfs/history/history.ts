@@ -23,8 +23,6 @@ import { Made } from '../../utils/dates.ts'
 import { VFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
 
-export const HISTORY_PREFIX = '/.bash_history'
-
 /**
  * Read-only view VFS backing the /.bash_history mount. Renders GNU
  * views from the workspace's hidden recorder on every read; holds no

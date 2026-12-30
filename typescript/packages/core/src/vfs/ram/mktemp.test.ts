@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
-import type { Context } from '../../commands/config.ts'
+import type { Context } from '../../commands/types.ts'
 import { mktempGeneric } from '../../commands/builtin/generic/mktemp.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 

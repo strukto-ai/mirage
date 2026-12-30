@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PathPattern } from './types.ts'
+import type { PathPattern, DiffLine } from './types.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   ConfigUsageError,
@@ -28,7 +28,7 @@ import {
 } from './errors.ts'
 import { ASSUME_UNCHANGED } from './index_codec.ts'
 import { readIndex, skipWorktree } from './index_file.ts'
-import { GITIGNORE, IgnoreStack, INFO_EXCLUDE } from './ignore.ts'
+import { IgnoreStack } from './ignore.ts'
 import { abbrevWidth } from './format.ts'
 import { lstat, readOptional } from './io.ts'
 import {
@@ -46,20 +46,30 @@ import {
   repoRelative,
   visibleEntries,
   unmet,
-  TOP,
-  LITERAL,
 } from './pathspec.ts'
 import { uniqueAbbreviations } from './ref_list.ts'
 import { quotePath, relativePath } from './render.ts'
 import { configBool, readBlobBytes, type Repo } from './repo.ts'
-import { entryPath, printed, type Line } from './rows.ts'
+import { entryPath, printed } from './rows.ts'
 import { placeNamed } from './seen.ts'
 import { opened } from './session.ts'
-import { GITLINK, GITLINK_MODE, TREE_MODE } from './constants.ts'
-import { DELETED, workChanges } from './changes.ts'
+import {
+  GITLINK,
+  GITLINK_MODE,
+  TREE_MODE,
+  GITIGNORE,
+  INFO_EXCLUDE,
+  TOP,
+  LITERAL,
+  DELETED,
+  UNTRACKED_ALL,
+  UNTRACKED_NO,
+  UNTRACKED_NORMAL,
+} from './constants.ts'
+import { workChanges } from './changes.ts'
 import { listedTree, resolveTree } from './tree.ts'
 import { checkSwitches, renderFormat, requireVfs, startPoint, verbUsage } from './util.ts'
-import { UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL, scan } from './worktree.ts'
+import { scan } from './worktree.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const TAG_CACHED = 'H'
@@ -204,7 +214,7 @@ export async function lsFiles(
     const shown = fullName ? name : relativePath(name, prefix)
     return nul ? shown : quotePath(shown, false, fully)
   }
-  const out: Line[] = []
+  const out: DiffLine[] = []
   const seen = new Set<PathPattern>()
   let changes = new Map<string, string>()
   const chosen = (name: string): boolean => {
@@ -416,7 +426,7 @@ export async function lsTree(
     long || template?.includes('%(objectsize') === true
       ? await blobSizes(repo, rows)
       : new Map<string, string>()
-  const out: Line[] = []
+  const out: DiffLine[] = []
   for (const [path, mode, oid] of rows) {
     const relative = fullName ? path : relativePath(path, prefix)
     const label = nul ? relative : quotePath(relative, false, fully)

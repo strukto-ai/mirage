@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync } from 'node:fs'
 import { NamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/store'
 import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
 import { RedisConnection } from '../../../optional_peer.ts'
+import { readFileSync } from 'node:fs'
 
 // Shipped next to this module in src and copied beside the bundle in
 // dist (scripts/copy-assets.mjs); byte-identical to the Python cas.lua. Generic

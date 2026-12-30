@@ -37,7 +37,7 @@ import {
 import { fsErrorLine } from '../../../errors/render.ts'
 import { StoreError } from '../../../errors/types.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
-import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { chunks } from '../../../io/cooperative.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { ByteSpool, spooledPair } from '../../../io/spool.ts'
@@ -59,14 +59,15 @@ import {
 import { concat } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { CycleError } from '../../../utils/path.ts'
+import { CycleError } from '../../../utils/errors.ts'
 import { posixMode } from '../../../utils/stat_view.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { quoteText } from '../../quote.ts'
 import { callerStream } from '../generic_bind/dispatch.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { dispatchOf, linkLocation, linksOf, mountsOf } from './links.ts'
 import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from './stream.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 
 // The operands a program reads its standard input by: `-`, and the paths that
 // name descriptor 0.

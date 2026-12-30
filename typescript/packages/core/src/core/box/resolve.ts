@@ -15,18 +15,12 @@
 import type { BoxClient } from './client.ts'
 import { enoent, enotdir } from '../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
-import {
-  getFileInfo,
-  getFolderInfo,
-  listFolderItems,
-  type BoxFileInfo,
-  type BoxItem,
-  type BoxSearchItem,
-} from './api.ts'
-import { BoxApiError } from './transport.ts'
+import { getFileInfo, getFolderInfo, listFolderItems } from './api.ts'
+import { BoxApiError } from './errors.ts'
 import { ACTIVE, ALL_FILES_FOLDER_ID, SHA1, TRASH_FOLDER_ID } from './constants.ts'
 import { parentSpec } from '../hierarchy/probe.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { BoxFileInfo, BoxItem, BoxSearchItem } from './types.ts'
 
 const logger = getLogger('mirage.core.box.resolve')
 

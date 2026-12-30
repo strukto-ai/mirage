@@ -15,35 +15,13 @@
 import type { FileStat, PathSpec } from '../../types.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { runFirst } from '../../io/yield_budget.ts'
+import type { NextReads } from './types.ts'
 
 // How many files a walk names ahead of the one being read: a batch, and the
 // half of one still being read when the next goes. And how many it may pass in
 // finding them: a file a search has answered for needs no read.
 const NAMED_AHEAD = 96
 const PASSED_AHEAD = 4 * NAMED_AHEAD
-
-/** What a walk may do with the files it has yet to read. Mirrors Python's `NextReads`. */
-export interface NextReads {
-  /** Whether the command still wants files read ahead. */
-  readonly open: () => boolean
-  /**
-   * Name a file the walk reads next. False when it is not read ahead: the
-   * search has its bytes, or its answer.
-   */
-  readonly name: (path: PathSpec, stat: FileStat | null) => boolean
-  /** The command is at the next of the files named, and past the one before. */
-  readonly reached: () => void
-  /** Whether the walk may go on: not past a file that a limit may stop it at. */
-  readonly room: () => boolean
-  /**
-   * Take a step of the walk, whose calls to the mount `ended` cancels. Python
-   * cancels the walk's task. A promise has no cancel, so here each call needs
-   * the signal, and `tests/sim/held_calls.test.ts` holds each one to check it.
-   */
-  readonly step: <R>(step: () => Promise<R>) => Promise<R>
-  /** The command has ended, and what the walk still asks the mount for is refused. */
-  readonly ended: () => void
-}
 
 interface Held<T> {
   readonly item: T

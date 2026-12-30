@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import type { RedirectResult } from '../../context/types.ts'
 import { setAdmission } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -31,7 +31,6 @@ import { Limit, OnExceed, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
-import { toScope } from '../executor/builtins/scope.ts'
 import { handleRedirect } from '../executor/redirect.ts'
 import { expandRedirect } from '../expand/redirects.ts'
 import type { ExecuteFn } from '../expand/types.ts'
@@ -84,7 +83,7 @@ export async function runCommandTree(
     // a shadowing function/alias or expanding the filename a second time.
     const target = expanded.target
     const paths =
-      target instanceof PathSpec ? [target] : typeof target === 'string' ? [toScope(target)] : []
+      typeof target === 'string' || target instanceof PathSpec ? [PathSpec.fromStrPath(target)] : []
     const verdict = await admit(
       'cat',
       [],

@@ -18,12 +18,8 @@ from typing import Any, Protocol
 
 from mirage.core.google import drive
 from mirage.core.google.client import TokenManager
-from mirage.core.google.drive import (
-    ITEM_FIELDS,
-    DriveChange,
-    DriveFile,
-    SharedDrive,
-)
+from mirage.core.google.constants import ITEM_FIELDS
+from mirage.core.google.types import DriveChange, DriveFile, SharedDrive
 from mirage.io.types import ByteSource
 from mirage.utils.ranges import ByteWindow
 

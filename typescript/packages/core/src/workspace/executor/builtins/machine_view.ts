@@ -16,11 +16,7 @@ import { renderHelp } from '../../../commands/spec/help.ts'
 import { parseShellOptions, SHELL_SPECS, type ShellParse } from '../../../commands/spec/shell.ts'
 import { SYNOPSES } from '../../../commands/spec/synopsis.ts'
 import { type CommandSpec, UsageStyle } from '../../../commands/spec/types.ts'
-import {
-  currentCaller,
-  getCurrentEvaluation,
-  type RedirectResult,
-} from '../../../context/session_context.ts'
+import { currentCaller, getCurrentEvaluation } from '../../../context/session_context.ts'
 import { WORKSPACE_MACHINE } from '../../../execution/process/constants.ts'
 import { namesMachine } from '../../../execution/process/utils.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
@@ -33,11 +29,9 @@ import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { ExecutionNode } from '../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { RedirectResult } from '../../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.machine_view')
-
-/** The header of the column that says which machine a row is about. */
-export const MACHINE_HEADER = 'MACHINE'
 
 /**
  * The machines a command answers for, by id as `ps` shows them: `picked`

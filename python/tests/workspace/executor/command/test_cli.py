@@ -25,10 +25,11 @@ from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import reaches_service
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult

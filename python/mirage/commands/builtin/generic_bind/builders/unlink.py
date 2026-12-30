@@ -15,11 +15,11 @@
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of
-from mirage.commands.config import Context
 from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -92,6 +92,6 @@ async def unlink(
     return None, IOResult()
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "unlink", unlink, write=True, facts=LineFacts(follows=Follow.NONE)
 )

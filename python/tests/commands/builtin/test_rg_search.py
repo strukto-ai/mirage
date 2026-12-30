@@ -17,8 +17,6 @@ import pytest
 
 from mirage.commands.builtin.generic.rg import parse_flags
 from mirage.commands.builtin.rg_search import (
-    RgFlags,
-    Tally,
     Totals,
     smart_case_folds,
     split_footer,
@@ -28,6 +26,7 @@ from mirage.commands.builtin.rg_stream import (
     open_rg,
     stream_haystack,
 )
+from mirage.commands.builtin.types import RgFlags, Tally
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView

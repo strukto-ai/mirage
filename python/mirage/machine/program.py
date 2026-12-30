@@ -50,6 +50,7 @@ from mirage.machine.constants import (
     RUN_DRAIN_SECONDS,
     STOP_GRACE_SECONDS,
     STOP_POLL_SECONDS,
+    STREAM_LIMIT,
     darwin_resources_line,
     env_argv,
     env_input,
@@ -75,9 +76,6 @@ Children = dict[
     asyncio.subprocess.Process,
     tuple[asyncio.SubprocessTransport, asyncio.AbstractEventLoop],
 ]
-
-# What a pipe's reader buffers, as asyncio.create_subprocess_exec sets it.
-STREAM_LIMIT = 2**16
 
 
 async def system_time_env(env: Mapping[str, str]) -> dict[str, str]:

@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GUEST_FUSE, idleCgroup, LocalMachine } from '../../../tests/fixtures/local_machine.ts'
 import { fileDriver, type TestDriver } from '../../../tests/fixtures/sql_file_driver.ts'
 import { SqlClient } from '../../core/sql/client.ts'
-import type { Context } from '../../commands/config.ts'
+import type { Context } from '../../commands/types.ts'
 import { read } from '../../core/sql/fs/read.ts'
 import { readTree } from '../../core/sql/fs/readdir.ts'
 import {

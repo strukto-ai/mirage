@@ -33,19 +33,9 @@ from contextlib import (
     contextmanager,
     nullcontext,
 )
-from typing import (
-    Any,
-    Literal,
-    TypeVar,
-    cast,
-    overload,
-)
+from typing import Any, Literal, cast, overload
 
-from mirage.cache.context import (
-    publish_read,
-    read_versioned,
-    require_supported,
-)
+from mirage.cache.context import read_versioned, require_supported
 from mirage.cache.file.io import latest_fingerprint
 from mirage.cache.index import NULL_INDEX
 from mirage.cache.index.config import IndexConfig, LookupStatus
@@ -65,7 +55,6 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.grep_select import file_admitted
-from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -75,26 +64,13 @@ from mirage.commands.builtin.utils.paths import (
     virtual_key,
 )
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import (
-    Command,
-    CommandFn,
-    CommandFnResult,
-    Context,
-)
 from mirage.commands.errors import IncompatibleSearchGrammar
 from mirage.commands.spec import SPECS, CommandSpec
 from mirage.commands.spec.builtins import is_builtin_grammar
-from mirage.commands.spec.constants import (
-    STDIN_DASH_COMMANDS,
-    STDIN_DASH_LEADING,
-)
 from mirage.commands.spec.flag_view import FlagBag, FlagView
-from mirage.commands.spec.standard import (
-    has_injected_help,
-    has_injected_version,
-)
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import failure_exit_code
+from mirage.commands.types import Command, CommandFn, CommandFnResult, Context
 from mirage.concurrency.limiter import bounded_map
 from mirage.context import (
     Caller,
@@ -106,8 +82,8 @@ from mirage.context import (
     session_visibility,
     strongest_mode_under,
 )
-from mirage.context.session_context import awaits_as, with_caller
-from mirage.core.api.base import BackendClient, ConfigClient
+from mirage.context.session_context import with_caller
+from mirage.core.api.base import BackendClient
 from mirage.core.dev.device import active_pipe, pipe_below
 from mirage.core.dev.pipe import DevicePipe
 from mirage.core.generic.rewrite import (
@@ -127,22 +103,15 @@ from mirage.errors.fs import (
     invalid_name,
 )
 from mirage.errors.types import WalkDeclinedError
+from mirage.io.constants import SPOOL_MEMORY_LIMIT
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
-from mirage.io.spool import MEMORY_LIMIT, ByteSpool
-from mirage.io.stream import OutputStream, close_quietly, rechunk, slice_stream
+from mirage.io.spool import ByteSpool
+from mirage.io.stream import close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.machine.sync.types import MountSyncConfig
 from mirage.machine.sync.upper import MachineChanges
-from mirage.observe.context import (
-    RecordingScope,
-    command_records,
-    record,
-    recording_active,
-    start_op,
-    with_mount_context,
-)
-from mirage.observe.record import OpRecord
+from mirage.observe.context import record, start_op
 from mirage.runtime.python.host.host_io import host_io, with_host_io
 from mirage.shell.bytes import encode_text, is_utf8
 from mirage.shell.constants import NOT_FOUND_STATUS
@@ -169,19 +138,12 @@ from mirage.types import (
     _file_search_query_arg,
 )
 from mirage.utils.activity import Activity
-from mirage.utils.clock import Clock
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import norm, owner_prefix
 from mirage.utils.path import parent as folder_of
-from mirage.utils.ranges import (
-    ByteWindow,
-    is_unsatisfiable_range,
-    slice_window,
-    window_for,
-)
 from mirage.vfs.base import VFS
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
@@ -200,7 +162,6 @@ from mirage.workspace.dispatcher.search_batch import (
     index_failure,
 )
 from mirage.workspace.executor.command.handler import (
-    HandlerVoice,
     answered,
     call_leaf,
     cli_voice,
@@ -210,11 +171,15 @@ from mirage.workspace.executor.command.handler import (
 )
 from mirage.workspace.files import reader_of
 from mirage.workspace.lookup.constants import INTERPRETER_NAMES
-from mirage.workspace.mount.constants import (
-    HANDED,
-    STAGED_COPIES,
-    STORED_OPS,
+from mirage.workspace.mount.command_line import (
+    answers_itself,
+    missing,
+    named_by,
+    named_spec,
+    stdin_operands,
+    tree_command,
 )
+from mirage.workspace.mount.constants import STAGED_COPIES, STORED_OPS
 from mirage.workspace.mount.listing import (
     beyond_window,
     entry_at,
@@ -227,7 +192,24 @@ from mirage.workspace.mount.listing import (
     stored_walk,
     unproven_miss,
 )
+from mirage.workspace.mount.parameters import (
+    OpCall,
+    handed_of,
+    parameters,
+    taken_keywords,
+    takes_index,
+    wanted_stats,
+)
 from mirage.workspace.mount.read_policy import coerce_read_policy
+from mirage.workspace.mount.reads import (
+    as_stream,
+    collected,
+    in_room,
+    read_window,
+    recorded,
+    wrap_mount_streams,
+    wrap_stream,
+)
 from mirage.workspace.mount.write_policy import (
     coerce_write_policy,
     create_conditions,
@@ -237,186 +219,7 @@ from mirage.workspace.planner.constants import WALK_ROWS
 
 logger = logging.getLogger(__name__)
 
-T = TypeVar("T")
 CmdKey = tuple[str, str | None]
-OpCall = Callable[..., Any]
-ReadFn = Callable[..., Awaitable[ByteSource] | AsyncIterator[bytes]]
-
-
-def _wrap_mount_streams(
-    result: tuple[ByteSource | None, IOResult],
-    activity: Activity,
-) -> tuple[ByteSource | None, IOResult]:
-    """Keep the command's caller on the stream in ``result``, so the
-    lazy backend body pulled after this frame exits records under the
-    mount and reads the revisions its command bound.
-
-    Args:
-        result: ``(stream, io)`` as returned by a command handler, inside
-            the mount's command scope.
-        activity (Activity): the mount's activity, held until the stream
-            ends.
-    """
-    stream, io = result
-    if stream is None or isinstance(stream, (bytes, bytearray)):
-        return stream, io
-    return activity.hold(
-        with_caller(with_host_io(stream), current_caller())
-    ), io
-
-
-def _wrap_stream(result: Any, mount_id: str, activity: Activity) -> Any:
-    """Hold the host-I/O bypass, and the op's caller and egress, around an
-    op result that streams.
-
-    An op that returns an async iterator has not run its body yet: the
-    backend opens the file on the first ``__anext__``, after the frame
-    that called it (and its ``host_io`` scope) is gone. Same reason
-    ``_wrap_mount_streams`` re-establishes the recorder state. A result
-    may hold something open already (a follow that started its command
-    to learn it can), and the wrappers are generators that close nothing
-    until they are pulled, so closing the stream closes the result too,
-    pulled or not.
-
-    Args:
-        result (Any): whatever the op returned.
-        mount_id (str): identity of the serving mount.
-    """
-    if hasattr(result, "__aiter__"):
-        caller = current_caller()
-        # The close, a cleanup request it may send among it, runs as the
-        # stream's own caller, whoever closes it and however late.
-        return activity.hold(
-            with_egress(
-                OutputStream(
-                    with_host_io(
-                        with_caller(
-                            with_mount_context(result, mount_id), caller
-                        )
-                    ),
-                    functools.partial(
-                        awaits_as(caller, close_quietly), result
-                    ),
-                )
-            )
-        )
-    return result
-
-
-@functools.cache
-def _parameters(fn: OpCall) -> tuple[frozenset[str], bool]:
-    """The keywords ``fn`` declares and whether it takes arbitrary ones.
-
-    Args:
-        fn (OpCall): an unbound function.
-    """
-    params = inspect.signature(fn).parameters.values()
-    names = frozenset(
-        p.name
-        for p in params
-        if p.kind
-        in (
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-        )
-    )
-    return names, any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
-
-
-def _taken(name: str, fn: OpCall, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """The keywords of ``kwargs`` that ``fn`` takes.
-
-    The mount hands every function its ``index``. A readdir must name
-    ``options``, and a subtree read must name ``limit``, to receive them.
-    Search overrides also have to name ``index``. Other keywords belong to
-    the caller. An unexpected one raises the same TypeError as a direct call.
-
-    Args:
-        name (str): the function the caller named, which the error names.
-        fn (OpCall): the function about to run.
-        kwargs (dict[str, Any]): the call's keywords.
-    """
-    bound = fn.func if isinstance(fn, functools.partial) else fn
-    target = getattr(bound, "__func__", bound)
-    names, variadic = _parameters(target)
-    hint = {
-        "readdir": "options",
-        "read_tree": "limit",
-        "walk_tree": "limit",
-    }.get(name, "")
-    if variadic:
-        handed = {
-            k: v for k, v in kwargs.items() if k != hint or hint in names
-        }
-        if name == "search_files" and "index" not in names:
-            return {k: v for k, v in handed.items() if k != "index"}
-        return handed
-    exempt = {"index", hint} if hint else {"index"}
-    unknown = sorted(set(kwargs) - names - exempt)
-    if unknown:
-        raise TypeError(
-            f"{name}() got an unexpected keyword argument {unknown[0]!r}"
-        )
-    return {k: v for k, v in kwargs.items() if k in names}
-
-
-def _wants(fn: OpCall) -> frozenset[str]:
-    """The stats ``fn`` declares it is handed (``HANDED``).
-
-    Args:
-        fn (OpCall): a backend function.
-    """
-    target = fn.func if isinstance(fn, functools.partial) else fn
-    names, variadic = _parameters(getattr(target, "__func__", target))
-    return frozenset() if variadic else names & HANDED
-
-
-def _takes_index(fn: OpCall) -> bool:
-    """Whether a backend function takes the mount's index, to answer a
-    fresh check itself.
-
-    Args:
-        fn (OpCall): the backend function.
-    """
-    target = fn.func if isinstance(fn, functools.partial) else fn
-    names, variadic = _parameters(getattr(target, "__func__", target))
-    return variadic or "index" in names
-
-
-def _handed_of(
-    fn: OpCall,
-    index: IndexCacheStore,
-    consume_all: bool = False,
-    check_remaining: Callable[[int], None] | None = None,
-    /,
-    **stats: FileStat | str | None,
-) -> dict[str, Any]:
-    """The keywords a mount wrapper passes on to the backend function it
-    wraps: its index where it takes one, and each stat it declares that
-    was found, as it does a ranged read's ``version``.
-
-    Args:
-        fn (OpCall): the backend function.
-        index (IndexCacheStore): the mount's index.
-        consume_all (bool): a streamed reader intends to consume every byte.
-        check_remaining (Callable | None): check the bytes left in a copy.
-        **stats (FileStat | str | None): the stats the mount resolved,
-            and the version a window is pinned to.
-    """
-    target = fn.func if isinstance(fn, functools.partial) else fn
-    names, variadic = _parameters(getattr(target, "__func__", target))
-    handed: dict[str, Any] = {
-        name: stat
-        for name, stat in stats.items()
-        if stat is not None and (variadic or name in names)
-    }
-    if variadic or "index" in names:
-        handed["index"] = index
-    if consume_all and "consume_all" in names:
-        handed["consume_all"] = True
-    if check_remaining is not None and "check_remaining" in names:
-        handed["check_remaining"] = check_remaining
-    return handed
 
 
 async def _landed_version(
@@ -444,321 +247,6 @@ async def _landed_versions(
         paths (list[PathSpec]): the files written.
     """
     return [landing.get(path.virtual) for path in paths]
-
-
-async def _tree_root(
-    client: BackendClient,
-    paths: list[PathSpec],
-    texts: list[str],
-    ctx: Context,
-) -> CommandFnResult:
-    """A command tree's root, which never runs: the executor walks the
-    tree and runs the leaf the line names (``MountEntry.run_leaf``).
-
-    Args:
-        client (BackendClient): the mount's client.
-        paths (list[PathSpec]): path operands.
-        texts (list[str]): text operands.
-        ctx (Context): the command's context.
-    """
-    name = ctx.spec.name if ctx.spec is not None else "?"
-    raise RuntimeError(f"{name}: a command tree runs the leaf its walk names")
-
-
-def _tree_command(cli: CLI) -> Command:
-    """The command a mount registers for a command tree: its root, under
-    the tree's name.
-
-    The tree runs on the mount's client, so it declares none of an
-    installation's own: no config, no client, no script, no runtime.
-
-    Args:
-        cli (CLI): the tree.
-
-    Raises:
-        ValueError: The tree declares an installation's own setting.
-    """
-    name = cli.spec.name
-    for setting, own in (
-        ("config_model", cli.config_model is not None),
-        ("client", cli.client is not ConfigClient),
-        ("script", cli.script is not None),
-        ("program", cli.program is not None),
-    ):
-        if own:
-            raise ValueError(
-                f"cli {name!r}: a command tree on a mount runs on the "
-                f"mount's client; it cannot declare {setting}"
-            )
-    return Command(
-        name=name,
-        spec=cli.spec,
-        vfs=None,
-        filetype=None,
-        fn=_tree_root,
-        write=any(
-            handler.write or handler.write_when or handler.write_if is not None
-            for handler in cli.handlers.values()
-        ),
-    )
-
-
-def _answers_itself(cmd: Command, flags: Mapping[str, FlagValue]) -> bool:
-    """Whether a line asks for the help or version mirage gives a command
-    that declares none, so its handler never runs.
-
-    Args:
-        cmd (Command): the command.
-        flags (Mapping[str, FlagValue]): the line's options.
-    """
-    return (flags.get("help") is True and has_injected_help(cmd.spec)) or (
-        flags.get("version") is True and has_injected_version(cmd.spec)
-    )
-
-
-def _stdin_slots(cmd_name: str, count: int) -> int:
-    """How many leading operands of a line name standard input by ``-``.
-
-    Args:
-        cmd_name (str): the command.
-        count (int): how many operands the line has.
-    """
-    if cmd_name not in STDIN_DASH_COMMANDS:
-        return 0
-    return STDIN_DASH_LEADING.get(cmd_name, count)
-
-
-def _named_by(flags: Mapping[str, FlagValue]) -> list[PathSpec]:
-    """The files a line's options name, without one the parser read as
-    standard input.
-
-    Args:
-        flags (Mapping[str, FlagValue]): the line's options.
-    """
-    return [
-        item
-        for value in flags.values()
-        for item in (value if isinstance(value, list) else [value])
-        if isinstance(item, PathSpec) and item.virtual != STDIN_OPERAND.virtual
-    ]
-
-
-def _missing(
-    voice: HandlerVoice, path: PathSpec
-) -> tuple[ByteSource | None, IOResult]:
-    """What a command says that met a file that is not there.
-
-    Args:
-        voice (HandlerVoice): how the command words a failure.
-        path (PathSpec): the file, as the line named it.
-    """
-    printed, stderr, code = voice.fail(enoent(path))
-    return printed, IOResult(exit_code=code, stderr=stderr)
-
-
-def _named_spec(cmd: Command, cmd_name: str) -> CommandSpec:
-    """The grammar a handler sees at ``ctx.spec``, named for the command
-    it runs as (python3 or python, js or node).
-
-    Args:
-        cmd (Command): the handler about to run.
-        cmd_name (str): the command name the mount runs.
-    """
-    if cmd.spec.name == cmd_name:
-        return cmd.spec
-    return dataclasses.replace(cmd.spec, name=cmd_name)
-
-
-async def _as_stream(
-    answer: Awaitable[ByteSource] | AsyncIterator[bytes],
-) -> AsyncIterator[bytes]:
-    """A backend read's answer as a stream: a coroutine awaited on the
-    first pull, a stream passed through, bytes as one chunk.
-
-    Args:
-        answer (Awaitable[ByteSource] | AsyncIterator[bytes]): what
-            calling ``read`` returned.
-    """
-    found = await answer if inspect.isawaitable(answer) else answer
-    if isinstance(found, bytes):
-        if found:
-            yield found
-        return
-    try:
-        async for chunk in found:
-            yield chunk
-    finally:
-        await close_quietly(found)
-
-
-def _in_room(
-    scopes: list[PathSpec],
-    read: dict[str, bytes],
-    held_bytes: int,
-    total: int | None = None,
-) -> dict[str, bytes]:
-    """The files of a batch read that fit together, in ``scopes``' order,
-    in what the workspace's ``max_memory`` has left beside ``held_bytes``
-    now, and in ``total`` where given; one that does not fit is left out
-    for its own read to meet, and a smaller one after it may still fit.
-
-    Args:
-        scopes (list[PathSpec]): the files the batch asked for, in order.
-        read (dict[str, bytes]): what the batch read, by virtual path.
-        held_bytes (int): the bytes the batch already holds.
-        total (int | None): the most bytes the files kept may come to
-            together, None for no bound but ``max_memory``.
-    """
-    room = memory_room()
-    left = None if room is None else room - held_bytes
-    if total is not None:
-        left = total if left is None else min(left, total)
-    if left is None:
-        return read
-    kept: dict[str, bytes] = {}
-    for spec in scopes:
-        data = read.get(spec.virtual)
-        if data is None or spec.virtual in kept or len(data) > left:
-            continue
-        kept[spec.virtual] = data
-        left -= len(data)
-    return kept
-
-
-async def _collected(
-    answer: Awaitable[ByteSource] | AsyncIterator[bytes],
-    path: PathSpec,
-    window: ByteWindow | None,
-    clock: Clock,
-    counted: bool = False,
-    ranged: bool = False,
-) -> bytes:
-    """A backend read's answer as bytes, a stream collected, which must
-    fit in what the workspace's ``max_memory`` has left unless a store
-    already counts it.
-
-    A whole read's stream publishes the version it recorded for the bytes
-    collected from it, as a whole read answering bytes publishes its own,
-    so a read-modify-write still sends the version it read. Its records
-    are its own, so a read running beside it never lends it a version,
-    and reach the block around it too, so the write a rewrite makes still
-    sees the read that proves the copy it extends.
-
-    Args:
-        answer (Awaitable[ByteSource] | AsyncIterator[bytes]): what
-            calling ``read`` returned.
-        path (PathSpec): the file read.
-        window (ByteWindow | None): bytes requested, None for a whole read.
-        clock (Clock): the workspace clock a read outside a line records
-            on.
-        counted (bool): whether bytes answered whole are what a RAM store
-            holds, already counted against the workspace's ``max_memory``.
-        ranged (bool): whether the backend already applied the window.
-    """
-    found = await answer if inspect.isawaitable(answer) else answer
-    if isinstance(found, bytes):
-        if not counted:
-            check_memory(len(found))
-        if window is not None and not ranged:
-            return slice_window(found, window.offset, window.size)
-        return found
-    if window is not None:
-        if not ranged:
-            found = slice_stream(found, window.offset, window.size)
-        return await materialize(found)
-    data, records = await _recorded(materialize(found), clock)
-    publish_read(path.virtual, data, latest_fingerprint(records, path.virtual))
-    return data
-
-
-async def _recorded(
-    pull: Awaitable[T], clock: Clock
-) -> tuple[T, list[OpRecord]]:
-    """Run a whole read's pull with the records it makes its own, which
-    reach the block around it too.
-
-    Args:
-        pull (Awaitable[T]): the pull of the read's stream.
-        clock (Clock): the workspace clock a read outside a line records
-            on.
-    """
-    held = current_caller().command_sink
-    outer = held[1] if held is not None and held[1] is not held[0] else None
-    scope = RecordingScope(active=not recording_active(), clock=clock)
-    try:
-        with command_records() as records:
-            try:
-                return await pull, records
-            finally:
-                if outer is not None:
-                    outer.extend(records)
-    finally:
-        scope.close()
-
-
-async def _read_window(
-    read: ReadFn,
-    ranges: bool,
-    counted: bool,
-    path: PathSpec,
-    index: IndexCacheStore = NULL_INDEX,
-    offset: int = 0,
-    size: int | None = None,
-    entry: FileStat | None = None,
-    parent: FileStat | None = None,
-    version: str | None = None,
-) -> bytes:
-    """A read, honoring a byte window when one is asked for.
-
-    A VFS that reads ranges natively fetches only the window, which is
-    the whole point on an object store: one ranged GET instead of the
-    whole file. Otherwise we slice the answer locally, stopping a stream
-    as soon as the requested window is complete.
-    A zero-length read is answered here without contacting the backend.
-    A window starting at or past EOF answers empty, the POSIX answer,
-    even where an HTTP store refuses with 416.
-
-    Args:
-        read (ReadFn):
-            the VFS's read, or the renderer for the path's filetype.
-        ranges (bool): whether the reader accepts a byte window.
-        counted (bool): whether the RAM store already accounts for the bytes.
-        path (PathSpec): the file.
-        index (IndexCacheStore): the mount's index.
-        offset (int): the window's first byte.
-        size (int | None): the window's length, None through the end.
-        entry (FileStat | None): what is at ``path``, for a ``read`` that
-            declares it; None hands nothing.
-        parent (FileStat | None): what is at the folder holding
-            ``path``, for a ``read`` that declares it; None hands nothing.
-        version (str | None): the token of the stat the reader sized the
-            file by, for a ranged ``read`` that declares it; None pins
-            nothing.
-    """
-    if size == 0:
-        return b""
-    window = window_for(offset, size)
-    if ranges and window is not None:
-        pinned = _handed_of(
-            read, index, entry=entry, parent=parent, version=version
-        )
-        try:
-            return await _collected(
-                read(path, offset=offset, size=size, **pinned),
-                path,
-                window,
-                index.clock,
-                counted,
-                ranged=True,
-            )
-        except Exception as exc:
-            if not is_unsatisfiable_range(exc):
-                raise
-            return b""
-    handed = _handed_of(read, index, entry=entry, parent=parent)
-    return await _collected(
-        read(path, **handed), path, window, index.clock, counted
-    )
 
 
 class MountEntry:
@@ -1302,7 +790,7 @@ class MountEntry:
         for fn in fns:
             rcs: list[Command]
             if isinstance(fn, CLI):
-                root = _tree_command(fn)
+                root = tree_command(fn)
                 trees.append((root, fn))
                 rcs = [root]
             elif isinstance(fn, Command):
@@ -1466,7 +954,7 @@ class MountEntry:
         """
         taken = {k: v for k, v in kwargs.items() if k != "filetype"}
         for fn in self._callers(name, None):
-            _taken(name, fn, taken)
+            taken_keywords(name, fn, taken)
 
     def renders(self, filetype: str | None) -> bool:
         """Whether the VFS renders a read of ``filetype``.
@@ -1573,13 +1061,13 @@ class MountEntry:
                     refusal = self._command_refusal(cmd_name, cmd, flag_kwargs)
                     if refusal is not None:
                         return None, refusal
-                    if user and not _answers_itself(cmd, flag_kwargs):
-                        slots = _stdin_slots(cmd_name, len(paths))
+                    if user and not answers_itself(cmd, flag_kwargs):
+                        slots = stdin_operands(cmd_name, len(paths))
                         named = [
                             path
                             for index, path in enumerate(paths)
                             if path.raw_path != "-" or index >= slots
-                        ] + _named_by(flag_kwargs)
+                        ] + named_by(flag_kwargs)
                         unseen = self._unseen(named, ctx)
                         general = self.general_command(cmd_name)
                         if unseen and (
@@ -1587,7 +1075,7 @@ class MountEntry:
                             or general is None
                             or not is_builtin_grammar(cmd_name, cmd.spec)
                         ):
-                            return _missing(
+                            return missing(
                                 mount_voice(cmd_name, paths), unseen[0]
                             )
                         if unseen and general is not None:
@@ -1672,9 +1160,7 @@ class MountEntry:
             and (
                 grep.skip_directories
                 or grep.skip_devices
-                or not file_admitted(
-                    paths[0].raw_path or paths[0].virtual, grep.filters
-                )
+                or not file_admitted(paths[0].raw_path, grep.filters)
             )
         )
         handlers = await self._pick_handlers(
@@ -1827,7 +1313,7 @@ class MountEntry:
                 first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
-        stdin_slots = _stdin_slots(cmd_name, len(paths))
+        stdin_slots = stdin_operands(cmd_name, len(paths))
         return [
             dataclasses.replace(p, virtual=f"{mount_prefix}/-", vfs_path="-")
             if isinstance(p, PathSpec)
@@ -1992,7 +1478,7 @@ class MountEntry:
         if (
             cmd.write
             and user
-            and not _answers_itself(cmd, flags)
+            and not answers_itself(cmd, flags)
             and strongest_mode_under(self.prefix, self.mode) == MountMode.READ
         ):
             return IOResult(
@@ -2055,7 +1541,7 @@ class MountEntry:
         """
         stdin, closing = closed_stdin(ctx.stdin, cmd_name)
         ctx = dataclasses.replace(
-            ctx, spec=_named_spec(cmd, cmd_name), stdin=stdin
+            ctx, spec=named_spec(cmd, cmd_name), stdin=stdin
         )
         # The command's walks resolve their walk_limit with its own.
         token = bind_caller(current_caller().changed({"declared": cmd.limit}))
@@ -2075,7 +1561,7 @@ class MountEntry:
                         if cmd.write and self._is_user_command(cmd)
                         else None
                     ),
-                    scope=lambda result: _wrap_mount_streams(
+                    scope=lambda result: wrap_mount_streams(
                         result, self.activity
                     ),
                     vfs=ctx.vfs,
@@ -2140,9 +1626,9 @@ class MountEntry:
                 if refusal is not None:
                     return None, refusal
                 if self._is_user_command(root):
-                    unseen = self._unseen([*paths, *_named_by(flags)], ctx)
+                    unseen = self._unseen([*paths, *named_by(flags)], ctx)
                     if unseen:
-                        return _missing(cli_voice(prog), unseen[0])
+                        return missing(cli_voice(prog), unseen[0])
                 token = bind_caller(
                     current_caller().changed({"declared": handler.limit})
                 )
@@ -2170,7 +1656,7 @@ class MountEntry:
                                 if writes and self._is_user_command(root)
                                 else None
                             ),
-                            scope=lambda result: _wrap_mount_streams(
+                            scope=lambda result: wrap_mount_streams(
                                 result, self.activity
                             ),
                             vfs=run_ctx.vfs,
@@ -2231,13 +1717,13 @@ class MountEntry:
             if renderer is not None:
                 levels.append(
                     functools.partial(
-                        _read_window, getattr(vfs, renderer), True, False
+                        read_window, getattr(vfs, renderer), True, False
                     )
                 )
             if vfs.supports("read"):
                 levels.append(
                     functools.partial(
-                        _read_window,
+                        read_window,
                         vfs.read,
                         vfs.reads_ranges,
                         isinstance(vfs, RAMVFS),
@@ -2289,9 +1775,7 @@ class MountEntry:
             write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
             staged: dict[str, bool] = {}
             if atomic:
-                names, variadic = _parameters(
-                    getattr(write, "__func__", write)
-                )
+                names, variadic = parameters(getattr(write, "__func__", write))
                 if variadic or "atomic" in names:
                     staged["atomic"] = True
                 else:
@@ -2300,7 +1784,7 @@ class MountEntry:
                 path,
                 data,
                 **staged,
-                **_handed_of(write, index, entry=entry, parent=parent),
+                **handed_of(write, index, entry=entry, parent=parent),
             )
         finally:
             await close_quietly(data)
@@ -2330,7 +1814,7 @@ class MountEntry:
             return await append(
                 path,
                 data,
-                **_handed_of(append, index, entry=entry, parent=parent),
+                **handed_of(append, index, entry=entry, parent=parent),
             )
         finally:
             await close_quietly(data)
@@ -2354,7 +1838,7 @@ class MountEntry:
             replace: Callable[..., Awaitable[WriteResult]] = self.vfs._replace
             handed = await self._handed(replace, request.path, {}, index)
             return await replace(
-                request, **_handed_of(replace, NULL_INDEX, **handed)
+                request, **handed_of(replace, NULL_INDEX, **handed)
             )
         finally:
             await close_quietly(request.body)
@@ -2411,7 +1895,7 @@ class MountEntry:
             index (IndexCacheStore): the mount's index.
             path (PathSpec): the file, keyed below the mount.
         """
-        return await _collected(
+        return await collected(
             await self._answer(index, path),
             path,
             None,
@@ -2439,7 +1923,7 @@ class MountEntry:
         if isinstance(found, bytes):
             await spool.fill(found)
             return version
-        _, records = await _recorded(spool.fill(found), index.clock)
+        _, records = await recorded(spool.fill(found), index.clock)
         return latest_fingerprint(records, path.virtual)
 
     async def _answer(
@@ -2463,7 +1947,7 @@ class MountEntry:
         handed = await self._handed(read, path, {}, index)
         return read(
             path,
-            **_handed_of(read, index, consume_all, check_remaining, **handed),
+            **handed_of(read, index, consume_all, check_remaining, **handed),
         )
 
     async def _write(
@@ -2480,7 +1964,7 @@ class MountEntry:
         write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
         handed = await self._handed(write, path, {}, index)
         return await write(
-            path, data, **_handed_of(write, NULL_INDEX, **handed)
+            path, data, **handed_of(write, NULL_INDEX, **handed)
         )
 
     async def _pwrite(
@@ -2504,11 +1988,11 @@ class MountEntry:
         """
         at = expect_offset(offset, path)
         pwrite: Callable[..., Awaitable[WriteResult]] = self.vfs.pwrite
-        handed = _handed_of(pwrite, index, entry=entry)
+        handed = handed_of(pwrite, index, entry=entry)
         if isinstance(data, bytes):
             return await pwrite(path, data, at, **handed)
         result = None
-        async with aclosing(rechunk(data, MEMORY_LIMIT)) as windows:
+        async with aclosing(rechunk(data, SPOOL_MEMORY_LIMIT)) as windows:
             async for window in windows:
                 result = await pwrite(path, window, at, **handed)
                 at += len(window)
@@ -2528,7 +2012,7 @@ class MountEntry:
                 functools.partial(self._stat, index), path, parents
             )
         mkdir: Callable[..., Awaitable[WriteResult]] = self.vfs.mkdir
-        if parents and "parent" in _wants(mkdir):
+        if parents and "parent" in wanted_stats(mkdir):
             return await self._mkdir_levels(path, index)
         made = await mkdir(
             path,
@@ -2632,7 +2116,7 @@ class MountEntry:
     @property
     def _asks_by_path(self) -> bool:
         """Whether the VFS's stat asks by path, handed no stored row."""
-        return self._lists and not _wants(self.vfs.stat)
+        return self._lists and not wanted_stats(self.vfs.stat)
 
     async def _unproven(self, index: IndexCacheStore, key: str) -> bool:
         """Whether the stored listings leave ``key`` out without proving
@@ -2656,7 +2140,7 @@ class MountEntry:
         Args:
             fn (OpCall): what ``_callers`` answered.
         """
-        if isinstance(fn, functools.partial) and fn.func is _read_window:
+        if isinstance(fn, functools.partial) and fn.func is read_window:
             return cast(OpCall, fn.args[0])
         if fn == self._mkdir:
             return self.vfs.mkdir
@@ -2812,7 +2296,7 @@ class MountEntry:
         """
         stat: Callable[..., Awaitable[FileStat]] = self.vfs.stat
         handed: dict[str, FileStat | None] = {}
-        if "parent" in _wants(stat):
+        if "parent" in wanted_stats(stat):
             handed["parent"] = await self._entry(self._folder(scope), index)
         generation = (
             None
@@ -2820,8 +2304,8 @@ class MountEntry:
             else self.cache_manager.generation
         )
         try:
-            row = await stat(scope, **_handed_of(stat, index, **handed))
-            if not _wants(stat):
+            row = await stat(scope, **handed_of(stat, index, **handed))
+            if not wanted_stats(stat):
                 await self._observe(index, [scope])
             self._note_live(scope, index, stat, row, generation)
             return row
@@ -2862,7 +2346,7 @@ class MountEntry:
         manager = self.cache_manager
         generation = None if manager is None else manager.generation
         listed = await self._invoke(
-            "readdir", readdir, path, (), _handed_of(readdir, index, **handed)
+            "readdir", readdir, path, (), handed_of(readdir, index, **handed)
         )
         return await keep_listing(
             index,
@@ -2992,12 +2476,12 @@ class MountEntry:
         """
         stat: Callable[..., Awaitable[FileStat]] = self.vfs.stat
         if not self._lists:
-            return await stat(path, **_handed_of(stat, index))
+            return await stat(path, **handed_of(stat, index))
         stored = await self._stored("stat", path, index)
         if stored is not None:
             return stored
         handed = await self._handed(stat, path, {}, index)
-        return await stat(path, **_handed_of(stat, index, **handed))
+        return await stat(path, **handed_of(stat, index, **handed))
 
     async def _handed(
         self,
@@ -3016,12 +2500,12 @@ class MountEntry:
             index (IndexCacheStore): the mount's index.
         """
         backend = self._backend_fn(fn)
-        if isinstance(index, ListingCheckStore) and _takes_index(backend):
+        if isinstance(index, ListingCheckStore) and takes_index(backend):
             # Under a fresh check a function that takes the check's store
             # answers from its hints: walking for its stats would cost the
             # requests it saves.
             return {}
-        wants = _wants(backend)
+        wants = wanted_stats(backend)
         handed: dict[str, FileStat | None] = {}
         if "entry" in wants:
             handed["entry"] = await self._entry(scope, index)
@@ -3104,7 +2588,7 @@ class MountEntry:
             and isinstance(result, FileStat)
             and not isinstance(index, ListingCheckStore)
             and self._lists
-            and not _wants(self._backend_fn(fn))
+            and not wanted_stats(self._backend_fn(fn))
         ):
             manager.note_probed(scope, result)
 
@@ -3261,10 +2745,10 @@ class MountEntry:
             read_depth = kwargs.pop("_read_depth", None)
             limit = kwargs.pop("limit", None)
             kwargs["options"] = None
-        passed = _taken(name, fn, kwargs)
+        passed = taken_keywords(name, fn, kwargs)
         if name == "stat" and fields != MetadataFields.ALL:
             target = fn.func if isinstance(fn, functools.partial) else fn
-            names, _ = _parameters(getattr(target, "__func__", target))
+            names, _ = parameters(getattr(target, "__func__", target))
             if "metadata_fields" in names:
                 passed["metadata_fields"] = fields
         if name == "readdir" and "options" in passed:
@@ -3522,7 +3006,7 @@ class MountEntry:
                             if collector is not None:
                                 # The index runs on each pull, after this
                                 # call is gone.
-                                return _wrap_stream(
+                                return wrap_stream(
                                     collector.pages(
                                         result, kwargs["inline_bytes"]
                                     ),
@@ -3543,9 +3027,9 @@ class MountEntry:
                                     generation,
                                 )
                             if name == "stat":
-                                if isinstance(result, FileStat) and not _wants(
-                                    self._backend_fn(fn)
-                                ):
+                                if isinstance(
+                                    result, FileStat
+                                ) and not wanted_stats(self._backend_fn(fn)):
                                     await self._observe(index, [scope])
                                 self._note_live(
                                     scope, index, fn, result, generation
@@ -3556,7 +3040,7 @@ class MountEntry:
                                 and kwargs.get("size") != 0
                             ):
                                 await self._observe(index, [scope])
-                            return _wrap_stream(
+                            return wrap_stream(
                                 result, self.mount_id, self.activity
                             )
                 return None
@@ -3790,7 +3274,7 @@ class MountEntry:
         if not asked and not absent:
             return None
         hook = self.vfs.read_many
-        names, variadic = _parameters(getattr(hook, "__func__", hook))
+        names, variadic = parameters(getattr(hook, "__func__", hook))
         hints: dict[str, Any] = {}
         if variadic or "inline_bytes" in names:
             hints["inline_bytes"] = inline_bytes
@@ -3941,7 +3425,7 @@ class MountEntry:
                 ),
             )
 
-    async def _framed(self, work: Callable[[], Awaitable[T]]) -> T:
+    async def _framed[T](self, work: Callable[[], Awaitable[T]]) -> T:
         """Run one backend call as ``call`` frames its own: as the caller
         on this mount (``_on_mount``), past the host-I/O patch.
 
@@ -3967,7 +3451,7 @@ class MountEntry:
         may come to together (``room``: what the workspace's
         ``max_memory`` has left beside ``held_bytes``, and at most
         ``total``), where it takes them; what it answers is kept only as
-        far as it fits in what is left once it is done (``_in_room``),
+        far as it fits in what is left once it is done (``in_room``),
         since the stores may have grown while it read. A VFS with no batch
         read has each file read as its own whole read reads it
         (``_read_each``), no further one started once those kept come to
@@ -3999,13 +3483,13 @@ class MountEntry:
                 # what ``max_memory`` has left once they are done.
                 read = await self._read_each(scopes, limit, held_bytes, total)
                 if total is not None:
-                    read = _in_room(scopes, read, held_bytes)
+                    read = in_room(scopes, read, held_bytes)
             await self._observe(
                 self.index, [s for s in scopes if s.virtual in read]
             )
             return read
         fn = self.vfs.batch_read
-        names, variadic = _parameters(getattr(fn, "__func__", fn))
+        names, variadic = parameters(getattr(fn, "__func__", fn))
         kwargs: dict[str, list[FileStat | None] | int | None] = {}
         if variadic or "entries" in names:
             kwargs["entries"] = [
@@ -4021,7 +3505,7 @@ class MountEntry:
             if total is not None:
                 left = total if left is None else min(left, total)
             kwargs["room"] = left
-        result = _in_room(
+        result = in_room(
             scopes, await fn(scopes, limit, **kwargs), held_bytes, total
         )
         await self._observe(
@@ -4040,7 +3524,7 @@ class MountEntry:
         virtual path, for a VFS that reads named files together; None
         when it has none or declines. A file it leaves out, reports
         missing, answers past ``limit``, or that does not fit beside the
-        files before it (``_in_room``) is left to its own read. Each file
+        files before it (``in_room``) is left to its own read. Each file
         kept is recorded as its own whole read records it, with the
         version and revision its row carries, so a read cache it warms
         keeps that version and a snapshot pins that revision. With no
@@ -4085,7 +3569,7 @@ class MountEntry:
             ):
                 found[row.path.virtual] = row.content
                 versions[row.path.virtual] = row.stat
-        read = _in_room(scopes, found, held_bytes, total)
+        read = in_room(scopes, found, held_bytes, total)
         for virtual, data in read.items():
             stat = versions[virtual]
             record(
@@ -4113,7 +3597,7 @@ class MountEntry:
         built for the batch, those still arriving among them, must fit
         together, and beside what it already holds, in what the
         workspace's ``max_memory`` has left, as one file's must for its own
-        read (``_collected``), what a RAM store holds already counted; one
+        read (``collected``), what a RAM store holds already counted; one
         longer than ``limit`` bytes, one that does not fit, or one whose
         read fails, is left out for its own read to meet: its chunks are
         dropped and the room they took goes back at once, while its source
@@ -4155,7 +3639,7 @@ class MountEntry:
                             read[scope.virtual] = found
                             kept += len(found)
                         continue
-                    source = _as_stream(found)
+                    source = as_stream(found)
                     async for chunk in source:
                         if size + len(chunk) > limit:
                             break
@@ -4226,7 +3710,7 @@ class MountEntry:
             consume_all (bool): the reader intends to drain this stream.
             check_remaining (Callable | None): check the bytes left in a copy.
         """
-        source = _as_stream(
+        source = as_stream(
             await self._answer(
                 index,
                 scope,
@@ -4273,11 +3757,11 @@ class MountEntry:
         read = self.vfs.read
         source = (
             self._streamed(scope, self.index, consume_all, check_remaining)
-            if _wants(read) or inspect.iscoroutinefunction(read)
-            else _as_stream(
+            if wanted_stats(read) or inspect.iscoroutinefunction(read)
+            else as_stream(
                 read(
                     scope,
-                    **_handed_of(
+                    **handed_of(
                         read, self.index, consume_all, check_remaining
                     ),
                 )

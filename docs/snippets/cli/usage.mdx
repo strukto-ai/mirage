@@ -1,0 +1,24 @@
+### Discover functionality
+
+`slack --help`, `slack api chat.postMessage --help`, `man slack api chat.postMessage` and
+`which slack` work as for any program; [Shell commands](/home/tools/shell)
+explains them. Each CLI's reference lists its own errors and exit codes.
+
+### CLIs and mounts
+
+A CLI and a mount are separate: neither installs nor finds the other, even
+when they share a token.
+
+| A CLI's | Goes to |
+| --- | --- |
+| Service commands, such as `slack api chat.postMessage` | The account in that install's config |
+| File arguments, such as `gh --body-file`, `ntn --filter-file`, `himalaya --attach` and `hf upload` | Workspace files, relative to the session's working directory |
+| `git -C /repo ...` | The repository on a workspace mount |
+
+- After a CLI changes its service, Mirage drops the cached listings and
+  search results of every mount its client may reach, so later reads see the
+  change.
+- A mount's mode governs only writes into the mount. A read-only Slack mount
+  does **not** stop `slack api chat.postMessage`; refuse service actions with a
+  command [policy](/home/policy/overview). The service's own permissions still
+  apply.

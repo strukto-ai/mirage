@@ -14,10 +14,11 @@
 
 import type { OutlookClient } from './client.ts'
 import { FileStat, FileType } from '../../types.ts'
-import { NAME_MAX_BYTES, byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
+import { byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
 import { isoDateShaped } from '../hierarchy/codec.ts'
 import { graphList, idSegment } from '../msgraph/client.ts'
 import { HEADERS, mailbox } from './messages.ts'
+import { NAME_MAX_BYTES } from '../../utils/constants.ts'
 
 export type MailFolder = Record<string, unknown>
 

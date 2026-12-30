@@ -18,7 +18,7 @@ from functools import partial
 import pytest
 
 from mirage.cache.file.config import CacheConfig
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.core.disk.fs.read import read
 from mirage.core.disk.fs.readdir import readdir

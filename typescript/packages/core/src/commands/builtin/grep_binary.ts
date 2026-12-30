@@ -12,44 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RegexSyntax } from './types.ts'
-import type { WalkFilters } from './grep_select.ts'
-
-export interface GrepFlags {
-  filters: WalkFilters
-  binaryMode: string
-  recursive: boolean
-  ignoreCase: boolean
-  invert: boolean
-  lineNumbers: boolean
-  byteOffsets: boolean
-  countOnly: boolean
-  filesOnly: boolean
-  filesWithoutMatch: boolean
-  wholeWord: boolean
-  lineRegexp: boolean
-  fixedString: boolean
-  syntax: RegexSyntax
-  onlyMatching: boolean
-  maxCount: number | null
-  quiet: boolean
-  noMessages: boolean
-  withFilename: boolean
-  noFilename: boolean
-  afterContext: number | null
-  beforeContext: number | null
-  skipDirectories?: boolean
-  skipDevices?: boolean
-  nullData?: boolean
-  null?: boolean
-  initialTab?: boolean
-  groupSeparator?: string | null
-  label?: string
-  dereference?: boolean
-}
-
-// GNU grep's INITIAL_BUFSIZE: the window it examines before printing from it.
-export const PROBE_BLOCK_BYTES = 96 * 1024
+import type { GrepFlags } from './types.ts'
 
 /**
  * The line grep prints between two context groups, or nothing. GNU separates

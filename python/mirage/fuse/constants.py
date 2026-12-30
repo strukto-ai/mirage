@@ -27,3 +27,8 @@ XATTR_CREATE, XATTR_REPLACE = (
 UTIME_NOW, UTIME_OMIT = (
     ((1 << 30) - 1, (1 << 30) - 2) if sys.platform == "linux" else (-1, -2)
 )
+
+# FSKit mounts only under /Volumes. Anywhere else the mount fails with an
+# opaque driver error, so the rule is enforced here rather than discovered
+# at run time (github.com/strukto-ai/mirage#82).
+FSKIT_MOUNT_ROOT = "/Volumes"

@@ -25,15 +25,9 @@ import { liftLost, lostCount, record, startOp } from '../../../observe/context.t
 import { enoent, enotempty, strerrorOf } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import * as kp from '../../../utils/key_prefix.ts'
-import {
-  type ExistsFn,
-  holdsChild,
-  keepWalk,
-  type ObjectStoreDriver,
-  type PairFn,
-  requireHook,
-} from '../driver.ts'
+import { holdsChild, keepWalk, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
+import type { ExistsFn, ObjectStoreDriver, PairFn } from '../types.ts'
 
 /**
  * Build file-or-prefix relocation over one driver.

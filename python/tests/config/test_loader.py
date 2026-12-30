@@ -50,7 +50,7 @@ from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.types import OpenAPISource
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
-from mirage.io.memory import MAX_MEMORY
+from mirage.io.constants import MAX_MEMORY
 from mirage.io.network import network_rule, run_with_network
 from mirage.policy.profile import (
     PathsBlock,

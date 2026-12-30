@@ -28,7 +28,7 @@ from mirage.commands.cli.builtin.git.constants import GITLINK, REGULAR
 from mirage.commands.cli.builtin.git.discover import discover
 from mirage.commands.cli.builtin.git.repo import open_repo
 from mirage.commands.cli.builtin.git.types import RepoLocation
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS

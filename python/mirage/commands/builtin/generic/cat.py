@@ -17,10 +17,10 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stream_output,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.stream import open_stream

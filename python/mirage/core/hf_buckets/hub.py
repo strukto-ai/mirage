@@ -13,12 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.hf_buckets.client import HfBucketsClient
-from mirage.core.hf_hub.transport import (
-    HfHubError,
-    etag_value,
-    hub_post,
-    quote_path,
-)
+from mirage.core.hf_hub.errors import HfHubError
+from mirage.core.hf_hub.transport import etag_value, hub_post, quote_path
 from mirage.types import JsonValue
 
 

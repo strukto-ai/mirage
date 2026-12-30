@@ -15,7 +15,7 @@
 import type { GDriveClient } from '../client.ts'
 import { eexist } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import { FOLDER_MIME } from '../../google/drive.ts'
+import { FOLDER_MIME } from '../../google/constants.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { statFromItem } from './readdir.ts'
 import { driveTargetName, eaccesOnDenied, parentFolder } from '../resolve.ts'

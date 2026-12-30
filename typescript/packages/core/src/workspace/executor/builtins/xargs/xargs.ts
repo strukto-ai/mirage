@@ -26,11 +26,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import {
-  ENOENT_REASON,
-  setProgramInvocation,
-  type RedirectResult,
-} from '../../../../context/session_context.ts'
+import { setProgramInvocation } from '../../../../context/session_context.ts'
 import {
   enoent,
   fsStrerror,
@@ -50,7 +46,7 @@ import { openStream } from '../../../../rs/stream.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { Relay } from '../../../../commands/builtin/general/interpreter.ts'
-import { type BytePipe, CAPACITY } from '../../../../io/pipe.ts'
+import type { BytePipe } from '../../../../io/pipe.ts'
 import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
 import { Channel, type OwnedStream } from '../../../../shell/console/types.ts'
@@ -85,6 +81,9 @@ import { absPath, environmentBytes } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { PIPE_CAPACITY } from '../../../../io/constants.ts'
+import { ENOENT_REASON } from '../../../../context/constants.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.xargs.xargs')
 
@@ -1101,7 +1100,13 @@ export async function handleXargs(
     // before it has been handed on, so the two keep the order they were
     // written in (`2>&1`), and with a statement to write to, goes there as it
     // is said.
-    const out = new PipeConsole(CAPACITY, null, statement ?? new Relay(said, said), true, outside)
+    const out = new PipeConsole(
+      PIPE_CAPACITY,
+      null,
+      statement ?? new Relay(said, said),
+      true,
+      outside,
+    )
     const drive = (async (): Promise<[number | null, boolean]> => {
       try {
         return await runLines(executeFn, events, context, plan.jobs, out, {

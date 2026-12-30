@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { FolderListing } from './grep_pushdown.ts'
+import type { FolderListing } from './types.ts'
 import type { FileStat, PathSpec, StatFn } from '../../types.ts'
 import { FileType } from '../../types.ts'
 import { fsStrerror, isWalkError } from '../../errors/fs.ts'
@@ -33,8 +33,8 @@ import {
   walkCandidate,
 } from './rg_glob.ts'
 import type { LinkResolver } from './utils/links.ts'
-import { depthFirst, type Nested } from './utils/tree.ts'
-import type { AsyncReaddirFn } from './utils/types.ts'
+import { depthFirst } from './utils/tree.ts'
+import type { AsyncReaddirFn, Nested } from './utils/types.ts'
 import type { MountRoot } from '../../view/types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'

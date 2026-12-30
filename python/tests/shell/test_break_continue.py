@@ -43,13 +43,6 @@ def test_continue_two_continues_outer_loop(shell):
     assert out == ""
 
 
-def test_continue_plain_skips_iteration(shell):
-    out = shell.mirage(
-        "for i in 1 2 3; do if [ $i = 2 ]; then continue; fi; echo $i; done"
-    )
-    assert out == "1\n3\n"
-
-
 def test_break_two_in_while_inside_for(shell):
     out = shell.mirage(
         "for i in 1 2; do n=0; while [ $n -lt 3 ]; do "

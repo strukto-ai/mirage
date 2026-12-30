@@ -16,12 +16,8 @@ import type { JsonObject } from '@struktoai/mirage-core/types'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { HfBucketsClient } from './client.ts'
-import {
-  HfHubError,
-  quotePath,
-  etagValue,
-  hubPost,
-} from '@struktoai/mirage-core/core/hf_hub/transport'
+import { quotePath, etagValue, hubPost } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 function base(client: HfBucketsClient): string {
   return rstripSlash(client.endpoint)

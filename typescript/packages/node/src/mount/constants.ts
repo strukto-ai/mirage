@@ -38,3 +38,5 @@ export const OPEN_HANDLES = 64
  * RESERVED_PORTS.
  */
 export const RESERVED_PORTS = 1024
+
+export const NFS_MOUNT_TIMEOUT = 30

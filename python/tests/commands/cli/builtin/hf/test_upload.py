@@ -21,8 +21,8 @@ from mirage.commands.cli.builtin.hf.upload import (
     in_repo_base,
     upload_cmd,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.hf_hub.commit import Addition
 from mirage.core.hf_hub.config import HfConfig
 from mirage.core.hf_hub.tree_entry import parse_entry

@@ -12,12 +12,12 @@ from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page, version_line
+from mirage.commands.types import Context
 from mirage.errors.classify import is_entry_error
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.errors import PolicyError
@@ -29,6 +29,7 @@ from mirage.types import (
     PathSpec,
     ReadStreamFn,
     SetAttrFields,
+    word_text,
 )
 from mirage.utils.timezone import zone_from_env
 
@@ -193,7 +194,7 @@ async def unzip_generic(
         **letters,
     }
     if dest is not None:
-        typed = dest.raw_path if isinstance(dest, PathSpec) else dest
+        typed = word_text(dest)
         config["dest"] = byte_view(typed)
 
     versioned_archive_size = None

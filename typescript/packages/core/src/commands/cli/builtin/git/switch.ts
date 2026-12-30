@@ -16,11 +16,18 @@ import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { refuseAmbiguous, remoteBranch, trackMode } from './branch.ts'
 import { moveHead } from './checkout.ts'
-import { HEAD } from './constants.ts'
+import {
+  HEAD,
+  BRANCH_PREFIX,
+  REMOTE_PREFIX,
+  TAG_PREFIX,
+  COMMIT_TYPE,
+  TAG_TYPE,
+} from './constants.ts'
 import {
   BranchExistsError,
   BranchExpectedError,
@@ -36,18 +43,9 @@ import {
 import { readIndex, refuseUnresolved } from './index_file.ts'
 
 import type { ReadOnlyRefusal } from './types.ts'
-import {
-  BRANCH_PREFIX,
-  blockingRef,
-  loadRefs,
-  readHead,
-  REMOTE_PREFIX,
-  setHead,
-  TAG_PREFIX,
-  validBranchName,
-} from './refs.ts'
+import { blockingRef, loadRefs, readHead, setHead, validBranchName } from './refs.ts'
 import { indexLocked, opened } from './session.ts'
-import { COMMIT, noteAmbiguity, resolveCommit, TAG } from './revparse.ts'
+import { noteAmbiguity, resolveCommit } from './revparse.ts'
 import { checkSwitches, requireVfs } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
@@ -74,9 +72,9 @@ function parseFlags(fl: FlagView): SwitchFlags {
  * same sentence, so the refusal can say which one the caller reached for.
  */
 export function expectedKind(known: ReadonlyMap<string, string>, name: string): string {
-  if (known.has(`${TAG_PREFIX}${name}`)) return TAG
+  if (known.has(`${TAG_PREFIX}${name}`)) return TAG_TYPE
   if (known.has(`${REMOTE_PREFIX}${name}`)) return REMOTE_BRANCH
-  return COMMIT
+  return COMMIT_TYPE
 }
 
 /**

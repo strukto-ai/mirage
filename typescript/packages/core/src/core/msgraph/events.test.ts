@@ -31,8 +31,7 @@ vi.mock('./client.ts', async () => {
       if (url.endsWith('/root')) return Promise.resolve({ id: 'R' })
       if (url.startsWith(`${DRIVE}/root:/`)) {
         const found = graph.folders[url.slice(`${DRIVE}/root:/`.length)]
-        if (found === undefined)
-          return Promise.reject(new actual.GraphError(404, 'itemNotFound', url))
+        if (found === undefined) return Promise.reject(new GraphError(404, 'itemNotFound', url))
         return Promise.resolve({ id: found })
       }
       const n = Number(url.slice(1))
@@ -44,7 +43,7 @@ vi.mock('./client.ts', async () => {
 })
 
 import { type Delta, FileChangeKind, PathSpec } from '../../types.ts'
-import { GraphError } from './client.ts'
+import { GraphError } from './errors.ts'
 import { resolveMsGraphConfig } from './config.ts'
 import { GraphDeltaHook } from './events.ts'
 

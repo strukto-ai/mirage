@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from mirage import MountMode, Policy, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.machine.apple_container import AppleContainerMachine
 from mirage.machine.constants import (

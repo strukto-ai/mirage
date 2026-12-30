@@ -14,16 +14,12 @@
 
 from collections.abc import AsyncIterator, Callable
 
+from mirage.commands.builtin.errors import RandomSourceError
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.stream import close_quietly
 from mirage.types import PathSpec
 from mirage.utils.quote import shell_quote, shell_quote_always
-
-
-class RandomSourceError(Exception):
-    """A ``--random-source`` file that could not hand out the bytes asked
-    for, worded as the command says it, without the trailing newline."""
 
 
 class RandomSource:

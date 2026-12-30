@@ -14,14 +14,12 @@
 
 from collections.abc import Mapping, Sequence
 
-from mirage.commands.cli.commander import (
-    COMMANDER_EXIT,
-    missing_value,
-    unknown_option,
-)
+from mirage.commands.cli.commander import missing_value, unknown_option
 from mirage.commands.cli.constants import (
+    ARGPARSE_EXIT,
     CLAP_EXIT,
     CLICK_EXIT,
+    COMMANDER_EXIT,
     GIT_LONG_OPTIONS,
     GIT_SYNOPSES,
     GIT_USAGE_GAP,
@@ -29,6 +27,7 @@ from mirage.commands.cli.constants import (
     GIT_WALK_VALUES,
     GIT_WALKERS,
     HELP_EXIT,
+    HELP_SWITCH,
     POPPLER_EXIT,
     USAGE_EXIT,
 )
@@ -62,11 +61,9 @@ from mirage.errors.types import FsCondition
 from mirage.shell.bytes import encode_text
 from mirage.workspace.executor.command.types import ParsedCommand
 
-ARGPARSE_EXIT = 2
 LONG_PREFIX = "--"
 END_OF_OPTIONS = "--"
 NEGATION = "--no-"
-HELP_SWITCH = "-h"
 
 
 def click_parts(

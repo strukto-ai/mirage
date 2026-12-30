@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DropboxApiError } from './transport.ts'
+import { DropboxApiError } from './errors.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DropboxTokenManager,

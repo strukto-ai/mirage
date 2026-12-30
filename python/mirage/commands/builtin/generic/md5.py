@@ -8,7 +8,7 @@ from mirage.commands.builtin.utils.operands import (
     split_in_order,
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn

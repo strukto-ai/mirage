@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { ChildEntry, ObjectMeta, TreeEntry } from './driver.ts'
+import type { ChildEntry, ObjectMeta, TreeEntry } from './types.ts'
 import { FakeClient, FakeStore, makeDriver } from '../../../tests/core/object_store/fakes.ts'
 
 describe('object_store driver', () => {

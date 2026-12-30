@@ -12,11 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from stat import S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK
+from stat import S_IFBLK, S_IFSOCK
 from typing import Literal
 
 from mirage.shell.bytes import encode_text
 from mirage.types import DEVICE_NUMBERS_KEY, FileStat, FileType
+from mirage.utils.constants import (
+    ALL_MODE_BITS,
+    BLKSIZE,
+    BLOCK_UNIT,
+    CHAR_MODE,
+    DIR_MODE,
+    DIR_SIZE,
+    FIFO_MODE,
+    FILE_MODE,
+    ID_MAX,
+    LINK_MODE,
+    S_IFMT,
+)
 from mirage.utils.dates import iso_timestamp
 
 PrintfKind = Literal["f", "d", "l", "c", "b", "p", "s"]
@@ -29,21 +42,6 @@ TYPE_CHARS: dict[FileType, PrintfKind] = {
     FileType.SOCKET: "s",
 }
 
-# The one spelling of "a directory looks like drwxr-xr-x and a file
-# like -rw-r--r--" for every stat translator (FUSE attrs, guest
-# st_mode); mirrors utils/stat_view.ts.
-# The type bits of a mode, as a mask: python's stat.S_IFMT is a function
-# of a mode, TypeScript's the mask itself.
-S_IFMT = 0o170000
-CHAR_MODE = S_IFCHR | 0o666
-DIR_MODE = S_IFDIR | 0o755
-FILE_MODE = S_IFREG | 0o644
-# A pipe is created rw------- (GNU: `stat -L -c %A <(true)`).
-FIFO_MODE = S_IFIFO | 0o600
-# A link is always lrwxrwxrwx: the bits on a symlink are not consulted
-# by any POSIX system, so this is the one mode every translator reports
-# for one (FUSE's link_stat, find's -type l row, a guest's lstat).
-LINK_MODE = S_IFLNK | 0o777
 BASE_MODES = {
     FileType.FILE: FILE_MODE,
     FileType.DIRECTORY: DIR_MODE,
@@ -61,29 +59,10 @@ def mode_type(mode: int) -> FileType | None:
     return MODE_TYPES.get(mode & S_IFMT)
 
 
-# A directory is one ext4 block, the st_size GNU tools show for one,
-# whatever aggregate a backend reports; ls, stat, find and FUSE all
-# report this, so find -size agrees with what the listing shows.
-DIR_SIZE = 4096
-
-# The block size every stat translator reports: a backend has none of
-# its own, and 4 KiB is what the kernel adapters answer. st_blocks counts
-# in BLOCK_UNIT whatever the block size, as POSIX has it.
-BLKSIZE = 4096
-BLOCK_UNIT = 512
-
 # The longest target ext4 keeps inside a symlink's inode, which takes no
 # block of its own (a "fast" symlink); a longer one takes blocks as a
 # file of that size does.
 FAST_LINK_MAX = 59
-
-# The bits chmod sets: permissions plus setuid, setgid and sticky,
-# everything but the file type.
-ALL_MODE_BITS = 0o7777
-
-# The largest id a uid_t or gid_t holds. chown and chgrp refuse it, which
-# the kernel reads as "leave it unchanged".
-ID_MAX = 0xFFFFFFFF
 
 # FNV-1a, 64-bit: the same arithmetic on both hosts and in every
 # runtime, so one path reports one inode whoever asks.

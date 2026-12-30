@@ -24,10 +24,10 @@ from mirage.cache.context import (
 from mirage.core.dropbox.api import delete_path, list_folder, lookup
 from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import GONE_SUMMARIES, LOST_SUMMARIES
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.fs.unlink import delete_resolved
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import enoent, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec

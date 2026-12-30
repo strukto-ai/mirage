@@ -55,6 +55,7 @@ import {
   USER_LOOKUP_QUERY,
   VIEWER_QUERY,
 } from './queries.ts'
+import { type IssueFields, RelationType } from './types.ts'
 
 /** The teams the account shows: all of them, or those in `teamIds`. Mirrors Python's `filtered_teams`. */
 export async function filteredTeams(client: LinearClient): Promise<Record<string, unknown>[]> {
@@ -214,17 +215,6 @@ export async function resolveUserId(
   return lookupId(data.users, assigneeEmail)
 }
 
-/** The fields a create and an update both set, as Linear's inputs name them. */
-export interface IssueFields {
-  stateId?: string
-  assigneeId?: string | null
-  projectId?: string | null
-  priority?: number
-  labelIds?: string[]
-  dueDate?: string | null
-  parentId?: string | null
-}
-
 export interface IssueCreateInput {
   teamId: string
   title: string
@@ -344,13 +334,6 @@ export async function searchIssues(
     )
   if (!valid) throw new LinearApiError('unexpected response from searchIssues')
   return nodes as Record<string, unknown>[]
-}
-
-export enum RelationType {
-  BLOCKS = 'blocks',
-  BLOCKED_BY = 'blocked-by',
-  RELATED = 'related',
-  DUPLICATE = 'duplicate',
 }
 
 const RELATION_DIRECTIONS: Record<RelationType, readonly [string, boolean]> = {

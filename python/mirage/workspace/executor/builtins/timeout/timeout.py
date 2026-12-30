@@ -21,8 +21,9 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.commands.builtin.utils.strtod import STRTOD, strtod_double
-from mirage.commands.builtin.utils.strtol import INT_MAX, bounded_decimal
+from mirage.commands.builtin.utils.constants import INT_MAX, STRTOD
+from mirage.commands.builtin.utils.strtod import strtod_double
+from mirage.commands.builtin.utils.strtol import bounded_decimal
 from mirage.commands.quote import quote_text
 from mirage.commands.spec.help import render_help
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
@@ -42,7 +43,7 @@ from mirage.context import (
     set_current_evaluation,
     set_program_invocation,
 )
-from mirage.context.session_context import ENOENT_REASON
+from mirage.context.constants import ENOENT_REASON
 from mirage.execution.job.constants import STOP_WAIT_SECONDS
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,

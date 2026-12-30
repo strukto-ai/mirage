@@ -29,19 +29,13 @@ import {
 import { operandSpelling } from '../../../errors/render.ts'
 import { type FsError } from '../../../errors/types.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
-import {
-  CycleError,
-  dotPrefixes,
-  norm,
-  parent,
-  posixNormpath,
-  resolvePath,
-} from '../../../utils/path.ts'
+import { dotPrefixes, norm, parent, posixNormpath, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { flagBag } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { CycleError } from '../../../utils/errors.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.paths')
 

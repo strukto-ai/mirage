@@ -29,7 +29,7 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.disk import DiskVFS
 

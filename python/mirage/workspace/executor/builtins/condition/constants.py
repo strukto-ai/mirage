@@ -76,3 +76,8 @@ FILE_UNARY = frozenset(
 )
 BINARY_OPS = STRING_BINARY | NUMERIC_BINARY | FILE_PAIR_BINARY
 UNARY_OPS = STRING_UNARY | SESSION_UNARY | FILE_UNARY
+
+# The names test's words are read under: ``test``, ``[`` (a command
+# word, as in ``command [ -e x ]``, or the shell's own ``[ ]``) and the
+# leaves of ``[[ ]]``.
+TEST_NAMES = frozenset({"test", "[", "[["})

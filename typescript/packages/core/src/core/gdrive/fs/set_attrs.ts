@@ -17,7 +17,7 @@ import { enoent } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec, SetAttrFields } from '../../../types.ts'
 import { toIsoZ } from '../../../utils/dates.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { GoogleApiError } from '../../google/client.ts'
+import { GoogleApiError } from '../../google/errors.ts'
 import { liveRow } from './readdir.ts'
 import { eaccesOnDenied } from '../resolve.ts'
 

@@ -23,9 +23,9 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stat,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -52,4 +52,6 @@ async def cut(
     )
 
 
-BUILDER = GenericCommand("cut", cut, read=True, filter_stream=filter_stream)
+BUILDER: GenericCommand = GenericCommand(
+    "cut", cut, read=True, filter_stream=filter_stream
+)

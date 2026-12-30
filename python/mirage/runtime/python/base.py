@@ -14,11 +14,14 @@
 
 from typing import ClassVar
 
-from mirage.commands.config import Context
-from mirage.runtime.constants import PYTHON_COMMANDS
+from mirage.commands.types import Context
+from mirage.runtime.constants import (
+    PAYLOAD_ARGV0,
+    PYTHON_COMMANDS,
+    STDIN_ARGV0,
+)
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import E
-from mirage.runtime.python.execution import PAYLOAD_ARGV0, STDIN_ARGV0
 from mirage.runtime.source import Argv0Rules
 from mirage.runtime.types import Language, OutputFn, Program, RunResult
 

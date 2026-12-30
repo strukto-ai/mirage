@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Any, ClassVar, Generic, cast
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import (
     bind_caller,
     current_caller,

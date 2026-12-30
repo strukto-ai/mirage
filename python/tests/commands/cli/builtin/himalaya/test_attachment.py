@@ -20,7 +20,7 @@ from mirage.commands.cli.builtin.himalaya.attachment import (
     attachment_download,
     attachment_list,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.core.email.mime import parse_attachments

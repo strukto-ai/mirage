@@ -18,3 +18,5 @@ HISTSIZE = 500
 # commands /.bash_history shows and the entries the history API returns,
 # as GNU's HISTFILESIZE bounds the history file.
 HISTFILESIZE = 10_000
+
+HISTORY_PREFIX = "/.bash_history"

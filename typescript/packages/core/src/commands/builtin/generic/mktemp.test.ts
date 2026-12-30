@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
 import { SeededIdSource } from '../../../utils/ids.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { mktempGeneric } from './mktemp.ts'
 
 function refuse(): Promise<void> {

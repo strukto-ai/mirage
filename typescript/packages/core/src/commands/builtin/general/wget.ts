@@ -17,7 +17,7 @@ import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { PathSpec } from '../../../types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from '../utils/constants.ts'
@@ -28,6 +28,7 @@ import { said } from './curl.ts'
 import { fsStrerror, isWalkError } from '../../../errors/fs.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const ENC = new TextEncoder()
 

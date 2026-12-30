@@ -20,7 +20,7 @@ import {
 } from '../../../tests/workspace/fixtures/integration_fixture.ts'
 import type { ConfigClient } from '../../core/api/base.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
-import type { Context } from '../../commands/config.ts'
+import type { Context } from '../../commands/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
 import { IOResult, materialize } from '../../io/types.ts'

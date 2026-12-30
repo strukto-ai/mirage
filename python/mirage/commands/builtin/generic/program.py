@@ -1,5 +1,6 @@
 from collections.abc import Callable, Sequence
 
+from mirage.commands.builtin.constants import PROGRAM_FILE_KEYS
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
 from mirage.commands.builtin.grep_pattern import (
@@ -23,21 +24,6 @@ from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text, lossy_text
 from mirage.types import FileType, PathSpec
-
-# The commands whose program files the executor reads before routing and
-# lowers to their inline form. jq reads its -f file itself, after its
-# option loop (OWN_OPTION_LOOP), so an option it refuses is reported
-# first; FILE_KEYS still names its dest, so routing leaves the file out.
-PROGRAM_FILE_COMMANDS = frozenset({"grep", "rg", "zgrep", "sed", "awk"})
-# The dest each command's spec gives its program file.
-FILE_KEYS = {
-    "grep": "file",
-    "rg": "file",
-    "zgrep": "file",
-    "sed": "file",
-    "awk": "f",
-    "jq": "from_file",
-}
 
 # ripgrep reads patterns from stdin once, and refuses both a second
 # `-f -` and a `-` operand after it, exit 2 (14.1.1).
@@ -125,7 +111,7 @@ def program_files(name: str, flags: dict[str, FlagValue]) -> list[PathSpec]:
     fl = FlagView(flags, spec=SPECS[name])
     if name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list")):
         return []
-    files = fl.as_paths(FILE_KEYS[name])
+    files = fl.as_paths(PROGRAM_FILE_KEYS[name])
     return [*files, *fl.as_paths("exclude_from")] if name == "grep" else files
 
 
@@ -279,7 +265,7 @@ async def prepare_program(
         if refusal is not None:
             return texts, flags, stdin, refusal
         fl = FlagView(flags, spec=SPECS[name])
-    key = FILE_KEYS[name]
+    key = PROGRAM_FILE_KEYS[name]
     files = fl.as_paths(key)
     if not files:
         return texts, flags, source if consumed else stdin, None

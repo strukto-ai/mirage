@@ -41,3 +41,13 @@ export const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set([
 ])
 export const MAX_RETRIES = 3
 export const MAX_BACKOFF = 32
+
+export const MIME_TO_EXT: Readonly<Record<string, string>> = Object.freeze({
+  'application/vnd.google-apps.document': '.gdoc.json',
+  'application/vnd.google-apps.spreadsheet': '.gsheet.json',
+  'application/vnd.google-apps.presentation': '.gslide.json',
+})
+
+export const FOLDER_MIME = 'application/vnd.google-apps.folder'
+export const ITEM_FIELDS =
+  'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed'

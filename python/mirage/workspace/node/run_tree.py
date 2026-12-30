@@ -38,7 +38,6 @@ from mirage.shell.console import Channel, Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
 from mirage.types import Limit, OnExceed, PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
-from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.redirect import handle_redirect
 from mirage.workspace.expand.redirects import expand_redirect
@@ -122,10 +121,8 @@ async def run_command_tree(
         # invoking a function/alias or expanding the filename a second time.
         target = expanded.target
         paths = (
-            [target]
-            if isinstance(target, PathSpec)
-            else [_to_scope(target)]
-            if isinstance(target, str)
+            [PathSpec.from_str_path(target)]
+            if isinstance(target, (str, PathSpec))
             else []
         )
         verdict = await admit(

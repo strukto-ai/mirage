@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { destKind } from '../../../../commands/builtin/generic/cp.ts'
+import { destKind } from '../../../../commands/builtin/generic/cp/operands.ts'
 import { dispatchStat, walkSpelling } from '../../../../commands/builtin/utils/paths.ts'
 import { FlagView, parseCommand, SPECS } from '../../../../commands/spec/index.ts'
 import { parseToKwargs } from '../../../../commands/spec/parser.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import {
   fsStrerror,
   isDotWalkError,
@@ -28,13 +28,14 @@ import { posixPhrase } from '../../../../errors/posix.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FileStat } from '../../../../types.ts'
 import { FileType, Follow, PathSpec } from '../../../../types.ts'
-import { CycleError, posixNormpath } from '../../../../utils/path.ts'
+import { posixNormpath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import type { FollowOperands, NamespaceLinks } from '../../../../view/types.ts'
 import { lineFacts, SLASH_KEEPS_LAST } from '../../../lookup/constants.ts'
 import { statOrNull } from '../../../mount/namespace/probe.ts'
 import { fail } from '../shared.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { CycleError } from '../../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.links.links')
 

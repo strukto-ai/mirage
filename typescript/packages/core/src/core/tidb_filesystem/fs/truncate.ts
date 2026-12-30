@@ -15,7 +15,7 @@
 import type { TiDBFilesystemClient } from '../client.ts'
 import { eisdir, enotsup, isEnoent, staleWrite } from '../../../errors/fs.ts'
 import { callerSignal } from '../../../context/session_context.ts'
-import { CHUNK_SIZE } from '../../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { record, startOp } from '../../../observe/context.ts'

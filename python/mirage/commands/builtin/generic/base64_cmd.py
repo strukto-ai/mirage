@@ -8,11 +8,11 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.commands.types import Context
 from mirage.io.types import CommandOutput, IOResult
 from mirage.rs import StreamRefusal, run_stream
 from mirage.rs.scan import refused, scan
@@ -116,9 +116,7 @@ async def base64_generic(
         stat (StatFn): Bound stat called as ``stat(path)``.
     """
     if len(paths) > 1:
-        raise extra_operand_error(
-            parsed.program, paths[1].raw_path or paths[1].virtual
-        )
+        raise extra_operand_error(parsed.program, paths[1].raw_path)
     if paths:
         _, err = await split_readable(paths, stdin_stat(stat), parsed.program)
         if err:

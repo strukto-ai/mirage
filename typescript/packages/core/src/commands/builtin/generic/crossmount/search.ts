@@ -33,15 +33,14 @@ import {
   sortHaystacks,
   rgTypeListing,
   isImplicitCwd,
-  NOTHING_SEARCHED,
   RgResult,
 } from '../rg.ts'
-import type { GrepFlags } from '../../grep_binary.ts'
+import type { GrepFlags, RgFlags } from '../../types.ts'
 import { compilePattern, patternArg, patternArguments } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
-import { OPERAND_CONCURRENCY } from '../../constants.ts'
+import { OPERAND_CONCURRENCY, NOTHING_SEARCHED } from '../../constants.ts'
 import { boundedMapStream } from '../../../../concurrency/limiter.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
@@ -61,7 +60,7 @@ import {
   type Haystack,
   type WalkFilter,
 } from '../../rg_scan.ts'
-import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
+import { Totals, splitFooter } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
 import { concat, startsWith } from '../../../../utils/bytes.ts'

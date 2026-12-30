@@ -12,26 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BOUNDARY_MARK, RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
+import { BOUNDARY_MARK, RIGHT_MARK, TEMPLATE_KINDS, FULL_SHA } from './constants.ts'
 import { showDate } from './dates.ts'
 import { mappedIdentity } from './mailmap.ts'
-import { DateKind, Decoration, type DateMode, type MailmapEntry } from './types.ts'
+import {
+  DateKind,
+  Decoration,
+  type DateMode,
+  type MailmapEntry,
+  type LogFormat,
+  type ReflogEntry,
+  DEFAULT_DATE,
+  type CommitFacts,
+  type Decorations,
+  type Cut,
+} from './types.ts'
 import { byteChar } from '../../../../shell/bytes.ts'
-import { UTC_ZONE } from '../../../../utils/timezone.ts'
 import { BadPrettyError, UnsupportedPrettyError } from './errors.ts'
 
 const SHORT_SHA = 7
-export const FULL_SHA = 40
 const ABBREV_FLOOR = 4
 const INDENT = '    '
 
-export const DEFAULT_DATE: DateMode = {
-  kind: DateKind.NORMAL,
-  local: false,
-  strftime: '',
-  now: 0,
-  zone: UTC_ZONE,
-}
 const RAW_DATE: DateMode = { ...DEFAULT_DATE, kind: DateKind.RAW }
 
 // The ident date placeholders that name a style of their own, whatever --date
@@ -46,30 +48,6 @@ const FIXED_DATE_KINDS: ReadonlyMap<string, DateKind> = new Map([
   ['s', DateKind.SHORT],
 ])
 
-/** A commit as far as rendering is concerned, whoever read it. */
-export interface CommitFacts {
-  readonly oid: string
-  readonly tree: string
-  readonly message: string
-  readonly authorName: string
-  readonly authorEmail: string
-  /** Seconds since the epoch. */
-  readonly authorTime: number
-  /** The author's UTC offset in minutes, git's own sign convention. */
-  readonly authorTimezoneMinutes: number
-  readonly committerName: string
-  readonly committerEmail: string
-  readonly committerTime: number
-  readonly committerTimezoneMinutes: number
-  readonly parents: readonly string[]
-  /**
-   * The message and the `Name <email>` identities as their bytes, a byte that
-   * is no part of a character as its surrogate escape; set only when the
-   * decoded text lost one, for the filters that match bytes.
-   */
-  readonly bytes?: { readonly message: string; readonly author: string; readonly committer: string }
-}
-
 // The presets this build renders, and the real git presets it refuses by
 // name rather than calling invalid.
 const PRESET_KINDS = ['oneline', 'short', 'medium', 'full', 'fuller', 'raw']
@@ -81,39 +59,6 @@ const COLOR = /%C(red|green|blue|reset|\([^)]*\))/y
 const OPEN_COLOR = '%C('
 // What a reflog's format prints without the commit an entry names.
 const ENTRY_PLACEHOLDER = new RegExp(`%([Hhn%dDm]|g[dDsnNeE]|x[0-9a-fA-F]{2})|${COLOR.source}`, 'g')
-
-/** Ref labels per commit id, for %d/%D. */
-export type Decorations = ReadonlyMap<string, readonly string[]>
-
-/**
- * The parsed value of `--pretty`/`--format`.
- *
- * `kind` is a preset name, or `format`/`tformat` for a placeholder template:
- * `format` separates entries with a newline while `tformat` terminates each
- * with one, and is what a bare `%` string means.
- */
-export interface LogFormat {
-  readonly kind: string
-  readonly template: string | null
-}
-
-export const MEDIUM: LogFormat = { kind: 'medium', template: null }
-
-/** One move of a ref, as a log prints it beside its commit. */
-export interface ReflogEntry {
-  /** The id the ref moved to. */
-  readonly oid: string
-  /** The epoch second it did. */
-  readonly when: number
-  /** Who moved it, `Name <email>`. */
-  readonly who: string
-  /** Why. */
-  readonly message: string
-  /** The entry as the line names its ref, `main@{0}`. */
-  readonly selector: string
-  /** The same with the ref's name shortened. */
-  readonly short: string
-}
 
 /** What `log` and `show` both read off their flags to present a commit. */
 export interface CommitDisplay {
@@ -215,12 +160,6 @@ export function abbrevLength(packed: number): number {
   const bits = packed <= 0 ? 0 : Math.floor(Math.log2(packed)) + 1
   return Math.max(SHORT_SHA, Math.ceil(bits / 2))
 }
-
-/**
- * An id cut to a width as git prints it: lengthened until no other object
- * shares the prefix (`Abbreviator.cut`).
- */
-export type Cut = (oid: string, width: number) => string
 
 /** An id as one command prints it, at its width (`Cut` bound to one). */
 export type Abbreviate = (oid: string) => string

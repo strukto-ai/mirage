@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BIN_PREFIX } from '../../../shell/constants.ts'
-import { HISTORY_PREFIX } from '../../../vfs/history/history.ts'
+import { HISTORY_PREFIX } from '../../../core/history/constants.ts'
 
 // Mirage's own views of its programs and its history: paths, as they are on
 // any machine, and no filesystem for `df` or `mount` to list.
@@ -43,3 +43,8 @@ export const MAX_PID_OPERAND = Number.MAX_SAFE_INTEGER
 export const EXEC_BYTES = 2097152
 export const UNUSED_BYTES = 2048
 export const STANDARD_WIDTH = 131072
+
+export const AMBIGUOUS_SPEC = 'ambiguous job spec'
+
+/** The header of the column that says which machine a row is about. */
+export const MACHINE_HEADER = 'MACHINE'

@@ -24,10 +24,10 @@ import {
   type StatFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { asyncChain, closeQuietly } from '../../../io/stream.ts'
-import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { chunks } from '../../../io/cooperative.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
@@ -45,6 +45,7 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { closeStream, openStream } from '../../../rs/stream.ts'
 import { progress } from '../../../rs/select.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 
 export interface HeadFlags {
   readonly lines: number

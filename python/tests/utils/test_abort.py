@@ -19,11 +19,9 @@ import logging
 import pytest
 
 from mirage.utils import abort as abort_module
-from mirage.utils.abort import (
-    ABORT_JOIN_SECONDS,
-    MirageAbortError,
-    run_cancellable,
-)
+from mirage.utils.abort import run_cancellable
+from mirage.utils.constants import ABORT_JOIN_SECONDS
+from mirage.utils.errors import MirageAbortError
 
 
 @pytest.mark.asyncio

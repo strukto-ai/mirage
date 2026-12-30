@@ -23,7 +23,7 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { stageChanges } from './add.ts'
 import { gitlinks, headEntries, workChanges } from './changes.ts'
-import { type ConfigLine, configEdit, configLinesOf, physicalLines } from './config.ts'
+import { configEdit, configLinesOf, physicalLines } from './config.ts'
 import { GIT_DIR, GITLINK } from './constants.ts'
 import { commonDir, followGitfile } from './discover.ts'
 import { embeddedLocation } from './embedded.ts'
@@ -41,7 +41,14 @@ import { pathspecPatterns, pathspecSelects, visiblePath } from './pathspec.ts'
 import { relativePath } from './render.ts'
 import { configValues, openRepo, readBlobBytes, type Repo } from './repo.ts'
 import { checkPlace, checkRules, refuseEscapes } from './seen.ts'
-import type { IndexState, RepoLocation, StagedEntry, WorkTree } from './types.ts'
+import type {
+  IndexState,
+  RepoLocation,
+  StagedEntry,
+  WorkTree,
+  SubmoduleLinks,
+  ConfigLine,
+} from './types.ts'
 import { gitBool, withoutSection } from './util.ts'
 
 const GITMODULES = '.gitmodules'
@@ -220,19 +227,6 @@ export async function tie(
 }
 
 /**
- * The `.git` files of a submodule and of those inside it, which name git
- * directories outside its folder and move with it.
- */
-export interface Links {
-  /** The git directories, each with where the folder it belongs to is below the submodule's. */
-  readonly places: [string, PathSpec][]
-  /** What git says on stderr as it looks for the ones inside, once the folder has moved. */
-  readonly warned: string[]
-  /** What stops it there. */
-  fault: GitError | null
-}
-
-/**
  * What names a submodule's folder and will have to name its new one, looked up
  * before it moves. One whose own `.git` file leads to no repository throws.
  *
@@ -246,8 +240,8 @@ export async function links(
   location: RepoLocation,
   path: string,
   landing: string,
-): Promise<Links> {
-  const found: Links = { places: [], warned: [], fault: null }
+): Promise<SubmoduleLinks> {
+  const found: SubmoduleLinks = { places: [], warned: [], fault: null }
   const folder = location.worktree.join(path)
   const pointer = folder.join(GIT_DIR)
   const info = await statOf(vfs, pointer)
@@ -288,7 +282,7 @@ async function linksInside(
   vfs: Files,
   location: RepoLocation,
   landing: PathSpec,
-  found: Links,
+  found: SubmoduleLinks,
   above = '',
 ): Promise<void> {
   const state = await readIndex({ location }, vfs)
@@ -359,7 +353,7 @@ async function inUse(
 export async function relink(
   vfs: Files,
   folder: PathSpec,
-  moved: Links,
+  moved: SubmoduleLinks,
   warned: string[],
 ): Promise<void> {
   warned.push(...moved.warned)

@@ -21,6 +21,7 @@ import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import { codeOf, handle, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 
 const PATH = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
 // The row the listing of /m/m names for k.txt.
@@ -146,7 +147,7 @@ describe('a read the Hub refuses', () => {
     // The listing that would hand the read its row is refused.
     vi.spyOn(repo, 'headCommit').mockResolvedValue('')
     const walker = walking()
-    vi.mocked(client.hubGetResponse).mockRejectedValue(new client.HfHubError('nope', 403))
+    vi.mocked(client.hubGetResponse).mockRejectedValue(new HfHubError('nope', 403))
     expect(await codeOf(() => rowAt(walker, ps('a.txt')))).toBe('EACCES')
   })
 })
@@ -154,16 +155,16 @@ describe('a read the Hub refuses', () => {
 describe('a download the Hub refuses', () => {
   it.each([401, 403])('is permission denied for %i', async (status) => {
     // A gated repo lists its tree but refuses the file itself.
-    vi.spyOn(client, 'hubBytesTagged').mockRejectedValue(new client.HfHubError('gated', status))
+    vi.spyOn(client, 'hubBytesTagged').mockRejectedValue(new HfHubError('gated', status))
     expect(await codeOf(() => read(handle(), PATH, {}, K_ROW))).toBe('EACCES')
   })
 
   it('keeps a vanished file a hub error', async () => {
     // One file 404ing is not a refusal to show the repo.
     vi.spyOn(client, 'hubBytesTagged').mockRejectedValue(
-      new client.HfHubError('gone', 404, 'EntryNotFound'),
+      new HfHubError('gone', 404, 'EntryNotFound'),
     )
     const err = await read(handle(), PATH, {}, K_ROW).catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(client.HfHubError)
+    expect(err).toBeInstanceOf(HfHubError)
   })
 })

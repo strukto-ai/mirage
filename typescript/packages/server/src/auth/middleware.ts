@@ -16,10 +16,11 @@ import { timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { createRemoteJWKSet } from 'jose'
 
-import { AuthMode, PROTECTED_RESOURCE_PATH, type AuthConfig } from './config.ts'
+import { AuthMode, type AuthConfig } from './config.ts'
 import { JWTVerificationError, verifyJwt } from './jwt.ts'
 import { errorResponse, HttpError } from '../errors.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { PUBLIC_PATHS } from '../constants.ts'
 
 const logger = getLogger('mirage.server.auth.middleware')
 
@@ -37,11 +38,6 @@ declare module 'fastify' {
 }
 
 const BEARER_PREFIX = 'Bearer '
-export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
-  '/v1/health',
-  '/v1/daemon/ready',
-  PROTECTED_RESOURCE_PATH,
-])
 const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 
 function extractBearer(raw: string | undefined): string | undefined {

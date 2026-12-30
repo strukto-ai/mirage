@@ -16,9 +16,9 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.config import AirtableConfig
 from mirage.io.types import ByteSource, CommandOutput, materialize

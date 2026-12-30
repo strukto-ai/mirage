@@ -8,7 +8,6 @@ from yarl import URL
 
 import mirage.core.msgraph.drive as drive_ops
 from mirage.context import session_context as caller
-from mirage.core.msgraph.client import GraphError
 from mirage.core.msgraph.drive import (
     DriveLoc,
     _move_body,
@@ -19,6 +18,7 @@ from mirage.core.msgraph.drive import (
     rename_replace,
     write_item,
 )
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.read import read as onedrive_read
 from mirage.core.onedrive.fs.stream import read_stream as onedrive_stream

@@ -2,7 +2,7 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.core.msgraph.client import GraphError
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.mkdir import mkdir
 from mirage.types import PathSpec

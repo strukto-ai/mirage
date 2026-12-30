@@ -13,13 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { OpRecord } from './record.ts'
-
-export const EVENT_VFS = 'vfs'
-export const EVENT_COMMAND = 'command'
-export const EVENT_RESULT = 'result'
-export const EVENT_CLEAR = 'clear'
-export const EVENT_DELETE = 'delete'
-export const STDOUT_TRUNCATE = 4096
+import { EVENT_VFS } from './constants.ts'
 
 export interface LogEntryInit {
   type: 'vfs' | 'command' | 'result' | 'clear' | 'delete'

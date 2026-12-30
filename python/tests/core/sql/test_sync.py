@@ -54,10 +54,10 @@ from mirage.core.sql.sync import (
     SyncReceipt,
 )
 from mirage.errors.types import QuotaExceededError
+from mirage.io.constants import ARCHIVE_ENTRY_LIMIT
 from mirage.io.errors import SyncArchiveError
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.sync_archive import (
-    ARCHIVE_ENTRY_LIMIT,
     ArchiveBody,
     ArchiveControl,
     ArchiveDirectory,

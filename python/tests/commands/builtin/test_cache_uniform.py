@@ -16,7 +16,7 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.generic.grep import grep_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key

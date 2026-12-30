@@ -48,10 +48,9 @@ import {
   posixMode,
   sizeUnknown,
 } from '../../../utils/stat_view.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { idText, lsModeString, nanosecondsOf } from '../utils/formatting.ts'
 import {
-  UNKNOWN_ID_NAME,
   groupId,
   groupName,
   identityOf,
@@ -64,6 +63,7 @@ import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { linksOf, mountsOf, dispatchOf, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { isStdin, stdinFstat } from '../utils/stream.ts'
+import { UNKNOWN_ID_NAME } from '../utils/constants.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

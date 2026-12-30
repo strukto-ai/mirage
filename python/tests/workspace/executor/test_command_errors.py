@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from mirage import RAMVFS, Workspace
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.errors.fs import eacces
 from mirage.errors.types import CommandTimeoutError

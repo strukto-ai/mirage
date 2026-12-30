@@ -14,13 +14,7 @@
 
 import { PaginationStalledError } from '../api/errors.ts'
 import { callerSignal, currentCaller } from '../../context/session_context.ts'
-import {
-  ABORT_JOIN_MS,
-  abortable,
-  runCancellable,
-  hasAborted,
-  makeAbortError,
-} from '../../utils/abort.ts'
+import { abortable, runCancellable, hasAborted, makeAbortError } from '../../utils/abort.ts'
 import { MoveError } from '../../errors/types.ts'
 import { CONDITION_SUPPORT } from './constants.ts'
 import { ByteSpool } from '../../io/spool.ts'
@@ -40,13 +34,13 @@ import {
   OwnRead,
   type WriteCondition,
 } from '../../cache/types.ts'
-import {
-  type ChildEntry,
-  type ObjectMeta,
-  type ObjectStoreConnection,
-  type ObjectStoreDriver,
-  type TreeEntry,
-} from '../object_store/driver.ts'
+import type {
+  ChildEntry,
+  ObjectMeta,
+  ObjectStoreConnection,
+  ObjectStoreDriver,
+  TreeEntry,
+} from '../object_store/types.ts'
 import { ConditionLostError } from '../object_store/errors.ts'
 import {
   createS3Client,
@@ -65,6 +59,7 @@ import {
   SCOPE_ERROR,
 } from './constants.ts'
 import { getLogger } from '../../utils/log.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 
 const logger = getLogger('mirage.core.s3.driver')
 

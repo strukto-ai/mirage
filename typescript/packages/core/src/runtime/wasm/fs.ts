@@ -20,7 +20,7 @@ import { type PosixStat, posixStat } from '../stat.ts'
 import type { VFSStat } from '../types.ts'
 import { stampIso } from '../../utils/dates.ts'
 import { posixNormpath } from '../../utils/path.ts'
-import { CHAR_MODE } from '../../utils/stat_view.ts'
+import { CHAR_MODE } from '../../utils/constants.ts'
 import {
   FDFLAG_APPEND,
   FST_ATIM,

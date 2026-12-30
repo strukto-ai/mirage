@@ -15,7 +15,7 @@
 // Mirrors python/tests/commands/builtin/generic/crossmount/relay/test_wc.py.
 
 import { expect, it } from 'vitest'
-import { command, type CommandFn } from '../../../../config.ts'
+import { command } from '../../../../registry.ts'
 import { SPECS } from '../../../../spec/index.ts'
 import { IOResult, materialize } from '../../../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../../types.ts'
@@ -25,6 +25,7 @@ import { RAMVFS } from '../../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../../workspace/workspace/workspace.ts'
 import type { CrossResult } from '../types.ts'
 import { runWc } from './wc.ts'
+import type { CommandFn } from '../../../../types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

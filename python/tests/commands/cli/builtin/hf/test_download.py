@@ -26,8 +26,8 @@ from mirage.commands.cli.builtin.hf.download import (
 )
 from mirage.commands.errors import UsageError
 from mirage.context import bind_caller, current_caller, reset_caller
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.repo import Absence
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from mirage.policy import PolicyDenied, VfsResultContext

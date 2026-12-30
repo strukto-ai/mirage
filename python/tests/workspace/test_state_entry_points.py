@@ -16,8 +16,9 @@ import asyncio
 
 import pytest
 
-from mirage.commands.config import Context, command
+from mirage.commands.registry import command
 from mirage.commands.spec import CommandSpec
+from mirage.commands.types import Context
 from mirage.context import reset_caller
 from mirage.io.types import IOResult
 from mirage.mount.core import MountCore

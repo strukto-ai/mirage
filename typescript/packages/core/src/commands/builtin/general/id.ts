@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../../types.ts'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { quoteText } from '../../quote.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -28,6 +28,7 @@ import {
   type Account,
 } from '../utils/identity.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const ENC = new TextEncoder()
 

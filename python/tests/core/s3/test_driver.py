@@ -22,7 +22,7 @@ from mirage.core.object_store.errors import ConditionLostError
 from mirage.core.s3.constants import MAX_PARTS, PART_DOUBLING
 from mirage.core.s3.driver import DRIVER
 from mirage.core.s3.types import S3Conn
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.s3.config import S3Config
 from tests.core.s3.conftest import LOST_CODES, client_error
 

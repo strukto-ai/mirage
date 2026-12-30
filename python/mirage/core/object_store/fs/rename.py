@@ -20,16 +20,15 @@ from mirage.cache.context import (
     settle_after,
     stale,
 )
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.driver import holds_child, keep_walk
+from mirage.core.object_store.errors import ConditionLostError
+from mirage.core.object_store.types import (
     A,
     C,
     ExistsFn,
     ObjectStoreDriver,
     PairFn,
-    holds_child,
-    keep_walk,
 )
-from mirage.core.object_store.errors import ConditionLostError
 from mirage.errors.fs import enoent, enotempty, strerror_of
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec

@@ -35,28 +35,26 @@ import {
   type ReaddirFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { inlinePatterns, matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
 import {
   compiledHints,
   grepOriginals,
   type SearchBinding,
   type SearchInputs,
-  type EnterFolder,
-  type FolderListing,
   folderName,
   listFolder,
 } from '../grep_pushdown.ts'
 import { lookAhead } from '../look_ahead.ts'
 import { exitCodeFor } from '../grep_scan.ts'
-import type { GrepFlags } from '../grep_binary.ts'
+import type { GrepFlags, EnterFolder, FolderListing } from '../types.ts'
 import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
 import { excludedBy, fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
 import { resolveSource } from '../utils/stream.ts'
-import { depthFirst, type Nested } from '../utils/tree.ts'
+import { depthFirst } from '../utils/tree.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { UsageError } from '../../errors.ts'
 import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
@@ -65,6 +63,7 @@ import { scanned } from '../../../rs/scan.ts'
 import { GREP_STDIN_LABEL } from '../utils/constants.ts'
 import { linksOf, mountsOf, mountRoot, ownOutput } from '../utils/links.ts'
 import { getLogger } from '../../../utils/log.ts'
+import type { Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.grep')
 
@@ -303,7 +302,7 @@ export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileSta
   if (info.type === FileType.DIRECTORY) return f.skipDirectories !== true
   return (
     (f.skipDevices !== true || !DEVICE_TYPES.has(info.type) || isStdin(path)) &&
-    fileAdmitted(path.rawPath || path.virtual, f.filters)
+    fileAdmitted(path.rawPath, f.filters)
   )
 }
 
@@ -382,7 +381,7 @@ export async function grepGeneric(
   // pattern has compiled, so a line grep refuses reads none of them.
   if (readMany !== undefined && readsEveryOperand(fl)) {
     try {
-      await readMany(paths.filter((p) => fileAdmitted(p.rawPath || p.virtual, f.filters)))
+      await readMany(paths.filter((p) => fileAdmitted(p.rawPath, f.filters)))
     } catch (error) {
       searcher.close()
       throw error

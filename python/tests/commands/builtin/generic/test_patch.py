@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage.commands.builtin.generic.patch import patch_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io import yield_budget
 from mirage.io.spool import ByteSpool
 from mirage.rs.stream import OpenStream
 from mirage.types import MountMode
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 

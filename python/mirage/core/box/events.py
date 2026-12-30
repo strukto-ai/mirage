@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
-from mirage.core.box.api import BoxEvent, events_now, events_since
+from mirage.core.box.api import events_now, events_since
 from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import (
     EVENT_REPLAY_DAYS,
@@ -27,6 +27,7 @@ from mirage.core.box.constants import (
     TRASH_EVENTS,
 )
 from mirage.core.box.resolve import mount_relative_key
+from mirage.core.box.types import BoxEvent
 from mirage.events.base import DeltaHook
 from mirage.events.delta import events_under, lost_at
 from mirage.events.payload import event_at, field

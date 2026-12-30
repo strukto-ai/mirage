@@ -20,9 +20,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.commands.config import CommandFnResult, Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.usage import failure_exit_code, read_fail_exit_code
+from mirage.commands.types import CommandFnResult, Context
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.api.base import BackendClient
 from mirage.errors.fs import error_virtual_path, fs_strerror
@@ -42,7 +42,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
 from mirage.types import PathSpec, Producer
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.workspace.files import Files, reader_of
 
 logger = logging.getLogger(__name__)

@@ -16,7 +16,7 @@ import { specOf } from '../../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../../commands/spec/parser.ts'
 import { readStdinAsync } from '../../../../commands/builtin/utils/stream.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { isEisdir } from '../../../../errors/fs.ts'
 import { type ByteSource, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -200,7 +200,7 @@ export async function handleSetfattr(
   const name = fl.asStr('name') ?? null
   const remove = fl.asStr('remove') ?? null
   const typed = fl.asStr('value') ?? null
-  const targets = attrOperands(parsed)
+  const targets = attrOperands(parsed, session.cwd)
   if (
     (name === null) === (remove === null) ||
     (remove !== null && typed !== null) ||

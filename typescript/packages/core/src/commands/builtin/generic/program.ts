@@ -15,28 +15,13 @@ import { decodeText, encodeText, lossyText } from '../../../shell/bytes.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import { eisdir, isEisdir, isFsError, strerrorOf } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
-
-// The commands whose program files the executor reads before routing and
-// lowers to their inline form. jq reads its -f file itself, after its option
-// loop (OWN_OPTION_LOOP), so an option it refuses is reported first;
-// FILE_KEYS still names its dest, so routing leaves the file out.
-export const PROGRAM_FILE_COMMANDS = new Set(['grep', 'rg', 'zgrep', 'sed', 'awk'])
+import { PROGRAM_FILE_KEYS } from '../constants.ts'
 
 // ripgrep reads patterns from stdin once, and refuses both a second `-f -`
 // and a `-` operand after it, exit 2 (14.1.1).
 const RG_STDIN_REREAD = 'rg: error reading -f/--file from stdin: stdin has already been consumed\n'
 const RG_STDIN_SEARCHED =
   'rg: error: attempted to read patterns from stdin while also searching stdin\n'
-
-// The dest each command's spec gives its program file.
-export const FILE_KEYS: Readonly<Record<string, string>> = {
-  grep: 'file',
-  rg: 'file',
-  zgrep: 'file',
-  sed: 'file',
-  awk: 'f',
-  jq: 'from_file',
-}
 
 /**
  * A program file the command cannot read, in its own words and code.
@@ -93,7 +78,7 @@ export async function readProgramFile(
 export function programFiles(name: string, bag: Record<string, FlagValue>): PathSpec[] {
   const fl = new FlagView(bag, specOf(name))
   if (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list'))) return []
-  const files = fl.asPaths(FILE_KEYS[name] ?? 'f')
+  const files = fl.asPaths(PROGRAM_FILE_KEYS[name] ?? 'f')
   return name === 'grep' ? [...files, ...fl.asPaths('exclude_from')] : files
 }
 
@@ -215,7 +200,7 @@ export async function prepareProgram(
     consumed = read
     fl = new FlagView(bag, specOf(name))
   }
-  const key = FILE_KEYS[name] ?? 'f'
+  const key = PROGRAM_FILE_KEYS[name] ?? 'f'
   const files = fl.asPaths(key)
   if (files.length === 0) return [texts, bag, consumed ? source : stdin, null]
   // Only a literal `-` takes stdin in ripgrep's sense: `-f /dev/stdin` reads

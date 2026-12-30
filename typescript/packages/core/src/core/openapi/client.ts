@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type ApiResponse, apiRequest } from '../api/client.ts'
+import { apiRequest } from '../api/client.ts'
 import { ApiError, ResponseTooLargeError } from '../api/errors.ts'
 import type { OpenAPIConfig } from './config.ts'
 import { METHODS, MULTIPART_MEDIA } from './constants.ts'
@@ -28,6 +28,7 @@ import type { JsonValue } from '../../types.ts'
 import { type IdSource, SYSTEM_IDS } from '../../utils/ids.ts'
 import { authHeaders, merged } from '../../auth/http.ts'
 import { HTTPClient, joined } from '../api/http.ts'
+import type { ApiResponse } from '../api/types.ts'
 
 /** An API an OpenAPI spec describes: its calls go to the configured `baseUrl` with the configured auth; `fetchSpec` reads the spec URL with neither. */
 export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {

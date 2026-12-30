@@ -15,7 +15,7 @@
 from mirage.commands.builtin.generic.realpath import realpath_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -32,4 +32,4 @@ async def realpath(
     return await realpath_generic(resolved, ctx, files.stat)
 
 
-BUILDER = GenericCommand("realpath", realpath)
+BUILDER: GenericCommand = GenericCommand("realpath", realpath)

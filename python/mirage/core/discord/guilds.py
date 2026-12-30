@@ -13,15 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator
-from typing import NotRequired, TypedDict
 
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
-
-
-class DiscordGuild(TypedDict):
-    id: str
-    name: NotRequired[str]
+from mirage.core.discord.types import DiscordGuild
 
 
 def list_guilds_stream(

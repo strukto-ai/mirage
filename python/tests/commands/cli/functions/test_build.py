@@ -20,7 +20,7 @@ import pytest
 from mirage import MountMode, Workspace
 from mirage.commands.cli.functions import FunctionsError, functions_cli
 from mirage.commands.cli.functions.call import call_function, program
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime

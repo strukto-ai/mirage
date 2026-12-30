@@ -17,11 +17,12 @@ import { basicAuthorization } from '../http.ts'
 import { percentEncoded } from '../../utils/encoding.ts'
 import { getLogger } from '../../utils/log.ts'
 import { stringOf } from '../../utils/records.ts'
-import { type ApiResponse, apiRequest } from '../../core/api/client.ts'
+import { apiRequest } from '../../core/api/client.ts'
 import { carriesCredentials, type OAuthConfig } from './config.ts'
 import { HEADER_VALUE, OAUTH_EARLY } from '../../core/api/constants.ts'
 import { ApiError, errorBody } from '../../core/api/errors.ts'
 import { TokenManager } from './refresh.ts'
+import type { ApiResponse } from '../../core/api/types.ts'
 
 const logger = getLogger('mirage.auth.oauth.grant')
 

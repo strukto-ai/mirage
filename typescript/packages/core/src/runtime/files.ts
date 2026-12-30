@@ -19,8 +19,6 @@ import {
   atimeMs,
   blockCount,
   contentSize,
-  DIR_MODE,
-  DIR_SIZE,
   deviceRdev,
   isCharDevice,
   isDir,
@@ -30,16 +28,16 @@ import {
 } from '../utils/stat_view.ts'
 import { ABSENT_PATH, LISTING_ENTRY_CONCURRENCY } from './constants.ts'
 import { rstripSlash, stripSlash } from '../utils/slash.ts'
-import { CycleError, normDir, resolvePath } from '../utils/path.ts'
+import { normDir, resolvePath } from '../utils/path.ts'
 import { READ_CHUNK } from './handles/constants.ts'
 import type { OpenMode } from './handles/index.ts'
 import { MountCore } from '../mount/core.ts'
 import { PrefixResolver, type MountResolver } from './resolver.ts'
 import type { BridgeDispatchFn } from './types.ts'
 import { CallerResolver, workspaceBridge, type WorkspaceBinding } from './binding.ts'
-import { dispatchedReadTree, type ReadTree } from '../workspace/planner/walk.ts'
+import { dispatchedReadTree } from '../workspace/planner/walk.ts'
 import { linkLocation, linkView, mountView } from '../commands/builtin/utils/links.ts'
-import type { Context } from '../commands/config.ts'
+import type { Context } from '../commands/types.ts'
 import {
   awaitsAs,
   callsAs,
@@ -53,6 +51,9 @@ import { compareCodePoints } from '../utils/sort.ts'
 import { entryName } from '../utils/remnants.ts'
 import type { VFSEntry, VFSStat } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import { DIR_MODE, DIR_SIZE } from '../utils/constants.ts'
+import { CycleError } from '../utils/errors.ts'
+import type { ReadTree } from '../workspace/planner/types.ts'
 
 const logger = getLogger('mirage.runtime.files')
 

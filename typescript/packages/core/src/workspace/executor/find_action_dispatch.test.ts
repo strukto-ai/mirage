@@ -508,6 +508,13 @@ describe('find -execdir, -fprint, -quit and -files0-from', () => {
       "find: cannot open 'nolist' for reading: No such file or directory\n",
       1,
     ],
+    [
+      'find -files0-from d/a.txt/',
+      '',
+      "find: cannot open 'd/a.txt/' for reading: Not a directory\n",
+      1,
+    ],
+    ["find d -fls ''", '', "find: '': No such file or directory\n", 1],
   ])('%s', async (line, stdout, stderr, code) => {
     const ws = shellWs()
     try {

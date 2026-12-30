@@ -21,7 +21,6 @@ import type { PathSpec } from '../../types.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import type { BoxTokenManager } from './transport.ts'
 import {
-  BoxApiError,
   boxDelete,
   boxGet,
   boxGetBytes,
@@ -33,6 +32,8 @@ import {
   boxUploadSession,
 } from './transport.ts'
 import { CONFLICT_STATUS, GONE_STATUS, LOST_STATUS, UPLOAD_SESSION_MIN } from './constants.ts'
+import { BoxApiError } from './errors.ts'
+import type { BoxItem, BoxEvent, BoxSearchItem, BoxFileInfo } from './types.ts'
 
 /**
  * The refusal an `If-Match` request met (412 changed, 404 gone), null for any
@@ -72,17 +73,6 @@ export async function absentOn404<T>(virtual: string, call: () => Promise<T>): P
   }
 }
 
-export interface BoxItem {
-  type: 'file' | 'folder' | 'web_link'
-  id: string
-  name: string
-  size?: number
-  modified_at?: string
-  etag?: string
-  sha1?: string
-  parent?: { id: string; type: 'folder' } | null
-}
-
 const LIST_FIELDS = 'id,name,type,size,modified_at,etag,sha1,parent'
 const SEARCH_FIELDS = 'id,name,type,path_collection'
 const ITEM_FIELDS = 'type,id,name,size,modified_at,etag,sha1,path_collection,item_status'
@@ -91,13 +81,6 @@ const SEARCH_PAGE = 200
 // that reaches the ceiling may be incomplete and must not narrow a scan.
 const MAX_SEARCH_MATCHES = 10_000
 const EVENTS_PAGE = 500
-
-export interface BoxSearchItem extends Pick<BoxItem, 'type' | 'id' | 'name'> {
-  path_collection?: {
-    total_count: number
-    entries: { type: 'folder'; id: string; name: string }[]
-  }
-}
 
 /**
  * List every item in a Box folder, following offset pagination: `pageSize`
@@ -134,15 +117,6 @@ export async function listFolderItems(
     if (opts.limit !== undefined && named >= opts.limit) break
   }
   return out
-}
-
-/** One user event from `GET /events`; `source` is the item it is about. */
-export interface BoxEvent {
-  type?: string
-  event_id?: string
-  event_type?: string
-  created_at?: string
-  source?: unknown
 }
 
 interface EventsResponse {
@@ -238,11 +212,6 @@ export async function realtimeServer(tm: BoxTokenManager): Promise<BoxRealtimeSe
 
 export async function getFolderInfo(tm: BoxTokenManager, folderId: string): Promise<BoxItem> {
   return (await boxGet(tm, `${tm.apiBase}/folders/${folderId}`)) as BoxItem
-}
-
-/** `GET /files/{id}`: a file's live metadata, with its ancestry and status. */
-export interface BoxFileInfo extends BoxItem, Pick<BoxSearchItem, 'path_collection'> {
-  item_status?: string
 }
 
 /** One file's live metadata: its sha1, name, ancestry and status. */

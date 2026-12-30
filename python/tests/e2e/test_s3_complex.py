@@ -17,7 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from mirage.commands.builtin.generic_bind import generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key

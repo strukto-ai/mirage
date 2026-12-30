@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
@@ -12,6 +11,7 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
 from mirage.io.async_line_iterator import AsyncLineIterator
@@ -102,13 +102,11 @@ async def comm_generic(
 ) -> CommandOutput:
     parsed = parse_flags(ctx.flags)
     if len(paths) > 2:
-        raise extra_operand_error(
-            CommandName.COMM, paths[2].raw_path or paths[2].virtual
-        )
+        raise extra_operand_error(CommandName.COMM, paths[2].raw_path)
     if len(paths) < 2:
         raise missing_operand_error(
             CommandName.COMM,
-            paths[-1].raw_path or paths[-1].virtual if paths else None,
+            paths[-1].raw_path if paths else None,
         )
     read = normalized_read(read_stream)
     shared = AsyncLineIterator(resolve_source(ctx.stdin))

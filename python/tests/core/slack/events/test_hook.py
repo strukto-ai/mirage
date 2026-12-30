@@ -1,8 +1,8 @@
 import pytest
 
+from mirage.core.slack.errors import SlackApiError
 from mirage.core.slack.events.hook import SlackEventHook
 from mirage.core.slack.events.payload import day_of
-from mirage.core.slack.transport import SlackApiError
 from mirage.types import FileChangeKind, PathSpec
 from mirage.vfs.slack import SlackVFS
 from mirage.vfs.slack.config import SlackConfig

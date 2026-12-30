@@ -26,7 +26,7 @@ from mirage.core.hf_buckets.hub import (
     read_token,
     resolve_url,
 )
-from mirage.core.hf_hub.transport import HfHubError
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.types import PathSpec
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
 from tests.fixtures.hf_bucket import PATHS_INFO, RESOLVE, HfBucket

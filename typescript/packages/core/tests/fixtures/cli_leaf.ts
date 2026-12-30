@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CLI, CLIVerbFn } from '../../src/commands/cli/types.ts'
-import type { CommandFnResult } from '../../src/commands/config.ts'
+import type { CommandFnResult } from '../../src/commands/types.ts'
 
 /** The verb a CLI registers for a leaf, whose module loads on the first call. */
 export function leafVerb(

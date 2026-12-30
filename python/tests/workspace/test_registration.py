@@ -20,9 +20,10 @@ import pytest_asyncio
 
 from mirage import MountMode, Workspace
 from mirage.commands.builtin.generic_bind import generic
-from mirage.commands.config import Command, command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Command
 from mirage.errors.fs import eloop
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.base import Policy

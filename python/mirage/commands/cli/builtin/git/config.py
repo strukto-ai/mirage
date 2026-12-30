@@ -20,6 +20,7 @@ from io import BytesIO
 
 from dulwich.config import ConfigFile
 
+from mirage.commands.cli.builtin.git.constants import WIDE_INT_BITS
 from mirage.commands.cli.builtin.git.errors import (
     BadConfigHeaderError,
     BadConfigLineError,
@@ -37,9 +38,12 @@ from mirage.commands.cli.builtin.git.io import (
     stat_of,
 )
 from mirage.commands.cli.builtin.git.session import inside
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    ConfigBlock,
+    ConfigLine,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
-    WIDE_INT_BITS,
     command_line_config,
     config_int,
     config_value,
@@ -49,9 +53,9 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
 )
 from mirage.commands.cli.refusal import git_option_refusal
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.fs import strerror_of
 from mirage.errors.posix import posix_phrase
@@ -447,37 +451,6 @@ def _value_test(
     return matches
 
 
-_Block = tuple[bytes, bool]
-
-
-@dataclass(frozen=True, slots=True)
-class ConfigLine:
-    """One line of a config file, as the writer reads it.
-
-    Args:
-        start (int): its first physical line.
-        end (int): one past its last (a value continued by a backslash
-            runs on).
-        header (_Block | None): a header's name as a key's stem
-            (section lowercased, then the subsection) and whether that
-            is the older ``[section.sub]`` spelling, all lowercased.
-        noted (bool): a header with a comment after it on its line.
-        name (bytes | None): a variable's name, lowercased; beside a
-            header when the variable shares its line.
-        comment (bool): a comment line.
-        header_end (int): where the header ends on its line, when a
-            variable shares that line.
-    """
-
-    start: int
-    end: int
-    header: _Block | None = None
-    noted: bool = False
-    name: bytes | None = None
-    comment: bool = False
-    header_end: int = 0
-
-
 def physical_lines(data: bytes) -> list[bytes]:
     """The file's physical lines, each with its ending; only LF ends one.
 
@@ -498,7 +471,7 @@ def _line_text(line: bytes) -> bytes:
     return line[:-1].removesuffix(b"\r") if line.endswith(b"\n") else line
 
 
-def _header_at(text: bytes, at: int) -> tuple[_Block, int] | bytes:
+def _header_at(text: bytes, at: int) -> tuple[ConfigBlock, int] | bytes:
     """The header whose ``[`` is at ``text[at]`` and where it ends, or
     the name git read before refusing it.
 
@@ -615,7 +588,7 @@ def config_lines_of(raw: list[bytes], shown: str) -> list[ConfigLine]:
             len(BOM) if at == 0 and text.startswith(BOM) else 0,
             b" \t\r\v\f",
         )
-        header: _Block | None = None
+        header: ConfigBlock | None = None
         header_end = 0
         while text[index : index + 1] == b"[":
             found = _header_at(text, index)
@@ -657,7 +630,7 @@ def config_lines_of(raw: list[bytes], shown: str) -> list[ConfigLine]:
     return out
 
 
-def _in_block(block: _Block, stem: bytes, placing: bool = False) -> bool:
+def _in_block(block: ConfigBlock, stem: bytes, placing: bool = False) -> bool:
     """Whether a header opens the block a name lives in.
 
     git compares the whole stem, so ``[a.b "c"]`` and ``[a "b.c"]`` both
@@ -666,7 +639,7 @@ def _in_block(block: _Block, stem: bytes, placing: bool = False) -> bool:
     without case (pinned against git 2.47.3).
 
     Args:
-        block (_Block): the header's block.
+        block (ConfigBlock): the header's block.
         stem (bytes): the name without its variable, section lowercased.
         placing (bool): finding the block a new variable goes in.
     """
@@ -706,7 +679,7 @@ def config_edit(
     wanted = encode_text(variable.lower())
     raw = physical_lines(data)
     lines = config_lines_of(raw, shown)
-    block: _Block | None = None
+    block: ConfigBlock | None = None
     owners: list[int] = []
     matches: list[int] = []
     for index, line in enumerate(lines):

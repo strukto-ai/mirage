@@ -15,29 +15,28 @@
 import posixpath
 
 from mirage.commands.builtin.utils.stream import read_stdin_async
+from mirage.commands.cli.builtin.git.constants import GITIGNORE, TOP
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.ignore import (
-    GITIGNORE,
-    IgnoreFile,
-    Rule,
     last_match,
     load_ignore_files,
     parse_rules,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import is_directory, read_optional
-from mirage.commands.cli.builtin.git.pathspec import (
-    TOP,
-    plain_patterns,
-    stem_of,
-)
+from mirage.commands.cli.builtin.git.pathspec import plain_patterns, stem_of
 from mirage.commands.cli.builtin.git.render import quote_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    IgnoreFile,
+    IgnoreRule,
+    IndexState,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
     fatal,
     lone_help,
@@ -46,8 +45,8 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
@@ -203,7 +202,7 @@ async def _verdict(
     known: dict[str, list[IgnoreFile]],
     path: str,
     is_dir: bool,
-) -> tuple[IgnoreFile, Rule] | None:
+) -> tuple[IgnoreFile, IgnoreRule] | None:
     """The rule that decides a path, walking down from the top.
 
     A directory an exclude rule catches decides everything below it,

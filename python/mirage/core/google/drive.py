@@ -16,7 +16,7 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
-from typing import Any, Required, TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from mirage.core.google.client import (
     TokenManager,
@@ -31,7 +31,12 @@ from mirage.core.google.client import (
     google_resumable,
     google_send_bytes,
 )
-from mirage.core.google.constants import SIMPLE_UPLOAD_MAX
+from mirage.core.google.constants import (
+    FOLDER_MIME,
+    ITEM_FIELDS,
+    SIMPLE_UPLOAD_MAX,
+)
+from mirage.core.google.types import DriveChange, DriveFile, SharedDrive
 from mirage.io.cooperative import chunks
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource
@@ -40,40 +45,10 @@ from mirage.utils.ranges import ByteWindow
 from mirage.utils.records import string_of
 
 
-class DriveFile(TypedDict, total=False):
-    id: Required[str]
-    name: str
-    mimeType: str
-    driveId: str
-    size: str
-    quotaBytesUsed: str
-    createdTime: str
-    modifiedTime: str
-    md5Checksum: str
-    sha1Checksum: str
-    sha256Checksum: str
-    headRevisionId: str
-    trashed: bool
-    capabilities: dict[str, bool]
-    parents: list[str]
-
-
 class ListResponse(TypedDict, total=False):
     files: list[DriveFile]
     nextPageToken: str
     incompleteSearch: bool
-
-
-class SharedDrive(TypedDict):
-    id: str
-    name: str
-
-
-class DriveChange(TypedDict, total=False):
-    changeType: str
-    fileId: str
-    removed: bool
-    file: DriveFile
 
 
 # md5Checksum and headRevisionId are a file's token (`drive_fingerprint`).
@@ -86,12 +61,6 @@ FIELDS = (
 
 DRIVE_FIELDS = "nextPageToken,drives(id,name)"
 FILE_PAGE_SIZE = 1000
-
-MIME_TO_EXT = {
-    "application/vnd.google-apps.document": ".gdoc.json",
-    "application/vnd.google-apps.spreadsheet": ".gsheet.json",
-    "application/vnd.google-apps.presentation": ".gslide.json",
-}
 
 
 def escape_query_value(value: str) -> str:
@@ -390,11 +359,6 @@ def _revision_url(
     )
 
 
-FOLDER_MIME = "application/vnd.google-apps.folder"
-ITEM_FIELDS = (
-    "id,name,mimeType,driveId,size,quotaBytesUsed,"
-    "createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed"
-)
 DEFAULT_UPLOAD_MIME = "application/octet-stream"
 
 

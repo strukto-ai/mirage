@@ -17,9 +17,11 @@ import type { PathSpec } from '../../types.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
 import { asObject, stringOf } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
-import { NO_RETRY, apiRequest, type ReadMode, type RetryPolicy } from '../api/client.ts'
+import { NO_RETRY, apiRequest } from '../api/client.ts'
 import { DISCORD_API, GONE_STATUS, MAX_RETRIES, REFUSED_STATUSES } from './constants.ts'
 import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
+import { DiscordApiError } from './errors.ts'
+import type { ReadMode, RetryPolicy } from '../api/types.ts'
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   ...NO_RETRY,
@@ -29,20 +31,6 @@ const RATE_LIMIT_RETRY: RetryPolicy = {
 }
 
 export type DiscordMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-
-export class DiscordApiError extends ApiError {
-  declare readonly status: number
-  constructor(
-    public readonly endpoint: string,
-    status: number,
-    public readonly discordError: string,
-    public readonly payload?: unknown,
-    message = discordError,
-  ) {
-    super(`Discord API error (${endpoint}): ${message}`, status)
-    this.name = 'DiscordApiError'
-  }
-}
 
 /**
  * Report a channel Discord will not show as permission denied.

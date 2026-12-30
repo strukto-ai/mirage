@@ -18,7 +18,7 @@ import errno
 import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.context.session_context import reset_caller, set_program_invocation
@@ -53,7 +53,7 @@ from mirage.workspace.node.admission import (
     loop_command_gate,
     loop_command_held,
 )
-from mirage.workspace.node.explain import admit_line
+from mirage.workspace.node.prejudge import admit_line
 from tests.fixtures.command_trees import trees
 
 DOC = {

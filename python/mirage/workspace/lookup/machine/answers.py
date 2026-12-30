@@ -22,8 +22,9 @@ from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import decode_text
 from mirage.shell.constants import BIN_PREFIX
 from mirage.shell.join import shell_join
+from mirage.utils.errors import CycleError
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, resolve_path
+from mirage.utils.path import resolve_path
 from mirage.utils.quote import shell_quote
 from mirage.vfs.bin import BinViewVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader

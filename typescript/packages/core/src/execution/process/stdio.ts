@@ -1,14 +1,15 @@
 import { Channel, JobConsole } from '../../shell/console/index.ts'
-import { BytePipe, CAPACITY } from '../../io/pipe.ts'
+import { BytePipe } from '../../io/pipe.ts'
 import { PipeClosed } from '../../io/errors.ts'
 import { OutputStream } from '../../io/stream.ts'
+import { PIPE_CAPACITY } from '../../io/constants.ts'
 
 export class ProcessInput {
   private readonly pipe: BytePipe
   private closed = false
   bytesRead = 0
 
-  constructor(capacity = CAPACITY) {
+  constructor(capacity = PIPE_CAPACITY) {
     this.pipe = new BytePipe(capacity)
   }
 
@@ -47,7 +48,7 @@ export class ProcessOutput extends JobConsole {
 
   constructor(
     private readonly mergeStderr = false,
-    bufferBytes = CAPACITY,
+    bufferBytes = PIPE_CAPACITY,
   ) {
     super()
     this.stdout = new ProcessInput(bufferBytes)

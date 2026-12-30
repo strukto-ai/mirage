@@ -26,7 +26,7 @@ import {
 } from '../../../../workspace/planner/walk.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { FileType, MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
-import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFn, CommandFnResult, Context } from '../../../types.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
@@ -111,7 +111,7 @@ export function findWalk(
         followMode !== 'H' &&
         Number.isSafeInteger(depthBound) &&
         depthBound > 1 &&
-        resolvePath(root.rawPath || root.virtual, ctx.cwd.virtual) === norm(root.virtual)
+        resolvePath(root.rawPath, ctx.cwd.virtual) === norm(root.virtual)
       const home = bounded && mounts !== undefined ? landingRoot(mounts, links, root.virtual) : null
       const budget = new WalkBudget(root, mounts ?? null)
       const bound = budget.listingLimit(root.virtual)

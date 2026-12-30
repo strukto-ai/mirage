@@ -19,6 +19,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TypeVar
 
+from mirage.commands.builtin.utils.constants import TRUNCATION_NOTICE
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult, materialize
@@ -26,7 +27,6 @@ from mirage.types import Limit, OnExceed
 
 logger = logging.getLogger(__name__)
 
-TRUNCATION_NOTICE = "output truncated at limit"
 T = TypeVar("T")
 
 

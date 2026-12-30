@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.crossmount.relay.wc import run_wc
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec import SPECS
 from mirage.errors.fs import enoent
 from mirage.io.types import IOResult, PathRecord, materialize

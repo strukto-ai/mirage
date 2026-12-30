@@ -55,7 +55,7 @@ from mirage.server.routers.workspaces import (
 )
 from mirage.types import JsonValue
 from mirage.workspace.agent.io_text import io_to_str
-from mirage.workspace.agent.operations import MCPTool, ToolResult
+from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import SEARCH_LIMIT
 from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary

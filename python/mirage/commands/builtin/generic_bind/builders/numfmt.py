@@ -5,9 +5,9 @@ from mirage.commands.builtin.generic.numfmt import (
     typed,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -40,4 +40,4 @@ async def numfmt(
     )
 
 
-BUILDER = GenericCommand("numfmt", numfmt)
+BUILDER: GenericCommand = GenericCommand("numfmt", numfmt)

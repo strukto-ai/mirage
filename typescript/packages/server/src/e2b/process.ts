@@ -1,10 +1,10 @@
 import { PipeClosed } from '@struktoai/mirage-core/io/errors'
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { atDeadline } from '@struktoai/mirage-core/utils/abort'
 import { decodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import * as z from '@struktoai/mirage-core/zod'
 import { HttpError } from '../errors.ts'
-import { MAX_REQUEST_PART } from '../multipart.ts'
+import { MAX_REQUEST_PART } from '../constants.ts'
 import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import { readBody, readJsonBody, unaryContentType } from './body.ts'
 import { decodeStart, endStream, type StartCommand } from './connect.ts'
@@ -116,7 +116,7 @@ async function control(
   }
   const data = inputBytes(body)
   if (data === null) return failure(reply, 400, 'invalid_argument', 'expected base64 stdin bytes')
-  if (data.length + stdin.bufferedBytes > CAPACITY) {
+  if (data.length + stdin.bufferedBytes > PIPE_CAPACITY) {
     return failure(reply, 429, 'resource_exhausted', 'command stdin buffer is full')
   }
   try {

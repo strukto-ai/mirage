@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE, SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 import { MemoryExhausted } from '../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../io/memory.ts'
-import { MEMORY_LIMIT, setSpoolFactory } from '../io/spool.ts'
+import { setSpoolFactory } from '../io/spool.ts'
 import { StreamFlight } from './flight.ts'
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -117,10 +117,10 @@ describe('StreamFlight', () => {
   })
 
   it.each(['paused', 'advancing'])('retires scratch segments with a %s reader', async (mode) => {
-    const size = MEMORY_LIMIT + 1
+    const size = SPOOL_MEMORY_LIMIT + 1
     const chunks = Array.from('abcdef', (c) => c.repeat(size))
     const source = new Source(chunks)
-    const { flight: shared, kept, left } = flight(source, MEMORY_LIMIT)
+    const { flight: shared, kept, left } = flight(source, SPOOL_MEMORY_LIMIT)
     const fast = shared.reader()
     const slow = shared.reader()
     chunks.forEach((_, index) => {
@@ -151,7 +151,7 @@ describe('StreamFlight', () => {
     })
     try {
       let received = ''
-      await runWithMemory(new MemoryBudget(1.5 * MEMORY_LIMIT, () => 0), async () => {
+      await runWithMemory(new MemoryBudget(1.5 * SPOOL_MEMORY_LIMIT, () => 0), async () => {
         for (const [i, chunk] of chunks.entries()) {
           expect(dec((await fast.next()).value as Uint8Array)).toBe(chunk)
           expect(opened - closed).toBeLessThanOrEqual(2)
@@ -180,7 +180,7 @@ describe('StreamFlight', () => {
   })
 
   it('counts both replay segments against memory without scratch storage', async () => {
-    const source = new Source(['a'.repeat(MEMORY_LIMIT), 'b'.repeat(MEMORY_LIMIT), 'c'])
+    const source = new Source(['a'.repeat(SPOOL_MEMORY_LIMIT), 'b'.repeat(SPOOL_MEMORY_LIMIT), 'c'])
     const { flight: shared } = flight(source, 0)
     const fast = shared.reader()
     const slow = shared.reader()
@@ -188,7 +188,7 @@ describe('StreamFlight', () => {
     source.open(1)
     source.open(2)
     try {
-      await runWithMemory(new MemoryBudget(1.5 * MEMORY_LIMIT, () => 0), async () => {
+      await runWithMemory(new MemoryBudget(1.5 * SPOOL_MEMORY_LIMIT, () => 0), async () => {
         await fast.next()
         await fast.next()
         await expect(fast.next()).rejects.toBeInstanceOf(MemoryExhausted)
@@ -202,7 +202,7 @@ describe('StreamFlight', () => {
   it.each(['write', 'read'])(
     'aborts the last reader before its replay %s completes',
     async (op) => {
-      const source = new Source(['a'.repeat(MEMORY_LIMIT + 1), 'b'])
+      const source = new Source(['a'.repeat(SPOOL_MEMORY_LIMIT + 1), 'b'])
       const { flight: shared } = flight(source, 0)
       const stop = new AbortController()
       const fast = shared.reader(stop.signal)

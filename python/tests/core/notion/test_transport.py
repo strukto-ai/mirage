@@ -21,11 +21,9 @@ from yarl import URL
 from mirage.cache.index.scope import command_scope
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.errors import NotionAPIError
 from mirage.core.notion.pages import paginate_tool
-from mirage.core.notion.transport import (
-    HttpNotionTransport,
-    NotionAPIError,
-)
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.types import DEFAULT_READ_SPEC
 
 BASE = "https://api.notion.com/v1"

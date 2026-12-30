@@ -15,12 +15,8 @@
 from enum import Enum
 
 from mirage.core.hf_hub.client import HfHubClient
-from mirage.core.hf_hub.transport import (
-    HfHubError,
-    api_url,
-    hub_get,
-    rev_segment,
-)
+from mirage.core.hf_hub.errors import HfHubError
+from mirage.core.hf_hub.transport import api_url, hub_get, rev_segment
 from mirage.types import JsonValue
 
 

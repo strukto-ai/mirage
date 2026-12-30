@@ -24,18 +24,18 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.io import IOResult
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE
 from mirage.policy import resolve_producer
 from mirage.policy.base import Policy
-from mirage.policy.builtin import output_cap as sg
+from mirage.policy.builtin.output_cap import DEFAULT_COMMAND_LIMITS
 from mirage.runtime.python import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.shell.console import Channel, JobConsole
 from mirage.types import FileStat, Limit, OnExceed, PathSpec
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.executor.redirect import PipeRecorder
 from mirage.workspace.lookup.lookup import programs
@@ -44,10 +44,10 @@ from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 
 @pytest.fixture
 def restore_defaults():
-    snapshot = dict(sg.DEFAULT_COMMAND_LIMITS)
+    snapshot = dict(DEFAULT_COMMAND_LIMITS)
     yield
-    sg.DEFAULT_COMMAND_LIMITS.clear()
-    sg.DEFAULT_COMMAND_LIMITS.update(snapshot)
+    DEFAULT_COMMAND_LIMITS.clear()
+    DEFAULT_COMMAND_LIMITS.update(snapshot)
 
 
 def _line(seconds: float | None) -> dict[str, Limit] | None:
@@ -340,7 +340,7 @@ async def test_a_job_keeps_its_own_status_inside_the_limit():
 
 @pytest.mark.asyncio
 async def test_cross_mount_cat_honors_command_default_limit(restore_defaults):
-    sg.DEFAULT_COMMAND_LIMITS["cat"] = Limit(max_lines=4)
+    DEFAULT_COMMAND_LIMITS["cat"] = Limit(max_lines=4)
     a = RAMVFS()
     b = RAMVFS()
     a._store.dirs.add("/")

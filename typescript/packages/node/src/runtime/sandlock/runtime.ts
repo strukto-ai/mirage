@@ -18,7 +18,7 @@ import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { Context } from '@struktoai/mirage-core/commands/config'
+import type { Context } from '@struktoai/mirage-core/commands/types'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
 import {
   LINE_EXECUTOR,

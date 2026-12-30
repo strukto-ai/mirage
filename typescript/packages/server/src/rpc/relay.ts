@@ -15,8 +15,8 @@
 import { debuglog } from 'node:util'
 import { createInterface } from 'node:readline'
 import { traceHeaders } from '../env.ts'
-import { RPC_PARSE_ERROR } from './constants.ts'
-import { CANCEL_REQUEST, errorResponse } from './server.ts'
+import { RPC_PARSE_ERROR, CANCEL_REQUEST } from './constants.ts'
+import { errorResponse } from './server.ts'
 
 const logger = { debug: debuglog('mirage') }
 

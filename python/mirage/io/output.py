@@ -2,16 +2,16 @@ import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator
 
-from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.constants import CHUNK_SIZE, PIPE_CAPACITY
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import CAPACITY, BytePipe
+from mirage.io.pipe import BytePipe
 from mirage.io.types import OutputEvent, StreamName
 
 
 class OutputPipe:
     """One ordered output reader, sharing the byte pipe's capacity and chunks."""
 
-    def __init__(self, capacity: int = CAPACITY) -> None:
+    def __init__(self, capacity: int = PIPE_CAPACITY) -> None:
         self._pipe = BytePipe(capacity)
         self._streams: deque[StreamName] = deque()
         self._lock = asyncio.Lock()

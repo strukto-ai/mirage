@@ -18,13 +18,13 @@ from typing import Any
 from mirage import Workspace
 from mirage.commands.cli.types import CLI
 from mirage.core.graphql.types import GraphQLSource
+from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import Limit
 from mirage.utils.clock import parse_system_time
 from mirage.utils.path import norm_dir
-from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.registry import build_vfs
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy

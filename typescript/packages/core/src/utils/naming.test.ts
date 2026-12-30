@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { SEPARATOR, fileIdName, fitIdName, makeIdName } from './naming.ts'
-import { NAME_MAX_BYTES, byteLength } from './sanitize.ts'
+import { byteLength } from './sanitize.ts'
+import { NAME_MAX_BYTES } from './constants.ts'
 
 const CJK = '会議の記録'.repeat(40)
 const SLACK_ID = 'C01ABCDEFGH'

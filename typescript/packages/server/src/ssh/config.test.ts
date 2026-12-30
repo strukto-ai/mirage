@@ -16,7 +16,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ALLOWED_KEYS, NUMERIC_KEYS } from '../daemon_config.ts'
+import { DAEMON_CONFIG_KEYS, NUMERIC_CONFIG_KEYS } from '../constants.ts'
 import { defaultSSHDir, resolveSSHConfig } from './config.ts'
 import { DEFAULT_SSH_HOST, SSH_ENV_KEYS } from './constants.ts'
 import { SSHConfigError } from './errors.ts'
@@ -97,8 +97,8 @@ describe('resolveSSHConfig', () => {
 
 describe('settings', () => {
   it('are all daemon config keys', () => {
-    for (const key of Object.keys(SSH_ENV_KEYS)) expect(ALLOWED_KEYS.has(key)).toBe(true)
-    expect(NUMERIC_KEYS.has('ssh_port')).toBe(true)
+    for (const key of Object.keys(SSH_ENV_KEYS)) expect(DAEMON_CONFIG_KEYS.has(key)).toBe(true)
+    expect(NUMERIC_CONFIG_KEYS.has('ssh_port')).toBe(true)
   })
 
   it('keep their files under the mirage home', () => {

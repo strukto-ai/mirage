@@ -69,7 +69,7 @@ from openai.types.shared import Reasoning
 from mirage import MCPTool, MountMode, Workspace
 from mirage.agents.openai_agents import code_mode, code_wait
 from mirage.runtime.js.quickjs import QuickJsRuntime
-from mirage.workspace.agent.operations import MCPTool as MCPOperation
+from mirage.workspace.agent.types import MCPTool as MCPOperation
 
 CACHE = Path(__file__).resolve().parents[4] / ".cache"
 SPORTS = "fantasy-sports-average"

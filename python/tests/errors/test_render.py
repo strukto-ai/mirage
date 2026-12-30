@@ -34,7 +34,7 @@ from mirage.errors.render import (
 )
 from mirage.errors.types import FsCondition
 from mirage.types import PathSpec
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 from tests.fixtures.fault_ram import FaultRAM
 
 _ENOENT = "No such file or directory"

@@ -16,8 +16,8 @@ import logging
 
 from mirage.core.dropbox.api import search_files
 from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 

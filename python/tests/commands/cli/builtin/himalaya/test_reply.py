@@ -20,7 +20,7 @@ import pytest
 
 from mirage.commands.cli.builtin.himalaya import reply
 from mirage.commands.cli.builtin.himalaya import util as util_module
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize

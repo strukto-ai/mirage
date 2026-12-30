@@ -14,7 +14,7 @@
 
 import { cutConfig, cutGeneric, filterStream } from '../../generic/cut.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { GenericCommand } from '../adapter.ts'

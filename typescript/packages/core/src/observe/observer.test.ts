@@ -41,14 +41,15 @@ import type { Policy } from '../policy/base.ts'
 import { type JsonValue, MountMode, PathSpec } from '../types.ts'
 import type { Process } from '../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../execution/types.ts'
-import { ABORT_JOIN_MS } from '../utils/abort.ts'
+import { ABORT_JOIN_MS } from '../utils/constants.ts'
 import { createAsyncContext } from '../utils/async_context.ts'
 import { ManualClock } from '../utils/clock.ts'
-import { EVENT_COMMAND, LogEntry } from './log_entry.ts'
+import { LogEntry } from './log_entry.ts'
 import {
   TRACE_CONTENT_ENV,
   TRACE_CONTENT_MAX_BYTES,
   TRACE_CONTENT_MAX_BYTES_ENV,
+  EVENT_COMMAND,
 } from './constants.ts'
 import { Observer } from './observer.ts'
 import { OpRecord } from './record.ts'

@@ -19,7 +19,7 @@ import {
   sendFilePart,
 } from '../../../../../core/notion/file_uploads.ts'
 import { IOResult, materialize } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { mimeTypeFor } from '../../../../../utils/filetype.ts'
 import { notionTransport, uploadOutput, type NtnClient } from '../util.ts'

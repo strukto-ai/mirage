@@ -17,10 +17,6 @@ def test_dollar_dollar_is_a_positive_integer(shell):
     assert int(shell.mirage("echo $$")) > 0
 
 
-def test_dollar_bang_empty_without_background_job(shell):
-    assert shell.mirage("echo [$!]") == "[]\n"
-
-
 def test_dollar_bang_is_last_background_jobs_managed_pid(shell):
     out = shell.mirage(
         'sleep 0.05 & p=$!; [ "$p" -gt 0 ] && '

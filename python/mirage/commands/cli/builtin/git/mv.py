@@ -54,22 +54,25 @@ from mirage.commands.cli.builtin.git.seen import (
 )
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.submodules import (
-    Links,
     check_modules,
     edit_section,
     links,
     relink,
     stage_modules,
 )
-from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    IndexState,
+    RepoLocation,
+    SubmoduleLinks,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
     start_point,
     verb_usage,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.context.session_context import session_visibility
 from mirage.core.api.base import BackendClient
 from mirage.errors.classify import classify
@@ -160,7 +163,7 @@ class Move:
         submodule (bool): another repository's folder.
         beyond (bool): a folder that lands beyond a symlink, where git
             moves no file.
-        links (Links): what names a submodule's folder.
+        links (SubmoduleLinks): what names a submodule's folder.
         failed (bool): a rename that failed, which ``-k`` goes on past.
     """
 
@@ -171,7 +174,7 @@ class Move:
     absent: bool = False
     submodule: bool = False
     beyond: bool = False
-    links: Links = field(default_factory=Links)
+    links: SubmoduleLinks = field(default_factory=SubmoduleLinks)
     failed: bool = False
 
 

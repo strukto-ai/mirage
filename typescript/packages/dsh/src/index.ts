@@ -31,7 +31,7 @@ export type { MirageWorld } from './world.ts'
 export { MirageFileSystem, type MirageFsConfig } from './fs.ts'
 export { MirageSubprocess, type MirageSubprocessConfig } from './subprocess.ts'
 export { MirageShellExecutor, type MirageShellConfig } from './shell.ts'
-export { MirageSpillStore, type MirageSpillConfig } from './spill-store.ts'
+export { MirageSpillStore, type MirageSpillConfig } from './spill_store.ts'
 export {
   APPROVAL_TOOL_NAME,
   approvalReason,

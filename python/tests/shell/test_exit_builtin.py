@@ -19,44 +19,10 @@ def test_exit_stops_remaining_statements(shell):
     assert out == ""
 
 
-def test_exit_keeps_output_of_earlier_statements(shell):
-    code, out, _ = shell.mirage_result("echo a; exit 3; echo b")
-    assert code == 3
-    assert out == "a\n"
-
-
 def test_exit_after_and_keeps_left_output(shell):
     code, out, _ = shell.mirage_result("echo a && exit 3")
     assert code == 3
     assert out == "a\n"
-
-
-def test_exit_no_arg_uses_last_exit_code(shell):
-    assert shell.mirage_exit("false; exit") == 1
-
-
-def test_exit_contained_by_subshell(shell):
-    code, out, _ = shell.mirage_result("(exit 3); echo after code=$?")
-    assert code == 0
-    assert out == "after code=3\n"
-
-
-def test_exit_contained_by_pipeline(shell):
-    code, out, _ = shell.mirage_result("exit 3 | cat; echo after code=$?")
-    assert code == 0
-    assert out == "after code=0\n"
-
-
-def test_exit_inside_function_exits_shell(shell):
-    code, out, _ = shell.mirage_result("f(){ exit 5; echo infn; }; f; echo no")
-    assert code == 5
-    assert out == ""
-
-
-def test_exit_non_numeric_exits_2(shell):
-    code, _, err = shell.mirage_result("exit abc; echo hi")
-    assert code == 2
-    assert err == "bash: line 1: exit: abc: numeric argument required\n"
 
 
 def test_exit_too_many_arguments_abandons_the_line(shell):

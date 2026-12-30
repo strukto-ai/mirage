@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
-import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
+import { ALL_COMMANDS } from '../../../../policy/constants.ts'
 import { Limit, MountMode, PathSpec } from '../../../../types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import { ManualClock, runWithSystemClock } from '../../../../utils/clock.ts'

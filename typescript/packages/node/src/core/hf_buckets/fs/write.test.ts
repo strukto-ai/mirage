@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CHUNK_SIZE } from '@struktoai/mirage-core/io/cooperative'
+import { CHUNK_SIZE } from '@struktoai/mirage-core/io/constants'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { errorVirtualPath } from '@struktoai/mirage-core/errors/fs'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'

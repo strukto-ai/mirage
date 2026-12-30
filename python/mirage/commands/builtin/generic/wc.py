@@ -20,16 +20,16 @@ from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint, word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
-from mirage.errors.constants import FS_ERRORS
+from mirage.commands.types import Context
+from mirage.errors.constants import FS_ERRORS, ZERO_LENGTH_NAME
 from mirage.errors.fs import fs_strerror, is_unopened
-from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
+from mirage.errors.render import fs_error_line
 from mirage.errors.types import BadDescriptorError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.types import (
@@ -748,7 +748,7 @@ async def wc_generic(
     listed_from = None
     if parsed.files0_from is not None:
         if paths:
-            word = paths[0].raw_path or paths[0].virtual
+            word = paths[0].raw_path
             line = (
                 f"wc: extra operand {shell_quote_always(word)}\n"
                 "file operands cannot be combined with --files0-from\n"

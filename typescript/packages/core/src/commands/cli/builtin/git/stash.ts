@@ -1,12 +1,12 @@
 import { bareOption, displayed, parseFlags } from './history.ts'
-import type { LogFormat } from './format.ts'
+import type { LogFormat } from './types.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView, specFlagNames } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
-import { HELP_SWITCH, gitUsage } from '../../refusal.ts'
+import { gitUsage } from '../../refusal.ts'
 import { diff } from './diff.ts'
 import {
   AmbiguousArgumentError,
@@ -23,6 +23,7 @@ import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
 import { splitMarked } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { HELP_SWITCH } from '../../constants.ts'
 
 const STASH_REF = 'refs/stash'
 const STASH_LOG = 'logs/refs/stash'

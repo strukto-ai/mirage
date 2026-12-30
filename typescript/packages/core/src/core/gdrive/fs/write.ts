@@ -21,7 +21,7 @@ import { record, startOp } from '../../../observe/context.ts'
 import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { uploadToken } from '../../../utils/upload.ts'
 import type { Handed } from '../../../vfs/types.ts'
-import { NATIVE_RESOURCE_TYPES } from '../fingerprint.ts'
+import { NATIVE_RESOURCE_TYPES } from '../constants.ts'
 import { liveRow, statFromItem } from './readdir.ts'
 import { driveTargetName, eaccesOnDenied, parentFolder } from '../resolve.ts'
 

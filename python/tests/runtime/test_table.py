@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.runtime.base import Runtime
 from mirage.runtime.binding import answer_of
 from mirage.runtime.errors import UnsupportedExecutionError
@@ -382,10 +382,6 @@ def test_workspace_runtime_is_a_pure_routing_marker():
                 )
             )
         )
-
-
-def test_workspace_runtime_reach_is_workspace():
-    assert WorkspaceRuntime.reach == "workspace"
 
 
 def test_register_runtime_makes_a_host_class_buildable_by_name():

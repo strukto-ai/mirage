@@ -24,9 +24,9 @@ from mirage.commands.cli.openapi.constants import (
 )
 from mirage.commands.cli.operand import flag_object, read_operand
 from mirage.commands.cli.types import FlagInput
-from mirage.commands.config import Context
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.constants import MAX_REPLY
 from mirage.core.openapi.client import OpenAPIClient
 from mirage.core.openapi.errors import OpenAPIHTTPError

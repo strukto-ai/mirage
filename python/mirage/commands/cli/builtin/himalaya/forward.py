@@ -16,8 +16,8 @@ from typing import cast
 
 from mirage.commands.cli.builtin.himalaya.builder import PostingStyle, Source
 from mirage.commands.cli.builtin.himalaya.util import route
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.core.email.transport import fetch_message
 from mirage.io.types import ByteSource, IOResult

@@ -21,7 +21,7 @@ from typing import Literal
 from mirage.concurrency.limiter import on_loop, owned_task, settle
 from mirage.runtime.types import CodeControl
 from mirage.shell.console.terminal import Terminal
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.utils.ids import IdSource
 from mirage.workspace.agent.io_text import with_decision
 from mirage.workspace.code_mode.output import CellOutput

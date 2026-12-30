@@ -16,11 +16,12 @@ import { PathSpec } from '../../../types.ts'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { memoryBudget } from '../../../io/memory.ts'
 import { IOResult } from '../../../io/types.ts'
-import { command, type CommandFnResult, type Context } from '../../config.ts'
+import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 
 const ENC = new TextEncoder()
 

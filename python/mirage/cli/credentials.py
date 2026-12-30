@@ -31,6 +31,7 @@ from mirage.cli.constants import (
     LOGINS_DIR,
 )
 from mirage.cli.env import ENV_CONTEXT
+from mirage.cli.errors import ContextError, LoginError
 from mirage.server.paths import mirage_home
 from mirage.types import JsonValue
 
@@ -38,15 +39,6 @@ LOGIN_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 REFRESH_MARGIN_SECONDS = 60
 
 logger = logging.getLogger(__name__)
-
-
-class ContextError(RuntimeError):
-    """A context that does not exist, or one that cannot be changed."""
-
-
-class LoginError(RuntimeError):
-    """The login cannot give a token: it is too old, or the issuer
-    refused to refresh it."""
 
 
 @dataclass

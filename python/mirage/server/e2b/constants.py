@@ -1,6 +1,6 @@
 from typing import Literal
 
-from mirage.io.pipe import CAPACITY
+from mirage.io.constants import PIPE_CAPACITY
 from mirage.types import FileType
 
 HOME = "/home/user"
@@ -11,7 +11,7 @@ DEADLINE_MESSAGE = "command deadline exceeded"
 PROCESS_PREFIX = "/process.Process/"
 START = PROCESS_PREFIX + "Start"
 CONTROL_METHODS = ("List", "SendInput", "CloseStdin", "SendSignal")
-MAX_CONTROL_BODY = 2 * CAPACITY
+MAX_CONTROL_BODY = 2 * PIPE_CAPACITY
 
 CREATE = "/v2/sandboxes"
 CONNECT = "/v2/sandboxes/{sandbox_id}/connect"

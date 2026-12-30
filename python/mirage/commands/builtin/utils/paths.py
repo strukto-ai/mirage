@@ -38,13 +38,8 @@ from mirage.types import (
     PathSpec,
     StatFn,
 )
-from mirage.utils.path import (
-    CycleError,
-    dot_prefixes,
-    norm,
-    parent,
-    resolve_path,
-)
+from mirage.utils.errors import CycleError
+from mirage.utils.path import dot_prefixes, norm, parent, resolve_path
 from mirage.view.types import LinkView, ReaddirPath, StatPath
 from mirage.workspace.files import Files
 
@@ -491,7 +486,7 @@ async def dot_refusal(
         dotted, resolve_path(path.virtual, "/"), follow
     ):
         return None
-    name = path.raw_path or path.virtual
+    name = path.raw_path
     proved: list[str] = []
     try:
         prefixes = dot_prefixes(dotted, follow)

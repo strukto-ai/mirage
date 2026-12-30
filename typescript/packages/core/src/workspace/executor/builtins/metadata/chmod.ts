@@ -17,12 +17,12 @@ import { UsageError } from '../../../../commands/errors.ts'
 import { specOf } from '../../../../commands/spec/builtins.ts'
 import { compileSpec, expandLong } from '../../../../commands/spec/compile.ts'
 import { missingOperandError, usageHint } from '../../../../commands/spec/usage.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { isRefusal } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { FileStat, FileType, PathSpec } from '../../../../types.ts'
-import { DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, parseChmod } from '../../../../utils/mode.ts'
+import { parseChmod } from '../../../../utils/mode.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -44,6 +44,7 @@ import {
   walkedName,
   walkStats,
 } from './metadata.ts'
+import { DEFAULT_DIR_MODE, DEFAULT_FILE_MODE } from '../../../../utils/constants.ts'
 
 // chmod's report for one file, worded as GNU chmod 9.7 prints it. Mirrors
 // Python's mode_line.
@@ -165,7 +166,7 @@ export async function handleChmod(
       const error = missingOperandError('chmod', null)
       return fail('chmod', `${error.message}\n`, error.exitCode)
     }
-    const source = await referenceStat(links, dispatch, 'chmod', reference)
+    const source = await referenceStat(dispatch, 'chmod', reference)
     if (!(source instanceof FileStat)) return source
     const copied =
       source.mode ?? (source.type === FileType.DIRECTORY ? DEFAULT_DIR_MODE : DEFAULT_FILE_MODE)

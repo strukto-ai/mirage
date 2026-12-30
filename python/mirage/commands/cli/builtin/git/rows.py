@@ -13,41 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
-from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    Delta,
+    DiffLine,
+    RepoLocation,
+    Side,
+)
 from mirage.io.types import ByteSource
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
-
-# One comparison: the old side's entries, then the new side's.
-Side = tuple[Tree, Tree]
-
-
-@dataclass(frozen=True, slots=True)
-class Delta:
-    """One path a comparison changed, as the row git hands over.
-
-    Unpaired: a rename is the delete of its source and the add of its
-    destination, two rows each naming its own path, so a hide drops
-    either side alone and the renderer pairs only what is left.
-
-    Args:
-        path (PathSpec): where the entry sits in the session's tree.
-        name (bytes): Git's repository-relative name.
-        old (TreeEntry | None): (mode, id) before; None when
-            added.
-        new (TreeEntry | None): (mode, id) after; None when
-            deleted.
-        side (int): which of the command's comparisons it belongs to.
-    """
-
-    path: PathSpec
-    name: bytes
-    old: TreeEntry | None
-    new: TreeEntry | None
-    side: int = 0
 
 
 def entry_path(location: RepoLocation, name: bytes) -> PathSpec:
@@ -106,23 +81,10 @@ def shown_sides(shown: Iterable[Delta], count: int) -> list[Side]:
     return sides
 
 
-@dataclass(frozen=True, slots=True)
-class Line:
-    """One line a listing prints, and the entry it names.
-
-    Args:
-        path (PathSpec): where the entry sits in the session's tree.
-        text (str): the line as printed, terminator included.
-    """
-
-    path: PathSpec
-    text: str
-
-
-async def printed(shown: list[Line]) -> ByteSource | None:
+async def printed(shown: list[DiffLine]) -> ByteSource | None:
     """A listing's lines, those the session sees, in order.
 
     Args:
-        shown (list[Line]): the rows the command boundary kept.
+        shown (list[DiffLine]): the rows the command boundary kept.
     """
     return encode_text("".join(row.text for row in shown)) or None

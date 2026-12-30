@@ -16,31 +16,7 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { Tree, TreeEntry } from './tree.ts'
-import type { RepoLocation } from './types.ts'
-
-/** One comparison: the old side's entries, then the new side's. */
-export type Side = readonly [Tree, Tree]
-
-/**
- * One path a comparison changed, as the row git hands over.
- *
- * Unpaired: a rename is the delete of its source and the add of its
- * destination, two rows each naming its own path, so a hide drops either side
- * alone and the renderer pairs only what is left. Mirrors Python's `Delta`.
- */
-export interface Delta {
-  /** Where the entry sits in the session's tree. */
-  readonly path: PathSpec
-  /** Git's repository-relative name. */
-  readonly name: string
-  /** The entry before; null when added. */
-  readonly old: TreeEntry | null
-  /** The entry after; null when deleted. */
-  readonly new: TreeEntry | null
-  /** Which of the command's comparisons it belongs to. */
-  readonly side: number
-}
+import type { RepoLocation, Delta, DiffLine, Side } from './types.ts'
 
 /** Where a repository entry sits in the session's tree. */
 export function entryPath(location: RepoLocation, name: string): PathSpec {
@@ -83,16 +59,8 @@ export function shownSides(shown: readonly Delta[], count: number): Side[] {
   return sides
 }
 
-/** One line a listing prints, and the entry it names. Mirrors Python's `Line`. */
-export interface Line {
-  /** Where the entry sits in the session's tree. */
-  readonly path: PathSpec
-  /** The line as printed, terminator included. */
-  readonly text: string
-}
-
 /** A listing's lines, those the session sees, in order. */
-export function printed(shown: Line[]): Promise<ByteSource | null> {
+export function printed(shown: DiffLine[]): Promise<ByteSource | null> {
   const text = shown.map((row) => row.text).join('')
   return Promise.resolve(text === '' ? null : encodeText(text))
 }

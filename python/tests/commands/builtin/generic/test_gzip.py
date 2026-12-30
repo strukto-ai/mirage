@@ -24,9 +24,9 @@ from mirage.commands.builtin.generic.gzip import (
     gzip_generic,
     parse_flags,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS

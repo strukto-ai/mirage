@@ -14,7 +14,6 @@
 
 import { keepVersions } from '../../cache/file/io.ts'
 import { drainBudget, type FileCacheMixin } from '../../cache/file/mixin.ts'
-import { Unshared } from '../../cache/errors.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { type KeyHold, KeyLock } from '../../cache/lock.ts'
 import { KEPT_TTL } from '../../cache/staged/constants.ts'
@@ -47,7 +46,6 @@ import {
   whilePaused,
   effectivePathMode,
   explaining,
-  getCurrentSession,
   hiddenRefusal,
   liveCallers,
   liveSessions,
@@ -57,19 +55,16 @@ import {
 } from '../../context/session_context.ts'
 import {
   confirmMissing,
-  dotWalkError,
   eacces,
   ebusy,
   edquot,
   eexist,
   einval,
   eisdir,
-  eloop,
   enoent,
   enotdir,
   enotempty,
   enotsup,
-  erofs,
   exdev,
   staleWrite,
   isConfirmedMissing,
@@ -81,38 +76,31 @@ import {
   isMissError,
   isMissingOp,
   isMissingPath,
-  MissingPathError,
   noMount,
   noXattr,
   walkDeclined,
-  walkRefusal,
+  MissingPathError,
 } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import { type FsError, SearchIndexError } from '../../errors/types.ts'
 import {
   Checked,
   type HeldRow,
-  type Spelling,
   StatAnswer,
-  type StatFields,
-  type Subject,
-  SubjectKind,
   type TreeEntry,
   WHICH_DST,
   WHICH_PATH,
   WalkEvent,
   type WalkEventRow,
-  WalkOps,
-  WalkRefusal,
 } from '../../rs/namespace.ts'
 import { visibilityConfig } from '../../rs/policy.ts'
 import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
-import { type Egress, liveEgress, runWithEgress } from '../../io/gateway.ts'
+import { liveEgress, runWithEgress } from '../../io/gateway.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { closeQuietly, ensureStream } from '../../io/stream.ts'
 import { type ByteSource, materialize } from '../../io/types.ts'
-import { IOResult, type OpenedStat, type OpReport, PipeStream } from '../../io/types.ts'
+import { IOResult, type OpReport, PipeStream } from '../../io/types.ts'
 import {
   activeRecords,
   adopt,
@@ -128,7 +116,7 @@ import {
   startOp,
 } from '../../observe/context.ts'
 import type { LostPaths, OpRecord } from '../../observe/record.ts'
-import { RETRACT_FINGERPRINT_OPS, WRITE_FINGERPRINT_OPS } from '../../observe/record.ts'
+import { RETRACT_FINGERPRINT_OPS, WRITE_FINGERPRINT_OPS } from '../../observe/constants.ts'
 import { Boundary } from '../../policy/boundary.ts'
 import { walkBound } from '../../policy/builtin/output_cap.ts'
 import { METADATA_OPS } from '../../policy/constants.ts'
@@ -138,14 +126,8 @@ import { Policies, PolicyDenied } from '../../policy/index.ts'
 import type { DryRun, EntryGate, VfsExplanation } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
-import {
-  DESCRIPTOR_FOLDER_LINK,
-  DESCRIPTOR_FOLDER_TARGET,
-  DESCRIPTOR_PATHS,
-  DESCRIPTOR_ROOTS,
-  FD_STDIN,
-} from '../../shell/constants.ts'
-import { type FileDescription, openedStats } from '../../shell/descriptors.ts'
+import { DESCRIPTOR_ROOTS } from '../../shell/constants.ts'
+import type { FileDescription } from '../../shell/descriptors.ts'
 import type { Visibility } from '../../types.ts'
 import {
   type CacheFacts,
@@ -170,17 +152,11 @@ import {
 import { abortable } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { runWithSystemClock, systemNow } from '../../utils/clock.ts'
-import { epochToIso, Made, nowIso } from '../../utils/dates.ts'
+import { Made, nowIso } from '../../utils/dates.ts'
 import { getExtension } from '../../utils/filetype.ts'
-import {
-  hiddenUnder,
-  landedBelow,
-  moveReveals,
-  pathVisible,
-  visibleLinks,
-} from '../../utils/hidden.ts'
+import { hiddenUnder, moveReveals, pathVisible, visibleLinks } from '../../utils/hidden.ts'
 import { mountKey, underPath } from '../../utils/key_prefix.ts'
-import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '../../utils/path.ts'
+import { norm, normDir, ownerPrefix, parent, posixNormpath } from '../../utils/path.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import {
@@ -209,17 +185,13 @@ import {
   DIRECTORY_OPEN_OPS,
   DISPATCH_READ_OPS,
   DISPATCH_WRITE_OPS,
-  ENTRY_CREATE_OPS,
-  FILE_CREATE_OPS,
   HELD_DECLINED_OPS,
   HELD_WRITE_OPS,
-  HIDDEN_CREATE_OPS,
   HIDE_FILTERED_OPS,
   LINK_ENTRY_OPS,
   MISS_OPS,
   NAMESPACE_TABLE_OPS,
   NATIVE_WALK_OPS,
-  NO_FOLLOW_OPS,
   POLICY_WRITE_OPS,
   READ_SHORTCUT_OPS,
   READ_STAND_IN_OPS,
@@ -230,18 +202,50 @@ import {
   UNLINKING_OPS,
   XATTR_OPS,
 } from './constants.ts'
-import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
+import { ReadBatch } from './read_batch.ts'
 import {
   BatchCollector,
   FileBatch,
   type PageOrder,
   SearchCursor,
-  type SearchPage,
   traceSearch,
 } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
+import { CycleError } from '../../utils/errors.ts'
+import type { HeldFile, SearchPage } from './types.ts'
+import { READ_AHEAD_BYTES, READ_AHEAD_HELD } from '../planner/constants.ts'
+import {
+  type Call,
+  unfollowed,
+  seenHeld,
+  spelledUnder,
+  joined,
+  checkMoved,
+  lists,
+  readWindow,
+  validateReadWindow,
+  wholeRead,
+  lineNames,
+  probeAnswer,
+  actingSessionId,
+  type SearchAnswer,
+} from './call.ts'
+import {
+  sized,
+  sizedTree,
+  visibleEntries,
+  visibleAnswer,
+  answerPaths,
+  patched,
+  withoutContent,
+} from './answers.ts'
+import { judge, WALK_OPS, spelling, applyEvent } from './walk_events.ts'
+import { openedPath, writtenFiles, opened, losingName, carryOpened } from './opened.ts'
+import { UNHELD, collected, awaitAll, landingLocation, cutShort } from './landing.ts'
+import { mkdirOnReadOnly, madeAbove } from './mkdir.ts'
+import { fitsReadAhead, answered, fillAlone } from './read_ahead.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.dispatcher')
 
@@ -253,38 +257,6 @@ const logger = getLogger('mirage.workspace.dispatcher.dispatcher')
 function appendsNothing(name: string, args: readonly unknown[]): boolean {
   const data = args[0]
   return name === 'append' && data instanceof Uint8Array && data.byteLength === 0
-}
-
-/**
- * Drop listing entries the bound session hides.
- *
- * Entry shapes vary by backend (bare names, trailing-slash names, full
- * paths), so each is keyed by its final segment against the listed
- * directory, the same normalization `mergeReaddir` dedups by.
- */
-function visibleEntries(entries: string[], parent: string, vis = sessionVisibility()): string[] {
-  if (vis?.paths == null) return entries
-  const base = rstripSlash(parent)
-  return entries.filter((e) => {
-    const trimmed = rstripSlash(e)
-    const name = trimmed.slice(trimmed.lastIndexOf('/') + 1)
-    return pathVisible(vis, `${base}/${name}`)
-  })
-}
-
-/**
- * Judge names in a folder a rename moves by both of their places, and return
- * those with something below them still to judge; an empty name is the folder
- * itself, the default.
- *
- * Refused is a name that would land where the session sees nothing, or that a
- * path rule covers at one of the two places only. Mirrors Python's
- * `_check_moved`.
- */
-function checkMoved(call: Call, src: string, dst: string, names?: readonly string[]): string[] {
-  const below = landedBelow(call.vis, src, dst, names)
-  if (below === null) throw eacces(call.path.virtual)
-  return [...new Set([...below, ...(call.ruleGate?.checkMoved(src, dst, names) ?? [])])]
 }
 
 /**
@@ -303,65 +275,12 @@ async function isDirectory(mount: MountEntry, path: PathSpec): Promise<boolean> 
 }
 
 /**
- * A one-call read's answer without the entries the session hides: what the
- * walk the read stands in for would see, since every call it makes reads a
- * hidden path as absent. A `read_tree` answer keeps the entries left visible,
- * keyed below `path`, and `files_containing` keeps the visible files.
- * Mirrors Python's `_visible_answer`.
- */
-function visibleAnswer(
-  name: string,
-  vis: Visibility | null,
-  path: PathSpec,
-  result: unknown,
-): unknown {
-  if (name === 'read_tree') {
-    const base = rstripSlash(path.virtual)
-    return new Map(
-      [...(result as Map<string, FileStat>)].filter(([key]) => pathVisible(vis, `${base}/${key}`)),
-    )
-  }
-  return (result as PathSpec[]).filter((hit) => pathVisible(vis, hit.virtual))
-}
-
-/**
  * Whether a mount may refuse a command that reads every file under a
  * directory: its VFS defines `beforeFullWalk`, or the command walks it
  * under a `walkLimit` (`limit`). Mirrors Python's `_guards_walks`.
  */
 function guardsWalks(vfs: VFS, limit: number): boolean {
   return vfs.supports('before_full_walk') || limit >= 0
-}
-
-/**
- * Whether a read-ahead fetches `path`, asked of the mount's index alone: a
- * file its listing sizes within READ_AHEAD_BYTES, and where the store reads a
- * batch, also a file the listing does not size. Mirrors Python's
- * `_fits_read_ahead`.
- */
-function fitsReadAhead(entry: FileStat | null, batched: boolean): boolean {
-  if (entry !== null && entry.type === FileType.DIRECTORY) return false
-  const size = entry?.size ?? null
-  return size === null ? batched : size <= READ_AHEAD_BYTES
-}
-
-/**
- * The bytes a batch read answered for `virtual`, null when it left the file
- * out. A failed batch is `Unshared`: a read of the file that joined the
- * read-ahead fetches its own, since the file's own read can succeed where the
- * batch failed. Mirrors Python's `_answered`.
- */
-export async function answered(
-  batch: Promise<Map<string, Uint8Array>>,
-  virtual: string,
-): Promise<Uint8Array | null> {
-  let answers: Map<string, Uint8Array>
-  try {
-    answers = await batch
-  } catch (err) {
-    throw new Unshared(`read-ahead batch failed: ${String(err)}`)
-  }
-  return answers.get(virtual) ?? null
 }
 
 /**
@@ -374,41 +293,6 @@ function recordOf(
   virtual: string,
 ): OpRecord | undefined {
   return [...records].reverse().find((rec) => ops.has(rec.op) && rec.path === virtual)
-}
-
-/**
- * Whether a backend listing holds the final name of `virtual`. Compared on
- * the final segment, because backends disagree on entry shape: bare names,
- * a trailing slash to mark a directory, or full paths. The same
- * normalization `mergeReaddir` dedupes on. Mirrors Python's `_lists`.
- */
-function lists(listing: readonly string[], virtual: string): boolean {
-  const trimmed = rstripSlash(virtual)
-  const name = trimmed.slice(trimmed.lastIndexOf('/') + 1)
-  return listing.some((entry) => {
-    const segments = rstripSlash(entry).split('/')
-    return segments[segments.length - 1] === name
-  })
-}
-
-// A call a staged unit's stage leaves to the store. Mirrors Python's
-// `_UNHELD`.
-const UNHELD: unique symbol = Symbol('unheld')
-
-/**
- * `result`, unless it is a following stat's answer of a link the store
- * reports itself: only the namespace follows a link, so such a link answers
- * as one whose target is gone. Mirrors Python's `_unfollowed`.
- */
-function unfollowed(call: Call, result: unknown): unknown {
-  if (
-    call.name === 'stat' &&
-    !call.noFollow &&
-    result instanceof FileStat &&
-    result.type === FileType.SYMLINK
-  )
-    throw enoent(call.path)
-  return result
 }
 
 /**
@@ -441,182 +325,6 @@ function requestedMetadata(kwargs: OpKwargs | undefined, path: PathSpec): Metada
     : MetadataFields.ALL
 }
 
-/**
- * `row` with the fields the namespace sets on it, its modified time written as
- * the stamp a row carries. Mirrors Python's `_patched`.
- */
-function patched(row: FileStat, fields: StatFields): FileStat {
-  const { modified, ...rest } = fields
-  return row.with(modified === undefined ? rest : { ...rest, modified: epochToIso(modified) })
-}
-
-/**
- * `result` as the unit that holds files on its mount sees it: a listing names
- * the files it holds there, spelled as the listing spells its own
- * (`spelledUnder`). Mirrors Python's `_seen_held`.
- */
-function seenHeld(stage: Stage | null, call: Call, result: unknown): unknown {
-  if (stage === null || stage.size === 0) return result
-  if (call.name !== 'readdir' || !Array.isArray(result)) return result
-  const listing = result as string[]
-  const names = spelledUnder(
-    call,
-    stage.namesIn(call.path.virtual).filter((virtual) => !lists(listing, virtual)),
-  )
-  return names.length > 0 ? [...listing, ...names] : result
-}
-
-/**
- * Await every write of a landing, then throw what the first that failed
- * threw: none outlives the names the landing holds, so a later write to one
- * of them never lands under an earlier one still running. Mirrors Python's
- * `_await_all`.
- */
-async function awaitAll(work: readonly Promise<unknown>[]): Promise<void> {
-  const settled = await Promise.allSettled(work)
-  for (const outcome of settled) {
-    if (outcome.status === 'rejected') throw outcome.reason
-  }
-}
-
-/**
- * Where a mount keeps the bytes a landing writes, as its storage location
- * names it; empty for a backend that names none (Box, Dropbox), which a
- * restart cannot tell from another account or folder of the same service, so
- * it writes nothing there. Mirrors Python's `_landing_location`.
- */
-function landingLocation(mount: MountEntry): string {
-  return mount.vfs.storageLocation() ?? ''
-}
-
-/**
- * Whether a crash could cut a landing off with some of its files written: it
- * takes more than one request. One file takes one, and so does one mount
- * whose store writes every file in one batch. Mirrors Python's `_cut_short`.
- */
-function cutShort(files: readonly StagedFile[], mounts: ReadonlyMap<string, MountEntry>): boolean {
-  if (files.length === 1) return false
-  const [only, ...others] = [...mounts.values()]
-  if (only === undefined || others.length > 0) return true
-  return !only.batchesWrite() || files.some((held) => held.appended)
-}
-
-/**
- * A streamed write's bytes, whole, for a unit to hold: a stream longer than
- * every unit may hold together refuses the write with EDQUOT before the rest
- * is read. Each chunk is copied as it comes, so a producer that reuses its
- * buffer does not change what is held. Mirrors Python's `_collected`.
- */
-async function collected(data: unknown, limit: number, path: PathSpec): Promise<Uint8Array> {
-  if (data instanceof Uint8Array) return data
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for await (const chunk of data as AsyncIterable<Uint8Array>) {
-      size += chunk.byteLength
-      if (size > limit) throw edquot(path)
-      chunks.push(new Uint8Array(chunk))
-    }
-  } finally {
-    await closeQuietly(data as ByteSource)
-  }
-  return concat(chunks)
-}
-
-/**
- * Where a descriptor's name leads (`/dev/stdout`): the file the running command
- * has open there, or its stream's entry in `/dev`. Any other path is itself. A
- * closed stdout or stderr has no entry, which is ENOENT, and nor has one of a
- * session other than `owner`: without task isolation the async context's caller
- * may be another session's. Mirrors Python's _opened_path.
- */
-function openedPath(path: PathSpec, caller: Caller, owner?: string): PathSpec {
-  const own = owner === undefined || caller.session?.sessionId === owner
-  const opened = own ? namedOpen(path.virtual, caller) : null
-  if (opened === null) {
-    if (
-      caller.enclosing !== null &&
-      Object.hasOwn(DESCRIPTOR_PATHS, path.virtual) &&
-      DESCRIPTOR_PATHS[path.virtual] !== FD_STDIN
-    )
-      throw enoent(path)
-    return path
-  }
-  const { virtual, directory, vfsPath } =
-    opened instanceof PathSpec
-      ? opened
-      : PathSpec.fromStrPath(path.virtual.replace(DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK))
-  return new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
-}
-
-/**
- * The files the redirects and the shells around a call write
- * (`Caller.streamed`), each once. Mirrors Python's _written_files.
- */
-function writtenFiles(caller: Caller): FileDescription[] {
-  return [...new Set(caller.streamed.flatMap((files) => [...files.descriptions()]))]
-}
-
-/** The stats of the files the caller's redirects and its session's `exec`
- * opened to read. Mirrors Python's _opened. */
-function opened(caller: Caller): OpenedStat[] {
-  const held = [...caller.reading]
-  if (caller.session !== null)
-    held.push(...openedStats([...caller.session.descriptors.values()].map((slot) => slot.source)))
-  return held
-}
-
-/**
- * The opened files an op is about to take the name from, each with the stat
- * it has while the name still leads to it: one the op removes, itself or
- * through a directory above, and one another file is renamed over. `src` is
- * what the op renames or removes, `to` where a rename puts it. Mirrors
- * Python's _losing_name.
- */
-async function losingName(
-  reading: readonly OpenedStat[],
-  src: string,
-  to: string | null,
-): Promise<[OpenedStat, FileStat | null][]> {
-  const taken: [OpenedStat, FileStat | null][] = []
-  for (const stat of reading) {
-    const at = stat.where.virtual
-    const removed = to === null && ownerPrefix([src], at) !== null
-    const replaced =
-      to !== null && ownerPrefix([src], at) === null && ownerPrefix([to], at) !== null
-    if (removed || replaced) taken.push([stat, await stat()])
-  }
-  return taken
-}
-
-/**
- * Once the op ran: each opened file it took the name from keeps the stat it
- * had, and each a rename moved, itself or through a directory above, is asked
- * at its new name, as a descriptor holds its file wherever the name goes.
- * shortcut: only the line's own ops are seen, as `carry` sees them.
- * Mirrors Python's _carry_opened.
- */
-function carryOpened(
-  reading: readonly OpenedStat[],
-  taken: readonly [OpenedStat, FileStat | null][],
-  src: string,
-  to: string | null,
-): void {
-  for (const [stat, found] of taken) stat.keep(found)
-  if (to === null) return
-  for (const stat of reading) {
-    const at = stat.where.virtual
-    if (ownerPrefix([src], at) !== null)
-      stat.where = PathSpec.fromStrPath(to + at.slice(src.length))
-  }
-}
-
-// The id of the session this dispatcher serves, empty for the unbound host
-// view; the same binding the hides and modes above read.
-function sessionId(): string {
-  return getCurrentSession()?.sessionId ?? ''
-}
-
 /** The cache facts of the mount that owns a path, uncacheable without one. */
 function factsOf(mount: MountEntry | null): CacheFacts {
   if (mount === null || mount.retiring || !mount.cachesReads) {
@@ -627,99 +335,6 @@ function factsOf(mount: MountEntry | null): CacheFacts {
     ttl: mount.read.ttl,
     keepsVersions: keepsVersions(mount.write),
   }
-}
-
-/**
- * Answer a mkdir on a read-only region the way the filesystem would. A
- * read-only filesystem refuses only a create it would really make, so the
- * answer is whatever the create runs into first, walking the components from
- * the mount root: a missing one is refused with EROFS, a file in the chain is
- * ENOTDIR, an existing leaf is EEXIST, and `mkdir -p` of a directory that is
- * already there succeeds. The blamed path is the first component that would
- * have been made, as GNU's `mkdir -p` names it (`'/ro/n'` for `/ro/n/m`).
- * Pinned against GNU coreutils 9.7 on a read-only tmpfs. Mirrors Python's
- * `_mkdir_on_read_only`.
- */
-async function mkdirOnReadOnly(
-  stat: (path: PathSpec) => Promise<FileStat>,
-  prefix: string,
-  mode: MountMode,
-  path: PathSpec,
-  parents: boolean,
-  access?: SessionAccess,
-): Promise<void> {
-  const base = rstripSlash(prefix)
-  const leaf = rstripSlash(path.virtual) || '/'
-  if (leaf !== base && !leaf.startsWith(base + '/')) {
-    throw erofs(path.virtual, `mount ${prefix} is read-only`)
-  }
-  const parts = leaf
-    .slice(base.length)
-    .split('/')
-    .filter((part) => part !== '')
-  const chain = parts.map((_, index) =>
-    PathSpec.fromStrPath(`${base}/${parts.slice(0, index + 1).join('/')}`),
-  )
-  for (const [index, component] of chain.entries()) {
-    let row: FileStat
-    try {
-      row = await stat(component)
-    } catch (err) {
-      if (!isEnoent(err)) throw err
-      if (!parents && index < chain.length - 1) throw enoent(path.virtual)
-      const blame =
-        chain
-          .slice(index)
-          .find(
-            (spec) => effectivePathMode(spec.virtual, prefix, mode, access) === MountMode.READ,
-          ) ?? path
-      throw erofs(blame.virtual, `mount ${prefix} is read-only`)
-    }
-    if (row.type !== FileType.DIRECTORY) {
-      if (index === chain.length - 1) throw eexist(path.virtual)
-      throw enotdir(parents ? component.virtual : path.virtual)
-    }
-  }
-  if (!parents) throw eexist(path.virtual)
-}
-
-/**
- * The directories above `path` a `mkdir -p` makes, outermost first: each
- * missing name between the path and the nearest one that exists on its
- * mount. Asked before the create, since after it a directory it made and
- * one that was there look alike. A name that answers anything but ENOENT
- * (a file in the chain) ends the walk, and the create names it. Mirrors
- * Python's `_made_above`.
- */
-async function madeAbove(
-  stat: (path: PathSpec) => Promise<FileStat>,
-  prefix: string,
-  path: PathSpec,
-): Promise<PathSpec[]> {
-  const base = rstripSlash(prefix)
-  const made: PathSpec[] = []
-  let node = parent(rstripSlash(path.virtual))
-  while (node.startsWith(base + '/')) {
-    const spec = PathSpec.fromStrPath(node)
-    try {
-      await stat(spec)
-    } catch (err) {
-      if (isEnoent(err)) {
-        made.push(spec)
-        node = parent(node)
-        continue
-      }
-      logger.debug?.(`mkdir -p walk stops at ${node}: ${String(err)}`)
-    }
-    break
-  }
-  return made.reverse()
-}
-
-/** Ask a command's gate once about each distinct path an op reaches. */
-function judge(gate: EntryGate, ...paths: readonly unknown[]): void {
-  const specs = paths.filter((p): p is PathSpec => p instanceof PathSpec)
-  for (const virtual of new Set(specs.map((p) => p.virtual))) gate.check(virtual)
 }
 
 /**
@@ -755,422 +370,6 @@ function operands(
     if (value instanceof PathSpec) found.push([key, value])
   }
   return found
-}
-
-/** Reject invalid windows before a read can fall back to a full fetch. */
-function validateReadWindow(path: PathSpec, kwargs: OpKwargs): void {
-  const { offset = 0, size = null } = kwargs
-  if (
-    typeof offset !== 'number' ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    (size !== null &&
-      (typeof size !== 'number' ||
-        !Number.isSafeInteger(size) ||
-        size < 0 ||
-        size > 2 ** 53 - offset))
-  )
-    throw einval(path)
-}
-
-/** The byte window a read asked for, whole file when it asked none. */
-function readWindow(kwargs: OpKwargs | undefined): [number, number | null] {
-  return [
-    typeof kwargs?.offset === 'number' ? kwargs.offset : 0,
-    typeof kwargs?.size === 'number' ? kwargs.size : null,
-  ]
-}
-
-/**
- * Warm the read cache with one file's own read, holding a permit of the
- * mount's `limiter` while it reads. Mirrors Python's `_fill_alone`.
- */
-async function fillAlone(
-  manager: CacheManager,
-  mount: MountEntry,
-  path: PathSpec,
-  limiter: ConcurrencyLimiter,
-  access: SessionAccess | undefined,
-): Promise<void> {
-  const release = await limiter.acquire()
-  try {
-    const filetype = getExtension(path.virtual)
-    await manager.fill(path, () =>
-      mount.call('read', path.virtual, [], filetype === null ? {} : { filetype }, access),
-    )
-  } finally {
-    release()
-  }
-}
-
-/** A search hit's row without its bytes, once they are served or let go. */
-function withoutContent(entry: FileEntry): FileEntry {
-  return entry.stat === undefined ? { path: entry.path } : { path: entry.path, stat: entry.stat }
-}
-
-/** A read's kwargs with its range, and the version the range is pinned to, dropped: the whole file. */
-function wholeRead(kwargs: OpKwargs): OpKwargs {
-  return Object.fromEntries(
-    Object.entries(kwargs).filter(
-      ([key]) => key !== 'offset' && key !== 'size' && key !== 'version',
-    ),
-  ) as OpKwargs
-}
-
-/**
- * A stat row with the length the file cache holds, when the backend named
- * none. An API mount cannot size a file without fetching it, so once a read
- * kept its bytes, their length is the size, for every caller of the
- * dispatcher (a command, `ws.vfs`, FUSE, a runtime's `fs.stat`). The length
- * alone, read without revalidating: it serves no content. Mirrors Python's
- * `_sized`.
- */
-async function sized(mount: MountEntry, path: PathSpec, row: unknown): Promise<unknown> {
-  const manager = mount.cacheManager
-  if (
-    !(row instanceof FileStat) ||
-    row.type !== FileType.FILE ||
-    row.size !== null ||
-    manager === null
-  )
-    return row
-  const [size] = await manager.cachedSizes([path])
-  return size == null ? row : row.with({ size })
-}
-
-/**
- * A subtree read with each row sized as `sized` sizes a stat, so a walk
- * answered from it reads the sizes its stats would, in one ask of the file
- * cache. Mirrors Python's `_sized_tree`.
- */
-async function sizedTree(
-  mount: MountEntry,
-  path: PathSpec,
-  tree: Map<string, FileStat>,
-): Promise<Map<string, FileStat>> {
-  const manager = mount.cacheManager
-  const unsized = [...tree].filter(([, row]) => row.type === FileType.FILE && row.size === null)
-  if (manager === null || unsized.length === 0) return tree
-  const base = rstripSlash(path.virtual)
-  const sizes = await manager.cachedSizes(
-    unsized.map(([rel]) => PathSpec.fromStrPath(`${base}/${rel}`)),
-  )
-  const out = new Map(tree)
-  unsized.forEach(([rel, row], i) => {
-    const size = sizes[i]
-    if (size != null) out.set(rel, row.with({ size }))
-  })
-  return out
-}
-
-/** Index each operation by all the path-walk rules it requires. */
-function indexWalkOps(): ReadonlyMap<string, number> {
-  const ops = new Map<string, number>()
-  for (const [member, names] of [
-    [WalkOps.NO_FOLLOW, NO_FOLLOW_OPS],
-    [WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS],
-    [WalkOps.DESTINATION, DESTINATION_OPS],
-    [WalkOps.COPY, COPY_OPS],
-    [WalkOps.FILE_CREATE, FILE_CREATE_OPS],
-    [WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS],
-    [WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS],
-  ] as const) {
-    for (const name of names) ops.set(name, (ops.get(name) ?? 0) | member)
-  }
-  return ops
-}
-
-const WALK_OPS = indexWalkOps()
-
-/** A path's spellings as the walk reads them. Mirrors Python's `_spelling`. */
-function spelling(path: PathSpec): Spelling {
-  return [path.virtual, path.rawPath, path.dotted, path.walkError !== null]
-}
-
-/** The error a walk refusal raises. Mirrors Python's `_refusal`. */
-function refusal(code: number, subject: PathSpec | string): Error {
-  switch (code) {
-    case WalkRefusal.ENOENT:
-      return enoent(subject)
-    case WalkRefusal.EACCES:
-      return eacces(subject)
-    case WalkRefusal.EISDIR:
-      return eisdir(subject)
-    case WalkRefusal.ENOTDIR:
-      return enotdir(subject)
-    case WalkRefusal.EINVAL:
-      return einval(subject)
-    case WalkRefusal.EEXIST:
-      return eexist(subject)
-    case WalkRefusal.ELOOP:
-      return eloop(subject)
-    case WalkRefusal.DOT_ENOENT:
-      return dotWalkError(subject, 'ENOENT')
-    case WalkRefusal.DOT_ENOTDIR:
-      return dotWalkError(subject, 'ENOTDIR')
-    default:
-      return walkRefusal(subject as PathSpec)
-  }
-}
-
-/**
- * What a walk event names: an argument as typed, walked or followed, or a
- * spelling of its own. Mirrors Python's `_subject_of`.
- */
-function subjectOf(subject: Subject, slots: ReadonlyMap<number, PathSpec[]>): PathSpec | string {
-  const [kind, named] = subject
-  if (kind === SubjectKind.TEXT) return named as string
-  const held = slots.get(named as number)?.[kind]
-  if (held === undefined) throw new Error(`the walk named no argument ${String(named)}`)
-  return held
-}
-
-/**
- * Apply one walk event that names arguments: the gate's question, a refusal,
- * or an argument's walked or followed spelling. Mirrors Python's `_apply_event`.
- */
-function applyEvent(
-  event: WalkEventRow,
-  slots: Map<number, PathSpec[]>,
-  gate: EntryGate | null,
-): void {
-  switch (event[0]) {
-    case WalkEvent.JUDGE:
-      if (gate !== null) {
-        const named = event[1] as readonly Subject[]
-        judge(gate, ...named.map((subject) => subjectOf(subject, slots)))
-      }
-      return
-    case WalkEvent.REFUSE: {
-      const [, code, subject] = event as readonly [number, number, Subject]
-      throw refusal(code, subjectOf(subject, slots))
-    }
-    case WalkEvent.WALKED: {
-      const [, which, path] = event as readonly [number, number, string]
-      const spec = PathSpec.fromStrPath(path)
-      const slot = slots.get(which) ?? []
-      slot[1] = spec
-      slot[2] = spec
-      return
-    }
-    case WalkEvent.FOLLOWED: {
-      const [, which, path] = event as readonly [number, number, string]
-      const slot = slots.get(which) ?? []
-      slot[2] = PathSpec.fromStrPath(path)
-      return
-    }
-    default:
-      return
-  }
-}
-
-/**
- * One op on its way through the dispatcher, as the stages hand it on. Mirrors
- * Python's `_Call`.
- */
-interface Call {
-  readonly caller: Caller | undefined
-  /**
-   * The egress the op runs under, taken as it starts, before any other call
-   * can bind its own: a stream it hands back opens its connections there.
-   */
-  egress: Egress | null
-  readRecords: OpRecord[]
-  /** The provider was allowed to return partial metadata. */
-  projected?: boolean
-  readonly name: string
-  /** The op's path: walked, then followed. */
-  path: PathSpec
-  /** The path as the caller named it. */
-  readonly typed: PathSpec
-  /** A rename's walked destination. */
-  dst: PathSpec | null
-  /** The op's positional arguments; the operand walk replaces path ones. */
-  args: readonly unknown[] | undefined
-  /** The op's arguments; `follow` consumes `nofollow`. */
-  kwargs: Record<string, unknown> | undefined
-  /** The session's view, read once at the dispatcher. */
-  readonly vis: Visibility | null
-  readonly ruleGate: EntryGate | null
-  readonly report: OpReport | undefined
-  readonly issuer: symbol | undefined
-  /** Whether the op acts on the final name itself. */
-  readonly noFollow: boolean
-  /**
-   * Whether policy judges the op a write: set from the op's name by the
-   * walk, and from the VFS's own declaration at admission.
-   */
-  write: boolean
-  /** Whether a read is answered as it is pulled. */
-  stream: boolean
-  /** The reader intends to drain this stream. */
-  consumeAll?: boolean
-  checkRemaining?: (remaining: number) => void
-  /** Whether a read skips the file cache, neither served from it nor kept in it. */
-  direct: boolean
-  /**
-   * Whether a read only asks whether the file cache holds a copy: true once the
-   * caller's rule lets the read through, else null; never the bytes, never the
-   * backend.
-   */
-  warm: boolean
-  /**
-   * Whether a stat asks the backend past the mount's index, through a
-   * throwaway store as a `read: fresh` probe does, with the index's rows only
-   * as hints, and reconciles the index and file cache with the answer; it
-   * runs under its path's writer hold, so no write to the path lands between
-   * the two.
-   */
-  fresh: boolean
-  /** A size check may use this command's live fingerprinted stat under the same writer hold. */
-  reuseProbe?: boolean
-  /**
-   * A size check may take the size from a listing this command fetched itself,
-   * as a `fresh` mount does.
-   */
-  reuseListing?: boolean
-  /**
-   * The path before a link at its final name was followed, the one a
-   * listing's names are spelled under; null when nothing was followed.
-   */
-  walked: PathSpec | null
-  /** A write's seat in the batch of writes its caller makes together, null
-   * for a write on its own. */
-  seat: WriteSeat | null
-  /**
-   * Whether the names the write holds are held already, by the landing of a
-   * staged unit that runs it.
-   */
-  namesHeld?: boolean
-  /** Each path argument as typed, walked and followed, by the walk's `WHICH_*` or position. */
-  slots?: Map<number, PathSpec[]>
-  /** A function's other path arguments as typed, by position or keyword. */
-  operands?: readonly [number | string, PathSpec][]
-  /** The op as the walk was asked it. */
-  walkArgs?: readonly [number, Spelling, Spelling | null, readonly Spelling[]]
-  /** The session's visibility as the walk compiles it. */
-  visConfig?: string | null
-  /**
-   * What the follow of the final name and the other arguments' walks found,
-   * to apply once the op gets there; null to ask again.
-   */
-  followEvents?: WalkEventRow[] | null
-}
-
-/**
- * Answer a whole read another cold read of its file fetched as a warm hit is
- * answered: from memory, counting the window it asked for (`served`),
- * recorded with the token that read kept, so the reader's session holds the
- * version it read. Mirrors Python's `_joined`.
- */
-function joined(call: Call, served: Uint8Array, token: string | null): void {
-  memoryAnswered(call.report, served.byteLength)
-  call.readRecords = [
-    finishRecord('read', call.path.virtual, VFSName.RAM, served.byteLength, startOp(), {
-      fingerprint: token,
-    }),
-  ]
-}
-
-/**
- * A listing's names spelled under the directory the caller asked for.
- * Listing a link to a directory, or a directory below one, lists the
- * directory it reaches, and readdir names its children under the path it was
- * handed, every link on it kept, as a walk through the links spells them. A
- * path typed with `..` may name another directory once its links are followed
- * first, so its children keep the walked name. Mirrors Python's
- * `_spelled_under`.
- */
-function spelledUnder(call: Call, entries: string[]): string[] {
-  const reached = rstripSlash(call.path.virtual)
-  let asked = rstripSlash(call.typed.virtual)
-  if (asked !== reached && (call.typed.dotted ?? '').split('/').includes('..')) {
-    asked = rstripSlash((call.walked ?? call.path).virtual)
-  }
-  if (asked === reached) return entries
-  return entries.map((entry) =>
-    entry.startsWith(`${reached}/`) ? asked + entry.slice(reached.length) : entry,
-  )
-}
-
-/**
- * Whether a lookup is of a path the running command's line names. Under
- * `read: fresh` such a path is checked against the backend the first time the
- * command looks it up (`Reconciler.reconcileRead`), whatever it asks first
- * (`ls` lists its operand before it stats it): a metadata command reads no
- * bytes, so the cache gate never checks its operand, and a copy the backend
- * replaced would stay cached. The answer is kept for the command, so its later
- * lookups and the cache gate reuse it. The entries a walk reaches are left to
- * their listings. A lookup meets no rule (`METADATA_OPS`), so the command's
- * gate rides on its caller rather than on the call. Mirrors Python's `_names`.
- */
-function names(call: Call, caller: Caller | null): boolean {
-  return (
-    (call.name === 'stat' || call.name === 'readdir' || call.name === 'exists') &&
-    !call.fresh &&
-    caller?.ruleGate?.judged.has(rstripSlash(call.path.virtual) || '/') === true
-  )
-}
-
-/**
- * What the freshness probe of the running command got from the backend for a
- * stat's path, null when it asked nothing. Under `read: fresh` the probe
- * already asked the backend about the command's operand; asking again resolves
- * through listings the command has not re-checked. A fresh stat asks again
- * unless a size check can pin the read to this command's probe. A cache drop
- * or a write retires that probe before it can answer.
- * Mirrors Python's `_probed`.
- */
-function probed(call: Call, mount: MountEntry): FileStat | null {
-  const manager = mount.cacheManager
-  if (call.name !== 'stat' || manager === null) return null
-  if (
-    call.fresh &&
-    !(call.reuseProbe && mount.vfs.pinsRanges() && mount.readsRanges(call.path.virtual))
-  )
-    return null
-  const row = manager.probedStat(call.path)
-  if (call.fresh && (!row?.fingerprint || (row.size === 0 && !mount.vfs.readProvesFile())))
-    return null
-  return row
-}
-
-/**
- * The virtual path each item of a custom function's answer names, null when
- * the answer is not a list of paths or of records with a `path`. Mirrors
- * Python's `_answer_paths`.
- */
-function answerPaths(result: unknown): string[] | null {
-  if (!Array.isArray(result)) return null
-  const named: string[] = []
-  for (const item of result as unknown[]) {
-    const path =
-      item instanceof PathSpec
-        ? item
-        : typeof item === 'object' && item !== null
-          ? (item as { path?: unknown }).path
-          : undefined
-    if (!(path instanceof PathSpec)) return null
-    named.push(path.virtual)
-  }
-  return named
-}
-
-/** What a grouped answer was asked under, which its rows are checked against. */
-interface SearchAnswer {
-  readonly call: Call
-  readonly mount: MountEntry
-  readonly explicit: boolean
-  readonly scope: string
-  readonly prefix: string
-  readonly version: number | null
-  links: ReturnType<Namespace['symlinkTargets']>
-  count: number
-  readonly searcher: Caller['session']
-  readonly covering: () => boolean
-  readonly policyGeneration: number
-  /** Stop counting the rows, once the command has dropped them. */
-  readonly letGo: () => void
 }
 
 /** Runs a write once the workspace admits it. */
@@ -1275,7 +474,7 @@ export class Dispatcher {
   }
 
   private sessionId(): string {
-    return this.access?.sessionId ?? sessionId()
+    return this.access?.sessionId ?? actingSessionId()
   }
 
   /** The dry run the op is part of: the caller's, else the async context's. */
@@ -2563,8 +1762,8 @@ export class Dispatcher {
       !current(path) ||
       (name === 'read' && !mount.vfs.supports('read')) ||
       (name === 'stat' &&
-        ((mount.read.policy === ReadPolicy.FRESH && names(call, caller)) ||
-          probed(call, mount) !== null))
+        ((mount.read.policy === ReadPolicy.FRESH && lineNames(call, caller)) ||
+          probeAnswer(call, mount) !== null))
     )
       return null
 
@@ -3376,7 +2575,7 @@ export class Dispatcher {
   /**
    * Ask the walk again from its first round's `events` until it needs no
    * more probes, answering each with the dispatcher's own stat, as a chain
-   * walk reads one. Mirrors Python's Dispatcher._probed.
+   * walk reads one. Mirrors Python's Dispatcher.probed.
    */
   private async probed(
     events: WalkEventRow[],
@@ -4464,8 +3663,8 @@ export class Dispatcher {
       } else {
         if (name === 'before_full_walk')
           fullKwargs.files = await this.fullWalkFiles(mount, vfs, call)
-        if (names(call, this.caller)) await this.reconciler.reconcileRead(mount, p.virtual)
-        const answered = probed(call, mount)
+        if (lineNames(call, this.caller)) await this.reconciler.reconcileRead(mount, p.virtual)
+        const answered = probeAnswer(call, mount)
         // A partial row belongs to this call alone. Never seed the mount's
         // shared index or the current command's full-stat probe with it.
         const fields = call.projected
@@ -6160,7 +5359,7 @@ export class Dispatcher {
    * destination is judged on its own turf, since the endpoints need not
    * share one. Also answers the `unlink`, `rename` and no-follow
    * `stat` of a path the node table holds a link for. Mirrors Python's
-   * Dispatcher._namespace_table_op.
+   * Dispatcher._table_call.
    */
   private async tableCall(
     name: string,
@@ -6526,7 +5725,7 @@ export class Dispatcher {
    * filesystem keeps for itself. The listing is sorted, so both hosts
    * and every backend agree on its order. Gated like a setattr: both
    * admission gates fire on the path's turf, and a write needs a
-   * writable turf. Mirrors Python's Dispatcher._xattr_op.
+   * writable turf. Mirrors Python's Dispatcher._answer_xattr.
    *
    * Args:
    *   name: `getxattr`, `listxattr`, `setxattr` or `removexattr`.

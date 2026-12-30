@@ -132,7 +132,12 @@ RULES: tuple[Rule, ...] = (
             "shell",
             "vfs",
         ),
-        shared=("core/api/client", "core/api/constants", "core/api/errors"),
+        shared=(
+            "core/api/client",
+            "core/api/constants",
+            "core/api/errors",
+            "core/api/types",
+        ),
     ),
     Rule(
         "A",
@@ -1167,8 +1172,8 @@ SELFTEST_PY = [
     ),
     (
         "core/planted.py",
-        "from mirage.commands.config import Context",
-        ["mirage.commands.config"],
+        "from mirage.commands.types import Context",
+        ["mirage.commands.types"],
     ),
     (
         "auth/planted.py",
@@ -1251,14 +1256,14 @@ SELFTEST_TS_RULES = [
         "import { HTTPConfig } from '../core/api/config.ts'\n"
         "import { secretStr } from '../vfs/secrets.ts'\n"
         "import type { SlackClient } from '../core/slack/client.ts'\n"
-        "import { Command } from '../commands/config.ts'\n"
+        "import { Command } from '../commands/types.ts'\n"
         "await import('../workspace/files.ts')\n"
         "import '@struktoai/mirage-server'",
         [
             "typescript/packages/core/src/core/api/config.ts",
             "typescript/packages/core/src/vfs/secrets.ts",
             "type typescript/packages/core/src/core/slack/client.ts",
-            "typescript/packages/core/src/commands/config.ts",
+            "typescript/packages/core/src/commands/types.ts",
             "typescript/packages/core/src/workspace/files.ts",
             "typescript/packages/server/src/index.ts",
         ],
@@ -1271,11 +1276,11 @@ SELFTEST_TS_RULES = [
     ),
     (
         "core/src/vfs/planted.ts",
-        "import type { Command } from '../commands/config.ts'\n"
-        "import { type Context } from '../commands/config.ts'",
+        "import type { Command } from '../commands/types.ts'\n"
+        "import { type Context } from '../commands/types.ts'",
         [
-            "type typescript/packages/core/src/commands/config.ts",
-            "typescript/packages/core/src/commands/config.ts",
+            "type typescript/packages/core/src/commands/types.ts",
+            "typescript/packages/core/src/commands/types.ts",
         ],
     ),
 ]

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { JobHandle, JobTable } from '../../../../execution/job/index.ts'
@@ -22,7 +22,8 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { scanOptions } from '../getopt.ts'
 import { builtinUsage } from '../shared.ts'
-import { AMBIGUOUS_SPEC, jobOfOperand, jobOfSpec, jobResult, sessionOf } from '../jobspec.ts'
+import { jobOfOperand, jobOfSpec, jobResult, sessionOf } from '../jobspec.ts'
+import { AMBIGUOUS_SPEC } from '../constants.ts'
 
 /**
  * Drop jobs from the table without stopping them. No operand means the

@@ -26,7 +26,7 @@ import { OffPath, type FoundFile } from '../lookup/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
 import { assignmentWords } from '../executor/builtins/alias/operands.ts'
-import { TEST_NAMES, fileOperands } from '../executor/builtins/condition/operands.ts'
+import { fileOperands } from '../executor/builtins/condition/operands.ts'
 import { commandTree } from '../executor/command/routing.ts'
 import { envSnapshot } from '../session/state.ts'
 import {
@@ -54,6 +54,7 @@ import {
   type CommandGrammar,
 } from './spec_hints.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
+import { TEST_NAMES } from '../executor/builtins/condition/constants.ts'
 
 /**
  * One command's expanded argument vector.

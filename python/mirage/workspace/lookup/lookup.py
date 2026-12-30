@@ -26,7 +26,8 @@ from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import LineExecutorMixin, ProcessExecutorMixin
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.constants import NESTED_SHELLS
-from mirage.utils.path import CycleError, resolve_path
+from mirage.utils.errors import CycleError
+from mirage.utils.path import resolve_path
 from mirage.utils.quote import shell_quote
 from mirage.vfs.bin import BinViewVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader

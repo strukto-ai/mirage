@@ -14,12 +14,11 @@
 
 import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
-import { MAX_BODY_BYTES, MemoryBudget, runWithMemory } from '../../io/memory.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { assert, describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from '../../io/cooperative.ts'
+import { CHUNK_SIZE, MAX_BODY_BYTES } from '../../io/constants.ts'
 import {
-  ERROR_BODY_BYTES,
   NO_RETRY,
   apiRequest,
   readBytes,
@@ -29,12 +28,13 @@ import {
   buildUrl,
   flooredDelay,
   headerDelay,
-  type RetryPolicy,
 } from './client.ts'
 import { ResponseTooLargeError } from './errors.ts'
 import { setCurrentEvaluation } from '../../context/session_context.ts'
 import { EvaluationContext } from '../../workspace/evaluation.ts'
 import { SessionState } from '../../workspace/session/session.ts'
+import { ERROR_BODY_BYTES } from './constants.ts'
+import type { RetryPolicy } from './types.ts'
 
 const TARGET = 'https://api.test/v1/thing'
 

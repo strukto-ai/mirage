@@ -40,9 +40,10 @@ from mirage.core.dropbox.constants import (
     TAKEN,
     TAKEN_BY_FOLDER,
 )
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fingerprint import live_of, token_of
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.errors.fs import enoent, enotempty
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import lift_lost, lost_count, record, start_op

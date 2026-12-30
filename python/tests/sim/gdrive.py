@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
-from mirage.core.google.drive import ITEM_FIELDS
+from mirage.core.google.constants import ITEM_FIELDS
 from mirage.io.types import ByteSource, materialize
 from mirage.utils.ranges import ByteWindow
 

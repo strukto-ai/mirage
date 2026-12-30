@@ -36,13 +36,11 @@ import {
 } from '@struktoai/mirage-core/workspace/agent/descriptions'
 import {
   codeMode as bindCodeMode,
-  type CodeTool,
-  type MCPTool,
-  type ToolResult,
   MirageToolOperations,
   type MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { CodeTool, MCPTool, ToolResult } from '@struktoai/mirage-core/workspace/agent/types'
 
 class DeferredServer implements MCPServer {
   readonly name = 'mirage'

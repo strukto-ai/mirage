@@ -24,7 +24,7 @@ from mirage.errors.types import (
     QuotaExceededError,
     ReadOnlyError,
 )
-from mirage.utils.path import CycleError
+from mirage.utils.errors import CycleError
 
 
 @pytest.mark.parametrize(

@@ -1482,3 +1482,7 @@ def faketime_probe() -> str:
     return (
         f'for p in {paths}; do if [ -f "$p" ]; then echo "$p"; break; fi; done'
     )
+
+
+# What a pipe's reader buffers, as asyncio.create_subprocess_exec sets it.
+STREAM_LIMIT = 2**16

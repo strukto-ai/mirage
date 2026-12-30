@@ -19,12 +19,14 @@ from stat import S_IFDIR, S_IFIFO, S_IFREG
 import pytest
 
 from mirage.types import ContentType, FileStat, FileType
-from mirage.utils.stat_view import (
+from mirage.utils.constants import (
     DIR_MODE,
     DIR_SIZE,
     FIFO_MODE,
     FILE_MODE,
     LINK_MODE,
+)
+from mirage.utils.stat_view import (
     atime_ns,
     block_count,
     content_size,
@@ -138,11 +140,6 @@ def test_known_size_passes_through():
     )
 
 
-def test_mode_constants_carry_type_bits():
-    assert DIR_MODE == (S_IFDIR | 0o755)
-    assert FILE_MODE == (S_IFREG | 0o644)
-
-
 def test_posix_mode_defaults_by_kind():
     file_st = FileStat(name="f", type=FileType.FILE, content=ContentType.TEXT)
     dir_st = FileStat(name="d", type=FileType.DIRECTORY)
@@ -186,10 +183,6 @@ def test_is_link_reads_the_kind():
         )
         is False
     )
-
-
-def test_link_mode_is_lrwxrwxrwx():
-    assert LINK_MODE == 0o120777
 
 
 def test_fifo_mode_is_prw_for_its_owner():

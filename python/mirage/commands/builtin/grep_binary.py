@@ -1,48 +1,4 @@
-from dataclasses import dataclass
-
-from mirage.commands.builtin.grep_select import WalkFilters
-from mirage.commands.builtin.types import RegexSyntax
-from mirage.commands.builtin.utils.constants import GREP_STDIN_LABEL
-
-
-@dataclass(frozen=True, slots=True)
-class GrepFlags:
-    """Parsed grep flags (TS GrepFlags parity); the complete set grep honors."""
-
-    ignore_case: bool
-    invert: bool
-    line_numbers: bool
-    byte_offsets: bool
-    count_only: bool
-    files_only: bool
-    files_without_match: bool
-    whole_word: bool
-    line_regexp: bool
-    fixed_string: bool
-    syntax: RegexSyntax
-    only_matching: bool
-    quiet: bool
-    no_messages: bool
-    recursive: bool
-    with_filename: bool
-    no_filename: bool
-    max_count: int | None
-    after_context: int | None
-    before_context: int | None
-    binary_mode: str
-    filters: WalkFilters
-    skip_directories: bool = False
-    skip_devices: bool = False
-    null_data: bool = False
-    null: bool = False
-    initial_tab: bool = False
-    group_separator: bytes | None = b"--"
-    label: str = GREP_STDIN_LABEL
-    dereference: bool = False
-
-
-# GNU grep's INITIAL_BUFSIZE: the window it examines before printing from it.
-PROBE_BLOCK_BYTES = 96 * 1024
+from mirage.commands.builtin.types import GrepFlags
 
 
 def group_line(f: GrepFlags) -> bytes:

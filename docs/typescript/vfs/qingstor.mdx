@@ -7,6 +7,7 @@ description: "Mount a QingStor bucket from Node or the browser, as files AI agen
 
 import Layout from '/snippets/vfs/qingstor/layout.mdx'
 import Integration from '/snippets/vfs/qingstor/integration.mdx'
+import SigningRoute from '/snippets/vfs/s3/signing-route.mdx'
 
 `QingStorVFS` mounts one bucket: every object becomes a file and every `/` in a key
 a folder. It is the [S3 VFS](/typescript/vfs/s3) pointed at QingStor's
@@ -66,7 +67,7 @@ A mount takes `MountMode.READ`, `WRITE` or `EXEC`.
 <ResponseField name="keyPrefix" type={"string"}>
   Key prefix inside the bucket that the mount treats as its root; keys outside it are not visible. Leading slashes are dropped and a trailing `/` is added.
 </ResponseField>
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 <ResponseField name="proxy" type={"string"} post={["secret"]}>
@@ -141,19 +142,10 @@ const ws = new Workspace({ '/qingstor': qingstor }, { mode: MountMode.READ })
 <AccordionGroup>
   <Accordion title="Signing server">
 
-An Express route that signs URLs:
+An Express server signs the URLs with this client and route:
 
 ```ts
-import {
-  CopyObjectCommand,
-  DeleteObjectCommand,
-  GetObjectCommand,
-  HeadObjectCommand,
-  ListObjectsV2Command,
-  PutObjectCommand,
-  S3Client,
-} from '@aws-sdk/client-s3'
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { S3Client } from '@aws-sdk/client-s3'
 
 const REGION = process.env.QINGSTOR_ZONE!
 const BUCKET = process.env.QINGSTOR_BUCKET!
@@ -165,39 +157,9 @@ const client = new S3Client({
     secretAccessKey: process.env.QINGSTOR_SECRET_ACCESS_KEY!,
   },
 })
-
-app.post('/presign', async (req, res) => {
-  const { path, op, opts } = req.body as {
-    path: string
-    op: 'GET' | 'PUT' | 'HEAD' | 'DELETE' | 'LIST' | 'COPY'
-    opts?: Record<string, unknown>
-  }
-  const key = path.replace(/^\/+/, '')
-  const ttl = typeof opts?.ttlSec === 'number' ? opts.ttlSec : 300
-  let cmd
-  switch (op) {
-    case 'GET':    cmd = new GetObjectCommand({ Bucket: BUCKET, Key: key }); break
-    case 'PUT':    cmd = new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: opts?.contentType as string | undefined }); break
-    case 'HEAD':   cmd = new HeadObjectCommand({ Bucket: BUCKET, Key: key }); break
-    case 'DELETE': cmd = new DeleteObjectCommand({ Bucket: BUCKET, Key: key }); break
-    case 'LIST':   cmd = new ListObjectsV2Command({
-      Bucket: BUCKET,
-      Prefix: opts?.listPrefix as string | undefined,
-      Delimiter: opts?.listDelimiter as string | undefined,
-      ContinuationToken: opts?.listContinuationToken as string | undefined,
-    }); break
-    case 'COPY':   cmd = new CopyObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      CopySource: `${BUCKET}/${opts?.copySource as string}`,
-    }); break
-  }
-  const url = await getSignedUrl(client, cmd, { expiresIn: ttl })
-  res.json({ url })
-})
 ```
 
-Sign only the operations the app needs: a viewer needs `GET`, `HEAD` and `LIST`.
+<SigningRoute />
 
   </Accordion>
   <Accordion title="Bucket CORS rules">
@@ -229,7 +191,7 @@ Allow the page's origins, the methods `GET`, `PUT`, `HEAD`, `DELETE` and
 <ResponseField name="keyPrefix" type={"string"}>
   Key prefix the mount treats as its root. The browser can change it before a URL is signed, so enforce the prefix on the signing server.
 </ResponseField>
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 

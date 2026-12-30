@@ -15,9 +15,9 @@
 import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE, SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 import { checkMemory } from '../io/memory.ts'
-import { ByteSpool, MEMORY_LIMIT } from '../io/spool.ts'
+import { ByteSpool } from '../io/spool.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.cache.flight')
@@ -275,7 +275,7 @@ export class StreamFlight {
     // one we can retire it, even if they never quite catch the leader.
     while (this.replay[0] !== undefined) {
       const { base, spool } = this.replay[0]
-      if (base + spool.size > low || (low < this.size && spool.size < MEMORY_LIMIT)) break
+      if (base + spool.size > low || (low < this.size && spool.size < SPOOL_MEMORY_LIMIT)) break
       await this.release()
     }
     if (low === this.size || this.closed) return
@@ -286,7 +286,7 @@ export class StreamFlight {
       const prior = this.prefix.length === 0 ? this.last : this.buffer().subarray(0, this.size)
       await spool.append(prior.subarray(low - this.size))
     } else {
-      if (this.replay.length === 1 && tail.spool.size >= MEMORY_LIMIT) {
+      if (this.replay.length === 1 && tail.spool.size >= SPOOL_MEMORY_LIMIT) {
         tail = { base: this.size - this.last.length, spool: new ByteSpool() }
         this.replay.push(tail)
       }

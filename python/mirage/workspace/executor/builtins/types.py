@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.context.session_context import RedirectResult as Result
+from mirage.context.types import RedirectResult as Result
 from mirage.execution.job import JobTable
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn

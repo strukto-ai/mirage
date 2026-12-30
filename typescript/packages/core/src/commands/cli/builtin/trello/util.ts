@@ -14,7 +14,7 @@
 
 import type { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 
 const DEC = new TextDecoder('utf-8', { fatal: false })

@@ -12,38 +12,33 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { IGNORE_NONE, IGNORE_UNTRACKED } from './constants.ts'
+import {
+  IGNORE_NONE,
+  IGNORE_UNTRACKED,
+  RENAME_THRESHOLD,
+  UNTRACKED,
+  IGNORED,
+  INITIAL_COMMIT,
+  UNTRACKED_ALL,
+  UNTRACKED_NO,
+  UNTRACKED_NORMAL,
+} from './constants.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult, type ByteSource, type Rows } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { branchUpstream } from './branch.ts'
-import {
-  assembled,
-  collect,
-  ignoredSubmodules,
-  RENAME_THRESHOLD,
-  type StatusRow,
-  UNTRACKED,
-  IGNORED,
-} from './changes.ts'
+import { assembled, collect, ignoredSubmodules } from './changes.ts'
 import { similarity } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { readOptional } from './io.ts'
 import { detachedLine } from './ref_list.ts'
 import { readHead } from './refs.ts'
-import {
-  branchLine,
-  gitlinkLetters,
-  INITIAL_COMMIT,
-  longFormat,
-  relativeEntries,
-  shortFormat,
-} from './render.ts'
+import { branchLine, gitlinkLetters, longFormat, relativeEntries, shortFormat } from './render.ts'
 import { configValues, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import type { PathPattern, HeadRef, IndexState } from './types.ts'
+import type { PathPattern, HeadRef, IndexState, StatusRow } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, maybeBool, startPoint, requireVfs } from './util.ts'
 import {
@@ -53,7 +48,6 @@ import {
   pathspecSelects,
   repoRelative,
 } from './pathspec.ts'
-import { UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 /** The parsed shape of a `git status` invocation. */

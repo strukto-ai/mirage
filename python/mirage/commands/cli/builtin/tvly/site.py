@@ -43,8 +43,8 @@ from mirage.commands.cli.builtin.tvly.render import (
 )
 from mirage.commands.cli.builtin.tvly.urls import host_of, page_slug
 from mirage.commands.cli.operand import ensure_dir
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.constants import SITE_TIMEOUT
 from mirage.core.tavily.transport import tavily_request

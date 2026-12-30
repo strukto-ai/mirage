@@ -1800,11 +1800,9 @@ class SharePointService:
 
     Same server and same per-target account as :class:`OneDriveService`; what
     differs is that a SharePoint mount names a DRIVE, and which drives a site
-    has is deployment state. That used to be an in-process `add_drive` call on
-    a server this adapter owned; with the server shared it crosses a socket, as
-    `PUT /drives/{key}`. The prefix folders are created the same way they
-    always were, just over Graph's own mkdir endpoint instead of by reaching
-    into the server's dict.
+    has is deployment state, declared to the shared server with
+    `PUT /drives/{key}`. The prefix folders are created over Graph's own mkdir
+    endpoint.
 
     Args:
         token (str): this target's account, sent as the bearer token.

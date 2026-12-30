@@ -14,7 +14,7 @@
 
 import { EvaluationContext } from '../evaluation.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { command } from '../../commands/config.ts'
+import { command } from '../../commands/registry.ts'
 import { specOf } from '../../commands/spec/builtins.ts'
 import { type Ask, ShellTask } from '../../rs/shell.ts'
 import * as stream from '../../rs/stream.ts'

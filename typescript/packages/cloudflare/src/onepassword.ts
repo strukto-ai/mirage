@@ -14,13 +14,10 @@
 
 import { createClient } from '@1password/sdk'
 import { OnePasswordConfig } from '@struktoai/mirage-core/secrets/config'
-import {
-  INTEGRATION_NAME,
-  readOnepassword,
-  serviceAccountToken,
-} from '@struktoai/mirage-core/secrets/onepassword'
+import { readOnepassword, serviceAccountToken } from '@struktoai/mirage-core/secrets/onepassword'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
 import { VERSION } from '@struktoai/mirage-core/version'
+import { INTEGRATION_NAME } from '@struktoai/mirage-core/secrets/constants'
 
 // The `1password` source in a Worker, registered on import. Its own
 // module because it bundles 1Password's SDK, about 13 MiB of

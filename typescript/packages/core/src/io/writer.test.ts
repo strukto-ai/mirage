@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from './cooperative.ts'
-import { CAPACITY } from './pipe.ts'
+import { CHUNK_SIZE } from './constants.ts'
+import { PIPE_CAPACITY } from './constants.ts'
 import { ByteWriter } from './writer.ts'
 
 describe('ByteWriter', () => {
@@ -17,19 +17,19 @@ describe('ByteWriter', () => {
       committed = true
     })
     let accepted = false
-    const pending = writer.write(new Uint8Array(CAPACITY + CHUNK_SIZE)).then(() => {
+    const pending = writer.write(new Uint8Array(PIPE_CAPACITY + CHUNK_SIZE)).then(() => {
       accepted = true
     })
     await Promise.resolve()
     expect(accepted).toBe(false)
-    expect(writer.pipe.bufferedBytes).toBeLessThanOrEqual(CAPACITY)
+    expect(writer.pipe.bufferedBytes).toBeLessThanOrEqual(PIPE_CAPACITY)
     expect(committed).toBe(false)
     release()
     await pending
     expect(committed).toBe(false)
     await writer.finish()
     expect(committed).toBe(true)
-    expect(size).toBe(CAPACITY + CHUNK_SIZE)
+    expect(size).toBe(PIPE_CAPACITY + CHUNK_SIZE)
   })
 
   // A joined writer hands a busy consumer what was written meanwhile as one
@@ -92,7 +92,7 @@ describe('ByteWriter', () => {
       await gate
       throw error
     })
-    const pending = writer.write(new Uint8Array(CAPACITY * 2))
+    const pending = writer.write(new Uint8Array(PIPE_CAPACITY * 2))
     release()
     await expect(pending).rejects.toBe(error)
     await writer.abort()

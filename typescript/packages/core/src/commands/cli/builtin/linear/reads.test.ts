@@ -18,7 +18,7 @@ import { materialize } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import type { CommandFnResult } from '../../../config.ts'
+import type { CommandFnResult } from '../../../types.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 import { LINEAR } from './index.ts'
 

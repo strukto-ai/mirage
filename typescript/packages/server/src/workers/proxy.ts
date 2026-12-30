@@ -25,8 +25,6 @@ import { connect, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import proxyaddr from '@fastify/proxy-addr'
 import { refusal, refusalLine } from '../host_validation.ts'
-import { MAX_REQUEST_PART } from '../multipart.ts'
-import { COUNTED_HEADER } from '../rate_limit.ts'
 import { AUTH_PROBE, UNAVAILABLE } from './constants.ts'
 import { HttpError } from '../errors.ts'
 import {
@@ -43,7 +41,7 @@ import { idOf, peek } from './peek.ts'
 import type { WorkerPool } from './pool.ts'
 import type { Answer, Peeked } from './types.ts'
 import type { Worker } from './worker.ts'
-import { SERVER_FULL_FIX } from '../constants.ts'
+import { SERVER_FULL_FIX, MAX_REQUEST_PART, COUNTED_HEADER } from '../constants.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.server.workers.proxy')

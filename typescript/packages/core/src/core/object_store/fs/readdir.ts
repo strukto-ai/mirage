@@ -14,14 +14,14 @@
 
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import type { ChildEntry, TreeEntry } from '../driver.ts'
+import type { ChildEntry, TreeEntry, ReaddirFn, TreeFn, WalkFn } from '../types.ts'
 import type { BackendClient } from '../../api/base.ts'
 import { eacces, enotsup, isEacces, listingError } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { ObjectStoreDriver, ReaddirFn, TreeFn, WalkFn } from '../driver.ts'
+import type { ObjectStoreDriver } from '../types.ts'
 import { provesDirectory } from './stat.ts'
 import { getLogger } from '../../../utils/log.ts'
 

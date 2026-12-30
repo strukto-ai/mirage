@@ -18,7 +18,7 @@ import { liftLost, lostCount, record, startOp } from '../../../observe/context.t
 import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import { childSpec } from '../../../utils/key_prefix.ts'
-import { DropboxApiError } from '../transport.ts'
+import { DropboxApiError } from '../errors.ts'
 import { deletePath, listFolder, lookup, type DropboxEntry } from '../api.ts'
 import { GONE_SUMMARIES, LOST_SUMMARIES } from '../constants.ts'
 import { liveOf } from '../fingerprint.ts'

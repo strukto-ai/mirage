@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type ApiResponse, apiRequest } from './client.ts'
+import { apiRequest } from './client.ts'
 import type { HTTPConfig } from './config.ts'
 import { MAX_REPLY } from './constants.ts'
 import { ApiError } from './errors.ts'
 import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import { authHeaders, authQuery, merged } from '../../auth/http.ts'
 import { BackendClient } from './base.ts'
+import type { ApiResponse } from './types.ts'
 
 /** Only a service's first HTTP 401 authorizes a replay. */
 class RenewGrant extends Error {}

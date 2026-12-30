@@ -14,7 +14,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { Command } from '../commands/config.ts'
+import { Command } from '../commands/types.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import { RAMObserverStore } from '../observe/store.ts'

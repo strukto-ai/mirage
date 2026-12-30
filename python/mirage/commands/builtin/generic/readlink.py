@@ -2,11 +2,11 @@ import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.types import Context
 from mirage.io.types import CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec

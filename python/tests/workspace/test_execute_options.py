@@ -21,7 +21,8 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec import CommandSpec
 from mirage.io.types import IOResult
 from mirage.shell.console import Channel, JobConsole
-from mirage.utils.abort import MirageAbortError, sleep
+from mirage.utils.abort import sleep
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.executor.builtins.sleep.sleep import handle_sleep
 

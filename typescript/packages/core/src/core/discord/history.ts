@@ -16,8 +16,7 @@ import type { DiscordClient } from './client.ts'
 import { afterIdPages } from './paginate.ts'
 import { jsonlBytes } from '../render/json.ts'
 import type { DiscordMessage } from './types.ts'
-
-export const DISCORD_EPOCH = 1420070400000n
+import { DISCORD_EPOCH } from './constants.ts'
 
 /** The lowest snowflake Discord mints at `seconds` of Unix time. */
 export function snowflakeAt(seconds: number): bigint {

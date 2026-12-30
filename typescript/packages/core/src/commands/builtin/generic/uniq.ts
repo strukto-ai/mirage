@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ByteSpool, IO_BUFFER_SIZE } from '../../../io/spool.ts'
+import { ByteSpool } from '../../../io/spool.ts'
 import { resolveSource, stdinStat, stdinStream, streamOutput } from '../utils/stream.ts'
 import { namesOutput, splitReadable } from '../utils/operands.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { LineFacts, type FileStat, type JsonValue, type PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
 import { FlagView, typedValues } from '../../spec/flag_view.ts'
@@ -27,6 +27,7 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { IO_BUFFER_SIZE } from '../../../io/constants.ts'
 
 // The words uniq's option loop checks as it takes them: the counts, the method
 // words and the operands, which uniq's getopt hands over in turn.

@@ -13,16 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiscordClient } from './client.ts'
-
-export interface DiscordChannel {
-  id: string
-  name?: string
-  type?: number
-  last_message_id?: string
-  [key: string]: unknown
-}
-
-export const TEXT_CHANNEL_TYPES: ReadonlySet<number> = new Set([0, 5, 15])
+import { TEXT_CHANNEL_TYPES } from './constants.ts'
+import type { DiscordChannel } from './types.ts'
 
 async function* listChannelsStream(
   client: DiscordClient,

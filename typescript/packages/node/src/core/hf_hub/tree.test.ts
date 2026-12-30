@@ -19,7 +19,7 @@ import { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
 import type { Evicted } from '@struktoai/mirage-core/cache/index/config'
 import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
 import { IndexView } from '@struktoai/mirage-core/cache/index/view'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
 import {
   fetchPath,
   fetchRepoTree,
@@ -307,7 +307,7 @@ describe('fetchPath', () => {
     // Only an empty list says the path is missing; any other shape is an
     // answer the client cannot read, and must not become absence.
     const spy = vi.spyOn(client, 'hubPost').mockResolvedValue({ error: 'unexpected' })
-    await expect(fetchPath(handle(), 'a.txt')).rejects.toBeInstanceOf(client.HfHubError)
+    await expect(fetchPath(handle(), 'a.txt')).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 

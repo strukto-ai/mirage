@@ -27,7 +27,7 @@ import type {
   ObjectStoreDriver,
   ObjectMeta,
   TreeEntry,
-} from '../../../src/core/object_store/driver.ts'
+} from '../../../src/core/object_store/types.ts'
 
 export const MODIFIED = '2026-01-01T00:00:00Z'
 

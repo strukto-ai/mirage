@@ -25,13 +25,9 @@ from mirage.core.gmail.fs.readdir import (
     _date_from_internal,
     _msg_filename,
 )
-from mirage.core.gmail.labels import GmailLabel
-from mirage.core.gmail.messages import (
-    GmailMessageRaw,
-    _extract_attachments,
-    _extract_header,
-)
-from mirage.core.google.client import GoogleApiError
+from mirage.core.gmail.messages import _extract_attachments, _extract_header
+from mirage.core.gmail.types import GmailLabel, GmailMessageRaw
+from mirage.core.google.errors import GoogleApiError
 from mirage.events.base import DeltaHook
 from mirage.events.delta import changes_between, changes_under, lost_at
 from mirage.types import Delta, FileChangeKind, PathSpec

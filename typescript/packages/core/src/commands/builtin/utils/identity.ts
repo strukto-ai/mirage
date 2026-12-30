@@ -14,14 +14,7 @@
 import type { Ids } from '../../../core/generic/types.ts'
 import { idNumber } from '../../../utils/stat_view.ts'
 import type { SessionView } from '../../../view/types.ts'
-import type { Context } from '../../config.ts'
-
-// What a column prints for a fact nothing reports, such as another
-// session's owner in ps.
-export const UNKNOWN_NAME = '-'
-
-// What stat prints for an id the user database holds no name for.
-export const UNKNOWN_ID_NAME = 'UNKNOWN'
+import type { Context } from '../../types.ts'
 
 const ROOT_ID = 0
 // The first id Debian's adduser hands a person, which a profile's user

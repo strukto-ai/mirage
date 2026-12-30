@@ -1,4 +1,4 @@
-import { CAPACITY } from '@struktoai/mirage-core/io/pipe'
+import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
 import { FileType } from '@struktoai/mirage-core/types'
 
 export const HOME = '/home/user'
@@ -9,7 +9,7 @@ export const START = PROCESS_PREFIX + 'Start'
 export const CONTROL_METHODS = ['List', 'SendInput', 'CloseStdin', 'SendSignal'] as const
 export const CONNECT_STREAM = 'application/connect+json'
 export const DEADLINE_MESSAGE = 'command deadline exceeded'
-export const MAX_CONTROL_BODY = 2 * CAPACITY
+export const MAX_CONTROL_BODY = 2 * PIPE_CAPACITY
 
 export const CREATE = '/v2/sandboxes'
 export const CONNECT = '/v2/sandboxes/:id/connect'

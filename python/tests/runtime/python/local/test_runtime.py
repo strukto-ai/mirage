@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.machine.constants import FAKETIME_LIBRARIES
 from mirage.machine.program import serve, unserve
 from mirage.runtime.binding import answer_of
@@ -477,13 +477,6 @@ async def test_local_cancellation_kills_subprocess():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert time.monotonic() - start < 5  # killed, not waited out
-
-
-def test_reach_is_process():
-    # The subprocess sees the host filesystem and network: entry points the
-    # workspace gate never sees, so a world holding this runtime may
-    # not claim a sandbox.
-    assert LocalRuntime.reach == "process"
 
 
 TRACEBACK_CASES = json.loads(

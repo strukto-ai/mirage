@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { prefixTemporaries } from '../../../session/state.ts'
 import type { BuiltinCall } from '../types.ts'
 import { declared } from './declare.ts'

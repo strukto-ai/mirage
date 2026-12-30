@@ -49,7 +49,7 @@ from mirage.io.gateway import run_with_egress
 from mirage.policy import Deny, NetworkContext, Policy
 from mirage.runtime.types import ScriptSource
 from mirage.shell.join import shell_join
-from mirage.utils.abort import MirageAbortError
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.mcp_server import API_KEY, FakeMCP, served_mcp
 from tests.fixtures.mcp_stdio import LocalMachine, PlainMachine, stdio_server

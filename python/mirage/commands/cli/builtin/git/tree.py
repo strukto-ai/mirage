@@ -14,7 +14,6 @@
 
 import re
 import stat
-from typing import TypeAlias
 
 from dulwich.objects import Commit, ObjectID, ShaFile
 from dulwich.objects import Tree as GitTree
@@ -25,10 +24,9 @@ from mirage.commands.cli.builtin.git.constants import TREE
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import decoded, rooted
+from mirage.commands.cli.builtin.git.types import Tree
 from mirage.shell.bytes import decode_text
 
-TreeEntry: TypeAlias = tuple[int, bytes]
-Tree: TypeAlias = dict[bytes, TreeEntry]
 DOT_GIT = re.compile(
     r"(?:\.git|git~1)[ .]*(?::.*)?", re.IGNORECASE | re.DOTALL | re.ASCII
 )

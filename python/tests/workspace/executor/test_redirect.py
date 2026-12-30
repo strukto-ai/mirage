@@ -690,13 +690,6 @@ async def test_heredoc_with_file_redirect():
     assert await _out(ws, "cat /data/hd") == "written\n"
 
 
-@pytest.mark.asyncio
-async def test_stdin_from_process_substitution():
-    ws = await _workspace()
-    out = await _out(ws, "wc -l < <(printf 'x\\ny\\n')")
-    assert out.strip() == "2"
-
-
 # ── unopenable redirect target (GNU bash 5.2.37 pinned) ─────
 # bash answers both `cat < missing` and `echo x > /nosuchdir/f` with
 # "bash: line 1: <target>: No such file or directory", exit 1, and

@@ -25,9 +25,9 @@ from mirage.commands.cli.builtin.ntn.util import (
 from mirage.commands.cli.constants import CLAP_EXIT
 from mirage.commands.cli.refusal import clap_usage
 from mirage.commands.cli.walk import node_help
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.core.render.json import compact_json_text
 from mirage.io.memory import check_memory

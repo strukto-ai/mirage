@@ -26,3 +26,5 @@ export const STORED_OPS: ReadonlySet<string> = new Set(['readdir', 'stat'])
 // copy writes are held like any other write until the unit ends. Mirrors
 // Python's `STAGED_COPIES`.
 export const STAGED_COPIES: ReadonlySet<string> = new Set(['copy', 'dir_copy'])
+
+export const DEV_PREFIX = '/dev/'

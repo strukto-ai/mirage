@@ -10,30 +10,28 @@ from contextlib import aclosing
 from dataclasses import dataclass, replace
 from enum import Enum
 
+from mirage.commands.builtin.errors import RandomSourceError
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.lines import record_separator
-from mirage.commands.builtin.utils.random_source import (
-    RandomSource,
-    RandomSourceError,
-)
+from mirage.commands.builtin.utils.random_source import RandomSource
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     stdin_stream,
     stdin_unopened,
 )
-from mirage.commands.config import Context
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
-from mirage.errors.constants import FS_ERRORS
+from mirage.commands.types import Context
+from mirage.errors.constants import FS_ERRORS, ZERO_LENGTH_NAME
 from mirage.errors.fs import fs_strerror, is_unopened
-from mirage.errors.render import ZERO_LENGTH_NAME
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
+from mirage.io.constants import IO_BUFFER_SIZE, SPOOL_MEMORY_LIMIT
 from mirage.io.cooperative import chunks
-from mirage.io.spool import IO_BUFFER_SIZE, MEMORY_LIMIT, ByteSpool
+from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
@@ -418,7 +416,7 @@ async def _listed(
     """
     label = source.raw_path if source.raw_path is not None else source.virtual
     if paths:
-        word = paths[0].raw_path or paths[0].virtual
+        word = paths[0].raw_path
         return _refusal(
             f"sort: extra operand {shell_quote_always(word)}\n"
             "file operands cannot be combined with --files0-from\n"
@@ -516,11 +514,11 @@ def _merged_output(
     async def read(index: int) -> bytes | None:
         if positions[index] >= runs[index].size:
             return None
-        data = await runs[index].read(positions[index], MEMORY_LIMIT)
+        data = await runs[index].read(positions[index], SPOOL_MEMORY_LIMIT)
         positions[index] += len(data)
         return data or None
 
-    output = rechunk(merge_output(engine, read), MEMORY_LIMIT)
+    output = rechunk(merge_output(engine, read), SPOOL_MEMORY_LIMIT)
 
     async def close() -> None:
         nonlocal stream
@@ -536,7 +534,7 @@ def _merged_output(
 
 
 async def _spool_records(source: OutputStream) -> ByteSpool:
-    output = ByteSpool(buffer_size=MEMORY_LIMIT)
+    output = ByteSpool(buffer_size=SPOOL_MEMORY_LIMIT)
     try:
         await output.fill(source)
         return output
@@ -604,7 +602,7 @@ async def _merge_operands(
             engine = open_stream(
                 "sort", {**config, "mode": "merge", "inputs": len(group)}
             )
-            output = ByteSpool(buffer_size=MEMORY_LIMIT)
+            output = ByteSpool(buffer_size=SPOOL_MEMORY_LIMIT)
             try:
                 await output.fill(
                     chain_output(engine, [source(path) for path in group])
@@ -655,7 +653,7 @@ async def _external_records(
         # and what it writes belongs to that run, so the loop yields between
         # steps; a feed of no bytes then starts a run already buffered.
         while stream.busy():
-            run = ByteSpool(buffer_size=MEMORY_LIMIT)
+            run = ByteSpool(buffer_size=SPOOL_MEMORY_LIMIT)
             try:
                 while stream.busy():
                     if piece := stream.drain():

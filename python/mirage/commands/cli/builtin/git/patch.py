@@ -22,11 +22,15 @@ from dulwich.objects import Blob, ObjectID
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
+    BINARY_SNIFF,
+    DEV_NULL,
+    FULL_SHA,
     FUNCNAME_START,
     GIT_SPACE,
     GITLINK,
+    HUNK_CONTEXT,
+    ZERO,
 )
-from mirage.commands.cli.builtin.git.format import Cut
 from mirage.commands.cli.builtin.git.opcodes import (
     Opcode,
     group_opcodes,
@@ -35,13 +39,10 @@ from mirage.commands.cli.builtin.git.opcodes import (
 from mirage.commands.cli.builtin.git.render import quote_path
 from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.seen import readable
-from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF, gitlink_line
-from mirage.commands.cli.builtin.git.tree import TreeEntry
+from mirage.commands.cli.builtin.git.summary import gitlink_line
+from mirage.commands.cli.builtin.git.types import Cut, TreeEntry
 from mirage.shell.bytes import encode_text
 
-OID_HEX = 40
-DEV_NULL = "/dev/null"
-HUNK_CONTEXT = 3
 FUNCNAME_BYTES = 80
 HUNK_HEADER_BYTES = 128
 # How many bytes a line of a binary patch holds, and the letter that says
@@ -75,7 +76,7 @@ def entry_id(entry: TreeEntry | None) -> bytes:
     Args:
         entry (TreeEntry | None): the (mode, id) pair or None.
     """
-    return entry[1].removesuffix(b"-dirty") if entry else b"0" * OID_HEX
+    return entry[1].removesuffix(b"-dirty") if entry else ZERO
 
 
 def short_oid(entry: TreeEntry | None, width: int, cut: Cut) -> str:
@@ -189,14 +190,14 @@ def file_patch(
     before, after = blob_data(repo, old), blob_data(repo, new)
     opaque = any(b"\0" in data[:BINARY_SNIFF] for data in (before, after))
     if binary and opaque:
-        width = OID_HEX
+        width = FULL_SHA
     # A gitlink whose repository only has changes of its own records the
     # same commit, and git names no ids for it.
     if not (
         old and new and old[0] == GITLINK and entry_id(old) == entry_id(new)
     ):
         ids.learn_blocking(
-            [entry_id(old), entry_id(new)] if width < OID_HEX else []
+            [entry_id(old), entry_id(new)] if width < FULL_SHA else []
         )
         index = (
             f"index {short_oid(old, width, ids.cut)}"

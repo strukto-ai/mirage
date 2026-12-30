@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { failed, ok, ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
 import { bound, spec } from '../../../../tests/fixtures/machine_files.ts'
-import { CHUNK_SIZE } from '../../../io/cooperative.ts'
+import { CHUNK_SIZE } from '../../../io/constants.ts'
 import { create } from './create.ts'
 import { pwrite } from './pwrite.ts'
 import { truncate } from './truncate.ts'

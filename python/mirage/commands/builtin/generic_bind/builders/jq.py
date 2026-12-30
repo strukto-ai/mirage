@@ -18,7 +18,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -35,4 +35,4 @@ async def jq(
     return await jq_generic(paths, texts, ctx, files.read, files.read_many)
 
 
-BUILDER = GenericCommand("jq", jq, read=True, streams=True)
+BUILDER: GenericCommand = GenericCommand("jq", jq, read=True, streams=True)

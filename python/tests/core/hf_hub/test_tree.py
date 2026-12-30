@@ -20,9 +20,9 @@ from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index import Evicted
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
+from mirage.core.hf_hub.errors import HfHubError
 from mirage.core.hf_hub.fs.readdir import readdir, tree_rows
 from mirage.core.hf_hub.fs.stat import row_of
-from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree import (
     fetch_path,
     fetch_repo_tree,

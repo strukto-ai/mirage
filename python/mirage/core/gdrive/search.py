@@ -19,11 +19,13 @@ from collections.abc import AsyncIterator
 import aiohttp
 
 from mirage.core.gdrive.client import GDriveClient
+from mirage.core.gdrive.constants import PARENTS_PER_QUERY
 from mirage.core.gdrive.fs.readdir import listed_names
-from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, list_level
+from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
-from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, DriveFile
+from mirage.core.google.constants import FOLDER_MIME
+from mirage.core.google.errors import GoogleApiError
+from mirage.core.google.types import DriveFile
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mounted_path
 

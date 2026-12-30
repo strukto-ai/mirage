@@ -19,7 +19,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.utils.stat_view import DIR_SIZE
+from mirage.utils.constants import DIR_SIZE
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import LinkView
 from mirage.workspace import Workspace

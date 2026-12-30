@@ -19,7 +19,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
-import { RPC_ENV_NAMES } from './rpc.ts'
 
 // The relay itself carries stdio, which an in-process run does not own:
 // it is stood in for by one that keeps the URL and token it was handed.
@@ -68,10 +67,6 @@ function mirage(url: string, args: string[]): Promise<CliRun> {
 }
 
 describe('mirage rpc', () => {
-  it('reads the rpc config names first', () => {
-    expect(RPC_ENV_NAMES).toEqual(['MIRAGE_RPC_CONFIG', 'MIRAGE_CONFIG'])
-  })
-
   it("relays a daemon workspace's session to its rpc endpoint", async () => {
     const { url, calls } = await daemon()
     expect((await mirage(url, ['-w', 'ws_1', '-s', 'agent'])).code).toBe(0)

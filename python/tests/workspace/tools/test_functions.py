@@ -36,9 +36,9 @@ from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import parse_leaf, walk
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.core.openapi.spec import build_source
 from mirage.execution.line.types import LineState

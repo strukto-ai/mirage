@@ -16,7 +16,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { extractHeader, getMessageRaw, listMessages } from '../../../../../core/gmail/messages.ts'
 import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 

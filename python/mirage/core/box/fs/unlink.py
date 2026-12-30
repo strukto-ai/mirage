@@ -21,9 +21,9 @@ from mirage.cache.context import (
 )
 from mirage.core.box.api import delete_file, refused
 from mirage.core.box.client import BoxClient
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.resolve import item_of, live_item
-from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec

@@ -13,9 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type IncomingMessage } from 'node:http'
-import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
+import { partEvents } from '../multipart.ts'
 import type { Peeked } from './types.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { MAX_REQUEST_PART } from '../constants.ts'
 
 const logger = getLogger('mirage.server.workers.peek')
 

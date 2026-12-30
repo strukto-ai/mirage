@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.context.session_context import (
     bind_caller,
     current_caller,

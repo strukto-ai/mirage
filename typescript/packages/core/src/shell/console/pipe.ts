@@ -14,11 +14,12 @@
 
 import { SharedInput, pipeReaderOf } from '../../io/async_line_iterator.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { BytePipe, CAPACITY, readsPipe } from '../../io/pipe.ts'
+import { BytePipe, readsPipe } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { JobConsole, type Outside } from './job_console.ts'
 import { Channel, type OwnedStream } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { PIPE_CAPACITY } from '../../io/constants.ts'
 
 const logger = getLogger('mirage.shell.console.pipe')
 
@@ -57,7 +58,7 @@ export class PipeConsole extends JobConsole {
   private held = 0
 
   constructor(
-    bufferBytes = CAPACITY,
+    bufferBytes = PIPE_CAPACITY,
     gate: (() => Promise<void> | null) | null = null,
     private errors?: JobConsole,
     private readonly ordered = false,

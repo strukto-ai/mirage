@@ -13,10 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { type FileGlob, excludedBy, fileAdmitted, parseFileGlobs } from './grep_select.ts'
+import { excludedBy, fileAdmitted, parseFileGlobs } from './grep_select.ts'
 import type { MountView } from '../../view/types.ts'
 import { SPECS } from '../spec/index.ts'
 import { FlagView, flagOccurrences } from '../spec/flag_view.ts'
+import type { FileGlob } from './types.ts'
 
 function rules(...pairs: [string, boolean][]): {
   fileGlobs: FileGlob[]

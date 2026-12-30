@@ -1,5 +1,5 @@
 {
- "baseline": 515,
+ "baseline": 514,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -363,6 +363,9 @@
   "machine/constants": {
    "typescript_only": {
     "FSPROTO_SERVER_HINT": "a TypeScript host serves mirage-fuse only once it imports mount/fsproto, and says so when it has not; Python imports the fsproto server directly, so it is never missing."
+   },
+   "python_only": {
+    "STREAM_LIMIT": "Python's stream readers take a buffer size, the subprocess protocol's and the ssh channel's reads; Node's streams size their own."
    }
   },
   "machine/boxd/handle": {
@@ -387,7 +390,6 @@
   },
   "machine/program": {
    "python_only": {
-    "STREAM_LIMIT": "Python's stream readers take a buffer size, the subprocess protocol's and the ssh channel's reads; Node's streams size their own.",
     "_ExitWatch": "asyncio's Process.wait answers only once every pipe closed, so run_program reads the child's exit from its stream protocol; Node's child emits 'exit' at the exit itself.",
     "_drop": "end_tree drains a stopping child's output with a reader task per asyncio StreamReader; Node drops a stream's data by resuming it with no listener.",
     "_extra_channel": "run_program's extra_input makes a real pipe with os.pipe and hands its read end through pass_fds; Node cannot make a pipe, so spawnWithInput relays one through sh.",
@@ -559,11 +561,6 @@
     "fileWriter": "TypeScript writes a file through a stream it must fail when the copy does; Python writes its open file directly."
    }
   },
-  "workspace/dispatcher/dispatcher": {
-   "python_only": {
-    "_Unheld": "Python types its sentinel for a call the stage leaves to the store as a one-member Enum, which takes a class; TypeScript's is a unique symbol, UNHELD, with no class behind it."
-   }
-  },
   "cli/ssh": {
    "typescript_only": {
     "registerCodexExecCommand": "commander registers a command through a function; Typer's is the module function codex_exec_cmd.",
@@ -689,8 +686,7 @@
   },
   "workspace/node/explain": {
    "typescript_only": {
-    "Scope": "explainedLine groups judgments by the scope they were evaluated from; Python keys a dict by (parent occurrence, text), which needs no named shape.",
-    "sameAt": "Occurrences compare by reference in TypeScript, so finding a scope compares them field by field; Python's frozen dataclass equality does it."
+    "Scope": "explainedLine groups judgments by the scope they were evaluated from; Python keys a dict by (parent occurrence, text), which needs no named shape."
    }
   },
   "context/session_context": {
@@ -1013,15 +1009,6 @@
   "runtime/types": {
    "python_only": {
     "ByteReader": "Python stream readers and asyncssh implement readexactly; TypeScript transports expose Web ReadableStreams."
-   }
-  },
-  "workspace/mount/mount": {
-   "python_only": {
-    "_takes_index": "Python reads whether a backend function takes the index off its signature; a TypeScript VFS declares `index` for it in `handed`.",
-    "_wants": "Python reads the stats a backend function takes off its parameter names; a TypeScript VFS declares them by method in `handed`, which the mount's `wants` reads."
-   },
-   "typescript_only": {
-    "untilAborted": "Python cancels the task that reads a streamed listing; a JavaScript promise cannot be cancelled, so the listing refuses its next rows once its caller's signal aborts."
    }
   },
   "core/box/transport": {
@@ -1906,6 +1893,93 @@
     "machineOf": "Only TypeScript's loaders take a second name for a machine's settings, the camelCase one.",
     "secretOf": "Only TypeScript's loaders take a second name for a secret source's settings, the camelCase one.",
     "snakeKeys": "Only TypeScript's loaders take a second name for the settings no schema reads, the camelCase one."
+   }
+  },
+  "commands/cli/builtin/git/objects": {
+   "python_only": {
+    "GraftedCommit": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "LooseObjects": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "RangePackData": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "VfsObjectStore": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "_packed_under": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "_sorted_offsets": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "abbrev_for": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "load_object_store": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "load_packs": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "loose_path": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "store_blob": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "HEX_DIGITS": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "PACK_SUFFIX": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "PACK_HEADER": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "LARGE_OFFSET": "dulwich reads through a synchronous object store, so Python subclasses its store and packs to serve a mount; isomorphic-git takes a promise-based file client (fs.ts) and TypeScript answers it from the packs directly.",
+    "SHALLOW_WRITERS": "Python keeps `.git/shallow` beside the store that grafts by it, one writer at a time through an asyncio lock; TypeScript's add_shallow is in repo.ts, beside the open repository it rewrites the file for.",
+    "_shallow_held": "Python keeps `.git/shallow` beside the store that grafts by it, one writer at a time through an asyncio lock; TypeScript's add_shallow is in repo.ts, beside the open repository it rewrites the file for.",
+    "add_shallow": "Python keeps `.git/shallow` beside the store that grafts by it, one writer at a time through an asyncio lock; TypeScript's add_shallow is in repo.ts, beside the open repository it rewrites the file for."
+   },
+   "typescript_only": {
+    "Inflater": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "PackFile": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "Packed": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "Packs": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "anyObject": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "applyDelta": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "entryEnd": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "entryHead": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "holdsPacked": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "inflate": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "locate": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "offsetTable": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "openPacks": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "packFiles": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "packLayout": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "packedObject": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "readAt": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "remember": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "storedEntry": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "storedZlib": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "wrapped": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "ADLER_MOD": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "ADLER_RUN": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "STORED_BLOCK": "dulwich reads the pack format itself (index lookup, deltas, zlib streams); isomorphic-git reads a pack only whole, so TypeScript reads one object's entry at a time here.",
+    "FANOUT_SIZE": "dulwich declares it in dulwich.pack.",
+    "IDX_MAGIC": "dulwich declares it in dulwich.pack.",
+    "KINDS": "dulwich declares it in dulwich.pack.",
+    "LARGE": "dulwich declares it in dulwich.pack.",
+    "OFS_DELTA": "dulwich declares it in dulwich.pack.",
+    "REF_DELTA": "dulwich declares it in dulwich.pack.",
+    "SHA_BYTES": "dulwich declares it in dulwich.pack.",
+    "V2_HEADER": "dulwich declares it in dulwich.pack."
+   }
+  },
+  "commands/cli/builtin/git/lazyfile": {
+   "python_only": {
+    "LazyFile": "The same block-kept reads of one pack: dulwich seeks a file object, so Python's is a class with read, seek and tell; TypeScript awaits functions over a plain record."
+   },
+   "typescript_only": {
+    "Blocks": "The same block-kept reads of one pack: dulwich seeks a file object, so Python's is a class with read, seek and tell; TypeScript awaits functions over a plain record.",
+    "openBlocks": "The same block-kept reads of one pack: dulwich seeks a file object, so Python's is a class with read, seek and tell; TypeScript awaits functions over a plain record.",
+    "readBlocks": "The same block-kept reads of one pack: dulwich seeks a file object, so Python's is a class with read, seek and tell; TypeScript awaits functions over a plain record."
+   }
+  },
+  "runtime/errors": {
+   "typescript_only": {
+    "QuickJsUnavailableError": "Raised when no qjs-wasi.wasm is found or no worker can start, which the interpreter command answers 127 for. Python raises FileNotFoundError at construction."
+   }
+  },
+  "workspace/dispatcher/landing": {
+   "python_only": {
+    "_Unheld": "Python types its sentinel for a call the stage leaves to the store as a one-member Enum, which takes a class; TypeScript's is a unique symbol, UNHELD, with no class behind it."
+   }
+  },
+  "workspace/mount/parameters": {
+   "python_only": {
+    "wanted_stats": "Python reads the stats a backend function takes off its parameter names; a TypeScript VFS declares them by method in `handed`, which the mount's `wants` reads.",
+    "takes_index": "Python reads whether a backend function takes the index off its signature; a TypeScript VFS declares `index` for it in `handed`."
+   }
+  },
+  "workspace/mount/reads": {
+   "typescript_only": {
+    "untilAborted": "Python cancels the task that reads a streamed listing; a JavaScript promise cannot be cancelled, so the listing refuses its next rows once its caller's signal aborts."
    }
   }
  }

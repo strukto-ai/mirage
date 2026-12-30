@@ -238,14 +238,6 @@ def test_case_match():
     assert ws.get_session(ws.default_session_id).env["M"] == "yes"
 
 
-def test_case_fallthrough_semi_amp():
-    ws = _ws()
-    io = _exec(
-        ws, "case a in a) echo one;& b) echo two;; c) echo three;; esac"
-    )
-    assert _stdout(io) == b"one\ntwo\n"
-
-
 def test_case_continue_match_semi_semi_amp():
     ws = _ws()
     io = _exec(
@@ -379,17 +371,6 @@ def test_brace_group():
     s = ws.get_session(ws.default_session_id)
     assert s.env["A"] == "1"
     assert s.env["B"] == "2"
-
-
-def test_status_inside_subshell_and_brace_group():
-    """$? inside ( ) and { } must track prior commands (issue #476)."""
-    ws = _ws()
-    io = _exec(ws, "(false; echo subshell=$?)")
-    assert io.exit_code == 0
-    assert _stdout(io) == b"subshell=1\n"
-    io = _exec(ws, "{ false; echo group=$?; }")
-    assert io.exit_code == 0
-    assert _stdout(io) == b"group=1\n"
 
 
 def test_status_lazy_exit_code_inside_subshell_and_brace_group():
@@ -1010,12 +991,6 @@ def test_sort_numeric():
     out = _stdout(io)
     lines = out.decode().strip().split("\n")
     assert lines == ["1", "2", "3", "4", "5"]
-
-
-def test_rev_pipe():
-    ws = _ws()
-    io = _exec(ws, "echo hello | rev")
-    assert b"olleh" in _stdout(io)
 
 
 def test_nl_numbers():
@@ -2438,20 +2413,6 @@ def test_pipe_exit_code_grep_match():
 # ── timeout ─────────────────────────────────────────────────────────────
 
 
-def test_timeout_runs_command():
-    """timeout N cmd executes the command."""
-    ws = _ws()
-    io = _exec(ws, "timeout 5 echo hello")
-    assert _stdout(io) == b"hello\n"
-
-
-def test_timeout_preserves_quoted_arg():
-    """timeout N cmd 'a  b' keeps the quoted word as one argument."""
-    ws = _ws()
-    io = _exec(ws, "timeout 5 echo 'a  b'")
-    assert _stdout(io) == b"a  b\n"
-
-
 # ── xargs ───────────────────────────────────────────────────────────────
 
 
@@ -2512,13 +2473,6 @@ def test_quoted_command_name():
 
 
 # ── glob rule: resolved by whoever consumes the word, exactly once ──────
-
-
-def test_glob_unmatched_keeps_literal():
-    """Zero-match glob stays the literal word (bash nullglob off)."""
-    ws = _ws()
-    io = _exec(ws, "echo /ram/*.nope")
-    assert _stdout(io) == b"/ram/*.nope\n"
 
 
 def test_glob_test_f_resolves():

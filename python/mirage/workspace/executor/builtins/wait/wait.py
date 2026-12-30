@@ -25,9 +25,11 @@ from mirage.shell.voice import shell_voice
 from mirage.view.types import SessionView
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import report_jobs
-from mirage.workspace.executor.builtins.constants import IDENTIFIER_RE
-from mirage.workspace.executor.builtins.jobspec import (
+from mirage.workspace.executor.builtins.constants import (
     AMBIGUOUS_SPEC,
+    IDENTIFIER_RE,
+)
+from mirage.workspace.executor.builtins.jobspec import (
     job_of_operand,
     job_result,
     on_machine,

@@ -19,13 +19,15 @@ import type { PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { childSpec } from '../../../utils/key_prefix.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
-import { BoxApiError, type BoxTokenManager } from '../transport.ts'
-import { type BoxItem, deleteFile, deleteFolder, deleteWebLink, listFolderItems } from '../api.ts'
+import type { BoxTokenManager } from '../transport.ts'
+import { deleteFile, deleteFolder, deleteWebLink, listFolderItems } from '../api.ts'
 import { GONE_STATUS, LOST_STATUS, CONFLICT_STATUS } from '../constants.ts'
 import { liveOf } from '../fingerprint.ts'
 import { liveItemOf, pathParts } from '../resolve.ts'
 import { deleteResolved } from './unlink.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { BoxApiError } from '../errors.ts'
+import type { BoxItem } from '../types.ts'
 
 const logger = getLogger('mirage.core.box.fs.rmdir')
 

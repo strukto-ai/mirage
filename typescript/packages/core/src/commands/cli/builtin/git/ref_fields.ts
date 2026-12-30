@@ -15,7 +15,6 @@
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { parseDateMode, showDate } from './dates.ts'
 import { GitError, UnsupportedFieldError } from './errors.ts'
-import { FULL_SHA } from './format.ts'
 import { mappedIdentity } from './mailmap.ts'
 import {
   RefKind,
@@ -26,9 +25,8 @@ import {
   type RefObject,
 } from './types.ts'
 import { rstripChars } from '../../../../utils/text.ts'
+import { MINIMUM_ABBREV, FULL_SHA } from './constants.ts'
 
-/** The fewest hex digits an abbreviated id keeps, whatever width is asked. */
-export const MINIMUM_ABBREV = 4
 const INT_LIMIT = 2n ** 31n
 const UINT_LIMIT = 2n ** 32n
 // The prefixes and suffixes a short ref name is read under, in the order

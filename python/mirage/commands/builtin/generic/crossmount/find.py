@@ -255,7 +255,6 @@ async def run_find(
         for row in rows
     ]
     body = b"".join(
-        encode_text((record.path.raw_path or record.path.virtual) + "\n")
-        for record in merged.records
+        encode_text(record.path.raw_path + "\n") for record in merged.records
     )
     return body, merged

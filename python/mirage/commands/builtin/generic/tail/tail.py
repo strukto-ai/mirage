@@ -47,11 +47,11 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView, typed_values
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import StaleReadError, strerror_of

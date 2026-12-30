@@ -16,12 +16,12 @@ import type { FileStat, PathSpec } from '../../../../types.ts'
 import { fileStreamOp, statOp } from '../../generic/crossmount/utils.ts'
 import { facts, matched, parseFlags, tarGeneric } from '../../generic/tar/tar.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty, type CommandFiles } from '../files.ts'
 import { isDirOf, relayIsDirOf, walkOf } from '../archive_io.ts'
 import { dispatchOf, mountsOf } from '../../utils/links.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 
 /** The relayed whole read, with a byte window read through the command's
  * files, which take one on any mount. Mirrors Python's _windowed. */

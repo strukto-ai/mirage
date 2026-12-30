@@ -15,7 +15,7 @@
 import { facts, unzipGeneric } from '../../generic/unzip.ts'
 import { mountsOf } from '../../utils/links.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 

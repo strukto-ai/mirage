@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from mirage.types import VFSName
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY
 from mirage.workspace.snapshot.keys import (
     CacheKey,
     JobKey,
@@ -24,7 +25,7 @@ from mirage.workspace.snapshot.keys import (
     StateKey,
     VFSStateKey,
 )
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY, is_safe_blob_path
+from mirage.workspace.snapshot.utils import is_safe_blob_path
 
 
 class _BlobAllocator:

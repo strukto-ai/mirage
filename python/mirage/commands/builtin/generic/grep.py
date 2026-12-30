@@ -11,7 +11,6 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypedDict, assert_never, cast
 
-from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
     matcher_syntax,
@@ -19,11 +18,6 @@ from mirage.commands.builtin.grep_pattern import (
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_pushdown import (
-    EnterFolder,
-    FolderListing,
-    FolderOverLimit,
-    FolderRefused,
-    FolderWalk,
     SearchBinding,
     compiled_hints,
     folder_name,
@@ -32,7 +26,6 @@ from mirage.commands.builtin.grep_pushdown import (
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
-    WalkFilters,
     dir_admitted,
     excluded_by,
     file_admitted,
@@ -44,7 +37,17 @@ from mirage.commands.builtin.grep_stream import (
     stream_config,
     stream_input,
 )
-from mirage.commands.builtin.look_ahead import NextReads, look_ahead
+from mirage.commands.builtin.look_ahead import look_ahead
+from mirage.commands.builtin.types import (
+    EnterFolder,
+    FolderListing,
+    FolderOverLimit,
+    FolderRefused,
+    FolderWalk,
+    GrepFlags,
+    NextReads,
+    WalkFilters,
+)
 from mirage.commands.builtin.utils.constants import GREP_STDIN_LABEL
 from mirage.commands.builtin.utils.links import (
     links_of,
@@ -58,17 +61,18 @@ from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stream,
 )
-from mirage.commands.builtin.utils.tree import Nested, depth_first, each_entry
+from mirage.commands.builtin.utils.tree import depth_first, each_entry
+from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.builtin.utils.wrap import (
     mount_parent_readdir,
     mount_parent_stat,
     to_pathspec,
 )
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import usage_hint
+from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.posix import posix_phrase
@@ -373,7 +377,7 @@ def search_target_admitted(
         return not f.skip_directories
     return (
         not f.skip_devices or info.type not in DEVICE_TYPES or is_stdin(path)
-    ) and file_admitted(path.raw_path or path.virtual, f.filters)
+    ) and file_admitted(path.raw_path, f.filters)
 
 
 def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
@@ -468,11 +472,7 @@ async def grep_generic(
     if read_many is not None and _reads_every_operand(fl):
         try:
             await read_many(
-                [
-                    p
-                    for p in paths
-                    if file_admitted(p.raw_path or p.virtual, f.filters)
-                ]
+                [p for p in paths if file_admitted(p.raw_path, f.filters)]
             )
         except BaseException:
             stream.close()

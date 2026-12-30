@@ -47,7 +47,7 @@ from mirage.agents.langchain.convert import (
     io_to_grep_matches,
 )
 from mirage.bridge.sync import on_owner_loop
-from mirage.commands.builtin.utils.limit import TRUNCATION_NOTICE
+from mirage.commands.builtin.utils.constants import TRUNCATION_NOTICE
 from mirage.io.types import IOResult
 from mirage.utils.path import resolve_path
 from mirage.workspace.agent.io_text import replace_text, with_decision

@@ -19,7 +19,8 @@ import type { TSNodeLike } from '../../shell/types.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { expandNode } from '../expand/node.ts'
 import { expandPattern, expandRegex } from '../expand/pattern.ts'
-import { CondParser, type CondTree, PATTERN_OPS, condTokens } from './test_tokens.ts'
+import { CondParser, type CondTree, condTokens } from './test_tokens.ts'
+import { PATTERN_OPS } from './constants.ts'
 
 /**
  * Build a structured condition tree from a `[[ ... ]]` node.

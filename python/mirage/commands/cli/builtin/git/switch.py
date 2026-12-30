@@ -23,7 +23,14 @@ from mirage.commands.cli.builtin.git.branch import (
     track_mode,
 )
 from mirage.commands.cli.builtin.git.checkout import move_head
-from mirage.commands.cli.builtin.git.constants import HEAD
+from mirage.commands.cli.builtin.git.constants import (
+    BRANCH_PREFIX,
+    COMMIT_TYPE,
+    HEAD,
+    REMOTE_PREFIX,
+    TAG_PREFIX,
+    TAG_TYPE,
+)
 from mirage.commands.cli.builtin.git.errors import (
     BranchExistsError,
     BranchExpectedError,
@@ -41,17 +48,12 @@ from mirage.commands.cli.builtin.git.index_file import (
     refuse_unresolved,
 )
 from mirage.commands.cli.builtin.git.refs import (
-    BRANCH_PREFIX,
-    REMOTE_PREFIX,
-    TAG_PREFIX,
     blocking_ref,
     read_head,
     set_head,
     valid_branch_name,
 )
 from mirage.commands.cli.builtin.git.revparse import (
-    COMMIT,
-    TAG,
     note_ambiguity,
     resolve_commit,
 )
@@ -61,8 +63,8 @@ from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
@@ -105,10 +107,10 @@ def expected_kind(known: set[Ref], name: str) -> str:
         name (str): the operand as the user spelled it.
     """
     if Ref(encode_text(f"{TAG_PREFIX}{name}")) in known:
-        return TAG
+        return TAG_TYPE
     if Ref(encode_text(f"{REMOTE_PREFIX}{name}")) in known:
         return REMOTE_BRANCH
-    return COMMIT
+    return COMMIT_TYPE
 
 
 async def switch_branch(

@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../../io/cooperative.ts'
-import { ByteSpool, IO_BUFFER_SIZE, MEMORY_LIMIT } from '../../../io/spool.ts'
+import { ByteSpool } from '../../../io/spool.ts'
 import { closeQuietly, drain, OutputStream, rechunk } from '../../../io/stream.ts'
 import { listedNames } from '../utils/files0.ts'
-import { RandomSource, RandomSourceError } from '../utils/random_source.ts'
+import { RandomSource } from '../utils/random_source.ts'
 import { isStdin, stdinStream, stdinUnopened } from '../utils/stream.ts'
 import { recordSeparator } from '../utils/lines.ts'
 import { IOResult, type ByteSource, type CommandOutput } from '../../../io/types.ts'
@@ -32,12 +32,12 @@ import {
 import { LineFacts, PathSpec, type JsonValue } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { fsStrerror, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
-import { ZERO_LENGTH_NAME } from '../../../errors/render.ts'
+import { ZERO_LENGTH_NAME } from '../../../errors/constants.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
@@ -46,6 +46,8 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { usageHint } from '../../spec/usage.ts'
+import { IO_BUFFER_SIZE, SPOOL_MEMORY_LIMIT } from '../../../io/constants.ts'
+import { RandomSourceError } from '../errors.ts'
 
 const ENC = new TextEncoder()
 
@@ -476,10 +478,10 @@ async function mergedOutput(
     rechunk(
       chainOutput(
         engine,
-        runs.map((run) => run.stream(0, undefined, MEMORY_LIMIT)),
+        runs.map((run) => run.stream(0, undefined, SPOOL_MEMORY_LIMIT)),
         signal,
       ),
-      MEMORY_LIMIT,
+      SPOOL_MEMORY_LIMIT,
     ),
     async () => {
       try {
@@ -492,7 +494,7 @@ async function mergedOutput(
 }
 
 async function spoolRecords(source: OutputStream): Promise<ByteSpool> {
-  const output = new ByteSpool(MEMORY_LIMIT, MEMORY_LIMIT)
+  const output = new ByteSpool(SPOOL_MEMORY_LIMIT, SPOOL_MEMORY_LIMIT)
   try {
     await output.fill(source)
     return output
@@ -555,7 +557,7 @@ async function mergeOperands(
     for (let start = 0; start < operands.length; start += MERGE_FAN_IN) {
       const group = operands.slice(start, start + MERGE_FAN_IN)
       const engine = await openStream('sort', { ...config, mode: 'merge', inputs: group.length })
-      const output = new ByteSpool(MEMORY_LIMIT, MEMORY_LIMIT)
+      const output = new ByteSpool(SPOOL_MEMORY_LIMIT, SPOOL_MEMORY_LIMIT)
       try {
         await output.fill(
           chainOutput(
@@ -608,7 +610,7 @@ async function externalRecords(
   // feed of no bytes then starts a run already buffered.
   async function addSorted(stream: OpenStream): Promise<void> {
     while (stream.busy()) {
-      const run = new ByteSpool(MEMORY_LIMIT, MEMORY_LIMIT)
+      const run = new ByteSpool(SPOOL_MEMORY_LIMIT, SPOOL_MEMORY_LIMIT)
       try {
         while (stream.busy()) {
           const piece = stream.drain()

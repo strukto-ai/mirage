@@ -18,7 +18,7 @@ import pytest
 
 import mirage.core.google.drive as wire
 from mirage.core.gdrive.api import DriveApi, DriveClient
-from mirage.core.google.drive import ITEM_FIELDS
+from mirage.core.google.constants import ITEM_FIELDS
 from mirage.utils.ranges import ByteWindow
 from tests.fixtures.google_api import (
     Delegation,

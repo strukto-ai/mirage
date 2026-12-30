@@ -19,13 +19,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.gmail.send import (
-    Attachment,
-    Extras,
-    forward_message,
-    reply_message,
-    send_message,
-)
+from mirage.core.gmail.send import forward_message, reply_message, send_message
+from mirage.core.gmail.types import GmailAttachment, GmailExtras
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 
@@ -155,13 +150,13 @@ def sent_message(post):
 
 @pytest.mark.asyncio
 async def test_extras_add_recipients_and_files(token_manager):
-    extras = Extras(
+    extras = GmailExtras(
         to="dan@example.com",
         cc="ann@example.com",
         bcc="eve@example.com",
         attachments=(
-            Attachment("packet.pdf", "application/pdf", b"%PDF-1.4"),
-            Attachment("café.txt", "", b"hi"),
+            GmailAttachment("packet.pdf", "application/pdf", b"%PDF-1.4"),
+            GmailAttachment("café.txt", "", b"hi"),
         ),
     )
     with patch(

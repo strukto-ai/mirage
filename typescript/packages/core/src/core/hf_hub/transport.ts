@@ -14,14 +14,14 @@
 
 import { apiRequest, apiStream } from '../api/client.ts'
 import type { HfAccountClient } from './client.ts'
-import type { ApiResponse, ErrorOf, RetryPolicy } from '../api/client.ts'
+import type { ApiResponse, ErrorOf, RetryPolicy } from '../api/types.ts'
 import { percentEncoded } from '../../utils/encoding.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import { API_SEGMENTS, MAX_RETRIES, RESOLVE_SEGMENTS, RETRY_STATUSES } from './constants.ts'
 import { lstripSlash, rstripSlash } from '../../utils/slash.ts'
-import { ApiError } from '../api/errors.ts'
 import { rstripChars } from '../../utils/text.ts'
 import { lossyText } from '../../shell/bytes.ts'
+import { HfHubError } from './errors.ts'
 
 export const RETRY: RetryPolicy = {
   statuses: RETRY_STATUSES,
@@ -35,18 +35,6 @@ export const RETRY: RetryPolicy = {
 // Hub answers before it acts. A dropped connection may come after the write
 // landed, and a resent commit would land twice.
 export const WRITE_RETRY: RetryPolicy = { ...RETRY, retryTransport: false }
-
-/** A Hub call that answered with a status the caller cannot use. */
-export class HfHubError extends ApiError {
-  declare readonly status: number
-  readonly errorCode: string
-
-  constructor(message: string, status: number, errorCode = '') {
-    super(message, status)
-    this.name = 'HfHubError'
-    this.errorCode = errorCode
-  }
-}
 
 /**
  * A request that never reached the Hub: the connection was refused, reset or

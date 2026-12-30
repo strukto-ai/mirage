@@ -28,11 +28,6 @@ from mirage.workspace.executor.builtins.condition.types import (
     FlatUnary,
 )
 
-# The names test's words are read under: ``test``, ``[`` (a command
-# word, as in ``command [ -e x ]``, or the shell's own ``[ ]``) and the
-# leaves of ``[[ ]]``.
-TEST_NAMES = frozenset({"test", "[", "[["})
-
 
 def file_operands(name: str, words: Sequence[str]) -> list[ValueType | None]:
     """Which of a test's words name a file, as the kinds a classifier

@@ -20,14 +20,13 @@ import pytest_asyncio
 from aiohttp import web
 from pydantic import SecretStr
 
-from mirage.core.api.client import ERROR_BODY_BYTES
+from mirage.core.api.constants import ERROR_BODY_BYTES
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
 from mirage.core.github.constants import API_VERSION
+from mirage.core.github.errors import GitHubApiError, GitHubConnectionError
 from mirage.core.github.repo import login
 from mirage.core.github.transport import (
-    GitHubApiError,
-    GitHubConnectionError,
     github_headers,
     graphql_url,
     upload_attachment,

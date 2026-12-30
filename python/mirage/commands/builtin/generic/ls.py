@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
 from mirage.commands.builtin.utils import formatting
+from mirage.commands.builtin.utils.constants import STAT_FAILED_KEY
 from mirage.commands.builtin.utils.identity import Identity, identity_of
 from mirage.commands.builtin.utils.links import (
     links_of,
@@ -36,13 +37,14 @@ from mirage.commands.builtin.utils.output import (
     format_records,
 )
 from mirage.commands.builtin.utils.paths import vfs_stat_path
-from mirage.commands.builtin.utils.tree import Nested, depth_first
-from mirage.commands.config import Context
+from mirage.commands.builtin.utils.tree import depth_first
+from mirage.commands.builtin.utils.types import BlockSize, LsColumns, Nested
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.errors.classify import is_entry_error
 from mirage.errors.constants import MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror, strerror_of
@@ -112,7 +114,7 @@ class LsFlags:
     follow_args: bool = False
     time_kind: LsTimeKind = LsTimeKind.MTIME
     group_dirs_first: bool = False
-    columns: formatting.LsColumns = formatting.DEFAULT_COLUMNS
+    columns: LsColumns = formatting.DEFAULT_COLUMNS
     quoting: str = "literal"
     hide_control: bool = False
     hyperlink: bool = False
@@ -235,7 +237,7 @@ class LsValues:
     time_kind: LsTimeKind
     indicator: LsIndicator
     hyperlink: bool
-    block_size: formatting.BlockSize | None
+    block_size: BlockSize | None
     time_style: str
     layout: LsFormat
     quoting: str
@@ -475,7 +477,7 @@ def parse_flags(
         sort_by = LsSortBy.TIME
     if fl.as_bool("dired") and fl.as_bool("zero"):
         raise UsageError("ls: --dired and --zero are incompatible", 2)
-    columns = formatting.LsColumns(
+    columns = LsColumns(
         owner=not fl.as_bool("g"),
         group=not (fl.as_bool("o") or fl.as_bool("no_group")),
         numeric=fl.as_bool("numeric_uid_gid"),
@@ -657,7 +659,7 @@ def format_simple(
     entries: list[FileStat],
     *,
     indicator: LsIndicator = LsIndicator.NONE,
-    columns: formatting.LsColumns = formatting.DEFAULT_COLUMNS,
+    columns: LsColumns = formatting.DEFAULT_COLUMNS,
     names: list[str] | None = None,
     human: bool = False,
 ) -> list[str]:
@@ -867,7 +869,7 @@ def _primary_value(
         return formatting.time_of(entry, time_kind) or ""
     if sort_by is LsSortBy.SIZE:
         # A row whose stat failed sorts as 0, as GNU's zeroed stat does.
-        if entry.extra.get(formatting.STAT_FAILED_KEY):
+        if entry.extra.get(STAT_FAILED_KEY):
             return 0
         return content_size(entry)
     return entry.name
@@ -1092,7 +1094,7 @@ def _entry_row(
     return FileStat(
         name=name,
         type=FileType.DIRECTORY if directory else FileType.FILE,
-        extra={formatting.STAT_FAILED_KEY: True} if stat_failed else {},
+        extra={STAT_FAILED_KEY: True} if stat_failed else {},
     )
 
 

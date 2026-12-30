@@ -17,12 +17,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  ALLOWED_KEYS,
   DaemonConfigError,
   parseDaemonTable,
   readDaemonTable,
   validateDaemonTable,
 } from './daemon_config.ts'
+import { DAEMON_CONFIG_KEYS } from './constants.ts'
 
 describe('parseDaemonTable', () => {
   it('parses a [daemon] text block', () => {
@@ -125,8 +125,8 @@ describe('validateDaemonTable', () => {
   })
 
   it('exposes the shared key registry', () => {
-    expect(ALLOWED_KEYS.has('port')).toBe(true)
-    expect(ALLOWED_KEYS.has('MIRAGE_HOME')).toBe(false)
+    expect(DAEMON_CONFIG_KEYS.has('port')).toBe(true)
+    expect(DAEMON_CONFIG_KEYS.has('MIRAGE_HOME')).toBe(false)
   })
 })
 

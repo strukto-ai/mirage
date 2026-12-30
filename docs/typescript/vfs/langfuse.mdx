@@ -41,7 +41,7 @@ Set `defaultFromTimestamp` to include only traces from that ISO 8601 time onward
 ### Fields
 
 {/* generated: config-table langfuse start */}
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
 <ResponseField name="publicKey" type={"string"} required>
@@ -50,10 +50,10 @@ Set `defaultFromTimestamp` to include only traces from that ISO 8601 time onward
 <ResponseField name="secretKey" type={"string"} required post={["secret"]}>
   Langfuse project secret key.
 </ResponseField>
-<ResponseField name="host" type={"string"} default={"DEFAULT_HOST"}>
+<ResponseField name="host" type={"string"} default={"'https://cloud.langfuse.com'"}>
   Langfuse API host; override for a self-hosted or regional instance.
 </ResponseField>
-<ResponseField name="defaultTraceLimit" type={"number"} default={"DEFAULT_TRACE_LIMIT"}>
+<ResponseField name="defaultTraceLimit" type={"number"} default={"100"}>
   The most traces one trace listing (`traces/` or a session's traces) shows. An older trace is still readable by its id.
 </ResponseField>
 <ResponseField name="defaultFromTimestamp" type={"string"}>

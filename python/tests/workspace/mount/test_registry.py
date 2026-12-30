@@ -21,7 +21,7 @@ import pytest
 
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.core.api.responses import ResponseCache
@@ -709,6 +709,23 @@ async def test_resolve_mount_rejects_path_bound_unsupported_command():
     with pytest.raises(
         MountCommandUnsupported,
         match="fallback-only: /limited/file.txt: Operation not supported",
+    ):
+        await reg.resolve_mount("fallback-only", [scope], "/limited")
+
+
+@pytest.mark.asyncio
+async def test_resolve_mount_names_the_folder_of_a_blank_operand():
+    # The folder a bare `grep -r` reads is spelled as nothing.
+    reg = _path_bound_registry_with_default()
+    scope = PathSpec(
+        vfs_path="limited",
+        virtual="/limited",
+        directory="/",
+        raw_path="",
+    )
+    with pytest.raises(
+        MountCommandUnsupported,
+        match="fallback-only: /limited: Operation not supported",
     ):
         await reg.resolve_mount("fallback-only", [scope], "/limited")
 

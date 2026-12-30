@@ -17,10 +17,9 @@ import { byteView } from '../../shell/bytes.ts'
 import { FileType, LINK_TARGET_KEY, MetadataFields, type FileStat } from '../../types.ts'
 import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
-import { CycleError, respellOne } from '../../utils/path.ts'
+import { respellOne } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import {
-  DIR_SIZE,
   type PrintfKind,
   TYPE_CHARS,
   idNumber,
@@ -41,6 +40,8 @@ import type {
   Regex,
 } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { DIR_SIZE } from '../../utils/constants.ts'
+import { CycleError } from '../../utils/errors.ts'
 
 const logger = getLogger('mirage.core.generic.find_eval')
 

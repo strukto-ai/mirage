@@ -15,12 +15,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GitHubClient } from '../../../../core/github/client.ts'
-import type { ApiResponse } from '../../../../core/api/client.ts'
-import {
-  GitHubApiError,
-  GitHubConnectionError,
-  type GitHubTransport,
-} from '../../../../core/github/transport.ts'
+import type { ApiResponse } from '../../../../core/api/types.ts'
+import type { GitHubTransport } from '../../../../core/github/transport.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
@@ -28,9 +24,10 @@ import { materialize, type IOResult } from '../../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import type { Context } from '../../../config.ts'
+import type { Context } from '../../../types.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { GhHost, checkHost, readCliFile, runLeaf, webOrigin } from './host.ts'
+import { GitHubApiError, GitHubConnectionError } from '../../../../core/github/errors.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()

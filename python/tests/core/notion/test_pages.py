@@ -23,7 +23,8 @@ from mirage.core.api.errors import PaginationStalledError
 from mirage.core.notion import pages as pages_mod
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
-from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
+from mirage.core.notion.errors import NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport
 
 ROOT_ID = "aaaa1111-2222-3333-4444-555566667777"
 NESTED_ID = "bbbb1111-2222-3333-4444-555566667777"

@@ -14,7 +14,6 @@
 import { CommandSpec, type CommandSpecInit } from '../../../commands/spec/types.ts'
 
 import {
-  ARGPARSE_EXIT,
   directoryRefusal,
   clapMissingOperands,
   clapArgumentRefusal,
@@ -27,10 +26,16 @@ import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
 import { FileType, wordText, PathSpec, type Producer } from '../../../types.ts'
 import { flagBag } from '../../../commands/spec/flag_view.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
-import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
-import { CLAP_EXIT, CLICK_EXIT, CLI_CONFIG_ENV } from '../../../commands/cli/constants.ts'
+import { cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
+import {
+  CLAP_EXIT,
+  CLICK_EXIT,
+  CLI_CONFIG_ENV,
+  ARGPARSE_EXIT,
+  COBRA_EXIT,
+} from '../../../commands/cli/constants.ts'
 import { type CLI, type CLIHandler, FormattedCommandRoot } from '../../../commands/cli/types.ts'
-import type { CommandFnResult, Context } from '../../../commands/config.ts'
+import type { CommandFnResult, Context } from '../../../commands/types.ts'
 import { getCurrentEvaluation } from '../../../context/session_context.ts'
 import { leafParse, nodeHelp, ownsArgv, walk } from '../../../commands/cli/walk.ts'
 import {

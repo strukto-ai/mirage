@@ -29,7 +29,7 @@ from mirage.workspace.executor.builtins.df.constants import (
     BLOCK_SUFFIX,
     SI_UNITS,
 )
-from mirage.workspace.executor.builtins.scope import _scope_path
+from mirage.workspace.executor.builtins.scope import scope_path
 from mirage.workspace.executor.builtins.shared import (
     fail,
     ok,
@@ -81,7 +81,7 @@ def _block_spelling(args: list[str | PathSpec]) -> str:
     """
     spelled = "-B"
     for arg in args:
-        word = _scope_path(arg)
+        word = scope_path(arg)
         if word == "--":
             break
         if word.startswith("--"):

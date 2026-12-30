@@ -17,7 +17,7 @@ import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { appendText } from '../../../../../core/gdocs/write.ts'
 import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
+import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { outputFormat, render } from '../format.ts'
 

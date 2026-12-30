@@ -16,10 +16,12 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
-from mirage.core.discord.channels import DiscordChannel
-from mirage.core.discord.guilds import DiscordGuild
-from mirage.core.discord.history import DISCORD_EPOCH
-from mirage.core.discord.members import DiscordMember
+from mirage.core.discord.constants import DISCORD_EPOCH
+from mirage.core.discord.types import (
+    DiscordChannel,
+    DiscordGuild,
+    DiscordMember,
+)
 from mirage.core.render.json import compact_json_bytes
 from mirage.types import ContentType, FileStat, FileType
 from mirage.utils.dates import epoch_to_iso

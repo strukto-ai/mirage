@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { FunctionSite } from '../../../session/functions.ts'
+import type { FunctionSite } from '../../../session/types.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import { SHOPT_DEFAULTS } from '../../../../shell/constants.ts'
 import { aliasRewrite, getText } from '../../../../shell/helpers.ts'
 import type { TSNodeLike } from '../../../../shell/types.ts'

@@ -42,7 +42,7 @@ With no `userId`, the mount is the signed-in user's mailbox (`/me`).
 <ResponseField name="graphBaseUrl" type={"string"}>
   Full Graph service root, version segment included, for any deployment but the worldwide one: a sovereign cloud, a private endpoint or a test server. Unset uses `https://graph.microsoft.com/v1.0`.
 </ResponseField>
-<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+<ResponseField name="timeout" type={"number"} default={"30"}>
   Seconds a Graph request may wait to connect, or between two reads of its answer, before it fails; also how long a server-side copy is polled before it fails as unconfirmed.
 </ResponseField>
 <ResponseField name="maxRetries" type={"number"} default={"5"}>

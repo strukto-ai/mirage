@@ -39,11 +39,11 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     run_operands,
 )
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
-from mirage.commands.config import AggregateFn
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.builtins import is_search_command
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code
+from mirage.commands.types import AggregateFn
 from mirage.context import current_caller
 from mirage.context.session_context import awaits_as, with_caller
 from mirage.errors.constants import FS_ERRORS

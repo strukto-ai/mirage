@@ -12,12 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.msgraph.client import GraphError, graph_get
+from mirage.core.msgraph.client import graph_get
 from mirage.core.msgraph.drive import (
     as_number,
     folder_child_count,
     stat_item,
 )
+from mirage.core.msgraph.errors import GraphError
 from mirage.core.onedrive.client import OneDriveClient
 from mirage.core.onedrive.transport import drive_loc
 from mirage.errors.fs import enoent

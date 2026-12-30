@@ -5,11 +5,11 @@ from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.links import links_of, stdin_walk
 from mirage.commands.builtin.utils.paths import dispatch_stat, link_target
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.types import Context
 from mirage.errors.fs import eloop, enoent, enotdir
 from mirage.errors.render import fs_error_line
 from mirage.io.types import CommandOutput, IOResult

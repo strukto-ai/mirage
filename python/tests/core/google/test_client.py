@@ -27,7 +27,6 @@ from yarl import URL
 from mirage.core.api.errors import ApiError
 from mirage.core.google.client import (
     READ_RETRY,
-    GoogleApiError,
     TokenManager,
     calendar_base,
     docs_base,
@@ -68,6 +67,7 @@ from mirage.core.google.constants import (
     TOKEN_BUFFER_SECONDS,
     TOKEN_URL,
 )
+from mirage.core.google.errors import GoogleApiError
 from mirage.core.gsheets.write import append_values
 from mirage.utils.clock import ManualClock, SystemClock
 

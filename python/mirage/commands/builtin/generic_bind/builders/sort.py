@@ -20,7 +20,7 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -47,6 +47,6 @@ async def sort(
     )
 
 
-BUILDER = GenericCommand(
+BUILDER: GenericCommand = GenericCommand(
     "sort", sort, write=True, read=True, streams=True, facts=facts
 )

@@ -17,12 +17,12 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from weakref import WeakKeyDictionary
 
+from mirage.commands.cli.builtin.git.constants import FULL_SHA, MINIMUM_ABBREV
 from mirage.commands.cli.builtin.git.dates import parse_date_mode, show_date
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     UnsupportedFieldError,
 )
-from mirage.commands.cli.builtin.git.format import FULL_SHA
 from mirage.commands.cli.builtin.git.mailmap import mapped_identity
 from mirage.commands.cli.builtin.git.types import (
     FieldValue,
@@ -34,8 +34,6 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.shell.bytes import decode_text
 
-# The fewest hex digits an abbreviated id keeps, whatever width is asked.
-MINIMUM_ABBREV = 4
 INT_LIMIT = 1 << 31
 UINT_LIMIT = 1 << 32
 # The prefixes and suffixes a short ref name is read under, in the order

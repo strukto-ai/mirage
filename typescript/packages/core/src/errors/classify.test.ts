@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { enoent, enotsup, noMount } from './fs.ts'
-import { CycleError } from '../utils/path.ts'
+import { CycleError } from '../utils/errors.ts'
 import { classify } from './classify.ts'
 
 describe('classify', () => {

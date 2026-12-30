@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.core.api.client import ApiResponse
+from mirage.core.api.types import ApiResponse
 from mirage.core.hf_hub.client import HfHubClient, account_of
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import PathSpec

@@ -26,8 +26,8 @@ from mirage.core.gdrive.fs.readdir import (
     vfs_name,
 )
 from mirage.core.gdrive.fs.stat import stat
-from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME
+from mirage.core.google.constants import FOLDER_MIME
+from mirage.core.google.errors import GoogleApiError
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS

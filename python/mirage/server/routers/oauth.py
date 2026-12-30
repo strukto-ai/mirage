@@ -15,7 +15,7 @@
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from mirage.server.auth.config import PROTECTED_RESOURCE_PATH
+from mirage.server.constants import PROTECTED_RESOURCE_PATH
 from mirage.server.errors import ErrorCode, HttpError
 
 router = APIRouter()

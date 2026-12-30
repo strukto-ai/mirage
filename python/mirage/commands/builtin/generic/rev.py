@@ -9,9 +9,9 @@ from mirage.commands.builtin.utils.operands import (
     split_readable,
 )
 from mirage.commands.builtin.utils.stream import stdin_stat, stdin_stream
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.errors.render import format_fs_error
 from mirage.io.stream import close_quietly
 from mirage.io.types import CommandOutput, IOResult

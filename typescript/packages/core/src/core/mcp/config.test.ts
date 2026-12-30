@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { parseConfigWithSchema, REDACTED_SECRET, redactedConfigDump } from '../../vfs/secrets.ts'
+import { parseConfigWithSchema, redactedConfigDump, REDACTED_SECRET } from '../../vfs/secrets.ts'
 import { MCPAuth, MCPConfig, MCPMountConfig } from './config.ts'
 
 describe('MCPConfig', () => {

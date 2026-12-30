@@ -5,9 +5,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timezone, tzinfo
 
+from mirage.commands.builtin.constants import OTHER_FILESYSTEM
 from mirage.commands.builtin.generic.archive.types import Entry
 from mirage.commands.builtin.generic.archive.walk import (
-    OTHER_FILESYSTEM,
     OperandWalk,
     link_time,
     recorded_stamp,
@@ -32,6 +32,7 @@ from mirage.types import (
     PathSpec,
     ReadStreamFn,
     StatFn,
+    word_text,
 )
 from mirage.utils.dates import local_seconds
 from mirage.utils.ids import IdSource, SystemIdSource
@@ -350,8 +351,7 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         fl (FlagView): spec-validated view over the raw flag kwargs.
         operands (Sequence[str | PathSpec]): the line's operands.
     """
-    first = operands[0] if operands else None
-    archive = first.raw_path if isinstance(first, PathSpec) else first
+    archive = word_text(operands[0]) if operands else None
     return LineFacts(
         follows=Follow.NONE,
         reads_subtree=fl.as_bool("recurse_paths"),

@@ -17,10 +17,10 @@ import hashlib
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
+from mirage.core.box.errors import BoxApiError
 from mirage.core.box.fs.read import read
 from mirage.core.box.fs.readdir import readdir
 from mirage.core.box.fs.stat import stat
-from mirage.core.box.transport import BoxApiError
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from tests.fixtures.handed import call
 

@@ -1,11 +1,11 @@
 import { abortable, makeAbortError } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
 import { concat } from '../utils/bytes.ts'
-import { CHUNK_SIZE, SEALED } from './cooperative.ts'
+import { SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
 import { runFirst } from './yield_budget.ts'
+import { PIPE_CAPACITY, CHUNK_SIZE } from './constants.ts'
 
-export const CAPACITY = 4 * CHUNK_SIZE
 const READER_TURNS = 16
 
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
@@ -59,7 +59,7 @@ export class BytePipe {
    * may go on once its reader left (`runsOn`).
    */
   constructor(
-    readonly capacity = CAPACITY,
+    readonly capacity = PIPE_CAPACITY,
     private readonly polled = false,
     private readonly gate: (() => Promise<void> | null) | null = null,
     private readonly shell = false,

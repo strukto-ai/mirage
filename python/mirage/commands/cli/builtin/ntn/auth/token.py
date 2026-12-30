@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.core.notion.client import NotionClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec

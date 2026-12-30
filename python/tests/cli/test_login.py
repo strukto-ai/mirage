@@ -30,9 +30,7 @@ from typer.testing import CliRunner
 from mirage.cli import login as login_module
 from mirage.cli.credentials import (
     Context,
-    ContextError,
     Login,
-    LoginError,
     login_path,
     read_context,
     read_current,
@@ -40,6 +38,7 @@ from mirage.cli.credentials import (
     write_context,
     write_login,
 )
+from mirage.cli.errors import ContextError, LoginError
 from mirage.cli.login import browser_login, metadata_url, token_login
 from mirage.cli.main import app
 from mirage.cli.settings import load_daemon_settings

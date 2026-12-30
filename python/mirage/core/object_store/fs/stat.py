@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.object_store.driver import (
+from mirage.core.object_store.types import (
     A,
     C,
     ObjectMeta,

@@ -38,7 +38,7 @@ import {
   type SqlStatement,
   type SyncSqlDriver,
 } from '../../vfs/sql/types.ts'
-import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
+import { ARCHIVE_ENTRY_LIMIT } from '../../io/constants.ts'
 import { FILE, FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
 import { mkdir } from './fs/mkdir.ts'
 import { pwrite } from './fs/pwrite.ts'

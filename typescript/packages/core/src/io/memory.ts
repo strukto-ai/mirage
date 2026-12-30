@@ -14,16 +14,7 @@
 
 import { createAsyncContext } from '../utils/async_context.ts'
 import { MemoryExhausted } from './errors.ts'
-
-/**
- * The max_memory a workspace runs under when it names none: with the 32 MB
- * read cache, 128 MB a workspace, 16 of them on a 2 GiB machine. Mirrors
- * Python's MAX_MEMORY.
- */
-export const MAX_MEMORY = 96 * 1024 * 1024
-
-/** The default decoded-byte ceiling for one buffered API reply. */
-export const MAX_BODY_BYTES = 64 * 1024 * 1024
+import { MAX_BODY_BYTES } from './constants.ts'
 
 /**
  * A workspace's `max_memory` and the bytes its stores hold.

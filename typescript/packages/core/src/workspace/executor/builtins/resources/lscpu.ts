@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CPUS } from '../../../../commands/builtin/constants.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import { WORKSPACE_MACHINE } from '../../../../execution/process/constants.ts'
 import type { MachineResources } from '../../../../execution/types.ts'

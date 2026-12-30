@@ -15,8 +15,8 @@
 import pytest
 
 from mirage.commands.cli.builtin.hubspot import HUBSPOT
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.types import Context
 from mirage.core.hubspot.constants import OBJECT_TYPES
 from mirage.io.types import materialize
 

@@ -1260,9 +1260,8 @@ async function openDropbox(target: Target, options?: OpenOptions): Promise<Open>
 }
 
 // The Graph service root, shared by the onedrive and the sharepoint targets:
-// OneDrive for Business is SharePoint underneath and one fake serves both.
-// This used to be a PYTHON SUBPROCESS started from the TypeScript runner, one
-// per target; it is now the same external server the python host talks to.
+// OneDrive for Business is SharePoint underneath and one fake serves both, the
+// same server the python host talks to.
 function graphBase(): string {
   let base = process.env.ONEDRIVE_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)

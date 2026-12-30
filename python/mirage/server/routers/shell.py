@@ -29,6 +29,7 @@ from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.table import machine_bindings_for
 from mirage.runtime.workspace import WorkspaceRuntime
+from mirage.server.constants import MAX_REQUEST_PART
 from mirage.server.errors import (
     INTERNAL_MESSAGE,
     ErrorCode,
@@ -37,7 +38,7 @@ from mirage.server.errors import (
 )
 from mirage.server.io_serde import explanation_to_dict, io_result_to_dict
 from mirage.server.metrics import refused
-from mirage.server.multipart import MAX_REQUEST_PART, PartEvent, part_events
+from mirage.server.multipart import PartEvent, part_events
 from mirage.server.registry import WorkspaceEntry
 from mirage.server.requests import LineRequest, RequestTable
 from mirage.server.routers.vfs import require_entry, session_of

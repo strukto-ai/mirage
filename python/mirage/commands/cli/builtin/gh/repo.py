@@ -25,11 +25,12 @@ from mirage.commands.cli.builtin.gh.host import check_host, web_origin
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.clone import clone as git_clone
 from mirage.commands.cli.builtin.git.util import split_marked
-from mirage.commands.cli.cobra import COBRA_EXIT, cobra_refusal
+from mirage.commands.cli.cobra import cobra_refusal
+from mirage.commands.cli.constants import COBRA_EXIT
 from mirage.commands.cli.walk import find_node
-from mirage.commands.config import Context
 from mirage.commands.spec.parser import parse_command, parse_to_kwargs
 from mirage.commands.spec.types import CommandSpec, FlagValue
+from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.repo import login

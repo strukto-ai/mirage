@@ -16,12 +16,12 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 from mirage.commands.cli.operand import json_object
-from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.render.json import compact_json_text
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import SlackApiError
+from mirage.core.slack.errors import SlackApiError
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec

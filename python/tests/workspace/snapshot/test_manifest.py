@@ -17,10 +17,10 @@ from typing import Any
 
 import pytest
 
+from mirage.workspace.snapshot.constants import BLOB_REF_KEY, FORMAT_VERSION
 from mirage.workspace.snapshot.keys import CacheKey, JobKey, MountKey, StateKey
 from mirage.workspace.snapshot.manifest import split_manifest_and_blobs
 from mirage.workspace.snapshot.tar_io import read_tar, write_tar
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY, FORMAT_VERSION
 
 
 @pytest.fixture

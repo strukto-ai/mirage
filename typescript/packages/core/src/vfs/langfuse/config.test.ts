@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { REDACTED_SECRET, redactedConfigDump } from '../secrets.ts'
+import { redactedConfigDump, REDACTED_SECRET } from '../secrets.ts'
 import { LangfuseVFS } from './langfuse.ts'
 import { LangfuseConfig } from './config.ts'
 

@@ -15,31 +15,19 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
-  COMBINED_MODE,
   commitDeltas,
   commitEntry,
   commitOutput,
   commitShown,
-  type DiffFlags,
   isCombined,
   parseDiffFlags,
   readDiffFlags,
   separatorLine,
 } from './diff_output.ts'
-import {
-  abbreviatedIds,
-  type CommitFacts,
-  commitHeader,
-  type Cut,
-  type Decorations,
-  FULL_SHA,
-  presetBlock,
-  type ReflogEntry,
-  renderTemplate,
-} from './format.ts'
+import { abbreviatedIds, commitHeader, presetBlock, renderTemplate } from './format.ts'
 import { CommitGraph } from './graph.ts'
 import { UnrecognizedArgumentError } from './errors.ts'
 import {
@@ -51,16 +39,30 @@ import {
   walkEnds,
   walkOperands,
   walked,
-  type LogFlags,
-  type Walk,
-  type WalkEnds,
 } from './history.ts'
 import { Abbreviator, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
-import { RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
-import { Decoration } from './types.ts'
+import {
+  RIGHT_MARK,
+  TEMPLATE_KINDS,
+  TERMINATED_KINDS,
+  COMBINED_MODE,
+  FULL_SHA,
+} from './constants.ts'
+import {
+  Decoration,
+  type DiffFlags,
+  type CommitFacts,
+  type Cut,
+  type Decorations,
+  type ReflogEntry,
+  type LogFlags,
+  type Walk,
+  type WalkEnds,
+  type Delta,
+  type Side,
+} from './types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 /**

@@ -20,9 +20,9 @@ from functools import cache
 import httpx
 import typer
 
-from mirage.cli.client import DaemonUnreachable, request_failed
-from mirage.cli.credentials import ContextError, LoginError
+from mirage.cli.client import request_failed
 from mirage.cli.env import ENV_CONTEXT
+from mirage.cli.errors import ContextError, DaemonUnreachable, LoginError
 from mirage.cli.settings import is_local_url
 from mirage.server.daemon_config import DaemonConfigError
 from mirage.utils.loader import load_attr

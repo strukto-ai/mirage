@@ -21,7 +21,7 @@ import type { SaveTextSpill } from '@deepseek-ai/dsh-spill'
 import { AuthMode, buildApp } from '@struktoai/mirage-server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MirageFileSystem } from '../fs.ts'
-import { MirageSpillStore } from '../spill-store.ts'
+import { MirageSpillStore } from '../spill_store.ts'
 import { MirageClient, type MirageRemote } from '@struktoai/mirage-core/remote/client'
 import { RemoteMirageService } from './service.ts'
 

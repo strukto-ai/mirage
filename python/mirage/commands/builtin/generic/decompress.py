@@ -23,11 +23,8 @@ from mirage.commands.builtin.utils.links import LinkResolver
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.paths import descendant_path
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.builtin.utils.tree import (
-    Nested,
-    before_full_walk,
-    depth_first,
-)
+from mirage.commands.builtin.utils.tree import before_full_walk, depth_first
+from mirage.commands.builtin.utils.types import Nested
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eloop, enoent, fs_strerror, is_unopened
 from mirage.errors.render import fs_error_line
@@ -47,13 +44,9 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.clock import system_now
-from mirage.utils.compress import (
-    GzipDataError,
-    GzipFacts,
-    gunzip_stream,
-    read_gzip_facts,
-)
+from mirage.utils.compress import GzipFacts, gunzip_stream, read_gzip_facts
 from mirage.utils.dates import epoch_to_iso, iso_timestamp
+from mirage.utils.errors import GzipDataError
 
 logger = logging.getLogger(__name__)
 

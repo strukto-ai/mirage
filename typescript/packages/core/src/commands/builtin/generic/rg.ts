@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
+import { decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { SharedInput, pipeReaderOf } from '../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../io/errors.ts'
@@ -41,7 +41,7 @@ import {
   isWalkError,
   walkRefusal,
 } from '../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandFnResult, Context } from '../../types.ts'
 import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, flagBag } from '../../spec/flag_view.ts'
@@ -53,13 +53,12 @@ import {
   compiledHints,
   rgOriginals,
   type SearchBinding,
-  type EnterFolder,
   folderName,
   listFolder,
   type SearchInputs,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
-import { FileTypes, typeListing, type TypeChange, type TypeSelection } from '../rg_filetypes.ts'
+import { FileTypes, typeListing } from '../rg_filetypes.ts'
 import {
   type IgnoreSources,
   type DirRules,
@@ -83,7 +82,7 @@ import {
   walkErrorLine,
   walkHaystacks,
 } from '../rg_scan.ts'
-import { Totals, recordEnd, printsContext, type RgFlags, type Tally } from '../rg_search.ts'
+import { Totals, recordEnd, printsContext } from '../rg_search.ts'
 import {
   type Origin,
   type RgProgram,
@@ -109,6 +108,9 @@ import { lookAhead } from '../look_ahead.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import type { Files } from '../../../workspace/files.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { NOTHING_SEARCHED } from '../constants.ts'
+import { GzipDataError } from '../../../utils/errors.ts'
+import type { EnterFolder, TypeChange, TypeSelection, RgFlags, Tally } from '../types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.rg')
 
@@ -126,11 +128,6 @@ const SEARCH_CODECS = new Map([
   ['lzma', 'lzma'],
 ])
 const ERROR_RULE = '-'.repeat(79)
-// What ripgrep says when a line that named no path searched nothing, exit 2
-// (14.1.1).
-export const NOTHING_SEARCHED =
-  "rg: No files were searched, which means ripgrep probably applied a filter you didn't " +
-  'expect.\nRunning with --debug will show why files are being skipped.'
 // ripgrep's name for stdin wherever it names the file a line came from.
 const STDIN_NAME = '<stdin>'
 // The most paths a line names for ripgrep to map their files (14.1.1).
@@ -233,7 +230,7 @@ export function filenameFlag(fl: FlagView): string | null {
 // under -a, which searches every byte as text; `binary` under --binary or
 // -uuu, which searches what a walk would skip but still reports a binary
 // match by its notice; `auto` otherwise, and after --no-text or --no-binary.
-// Mirrors Python's _binary_mode.
+// Mirrors Python's binary_mode.
 function binaryModeOf(fl: FlagView, unrestricted: number): 'auto' | 'binary' | 'text' {
   let mode: 'auto' | 'binary' | 'text' = 'auto'
   for (const name of fl.typedOrder('text', 'no_text', 'binary', 'no_binary', 'unrestricted')) {

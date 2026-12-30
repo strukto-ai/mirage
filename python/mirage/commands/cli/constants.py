@@ -116,3 +116,14 @@ GIT_SYNOPSES = _git_table("git_synopses.json")
 # column 26 or further put the description on a line of its own.
 GIT_USAGE_WIDTH = 24
 GIT_USAGE_GAP = 2
+
+# What cobra and argparse exit with for a line they refuse.
+COBRA_EXIT = 1
+
+# tvly exits 2 for every refusal commander raises (src/cli.ts maps each
+# CommanderError to it); commander left alone exits 1.
+COMMANDER_EXIT = 2
+
+ARGPARSE_EXIT = 2
+
+HELP_SWITCH = "-h"

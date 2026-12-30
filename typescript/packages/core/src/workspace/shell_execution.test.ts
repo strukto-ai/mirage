@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { CHUNK_SIZE } from '../io/constants.ts'
 import type { Policy } from '../policy/base.ts'
 import type { Action, ExecuteResultContext } from '../policy/types.ts'
 import { JobConsole } from '../shell/console/job_console.ts'

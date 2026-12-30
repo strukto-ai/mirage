@@ -16,8 +16,8 @@ import errno
 
 import pytest
 
+from mirage.core.dropbox.errors import DropboxApiError
 from mirage.core.dropbox.fs.rename import rename
-from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 MOVE_ROUTE = "/2/files/move_v2"

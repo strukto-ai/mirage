@@ -19,12 +19,13 @@ import { recordQueries } from '../../utils/record_search.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
 import { listChannels } from './channels.ts'
-import { SlackApiError, type SlackResponse } from './transport.ts'
+import { SlackApiError } from './errors.ts'
 import { dayOf } from './events/payload.ts'
 import { cursorPages } from './paginate.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { SlackResponse } from './types.ts'
 
 const logger = getLogger('mirage.core.slack.search')
 

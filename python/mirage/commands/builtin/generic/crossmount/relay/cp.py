@@ -17,8 +17,9 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from mirage.commands.builtin.generic.cp import TransferLinks, parse_flags
-from mirage.commands.builtin.generic.cp import cp_generic as generic_cp
+from mirage.commands.builtin.generic.cp.cp import cp_generic as generic_cp
+from mirage.commands.builtin.generic.cp.flags import parse_flags
+from mirage.commands.builtin.generic.cp.types import TransferLinks
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
@@ -41,11 +42,8 @@ from mirage.types import FileStat, PathSpec
 from mirage.view.types import LinkSubtree, MountView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.files import Files, reader_of
-from mirage.workspace.planner.walk import (
-    ReadTree,
-    dispatched_read_tree,
-    subtree_walk,
-)
+from mirage.workspace.planner.types import ReadTree
+from mirage.workspace.planner.walk import dispatched_read_tree, subtree_walk
 
 
 def _device_of(

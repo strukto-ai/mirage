@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ByteSlice, ByteSpool, IO_BUFFER_SIZE, setSpoolFactory } from './spool.ts'
+import { ByteSlice, ByteSpool, setSpoolFactory } from './spool.ts'
 import { materialize } from './types.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
 import { concat } from '../utils/bytes.ts'
+import { IO_BUFFER_SIZE } from './constants.ts'
 
 afterEach(() => {
   setSpoolFactory(null)

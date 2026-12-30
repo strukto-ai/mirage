@@ -1,7 +1,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.md5 import md5_generic
-from mirage.commands.config import Context
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 
 

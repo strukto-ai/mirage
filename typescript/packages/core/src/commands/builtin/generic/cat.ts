@@ -23,7 +23,7 @@ import {
   type StatFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context } from '../../types.ts'
 import { ownOutput } from '../utils/links.ts'
 import { inOrder, reportedStream, splitInOrder } from '../utils/operands.ts'
 import { resolveSource, streamOutput } from '../utils/stream.ts'

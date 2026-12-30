@@ -61,7 +61,6 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
-from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import (
     SEARCH_PAGE_BYTES,
     BatchCollector,
@@ -70,6 +69,7 @@ from mirage.workspace.dispatcher.search_batch import (
     SearchRowsHeld,
     _weighed,
 )
+from mirage.workspace.planner.constants import READ_AHEAD_BYTES
 from mirage.workspace.session import SessionState
 
 

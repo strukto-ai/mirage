@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.gdrive.client import GDriveClient
-from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
+from mirage.core.gdrive.constants import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.fs.write import write
 from mirage.core.gdrive.resolve import eacces_on_denied

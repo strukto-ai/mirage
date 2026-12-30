@@ -26,7 +26,7 @@ from moto.server import ThreadedMotoServer
 from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.core.generic.constants import LINE_WINDOW
-from mirage.core.object_store.driver import ObjectMeta
+from mirage.core.object_store.types import ObjectMeta
 from mirage.core.s3.fs import read as read_module
 from mirage.core.s3.transport import create_s3_client
 from mirage.errors.fs import StaleReadError

@@ -14,7 +14,7 @@
 
 import { ownerLabel } from '../../../../commands/builtin/utils/identity.ts'
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
-import { currentCaller, type RedirectResult } from '../../../../context/session_context.ts'
+import { currentCaller } from '../../../../context/session_context.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import {
   type Process,
@@ -33,7 +33,6 @@ import { grantsOf, jobResult, sessionOf } from '../jobspec.ts'
 import {
   inScope,
   scanScope,
-  MACHINE_HEADER,
   machineScope,
   type MachineScope,
   optionRefusal,
@@ -46,6 +45,8 @@ import { STATES } from '../ps/constants.ts'
 import * as constants from './constants.ts'
 import { oneDecimal } from './free.ts'
 import { summary } from './uptime.ts'
+import { MACHINE_HEADER } from '../constants.ts'
+import type { RedirectResult } from '../../../../context/types.ts'
 
 /** How `top` prints. Mirrors Python's `TopOptions`. */
 interface TopOptions {

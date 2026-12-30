@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
-import { command } from '../commands/config.ts'
+import { command } from '../commands/registry.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { IOResult, type ByteSource } from '../io/types.ts'
 import type { VfsContext } from '../policy/types.ts'

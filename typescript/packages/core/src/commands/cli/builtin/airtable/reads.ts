@@ -29,7 +29,7 @@ import {
   recordsJsonl,
 } from '../../../../core/airtable/normalize.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandFnResult, Context } from '../../../types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { UsageError } from '../../../errors.ts'
 import { findTable, noOperands, oneOperand, run, scopedBase } from './util.ts'

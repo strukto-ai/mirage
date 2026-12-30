@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AggregateFn } from '../../../config.ts'
+import type { AggregateFn } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import {
   CROSS_MOUNT_COMMANDS,

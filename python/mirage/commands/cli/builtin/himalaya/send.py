@@ -21,8 +21,8 @@ from mirage.commands.cli.builtin.himalaya.printer import (
 )
 from mirage.commands.cli.builtin.himalaya.smtp import send_raw
 from mirage.commands.cli.builtin.himalaya.util import finish_message
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.email.client import EmailClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import encode_text

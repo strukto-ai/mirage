@@ -14,7 +14,7 @@
 
 import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { BIN_PREFIX } from '@struktoai/mirage-core/shell/constants'
-import { HISTORY_PREFIX } from '@struktoai/mirage-core/vfs/history/history'
+import { HISTORY_PREFIX } from '@struktoai/mirage-core/core/history/constants'
 import { MountBackend, parseMountMode, type JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'

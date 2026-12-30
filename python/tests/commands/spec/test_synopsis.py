@@ -1,11 +1,12 @@
 import pytest
 
-from mirage.commands.config import Context, _answer_standard_options
+from mirage.commands.registry import _answer_standard_options
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.help import render_help
 from mirage.commands.spec.shell import SHELL_SPECS
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.types import Context
 from mirage.io.types import materialize
 
 

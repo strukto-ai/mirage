@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.config import command
+from mirage.commands.registry import command
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.errors import MemoryExhausted
 from mirage.io.types import ByteSource, IOResult

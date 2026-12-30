@@ -23,8 +23,6 @@ from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import Made
 from mirage.vfs.base import VFS
 
-HISTORY_PREFIX = "/.bash_history"
-
 
 class HistoryViewVFS(VFS):
     """Read-only view VFS backing the /.bash_history mount.

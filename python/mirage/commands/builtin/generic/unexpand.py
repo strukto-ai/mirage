@@ -2,10 +2,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from mirage.commands.builtin.generic.expand import convert_tabs
-from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.types import Context
 from mirage.io.types import CommandOutput
 from mirage.types import PathSpec, ReadStreamFn
 

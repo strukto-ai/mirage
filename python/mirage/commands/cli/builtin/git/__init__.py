@@ -72,8 +72,8 @@ from mirage.commands.cli.builtin.git.tag import tag, tag_read_only
 from mirage.commands.cli.builtin.git.util import check_switches
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import find_node, node_help
-from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text

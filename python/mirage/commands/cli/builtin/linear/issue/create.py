@@ -17,8 +17,8 @@ from mirage.commands.cli.builtin.linear.util import (
     issue_fields,
     markdown_input,
 )
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.types import Context
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.transport import issue_create, resolve_team
 from mirage.io.types import ByteSource, IOResult
