@@ -1514,34 +1514,24 @@ class CalendarTools(Proxied, SignedIn, Jobs):
             event_id (str): the event's ID there.
         """
         theirs = await self.found(given, event_id) or {}
-        same = await self.found(me, event_id)
-        if same is not None and wire.same_event(same, theirs, given, me):
-            return same
         uid = theirs.get("iCalUID") or f"{event_id}@google.com"
         _, listed = await self.listing(me)
-        held = [
-            event
-            for event in listed
-            if event.get("iCalUID") == uid
-            and wire.same_event(event, theirs, given, me)
-        ]
-        # A series and its instances share the iCalUID.
+        held = [event for event in listed if event.get("iCalUID") == uid]
+        # With theirs unseen, a series comes before its changed instances.
+        held.sort(key=lambda event: bool(event.get("recurringEventId")))
+        same = await self.found(me, event_id)
+        if same is not None:
+            held.insert(0, same)
         slot = wire.as_row(theirs.get("originalStartTime"))
         original = slot.get("dateTime") or slot.get("date")
-        series = [event for event in held if event.get("recurrence")]
-        whole = [event for event in held if not event.get("recurringEventId")]
         if original:
-            if series:
-                _, held = await self.listing(me, series[0]["id"], "instances")
+            for series in [e for e in held if e.get("recurrence")]:
+                _, days = await self.listing(me, series["id"], "instances")
+                held += days
             held = wire.planned(held, original)
-        elif theirs.get("recurrence"):
-            held = series
-        elif wire.host_of(theirs):
-            held = [event for event in whole if event not in series]
-        elif theirs or whole:
-            # Seen only as busy, or not at all, it may be either.
-            held = whole
-        return next(iter(held), None)
+        return next(
+            (e for e in held if wire.same_event(e, theirs, given, me)), None
+        )
 
     async def found(self, calendar: str, event_id: str) -> Row | None:
         """An event, None for one that is not there or not the caller's to

@@ -439,6 +439,14 @@ async def test_an_answer_with_no_copy_leaves_the_event_of_the_same_id():
         ({"organizer": {"email": PAT, "self": True}}, False),
         ({"start": {"dateTime": "2026-07-08T07:00:00-05:00"}}, False),
         ({"iCalUID": "other@google.com"}, False),
+        ({"organizer": {"email": SAM}}, True),
+        (
+            {
+                "organizer": {"email": SAM},
+                "start": {"dateTime": "2026-07-08T07:00:00-05:00"},
+            },
+            False,
+        ),
     ],
 )
 async def test_a_guest_answers_from_a_calendar_that_hides_the_organizer(
@@ -555,6 +563,44 @@ async def test_a_series_is_answered_only_on_a_series(
         return
     [(_, path, _)] = api.calls
     assert path == f"calendars/{PAT}/events/{answered}"
+
+
+@pytest.mark.parametrize(("theirs", "mine"), [(DAILY, {}), ({}, DAILY)])
+async def test_a_series_is_no_copy_of_a_one_off_with_its_id(theirs, mine):
+    said_by = {"organizer": {"email": VAL}, "attendees": [{"email": PAT}]}
+    held = event("s1", **said_by, **mine)
+    source = event("s1", **said_by, **theirs)
+    api = Api({PAT: [held], SAM: [source]}, "reader")
+    done = await calendar(api).gcal_respond_to_event(
+        SAM, "s1", PAT, "accepted"
+    )
+    assert said(done)["code"] == 403
+    assert not [c for c in api.calls if c[1].startswith(f"calendars/{PAT}")]
+
+
+async def test_one_day_is_found_where_only_busy_times_show():
+    busy = repeated("s1", "08", "09")
+    for row in busy:
+        for hidden in ("organizer", "attendees", "recurrence"):
+            row.pop(hidden, None)
+    mine = repeated("c1", "08", "09")
+    api = Api({PAT: mine, SAM: busy}, "freeBusyReader")
+    await calendar(api).gcal_respond_to_event(
+        SAM, "s1_20260709T140000Z", PAT, "accepted"
+    )
+    [(_, path, _)] = api.calls
+    assert path == f"calendars/{PAT}/events/c1_20260709T140000Z"
+
+
+async def test_a_cancelled_event_with_no_time_has_no_copy():
+    gone = event("v1", status="cancelled", start={}, end={})
+    del gone["organizer"]
+    copy = event("v1", organizer={"email": VAL}, attendees=[{"email": PAT}])
+    api = Api({PAT: [copy], SAM: [gone]}, "freeBusyReader")
+    done = await calendar(api).gcal_respond_to_event(
+        SAM, "v1", PAT, "accepted"
+    )
+    assert (said(done)["code"], api.calls) == (404, [])
 
 
 async def test_an_answer_to_an_unseen_series_is_not_for_one_day():

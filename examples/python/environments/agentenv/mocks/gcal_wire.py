@@ -469,14 +469,18 @@ def same_event(event: Row, theirs: Row, given: str, me: str) -> bool:
     if theirs and event.get("iCalUID") != theirs.get("iCalUID"):
         return False
     host, named = host_of(event).lower(), host_of(theirs)
+    repeats, asked = event.get("recurrence"), theirs.get("recurrence")
+    if theirs and not theirs.get("recurringEventId"):
+        # Without its organizer, an event may repeat and not say so.
+        if event.get("recurringEventId") or (
+            (named or asked) and bool(repeats) != bool(asked)
+        ):
+            return False
     if named or not theirs:
         return host == (named or given).lower()
-    # The organizer is hidden: theirs, or another guest's at the same time.
-    return host == given.lower() or (
-        host != me.lower()
-        and all(
-            moment(event[k]) == moment(theirs[k]) for k in ("start", "end")
-        )
+    # The organizer is hidden, so the time has to match.
+    return host != me.lower() and all(
+        moment(event[k]) == moment(theirs[k]) for k in ("start", "end")
     )
 
 
