@@ -54,6 +54,7 @@ class Settings(BaseSettings):
             "hubspot",
             "gdrive",
             "slack",
+            "gmail",
         ]
     ] = []
     ssh_port: int | None = None
@@ -68,4 +69,10 @@ class Settings(BaseSettings):
             )
         if self.ssh_host_key is not None and self.ssh_port is None:
             raise ValueError("VFS_SSH_HOST_KEY needs VFS_SSH_PORT")
+        return self
+
+    @model_validator(mode="after")
+    def _google_with_drive(self) -> "Settings":
+        if "gmail" in self.services and "gdrive" not in self.services:
+            raise ValueError("gmail needs gdrive in VFS_SERVICES")
         return self

@@ -140,9 +140,7 @@ class Google(Service):
         Args:
             user (str): who signs in.
         """
-        form = {"refresh_token": key(self.name, user)}
-        answer = await self.mock.http.post("/token", data=form)
-        answer.raise_for_status()
+        await self.mock.sign_in(key(self.name, user))
         self.signed_in.add(user)
 
     async def ready(self) -> None:

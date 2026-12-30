@@ -192,7 +192,7 @@ def sender_name(name: str, share: Share) -> str:
 
 
 class Notices:
-    """Drive's share emails, landed in the benchmark's Gmail by its own
+    """Drive's share emails, landed in Gmail's tables by the benchmark's own
     delivery, as its Drive server lands its own, but worded as Google's.
 
     Args:

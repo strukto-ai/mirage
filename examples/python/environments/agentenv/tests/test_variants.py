@@ -128,6 +128,11 @@ def test_an_eval_its_variant_cannot_copy_is_refused(
         write_eval_variants(tmp_path, ["rz-a01"])
 
 
+def test_the_prompt_says_what_the_mail_folders_leave_out() -> None:
+    assert "50 newest emails" in MOUNTS
+    assert "20 results unless --max" in MOUNTS
+
+
 def test_the_prompt_names_no_folder_that_is_not_there() -> None:
     assert set(re.findall(r"/(\w+)", MOUNTS)) & {*GATEWAY_TOOLS} == {*MOUNTED}
 
@@ -146,5 +151,5 @@ def test_the_prompt_names_the_commands_the_clis_have_no_match_for() -> None:
 
 
 def test_the_prompt_names_what_the_files_json_holds() -> None:
-    for name in ("field_name", ".gdoc.json"):
+    for name in ("body_text", "thread_id", "field_name", ".gdoc.json"):
         assert name in MOUNTS
