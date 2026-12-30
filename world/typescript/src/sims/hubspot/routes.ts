@@ -239,15 +239,16 @@ function stored(ctx: Ctx, kind: string, id: string): Stored | null {
   )
 }
 
-// A world may state a number or a flag where HubSpot keeps its text.
+// A world may state a number or a flag where HubSpot keeps its text. JavaScript
+// writes 1e-7 and 1e+21 for the 1E-7 and 1E21 that HubSpot takes.
+function statedText(value: JsonValue): JsonValue {
+  if (typeof value === 'number') return String(value).replace('e', 'E').replace('+', '')
+  return typeof value === 'boolean' ? String(value) : value
+}
+
 function propertiesOf(row: Stored): Values {
   const values = Object.entries(JSON.parse(row.properties) as Fields)
-  return Object.fromEntries(
-    values.map(([name, v]) => [
-      name,
-      typeof v === 'number' || typeof v === 'boolean' ? String(v) : (v as string | null),
-    ]),
-  )
+  return Object.fromEntries(values.map(([name, value]) => [name, statedText(value)])) as Values
 }
 
 function valuesOf(kind: string, row: Stored): Values {

@@ -405,12 +405,11 @@ function staged(kept: Record<string, string>, rules: Rules, now: string, held?: 
   }
   const pipeline = pipelineOf(stage, kept[pipelineName] || held?.[pipelineName])
   if (pipeline !== undefined) kept[pipelineName] = pipeline.id
-  if (closed !== undefined || stage === before) return
+  const left = before === null ? undefined : pipelineOf(before, held?.[pipelineName])
+  if (closed !== undefined || (stage === before && pipeline === left)) return
   if (isClosed(pipeline, stage)) kept[closedName] = now
-  else if (rules.kind === 'tickets' && before !== null) {
-    const left = pipelineOf(before, held?.[pipelineName])
-    if (isClosed(left, before)) kept[closedName] = ''
-  }
+  else if (rules.kind === 'tickets' && before !== null && isClosed(left, before))
+    kept[closedName] = ''
 }
 
 const hostOf = (website: string): string => {

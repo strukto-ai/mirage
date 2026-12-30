@@ -2316,9 +2316,27 @@ async function writes(at: string): Promise<void> {
     'a stage two pipelines have closes a deal only where it is a closed one',
     await each(['zz-0', 'zz-1'], async (pipeline) => {
       const row = (await create(at, 'deals', { pipeline, dealstage: 'zz-alike' })) as Row
-      return row.properties.closedate !== undefined
+      const moved = { pipeline: 'zz-0', dealstage: 'zz-alike' }
+      const [closed] = (await after('deals', row.id, moved, 'closedate')) as JsonValue[]
+      return [row.properties.closedate !== undefined, closed !== null]
     }),
-    [true, false],
+    [
+      [true, true],
+      [false, true],
+    ],
+  )
+  await ask(at, '/_world/rows', {
+    settings: alike.map((row) => ({ ...row, kind: 'pipelines/tickets' })),
+  })
+  const shut = { subject: 'Zz', hs_pipeline: 'zz-0', hs_pipeline_stage: 'zz-alike' }
+  const reopened = (await create(at, 'tickets', shut)) as Row
+  eq(
+    'and a ticket that leaves for the other one is open again',
+    [
+      typeof reopened.properties.closed_date,
+      await after('tickets', reopened.id, { ...shut, hs_pipeline: 'zz-1' }, 'closed_date'),
+    ],
+    ['string', ['']],
   )
   const ticket = (await create(at, 'tickets', { subject: 'Zz', hs_pipeline_stage: '4' })) as Row
   const handled = async (sent: Obj): Promise<JsonValue> =>
@@ -2852,7 +2870,7 @@ async function batches(at: string): Promise<void> {
 async function stated(at: string): Promise<void> {
   const day = '2026-06-21T15:00:00.000Z'
   const when = { createdAt: day, updatedAt: day }
-  const sizes = ['5', '1E21', '-1', '1E-7', 'abc', null, '40']
+  const sizes = ['5', 1e21, '-1', 1e-7, 'abc', null, '40']
   // Records that hold every value HubSpot answers whatever was sent.
   const [closedate, staged] = [day, { hs_pipeline: '0', hs_pipeline_stage: '1' }]
   const full: [string, string, Obj, Obj][] = [
@@ -2971,6 +2989,14 @@ async function stated(at: string): Promise<void> {
     })
     return answer.status === 200 ? idsOf(answer).join() : answer.status!
   }
+  eq(
+    'a filter finds a number a world states, however JavaScript writes it',
+    [
+      await huge('EQ', { value: '0.0000001' }, 'Zzsizes'),
+      await huge('EQ', { value: '1E21' }, 'Zzsizes'),
+    ],
+    ['7013', '7011'],
+  )
   const big = { value: '1E400' }
   eq(
     'a number too large to hold is only the end of a range',
