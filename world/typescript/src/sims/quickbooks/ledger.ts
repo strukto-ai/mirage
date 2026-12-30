@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { SeedError, create, exec, first, obj, str } from '../../engine/index.ts'
+import { SeedError, create, exec, first, isObject, obj, str } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import {
   Books,
   cents,
@@ -28,6 +29,7 @@ import {
 } from './books.ts'
 import type { Fields, Row } from './books.ts'
 import { Fault, badReference, business } from './faults.ts'
+import { KINDS, REFERENCES } from './kinds.ts'
 
 // The entities that move money.
 export const TRANSACTIONS = [
@@ -246,6 +248,22 @@ function notThere(kind: string, id: string): Fault {
   )
 }
 
+// Refuse a seeded record that names one the seed doesn't hold.
+function named(books: Books, { kind, id, data }: Row): void {
+  const walk = (value: JsonValue): void => {
+    if (Array.isArray(value)) value.forEach(walk)
+    if (!isObject(value)) return
+    for (const [key, one] of Object.entries(value)) {
+      const to = key === 'ParentRef' ? kind : REFERENCES[key]
+      const other = refId(one)
+      if (to === undefined) walk(one)
+      else if (other !== '' && books.find(to, other) === null)
+        throw new SeedError(`${kind} ${id} has a ${key} of ${other}, which is no ${to}`)
+    }
+  }
+  walk(data)
+}
+
 // Build the ledger of a company whose records were just seeded. A record the
 // books can't hold is the seed's mistake, and is named.
 export function buildLedger(sql: DatabaseSync, tenant: string): void {
@@ -264,6 +282,7 @@ export function buildLedger(sql: DatabaseSync, tenant: string): void {
         above.add(at)
       }
     }
+  for (const kind of Object.keys(KINDS)) for (const row of books.all(kind)) named(books, row)
   for (const kind of TRANSACTIONS)
     for (const row of books.all(kind)) {
       const where = `${kind} ${row.id}`
@@ -271,6 +290,9 @@ export function buildLedger(sql: DatabaseSync, tenant: string): void {
       if (Number.isNaN(instant(row.updatedAt, zone)))
         throw new SeedError(`${where} has an updatedAt that is no time`)
       try {
+        const pays = kind === 'Payment' || kind === 'BillPayment'
+        if (pays && linesOf(row.data).some((line) => cents(line.Amount, 'Line.Amount') < 0))
+          throw new SeedError(`${where} pays less than 0`)
         post(books, row)
       } catch (err: unknown) {
         if (err instanceof Fault) throw new SeedError(`${where}: ${err.message}`)

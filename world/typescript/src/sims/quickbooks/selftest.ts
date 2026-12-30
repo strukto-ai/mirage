@@ -2958,6 +2958,22 @@ async function seeds(): Promise<void> {
     ['a payment on no invoice', '107', { Line: [paying('999', 5)] }],
     ['an expense from no account', '113', { AccountRef: ref('999') }],
     ['a customer under itself', '3', { ParentRef: ref('3') }],
+    ['a customer under nobody', '3', { ParentRef: ref('77') }],
+    ['terms that are not there', '104', { SalesTermRef: ref('77') }],
+    ['a payment of less than nothing', '108', { Line: [paying('105', -5)] }],
+    [
+      'a sale of no item',
+      '105',
+      {
+        Line: [
+          {
+            Amount: 145,
+            DetailType: 'SalesItemLineDetail',
+            SalesItemLineDetail: { ItemRef: ref('77'), ItemAccountRef: ref('12') },
+          },
+        ],
+      },
+    ],
   ] as [string, string, Obj][]) {
     const answer = await seeded(id, data)
     eq(
@@ -3035,7 +3051,7 @@ async function seeds(): Promise<void> {
       want,
     )
   eq(
-    'a balance sheet of all dates is at today',
+    'a balance sheet of all dates splits past profit at today',
     await report('BalanceSheet?date_macro=All'),
     await report('BalanceSheet'),
   )
@@ -3233,6 +3249,26 @@ async function seeds(): Promise<void> {
   const nobody = await api('POST', '/invoice', { CustomerRef: ref('CUST-8'), Line: [] })
   eq('a word that is no id', codeOf(nobody), '2090')
   await agrees('words for ids')
+
+  const ids = ['10', '1x'].map((id) => named('Customer', id, { DisplayName: `Number ${id}` }))
+  for (const more of [ids, [...ids].reverse()]) {
+    await seeded('2', { DisplayName: 'a'.repeat(100) }, more)
+    eq(
+      'ids that are words come after the numbers',
+      await listed('select * from Customer orderby Id'),
+      ['1', '2', '3', '4', '5', '10', '1x'],
+    )
+  }
+  eq(
+    'a pattern of many parts is matched at once',
+    await listed(`select * from Customer where DisplayName like '${'%a'.repeat(12)}b'`),
+    [],
+  )
+  eq(
+    'and finds what it fits',
+    await listed(`select * from Customer where DisplayName like '${'%a'.repeat(12)}_%'`),
+    ['2'],
+  )
 
   await seeded('110', { PrivateNote: 'Gravel for the yard' })
   for (const [sql, ids] of [

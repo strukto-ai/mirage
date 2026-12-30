@@ -438,25 +438,42 @@ function queryable(
 
 type Side = string | number | boolean | null
 
-// Text compares whatever its case, ids by their number where both are one, and
-// nothing at all comes last.
+// Text compares whatever its case, ids by their number with words after them,
+// and nothing at all comes last.
 function order(a: Side, b: Side, path: string): number {
   if (a === b) return 0
   if (a === null || b === null) return a === null ? 1 : -1
-  if (/(^Id|Ref)$/.test(path) && /^\d+$/.test(String(a)) && /^\d+$/.test(String(b)))
-    return Number(a) - Number(b)
+  if (/(^Id|Ref)$/.test(path)) {
+    const [one, other] = [a, b].map((id) => /^\d+$/.test(String(id)))
+    if (one !== other) return one ? -1 : 1
+    if (one) return Number(a) - Number(b)
+  }
   if (typeof a === 'string' && typeof b === 'string')
     return Buffer.compare(Buffer.from(a.toLowerCase()), Buffer.from(b.toLowerCase()))
   return a < b ? -1 : 1
 }
 
-// A pattern is the whole of a text, but on an account it is a part of one.
-function likeness(pattern: string, kind: string): RegExp {
-  const body = pattern
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replaceAll('%', '.*')
-    .replaceAll('_', '.')
-  return new RegExp(kind === 'Account' ? body : `^${body}$`, 'is')
+// A pattern is the whole of a text, but on an account it is a part of one. Only
+// the last % is ever gone back to, so many of them cost no more than a few.
+function likeness(pattern: string, kind: string): (text: string) => boolean {
+  const want = (kind === 'Account' ? `%${pattern}%` : pattern).toLowerCase()
+  return (text) => {
+    const held = text.toLowerCase()
+    let [at, from, any] = [0, 0, -1]
+    for (let i = 0; i < held.length;) {
+      if (want[at] === '%') {
+        any = at++
+        from = i
+      } else if (want[at] === '_' || want[at] === held[i]) {
+        at++
+        i++
+      } else if (any >= 0) {
+        at = any + 1
+        i = ++from
+      } else return false
+    }
+    return /^%*$/.test(want.slice(at))
+  }
 }
 
 // The property a condition or an order is about: a customer's balance takes in
@@ -487,7 +504,7 @@ function matcher(condition: Condition, books: Books, kind: string): (row: Row) =
     const named = ['Customer', 'Vendor', 'Account'].includes(kind) || path.endsWith('Ref')
     if (held === null && type === 'text' && !named && op !== '=' && op !== 'in') held = ''
     if (held === null) return false
-    if (like) return like.test(String(held))
+    if (like) return like(String(held))
     const value = folded(held)
     if (op === 'in') return values.includes(value)
     if (op === '=') return value === wanted
