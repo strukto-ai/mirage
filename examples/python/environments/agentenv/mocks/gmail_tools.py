@@ -362,6 +362,19 @@ class GmailTools(Proxied, Service, Jobs):
         """
         return await self.named(owner, "Message", message_id)
 
+    async def written(self, read: Awaitable[Row]) -> Row | None:
+        """What a write left, None when it can't be read: the write stands,
+        and an error would have the caller make it again.
+
+        Args:
+            read (Awaitable[Row]): reads it.
+        """
+        try:
+            return await read
+        except (GmailError, httpx.HTTPError) as exc:
+            logger.debug("a write was made and not read back (%s)", exc)
+            return None
+
     async def thread(self, owner: str, thread_id: str) -> Row:
         """A conversation, its messages in full and oldest first.
 
@@ -453,12 +466,16 @@ class GmailTools(Proxied, Service, Jobs):
         for email in to:
             if email.lower().rpartition("@")[2] in company:
                 await self.open(email)
-        mail = await self.message(owner, (await send())["id"])
-        self.sent.setdefault(owner, []).append(wire.sent_row(mail))
+        made = await send()
+        row = {"id": made["id"], "threadId": made["threadId"]}
+        self.sent.setdefault(owner, []).append(row)
+        mail = await self.written(self.message(owner, made["id"]))
+        if mail is not None:
+            row.update(wire.sent_row(mail))
         return {
-            **wire.message_row(mail),
+            **(made if mail is None else wire.message_row(mail)),
             "senderEmail": owner,
-            "recipientEmails": wire.recipients(mail),
+            "recipientEmails": to if mail is None else wire.recipients(mail),
         }
 
     async def send(
@@ -1384,7 +1401,8 @@ class GmailTools(Proxied, Service, Jobs):
             {"raw": raw, "labelIds": [INBOX, UNREAD], **joined},
             {"internalDateSource": "dateHeader"},
         )
-        return wire.message_row(await self.message(owner, landed["id"]))
+        mail = await self.written(self.message(owner, landed["id"]))
+        return landed if mail is None else wire.message_row(mail)
 
     async def draft(self, owner: str, draft_id: str) -> Row:
         """A draft, its message in full.
@@ -1429,7 +1447,9 @@ class GmailTools(Proxied, Service, Jobs):
         made = await self.api(
             owner, "POST", "drafts", {"message": {"raw": raw, **joined}}
         )
-        held = await self.draft(owner, made["id"])
+        held = await self.written(self.draft(owner, made["id"]))
+        if held is None:
+            return made
         return {"id": made["id"], "message": wire.message_row(held["message"])}
 
     @tool()
@@ -1566,6 +1586,10 @@ class GmailTools(Proxied, Service, Jobs):
         copies = await self.each(
             [row["id"] for row in page], lambda i: self.message(owner, i)
         )
+        for row, copy in zip(page, copies, strict=True):
+            # Sent, and not read back at the time.
+            if copy and "from" not in row:
+                row.update(wire.sent_row(copy))
         end = start + len(page)
         return {
             "messages": [

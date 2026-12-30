@@ -76,6 +76,7 @@ class Api:
         self.calls: list[tuple[str, str, dict]] = []
         self.owners: list[tuple[str, str]] = []
         self.down = False
+        self.unread = False
         self.labels = {"UNREAD", "INBOX"}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -86,7 +87,8 @@ class Api:
         self.calls.append((request.method, path, body))
         owner = request.headers.get("authorization", "").rpartition(":")[2]
         self.owners.append((path, owner))
-        if self.down:
+        made = request.method == "GET" and path.endswith("/m2")
+        if self.down or (self.unread and made):
             return httpx.Response(503)
         if path == "messages/gone":
             error = {"code": 404, "message": "Requested entity was not found."}
@@ -104,7 +106,8 @@ class Api:
             paths = [p for _, p, b in self.calls if "raw" in b]
             sent = self.raw(paths[-1])
             named = {k: sent[k] for k in ("From", "To", "Cc") if sent[k]}
-            return httpx.Response(200, json=mail(**named))
+            row = {**mail(**named), "id": "m2", "threadId": "t2"}
+            return httpx.Response(200, json=row)
         if path.startswith(("messages/m1/", "threads/t1/")):
             verb = path.rpartition("/")[2]
             self.labels -= {*body.get("removeLabelIds", ())}
@@ -118,8 +121,12 @@ class Api:
             return httpx.Response(200, json=row)
         if path.startswith("messages/m"):
             return httpx.Response(200, json=self.m1())
-        if path == "drafts/m2":
-            return httpx.Response(200, json={"message": self.m1()})
+        if path in ("drafts/m1", "drafts/m2"):
+            row = {"id": path[7:], "message": self.m1()}
+            return httpx.Response(200, json=row)
+        if path == "drafts":
+            made = {"id": "m2", "message": {"id": "m2", "threadId": "t2"}}
+            return httpx.Response(200, json=made)
         return httpx.Response(200, json={"id": "m2", "threadId": "t2"})
 
     def m1(self) -> dict:
@@ -463,6 +470,36 @@ async def test_a_send_says_and_notes_everyone_it_went_to():
     sent = await env.gmail_send_message(["a@y.com"], "hi", cc=[SAM])
     assert noted == [(PAT, ["a@y.com", SAM])]
     assert sent["recipientEmails"] == ["a@y.com", SAM]
+
+
+@pytest.mark.parametrize("how", ["message", "draft"])
+async def test_a_send_that_cannot_be_read_back_is_still_sent(how):
+    api = Api()
+    env = gmail(api)
+    api.unread = True
+    if how == "draft":
+        sent = await env.gmail_send_draft("m1")
+    else:
+        sent = await env.gmail_send_message(["a@y.com"], "hi", cc=[SAM])
+        assert sent["recipientEmails"] == ["a@y.com", SAM]
+        api.unread = False
+        [row] = (await env.gmail_list_sent_mail())["messages"]
+        assert [one["email"] for one in row["to"]] == ["a@y.com"]
+    assert (sent["id"], sent["threadId"], sent["senderEmail"]) == (
+        "m2",
+        "t2",
+        PAT,
+    )
+    assert [row["id"] for row in env.sent[PAT]] == ["m2"]
+
+
+async def test_a_mail_or_draft_that_cannot_be_read_back_is_still_made():
+    api = Api()
+    env = gmail(api)
+    api.unread = True
+    landed = await env.gmail_insert_email("gus@y.com", "hi", "there")
+    drafted = await env.gmail_create_draft(["a@y.com"], "hi")
+    assert (landed["id"], drafted["id"]) == ("m2", "m2")
 
 
 async def test_a_mail_from_outside_lands_unread_in_the_inbox():
