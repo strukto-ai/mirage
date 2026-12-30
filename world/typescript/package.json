@@ -43,7 +43,6 @@
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@struktoai/mirage-core": "workspace:*",
     "@struktoai/mirage-node": "workspace:*",
-    "@types/js-yaml": "^4.0.9",
     "@types/lz4js": "^0.2.2",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.0",
