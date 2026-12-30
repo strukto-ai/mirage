@@ -2813,6 +2813,12 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest hubspot --fixture-root ../../integ/fixtures
 
+      # Mirage has no quickbooks client, so no corpus case reaches this sim: its
+      # ledger, its queries and its reports are asserted here alone.
+      - name: Assert the quickbooks fake (ledger, queries, reports)
+        working-directory: world/typescript
+        run: pnpm run selftest quickbooks --fixture-root ../../integ/fixtures
+
       # github's corpus coverage is the `gh` porcelain, which never builds
       # history: a client that does calls POST /git/trees then /git/commits, and
       # that is the only path on which a commit can state its own author and

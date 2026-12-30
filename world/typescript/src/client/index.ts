@@ -56,6 +56,7 @@ export {
   OneDrive,
   OneNote,
   Outlook,
+  QuickBooks,
   S3Storage,
   Salesforce,
   Slack,
