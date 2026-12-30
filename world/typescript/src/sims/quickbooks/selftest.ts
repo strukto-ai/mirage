@@ -3290,6 +3290,12 @@ async function seeds(): Promise<void> {
     await listed(`select * from Customer where DisplayName like '${'%a'.repeat(12)}_%'`),
     ['2'],
   )
+  await seeded('2', { DisplayName: 'İ' })
+  eq(
+    'a letter that is longer in lower case is still one',
+    await listed(`select * from Customer where DisplayName like '_'`),
+    ['2'],
+  )
 
   await seeded('110', { PrivateNote: 'Gravel for the yard' })
   for (const [sql, ids] of [
