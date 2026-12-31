@@ -40,3 +40,5 @@ export const VALUE = '~value'
 export const SUFFIX = '~suffix'
 export const REPLY_TOO_LARGE = `MCP server reply exceeds ${String(MAX_REPLY)} bytes`
 export const REPLY_ENCODING = 'MCP server reply uses an encoding the client cannot read'
+/** How long a server gets to answer a cancel notice before its request is closed too. */
+export const CANCEL_NOTICE_SECONDS = 30

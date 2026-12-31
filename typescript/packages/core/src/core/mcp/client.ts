@@ -25,10 +25,12 @@ import type {
   StreamableHTTPClientTransport,
   Tool,
   Transport,
+  TransportSendOptions,
 } from '@modelcontextprotocol/client'
 import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import type { MCPConfig } from './config.ts'
 import {
+  CANCEL_NOTICE_SECONDS,
   MAX_PAGES,
   MAX_REPLY,
   REPLY_ENCODING,
@@ -43,7 +45,8 @@ import type { MachinePipe } from '../../machine/types.ts'
 import { failOperation, operationSpan } from '../../observe/trace.ts'
 import { shellJoin } from '../../shell/join.ts'
 import type { JsonValue } from '../../types.ts'
-import { abortable } from '../../utils/abort.ts'
+import { abortable, settledWithin } from '../../utils/abort.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 import { authHeaders } from '../../auth/http.ts'
 import { concat } from '../../utils/bytes.ts'
 import { VERSION } from '../../version.ts'
@@ -165,6 +168,59 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
     const [renewed] = await grant.bearer(signal)
     headers.set('Authorization', renewed)
     return inner(url, { ...init, headers })
+  }
+}
+
+/**
+ * Make `transport` close the POST of a request the SDK cancels. Before the
+ * 2026 protocol the SDK only posts `notifications/cancelled`, and a server
+ * that ignores it holds the request open. So each request gets the SDK's own
+ * `requestSignal`, fired once the notice is answered or `ABORT_JOIN_MS` have
+ * passed; from then on the SDK reports no error for it and does not reconnect.
+ * Call it before a client connects, which chains onto `onmessage`.
+ */
+export function closeCancelled(transport: Transport): void {
+  // Without it (browsers before 2024) the SDK leaves a listener behind for every
+  // request that has a signal, until the client closes.
+  if (typeof AbortSignal.any !== 'function') return
+  const open = new Map<number, AbortController>()
+  const send = transport.send.bind(transport)
+  const cancel = async (
+    message: JSONRPCMessage,
+    request: AbortController,
+    options?: TransportSendOptions,
+  ): Promise<void> => {
+    const limit = new AbortController()
+    const notice = send(message, { ...options, requestSignal: limit.signal })
+    const answered = await settledWithin(notice, ABORT_JOIN_MS / 1000)
+    request.abort()
+    if (answered || (await settledWithin(notice, CANCEL_NOTICE_SECONDS))) return notice
+    // Given up on, so neither awaited nor reported: a token refresh it waits on may outlast it.
+    limit.abort()
+  }
+  transport.onmessage = (message) => {
+    if ('id' in message && !('method' in message)) open.delete(Number(message.id))
+  }
+  transport.send = async (message, options) => {
+    if (!('method' in message)) return send(message, options)
+    if (!('id' in message)) {
+      if (message.method !== 'notifications/cancelled') return send(message, options)
+      const id = Number(message.params?.requestId)
+      const request = open.get(id)
+      if (request === undefined) return send(message, options)
+      open.delete(id)
+      return cancel(message, request, options)
+    }
+    if (options?.requestSignal !== undefined) return send(message, options)
+    const id = Number(message.id)
+    const request = new AbortController()
+    open.set(id, request)
+    try {
+      await send(message, { ...options, requestSignal: request.signal })
+    } catch (error) {
+      open.delete(id)
+      throw error
+    }
   }
 }
 
@@ -418,6 +474,7 @@ export class MCPClient extends BackendClient {
         requestInit: { headers, ...(authenticated ? { redirect: 'manual' } : {}) },
         fetch: this.grant === null ? capped : withGrant(capped, this.grant),
       })
+      closeCancelled(transport)
     }
     const client = new Client({ name: 'mirage', version: VERSION }, { listMaxPages: MAX_PAGES })
     try {

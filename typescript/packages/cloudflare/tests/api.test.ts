@@ -800,6 +800,8 @@ describe('the server API in workerd', () => {
   it('streams MCP progress across a yielded Monty cell calling the same server as a CLI', async () => {
     const seen: string[] = []
     const pending = new Map<string, () => void>()
+    const ended: string[] = []
+    let endedInside = false
     const release = async (text: string): Promise<void> => {
       await expect.poll(() => pending.has(text)).toBe(true)
       pending.get(text)?.()
@@ -851,7 +853,21 @@ describe('the server API in workerd', () => {
             res.end(`event: message\ndata: ${reply}\n\n`)
           }
           const text = msg.params?.arguments?.text ?? ''
-          if (['start', 'three', 'four', 'cancel'].includes(text)) pending.set(text, respond)
+          res.on('close', () => {
+            if (!res.writableEnded) ended.push(text)
+          })
+          if (text === 'after') {
+            // workerd closes what is left once the line answers, so this looks before it does.
+            void expect
+              .poll(() => ended, { timeout: 3000 })
+              .toContain('held')
+              .then(
+                () => (endedInside = true),
+                () => undefined,
+              )
+              .then(respond)
+          } else if (['start', 'three', 'four', 'cancel', 'held'].includes(text))
+            pending.set(text, respond)
           else respond()
           return
         }
@@ -945,6 +961,14 @@ describe('the server API in workerd', () => {
       expect(await stopped()).toMatchObject({
         result: { content: [{ type: 'text', text: 'Script terminated\n' }] },
       })
+      // The Worker request that opened the call has ended, and a later one cancelled it.
+      await expect.poll(() => ended).toEqual(['cancel'])
+      const after = await shell('mcp-cli', 'wiki echo-text --text five')
+      expect(after.stdout).toContain('echo: five')
+      const line = 'timeout 1 wiki echo-text --text held; echo $?; wiki echo-text --text after'
+      const inside = await shell('mcp-cli', line)
+      expect(inside.stdout).toMatch(/^124\n[^]*echo: after/)
+      expect(endedInside).toBe(true)
       expect(seen.every((s) => s.endsWith('Bearer mcp-cloudflare'))).toBe(true)
     } finally {
       server.close()
