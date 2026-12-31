@@ -94,7 +94,7 @@ async function captured<T>(pending: Promise<T>): Promise<Reply<T>> {
   try {
     return { code: 0, value: await pending }
   } catch (error) {
-    return { code: classifyError(error), error }
+    return { code: -classifyError(error), error }
   }
 }
 function callback<T>(fs: MirageFS, name: string, ...args: unknown[]): Promise<Reply<T>> {

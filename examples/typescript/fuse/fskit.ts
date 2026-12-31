@@ -71,7 +71,7 @@ async function main(): Promise<void> {
     "/api": new Mount(seed(new SizeUnknownRAM()), { mode: MountMode.READ }),
   });
   try {
-    checkSizes(MountBackend.FSKIT, guarded, "");
+    checkSizes(MountBackend.FSKIT, guarded.vfs, "");
     console.log("  FSKit has no direct_io: a read is clamped to the size");
     console.log("  stat reported at lookup, and that clamp is never");
     console.log("  refreshed. A size-unknown file mounts anyway, stats as");
